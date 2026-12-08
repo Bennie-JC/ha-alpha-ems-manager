@@ -25,6 +25,8 @@ from pytest_homeassistant_custom_component.common import (
 
 from custom_components.alpha_ems_manager.const import DOMAIN
 
+from .manifest_requirements import assert_only_allowed_requirements
+
 COMPONENT_DIR = Path("custom_components/alpha_ems_manager")
 
 #: Modules that would let the integration reach the network.
@@ -94,13 +96,14 @@ def test_no_module_contains_a_url_literal(path: Path) -> None:
 
 
 def test_the_manifest_declares_no_dependencies_and_no_polling() -> None:
-    """An empty ``requirements`` list is the strongest static guarantee.
+    """Only the pinned local LP solver is a requirement.
 
-    No API client library is installed, so none can be called.
+    ``highspy`` is a numerical solver with no network access, so no API
+    client library is installed and none can be called.
     """
     manifest = json.loads((COMPONENT_DIR / "manifest.json").read_text("utf-8"))
 
-    assert manifest["requirements"] == []
+    assert_only_allowed_requirements(manifest["requirements"])
     assert manifest["iot_class"] == "calculated"
     assert "dependencies" not in manifest or manifest["dependencies"] == []
 
