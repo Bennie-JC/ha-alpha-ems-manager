@@ -29,3 +29,14 @@ def battery():
 @pytest.fixture
 def tariff():
     return TariffParams.scenario("2027")
+
+
+@pytest.fixture(scope="session")
+def week_fc(week):
+    """The summer week with forecast columns (PV error model + blended load forecast)."""
+    from twin.forecast import load_forecast, pv_forecast
+
+    df = week.copy()
+    df["pv_forecast_kw"], df["pv_p10_kw"], df["pv_p90_kw"] = pv_forecast(df["pv_kw"], 5.0, seed=3)
+    df["load_forecast_kw"] = load_forecast(df["load_kw"])
+    return df

@@ -65,6 +65,7 @@ def solve_schedule(
     tariff: TariffParams,
     standby_kw: float | None = None,
     terminal_soc: float | None = None,
+    terminal_value: float | None = None,
     eff_mode: str = "top",
     binary: bool = False,
     time_limit_s: float = 600.0,
@@ -75,6 +76,8 @@ def solve_schedule(
     eff_c, eff_d = battery.lp_efficiency(eff_mode)
     soc0 = min(max(soc0, battery.soc_min_kwh), battery.soc_max_kwh)
     term = soc0 if terminal_soc is None else terminal_soc
+    if terminal_value is not None:  # soft terminal: stored energy is valued, no hard constraint
+        term = battery.soc_min_kwh
     netting = tariff.net_metering
     C, D, IMP, EXP, SOC = (np.arange(n) + k * n for k in range(5))
     col = 5 * n
@@ -93,6 +96,8 @@ def solve_schedule(
     upper[C], upper[D] = battery.max_charge_kw, battery.max_discharge_kw
     lower[SOC], upper[SOC] = battery.soc_min_kwh, battery.soc_max_kwh
     lower[SOC[-1]] = min(max(term, battery.soc_min_kwh), battery.soc_max_kwh)
+    if terminal_value is not None:
+        cost[SOC[-1]] -= terminal_value  # EUR per DC kWh left in the battery
     if netting:
         cost[NM] = -DT_H * (p_imp - p_exp)
     if binary:
@@ -193,7 +198,7 @@ class PerfectForesightLP(Strategy):
         self._window = window_steps
         self._commit = commit_steps or window_steps
         self._binary, self._eff_mode, self._time_limit = binary, eff_mode, time_limit_s
-        self.diagnostics = {"solves": 0, "solve_time_s": 0.0, "simultaneous_steps": 0, "statuses": set()}
+        self.diagnostics = {"solves": 0, "solve_time_s": 0.0, "simultaneous_steps": 0, "statuses": set(), "objective_eur": 0.0}
         self._plan = np.zeros(0)
         self._plan_start = 0
 
@@ -201,7 +206,7 @@ class PerfectForesightLP(Strategy):
         if ctx.n_steps != len(self._load):
             raise ValueError("PerfectForesightLP was built for a different frame length")
         self._plan, self._plan_start = np.zeros(0), 0
-        self.diagnostics.update(solves=0, solve_time_s=0.0, simultaneous_steps=0, statuses=set())
+        self.diagnostics.update(solves=0, solve_time_s=0.0, simultaneous_steps=0, statuses=set(), objective_eur=0.0)
 
     def decide(self, state: State, info: Info) -> float:
         i = state.step
@@ -225,3 +230,4 @@ class PerfectForesightLP(Strategy):
         g["solve_time_s"] += info["solve_time_s"]
         g["simultaneous_steps"] += info["simultaneous_steps"]
         g["statuses"].add(info["status"])
+        g["objective_eur"] += info["objective"]

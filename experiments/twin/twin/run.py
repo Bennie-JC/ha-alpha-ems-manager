@@ -8,15 +8,18 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from .battery import BatteryParams
 from .loaders import load_data
 from .simulator import simulate
-from .strategies import NoBattery, PerfectForesightLP, SelfConsumption
+from .strategies import MPC, NoBattery, PerfectForesightLP, PriceThresholdRBC, SelfConsumption
 from .tariff import TariffParams
 
-STRATEGY_NAMES = ("no_battery", "self_consumption", "perfect_foresight_lp")
+STRATEGY_NAMES = (
+    "no_battery", "self_consumption", "rbc_price_threshold", "mpc_lp", "mpc_milp", "perfect_foresight_lp",
+)
 
 
 def build_strategy(name, frame, tariff, battery, args):
@@ -24,6 +27,10 @@ def build_strategy(name, frame, tariff, battery, args):
         return NoBattery()
     if name == "self_consumption":
         return SelfConsumption()
+    if name == "rbc_price_threshold":
+        return PriceThresholdRBC(battery, n_quarters=args.rbc_quarters)
+    if name in ("mpc_lp", "mpc_milp"):
+        return MPC(battery, tariff, binary=name == "mpc_milp", terminal_frac=args.terminal_frac)
     if name == "perfect_foresight_lp":
         window = args.lp_window_days * 96 if args.lp_window_days else None
         commit = args.lp_commit_days * 96 if args.lp_commit_days else None
@@ -31,25 +38,35 @@ def build_strategy(name, frame, tariff, battery, args):
     raise SystemExit(f"unknown strategy {name!r}; choose from {', '.join(STRATEGY_NAMES)}")
 
 
+def pct(v) -> str:
+    return "n/a" if v is None else f"{v:.1f}"
+
+
 def markdown_table(summary: dict) -> str:
-    head = "| Strategy | Net cost € | Degradation € | Total € | Savings vs no_battery € | Import kWh | Export kWh | Cycles |"
-    rows = [head, "|---|---:|---:|---:|---:|---:|---:|---:|"]
+    head = (
+        "| Strategy | Net cost € | Degradation € | Total € | End SoC kWh | SoC-adj. total € | "
+        "Savings vs no_battery € | % of PF savings | Import kWh | Export kWh | Cycles |"
+    )
+    rows = [head, "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     for name, s in summary["strategies"].items():
         rows.append(
             f"| {name} | {s['net_cost_eur']:.2f} | {s['degradation_eur']:.2f} | {s['total_cost_eur']:.2f} | "
-            f"{s['savings_vs_no_battery_eur']:.2f} | {s['import_kwh']:.1f} | {s['export_kwh']:.1f} | {s['cycles']:.1f} |"
+            f"{s['end_soc_kwh']:.2f} | {s['soc_adjusted_total_eur']:.2f} | "
+            f"{s['savings_vs_no_battery_eur']:.2f} | {pct(s['pf_captured_pct'])} | {s['import_kwh']:.1f} | {s['export_kwh']:.1f} | {s['cycles']:.1f} |"
         )
     return "\n".join(rows)
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m twin.run")
-    ap.add_argument("--data", default="synthetic", choices=["synthetic", "ha-stats", "ha-history"])
+    ap.add_argument("--data", default="synthetic", choices=["synthetic", "nl-real", "ha-stats", "ha-history"])
     ap.add_argument("--file", help="HA CSV export (ha-stats / ha-history)")
     ap.add_argument("--mapping", help="YAML/JSON entity mapping (ha-stats / ha-history)")
     ap.add_argument("--year", type=int, default=2025)
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--kwp", type=float, default=5.0)
+    ap.add_argument("--rbc-quarters", type=int, default=16, help="rbc_price_threshold: N cheapest quarters")
+    ap.add_argument("--terminal-frac", type=float, default=0.8, help="MPC terminal value fraction")
     ap.add_argument("--annual-load-kwh", type=float, default=3500.0)
     ap.add_argument("--scenario", default="2027", choices=["2026", "2027"])
     ap.add_argument("--strategies", default=",".join(STRATEGY_NAMES))
@@ -64,8 +81,10 @@ def main(argv=None) -> int:
 
     frame = load_data(
         args.data, args.file, args.mapping,
-        **({"year": args.year, "seed": args.seed, "kwp": args.kwp, "annual_load_kwh": args.annual_load_kwh} if args.data == "synthetic" else {}),
+        **({"year": args.year, "seed": args.seed, "kwp": args.kwp, "annual_load_kwh": args.annual_load_kwh} if args.data in ("synthetic", "nl-real") else {}),
     )
+    if args.data == "nl-real":  # forecasts were built on the whole snapshot; simulate one year
+        frame = frame.loc[str(args.year)]
     battery = BatteryParams()
     over = {k: v for k, v in {"capacity_kwh": args.capacity_kwh, "degradation_eur_kwh": args.degradation_eur_kwh}.items() if v is not None}
     if args.power_kw is not None:
@@ -81,8 +100,18 @@ def main(argv=None) -> int:
         timings[name] = {"total_s": round(time.perf_counter() - t0, 2)}
         if hasattr(strat, "diagnostics"):
             d = strat.diagnostics
-            timings[name].update(solves=d["solves"], solve_time_s=round(d["solve_time_s"], 2))
-            res.summary["lp_simultaneous_steps"] = d["simultaneous_steps"]
+            if "step_times" in d:
+                st, ht = np.array(d["step_times"] or [0.0]), np.array(d["solve_times"] or [0.0])
+                timings[name].update(
+                    solves=d["solves"], failures=d["failures"],
+                    step_mean_ms=round(st.mean() * 1e3, 2), step_p95_ms=round(np.percentile(st, 95) * 1e3, 2),
+                    highs_mean_ms=round(ht.mean() * 1e3, 2), highs_p95_ms=round(np.percentile(ht, 95) * 1e3, 2),
+                )
+                res.summary["mpc_failed_solves"] = d["failures"]
+            else:
+                timings[name].update(solves=d["solves"], solve_time_s=round(d["solve_time_s"], 2))
+                res.summary["lp_objective_eur"] = d["objective_eur"]
+                res.summary["lp_simultaneous_steps"] = d["simultaneous_steps"]
         results[name] = res
         daily.append(res.daily())
 
@@ -98,15 +127,31 @@ def main(argv=None) -> int:
     }
     for name, res in results.items():
         s = {k: round(v, 4) for k, v in res.summary.items()}
-        s["savings_vs_no_battery_eur"] = round(base.summary["total_cost_eur"] - res.summary["total_cost_eur"], 4) if base else None
+        # all comparisons use the SoC-adjusted total (strategies end at different SoC)
+        s["savings_vs_no_battery_eur"] = (
+            round(base.summary["soc_adjusted_total_eur"] - res.summary["soc_adjusted_total_eur"], 4) if base else None
+        )
         summary["strategies"][name] = s
+    pf = summary["strategies"].get("perfect_foresight_lp")
+    for s in summary["strategies"].values():
+        ok = pf and pf["savings_vs_no_battery_eur"] and s["savings_vs_no_battery_eur"] is not None
+        s["pf_captured_pct"] = round(100 * s["savings_vs_no_battery_eur"] / pf["savings_vs_no_battery_eur"], 2) if ok else None
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "summary.json").write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n")
     md = f"# Backtest summary ({args.data}, scenario {args.scenario}, {summary['period'][0][:10]} to {summary['period'][1][:10]})\n\n"
     md += markdown_table(summary) if base else "(add no_battery for savings)\n"
-    md += "\n\nNet cost = grid cost - net-metering credit + fixed costs; Total = Net + degradation; savings are on Total.\n"
+    md += (
+        "\n\nNet cost = grid cost - net-metering credit + fixed costs; Total = Net + degradation. "
+        "SoC-adj. total = Total - (end SoC - start SoC) x mean import price x discharge efficiency "
+        "(stored energy valued as future savings). Savings and % of PF savings use the SoC-adjusted total.\n"
+    )
+    if args.scenario == "2026":
+        md += (
+            "\n2026 caveat: the LP/MPC model netting per exported kWh and pick the most valuable "
+            "exports to net, the simulator nets proportionally, so optimiser results are overestimated.\n"
+        )
     (out / "summary.md").write_text(md)
     pd.concat(daily).round(6).to_csv(out / "daily.csv")
     (out / "timings.json").write_text(json.dumps(timings, indent=2) + "\n")

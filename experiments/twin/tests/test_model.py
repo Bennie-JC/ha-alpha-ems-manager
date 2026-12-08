@@ -59,7 +59,7 @@ def test_battery_bands_and_inverse():
 def test_tariff_import_export_2027():
     t = TariffParams.scenario("2027")
     spot = np.array([-0.05, 0.0, 0.10])
-    np.testing.assert_allclose(t.import_price(spot), (spot + 0.0182 + 0.0880) * 1.21)
+    np.testing.assert_allclose(t.import_price(spot), (spot + 0.015 + 0.0880) * 1.21)
     np.testing.assert_allclose(t.export_price(spot), spot + 0.0182)
     assert t.export_price(-0.2) < 0  # unclipped
     flags = TariffParams(export_apply_markup=False, export_apply_vat=True)
@@ -69,7 +69,7 @@ def test_tariff_import_export_2027():
 
 def test_tariff_net_metering_nets_up_to_imports():
     t = TariffParams.scenario("2026")
-    assert t.energy_tax_eur_kwh == 0.09161 and t.net_metering
+    assert t.energy_tax_eur_kwh == 0.0916 and t.net_metering
     years = [2025] * 4
     p_imp, p_exp = np.full(4, 0.30), np.full(4, 0.10)
     # imports 1 kW*0.25h*2 = 0.5 kWh, exports 4 * 1 kW * 0.25 = 1 kWh -> half netted
@@ -83,3 +83,11 @@ def test_tariff_net_metering_nets_up_to_imports():
 def test_fixed_costs_are_per_day_constants():
     t = TariffParams(fixed_cost_eur_day=0.5, tax_reduction_eur_day=0.2)
     assert t.fixed_costs(10) == pytest.approx(3.0)
+
+
+def test_tariff_import_matches_frank_all_in_price():
+    t = TariffParams.scenario("2026")
+    # verified against Frank Energie allInPrice (2026-12-01): spot 0.16875, EB 0.0916, markup 0.015
+    assert t.import_price(0.16875) == pytest.approx(0.33317, abs=5e-6)
+    assert t.import_markup_eur_kwh == 0.015 and t.export_markup_eur_kwh == 0.0182
+    assert TariffParams.scenario("2027").energy_tax_eur_kwh == 0.0880

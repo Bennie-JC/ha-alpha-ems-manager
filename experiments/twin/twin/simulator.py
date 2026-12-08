@@ -182,6 +182,11 @@ def simulate(frame: pd.DataFrame, tariff: TariffParams, battery: BatteryParams, 
     credit = tariff.net_metering_credit(d.years, out["imp"], out["exp"], d.p_imp, d.p_exp)
     fixed = tariff.fixed_costs(n * DT_H / 24.0)
     throughput = float(out["dc_out"].sum())
+    # Strategies end at different SoC. Value (end - start) SoC at the period's mean
+    # import price x top-band discharge efficiency (what the energy would save later).
+    end_soc = float(out["soc"][-1])
+    soc_value = float(d.p_imp.mean()) * battery.lp_efficiency("top")[1]
+    soc_credit = (end_soc - battery.initial_soc_kwh) * soc_value if installed else 0.0
     degradation = float(steps["degradation_eur"].sum())
     summary = {
         "grid_cost_eur": grid_cost,
@@ -190,6 +195,8 @@ def simulate(frame: pd.DataFrame, tariff: TariffParams, battery: BatteryParams, 
         "net_cost_eur": grid_cost - credit + fixed,
         "degradation_eur": degradation,
         "total_cost_eur": grid_cost - credit + fixed + degradation,
+        "end_soc_kwh": end_soc if installed else 0.0,
+        "soc_adjusted_total_eur": grid_cost - credit + fixed + degradation - soc_credit,
         "import_kwh": float(out["imp"].sum() * DT_H),
         "export_kwh": float(out["exp"].sum() * DT_H),
         "throughput_kwh": throughput,

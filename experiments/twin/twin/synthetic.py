@@ -31,6 +31,41 @@ def _ar1(rng, n, phi):
     return out
 
 
+def _daily_shape(hour, weekend):
+    wd = 0.22 + 0.30 * _gauss(hour, 7.5, 1.0) + 0.85 * _gauss(hour, 19.0, 1.7) + 0.15 * _gauss(hour, 12.5, 1.5)
+    we = 0.25 + 0.35 * _gauss(hour, 9.5, 1.5) + 0.45 * _gauss(hour, 13.0, 1.3) + 0.85 * _gauss(hour, 19.0, 1.9)
+    return np.where(weekend, we, wd)
+
+
+def generate_load(
+    idx: pd.DatetimeIndex,
+    temp_c: np.ndarray,
+    seed: int = 42,
+    annual_load_kwh: float = 3500.0,
+    heating_kw_per_k: float = 0.012,
+    heating_base_c: float = 16.0,
+) -> np.ndarray:
+    """Synthetic household load on ``idx`` with a temperature-dependent component.
+
+    Base profile as in :func:`generate` (weekday/weekend, noise, spikes) plus a heating
+    term ``heating_kw_per_k * max(0, heating_base_c - temp)`` shaped towards morning and
+    evening (ASSUMPTION: electric heating/hot water share, ~15-20 % of the annual
+    energy at De Bilt temperatures). Scaled so the mean equals ``annual_load_kwh``/8760 h.
+    Still SYNTHETIC: replace with the owner's export when available.
+    """
+    rng = np.random.default_rng(seed + 1000)
+    n = len(idx)
+    local = idx.tz_localize(None)
+    hour = local.hour.to_numpy() + local.minute.to_numpy() / 60.0
+    weekend = local.day_of_week.to_numpy() >= 5
+    base = _daily_shape(hour, weekend) * np.exp(0.25 * _ar1(rng, n, 0.7))
+    base = base + (rng.random(n) < 0.02) * rng.uniform(0.5, 2.0, n)
+    heat_shape = 0.5 + _gauss(hour, 7.0, 2.0) + _gauss(hour, 19.0, 2.5)
+    heat = heating_kw_per_k * np.clip(heating_base_c - np.asarray(temp_c), 0, None) * heat_shape
+    load = base + heat
+    return load * (annual_load_kwh * len(idx) * DT_H / 8760.0 / (load.sum() * DT_H))
+
+
 def generate(
     year: int = 2025,
     seed: int = 42,
@@ -60,9 +95,7 @@ def generate(
     cloud = np.clip(k_step + 0.15 * (1.3 - k_step) * _ar1(rng, n, 0.9), 0.05, 1.0)
 
     # Household load.
-    wd = 0.22 + 0.30 * _gauss(hour, 7.5, 1.0) + 0.85 * _gauss(hour, 19.0, 1.7) + 0.15 * _gauss(hour, 12.5, 1.5)
-    we = 0.25 + 0.35 * _gauss(hour, 9.5, 1.5) + 0.45 * _gauss(hour, 13.0, 1.3) + 0.85 * _gauss(hour, 19.0, 1.9)
-    load = np.where(weekend, we, wd) * (1 + 0.25 * winter)
+    load = _daily_shape(hour, weekend) * (1 + 0.25 * winter)
     load = load * np.exp(0.25 * _ar1(rng, n, 0.7)) + (rng.random(n) < 0.02) * rng.uniform(0.5, 2.0, n)
     load *= annual_load_kwh / (load.sum() * DT_H)
 
