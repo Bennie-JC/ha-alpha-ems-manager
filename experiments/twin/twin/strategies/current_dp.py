@@ -310,32 +310,69 @@ def _next_midnight(midnight):
     return (midnight.tz_localize(None) + pd.Timedelta(days=1)).tz_localize(midnight.tz)
 
 
+#: Named settings for the settings-and-discretisation experiment (``CURRENT_DP_SETTINGS.md``).
+#: Each profile is a full set of overrides on top of ``CurrentDPParams``; the bucket is applied by
+#: ``CurrentIntegration.reset`` after production's ``select_bucket_kwh`` (no patching of ``economic``).
+DP_PROFILES: dict[str, dict] = {
+    "production": {},
+    "live": {  # P0: the live installation's settings, production bucket
+        "min_trade_gain_eur": 0.20, "grid_charge_margin_eur_kwh": 0.05, "degradation_eur_kwh": 0.0,
+        "allow_grid_charging": True, "allow_battery_export": True,
+    },
+    "degradation": {  # P1: P0 + 0.015 EUR/kWh AC throughput cost (= ~0.03 EUR/kWh DC discharged), no trade gate
+        "min_trade_gain_eur": 0.0, "grid_charge_margin_eur_kwh": 0.05, "degradation_eur_kwh": 0.015,
+        "allow_grid_charging": True, "allow_battery_export": True,
+    },
+    "fine": {  # P2: P1 + 0.10 kWh bucket
+        "min_trade_gain_eur": 0.0, "grid_charge_margin_eur_kwh": 0.05, "degradation_eur_kwh": 0.015,
+        "allow_grid_charging": True, "allow_battery_export": True, "bucket_kwh": 0.10,
+    },
+    "matched-eff": {  # P3: P2 + DP round trip = the twin's high-band effective value (0.94 * 0.94 ~ 0.88)
+        "min_trade_gain_eur": 0.0, "grid_charge_margin_eur_kwh": 0.05, "degradation_eur_kwh": 0.015,
+        "allow_grid_charging": True, "allow_battery_export": True, "bucket_kwh": 0.10,
+        "round_trip_efficiency_percent": 88.0,
+    },
+}
+
+
 def add_cli_args(ap) -> None:
-    """``--dp-*`` flags of ``current_integration`` (defaults = production defaults)."""
+    """``--dp-*`` flags of ``current_integration`` (defaults = production defaults).
+
+    ``--dp-profile`` selects a named set (``DP_PROFILES``); an explicitly given flag overrides it.
+    """
     d = CurrentDPParams()
-    ap.add_argument("--dp-min-trade-gain", type=float, default=d.min_trade_gain_eur, help="EUR per run (production 0.10)")
-    ap.add_argument("--dp-degradation-eur-kwh", type=float, default=d.degradation_eur_kwh, help="DP throughput cost (production 0)")
-    ap.add_argument("--dp-round-trip-percent", type=float, default=d.round_trip_efficiency_percent, help="production 90, split evenly")
-    ap.add_argument("--dp-grid-charge-margin", type=float, default=d.grid_charge_margin_eur_kwh)
+    ap.add_argument("--dp-profile", choices=sorted(DP_PROFILES), default="production",
+                    help="named DP settings; explicit --dp-* flags override it")
+    ap.add_argument("--dp-bucket-kwh", type=float, default=None, help="SoC bucket in kWh (default: production select_bucket_kwh)")
+    ap.add_argument("--dp-min-trade-gain", type=float, default=None, help=f"EUR per run (production {d.min_trade_gain_eur})")
+    ap.add_argument("--dp-degradation-eur-kwh", type=float, default=None, help="DP throughput cost per AC kWh, both directions (production 0)")
+    ap.add_argument("--dp-round-trip-percent", type=float, default=None, help="production 90, split evenly")
+    ap.add_argument("--dp-grid-charge-margin", type=float, default=None)
     ap.add_argument("--dp-no-grid-charge", action="store_true", help="production default is OFF; the twin default is ON")
     ap.add_argument("--dp-no-export", action="store_true", help="production default is OFF; the twin default is ON")
-    ap.add_argument("--dp-forecast-days", type=int, default=d.forecast_days, help="history days for the load/PV profile")
-    ap.add_argument("--dp-replan-every", type=int, default=d.replan_every, help="quarters between DP calls (production 1)")
+    ap.add_argument("--dp-forecast-days", type=int, default=None, help=f"history days for the load/PV profile ({d.forecast_days})")
+    ap.add_argument("--dp-replan-every", type=int, default=None, help="quarters between DP calls (production 1)")
 
 
 def from_args(args) -> CurrentIntegration:
-    return CurrentIntegration(
-        CurrentDPParams(
-            round_trip_efficiency_percent=args.dp_round_trip_percent,
-            min_trade_gain_eur=args.dp_min_trade_gain,
-            degradation_eur_kwh=args.dp_degradation_eur_kwh,
-            grid_charge_margin_eur_kwh=args.dp_grid_charge_margin,
-            allow_grid_charging=not args.dp_no_grid_charge,
-            allow_battery_export=not args.dp_no_export,
-            forecast_days=args.dp_forecast_days,
-            replan_every=args.dp_replan_every,
-        )
-    )
+    kw = dict(DP_PROFILES[getattr(args, "dp_profile", "production")])
+    for flag, field in (
+        ("dp_bucket_kwh", "bucket_kwh"),
+        ("dp_min_trade_gain", "min_trade_gain_eur"),
+        ("dp_degradation_eur_kwh", "degradation_eur_kwh"),
+        ("dp_round_trip_percent", "round_trip_efficiency_percent"),
+        ("dp_grid_charge_margin", "grid_charge_margin_eur_kwh"),
+        ("dp_forecast_days", "forecast_days"),
+        ("dp_replan_every", "replan_every"),
+    ):
+        v = getattr(args, flag, None)
+        if v is not None:
+            kw[field] = v
+    if getattr(args, "dp_no_grid_charge", False):
+        kw["allow_grid_charging"] = False
+    if getattr(args, "dp_no_export", False):
+        kw["allow_battery_export"] = False
+    return CurrentIntegration(CurrentDPParams(**kw))
 
 
 # --------------------------------------------------------------------------- discretisation

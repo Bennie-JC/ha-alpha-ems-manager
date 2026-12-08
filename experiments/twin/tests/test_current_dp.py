@@ -185,3 +185,58 @@ def test_production_defaults():
 def test_shim_does_not_need_homeassistant():
     assert "custom_components.alpha_ems_manager.economic" in sys.modules
     assert getattr(sys.modules["custom_components.alpha_ems_manager"], "_twin_shim", False)
+
+
+# ------------------------------------------------------------------ settings profiles (CURRENT_DP_SETTINGS.md)
+def _profile_params(name, *extra):
+    import argparse
+
+    ap = argparse.ArgumentParser()
+    cd.add_cli_args(ap)
+    return cd.from_args(ap.parse_args(["--dp-profile", name, *extra])).p
+
+
+def test_profile_production_equals_defaults():
+    assert _profile_params("production") == CurrentDPParams()
+
+
+def test_profile_live_p0():
+    p = _profile_params("live")
+    assert (p.min_trade_gain_eur, p.grid_charge_margin_eur_kwh, p.degradation_eur_kwh) == (0.20, 0.05, 0.0)
+    assert p.allow_grid_charging and p.allow_battery_export and p.bucket_kwh is None
+    assert p.round_trip_efficiency_percent == CurrentDPParams().round_trip_efficiency_percent
+
+
+def test_profile_degradation_p1():
+    p = _profile_params("degradation")
+    assert (p.min_trade_gain_eur, p.grid_charge_margin_eur_kwh, p.degradation_eur_kwh) == (0.0, 0.05, 0.015)
+    assert p.allow_grid_charging and p.allow_battery_export and p.bucket_kwh is None
+
+
+def test_profile_fine_p2():
+    p = _profile_params("fine")
+    assert (p.min_trade_gain_eur, p.degradation_eur_kwh, p.bucket_kwh) == (0.0, 0.015, 0.10)
+    assert p.round_trip_efficiency_percent == CurrentDPParams().round_trip_efficiency_percent
+
+
+def test_profile_matched_eff_p3():
+    p = _profile_params("matched-eff")
+    assert (p.bucket_kwh, p.round_trip_efficiency_percent, p.degradation_eur_kwh) == (0.10, 88.0, 0.015)
+
+
+def test_explicit_flag_overrides_profile():
+    p = _profile_params("fine", "--dp-bucket-kwh", "0.2", "--dp-replan-every", "4", "--dp-no-export")
+    assert (p.bucket_kwh, p.replan_every, p.allow_battery_export, p.degradation_eur_kwh) == (0.2, 4, False, 0.015)
+
+
+def test_fine_bucket_used_without_global_leakage(battery, tariff):
+    """The bucket is applied on the strategy instance after production's selector; nothing in
+    ``economic`` is patched, so a later default strategy gets the production bucket again."""
+    sel, build = ec.select_bucket_kwh, ec.build_physics_table
+    fine = CurrentIntegration(_profile_params("fine"))
+    fine.reset(Context(battery, tariff, 96))
+    assert fine._bucket == 0.10 and fine._table.bucket_kwh == pytest.approx(0.10)
+    prod = CurrentIntegration(_profile_params("production"))
+    prod.reset(Context(battery, tariff, 96))
+    assert prod._bucket == pytest.approx(0.2635, abs=1e-3)
+    assert ec.select_bucket_kwh is sel and ec.build_physics_table is build
