@@ -42,15 +42,17 @@ def test_every_job_has_timeout_and_concurrency():
         assert isinstance(job.get("timeout-minutes"), int), name
         conc = job["concurrency"]
         assert conc["cancel-in-progress"] is True, name
+        if name == "heavy":
+            continue
         assert conc["group"].startswith("ems-ng-light-"), name
         assert conc["group"].endswith(f"-{name}"), name
         groups.add(conc["group"])
-    assert len(groups) == len(jobs)
+    assert len(groups) == len(jobs) - 1
 
 
-def test_no_sharded_jobs():
+def test_only_heavy_is_sharded():
     for name, job in _load()["jobs"].items():
-        assert "strategy" not in job, name
+        assert ("strategy" in job) == (name == "heavy"), name
 
 
 def test_job_conditions():
@@ -87,3 +89,84 @@ def test_lint_scope_excludes_experiments():
         assert not cmd.rstrip().endswith(" .")
         assert "experiments" not in cmd
         assert "custom_components" in cmd and "tests" in cmd
+
+
+CI = WORKFLOW.parent / "ci.yml"
+
+
+def _heavy() -> dict:
+    return _load()["jobs"]["heavy"]
+
+
+def _step(job: dict, step_id_or_name: str) -> dict:
+    for s in job["steps"]:
+        if step_id_or_name in (s.get("id"), s.get("name")):
+            return s
+    raise AssertionError(step_id_or_name)
+
+
+def _ci_test_job() -> dict:
+    return yaml.safe_load(CI.read_text())["jobs"]["test"]
+
+
+def test_heavy_condition_requires_code_and_label():
+    cond = " ".join(_heavy()["if"].split())
+    assert cond == (
+        "needs.impact.outputs.code == 'true' && "
+        "((github.event.action == 'labeled' && "
+        "github.event.label.name == 'ci:heavy') || "
+        "(github.event.action != 'labeled' && "
+        "contains(github.event.pull_request.labels.*.name, 'ci:heavy')))"
+    )
+
+
+def test_heavy_needs_impact_and_lint():
+    assert _heavy()["needs"] == ["impact", "lint"]
+
+
+def test_heavy_has_8_shards_and_60_minute_timeout():
+    job = _heavy()
+    assert job["strategy"]["matrix"]["shard"] == [1, 2, 3, 4, 5, 6, 7, 8]
+    assert job["timeout-minutes"] == 60
+
+
+def test_heavy_concurrency_is_own_group_per_pr_and_shard():
+    conc = _heavy()["concurrency"]
+    assert conc["cancel-in-progress"] is True
+    assert conc["group"] == (
+        "ems-ng-heavy-${{ github.event.pull_request.number }}-${{ matrix.shard }}"
+    )
+    for name, job in _load()["jobs"].items():
+        if name != "heavy":
+            assert job["concurrency"]["group"] != conc["group"]
+            assert not job["concurrency"]["group"].startswith("ems-ng-heavy-")
+
+
+def test_heavy_checkout_full_history_and_python_setup():
+    steps = _heavy()["steps"]
+    assert steps[0]["uses"].startswith("actions/checkout@")
+    assert steps[0]["with"]["fetch-depth"] == 0
+    py = steps[1]
+    assert py["with"]["python-version"] == "3.13"
+    assert py["with"]["cache"] == "pip"
+    assert {"run": "pip install -r requirements-test.txt"} in steps
+
+
+def test_heavy_commands_match_ci_yml():
+    ci = _ci_test_job()
+    heavy = _heavy()
+    assert _step(heavy, "select")["run"] == _step(ci, "select")["run"]
+    ci_run = _step(ci, "Run this shard")["run"]
+    ci_run = "".join(
+        line + "\n" for line in ci_run.splitlines() if "--junitxml" not in line
+    )
+    assert _step(heavy, "Run this shard")["run"] == ci_run
+
+
+def test_heavy_hash_seed_and_no_artifacts():
+    heavy = _heavy()
+    assert _load()["env"]["PYTHONHASHSEED"] == "0"
+    assert heavy["env"]["PYTHONHASHSEED"] == "0"
+    text = yaml.safe_dump(heavy)
+    assert "junitxml" not in text
+    assert "upload-artifact" not in text
