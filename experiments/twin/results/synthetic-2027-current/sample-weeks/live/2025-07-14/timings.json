@@ -1,0 +1,31 @@
+{
+  "no_battery": {
+    "total_s": 0.01
+  },
+  "self_consumption": {
+    "total_s": 0.01
+  },
+  "mpc_lp": {
+    "total_s": 3.18,
+    "solves": 672,
+    "failures": 0,
+    "step_mean_ms": 4.69,
+    "step_p95_ms": 6.44,
+    "highs_mean_ms": 2.13,
+    "highs_p95_ms": 3.41
+  },
+  "perfect_foresight_lp": {
+    "total_s": 0.03,
+    "solves": 1,
+    "solve_time_s": 0.02
+  },
+  "current_integration": {
+    "total_s": 1202.14,
+    "solves": 672,
+    "solve_time_s": 1195.6,
+    "dp_calls": 672,
+    "dp_mean_ms": 1779.17,
+    "dp_p95_ms": 2845.41,
+    "dp_max_ms": 4070.71
+  }
+}
