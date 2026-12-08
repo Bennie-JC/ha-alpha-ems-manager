@@ -134,7 +134,7 @@ strategies start at 50 % SoC. Files: `results/synthetic-2027-current/sample-week
 (The full table per week, including `self_consumption`, import/export kWh, is in each `summary.md`.)
 
 **Finding:** with the production defaults (no degradation cost in the DP) and the twin's 0.04 EUR/kWh
-degradation accounting, `current_integration` cycles 1.5-2x as much as the oracle and in winter/autumn
+degradation accounting, `current_integration` cycles about 1.2-1.9x as much as the oracle and in winter/autumn
 loses to `no_battery` on Total in January and October, and to `self_consumption` in three of four weeks (only July is better); in January it still saves 1.31 EUR of net grid cost before degradation. Part of this is the causal
 7-day-profile forecast (see simplification 4), part is the 5 % per-direction loss the DP believes
 versus the twin's banded efficiencies. Quantifying each part is open.
