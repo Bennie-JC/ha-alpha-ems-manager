@@ -22,7 +22,7 @@ Output in `--out`: `summary.json`, `summary.md` (table per strategy), `daily.csv
 strategy), `timings.json` (wall-clock, the only non-deterministic file). The committed
 `results/synthetic-2027/` is reproducible: re-running gives byte-identical summary/daily files.
 
-Useful flags: `--scenario 2026|2027`, `--seed`, `--kwp` (default 5), `--annual-load-kwh`,
+Useful flags: `--scenario 2026|2027`, `--seed`, `--kwp` (default 5), `--pv-array`, `--inverter-ac-kw`, `--annual-load-kwh`,
 `--capacity-kwh`, `--power-kw`, `--degradation-eur-kwh` (sensitivity range 0.01–0.07),
 `--lp-window-days N [--lp-commit-days M]` (rolling horizon instead of one solve),
 `--lp-binary` (MILP, see below), `--data nl-real` (real prices + weather PV + synthetic load), `--data ha-stats|ha-history --file X --mapping Y`,
@@ -291,7 +291,8 @@ A real calibration is private data: keep it **outside the repository** and pass 
   "monthly_mean_daily_load_kwh": [12 numbers],         // mean kWh per day, Jan..Dec
   "block_load_share": [6 numbers summing to 1],        // load share per 4 h block 00-04 ... 20-24
   "ev": {"kwh_per_event": 20, "events_per_month": [12 numbers], "charge_power_kw": 7.4},
-  "battery": {"capacity_kwh": 20, "max_charge_kw": 8, "max_discharge_kw": 8}   // any BatteryParams field
+  "battery": {"capacity_kwh": 20, "max_charge_kw": 8, "max_discharge_kw": 8},  // any BatteryParams field, e.g. "inverter_ac_kw"
+  "pv_arrays": [{"name": "east", "kwp": 3.0, "azimuth_deg": 90, "tilt_deg": 30}]   // see "PV arrays and shared AC limit"
 }
 ```
 
@@ -334,6 +335,29 @@ write the results of a real calibration inside the repository. Committed results
   errors are synthetic log-normal, not fitted to a real forecaster; the load is synthetic; PF/MPC use the
   simplified top-band-efficiency LP. Older runs are marked SUPERSEDED in `results/REPORT.md`.
 
+## PV arrays and shared AC limit (`results/pv-arrays-2025-*`, `PV_ARRAYS.md`)
+
+* `--pv-array NAME:KWP:AZIMUTH_DEG:TILT_DEG` (repeatable, `--data nl-real`; calibration key `pv_arrays`;
+  azimuth 90 = east, 180 = south, 270 = west) replaces the single `--kwp` array. Per array the
+  plane-of-array irradiance is computed from the snapshot's GHI (Erbs diffuse split, Hay-Davies
+  transposition, Spencer solar position, albedo 0.2; `twin/pvarray.py`), then the same PV model as before
+  (temperature derating, system factor). `frame["pv_kw"]` is the sum; per-array power is in `pvarr_<name>_kw`.
+  Without arrays nothing changes: `--kwp` stays the single array of the snapshot's fixed plane (bit-identical results).
+* Forecast error per array: same causal per-issue rules, error growing with the lead; each array's log error is
+  `sqrt(0.7) * common + sqrt(0.3) * own` noise (`PV_ARRAY_CORR`, clouds hit both roofs); one array = exactly the
+  old single-array forecast. Hook for a multiplicative per-array, per-local-hour correction:
+  `forecast.fit_hourly_bias_correction(actual, forecast, hours)` and `build_nl_real(pv_bias_corr={name: 24 factors})`
+  (unit-tested on synthetic data only; no measured PV exists yet).
+* `--inverter-ac-kw L` (calibration: `battery.inverter_ac_kw`; default off): DC-coupled hybrid inverter whose AC
+  port carries `pv - curtailed - p` (`p` = battery setpoint, + charge) and stays within +-L. Discharge is limited
+  to `L - pv`, grid charging to `pv + L`, PV above what the battery takes plus L is curtailed and reported as
+  `curtailed_kwh` (summary and accounting). Enforced in the simulator and as constraints in the LP, MPC and PF LP
+  (`pv - L <= c - d + cur <= pv + L`). PV and battery efficiencies are already in `pv_kw` and the efficiency bands,
+  so no separate inverter efficiency is applied and degradation stays on the DC discharged energy, counted once.
+  The limit only applies when a battery (the hybrid inverter) is installed: `no_battery` is unlimited.
+* `private_run` takes the same two flags (`--pv-array` replaces `--pv-kwp`) and records only kWp per array
+  and the limit in `meta`; azimuth and tilt are never written out.
+
 ## Private run (orchestrator)
 
 `twin/private_run.py` is a fixed, **offline** entry point for runs with the owner's PRIVATE Home Assistant
@@ -346,7 +370,7 @@ python -m twin.private_run --data /data --out /out
 `--data` / `--out` default to the env vars `TWIN_PRIVATE_DATA` / `TWIN_PRIVATE_OUT`, so `--data /inputs/<name>`
 (a read-only mount outside git) works as well. Other flags: `--year-scenario 2027` (default), `--strategies`
 (default: all except `mpc_milp`), `--degradation-eur-kwh`, `--power-kw`, `--capacity-kwh`, `--pv-kwp` (default 5,
-ASSUMPTION), `--ev-mode include|exclude` (default `include`), `--min-quarters` (90), `--min-segment-days` (3).
+ASSUMPTION), `--pv-array NAME:KWP:AZ:TILT` (repeatable), `--inverter-ac-kw`, `--ev-mode include|exclude` (default `include`), `--min-quarters` (90), `--min-segment-days` (3).
 
 **Expected `/data` layout** (the files of the Alpha EMS integration, copied from HA `.storage`):
 

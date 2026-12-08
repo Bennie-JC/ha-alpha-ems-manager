@@ -46,6 +46,8 @@ RAMP_H = 24.0
 ISSUE_STEPS = 24  # a new forecast issue every 6 h
 H_ISSUE = 240  # steps (60 h) one issue covers
 STREAM_PV, STREAM_LOAD = 1, 2
+STREAM_PV_ARRAY = 100  # + array index: the array-specific part of the PV error
+PV_ARRAY_CORR = 0.7  # share of the PV log-error variance common to all arrays (clouds hit both roofs)
 _EPOCH = pd.Timestamp("2000-01-01", tz="UTC")
 
 
@@ -100,6 +102,62 @@ def pv_issue_forecast(pv, pv_smooth, z, lead_h, kwp: float, bias: float = 0.0, s
     base = (1 - a) * np.asarray(pv, float) + a * np.asarray(pv_smooth, float)
     f = np.minimum(base * np.exp(bias + sig * np.asarray(z, float)), kwp)
     return f, np.minimum(f * np.exp(-Z_P90 * sig), kwp), np.minimum(f * np.exp(Z_P90 * sig), kwp)
+
+
+def pv_arrays_forecast(model: dict, pv_list, smooth_list, block: int, offset0: int, k, day_rel, lead_h, hours=None):
+    """(forecast, p10, p90) summed over the PV arrays of ``model`` (``frame.attrs["pv_forecast"]``).
+
+    Each array gets its own error: ``z_a = sqrt(rho) * z_common + sqrt(1 - rho) * z_own`` (unit
+    variance, independent per issue like the single-array error and growing with the lead the same
+    way). One array uses the common stream only, i.e. exactly the single-array forecast. An optional
+    per-array, per-hour-of-day multiplicative correction (``model["bias_corr"][name]``, 24 values)
+    is applied to the forecast and its quantiles; ``hours`` are the local hours of the targets.
+    """
+    arrays, rho = model["arrays"], float(model.get("array_corr", PV_ARRAY_CORR))
+    z_common = issue_z(model["seed"], STREAM_PV, block, offset0, k, day_rel)
+    corr = model.get("bias_corr") or {}
+    tot = [0.0, 0.0, 0.0]
+    for a, (arr, pv, sm) in enumerate(zip(arrays, pv_list, smooth_list)):
+        if len(arrays) == 1:
+            z = z_common
+        else:
+            z_own = issue_z(model["seed"], STREAM_PV_ARRAY + a, block, offset0, k, day_rel)
+            z = np.sqrt(rho) * z_common + np.sqrt(1 - rho) * z_own
+        parts = pv_issue_forecast(pv, sm, z, lead_h, arr["kwp"], model["bias"], model["scale"], model["shape_mix"])
+        if arr["name"] in corr and hours is not None:
+            f = np.asarray(corr[arr["name"]], float)[np.asarray(hours)]
+            parts = tuple(np.minimum(p * f, arr["kwp"]) for p in parts)
+        tot = [t + p for t, p in zip(tot, parts)]
+    return tuple(tot)
+
+
+def fit_hourly_bias_correction(actual, forecast, hours, min_samples: int = 20, lo: float = 0.5, hi: float = 2.0,
+                               min_kw: float = 0.05) -> np.ndarray:
+    """24 multipliers (per local hour of day) ``sum(actual) / sum(forecast)``, fitted from measured vs forecast PV.
+
+    Only steps with ``forecast > min_kw`` count; an hour with fewer than ``min_samples`` such steps
+    keeps 1.0, and factors are clipped to [lo, hi]. Fit on data from BEFORE the period it is applied to.
+    """
+    a, f, h = np.asarray(actual, float), np.asarray(forecast, float), np.asarray(hours)
+    out = np.ones(24)
+    for hour in range(24):
+        sel = (h == hour) & (f > min_kw) & np.isfinite(a) & np.isfinite(f)
+        if sel.sum() >= min_samples:
+            out[hour] = float(np.clip(a[sel].sum() / f[sel].sum(), lo, hi))
+    return out
+
+
+def pv_arrays_day_ahead_mape(df: pd.DataFrame, model: dict) -> float:
+    pv_list = [df[a["column"]].to_numpy(float) for a in model["arrays"]]
+    sm_list = [smooth_pv(p) for p in pv_list]
+    hours = df.index.tz_localize(None).hour.to_numpy()
+
+    def make(sl, j, day_rel, block):
+        return pv_arrays_forecast(
+            model, [p[sl] for p in pv_list], [s[sl] for s in sm_list], block, 0, j, day_rel, j * 0.25, hours[sl]
+        )[0]
+
+    return _day_ahead_mape(df.index, df["pv_kw"].to_numpy(float), make)
 
 
 def load_issue_forecast(base, z, lead_h, scale: float = 1.0, near: float = LOAD_S_NEAR, far: float = LOAD_S_FAR):

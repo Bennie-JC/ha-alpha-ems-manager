@@ -14,10 +14,11 @@ import pandas as pd
 
 from .calibration import apply_load
 from .forecast import (
-    PV_SHAPE_MIX, load_daily_mape, load_day_ahead_mape, load_forecast, pv_day_ahead_mape, pv_forecast,
-    pv_issue_forecast, smooth_pv,
+    PV_ARRAY_CORR, PV_SHAPE_MIX, load_daily_mape, load_day_ahead_mape, load_forecast, pv_arrays_day_ahead_mape,
+    pv_day_ahead_mape, pv_forecast, pv_issue_forecast, smooth_pv,
 )
 from .frame import DEFAULT_TZ, validate_frame
+from .pvarray import PVArray, parse_pv_arrays, poa_irradiance
 from .synthetic import generate_load
 
 DATA_DIR = Path(__file__).resolve().parents[1] / "data"
@@ -104,6 +105,35 @@ def pv_from_irradiance(gti_wm2, temp_c, params: PVParams = PVParams()) -> np.nda
     return np.clip(pv, 0.0, params.kwp)
 
 
+def pv_array_power(arrays, ghi_wm2, temp_c, idx) -> dict:
+    """Per array: PV power (kW) from the plane-of-array irradiance of its own orientation, keyed by column."""
+    return {
+        a.column: pv_from_irradiance(
+            poa_irradiance(ghi_wm2, idx, a.azimuth_deg, a.tilt_deg), temp_c,
+            PVParams(kwp=a.kwp, tilt_deg=a.tilt_deg, azimuth_deg=a.azimuth_deg),
+        )
+        for a in arrays
+    }
+
+
+def pv_arrays_forecast_columns(arrays, per_array, seed, bias, scale, shape_mix, corr, bias_corr=None):
+    """Noise-free day-ahead shape columns (sum over arrays) and the ``attrs["pv_forecast"]`` model
+    from which ``Info.forecasts`` draws the per-array, per-issue errors."""
+    n = len(next(iter(per_array.values())))
+    f = p10 = p90 = np.zeros(n)
+    for a in arrays:
+        fa, la, ha = pv_issue_forecast(
+            per_array[a.column], smooth_pv(per_array[a.column]), np.zeros(n), np.full(n, 24.0), a.kwp, 0.0, 0.0, shape_mix
+        )
+        f, p10, p90 = f + fa, p10 + la, p90 + ha
+    model = {
+        "seed": seed, "kwp": sum(a.kwp for a in arrays), "bias": bias, "scale": scale, "shape_mix": shape_mix,
+        "arrays": [{"name": a.name, "kwp": a.kwp, "column": a.column} for a in arrays], "array_corr": corr,
+        "bias_corr": {k: np.asarray(v, float) for k, v in (bias_corr or {}).items()},
+    }
+    return f, p10, p90, model
+
+
 def build_nl_real(
     prices_path=None,
     weather_path=None,
@@ -121,8 +151,19 @@ def build_nl_real(
     load_lag_days: int = 2,
     tz: str = DEFAULT_TZ,
     calibration=None,
+    pv_arrays=None,
+    pv_array_corr: float = PV_ARRAY_CORR,
+    pv_bias_corr: dict | None = None,
 ) -> pd.DataFrame:
-    """Real prices + weather-based PV + synthetic load, with forecast columns."""
+    """Real prices + weather-based PV + synthetic load, with forecast columns.
+
+    ``pv_arrays`` (PVArray objects, ``NAME:KWP:AZ:TILT`` strings or dicts; default: the calibration's
+    ``pv_arrays``) switches PV from the snapshot's fixed plane (one array of ``pv.kwp``) to one
+    plane-of-array model per array; ``frame["pv_kw"]`` is then their sum, the per-array power is in
+    ``pvarr_<name>_kw`` and the forecast error is generated per array (``pv_array_corr`` = share of
+    the log-error variance common to all arrays). ``pv_bias_corr`` maps array name -> 24 hourly
+    multipliers applied to that array's forecast (see ``forecast.fit_hourly_bias_correction``).
+    """
     spot = load_price_snapshot(prices_path or latest_snapshot("prices"))
     wx = load_weather_snapshot(weather_path or latest_snapshot("weather"))
     idx = spot.index.intersection(wx.index).tz_convert(tz)
@@ -131,16 +172,32 @@ def build_nl_real(
     last = (idx[-1] + pd.Timedelta(minutes=15)).normalize()
     idx = idx[(idx >= first) & (idx < last)]
     spot, wx = spot.reindex(idx), wx.reindex(idx)
-    pv_kw = pv_from_irradiance(wx["gti_wm2"], wx["temp_c"], pv)
+    if pv_arrays is None and calibration is not None:
+        pv_arrays = calibration.pv_arrays
+    arrays = parse_pv_arrays(pv_arrays)
     temp = wx["temp_c"].to_numpy()
+    if arrays:
+        if pv_error_mode != "issue":
+            raise ValueError("PV arrays need pv_error_mode='issue'")
+        per_array = pv_array_power(arrays, wx["ghi_wm2"].to_numpy(), temp, idx)
+        pv_kw = np.sum(list(per_array.values()), axis=0)
+    else:
+        pv_kw = pv_from_irradiance(wx["gti_wm2"], wx["temp_c"], pv)
     load = generate_load(idx, temp, seed=seed, annual_load_kwh=annual_load_kwh)
     load = apply_load(idx, load, calibration, seed=seed)  # optional private calibration
     df = pd.DataFrame(
         {"load_kw": load, "pv_kw": pv_kw, "spot_eur_kwh": spot.to_numpy(), "temp_c": temp}, index=idx
     )
+    if arrays:
+        for col, v in per_array.items():
+            df[col] = v
     quality = {}
     if pv_error_mode == "static":
         f, p10, p90 = pv_forecast(pv_kw, pv.kwp, seed, pv_bias, pv_sigma_day, pv_sigma_step)
+    elif pv_error_mode == "issue" and arrays:
+        f, p10, p90, df.attrs["pv_forecast"] = pv_arrays_forecast_columns(
+            arrays, per_array, seed, pv_bias, pv_error_scale, pv_shape_mix, pv_array_corr, pv_bias_corr
+        )
     elif pv_error_mode == "issue":
         # columns = noise-free day-ahead shape; Info.forecasts draws the per-issue errors
         f, p10, p90 = pv_issue_forecast(pv_kw, smooth_pv(pv_kw), np.zeros(len(df)), np.full(len(df), 24.0), pv.kwp, 0.0, 0.0, pv_shape_mix)
@@ -162,7 +219,9 @@ def forecast_quality(df: pd.DataFrame) -> dict:
     """Day-ahead (issued 12:00 the day before) daily-energy MAPE of the PV and load forecasts."""
     q = {}
     pvm, lm = df.attrs.get("pv_forecast"), df.attrs.get("load_forecast")
-    if pvm:
+    if pvm and "arrays" in pvm:
+        q["pv_day_ahead_daily_mape_pct"] = pv_arrays_day_ahead_mape(df, pvm)
+    elif pvm:
         q["pv_day_ahead_daily_mape_pct"] = pv_day_ahead_mape(
             df["pv_kw"], pvm["kwp"], pvm["seed"], pvm["bias"], pvm["scale"], pvm["shape_mix"]
         )

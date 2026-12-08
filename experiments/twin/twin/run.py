@@ -17,6 +17,7 @@ from .battery import BatteryParams
 from .calibration import NONE_LABEL, battery_params, load_calibration
 from .realdata import forecast_quality
 from .loaders import load_data
+from .pvarray import parse_pv_arrays
 from .simulator import simulate
 from .strategies import MPC, NoBattery, PerfectForesightLP, PriceThresholdRBC, SelfConsumption
 from .tariff import TariffParams
@@ -56,16 +57,23 @@ def pct(v) -> str:
 def markdown_table(summary: dict) -> str:
     head = (
         "| Strategy | Net cost € | Degradation € | Total € | End SoC kWh | SoC-adj. total € | "
-        "Savings vs no_battery € | % of PF savings | Import kWh | Export kWh | Cycles |"
+        "Savings vs no_battery € | % of PF savings | Import kWh | Export kWh | Curtailed kWh | Cycles |"
     )
-    rows = [head, "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+    rows = [head, "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     for name, s in summary["strategies"].items():
         rows.append(
             f"| {name} | {s['net_cost_eur']:.2f} | {s['degradation_eur']:.2f} | {s['total_cost_eur']:.2f} | "
             f"{s['end_soc_kwh']:.2f} | {s['soc_adjusted_total_eur']:.2f} | "
-            f"{s['savings_vs_no_battery_eur']:.2f} | {pct(s['pf_captured_pct'])} | {s['import_kwh']:.1f} | {s['export_kwh']:.1f} | {s['cycles']:.1f} |"
+            f"{s['savings_vs_no_battery_eur']:.2f} | {pct(s['pf_captured_pct'])} | {s['import_kwh']:.1f} | {s['export_kwh']:.1f} | {s.get('curtailed_kwh', 0.0):.1f} | {s['cycles']:.1f} |"
         )
     return "\n".join(rows)
+
+
+def share_pv(frame, h0: int, h1: int) -> float:
+    """Share (%) of the frame's PV energy produced between local hours h0 and h1."""
+    h = frame.index.tz_localize(None).hour
+    tot = float(frame["pv_kw"].sum())
+    return round(100 * float(frame["pv_kw"][(h >= h0) & (h < h1)].sum()) / tot, 2) if tot > 0 else 0.0
 
 
 def main(argv=None) -> int:
@@ -76,6 +84,10 @@ def main(argv=None) -> int:
     ap.add_argument("--year", type=int, default=2025)
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--kwp", type=float, default=5.0)
+    ap.add_argument("--pv-array", action="append", default=[], metavar="NAME:KWP:AZIMUTH_DEG:TILT_DEG",
+                    help="repeatable (nl-real only): one PV array, azimuth 90 = east, 180 = south, 270 = west; "
+                    "replaces --kwp and the calibration's pv_arrays")
+    ap.add_argument("--inverter-ac-kw", type=float, help="shared AC limit (kW) of the hybrid inverter for PV and battery (default: off)")
     ap.add_argument("--rbc-quarters", type=int, default=16, help="rbc_price_threshold: N cheapest quarters")
     ap.add_argument("--terminal-frac", type=float, default=0.8, help="MPC terminal value fraction")
     ap.add_argument("--calibration", help="private calibration JSON outside the repo (or env TWIN_CALIBRATION)")
@@ -106,10 +118,15 @@ def main(argv=None) -> int:
     out = Path(args.out)
     if cal and cal.is_real and out.resolve().is_relative_to(REPO_ROOT):
         raise SystemExit("refusing to write results of a real calibration inside the repository (privacy); use --out outside it")
+    arrays = parse_pv_arrays(args.pv_array)
+    if arrays and args.data != "nl-real":
+        raise SystemExit("--pv-array needs --data nl-real")
+    if cal and cal.pv_arrays and args.data != "nl-real":
+        raise SystemExit("the calibration's pv_arrays need --data nl-real")
     kwargs = {"year": args.year, "seed": args.seed, "kwp": args.kwp, "annual_load_kwh": args.annual_load_kwh}
     if args.data == "nl-real":
         kwargs.update(
-            calibration=cal, pv_error_mode=args.pv_error_mode, pv_error_scale=args.pv_error_scale,
+            calibration=cal, pv_arrays=arrays or None, pv_error_mode=args.pv_error_mode, pv_error_scale=args.pv_error_scale,
             pv_shape_mix=args.pv_shape_mix, load_error_mode=args.load_error_mode, load_error_scale=args.load_error_scale,
         )
     frame = load_data(
@@ -125,6 +142,8 @@ def main(argv=None) -> int:
     over = {k: v for k, v in {"capacity_kwh": args.capacity_kwh, "degradation_eur_kwh": args.degradation_eur_kwh}.items() if v is not None}
     if args.power_kw is not None:
         over.update(max_charge_kw=args.power_kw, max_discharge_kw=args.power_kw)
+    if args.inverter_ac_kw is not None:
+        over["inverter_ac_kw"] = args.inverter_ac_kw
     battery = replace(battery, **over)
     tariff = TariffParams.scenario(args.scenario)
 
@@ -165,6 +184,10 @@ def main(argv=None) -> int:
         "data": args.data,
         "period": [str(frame.index[0]), str(frame.index[-1])],
         "steps": len(frame),
+        "pv_arrays": [a.__dict__ for a in (arrays or (cal.pv_arrays if cal else ()))] or "single array from --kwp (snapshot plane)",
+        "pv_year_kwh": round(float(frame["pv_kw"].sum() * 0.25), 1),
+        "pv_share_before_10_pct": share_pv(frame, 0, 10),
+        "pv_share_after_16_pct": share_pv(frame, 16, 24),
         "battery": {k: (v if v != float("inf") else "inf") for k, v in battery.__dict__.items()},
         "tariff": tariff.__dict__,
         "external_files_sha256": {f: __import__("hashlib").sha256(Path(f).read_bytes()).hexdigest() for f in (args.file, args.mapping) if f} or "none",

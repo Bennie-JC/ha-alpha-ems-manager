@@ -23,6 +23,12 @@ band curve is convex in the stored-energy sense, which a plain LP would exploit 
 the wrong order. The simulator re-evaluates the schedule with the true bands, so
 reported results are always the real-model outcome.
 
+Shared inverter limit (``battery.inverter_ac_kw = L``, DC-coupled hybrid): a curtailment variable
+``cur`` in [0, pv] enters the balance (``imp - exp = load + standby - (pv - cur) + c - d``) and the
+AC port ``pv - cur - c + d`` is held within +-L:  ``pv - L <= c - d + cur <= pv + L``. This limits
+discharge to the room PV leaves, grid charging to ``pv + L`` and makes PV above that clipped
+(``cur``), exactly the rules the simulator enforces.
+
 Net metering (2026 scenario): variable ``nm_t <= exp_t`` with
 ``sum(nm in year) <= sum(imp in year)`` and credit ``(p_imp_t - p_exp_t) * nm_t``;
 the LP therefore picks the most valuable exports to net (slightly optimistic compared
@@ -83,6 +89,9 @@ def solve_schedule(
     col = 5 * n
     NM = np.arange(n) + col if netting else None
     col += n if netting else 0
+    limit = battery.inverter_ac_kw
+    CUR = np.arange(n) + col if limit is not None else None
+    col += n if limit is not None else 0
     Z = np.arange(n) + col if binary else None
     ncol = col + (n if binary else 0)
 
@@ -100,6 +109,9 @@ def solve_schedule(
         cost[SOC[-1]] -= terminal_value  # EUR per DC kWh left in the battery
     if netting:
         cost[NM] = -DT_H * (p_imp - p_exp)
+    if limit is not None:
+        cost[CUR] = 1e-7  # tie-break: only curtail when it is needed or pays
+        upper[CUR] = np.asarray(pv, float)
     if binary:
         upper[Z] = 1.0
 
@@ -108,6 +120,8 @@ def solve_schedule(
     # balance rows 0..n-1:  c - d - imp + exp = pv - load - sb
     for cols, val in ((C, 1.0), (D, -1.0), (IMP, -1.0), (EXP, 1.0)):
         r.append(t), c_.append(cols), v.append(np.full(n, val))
+    if limit is not None:
+        r.append(t), c_.append(CUR), v.append(np.ones(n))
     rhs = pv - load - sb
     rlo.append(rhs), rup.append(rhs)
     # soc rows n..2n-1:  soc_t - soc_{t-1} - eff_c*dt*c + dt/eff_d*d = (soc0 if t==0)
@@ -119,6 +133,11 @@ def solve_schedule(
     rhs[0] = soc0
     rlo.append(rhs), rup.append(rhs)
     nrow = 2 * n
+    if limit is not None:  # pv - L <= c - d + cur <= pv + L
+        for cols, val in ((C, 1.0), (D, -1.0), (CUR, 1.0)):
+            r.append(nrow + t), c_.append(cols), v.append(np.full(n, val))
+        rlo.append(np.asarray(pv, float) - limit), rup.append(np.asarray(pv, float) + limit)
+        nrow += n
     if netting:
         r.append(nrow + t), c_.append(NM), v.append(np.ones(n))  # nm - exp <= 0
         r.append(nrow + t), c_.append(EXP), v.append(-np.ones(n))
@@ -169,7 +188,8 @@ def solve_schedule(
         raise RuntimeError(f"HiGHS status: {status}")
     c, d = np.clip(sol[C], 0, None), np.clip(sol[D], 0, None)
     simult = int(np.sum((c > 1e-6) & (d > 1e-6)))
-    return c, d, {"status": status, "solve_time_s": elapsed, "objective": h.getInfo().objective_function_value, "simultaneous_steps": simult}
+    cur = np.clip(sol[CUR], 0, None) if limit is not None else np.zeros(n)
+    return c, d, {"curtailed": cur, "status": status, "solve_time_s": elapsed, "objective": h.getInfo().objective_function_value, "simultaneous_steps": simult}
 
 
 class PerfectForesightLP(Strategy):
