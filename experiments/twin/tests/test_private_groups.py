@@ -72,9 +72,9 @@ def test_guard_rejects_profiles_dates_and_ids():
         pg.check_group_output({"a": "sensor.thing"})
     with pytest.raises(ValueError):
         pg.check_group_output({"a": "Meter_AA_secret_a"}, forbidden=["aa_secret_a"])
-    pg.check_group_output({"month": {"2026-03": 1.0}, "l": [1] * 24})
+    pg.check_group_output({"month": {"2026-03": 1.0}, "l": [1] * 13})
     with pytest.raises(ValueError):
-        check_output({"x": list(range(25))})
+        check_output({"x": list(range(14))})
 
 
 @pytest.fixture(scope="module")
@@ -178,3 +178,9 @@ def test_night_test_insufficient_is_not_scored(tmp_path):
     ev = res["inference"]["evidence"]["group_1"]
     assert ev["night_test_status"] == "insufficient" and "night_rises_on_hot_days" not in ev and ev["tests_scored"] == 2
     assert res["groups"]["group_1"]["seasonal_response"]["cooling_may_sep"]["status"] == "insufficient"
+
+
+def test_group_guard_applies_hardened_output_rules():
+    for bad in ({"x": [0.1] * 24}, {"x": {str(i): 1.0 for i in range(13)}}, {"d": "20250110"}, {"t": 1736467200}):
+        with pytest.raises(ValueError):
+            pg.check_group_output(bad)

@@ -44,7 +44,18 @@ FILL_LIMIT = 8  # quarters: interior gaps up to 2 h inside an included day are i
 # HA entity ids look like ``domain.object_id`` (sensor.x, number.x, input_boolean.x, ...): reject any such token
 ENTITY_TOKEN = re.compile(r"[a-z_]+\.[a-z0-9_]+", re.I)  # no lookbehind: "1sensor.x" must match too
 MIN_MONTH_DAYS = 5  # monthly rows with fewer included days are not shown (counted only)
-MAX_LIST = 24  # the output guard rejects lists of ANY element type longer than this (no raw series, no per-day strings)
+# Output-guard caps (lesson 705447b7). Measured on the fixture runs of private_run and private_groups: longest list 6,
+# most keys in one dict 20, most leaf values in one output 281. Legitimate maxima by design: 12 months, 7 temperature
+# bins, 4 day blocks, so MAX_LIST sits just above 12 and a 24-value hourly profile (or 96 quarters) cannot pass.
+MAX_LIST = 13  # lists of ANY element type longer than this are refused (no raw series, no per-day strings)
+MAX_DICT_KEYS = 40  # keys per dict (fixture max 20)
+MAX_LEAVES = 1500  # leaf values in one whole output (fixture max 281; a real 12-month run has a few times that)
+MAX_INDEX_KEYS = 12  # more pure-integer / h<N> / q<N> keys in one dict look like an hourly or quarterly profile
+INDEX_KEY = re.compile(r"(?:[hq])?\d+", re.I)
+DATE_COMPACT = re.compile(r"\b\d{8}\b")  # YYYYMMDD
+DATE_SLASH = re.compile(r"\b\d{1,2}/\d{1,2}/\d{2,4}\b")
+EPOCH_RANGES = ((946_684_800, 4_102_444_800), (946_684_800_000, 4_102_444_800_000))  # 2000..2100 in s and ms
+EPOCH_OK_KEYS: frozenset = frozenset()  # keys that may hold an int in the epoch ranges (none today)
 
 
 # ---------------------------------------------------------------- guards
@@ -57,18 +68,39 @@ def inside_git_worktree(path: Path) -> bool:
 
 
 def check_output(obj, trail="") -> None:
-    """Refuse to write anything that looks like a raw series or a sensor reference."""
+    """Refuse to write anything that looks like a raw series, a date, or a sensor reference.
+
+    Errors name only the path and the rule, never the offending value."""
+    leaves = _walk_output(obj, trail, "")
+    if leaves > MAX_LEAVES:
+        raise ValueError(f"refusing to write {leaves} values (more than {MAX_LEAVES}) in one output")
+
+
+def _walk_output(obj, trail: str, key: str) -> int:
+    """Check ``obj`` recursively; returns its number of leaf values. ``key`` is the dict key that holds ``obj``."""
     if isinstance(obj, dict):
+        if len(obj) > MAX_DICT_KEYS:
+            raise ValueError(f"refusing to write a dict of {len(obj)} keys at {trail}")
+        if sum(1 for k in obj if INDEX_KEY.fullmatch(str(k))) > MAX_INDEX_KEYS:
+            raise ValueError(f"refusing to write a dict with index-like keys at {trail}")
+        n = 0
         for k, v in obj.items():
-            check_output(k, trail)
-            check_output(v, f"{trail}/{k}")
-    elif isinstance(obj, (list, tuple)):
+            _walk_output(k, trail, "")
+            n += _walk_output(v, f"{trail}/{k}", str(k))
+        return n
+    if isinstance(obj, (list, tuple)):
         if len(obj) > MAX_LIST:
             raise ValueError(f"refusing to write a list of {len(obj)} values at {trail}")
-        for v in obj:
-            check_output(v, trail)
-    elif isinstance(obj, str) and (ENTITY_TOKEN.search(obj) or obj == "bd"):
-        raise ValueError(f"refusing to write an entity reference at {trail}")
+        return sum(_walk_output(v, trail, key) for v in obj)
+    if isinstance(obj, str):
+        if ENTITY_TOKEN.search(obj) or obj == "bd":
+            raise ValueError(f"refusing to write an entity reference at {trail}")
+        if DATE_COMPACT.search(obj) or DATE_SLASH.search(obj):
+            raise ValueError(f"refusing to write a date at {trail}")
+    elif isinstance(obj, int) and not isinstance(obj, bool) and key not in EPOCH_OK_KEYS:
+        if any(lo <= obj < hi for lo, hi in EPOCH_RANGES):
+            raise ValueError(f"refusing to write an epoch timestamp at {trail}")
+    return 1
 
 
 def git_commit() -> str:
