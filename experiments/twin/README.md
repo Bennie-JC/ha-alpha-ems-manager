@@ -252,3 +252,24 @@ use the SoC-adjusted total.**
   cheapest N (=16) quarters of the known horizon (N capped at a quarter of it) and
   `mean(top-N price)·η_c·η_d − price − degradation > 0`; otherwise self-consumption (the
   "discharge in the most expensive quarters" rule coincides with the self-consumption fallback).
+
+## Optional household calibration (private, never committed)
+
+A real calibration is private data: keep it **outside the repository** and pass it with
+`--calibration /path/cal.json` or `TWIN_CALIBRATION=/path/cal.json`. Only
+`calibration.example.json` (generic values) is in the repo. Schema (all keys optional):
+
+```json
+{
+  "monthly_mean_daily_load_kwh": [12 numbers],         // mean kWh per day, Jan..Dec
+  "block_load_share": [6 numbers summing to 1],        // load share per 4 h block 00-04 ... 20-24
+  "ev": {"kwh_per_event": 20, "events_per_month": [12 numbers], "charge_power_kw": 7.4},
+  "battery": {"capacity_kwh": 20, "max_charge_kw": 8, "max_discharge_kw": 8}   // any BatteryParams field
+}
+```
+
+It rescales the synthetic base load of `--data nl-real` (4 alternating block/month passes), adds the
+separate EV load (seeded evening events) and overrides battery parameters (the CLI flags
+`--capacity-kwh`, `--power-kw`, `--degradation-eur-kwh` are applied on top of it). Every `summary.json` has
+`"calibration"`: the sha256 of the calibration file used, or `"none/example"`. The CLI refuses to
+write the results of a real calibration inside the repository. Committed results use no calibration.

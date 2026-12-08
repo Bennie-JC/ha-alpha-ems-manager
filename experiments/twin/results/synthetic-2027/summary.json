@@ -29,6 +29,7 @@
     "soc_min_frac": 0.2,
     "standby_w": 40.0
   },
+  "calibration": "none/example",
   "data": "synthetic",
   "period": [
     "2025-01-01 00:00:00+01:00",
