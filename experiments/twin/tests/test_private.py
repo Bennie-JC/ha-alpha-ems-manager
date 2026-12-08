@@ -46,7 +46,7 @@ def test_end_to_end_on_fixture(run_out, results):
     assert a["self_consumption"] == b["self_consumption"] and a["perfect_foresight_lp"] == b["perfect_foresight_lp"]
     assert results["meta"]["pv_source"] == "modelled"
     assert results["meta"]["git_commit"]
-    assert set(results["meta"]["input_sha256"]) >= {"learning", "forecast.2026-10", "forecast_index", "public:prices_snapshot"}
+    assert set(results["meta"]["input_sha256"]) >= {"learning", "forecast_2026-10", "forecast_index", "public:prices_snapshot"}
     assert results["meta"]["input_sha256"]["learning"] == pdta.sha256_file(next(FIX.glob("ha_storage/*.learning")))
     assert results["meta"]["months"] == ["2026-10"]
     assert results["monthly"]["twin_forecast"]["mpc_lp"]["2026-10"]["savings_vs_no_battery_eur"] is not None
@@ -126,7 +126,7 @@ def test_output_guard_rejects_series_and_sensor_strings():
     private_run.check_output({"a": list(range(24)), "b": "ok"})
     with pytest.raises(ValueError, match="numeric list"):
         private_run.check_output({"x": {"y": [0.1] * 25}})
-    with pytest.raises(ValueError, match="sensor"):
+    with pytest.raises(ValueError, match="entity reference"):
         private_run.check_output({"x": ["Sensor.foo"]})
 
 
@@ -220,4 +220,62 @@ def test_stats_csv_source_with_mapping(tmp_path):
     (root / "mapping.json").write_text(json.dumps(yaml.safe_load((Path(__file__).parent / "fixtures" / "ha_statistics_mapping.yaml").read_text())))
     data, extra = private_run.load_sources(root, 90)
     assert {"load_kw", "pv_kw"} <= set(extra["stats"].columns)
-    assert {"ha_stats[0]", "mapping.json"} <= set(data.hashes)
+    assert {"ha_stats[0]", "mapping_json"} <= set(data.hashes)
+
+
+# ---- privacy hardening and energy signature
+@pytest.mark.parametrize("bad", ["number.x", "switch.y", "input_boolean.z", "Sensor.foo", "see switch.y_2 here", "binary_sensor.door"])
+def test_output_guard_rejects_entity_id_tokens(bad):
+    with pytest.raises(ValueError, match="entity reference"):
+        private_run.check_output({"k": bad})
+    with pytest.raises(ValueError, match="entity reference"):
+        private_run.check_output({bad: 1})
+    with pytest.raises(ValueError, match="entity reference"):
+        private_run.check_output(f"# text {bad}\n")
+
+
+def test_output_guard_allows_normal_strings():
+    private_run.check_output({"a": "nl_day_ahead_2024-01-01_2026-12-08_fetched-2026-12-08.csv", "b": "mpc_lp", "c": "0.21 EUR", "d": "twin_forecast"})
+
+
+def test_unknown_forecast_item_keys_are_only_counted():
+    item = {"iat": "2026-10-01T10:00:00+02:00", "p": [0.1] * 96, "bd": "x", "secret_name_a": 1, "secret_name_b": 2, "ctx": {}}
+    _, st = pdta.parse_forecasts({"2026-10-02": {"s": [item]}})
+    assert st["keys_seen"] == ["ctx", "iat", "p"] and st["unknown_keys"] == 3
+    assert "secret_name" not in json.dumps(st)
+
+
+def test_fixture_output_reports_known_keys_and_counts_only(results):
+    c = results["coverage"]
+    assert c["forecast_item_keys"] == ["ctx", "f", "h", "iat", "n", "p"]
+    assert c["forecast_files"]["forecast_2026-10"]["unknown_keys"] == 1  # the bd field, counted not named
+
+
+def test_monthly_rows_with_few_days_are_hidden_and_counted():
+    def daily(dates):
+        return pd.DataFrame({"grid_cost_eur": 1.0, "degradation_eur": 0.0}, index=pd.Index(dates, name="date"))
+
+    dates = [f"2026-10-{d:02d}" for d in range(1, 8)] + [f"2026-11-{d:02d}" for d in range(1, 5)]  # 7 days, 4 days
+    out, hidden = private_run.monthly({"no_battery": daily(dates), "x": daily(dates)})
+    assert list(out["x"]) == ["2026-10"] and hidden == 1
+
+
+def test_signature_recovers_known_coefficients():
+    from twin.signature import fit_signature
+
+    rng = np.random.default_rng(3)
+    t = rng.uniform(-2, 30, 300)
+    y = 6.0 + 0.9 * np.maximum(0, 15 - t) + 0.4 * np.maximum(0, t - 22) + rng.normal(0, 0.1, 300)
+    s = fit_signature(t, y, subset=t > 10)
+    assert s["base_kwh_day"] == pytest.approx(6.0, abs=0.2) and s["heating_kwh_per_k_day"] == pytest.approx(0.9, abs=0.03)
+    assert s["cooling_kwh_per_k_day"] == pytest.approx(0.4, abs=0.05)
+    assert s["tb_heating_c"] == pytest.approx(15, abs=1) and s["tb_cooling_c"] == pytest.approx(22, abs=1)
+    assert s["r2"] > 0.99 and s["days"] == 300 and s["resid_mape_pct"] < 3 and s["loo_mape_pct"] < 3
+    assert s["subset_days"] == int((t > 10).sum())
+    assert fit_signature([1, 2], [5, 6])["note"]
+
+
+def test_fixture_run_reports_energy_signature_aggregates(results):
+    sig = results["energy_signature"]
+    assert sig["days"] == 11 and {"base_kwh_day", "r2", "resid_mape_pct", "loo_mape_pct", "integration_forecast_mape_pct"} <= set(sig)
+    assert results["monthly_hidden_months"] == 0

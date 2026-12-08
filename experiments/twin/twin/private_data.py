@@ -39,6 +39,8 @@ log = logging.getLogger("twin.private")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 MIN_QUARTERS = 90  # a day with fewer measured quarters is excluded
 DAY_KEYS = ("d", "date", "day")
+# Key names of an issued-forecast item that may be reported by name; any other key is only counted.
+KNOWN_ITEM_KEYS = frozenset({"iat", "n", "h", "p", "f", "ctx", "fp", "mv", "mp", "s"})
 
 
 @dataclass
@@ -199,7 +201,7 @@ def _spread_daily_ev(m: np.ndarray, e_kwh: float) -> np.ndarray:
 
 def parse_forecasts(payload):
     """Forecast store -> ({date: [(issued_at_utc, [96 kWh])]}, stats). The ``bd`` field is never read."""
-    out, stats = {}, {"issues": 0, "issues_without_day": 0, "issues_bad": 0, "keys_seen": set()}
+    out, stats = {}, {"issues": 0, "issues_without_day": 0, "issues_bad": 0, "keys_seen": set(), "unknown_keys": set()}
     for trail, d in _walk(payload):
         s = d.get("s")
         if not (isinstance(s, list) and s and all(isinstance(x, dict) for x in s) and any("iat" in x and "p" in x for x in s)):
@@ -208,7 +210,8 @@ def parse_forecasts(payload):
         for item in s:
             if "iat" not in item or not isinstance(item.get("p"), list):
                 continue
-            stats["keys_seen"].update(k for k in item if k != "bd")
+            stats["keys_seen"].update(k for k in item if k in KNOWN_ITEM_KEYS)
+            stats["unknown_keys"].update(k for k in item if k not in KNOWN_ITEM_KEYS)  # names are never reported
             iat = _to_utc(item["iat"])
             p = [(_num(v) if _num(v) is not None else float("nan")) for v in item["p"]]
             if iat is None or not p:
@@ -219,6 +222,7 @@ def parse_forecasts(payload):
                 out.setdefault(day, []).append((iat, p))
                 stats["issues"] += 1
     stats["keys_seen"] = sorted(stats["keys_seen"])
+    stats["unknown_keys"] = len(stats["unknown_keys"])  # count only
     return out, stats
 
 
@@ -259,14 +263,14 @@ def load_ha_storage(root, min_quarters: int = MIN_QUARTERS) -> PrivateData:
     cov["learning"] = st
     log.info("learning: %s", st)
     for p in _find(base, r"\.forecast\.\d{4}-\d{2}$"):
-        role = "forecast." + p.name.rsplit(".", 1)[1]
+        role = "forecast_" + p.name.rsplit(".", 1)[1]
         data.hashes[role] = sha256_file(p)
         issues, fst = parse_forecasts(read_store(p))
         for day, items in issues.items():
             data.issues.setdefault(day, []).extend(items)
-        cov.setdefault("forecast_files", {})[role] = {k: v for k, v in fst.items() if k != "keys_seen"}
+        cov.setdefault("forecast_files", {})[role] = {k: v for k, v in fst.items() if k != "keys_seen"}  # incl. the count of unknown keys
         cov["forecast_item_keys"] = sorted(set(cov.get("forecast_item_keys", [])) | set(fst["keys_seen"]))
-        log.info("%s: %d issues, keys %s", role, fst["issues"], fst["keys_seen"])
+        log.info("%s: %d issues, known keys %s, %d unknown keys", role, fst["issues"], fst["keys_seen"], fst["unknown_keys"])
     for p in _find(base, r"\.forecast_index$"):
         data.hashes["forecast_index"] = sha256_file(p)
         data.forecast_index.update(parse_forecast_index(read_store(p)))

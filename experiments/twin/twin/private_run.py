@@ -14,6 +14,7 @@ import argparse
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 from argparse import Namespace
@@ -39,6 +40,9 @@ FORECAST_DEPENDENT = ("mpc_lp", "mpc_milp")  # the only strategies whose result 
 VARIANTS = ("twin_forecast", "integration_forecast")
 SEED = 42
 FILL_LIMIT = 8  # quarters: interior gaps up to 2 h inside an included day are interpolated (and reported)
+# HA entity ids look like ``domain.object_id`` (sensor.x, number.x, input_boolean.x, ...): reject any such token
+ENTITY_TOKEN = re.compile(r"(?<![A-Za-z0-9])[a-z_]+\.[a-z0-9_]+", re.I)
+MIN_MONTH_DAYS = 5  # monthly rows with fewer included days are not shown (counted only)
 MAX_LIST = 24  # the output guard rejects numeric lists longer than this (no raw series)
 
 
@@ -62,8 +66,8 @@ def check_output(obj, trail="") -> None:
             raise ValueError(f"refusing to write a numeric list of {len(obj)} values at {trail}")
         for v in obj:
             check_output(v, trail)
-    elif isinstance(obj, str) and ("sensor." in obj.lower() or obj == "bd"):
-        raise ValueError(f"refusing to write a sensor reference at {trail}")
+    elif isinstance(obj, str) and (ENTITY_TOKEN.search(obj) or obj == "bd"):
+        raise ValueError(f"refusing to write an entity reference at {trail}")
 
 
 def git_commit() -> str:
@@ -92,7 +96,7 @@ def load_sources(root: Path, min_quarters: int) -> tuple[PrivateData, dict]:
         extra["stats"] = extra["stats"][~extra["stats"].index.duplicated()]
         for i, c in enumerate(csvs):
             data.hashes[f"ha_stats[{i}]"] = sha256_file(c)
-        data.hashes["mapping.json"] = sha256_file(mapping)
+        data.hashes["mapping_json"] = sha256_file(mapping)
     return data, extra
 
 
@@ -186,21 +190,26 @@ def finish(summaries: dict, dailies: dict) -> dict:
     return out
 
 
-def monthly(dailies: dict) -> dict:
-    """Per month and strategy: grid cost + degradation (NOT SoC-adjusted, no fixed costs) and savings vs no_battery."""
-    cost = {}
+def monthly(dailies: dict, min_days: int = MIN_MONTH_DAYS) -> tuple[dict, int]:
+    """Per month and strategy: grid cost + degradation (NOT SoC-adjusted, no fixed costs) and savings vs no_battery.
+    Months with fewer than ``min_days`` included days are left out; their number is returned."""
+    cost, ndays = {}, {}
     for name, d in dailies.items():
-        m = (d["grid_cost_eur"] + d["degradation_eur"]).groupby(d.index.str[:7]).sum()
-        cost[name] = m
+        cost[name] = (d["grid_cost_eur"] + d["degradation_eur"]).groupby(d.index.str[:7]).sum()
+        ndays[name] = d.groupby(d.index.str[:7]).size()
+    first = next(iter(ndays.values()))
+    hidden = int((first < min_days).sum())
     out = {}
     for name, m in cost.items():
         out[name] = {}
         for month, v in m.items():
+            if ndays[name][month] < min_days:
+                continue
             row = {"cost_eur": round(float(v), 4)}
             if "no_battery" in cost:
                 row["savings_vs_no_battery_eur"] = round(float(cost["no_battery"][month] - v), 4)
             out[name][month] = row
-    return out
+    return out, hidden
 
 
 # ---------------------------------------------------------------- statistics
@@ -262,6 +271,30 @@ def forecast_error_stats(data: PrivateData) -> dict:
     return res
 
 
+def energy_signature(data: PrivateData, wx_all: pd.DataFrame, min_quarters: int) -> dict:
+    """Daily energy (EV excluded via ``e``) vs daily mean outdoor temperature; aggregates only. Days with missing
+    quarters are scaled to a full day. Also the day-ahead integration forecast's daily MAPE on the days where it
+    exists, next to the signature's leave-one-out MAPE on the same days."""
+    from .signature import fit_signature
+
+    load = data.load[data.load["day_included"]]
+    ex_ev = load["load_kwh"] - load["ev_kwh"].fillna(0)
+    g = pd.DataFrame({"a": ex_ev, "f": load["load_forecast_kwh"], "day": load["local_day"]}).groupby("day")
+    n_real, n_meas = g.size(), g["a"].count()
+    day = pd.DataFrame({"actual": g["a"].sum() * n_real / n_meas, "forecast": g["f"].sum(min_count=96), "n": n_meas})
+    day = day[day["n"] >= min_quarters]
+    temp = wx_all["temp_c"].groupby(wx_all.index.tz_convert(DEFAULT_TZ).strftime("%Y-%m-%d")).mean()
+    day["temp"] = temp.reindex(day.index)
+    has_f = day["forecast"].notna().to_numpy()
+    sig = fit_signature(day["temp"].to_numpy(), day["actual"].to_numpy(), has_f)
+    ok = has_f & (day["actual"] > 0).to_numpy()
+    if ok.any():
+        a, f = day["actual"].to_numpy()[ok], day["forecast"].to_numpy()[ok]
+        sig["integration_forecast_mape_pct"] = round(float(np.mean(np.abs(f - a) / a) * 100), 2)
+        sig["integration_forecast_days"] = int(ok.sum())
+    return sig
+
+
 def solve_time_stats(ms) -> dict | None:
     if not ms:
         return None
@@ -290,12 +323,20 @@ def markdown(res: dict) -> str:
             sv = "n/a" if s["savings_vs_no_battery_eur"] is None else f"{s['savings_vs_no_battery_eur']:.2f}"
             lines.append(f"| {n} | {s['net_cost_eur']:.2f} | {s['total_cost_eur']:.2f} | {s['end_soc_kwh']:.2f} | "
                          f"{s['soc_adjusted_total_eur']:.2f} | {sv} | {p} | {s['cycles']:.1f} |")
-        lines += ["", "Monthly (grid cost + degradation, not SoC-adjusted), savings vs no_battery in €:", ""]
-        months = res["monthly"][var].get("no_battery", next(iter(res["monthly"][var].values()))).keys()
+        lines += ["", "Monthly savings vs no_battery in € (grid cost + degradation). CAVEAT: NOT SoC-adjusted and without fixed "
+                  "costs; the battery's end-of-month SoC differs per strategy (see end SoC above), so rows are only indicative "
+                  f"and need not add up to the totals. Months with fewer than {MIN_MONTH_DAYS} included days are hidden "
+                  f"({res['monthly_hidden_months']} month(s)).", ""]
+        months = res["monthly"][var].get("no_battery", next(iter(res["monthly"][var].values()), {})).keys()
         lines += ["| Strategy | " + " | ".join(months) + " |", "|---|" + "---:|" * len(months)]
         for n, mm in res["monthly"][var].items():
             lines.append(f"| {n} | " + " | ".join(str(mm[k].get("savings_vs_no_battery_eur", mm[k]["cost_eur"])) for k in months) + " |")
         lines.append("")
+    sig = res["energy_signature"]
+    lines += ["## Energy signature (daily load excl. EV vs daily mean outdoor temperature)", "",
+              "Model: load = base + h x max(0, Tb_h - T) + c x max(0, T - Tb_c), kWh/day. In-sample MAPE is optimistic; "
+              "the leave-one-out MAPE (fixed balance temperatures) is the fair comparison with the integration forecast.", "",
+              "```json", json.dumps(sig, indent=2, sort_keys=True), "```", ""]
     lines += ["## Integration forecast error (day-ahead)", ""]
     for name, stats in res["forecast_error"].items():
         lines += [f"`{name}`:", "", "| Month | Days | Daily MAPE % | Bias % |", "|---|---:|---:|---:|"]
@@ -399,7 +440,9 @@ def main(argv=None) -> int:
             },
         },
         "variants": {v: finish(summaries[v], dailies[v]) for v in VARIANTS},
-        "monthly": {v: monthly(dailies[v]) for v in VARIANTS},
+        "monthly": {v: monthly(dailies[v])[0] for v in VARIANTS},
+        "monthly_hidden_months": monthly(dailies[VARIANTS[0]])[1],
+        "energy_signature": energy_signature(data, wx_all, args.min_quarters),
         "forecast_error": forecast_error_stats(data),
         "solve_times": solve_time_stats(data.solve_ms),
         "coverage": cov,
