@@ -123,9 +123,9 @@ def test_default_strategies_exclude_milp():
 
 
 def test_output_guard_rejects_series_and_sensor_strings():
-    private_run.check_output({"a": list(range(24)), "b": "ok"})
-    with pytest.raises(ValueError, match="list of 25"):
-        private_run.check_output({"x": {"y": [0.1] * 25}})
+    private_run.check_output({"a": list(range(13)), "b": "ok"})
+    with pytest.raises(ValueError, match="list of 14"):
+        private_run.check_output({"x": {"y": [0.1] * 14}})
     with pytest.raises(ValueError, match="entity reference"):
         private_run.check_output({"x": ["Sensor.foo"]})
 
@@ -282,11 +282,11 @@ def test_fixture_run_reports_energy_signature_aggregates(results):
 
 
 def test_guard_rejects_long_lists_of_any_type_and_digit_prefixed_entities():
-    with pytest.raises(ValueError, match="list of 25"):
-        private_run.check_output({"days": [f"2026-10-{d:02d}" for d in range(1, 26)]})  # per-day strings
-    with pytest.raises(ValueError, match="list of 25"):
-        private_run.check_output({"x": [{"a": 1}] * 25})
-    private_run.check_output({"days": ["a"] * 24})
+    with pytest.raises(ValueError, match="list of 14"):
+        private_run.check_output({"days": [f"2026-10-{d:02d}" for d in range(1, 15)]})  # per-day strings
+    with pytest.raises(ValueError, match="list of 14"):
+        private_run.check_output({"x": [{"a": 1}] * 14})
+    private_run.check_output({"days": ["a"] * 13})
     for bad in ("1sensor.x", "9number.y", "ab1switch.z"):
         with pytest.raises(ValueError, match="entity reference"):
             private_run.check_output({"k": bad})
@@ -312,3 +312,56 @@ def test_strategy_args_carry_current_integration_defaults():
 
     a = strategy_args(None)
     assert a.dp_replan_every >= 1 and a.dp_round_trip_percent > 0
+
+
+# ---- guard hardening (lesson 705447b7): each rule has its own test and never echoes the offending value
+def _refused(obj, match):
+    with pytest.raises(ValueError, match=match) as ei:
+        private_run.check_output(obj)
+    return str(ei.value)
+
+
+def test_guard_rejects_hourly_profile_list():
+    _refused({"h": [0.5] * 24}, "list of 24")
+    assert private_run.MAX_LIST < 24
+
+
+def test_guard_rejects_total_leaf_count():
+    # every list (<= 12) and every dict (<= 30 keys) is small, only the whole output is too big
+    fits = {f"d{j}": {f"g{i}": [1.5] * 12 for i in range(10)} for j in range(10)}  # 1200 leaves
+    private_run.check_output(fits)
+    big = {f"d{j}": {f"g{i}": [1.5] * 12 for i in range(10)} for j in range(13)}  # 1560 leaves
+    assert "values" in _refused(big, "values")
+
+
+def test_guard_rejects_24_lists_of_24_values():
+    _refused({"x": [[0.1] * 24] * 24}, "list of 24")
+
+
+def test_guard_rejects_dicts_with_many_keys():
+    _refused({"x": {f"k{i}_{chr(97 + i % 26)}": 1.5 for i in range(private_run.MAX_DICT_KEYS + 1)}}, "dict of 41 keys at /x")
+    private_run.check_output({"x": {f"k{i}_{chr(97 + i % 26)}": 1.5 for i in range(private_run.MAX_DICT_KEYS)}})
+
+
+def test_guard_rejects_index_like_keys():
+    _refused({"x": {str(i): 1.5 for i in range(13)}}, "index-like keys at /x")
+    _refused({"x": {f"h{i}": 1.5 for i in range(13)}}, "index-like keys")
+    _refused({"x": {f"q{i}": 1.5 for i in range(13)}}, "index-like keys")
+    private_run.check_output({"x": {str(i): 1.5 for i in range(12)}, "y": {f"h{i}": 1.5 for i in range(12)}})  # <= 12 is fine
+
+
+def test_guard_rejects_compact_and_slash_dates():
+    for bad in ("20250110", "on 20250110.", "10/01/2025", "1/2/25"):
+        msg = _refused({"k": bad}, "date at /k")
+        assert bad not in msg
+    private_run.check_output({"k": "123456789012", "v": "1/2", "w": "0.21 EUR"})
+
+
+def test_guard_rejects_epoch_ints_but_not_allow_listed_keys(monkeypatch):
+    for bad in (1736467200, 1736467200000):
+        msg = _refused({"t": bad}, "epoch timestamp at /t")
+        assert str(bad) not in msg
+    _refused({"t": [1736467200]}, "epoch timestamp at /t")
+    private_run.check_output({"n": 5000, "x": 1.7364672e9, "b": True})
+    monkeypatch.setattr(private_run, "EPOCH_OK_KEYS", frozenset({"t"}))
+    private_run.check_output({"t": 1736467200})
