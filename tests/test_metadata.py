@@ -70,6 +70,44 @@ def test_the_minimum_is_at_least_as_new_as_the_apis_used() -> None:
     assert (int(major), int(minor)) >= (2024, 8)
 
 
+def highspy_pins(lines: list[str]) -> list[str]:
+    """Return the highspy requirement lines from a list of requirement strings."""
+    return [line.strip() for line in lines if line.strip().startswith("highspy")]
+
+
+def assert_requirements_are_exact_pins(requirements: list[str]) -> None:
+    """Every manifest requirement is an exact ``==`` pin, and highspy is present."""
+    for requirement in requirements:
+        assert re.fullmatch(r"[A-Za-z0-9_.\-]+==[A-Za-z0-9_.!+\-]+", requirement), (
+            f"{requirement!r} is not an exact == pin"
+        )
+    assert highspy_pins(requirements), "highspy must be a manifest requirement"
+
+
+def test_a_requirement_without_an_exact_pin_is_rejected() -> None:
+    """The pin check itself fails on loose specifiers."""
+    for loose in ("highspy", "highspy>=1.16.1", "highspy~=1.16"):
+        with pytest.raises(AssertionError):
+            assert_requirements_are_exact_pins([loose])
+
+
+def test_the_highspy_pin_is_identical_everywhere() -> None:
+    """Production, test tooling and the twin must solve with the same HiGHS."""
+    manifest = read_json(COMPONENT / "manifest.json")
+    sources = {
+        "manifest.json": manifest["requirements"],
+        "requirements-test.txt": Path("requirements-test.txt")
+        .read_text(encoding="utf-8")
+        .splitlines(),
+        "experiments/twin/requirements.txt": Path("experiments/twin/requirements.txt")
+        .read_text(encoding="utf-8")
+        .splitlines(),
+    }
+    pins = {name: highspy_pins(lines) for name, lines in sources.items()}
+    assert all(len(found) == 1 for found in pins.values()), pins
+    assert len({found[0] for found in pins.values()}) == 1, pins
+
+
 def test_the_manifest_is_internally_consistent() -> None:
     """Required keys are present and correctly ordered for hassfest."""
     manifest = read_json(COMPONENT / "manifest.json")
@@ -77,7 +115,7 @@ def test_the_manifest_is_internally_consistent() -> None:
     required = {"domain", "name", "codeowners", "documentation", "iot_class"}
     assert required <= set(manifest)
     assert manifest["domain"] == "alpha_ems_manager"
-    assert manifest["requirements"] == []
+    assert_requirements_are_exact_pins(manifest["requirements"])
 
     after_first_two = [key for key in manifest if key not in ("domain", "name")]
     assert after_first_two == sorted(after_first_two)
