@@ -52,8 +52,10 @@ jobs:
           cache-dependency-path: requirements-test.txt
       - name: Install Ruff
         run: pip install "$(grep -E '^ruff==' requirements-test.txt)"
-      - run: ruff check --output-format=github .
-      - run: ruff format --check .
+      # experiments/twin is not part of the shipped integration and has its own
+      # tooling; it is excluded here on purpose.
+      - run: ruff check --output-format=github custom_components tests scripts tools
+      - run: ruff format --check custom_components tests scripts tools
 
   targeted:
     name: Targeted tests

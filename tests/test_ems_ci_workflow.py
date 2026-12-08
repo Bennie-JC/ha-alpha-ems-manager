@@ -77,3 +77,13 @@ def test_impact_job_fetches_full_history_and_exposes_outputs():
     job = _load()["jobs"]["impact"]
     assert job["steps"][0]["with"]["fetch-depth"] == 0
     assert set(job["outputs"]) == {"code", "twin", "tests"}
+
+
+def test_lint_scope_excludes_experiments():
+    runs = [s.get("run", "") for s in _load()["jobs"]["lint"]["steps"]]
+    ruff = [r for r in runs if r.startswith("ruff ")]
+    assert len(ruff) == 2
+    for cmd in ruff:
+        assert not cmd.rstrip().endswith(" .")
+        assert "experiments" not in cmd
+        assert "custom_components" in cmd and "tests" in cmd
