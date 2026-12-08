@@ -4,6 +4,9 @@ Developer reference for the Alpha EMS Manager integration. The
 [README](../README.md) describes what the integration does for a user; this
 document describes how it is put together and, where it matters, why.
 
+The design rules for EMS Next Generation are in
+[EMS_NG_ARCHITECTURE.md](EMS_NG_ARCHITECTURE.md).
+
 Read this before changing the learning, persistence or energy-balance layers —
 several sections record decisions that a reasonable-looking change would silently
 undo.
