@@ -1,0 +1,130 @@
+{
+  "0.0": {
+    "mpc_lp": {
+      "cycles": 211.0079,
+      "degradation_eur": 0.0,
+      "net_savings_eur": 504.9565,
+      "savings_before_degradation_eur": 504.9565,
+      "throughput_kwh": 4557.7708
+    },
+    "perfect_foresight_lp": {
+      "cycles": 212.141,
+      "degradation_eur": 0.0,
+      "net_savings_eur": 522.9076,
+      "savings_before_degradation_eur": 522.9076,
+      "throughput_kwh": 4582.2449
+    }
+  },
+  "0.01": {
+    "mpc_lp": {
+      "cycles": 200.1516,
+      "degradation_eur": 43.2327,
+      "net_savings_eur": 460.4588,
+      "savings_before_degradation_eur": 503.6915,
+      "throughput_kwh": 4323.275
+    },
+    "perfect_foresight_lp": {
+      "cycles": 200.3363,
+      "degradation_eur": 43.2726,
+      "net_savings_eur": 479.5594,
+      "savings_before_degradation_eur": 522.832,
+      "throughput_kwh": 4327.2648
+    }
+  },
+  "0.02": {
+    "mpc_lp": {
+      "cycles": 191.5742,
+      "degradation_eur": 82.7601,
+      "net_savings_eur": 418.0017,
+      "savings_before_degradation_eur": 500.7618,
+      "throughput_kwh": 4138.0034
+    },
+    "perfect_foresight_lp": {
+      "cycles": 191.8041,
+      "degradation_eur": 82.8594,
+      "net_savings_eur": 437.4699,
+      "savings_before_degradation_eur": 520.3293,
+      "throughput_kwh": 4142.9685
+    }
+  },
+  "0.03": {
+    "mpc_lp": {
+      "cycles": 182.4206,
+      "degradation_eur": 118.2086,
+      "net_savings_eur": 376.6455,
+      "savings_before_degradation_eur": 494.8541,
+      "throughput_kwh": 3940.2853
+    },
+    "perfect_foresight_lp": {
+      "cycles": 182.7497,
+      "degradation_eur": 118.4218,
+      "net_savings_eur": 397.2165,
+      "savings_before_degradation_eur": 515.6383,
+      "throughput_kwh": 3947.3927
+    }
+  },
+  "0.04": {
+    "mpc_lp": {
+      "cycles": 174.4435,
+      "degradation_eur": 150.7192,
+      "net_savings_eur": 336.7334,
+      "savings_before_degradation_eur": 487.4526,
+      "throughput_kwh": 3767.9792
+    },
+    "perfect_foresight_lp": {
+      "cycles": 173.71,
+      "degradation_eur": 150.0854,
+      "net_savings_eur": 358.9332,
+      "savings_before_degradation_eur": 509.0186,
+      "throughput_kwh": 3752.1356
+    }
+  },
+  "0.05": {
+    "mpc_lp": {
+      "cycles": 164.6908,
+      "degradation_eur": 177.8661,
+      "net_savings_eur": 298.7026,
+      "savings_before_degradation_eur": 476.56870000000004,
+      "throughput_kwh": 3557.3219
+    },
+    "perfect_foresight_lp": {
+      "cycles": 164.583,
+      "degradation_eur": 177.7497,
+      "net_savings_eur": 322.182,
+      "savings_before_degradation_eur": 499.9317,
+      "throughput_kwh": 3554.9939
+    }
+  },
+  "0.07": {
+    "mpc_lp": {
+      "cycles": 146.951,
+      "degradation_eur": 222.19,
+      "net_savings_eur": 229.2304,
+      "savings_before_degradation_eur": 451.4204,
+      "throughput_kwh": 3174.1426
+    },
+    "perfect_foresight_lp": {
+      "cycles": 147.9492,
+      "degradation_eur": 223.6992,
+      "net_savings_eur": 255.3096,
+      "savings_before_degradation_eur": 479.00879999999995,
+      "throughput_kwh": 3195.7035
+    }
+  },
+  "0.1": {
+    "mpc_lp": {
+      "cycles": 122.1885,
+      "degradation_eur": 263.9272,
+      "net_savings_eur": 140.9695,
+      "savings_before_degradation_eur": 404.8967,
+      "throughput_kwh": 2639.2717
+    },
+    "perfect_foresight_lp": {
+      "cycles": 125.1665,
+      "degradation_eur": 270.3597,
+      "net_savings_eur": 167.1542,
+      "savings_before_degradation_eur": 437.5139,
+      "throughput_kwh": 2703.5972
+    }
+  }
+}
