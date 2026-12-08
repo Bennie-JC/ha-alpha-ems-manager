@@ -26,7 +26,7 @@ env:
 jobs:
   lint:
     name: Lint
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
@@ -52,49 +52,86 @@ jobs:
   # already passed *this exact workflow* on main, and anything less runs the suite.
   verify_sha:
     name: Prior verification
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     timeout-minutes: 10
     outputs:
       already_passed: ${{ steps.check.outputs.already_passed }}
     steps:
+      # The self-hosted container has no preinstalled gh or jq, so the lookup below
+      # is plain Python (urllib + json) with the same clauses and output.
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
       - id: check
         env:
-          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          REF_TYPE: ${{ github.ref_type }}
+        shell: python
         run: |
-          set -euo pipefail
-          if [ "${{ github.ref_type }}" != "tag" ]; then
-            echo "already_passed=false" >> "$GITHUB_OUTPUT"
-            echo "Not a tag: the suite runs."
-            exit 0
-          fi
+          import json
+          import os
+          import sys
+          import urllib.request
+
+
+          def out(value):
+              with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
+                  fh.write(f"already_passed={value}\n")
+
+
+          def api(path):
+              req = urllib.request.Request(
+                  f"https://api.github.com/{path}",
+                  headers={
+                      "Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
+                      "Accept": "application/vnd.github+json",
+                  },
+              )
+              with urllib.request.urlopen(req, timeout=60) as resp:
+                  return json.load(resp)
+
+
+          repo, sha = os.environ["REPO"], os.environ["SHA"]
+          if os.environ["REF_TYPE"] != "tag":
+              out("false")
+              print("Not a tag: the suite runs.")
+              sys.exit(0)
           # A successful run of THIS workflow file, on the main branch, for this
           # exact head SHA, whose Tests job concluded success. Every clause matters:
           # the name alone is not proof -- this repository has had two check runs
           # called "Tests" on one SHA, one of them unfinished.
-          runs=$(gh api "repos/${{ github.repository }}/actions/runs?head_sha=${{ github.sha }}&status=success" \
-            --jq '[.workflow_runs[]
-                   | select(.path == ".github/workflows/ci.yml")
-                   | select(.head_branch == "main")
-                   | select(.conclusion == "success")
-                   | .id] | .[0] // empty')
-          if [ -z "$runs" ]; then
-            echo "already_passed=false" >> "$GITHUB_OUTPUT"
-            echo "No successful main run for ${{ github.sha }}: the suite runs."
-            exit 0
-          fi
-          tests=$(gh api "repos/${{ github.repository }}/actions/runs/$runs/jobs" \
-            --jq '[.jobs[] | select(.name | startswith("Tests")) | .conclusion] | unique')
-          echo "Run $runs Tests conclusions: $tests"
-          if [ "$tests" = '["success"]' ]; then
-            echo "already_passed=true" >> "$GITHUB_OUTPUT"
-            echo "SHA ${{ github.sha }} already passed this workflow on main."
-          else
-            echo "already_passed=false" >> "$GITHUB_OUTPUT"
-          fi
+          data = api(f"repos/{repo}/actions/runs?head_sha={sha}&status=success")
+          ids = [
+              r["id"]
+              for r in data["workflow_runs"]
+              if r.get("path") == ".github/workflows/ci.yml"
+              and r.get("head_branch") == "main"
+              and r.get("conclusion") == "success"
+          ]
+          if not ids:
+              out("false")
+              print(f"No successful main run for {sha}: the suite runs.")
+              sys.exit(0)
+          run_id = ids[0]
+          jobs = api(f"repos/{repo}/actions/runs/{run_id}/jobs")["jobs"]
+          concl = sorted(
+              {j["conclusion"] for j in jobs if (j.get("name") or "").startswith("Tests")},
+              key=lambda c: (c is not None, c or ""),
+          )
+          tests = json.dumps(concl, separators=(",", ":"))
+          print(f"Run {run_id} Tests conclusions: {tests}")
+          if tests == '["success"]':
+              out("true")
+              print(f"SHA {sha} already passed this workflow on main.")
+          else:
+              out("false")
 
   test:
     name: Tests (shard ${{ matrix.shard }}/${{ strategy.job-total }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     timeout-minutes: 60
     needs: [lint, verify_sha]
     if: needs.verify_sha.outputs.already_passed != 'true'
@@ -174,7 +211,7 @@ jobs:
 
   hassfest:
     name: Hassfest
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
@@ -185,7 +222,7 @@ jobs:
 
   hacs:
     name: HACS validation
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
