@@ -41,9 +41,9 @@ VARIANTS = ("twin_forecast", "integration_forecast")
 SEED = 42
 FILL_LIMIT = 8  # quarters: interior gaps up to 2 h inside an included day are interpolated (and reported)
 # HA entity ids look like ``domain.object_id`` (sensor.x, number.x, input_boolean.x, ...): reject any such token
-ENTITY_TOKEN = re.compile(r"(?<![A-Za-z0-9])[a-z_]+\.[a-z0-9_]+", re.I)
+ENTITY_TOKEN = re.compile(r"[a-z_]+\.[a-z0-9_]+", re.I)  # no lookbehind: "1sensor.x" must match too
 MIN_MONTH_DAYS = 5  # monthly rows with fewer included days are not shown (counted only)
-MAX_LIST = 24  # the output guard rejects numeric lists longer than this (no raw series)
+MAX_LIST = 24  # the output guard rejects lists of ANY element type longer than this (no raw series, no per-day strings)
 
 
 # ---------------------------------------------------------------- guards
@@ -62,8 +62,8 @@ def check_output(obj, trail="") -> None:
             check_output(k, trail)
             check_output(v, f"{trail}/{k}")
     elif isinstance(obj, (list, tuple)):
-        if len(obj) > MAX_LIST and any(isinstance(x, (int, float)) for x in obj):
-            raise ValueError(f"refusing to write a numeric list of {len(obj)} values at {trail}")
+        if len(obj) > MAX_LIST:
+            raise ValueError(f"refusing to write a list of {len(obj)} values at {trail}")
         for v in obj:
             check_output(v, trail)
     elif isinstance(obj, str) and (ENTITY_TOKEN.search(obj) or obj == "bd"):
@@ -273,8 +273,8 @@ def forecast_error_stats(data: PrivateData) -> dict:
 
 def energy_signature(data: PrivateData, wx_all: pd.DataFrame, min_quarters: int) -> dict:
     """Daily energy (EV excluded via ``e``) vs daily mean outdoor temperature; aggregates only. Days with missing
-    quarters are scaled to a full day. Also the day-ahead integration forecast's daily MAPE on the days where it
-    exists, next to the signature's leave-one-out MAPE on the same days."""
+    quarters are scaled to a full day. Also the day-ahead integration forecast's daily MAPE, on exactly the same
+    days (``shared_days``) as the signature's leave-one-out MAPE."""
     from .signature import fit_signature
 
     load = data.load[data.load["day_included"]]
@@ -286,13 +286,8 @@ def energy_signature(data: PrivateData, wx_all: pd.DataFrame, min_quarters: int)
     temp = wx_all["temp_c"].groupby(wx_all.index.tz_convert(DEFAULT_TZ).strftime("%Y-%m-%d")).mean()
     day["temp"] = temp.reindex(day.index)
     has_f = day["forecast"].notna().to_numpy()
-    sig = fit_signature(day["temp"].to_numpy(), day["actual"].to_numpy(), has_f)
-    ok = has_f & (day["actual"] > 0).to_numpy()
-    if ok.any():
-        a, f = day["actual"].to_numpy()[ok], day["forecast"].to_numpy()[ok]
-        sig["integration_forecast_mape_pct"] = round(float(np.mean(np.abs(f - a) / a) * 100), 2)
-        sig["integration_forecast_days"] = int(ok.sum())
-    return sig
+    # one day mask for everything: days with a temperature, positive load and an integration forecast
+    return fit_signature(day["temp"].to_numpy(), day["actual"].to_numpy(), has_f, day["forecast"].to_numpy())
 
 
 def solve_time_stats(ms) -> dict | None:
@@ -335,7 +330,10 @@ def markdown(res: dict) -> str:
     sig = res["energy_signature"]
     lines += ["## Energy signature (daily load excl. EV vs daily mean outdoor temperature)", "",
               "Model: load = base + h x max(0, Tb_h - T) + c x max(0, T - Tb_c), kWh/day. In-sample MAPE is optimistic; "
-              "the leave-one-out MAPE (fixed balance temperatures) is the fair comparison with the integration forecast.", "",
+              "the leave-one-out MAPE is a LOWER BOUND of a real temperature-aware forecast's error: the balance temperatures are "
+              "chosen on all days and the signature uses the OBSERVED daily temperature, not a forecast one. The integration forecast "
+              "excludes EV (per forecast_index `as`), so the comparison uses the actual load excluding EV. Both MAPEs are computed on "
+              "the same days (`shared_days`).", "",
               "```json", json.dumps(sig, indent=2, sort_keys=True), "```", ""]
     lines += ["## Integration forecast error (day-ahead)", ""]
     for name, stats in res["forecast_error"].items():

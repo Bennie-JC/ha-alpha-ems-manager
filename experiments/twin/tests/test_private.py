@@ -124,7 +124,7 @@ def test_default_strategies_exclude_milp():
 
 def test_output_guard_rejects_series_and_sensor_strings():
     private_run.check_output({"a": list(range(24)), "b": "ok"})
-    with pytest.raises(ValueError, match="numeric list"):
+    with pytest.raises(ValueError, match="list of 25"):
         private_run.check_output({"x": {"y": [0.1] * 25}})
     with pytest.raises(ValueError, match="entity reference"):
         private_run.check_output({"x": ["Sensor.foo"]})
@@ -271,11 +271,37 @@ def test_signature_recovers_known_coefficients():
     assert s["cooling_kwh_per_k_day"] == pytest.approx(0.4, abs=0.05)
     assert s["tb_heating_c"] == pytest.approx(15, abs=1) and s["tb_cooling_c"] == pytest.approx(22, abs=1)
     assert s["r2"] > 0.99 and s["days"] == 300 and s["resid_mape_pct"] < 3 and s["loo_mape_pct"] < 3
-    assert s["subset_days"] == int((t > 10).sum())
+    assert s["shared_days"] == int((t > 10).sum()) and "integration_forecast_mape_pct" not in s
     assert fit_signature([1, 2], [5, 6])["note"]
 
 
 def test_fixture_run_reports_energy_signature_aggregates(results):
     sig = results["energy_signature"]
-    assert sig["days"] == 11 and {"base_kwh_day", "r2", "resid_mape_pct", "loo_mape_pct", "integration_forecast_mape_pct"} <= set(sig)
+    assert sig["days"] == 11 and {"base_kwh_day", "r2", "resid_mape_pct", "loo_mape_pct", "integration_forecast_mape_pct", "shared_days"} <= set(sig)
     assert results["monthly_hidden_months"] == 0
+
+
+def test_guard_rejects_long_lists_of_any_type_and_digit_prefixed_entities():
+    with pytest.raises(ValueError, match="list of 25"):
+        private_run.check_output({"days": [f"2026-10-{d:02d}" for d in range(1, 26)]})  # per-day strings
+    with pytest.raises(ValueError, match="list of 25"):
+        private_run.check_output({"x": [{"a": 1}] * 25})
+    private_run.check_output({"days": ["a"] * 24})
+    for bad in ("1sensor.x", "9number.y", "ab1switch.z"):
+        with pytest.raises(ValueError, match="entity reference"):
+            private_run.check_output({"k": bad})
+
+
+def test_signature_and_forecast_mape_share_one_day_mask():
+    from twin.signature import fit_signature
+
+    rng = np.random.default_rng(5)
+    t = rng.uniform(0, 25, 40)
+    y = 5 + 0.5 * np.maximum(0, 15 - t) + rng.normal(0, 0.05, 40)
+    f = y * 1.5
+    t[3] = np.nan  # day dropped for a NaN temperature must leave BOTH numbers
+    f[3] = y[3] * 100  # would wreck the MAPE if it were still counted
+    f[4] = np.nan  # no forecast: not in the shared set
+    s = fit_signature(t, y, np.ones(40, bool), f)
+    assert s["days"] == 39 and s["shared_days"] == 38
+    assert s["integration_forecast_mape_pct"] == pytest.approx(50.0, abs=0.01)

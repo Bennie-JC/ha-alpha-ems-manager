@@ -353,7 +353,7 @@ month (vs actual incl. and excl. EV, and the integration's own `forecast_index`)
 coverage counts; a heating/cooling energy signature (`twin/signature.py`: `load = base + h*max(0,Tb_h-T) + c*max(0,T-Tb_c)` on daily load excl. EV vs daily mean temperature; coefficients, balance temperatures, R2, days, in-sample and leave-one-out MAPE, next to the integration forecast's daily MAPE on the same days; aggregates only); the sha256 of every input file (by role, not by name), of the public snapshots, and the git commit.
 
 **Privacy guarantees.** No network code is used (a test runs the whole entry point with sockets disabled). Only
-aggregates are written: an output guard rejects numeric lists longer than 24 values and any `sensor.` string, and
+aggregates are written: an output guard rejects lists longer than 24 values (of any type) and any `sensor.` string, and
 a test asserts that no per-quarter array, per-day date or sensor string occurs. The guard also rejects any Home Assistant entity-id token (`domain.object_id`). Key names from the private stores are
 reported only if they are on an allow-list (`iat n h p f ctx fp mv mp s`); every other key is only counted. Entity ids, sensor names,
 addresses and the forecast `bd` field are never read into results. Log lines carry counts and key names only.

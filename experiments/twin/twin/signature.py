@@ -43,13 +43,15 @@ def _mape(y, pred) -> float:
     return float(np.mean(np.abs(pred - y) / y) * 100)
 
 
-def fit_signature(temp_c, load_kwh_day, subset=None) -> dict:
+def fit_signature(temp_c, load_kwh_day, subset=None, forecast_kwh_day=None) -> dict:
     """Fit on daily mean temperature and daily energy. Returns coefficients, R2, days, in-sample MAPE and the
     leave-one-out MAPE at the chosen balance temperatures."""
     t, y = np.asarray(temp_c, float), np.asarray(load_kwh_day, float)
     sub = np.ones(len(y), bool) if subset is None else np.asarray(subset, bool)
+    fc = np.full(len(y), np.nan) if forecast_kwh_day is None else np.asarray(forecast_kwh_day, float)
     ok = np.isfinite(t) & np.isfinite(y) & (y > 0)
-    t, y, sub = t[ok], y[ok], sub[ok]
+    t, y, sub, fc = t[ok], y[ok], sub[ok], fc[ok]
+    sub = sub & np.isfinite(fc) if forecast_kwh_day is not None else sub
     if len(y) < MIN_DAYS:
         return {"days": int(len(y)), "note": "too few days for a fit"}
     best = None
@@ -77,6 +79,9 @@ def fit_signature(temp_c, load_kwh_day, subset=None) -> dict:
         "loo_mape_pct": round(_mape(y, loo), 2),
     }
     if subset is not None and sub.any():
-        out["subset_days"] = int(sub.sum())
-        out["loo_mape_pct_on_subset"] = round(_mape(y[sub], loo[sub]), 2)
+        # the same mask (days kept after the NaN/zero filter, with a forecast) for both numbers
+        out["shared_days"] = int(sub.sum())
+        out["loo_mape_pct_on_shared_days"] = round(_mape(y[sub], loo[sub]), 2)
+        if forecast_kwh_day is not None:
+            out["integration_forecast_mape_pct"] = round(_mape(y[sub], fc[sub]), 2)
     return out
