@@ -4,6 +4,8 @@ This branch (`agent/ems-next-generation`) is the development branch of
 **EMS Next Generation**, a new version of the Alpha EMS Manager integration.
 The work lands here through pull requests labelled `programma:ems-ng`.
 
+Architecture and rollout rules: [`docs/EMS_NG_ARCHITECTURE.md`](../EMS_NG_ARCHITECTURE.md).
+
 ## Main is not touched
 
 `main` stays untouched. Nothing on this branch is merged into `main` as part
