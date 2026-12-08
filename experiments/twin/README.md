@@ -273,3 +273,19 @@ separate EV load (seeded evening events) and overrides battery parameters (the C
 `--capacity-kwh`, `--power-kw`, `--degradation-eur-kwh` are applied on top of it). Every `summary.json` has
 `"calibration"`: the sha256 of the calibration file used, or `"none/example"`. The CLI refuses to
 write the results of a real calibration inside the repository. Committed results use no calibration.
+
+## Step 2b: causal load forecast, lead-dependent PV error
+
+* `rbc_price_threshold` is a weak baseline: it grid-charges in the cheapest quarters but discharges
+  only to load, so it over-cycles. It is not representative of a competitor.
+* **Load forecast is causal**: it lags two days (`lag_days=2`), so a decision on day D-1 for day D
+  never uses any actual of day D-1. The old behaviour is `lag_days=1`.
+* **PV forecast error grows with lead time** (`--pv-error-mode lead`, default): log-error sigma
+  `scale × (0.10 + 0.30 × min(1, lead/24 h))`, evaluated per decision in `Info.forecasts`; P10/P90
+  use the same sigma. `s_far = 0.40` was picked by sweeping it until the day-ahead (issued 12:00 the day
+  before) daily-energy MAPE on days with ≥ 1 kWh was ≈ 30 % (2025: 28.5 %, 2024: 31.2 %); the pessimistic
+  `--pv-error-scale 1.5` gives 41.4 % for 2025. `--pv-error-mode static` keeps the step-2 behaviour.
+  The `pv_noise_z` frame column is simulator-internal (the fixed noise field).
+* `--load-forecast-noise S` multiplies the load forecast by extra seeded log-noise. The synthetic load
+  forecast has a day-ahead daily MAPE of 7.4 % (2025) because the synthetic load is regular; `S = 0.4`
+  gives 37.2 %. Forecast MAPEs are in `summary.json` under `forecast`.
