@@ -1,0 +1,125 @@
+name: EMS-NG CI
+
+# Pull requests into the development branch. Light jobs only; the full suite
+# in ci.yml targets main. Concurrency is per job so that the heavy job added
+# later is never cancelled by an unrelated label event.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    branches: [agent/ems-next-generation]
+
+permissions:
+  contents: read
+
+env:
+  PYTHONHASHSEED: "0"
+
+jobs:
+  impact:
+    name: Impact
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: ems-ng-light-${{ github.event.pull_request.number }}-impact
+      cancel-in-progress: true
+    outputs:
+      code: ${{ steps.impact.outputs.code }}
+      twin: ${{ steps.impact.outputs.twin }}
+      tests: ${{ steps.impact.outputs.tests }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - id: impact
+        run: python scripts/ems_impact.py origin/${{ github.base_ref }}
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: ems-ng-light-${{ github.event.pull_request.number }}-lint
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-test.txt
+      - name: Install Ruff
+        run: pip install "$(grep -E '^ruff==' requirements-test.txt)"
+      # experiments/twin is not part of the shipped integration and has its own
+      # tooling; it is excluded here on purpose.
+      - run: ruff check --output-format=github custom_components tests scripts tools
+      - run: ruff format --check custom_components tests scripts tools
+
+  targeted:
+    name: Targeted tests
+    needs: [impact, lint]
+    if: needs.impact.outputs.tests != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: ems-ng-light-${{ github.event.pull_request.number }}-targeted
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-test.txt
+      - run: pip install -r requirements-test.txt
+      - run: python -m pytest -q -n 4 ${{ needs.impact.outputs.tests }}
+
+  twin:
+    name: Twin tests
+    needs: impact
+    if: needs.impact.outputs.twin == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: ems-ng-light-${{ github.event.pull_request.number }}-twin
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: experiments/twin/requirements.txt
+      - run: pip install -r experiments/twin/requirements.txt
+      - run: python -m pytest -q
+        working-directory: experiments/twin
+
+  hassfest:
+    name: Hassfest
+    needs: impact
+    if: needs.impact.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: ems-ng-light-${{ github.event.pull_request.number }}-hassfest
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v5
+      - uses: home-assistant/actions/hassfest@master
+
+  hacs:
+    name: HACS
+    needs: impact
+    if: needs.impact.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: ems-ng-light-${{ github.event.pull_request.number }}-hacs
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v5
+      - uses: hacs/action@main
+        with:
+          category: integration
