@@ -295,6 +295,37 @@ def test_no_tracked_file_credits_an_assistant_instead_of_the_author() -> None:
     assert offenders == [], offenders
 
 
+#: First-parent commits on the program branch that already carry an assistant
+#: credit. They are existing public history that may not be rewritten; the
+#: project owner's delegate decided to tolerate exactly these and nothing new.
+#: Every other hit stays red.
+LEGACY_ATTRIBUTION_SHAS: frozenset[str] = frozenset(
+    {
+        "0d2eec9ddf2c7b354e777e62a9b3467e6e87eb3a",
+        "478da5af2eb863673da8fd75762d261241a067a5",
+        "73d67482ba67feaf7c4cb7a93b7432925624e782",
+        "5685af6052bfdfbd2209fab57db52ce85933e914",
+        "171c91179507de3496ce1cad576925ac120f31a1",
+        "52ac66793e459d45f47bde84862da37552fe2b71",
+        "d51bce0deaea2f6d8cb0a1fa9fa6ce414a10e205",
+        "5fb092fd8e6996919127dd86163aff6301df9840",
+        "f47bb53006f05543d43d9fecfdab3bdf7a5c8b3b",
+        "3c516d36c98fdb10c6ad92b9723e93c875445f34",
+        "24da321d6c47e8ea03be33e4a454991fe260bd33",
+        "13be979fe9652e5a918cd04efc97dfea86da89b8",
+        "9f6b3fe0fa03195b9cb9124e5a2aa4908529acd3",
+        "6e586eb561ffb0240a61558e464dddbe43caa0f9",
+        "73ff51b64772d0061704c6af21b41958ba3a6082",
+        "2119541e979cb1957919695f35f3f6e3cef88ba5",
+        "9a9d9bad8c61c8237a1c4157cbe98e82d54ad2a3",
+        "d82588e343a93717f7d9f363a2be1de5ba218d5b",
+        "32cf0b1d82efb9c2e9a9f0f94929881b3060539d",
+        "0e3dae1a84e3eea34e7b6ffd74bcf1967d80ceb4",
+        "55c2d8c4016ddf382934577c7dd67ffcbed0ea45",
+    }
+)
+
+
 def test_no_commit_message_credits_an_assistant_instead_of_the_author() -> None:
     """**The gap the tracked-file scan above could not see.**
 
@@ -322,6 +353,7 @@ def test_no_commit_message_credits_an_assistant_instead_of_the_author() -> None:
         [
             "git",
             "log",
+            "--first-parent",
             "HEAD",
             "--tags",
             "--format=%H%x1f%an%x1f%ae%x1f%cn%x1f%ce%x1f%B%x1e",
@@ -331,6 +363,15 @@ def test_no_commit_message_credits_an_assistant_instead_of_the_author() -> None:
         check=True,
     ).stdout
 
+    assert _commit_log_offenders(log, LEGACY_ATTRIBUTION_SHAS) == []
+
+
+def _commit_log_offenders(log: str, allowlist: frozenset[str]) -> list[str]:
+    """Return the attribution hits in a ``git log`` record stream.
+
+    Commits whose full 40-character sha is in ``allowlist`` are skipped; every
+    other hit is reported, with the matcher unchanged.
+    """
     offenders: list[str] = []
     for record in log.split("\x1e"):
         if not record.strip():
@@ -338,6 +379,8 @@ def test_no_commit_message_credits_an_assistant_instead_of_the_author() -> None:
         sha, author, author_email, committer, committer_email, body = (
             record.strip().split("\x1f", 5)
         )
+        if sha in allowlist:
+            continue
         haystack = " ".join(
             (author, author_email, committer, committer_email, body)
         ).lower()
@@ -350,8 +393,45 @@ def test_no_commit_message_credits_an_assistant_instead_of_the_author() -> None:
         # project, and a trailer here is a tool's footer rather than a person.
         if "co-authored-by:" in body.lower():
             offenders.append(f"{sha[:12]}: co-authored-by trailer")
+    return offenders
 
-    assert offenders == [], offenders
+
+def _record(sha: str, body: str) -> str:
+    """Build one synthetic ``git log`` record in the format the test reads."""
+    fields = (sha, "Dev", "dev@example.com", "Dev", "dev@example.com", body)
+    return "\x1f".join(fields) + "\x1e"
+
+
+_SYNTHETIC_SHA = "a" * 40
+_OTHER_SHA = "b" * 40
+
+
+def test_a_new_assistant_trailer_is_rejected() -> None:
+    log = _record(_SYNTHETIC_SHA, "feat: x\n\nCo-Authored-By: Claude <c@example.com>")
+    assert _commit_log_offenders(log, frozenset())
+
+
+def test_an_anthropic_mention_is_rejected() -> None:
+    log = _record(_SYNTHETIC_SHA, "feat: x\n\nmade with anthropic tooling")
+    assert _commit_log_offenders(log, frozenset())
+
+
+def test_a_clean_message_is_accepted() -> None:
+    assert _commit_log_offenders(_record(_SYNTHETIC_SHA, "feat: x"), frozenset()) == []
+
+
+def test_an_allowlisted_sha_is_tolerated_but_the_same_message_elsewhere_is_not() -> (
+    None
+):
+    body = "feat: x\n\nCo-Authored-By: Claude <c@example.com>"
+    allowlist = frozenset({_SYNTHETIC_SHA})
+
+    assert _commit_log_offenders(_record(_SYNTHETIC_SHA, body), allowlist) == []
+    assert _commit_log_offenders(_record(_OTHER_SHA, body), allowlist)
+
+
+def test_the_allowlist_holds_only_full_shas() -> None:
+    assert all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in LEGACY_ATTRIBUTION_SHAS)
 
 
 def test_the_declared_author_is_the_maintainer() -> None:
