@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from .live_capability import assert_charge_only_capability
+from .manifest_requirements import assert_only_allowed_requirements
 
 COMPONENT_DIR = Path("custom_components/alpha_ems_manager")
 
@@ -503,12 +504,14 @@ def test_the_interval_duration_is_still_defined_once() -> None:
 def test_the_control_layer_added_no_dependency() -> None:
     """Helper services are core, so nothing new is required to reach them.
 
+    The only requirement is the pinned local LP solver (no network access).
+
     The control surface belongs to the *user*, from a package this integration
     must not require: its absence is a capability finding, not a setup failure.
     """
     import json
 
     manifest = json.loads((COMPONENT_DIR / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["requirements"] == []
+    assert_only_allowed_requirements(manifest["requirements"])
     assert manifest["iot_class"] == "calculated"
     assert "dependencies" not in manifest or manifest["dependencies"] == []
