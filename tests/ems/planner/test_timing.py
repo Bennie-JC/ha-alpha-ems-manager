@@ -54,15 +54,15 @@ def test_single_entry() -> None:
 
 @pytest.mark.parametrize("bad", [-1, float("nan"), float("inf")])
 def test_rejects_bad_ms(bad: float) -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="ms must be"):
         SolveTimings().record(bad)
 
 
 def test_rejects_unknown_status() -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="unknown status"):
         SolveTimings().record(1, "weird")
 
 
 def test_rejects_bad_maxlen() -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="maxlen"):
         SolveTimings(maxlen=0)
