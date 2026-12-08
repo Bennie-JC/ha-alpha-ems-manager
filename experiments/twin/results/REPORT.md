@@ -29,9 +29,10 @@ data `nl-real`, scenario 2027, calibration `none/example`, period 2024-01-01 to 
 
 | Strategy | Net cost € | Degradation € | SoC-adj. total € | Savings vs no_battery € | % of PF | Cycles | Solve ms/step mean / p95 |
 |---|---:|---:|---:|---:|---:|---:|---|
-| mpc_lp | -132.42 | 135.43 | 4.34 | 269.78 | 91.8 | 156.7 | 6.0 / 9.7 |
+| mpc_lp | -132.42 | 135.43 | 4.34 | 269.78 | 91.8 | 156.7 | 5.5 / 8.2 |
 | no_battery | 274.12 | 0.00 | 274.12 | 0.00 | 0.0 | 0.0 |  |
 | perfect_foresight_lp | -157.50 | 137.69 | -19.81 | 293.93 | 100.0 | 159.4 |  |
+| rbc_price_threshold | 123.63 | 83.20 | 206.21 | 67.91 | 23.1 | 96.3 |  |
 | self_consumption | 94.42 | 68.54 | 164.29 | 109.82 | 37.4 | 79.3 |  |
 
 ## nl-real-2024-2027-pvlead (SUPERSEDED)
@@ -95,9 +96,10 @@ data `nl-real`, scenario 2027, calibration `none/example`, period 2025-01-01 to 
 
 | Strategy | Net cost € | Degradation € | SoC-adj. total € | Savings vs no_battery € | % of PF | Cycles | Solve ms/step mean / p95 |
 |---|---:|---:|---:|---:|---:|---:|---|
-| mpc_lp | -228.47 | 150.72 | -76.35 | 336.73 | 93.8 | 174.4 | 5.9 / 9.6 |
+| mpc_lp | -228.47 | 150.72 | -76.35 | 336.73 | 93.8 | 174.4 | 5.3 / 8.1 |
 | no_battery | 260.38 | 0.00 | 260.38 | 0.00 | 0.0 | 0.0 |  |
 | perfect_foresight_lp | -248.88 | 150.09 | -98.55 | 358.93 | 100.0 | 173.7 |  |
+| rbc_price_threshold | 103.97 | 86.58 | 191.94 | 68.44 | 19.1 | 100.2 |  |
 | self_consumption | 66.39 | 70.43 | 138.22 | 122.16 | 34.0 | 81.5 |  |
 
 ## nl-real-2025-2027-issue-pessimistic

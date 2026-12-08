@@ -1,22 +1,25 @@
 {
   "no_battery": {
-    "total_s": 0.1
+    "total_s": 0.11
   },
   "self_consumption": {
-    "total_s": 0.21
+    "total_s": 0.2
+  },
+  "rbc_price_threshold": {
+    "total_s": 8.99
   },
   "mpc_lp": {
-    "total_s": 213.2,
+    "total_s": 193.17,
     "solves": 35136,
     "failures": 0,
-    "step_mean_ms": 6.01,
-    "step_p95_ms": 9.72,
-    "highs_mean_ms": 3.01,
-    "highs_p95_ms": 5.49
+    "step_mean_ms": 5.45,
+    "step_p95_ms": 8.17,
+    "highs_mean_ms": 2.79,
+    "highs_p95_ms": 4.9
   },
   "perfect_foresight_lp": {
-    "total_s": 5.94,
+    "total_s": 4.69,
     "solves": 1,
-    "solve_time_s": 5.45
+    "solve_time_s": 4.27
   }
 }
