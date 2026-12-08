@@ -1,0 +1,16 @@
+[
+ {
+  "window": "2025-06-02:2025-06-08",
+  "total_eur_replan_1": -1.4094327726425409,
+  "dp_mean_ms_replan_1": 1309.29,
+  "total_eur_replan_4": -1.1636616772233124,
+  "dp_mean_ms_replan_4": 1216.88
+ },
+ {
+  "window": "2025-01-13:2025-01-19",
+  "total_eur_replan_1": 22.376914066282012,
+  "dp_mean_ms_replan_1": 1361.56,
+  "total_eur_replan_4": 22.141940568669533,
+  "dp_mean_ms_replan_4": 1575.23
+ }
+]
