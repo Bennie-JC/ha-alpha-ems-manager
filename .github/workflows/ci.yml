@@ -153,15 +153,24 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-test.txt
 
-      - name: Ensure a C toolchain (lru-dict has no wheel for this Python)
-        # The pool container has no gcc; the GitHub-hosted image does. Install it
-        # only when missing and only when apt is usable (root or passwordless sudo).
+      - name: Provide a C compiler without root (lru-dict needs one)
+        # Home Assistant pins lru-dict==1.3.0, which ships no wheel for Python 3.13,
+        # so pip compiles it. The pool container has no gcc and no root, so when gcc
+        # is missing a pinned zig toolchain from PyPI is put under $RUNNER_TEMP and
+        # exposed as cc/gcc. No-op where gcc exists (GitHub-hosted runners).
         run: |
           command -v gcc >/dev/null && exit 0
-          SUDO=""
-          [ "$(id -u)" -eq 0 ] || SUDO="sudo -n"
-          $SUDO apt-get update -qq && $SUDO apt-get install -y -qq --no-install-recommends build-essential \
-            || echo "::warning::gcc missing and not installable; pip may fail to build lru-dict"
+          pip install --target "$RUNNER_TEMP/ziglang" ziglang==0.17.1
+          zig="$RUNNER_TEMP/ziglang/ziglang/zig"
+          bin="$RUNNER_TEMP/zig-cc"
+          mkdir -p "$bin"
+          for name in cc gcc; do printf '#!/bin/sh\nexec "%s" cc "$@"\n' "$zig" > "$bin/$name"; done
+          for name in c++ g++; do printf '#!/bin/sh\nexec "%s" c++ "$@"\n' "$zig" > "$bin/$name"; done
+          chmod +x "$bin"/*
+          echo "$bin" >> "$GITHUB_PATH"
+          # The interpreter's own LDSHARED may carry GNU-ld-only flags zig rejects.
+          echo "LDSHARED=cc -shared" >> "$GITHUB_ENV"
+          "$bin/cc" --version
       - run: pip install -r requirements-test.txt
 
       - name: Report the runner's parallelism

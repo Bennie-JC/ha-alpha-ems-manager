@@ -160,3 +160,34 @@ def test_removing_guard_from_a_real_job_turns_red():
     first = next(iter(wf["jobs"]))
     wf["jobs"][first]["runs-on"] = "ubuntu-latest"
     assert check_workflow(wf)
+
+
+def _compiler_step_missing(wf: dict) -> list[str]:
+    """Jobs that install requirements-test.txt without the rootless compiler first.
+
+    Home Assistant pins lru-dict==1.3.0, which has no wheel for Python 3.13; the
+    pool container has no gcc, so pip can only build it after this step.
+    """
+    missing = []
+    for name, job in (wf.get("jobs") or {}).items():
+        seen_compiler = False
+        for step in job.get("steps") or []:
+            run = step.get("run") or ""
+            if "ziglang" in run and "GITHUB_PATH" in run:
+                seen_compiler = True
+            if "pip install -r requirements-test.txt" in run and not seen_compiler:
+                missing.append(name)
+    return missing
+
+
+@pytest.mark.parametrize("path", WORKFLOW_FILES, ids=lambda p: p.name)
+def test_requirements_install_has_compiler_step_first(path: Path):
+    assert _compiler_step_missing(_load(path)) == []
+
+
+def test_compiler_step_check_rejects_a_job_without_it():
+    wf = {
+        "on": {"pull_request": {}},
+        "jobs": {"a": {"steps": [{"run": "pip install -r requirements-test.txt"}]}},
+    }
+    assert _compiler_step_missing(wf) == ["a"]
