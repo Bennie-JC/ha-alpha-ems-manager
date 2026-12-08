@@ -28,8 +28,8 @@ Windows: 2025-01-13:2025-01-19, 2025-04-14:2025-04-20, 2025-07-14:2025-07-20, 20
 `--dp-min-trade-gain 0.10` (EUR/run, `const.py:2144`), `--dp-degradation-eur-kwh 0` (DP throughput
 cost, `const.py:2203`; independent of the twin's `--degradation-eur-kwh` accounting),
 `--dp-round-trip-percent 90` (split evenly), `--dp-grid-charge-margin 0`, `--dp-no-grid-charge`,
-`--dp-no-export` (production ships both OFF; the twin default is both ON, as on the owner's
-installation), `--dp-forecast-days 7`, `--dp-replan-every 1` (production, used for the sample weeks).
+`--dp-no-export` (production ships both OFF; the twin default is both ON),
+`--dp-forecast-days 7`, `--dp-replan-every 1` (production, used for the sample weeks).
 SoC floor 20 %, bucket from production `select_bucket_kwh` (0.2635 kWh for the 21.6 kWh pack).
 
 ## The shim (`twin/integration_shim.py`), approach (a)
