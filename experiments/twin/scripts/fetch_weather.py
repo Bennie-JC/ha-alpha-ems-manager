@@ -31,7 +31,7 @@ def main() -> None:
     args = ap.parse_args()
     # one day of margin: the local-day edges are UTC-1h / UTC-2h
     start = dt.date.fromisoformat(args.start) - dt.timedelta(days=1)
-    end = dt.date.fromisoformat(args.end) + dt.timedelta(days=1)
+    end = min(dt.date.fromisoformat(args.end) + dt.timedelta(days=1), dt.date.today())  # the archive rejects future dates
     query = urllib.parse.urlencode(
         {
             "latitude": LAT, "longitude": LON, "start_date": start, "end_date": end,
