@@ -1,0 +1,107 @@
+{
+  "battery": {
+    "capacity_kwh": 21.6,
+    "charge_eff_bands": [
+      [
+        0.5,
+        0.89
+      ],
+      [
+        Infinity,
+        0.94
+      ]
+    ],
+    "degradation_eur_kwh": 0.04,
+    "discharge_eff_bands": [
+      [
+        0.5,
+        0.89
+      ],
+      [
+        Infinity,
+        0.94
+      ]
+    ],
+    "initial_soc_frac": 0.5,
+    "max_charge_kw": 10.0,
+    "max_discharge_kw": 10.0,
+    "soc_max_frac": 1.0,
+    "soc_min_frac": 0.2,
+    "standby_w": 40.0
+  },
+  "data": "synthetic",
+  "external_files_sha256": "none",
+  "period": [
+    "2025-07-14 00:00:00+02:00",
+    "2025-07-20 23:45:00+02:00"
+  ],
+  "scenario": "2027",
+  "steps": 672,
+  "strategies": {
+    "current_integration": {
+      "cycles": 4.5356,
+      "degradation_eur": 3.9188,
+      "export_kwh": 101.0302,
+      "fixed_costs_eur": 0.0,
+      "grid_cost_eur": -6.8991,
+      "import_kwh": 0.8329,
+      "lp_simultaneous_steps": 0,
+      "net_cost_eur": -6.8991,
+      "netting_credit_eur": 0.0,
+      "savings_vs_no_battery_eur": 2.091,
+      "throughput_kwh": 97.9696,
+      "total_cost_eur": -2.9803
+    },
+    "no_battery": {
+      "cycles": 0.0,
+      "degradation_eur": 0.0,
+      "export_kwh": 133.8514,
+      "fixed_costs_eur": 0.0,
+      "grid_cost_eur": -0.8893,
+      "import_kwh": 13.7916,
+      "net_cost_eur": -0.8893,
+      "netting_credit_eur": 0.0,
+      "savings_vs_no_battery_eur": 0.0,
+      "throughput_kwh": 0.0,
+      "total_cost_eur": -0.8893
+    },
+    "perfect_foresight_lp": {
+      "cycles": 3.757,
+      "degradation_eur": 3.2461,
+      "export_kwh": 103.2931,
+      "fixed_costs_eur": 0.0,
+      "grid_cost_eur": -7.1603,
+      "import_kwh": 0.6933,
+      "lp_simultaneous_steps": 0,
+      "net_cost_eur": -7.1603,
+      "netting_credit_eur": 0.0,
+      "savings_vs_no_battery_eur": 3.0249,
+      "throughput_kwh": 81.1521,
+      "total_cost_eur": -3.9142
+    },
+    "self_consumption": {
+      "cycles": 0.871,
+      "degradation_eur": 0.7525,
+      "export_kwh": 99.8136,
+      "fixed_costs_eur": 0.0,
+      "grid_cost_eur": -1.7465,
+      "import_kwh": 0.0,
+      "net_cost_eur": -1.7465,
+      "netting_credit_eur": 0.0,
+      "savings_vs_no_battery_eur": 0.1047,
+      "throughput_kwh": 18.8133,
+      "total_cost_eur": -0.994
+    }
+  },
+  "tariff": {
+    "energy_tax_eur_kwh": 0.088,
+    "export_apply_markup": true,
+    "export_apply_vat": false,
+    "export_markup_eur_kwh": 0.0182,
+    "fixed_cost_eur_day": 0.0,
+    "net_metering": false,
+    "supplier_markup_eur_kwh": 0.0182,
+    "tax_reduction_eur_day": 0.0,
+    "vat": 0.21
+  }
+}

@@ -24,7 +24,9 @@ from .tariff import TariffParams
 REPO_ROOT = Path(__file__).resolve().parents[3]
 STRATEGY_NAMES = (
     "no_battery", "self_consumption", "rbc_price_threshold", "mpc_lp", "mpc_milp", "perfect_foresight_lp",
+    "current_integration",
 )
+DEFAULT_STRATEGIES = STRATEGY_NAMES[:6]  # current_integration is opt-in (slow)
 
 
 def build_strategy(name, frame, tariff, battery, args):
@@ -40,6 +42,10 @@ def build_strategy(name, frame, tariff, battery, args):
         window = args.lp_window_days * 96 if args.lp_window_days else None
         commit = args.lp_commit_days * 96 if args.lp_commit_days else None
         return PerfectForesightLP(frame, tariff, battery, window_steps=window, commit_steps=commit, binary=args.lp_binary)
+    if name == "current_integration":
+        from .strategies import current_dp
+
+        return current_dp.from_args(args)
     raise SystemExit(f"unknown strategy {name!r}; choose from {', '.join(STRATEGY_NAMES)}")
 
 
@@ -80,7 +86,7 @@ def main(argv=None) -> int:
     ap.add_argument("--load-error-scale", type=float, default=1.0, help="multiplier on the load forecast error")
     ap.add_argument("--annual-load-kwh", type=float, default=3500.0)
     ap.add_argument("--scenario", default="2027", choices=["2026", "2027"])
-    ap.add_argument("--strategies", default=",".join(STRATEGY_NAMES))
+    ap.add_argument("--strategies", default=",".join(DEFAULT_STRATEGIES))
     ap.add_argument("--out", required=True)
     ap.add_argument("--capacity-kwh", type=float)
     ap.add_argument("--power-kw", type=float, help="max charge and discharge power")
@@ -88,6 +94,10 @@ def main(argv=None) -> int:
     ap.add_argument("--lp-window-days", type=int, default=0, help="0 = solve the whole period once")
     ap.add_argument("--lp-commit-days", type=int, default=0, help="rolling: days executed per solve (default = window)")
     ap.add_argument("--lp-binary", action="store_true", help="MILP: forbid simultaneous charge/discharge")
+    ap.add_argument("--window", help="START:END dates (inclusive) to cut out of the frame, e.g. 2025-01-13:2025-01-19")
+    from .strategies import current_dp
+
+    current_dp.add_cli_args(ap)
     args = ap.parse_args(argv)
 
     quality = None
@@ -109,6 +119,8 @@ def main(argv=None) -> int:
     if args.data == "nl-real":  # forecasts were built on the whole snapshot; simulate one year
         frame = frame.loc[str(args.year)]
         quality = forecast_quality(frame)  # frame.attrs survive the year slice
+    if args.window:
+        frame = frame.loc[args.window.split(":")[0] : args.window.split(":")[1]]
     battery = battery_params(cal)
     over = {k: v for k, v in {"capacity_kwh": args.capacity_kwh, "degradation_eur_kwh": args.degradation_eur_kwh}.items() if v is not None}
     if args.power_kw is not None:
@@ -136,6 +148,8 @@ def main(argv=None) -> int:
                 timings[name].update(solves=d["solves"], solve_time_s=round(d["solve_time_s"], 2))
                 res.summary["lp_objective_eur"] = d["objective_eur"]
                 res.summary["lp_simultaneous_steps"] = d["simultaneous_steps"]
+        if hasattr(strat, "runtime_stats"):
+            timings[name].update(strat.runtime_stats())
         results[name] = res
         daily.append(res.daily())
 
@@ -153,6 +167,7 @@ def main(argv=None) -> int:
         "steps": len(frame),
         "battery": {k: (v if v != float("inf") else "inf") for k, v in battery.__dict__.items()},
         "tariff": tariff.__dict__,
+        "external_files_sha256": {f: __import__("hashlib").sha256(Path(f).read_bytes()).hexdigest() for f in (args.file, args.mapping) if f} or "none",
         "strategies": {},
     }
     for name, res in results.items():
