@@ -289,3 +289,20 @@ write the results of a real calibration inside the repository. Committed results
 * `--load-forecast-noise S` multiplies the load forecast by extra seeded log-noise. The synthetic load
   forecast has a day-ahead daily MAPE of 7.4 % (2025) because the synthetic load is regular; `S = 0.4`
   gives 37.2 %. Forecast MAPEs are in `summary.json` under `forecast`.
+
+## Step 2c: independent per-issue forecast errors (headline runs: `results/*-issue*`)
+
+* Forecast errors are drawn **independently per forecast issue** (every 6 h, seeded by absolute
+  time, so the same date gets the same draw whatever slice is simulated); a decision uses the
+  latest issue at or before it and the error grows with the hours since that issue. The old
+  shared-noise-field mode is gone; `--pv-error-mode static` / `--load-error-mode static` keep the
+  step-2 / step-2b behaviour.
+* PV also loses intra-day shape with lead: the forecast blends the actual profile with a 4 h
+  moving average (`--pv-shape-mix 0.7` at ≥ 24 h lead; 0 = keep the true shape).
+* Calibration (sigma at ≥ 24 h lead 0.40 for PV, 0.35 for load, 0.10 at lead 0; swept until the
+  day-ahead daily-energy MAPE, issued 12:00 the day before, was ≈ 30 %): PV 27.0 % (2025) / 29.9 % (2024),
+  load 30.0 % / 27.3 %. Pessimistic `--pv-error-scale 1.5 --load-error-scale 1.5`: PV 40.2 %, load 47.8 %.
+* **The MPC share of PF is an estimate under the stated forecast model**, not a measurement.
+  Caveats: step 0 of each decision uses the live meter values (realistic for the integration too);
+  errors are synthetic log-normal, not fitted to a real forecaster; the load is synthetic; PF/MPC use the
+  simplified top-band-efficiency LP. Older runs are marked SUPERSEDED in `results/REPORT.md`.

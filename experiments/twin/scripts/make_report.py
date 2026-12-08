@@ -31,9 +31,11 @@ def fq(s: dict) -> str:
     if not f or "load_daily_mape_pct" not in f:
         return ""
     pv = f.get("pv_day_ahead_daily_mape_pct")
+    load = f.get("load_day_ahead_daily_mape_pct", f.get("load_daily_mape_pct"))
     return (f"Forecast: PV error mode `{f['pv_error_mode']}` scale {f['pv_error_scale']}"
             + (f", day-ahead daily PV MAPE {pv} %" if pv is not None else "")
-            + f"; load forecast daily MAPE {f['load_daily_mape_pct']} % (extra noise {f['load_forecast_noise']}).")
+            + f"; load error mode `{f.get('load_error_mode', 'legacy')}` scale {f.get('load_error_scale', '-')}, "
+            f"day-ahead daily load MAPE {load} %.")
 
 
 def main() -> None:
@@ -43,15 +45,23 @@ def main() -> None:
         "Note: `rbc_price_threshold` is a weak baseline. It grid-charges in the cheapest quarters but "
         "discharges only to load, so it over-cycles. It is not representative of a competitor.",
         "",
-        "Runs without `pvlead` in the name are the step-2 results: static PV forecast error (no growth "
-        "with lead time) and a load forecast that saw the whole previous day (non-causal). Use the "
-        "`pvlead` runs for MPC conclusions.",
+        "**Headline runs are the `-issue` runs.** The MPC share of PF is an *estimate under the stated "
+        "forecast model* (independent per-issue PV and load errors, ~27-30 % day-ahead daily MAPE), "
+        "not a measured result. Remaining caveats: step 0 of every decision uses the live meter values "
+        "(also realistic for the integration); the forecast errors are synthetic log-normal, not "
+        "fitted to a real forecaster; the load is synthetic; PF and MPC use a simplified LP (top-band "
+        "efficiency), re-simulated on the true bands.",
+        "",
+        "**Superseded** (kept for history): runs without `-issue` in the name. Step 2 (no suffix) used a "
+        "static PV error and a non-causal load forecast; `pvlead*` runs used one noise field reused at "
+        "every decision and a noise-free load forecast (7 % daily error). Do not quote their MPC shares.",
         "",
     ]
     for run in sorted(RESULTS.iterdir()):
         if (run / "summary.json").exists():
             s = json.loads((run / "summary.json").read_text())
-            out += [f"## {run.name}", "", f"data `{s['data']}`, scenario {s['scenario']}, calibration `{s['calibration']}`, "
+            tag = "" if "-issue" in run.name or run.name.startswith("synthetic") else " (SUPERSEDED)"
+            out += [f"## {run.name}{tag}", "", f"data `{s['data']}`, scenario {s['scenario']}, calibration `{s['calibration']}`, "
                     f"period {s['period'][0][:10]} to {s['period'][1][:10]}", "", fq(s), "", table(run), ""]
     (RESULTS / "REPORT.md").write_text("\n".join(out))
     print("\n".join(out))

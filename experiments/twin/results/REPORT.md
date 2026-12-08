@@ -2,9 +2,11 @@
 
 Note: `rbc_price_threshold` is a weak baseline. It grid-charges in the cheapest quarters but discharges only to load, so it over-cycles. It is not representative of a competitor.
 
-Runs without `pvlead` in the name are the step-2 results: static PV forecast error (no growth with lead time) and a load forecast that saw the whole previous day (non-causal). Use the `pvlead` runs for MPC conclusions.
+**Headline runs are the `-issue` runs.** The MPC share of PF is an *estimate under the stated forecast model* (independent per-issue PV and load errors, ~27-30 % day-ahead daily MAPE), not a measured result. Remaining caveats: step 0 of every decision uses the live meter values (also realistic for the integration); the forecast errors are synthetic log-normal, not fitted to a real forecaster; the load is synthetic; PF and MPC use a simplified LP (top-band efficiency), re-simulated on the true bands.
 
-## nl-real-2024-2027
+**Superseded** (kept for history): runs without `-issue` in the name. Step 2 (no suffix) used a static PV error and a non-causal load forecast; `pvlead*` runs used one noise field reused at every decision and a noise-free load forecast (7 % daily error). Do not quote their MPC shares.
+
+## nl-real-2024-2027 (SUPERSEDED)
 
 data `nl-real`, scenario 2027, calibration `none/example`, period 2024-01-01 to 2024-12-31
 
@@ -19,11 +21,24 @@ data `nl-real`, scenario 2027, calibration `none/example`, period 2024-01-01 to 
 | rbc_price_threshold | 123.63 | 83.20 | 206.21 | 67.91 | 23.1 | 96.3 |  |
 | self_consumption | 94.42 | 68.54 | 164.29 | 109.82 | 37.4 | 79.3 |  |
 
-## nl-real-2024-2027-pvlead
+## nl-real-2024-2027-issue
 
 data `nl-real`, scenario 2027, calibration `none/example`, period 2024-01-01 to 2024-12-31
 
-Forecast: PV error mode `lead` scale 1.0, day-ahead daily PV MAPE 31.2 %; load forecast daily MAPE 7.9 % (extra noise 0.0).
+
+
+| Strategy | Net cost € | Degradation € | SoC-adj. total € | Savings vs no_battery € | % of PF | Cycles | Solve ms/step mean / p95 |
+|---|---:|---:|---:|---:|---:|---:|---|
+| mpc_lp | -132.42 | 135.43 | 4.34 | 269.78 | 91.8 | 156.7 | 6.0 / 9.7 |
+| no_battery | 274.12 | 0.00 | 274.12 | 0.00 | 0.0 | 0.0 |  |
+| perfect_foresight_lp | -157.50 | 137.69 | -19.81 | 293.93 | 100.0 | 159.4 |  |
+| self_consumption | 94.42 | 68.54 | 164.29 | 109.82 | 37.4 | 79.3 |  |
+
+## nl-real-2024-2027-pvlead (SUPERSEDED)
+
+data `nl-real`, scenario 2027, calibration `none/example`, period 2024-01-01 to 2024-12-31
+
+Forecast: PV error mode `lead` scale 1.0, day-ahead daily PV MAPE 31.2 %; load error mode `legacy` scale -, day-ahead daily load MAPE 7.9 %.
 
 | Strategy | Net cost € | Degradation € | SoC-adj. total € | Savings vs no_battery € | % of PF | Cycles | Solve ms/step mean / p95 |
 |---|---:|---:|---:|---:|---:|---:|---|
@@ -33,7 +48,7 @@ Forecast: PV error mode `lead` scale 1.0, day-ahead daily PV MAPE 31.2 %; load f
 | rbc_price_threshold | 123.63 | 83.20 | 206.21 | 67.91 | 23.1 | 96.3 |  |
 | self_consumption | 94.42 | 68.54 | 164.29 | 109.82 | 37.4 | 79.3 |  |
 
-## nl-real-2025-2027
+## nl-real-2025-2027 (SUPERSEDED)
 
 data `nl-real`, scenario 2027, calibration `none/example`, period 2025-01-01 to 2025-12-31
 
@@ -48,7 +63,7 @@ data `nl-real`, scenario 2027, calibration `none/example`, period 2025-01-01 to 
 | rbc_price_threshold | 103.97 | 86.58 | 191.94 | 68.44 | 19.1 | 100.2 |  |
 | self_consumption | 66.39 | 70.43 | 138.22 | 122.16 | 34.0 | 81.5 |  |
 
-## nl-real-2025-2027-deg0.01
+## nl-real-2025-2027-deg0.01 (SUPERSEDED)
 
 data `nl-real`, scenario 2027, calibration `none/example`, period 2025-01-01 to 2025-12-31
 
@@ -60,7 +75,7 @@ data `nl-real`, scenario 2027, calibration `none/example`, period 2025-01-01 to 
 | no_battery | 260.38 | 0.00 | 260.38 | 0.00 | 0.0 | 0.0 |  |
 | perfect_foresight_lp | -262.46 | 43.27 | -219.18 | 479.56 | 100.0 | 200.3 |  |
 
-## nl-real-2025-2027-deg0.07
+## nl-real-2025-2027-deg0.07 (SUPERSEDED)
 
 data `nl-real`, scenario 2027, calibration `none/example`, period 2025-01-01 to 2025-12-31
 
@@ -72,7 +87,33 @@ data `nl-real`, scenario 2027, calibration `none/example`, period 2025-01-01 to 
 | no_battery | 260.38 | 0.00 | 260.38 | 0.00 | 0.0 | 0.0 |  |
 | perfect_foresight_lp | -218.87 | 223.70 | 5.07 | 255.31 | 100.0 | 147.9 |  |
 
-## nl-real-2025-2027-power6kw
+## nl-real-2025-2027-issue
+
+data `nl-real`, scenario 2027, calibration `none/example`, period 2025-01-01 to 2025-12-31
+
+
+
+| Strategy | Net cost € | Degradation € | SoC-adj. total € | Savings vs no_battery € | % of PF | Cycles | Solve ms/step mean / p95 |
+|---|---:|---:|---:|---:|---:|---:|---|
+| mpc_lp | -228.47 | 150.72 | -76.35 | 336.73 | 93.8 | 174.4 | 5.9 / 9.6 |
+| no_battery | 260.38 | 0.00 | 260.38 | 0.00 | 0.0 | 0.0 |  |
+| perfect_foresight_lp | -248.88 | 150.09 | -98.55 | 358.93 | 100.0 | 173.7 |  |
+| self_consumption | 66.39 | 70.43 | 138.22 | 122.16 | 34.0 | 81.5 |  |
+
+## nl-real-2025-2027-issue-pessimistic
+
+data `nl-real`, scenario 2027, calibration `none/example`, period 2025-01-01 to 2025-12-31
+
+
+
+| Strategy | Net cost € | Degradation € | SoC-adj. total € | Savings vs no_battery € | % of PF | Cycles | Solve ms/step mean / p95 |
+|---|---:|---:|---:|---:|---:|---:|---|
+| mpc_lp | -221.30 | 151.10 | -68.81 | 329.19 | 91.7 | 174.9 | 5.9 / 9.7 |
+| no_battery | 260.38 | 0.00 | 260.38 | 0.00 | 0.0 | 0.0 |  |
+| perfect_foresight_lp | -248.88 | 150.09 | -98.55 | 358.93 | 100.0 | 173.7 |  |
+| self_consumption | 66.39 | 70.43 | 138.22 | 122.16 | 34.0 | 81.5 |  |
+
+## nl-real-2025-2027-power6kw (SUPERSEDED)
 
 data `nl-real`, scenario 2027, calibration `none/example`, period 2025-01-01 to 2025-12-31
 
@@ -86,11 +127,11 @@ data `nl-real`, scenario 2027, calibration `none/example`, period 2025-01-01 to 
 | rbc_price_threshold | 98.56 | 86.35 | 186.31 | 74.07 | 21.7 | 99.9 |  |
 | self_consumption | 66.39 | 70.43 | 138.22 | 122.16 | 35.7 | 81.5 |  |
 
-## nl-real-2025-2027-pvlead
+## nl-real-2025-2027-pvlead (SUPERSEDED)
 
 data `nl-real`, scenario 2027, calibration `none/example`, period 2025-01-01 to 2025-12-31
 
-Forecast: PV error mode `lead` scale 1.0, day-ahead daily PV MAPE 28.5 %; load forecast daily MAPE 7.4 % (extra noise 0.0).
+Forecast: PV error mode `lead` scale 1.0, day-ahead daily PV MAPE 28.5 %; load error mode `legacy` scale -, day-ahead daily load MAPE 7.4 %.
 
 | Strategy | Net cost € | Degradation € | SoC-adj. total € | Savings vs no_battery € | % of PF | Cycles | Solve ms/step mean / p95 |
 |---|---:|---:|---:|---:|---:|---:|---|
@@ -100,11 +141,11 @@ Forecast: PV error mode `lead` scale 1.0, day-ahead daily PV MAPE 28.5 %; load f
 | rbc_price_threshold | 103.97 | 86.58 | 191.94 | 68.44 | 19.1 | 100.2 |  |
 | self_consumption | 66.39 | 70.43 | 138.22 | 122.16 | 34.0 | 81.5 |  |
 
-## nl-real-2025-2027-pvlead-loadnoise0.4
+## nl-real-2025-2027-pvlead-loadnoise0.4 (SUPERSEDED)
 
 data `nl-real`, scenario 2027, calibration `none/example`, period 2025-01-01 to 2025-12-31
 
-Forecast: PV error mode `lead` scale 1.0, day-ahead daily PV MAPE 28.5 %; load forecast daily MAPE 37.2 % (extra noise 0.4).
+Forecast: PV error mode `lead` scale 1.0, day-ahead daily PV MAPE 28.5 %; load error mode `legacy` scale -, day-ahead daily load MAPE 37.2 %.
 
 | Strategy | Net cost € | Degradation € | SoC-adj. total € | Savings vs no_battery € | % of PF | Cycles | Solve ms/step mean / p95 |
 |---|---:|---:|---:|---:|---:|---:|---|
@@ -114,11 +155,11 @@ Forecast: PV error mode `lead` scale 1.0, day-ahead daily PV MAPE 28.5 %; load f
 | rbc_price_threshold | 103.97 | 86.58 | 191.94 | 68.44 | 19.1 | 100.2 |  |
 | self_consumption | 66.39 | 70.43 | 138.22 | 122.16 | 34.0 | 81.5 |  |
 
-## nl-real-2025-2027-pvlead-x1.5
+## nl-real-2025-2027-pvlead-x1.5 (SUPERSEDED)
 
 data `nl-real`, scenario 2027, calibration `none/example`, period 2025-01-01 to 2025-12-31
 
-Forecast: PV error mode `lead` scale 1.5, day-ahead daily PV MAPE 41.4 %; load forecast daily MAPE 7.4 % (extra noise 0.0).
+Forecast: PV error mode `lead` scale 1.5, day-ahead daily PV MAPE 41.4 %; load error mode `legacy` scale -, day-ahead daily load MAPE 7.4 %.
 
 | Strategy | Net cost € | Degradation € | SoC-adj. total € | Savings vs no_battery € | % of PF | Cycles | Solve ms/step mean / p95 |
 |---|---:|---:|---:|---:|---:|---:|---|
