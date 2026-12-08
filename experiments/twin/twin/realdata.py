@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from .calibration import apply_load
 from .forecast import load_forecast, pv_forecast
 from .frame import DEFAULT_TZ, validate_frame
 from .synthetic import generate_load
@@ -110,6 +111,7 @@ def build_nl_real(
     pv_sigma_day: float = 0.25,
     pv_sigma_step: float = 0.10,
     tz: str = DEFAULT_TZ,
+    calibration=None,
 ) -> pd.DataFrame:
     """Real prices + weather-based PV + synthetic load, with forecast columns."""
     spot = load_price_snapshot(prices_path or latest_snapshot("prices"))
@@ -123,6 +125,7 @@ def build_nl_real(
     pv_kw = pv_from_irradiance(wx["gti_wm2"], wx["temp_c"], pv)
     temp = wx["temp_c"].to_numpy()
     load = generate_load(idx, temp, seed=seed, annual_load_kwh=annual_load_kwh)
+    load = apply_load(idx, load, calibration, seed=seed)  # optional private calibration
     df = pd.DataFrame(
         {"load_kw": load, "pv_kw": pv_kw, "spot_eur_kwh": spot.to_numpy(), "temp_c": temp}, index=idx
     )

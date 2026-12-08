@@ -1,0 +1,15 @@
+{
+  "_comment": "GENERIC example values only. Keep a real calibration OUTSIDE the repository and pass it with --calibration PATH or TWIN_CALIBRATION=PATH.",
+  "monthly_mean_daily_load_kwh": [11.0, 10.5, 10.0, 9.2, 8.6, 8.2, 8.2, 8.4, 9.0, 9.8, 10.6, 11.2],
+  "block_load_share": [0.10, 0.12, 0.16, 0.20, 0.28, 0.14],
+  "ev": {
+    "kwh_per_event": 20.0,
+    "events_per_month": [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4],
+    "charge_power_kw": 7.4
+  },
+  "battery": {
+    "capacity_kwh": 20.0,
+    "max_charge_kw": 8.0,
+    "max_discharge_kw": 8.0
+  }
+}

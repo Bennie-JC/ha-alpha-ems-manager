@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -12,11 +13,13 @@ import numpy as np
 import pandas as pd
 
 from .battery import BatteryParams
+from .calibration import NONE_LABEL, battery_params, load_calibration
 from .loaders import load_data
 from .simulator import simulate
 from .strategies import MPC, NoBattery, PerfectForesightLP, PriceThresholdRBC, SelfConsumption
 from .tariff import TariffParams
 
+REPO_ROOT = Path(__file__).resolve().parents[3]
 STRATEGY_NAMES = (
     "no_battery", "self_consumption", "rbc_price_threshold", "mpc_lp", "mpc_milp", "perfect_foresight_lp",
 )
@@ -67,6 +70,7 @@ def main(argv=None) -> int:
     ap.add_argument("--kwp", type=float, default=5.0)
     ap.add_argument("--rbc-quarters", type=int, default=16, help="rbc_price_threshold: N cheapest quarters")
     ap.add_argument("--terminal-frac", type=float, default=0.8, help="MPC terminal value fraction")
+    ap.add_argument("--calibration", help="private calibration JSON outside the repo (or env TWIN_CALIBRATION)")
     ap.add_argument("--annual-load-kwh", type=float, default=3500.0)
     ap.add_argument("--scenario", default="2027", choices=["2026", "2027"])
     ap.add_argument("--strategies", default=",".join(STRATEGY_NAMES))
@@ -79,13 +83,21 @@ def main(argv=None) -> int:
     ap.add_argument("--lp-binary", action="store_true", help="MILP: forbid simultaneous charge/discharge")
     args = ap.parse_args(argv)
 
+    cal_path = args.calibration or os.environ.get("TWIN_CALIBRATION")
+    cal = load_calibration(cal_path) if cal_path else None
+    out = Path(args.out)
+    if cal and cal.is_real and out.resolve().is_relative_to(REPO_ROOT):
+        raise SystemExit("refusing to write results of a real calibration inside the repository (privacy); use --out outside it")
+    kwargs = {"year": args.year, "seed": args.seed, "kwp": args.kwp, "annual_load_kwh": args.annual_load_kwh}
+    if args.data == "nl-real":
+        kwargs["calibration"] = cal
     frame = load_data(
         args.data, args.file, args.mapping,
-        **({"year": args.year, "seed": args.seed, "kwp": args.kwp, "annual_load_kwh": args.annual_load_kwh} if args.data in ("synthetic", "nl-real") else {}),
+        **(kwargs if args.data in ("synthetic", "nl-real") else {}),
     )
     if args.data == "nl-real":  # forecasts were built on the whole snapshot; simulate one year
         frame = frame.loc[str(args.year)]
-    battery = BatteryParams()
+    battery = battery_params(cal)
     over = {k: v for k, v in {"capacity_kwh": args.capacity_kwh, "degradation_eur_kwh": args.degradation_eur_kwh}.items() if v is not None}
     if args.power_kw is not None:
         over.update(max_charge_kw=args.power_kw, max_discharge_kw=args.power_kw)
@@ -117,6 +129,7 @@ def main(argv=None) -> int:
 
     base = results.get("no_battery")
     summary = {
+        "calibration": cal.label if cal else NONE_LABEL,  # sha256 of the calibration file used
         "scenario": args.scenario,
         "data": args.data,
         "period": [str(frame.index[0]), str(frame.index[-1])],
@@ -137,7 +150,6 @@ def main(argv=None) -> int:
         ok = pf and pf["savings_vs_no_battery_eur"] and s["savings_vs_no_battery_eur"] is not None
         s["pf_captured_pct"] = round(100 * s["savings_vs_no_battery_eur"] / pf["savings_vs_no_battery_eur"], 2) if ok else None
 
-    out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "summary.json").write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n")
     md = f"# Backtest summary ({args.data}, scenario {args.scenario}, {summary['period'][0][:10]} to {summary['period'][1][:10]})\n\n"

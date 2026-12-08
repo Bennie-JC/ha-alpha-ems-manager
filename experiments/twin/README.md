@@ -2,7 +2,7 @@
 
 Research code for order O-0085 (experiment branch `agent/exp-twin`, **never merged to main**).
 It simulates an AlphaESS-like home battery + PV on 15-minute data with NL dynamic prices and
-compares control strategies. Step 1: the core, baselines and the perfect-foresight optimum.
+compares control strategies. Step 1: core, baselines, perfect-foresight LP. Step 2: real NL prices and weather, forecasts, MPC and a rule-based competitor.
 Nothing here touches `custom_components/`; there are no network calls at runtime.
 
 ## Run
@@ -25,7 +25,9 @@ strategy), `timings.json` (wall-clock, the only non-deterministic file). The com
 Useful flags: `--scenario 2026|2027`, `--seed`, `--kwp` (default 5), `--annual-load-kwh`,
 `--capacity-kwh`, `--power-kw`, `--degradation-eur-kwh` (sensitivity range 0.01–0.07),
 `--lp-window-days N [--lp-commit-days M]` (rolling horizon instead of one solve),
-`--lp-binary` (MILP, see below), `--data ha-stats|ha-history --file X --mapping Y`.
+`--lp-binary` (MILP, see below), `--data nl-real` (real prices + weather PV + synthetic load), `--data ha-stats|ha-history --file X --mapping Y`,
+`--rbc-quarters N`, `--terminal-frac F` (MPC terminal value), `--kwp`.
+Strategies: `no_battery, self_consumption, rbc_price_threshold, mpc_lp, mpc_milp, perfect_foresight_lp`.
 
 ## Layout
 
@@ -37,7 +39,11 @@ Useful flags: `--scenario 2026|2027`, `--seed`, `--kwp` (default 5), `--annual-l
 | `twin/battery.py` | `BatteryParams` (all defaults are ASSUMPTIONS), band efficiency helpers |
 | `twin/tariff.py` | `TariffParams` (all defaults are ASSUMPTIONS), scenarios 2026 / 2027 |
 | `twin/simulator.py` | step simulator, `State`, `Info`, accounting |
-| `twin/strategies/` | `no_battery`, `self_consumption`, `perfect_foresight_lp` |
+| `twin/strategies/` | `no_battery`, `self_consumption`, `rbc_price_threshold`, `mpc_lp`, `mpc_milp`, `perfect_foresight_lp` |
+| `twin/realdata.py` | price/weather snapshot loaders, PV-from-irradiance model, `nl-real` frame |
+| `twin/forecast.py` | PV error model + integration-style load forecast |
+| `scripts/fetch_*.py` | one-off fetchers (the only code that touches the network) |
+| `data/` | committed dated snapshots (prices, weather) |
 | `twin/run.py` | CLI |
 
 ## Data model
@@ -84,26 +90,39 @@ Accounting: `grid_cost = Σ(import·p_import − export·p_export)·0.25h`;
 cycles = throughput / usable capacity; degradation = throughput × €/kWh;
 `total = net + degradation`; **savings are computed on total** versus `no_battery`.
 
-## Tariff (all ASSUMPTIONS, exact values come from the tariff research)
+## Tariff
 
-* import = (spot + supplier markup 0.0182 + energy tax) × (1 + VAT 0.21); tax 0.0880 (2027) /
-  0.09161 (2026), excl. VAT.
-* export = spot + 0.0182 markup, no tax, no VAT, not clipped (can be negative).
-  `export_apply_markup` / `export_apply_vat` switch these on or off.
-* **2027 scenario**: no net metering. **2026 scenario**: net metering — per calendar year the
-  exported kWh are netted proportionally up to the imported kWh and valued at the import price
-  instead of the export price (`f = min(1, imp/exp)`, credit = `f·Σ exp_t (p_imp_t − p_exp_t)`).
+* import = (spot + import markup + energy tax) × (1 + VAT 0.21). Import markup **0.015 excl.
+  VAT** (= 0.01815 incl.) is verified against Frank Energie's `allInPrice` on 2026-12-01 to 5
+  decimals (spot 0.16875, EB 0.0916 → 0.33317; asserted in the tests). Energy tax (EB, excl. VAT):
+  **0.0916 for 2026** (enacted), **0.0880 for 2027 — a proposal, ASSUMPTION**.
+* export = spot + export markup 0.0182, no energy tax, no VAT, not clipped (can be negative).
+  `import_markup` and `export_markup` are separate parameters; `export_apply_markup` /
+  `export_apply_vat` switch them on or off.
+* **2027 scenario** (main): no net metering. **2026 scenario**: net metering — per calendar
+  year the exported kWh are netted proportionally up to the imported kWh and valued at the
+  import price instead of the export price (`f = min(1, imp/exp)`, credit = `f·Σ exp_t (p_imp_t − p_exp_t)`).
 * Fixed supplier costs and the annual tax reduction are per-day constants (default 0) added
   equally to every strategy, so they never change the ranking.
 
 ## Battery (all ASSUMPTIONS, replace with measured values)
+
+The 10 kW limit is uncertain (one module: 60 A × 90–108 V ≈ 5.4–6.5 kW): `--power-kw 6` is run as a sensitivity.
 
 Usable 21.6 kWh (reference installation, CHANGELOG.md / tests/beta41_trace.py), SoC floor 20 %
 (4.32 kWh), max 10 kW charge and discharge (unverified test-fixture value), one-way efficiency
 0.89 up to 0.5 kW and 0.94 above (≈0.79 round trip at low and ≈0.88 mid power), standby 40 W
 (`const.py:331`), degradation 0.04 €/kWh throughput (sensitivity 0.01–0.07), start SoC 50 %.
 
-## perfect_foresight_lp
+## perfect_foresight_lp (a near-upper bound)
+
+The schedule is optimal for the *simplified* LP model; it is then **re-simulated on the true physics**
+(power-band efficiencies, SoC limits). It is therefore a near-upper-bound, not a strict one: the LP
+objective (`lp_objective_eur` in `summary.json`, a true bound for the simplified model, hard
+terminal SoC ≥ start) is reported next to the simulated total. Piecewise-linear efficiency bands
+were *not* added: the band curve is convex (more stored per AC kWh at higher power), which an LP
+would fill in the wrong order; an exact version needs binaries (MILP), so PF and MPC share the
+same top-band simplification.
 
 LP over the whole frame (or rolling windows) with HiGHS (`highspy`): separate charge and
 discharge variables, minimises `Σ dt (p_imp·imp − p_exp·exp + degradation·d/η_d)` (minus the
@@ -121,8 +140,10 @@ netting credit in 2026) subject to the energy balance, the SoC window and a term
   via the API) because the band curve is non-concave for the LP. The **simulator re-evaluates
   the schedule with the true bands**, so reported numbers are real-model outcomes; the LP plan
   drifts a little in SoC because of low-power losses (SoC is clipped by the simulator).
-* 2026 net metering is modelled exactly in the LP, but the LP nets the most valuable exports
-  while the simulator nets proportionally, so the LP is slightly optimistic there.
+* **2026 net-metering caveat**: the LP/MPC model netting per exported kWh (`nm_t ≤ exp_t`,
+  `Σ nm ≤ Σ imp` per year) and so choose the most valuable exports to net, while the simulator
+  nets proportionally. The optimisers' 2026 results are therefore **overestimated** (also because
+  grid-charged energy can be exported and netted); the LP is deliberately not made proportional.
 
 ## HA data formats and mapping
 
@@ -172,3 +193,62 @@ levels are illustrative.
 * The 2026 netting also rewards grid-charged energy that is exported (arbitrage via netting).
 * `perfect_foresight_lp` is a bound, not a deployable strategy; one constant efficiency in the LP.
 * Rolling LP with terminal SoC ≥ start SoC is a heuristic; there is no terminal energy value.
+
+## Accounting of the end SoC
+
+Strategies end the period at different SoC (e.g. `self_consumption` ends near the floor, the PF LP
+at ≥ its start SoC). Every summary has `end_soc_kwh` and `soc_adjusted_total_eur` =
+total − (end SoC − start SoC) × mean import price of the period × discharge efficiency (stored
+energy is valued as the grid import it later avoids). **All savings and the "% of PF savings"
+use the SoC-adjusted total.**
+
+## Real data (`--data nl-real`)
+
+* **Prices**: `data/prices/nl_day_ahead_2024-01-01_2026-11-30_fetched-2026-12-08.csv`, NL day-ahead
+  from the Energy-Charts API (`api.energy-charts.info/price?bzn=NL`), hourly until 2025-09-30 and
+  15 min from 2025-10-01; hourly values are repeated over four quarters. The source misses local
+  2026-11-21: the loader fills it from the same quarters of the previous day (reported as
+  `filled_quarters`; irrelevant for the 2024 and 2025 runs).
+  **Attribution**: Energy-Charts (Fraunhofer ISE), data from Bundesnetzagentur | SMARD.de,
+  licence CC BY 4.0.
+* **Weather**: `data/weather/debilt_2024-01-01_2026-11-30_fetched-2026-12-08.csv`, De Bilt
+  (52.10 N, 5.18 E), hourly `temperature_2m`, `shortwave_radiation` and `global_tilted_irradiance`
+  (35° tilt, south) from the Open-Meteo archive API. **Attribution**: Weather data by Open-Meteo.com,
+  CC BY 4.0 (<https://open-meteo.com/>). Radiation is the mean over the preceding hour and is
+  linearly interpolated to quarters.
+* **PV** = `kWp × GTI/1000 × 0.86 × (1 − 0.0035 (T_cell − 25))`, `T_cell = T + 0.03·GTI`, clipped to
+  [0, kWp]; default 5.0 kWp, 35° south (ASSUMPTION, all factors in `PVParams`).
+* **Load is STILL SYNTHETIC** until the owner's export arrives: the daily profile of the synthetic
+  generator plus a temperature-dependent heating term (0.012 kW/K below 16 °C, shaped to morning
+  and evening; ASSUMPTION), 3500 kWh/yr. Results on `nl-real` are real-price, real-weather but
+  not real-household results.
+* The snapshots are refreshed only by running `scripts/fetch_prices.py` / `scripts/fetch_weather.py`
+  by hand (rate limit ≈ 2 requests/min, the price script sleeps 31 s between its three requests).
+
+## Information at decision time and forecasts
+
+* Prices: the next day's day-ahead prices are known from 13:00 Europe/Amsterdam; before that
+  the horizon ends at midnight (`Info.known_prices()`).
+* **PV forecast** (ASSUMPTION, Solcast-like): actual PV × `exp(bias + 0.25·z_day + 0.10·u_t)` with a
+  seeded daily AR(1) (ρ 0.5) and intra-day AR(1) (ρ 0.9) error, capped at kWp; P10/P90 =
+  forecast × `exp(∓1.2816·0.27)`. Bias defaults to 0. The error does not depend on lead time.
+* **Load forecast**: reimplementation of the integration's method (`const.py` `FORECAST_WINDOWS`
+  / weights, `forecast.py` `_blend_slot`; read only): per quarter-hour slot and day type
+  (weekday/weekend), mean over the last 7/30/90/180/365 days with weights 0.35/0.27/0.20/0.12/0.06;
+  a window needs ≥ 2 observations else falls back to all day types; weights renormalise. A day is
+  forecast from the days before it only (no same-day adaptation) and, with too little history, from a
+  fixed nominal load (annual/8760). The 2024 runs start without history, so January 2024 is forecast worse.
+
+## Strategies added in step 2
+
+* **`mpc_lp`**: every 15 min a LP over the known price horizon (≤ 48 h), with forecasts for later
+  steps (live meter for the current one), degradation cost and a *soft* terminal value
+  `0.8 × median(import price over the horizon) × discharge efficiency` per DC kWh left in the
+  battery (`--terminal-frac`); only the first step is executed. Same top-band efficiency
+  simplification as the PF LP.
+* **`mpc_milp`**: the same with one binary per step (no simultaneous charge/discharge), 10 s limit
+  per solve (a failed solve → idle step, counted in `mpc_failed_solves`).
+* **`rbc_price_threshold`**: grid-charge at full power when the current import price is among the
+  cheapest N (=16) quarters of the known horizon (N capped at a quarter of it) and
+  `mean(top-N price)·η_c·η_d − price − degradation > 0`; otherwise self-consumption (the
+  "discharge in the most expensive quarters" rule coincides with the self-consumption fallback).
