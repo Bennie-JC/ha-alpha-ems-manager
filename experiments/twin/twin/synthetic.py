@@ -1,0 +1,105 @@
+"""Deterministic synthetic year of load, PV, temperature and NL-like quarter-hour prices.
+
+All numbers are illustrative (ASSUMPTION), calibrated only to be plausible:
+~3500 kWh/yr household, ~900 kWh/kWp PV yield, day-ahead prices with an evening
+peak, a solar dip that goes negative on sunny summer middays and day-to-day
+"wind" variation. Same seed -> identical frame.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+from .frame import DEFAULT_TZ, DT_H, validate_frame
+
+LAT_DEG = 52.1
+LON_DEG = 5.1
+
+
+def _gauss(h, mu, sigma):
+    return np.exp(-0.5 * ((h - mu) / sigma) ** 2)
+
+
+def _ar1(rng, n, phi):
+    """Unit-variance AR(1) noise."""
+    e = rng.standard_normal(n) * np.sqrt(1 - phi**2)
+    out = np.empty(n)
+    out[0] = rng.standard_normal()
+    for i in range(1, n):
+        out[i] = phi * out[i - 1] + e[i]
+    return out
+
+
+def generate(
+    year: int = 2025,
+    seed: int = 42,
+    kwp: float = 5.0,
+    annual_load_kwh: float = 3500.0,
+    pv_yield_kwh_per_kwp: float = 900.0,
+    tz: str = DEFAULT_TZ,
+) -> pd.DataFrame:
+    """One full calendar year of 15-minute data (see module docstring)."""
+    rng = np.random.default_rng(seed)
+    idx = pd.date_range(f"{year}-01-01", f"{year + 1}-01-01", freq="15min", tz=tz, inclusive="left")
+    n = len(idx)
+    local = idx.tz_localize(None)
+    hour = local.hour.to_numpy() + local.minute.to_numpy() / 60.0
+    doy = local.day_of_year.to_numpy()
+    weekend = local.day_of_week.to_numpy() >= 5
+    day = (local.normalize() - local.normalize()[0]).days.to_numpy()
+    n_days = int(day.max()) + 1
+    winter = np.cos(2 * np.pi * (doy - 15) / 365.0)  # +1 mid January, -1 mid July
+    summer01 = (1 - winter) / 2
+
+    # Weather: a slow daily state plus fast intra-day noise.
+    z_day = _ar1(rng, n_days, 0.6)
+    wind_day = _ar1(rng, n_days, 0.5)
+    k_day = np.clip(0.55 + 0.22 * z_day + 0.10 * summer01[np.searchsorted(day, np.arange(n_days))], 0.1, 1.0)
+    k_step = k_day[day]
+    cloud = np.clip(k_step + 0.15 * (1.3 - k_step) * _ar1(rng, n, 0.9), 0.05, 1.0)
+
+    # Household load.
+    wd = 0.22 + 0.30 * _gauss(hour, 7.5, 1.0) + 0.85 * _gauss(hour, 19.0, 1.7) + 0.15 * _gauss(hour, 12.5, 1.5)
+    we = 0.25 + 0.35 * _gauss(hour, 9.5, 1.5) + 0.45 * _gauss(hour, 13.0, 1.3) + 0.85 * _gauss(hour, 19.0, 1.9)
+    load = np.where(weekend, we, wd) * (1 + 0.25 * winter)
+    load = load * np.exp(0.25 * _ar1(rng, n, 0.7)) + (rng.random(n) < 0.02) * rng.uniform(0.5, 2.0, n)
+    load *= annual_load_kwh / (load.sum() * DT_H)
+
+    # PV: clear-sky approximation (solar elevation) x cloudiness, scaled to the yield.
+    utc = idx.tz_convert("UTC")
+    solar_time = utc.hour.to_numpy() + utc.minute.to_numpy() / 60.0 + LON_DEG / 15.0
+    decl = np.radians(23.44) * np.sin(2 * np.pi * (doy - 81) / 365.0)
+    hour_angle = np.radians(15.0 * (solar_time - 12.0))
+    lat = np.radians(LAT_DEG)
+    sin_el = np.sin(lat) * np.sin(decl) + np.cos(lat) * np.cos(decl) * np.cos(hour_angle)
+    sun = np.clip(sin_el, 0.0, None)
+    pv_raw = sun**1.2 * cloud
+    pv = np.minimum(pv_raw * (pv_yield_kwh_per_kwp * kwp / (pv_raw.sum() * DT_H)), kwp)
+
+    # Day-ahead price (EUR/kWh).
+    base = (0.085 + 0.030 * winter) * np.exp(-0.30 * wind_day[day])
+    shape = (
+        -0.025 * _gauss(hour, 3.5, 2.5)
+        + 0.025 * _gauss(hour, 8.0, 1.2)
+        + (0.05 + 0.04 * winter) * _gauss(hour, 18.5, 1.7)
+    )
+    sun_national = sun**0.8 * np.clip(k_step + 0.05 * rng.standard_normal(n_days)[day], 0.05, 1.0)
+    dip = (0.02 + 0.09 * summer01) * sun_national
+    hourly_noise = np.repeat(rng.standard_normal(n // 4 + 1), 4)[:n]
+    spot = base + shape - dip - 0.01 * weekend - 0.015 * weekend * sun_national
+    spot += 0.010 * hourly_noise + 0.006 * rng.standard_normal(n)
+    spot = np.clip(spot, -0.4, 0.8)
+
+    temp = (
+        10.0
+        - 8.0 * winter
+        + 3.0 * np.sin(2 * np.pi * (hour - 9.0) / 24.0)
+        + 2.0 * z_day[day]
+    )
+
+    df = pd.DataFrame(
+        {"load_kw": load, "pv_kw": pv, "spot_eur_kwh": spot, "temp_c": temp}, index=idx
+    )
+    df.index.name = "ts"
+    return validate_frame(df)

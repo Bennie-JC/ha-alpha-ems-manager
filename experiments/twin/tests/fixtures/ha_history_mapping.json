@@ -1,0 +1,8 @@
+{
+  "timezone": "Europe/Amsterdam",
+  "entities": {
+    "sensor.house_power": {"column": "load_kw", "unit": "W"},
+    "sensor.pv_energy_total": {"column": "pv_kw", "unit": "Wh", "kind": "cumulative"},
+    "sensor.spot": {"column": "spot_eur_kwh", "unit": "EUR/kWh"}
+  }
+}

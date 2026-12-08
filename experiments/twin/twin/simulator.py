@@ -1,0 +1,198 @@
+"""15-minute simulator: enforces the battery physics and accounts costs."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+import pandas as pd
+
+from .battery import BatteryParams, band_efficiency, max_ac_for_dc
+from .frame import DT_H, FORECAST_COLUMNS, validate_frame
+from .tariff import TariffParams
+
+DAY_AHEAD_HOUR = 13  # prices of the next day are known from 13:00 local time
+
+
+@dataclass(frozen=True)
+class State:
+    step: int
+    ts: pd.Timestamp
+    soc_kwh: float
+    soc_frac: float
+
+
+@dataclass(frozen=True)
+class Context:
+    """Static run information handed to ``Strategy.reset``."""
+
+    battery: BatteryParams
+    tariff: TariffParams
+    n_steps: int
+    dt_h: float = DT_H
+
+
+class _Data:
+    """Precomputed arrays shared by all Info objects of a run."""
+
+    def __init__(self, frame, tariff):
+        self.frame = frame
+        self.load = frame["load_kw"].to_numpy(float)
+        self.pv = frame["pv_kw"].to_numpy(float)
+        self.spot = frame["spot_eur_kwh"].to_numpy(float)
+        self.p_imp = np.asarray(tariff.import_price(self.spot), float)
+        self.p_exp = np.asarray(tariff.export_price(self.spot), float)
+        local = frame.index.tz_localize(None)
+        day = (local.normalize() - local.normalize()[0]).days.to_numpy()
+        known_day = day + (local.hour.to_numpy() >= DAY_AHEAD_HOUR)
+        self.known_end = np.searchsorted(day, known_day, side="right")
+        self.years = local.year.to_numpy()
+        self.forecast_cols = [c for c in FORECAST_COLUMNS if c in frame.columns]
+
+
+class Info:
+    """What is known at the start of interval ``step`` (decision time).
+
+    * ``load_kw`` / ``pv_kw``: live meter readings of the current interval (nowcast,
+      what a reactive controller like the AlphaESS default sees);
+    * ``spot_eur_kwh`` / ``import_price`` / ``export_price``: current interval prices;
+    * ``known_prices()``: day-ahead prices published so far (to 24-48 h ahead);
+    * ``history()``: all frame rows strictly before this interval;
+    * ``forecasts(h)``: forecast columns (if the frame has any) for the next ``h`` steps.
+    Nothing else of the future is reachable through this object.
+    """
+
+    __slots__ = ("_d", "step", "ts", "dt_h", "load_kw", "pv_kw", "spot_eur_kwh", "import_price", "export_price")
+
+    def __init__(self, d: _Data, step: int, ts: pd.Timestamp):
+        self._d = d
+        self.step = step
+        self.ts = ts
+        self.dt_h = DT_H
+        self.load_kw = float(d.load[step])
+        self.pv_kw = float(d.pv[step])
+        self.spot_eur_kwh = float(d.spot[step])
+        self.import_price = float(d.p_imp[step])
+        self.export_price = float(d.p_exp[step])
+
+    def known_prices(self) -> pd.DataFrame:
+        d, i = self._d, self.step
+        end = int(d.known_end[i])
+        return pd.DataFrame(
+            {"spot_eur_kwh": d.spot[i:end], "import_price": d.p_imp[i:end], "export_price": d.p_exp[i:end]},
+            index=d.frame.index[i:end],
+        )
+
+    def history(self) -> pd.DataFrame:
+        return self._d.frame.iloc[: self.step]
+
+    def forecasts(self, horizon_steps: int = 96) -> pd.DataFrame:
+        d, i = self._d, self.step
+        return d.frame[d.forecast_cols].iloc[i : i + horizon_steps]
+
+
+@dataclass
+class SimResult:
+    strategy: str
+    steps: pd.DataFrame
+    summary: dict
+
+    def daily(self) -> pd.DataFrame:
+        s = self.steps
+        day = s.index.strftime("%Y-%m-%d")
+        g = pd.DataFrame(
+            {
+                "load_kwh": s["load_kw"] * DT_H,
+                "pv_kwh": s["pv_kw"] * DT_H,
+                "import_kwh": s["import_kw"] * DT_H,
+                "export_kwh": s["export_kw"] * DT_H,
+                "grid_cost_eur": s["cost_eur"],
+                "degradation_eur": s["degradation_eur"],
+                "throughput_kwh": s["dc_discharged_kwh"],
+            }
+        ).groupby(day).sum()
+        g["soc_end_kwh"] = s["soc_kwh"].groupby(day).last()
+        g.insert(0, "strategy", self.strategy)
+        g.index.name = "date"
+        return g
+
+
+def simulate(frame: pd.DataFrame, tariff: TariffParams, battery: BatteryParams, strategy) -> SimResult:
+    """Run ``strategy`` over ``frame`` and account energy and money.
+
+    Sign convention of the setpoint ``p`` (AC kW at the battery inverter): + charge,
+    - discharge. Grid balance per step: ``import - export = load + standby - pv + p``.
+    """
+    validate_frame(frame)
+    n = len(frame)
+    d = _Data(frame, tariff)
+    strategy.reset(Context(battery, tariff, n))
+    installed = strategy.uses_battery
+    standby = battery.standby_kw if installed else 0.0
+    soc = battery.initial_soc_kwh
+    lo, hi = battery.soc_min_kwh, battery.soc_max_kwh
+
+    out = {k: np.zeros(n) for k in ("p_req", "p", "soc", "imp", "exp", "dc_in", "dc_out")}
+    stamps = list(frame.index)
+    for i in range(n):
+        p_req = 0.0
+        if installed:
+            state = State(i, stamps[i], soc, soc / battery.capacity_kwh)
+            p_req = float(strategy.decide(state, Info(d, i, stamps[i])))
+            if not np.isfinite(p_req):
+                raise ValueError(f"strategy {strategy.name} returned a non-finite setpoint")
+        p = min(max(p_req, -battery.max_discharge_kw), battery.max_charge_kw)
+        dc_in = dc_out = 0.0
+        if p > 1e-9:
+            p = min(p, max_ac_for_dc(battery.charge_eff_bands, (hi - soc) / DT_H, True))
+            dc_in = p * band_efficiency(battery.charge_eff_bands, p) * DT_H if p > 0 else 0.0
+        elif p < -1e-9:
+            q = min(-p, max_ac_for_dc(battery.discharge_eff_bands, (soc - lo) / DT_H, False))
+            p = -q
+            dc_out = q / band_efficiency(battery.discharge_eff_bands, q) * DT_H if q > 0 else 0.0
+        else:
+            p = 0.0
+        soc = min(max(soc + dc_in - dc_out, lo), hi) if installed else soc
+        grid = d.load[i] + standby - d.pv[i] + p
+        out["p_req"][i], out["p"][i], out["soc"][i] = p_req, p, soc
+        out["imp"][i], out["exp"][i] = max(grid, 0.0), max(-grid, 0.0)
+        out["dc_in"][i], out["dc_out"][i] = dc_in, dc_out
+
+    steps = pd.DataFrame(
+        {
+            "load_kw": d.load,
+            "pv_kw": d.pv,
+            "setpoint_req_kw": out["p_req"],
+            "battery_kw": out["p"],
+            "soc_kwh": out["soc"],
+            "import_kw": out["imp"],
+            "export_kw": out["exp"],
+            "import_price": d.p_imp,
+            "export_price": d.p_exp,
+            "dc_charged_kwh": out["dc_in"],
+            "dc_discharged_kwh": out["dc_out"],
+        },
+        index=frame.index,
+    )
+    steps["cost_eur"] = (steps["import_kw"] * steps["import_price"] - steps["export_kw"] * steps["export_price"]) * DT_H
+    steps["degradation_eur"] = steps["dc_discharged_kwh"] * battery.degradation_eur_kwh
+    steps.attrs["standby_kw"] = standby
+
+    grid_cost = float(steps["cost_eur"].sum())
+    credit = tariff.net_metering_credit(d.years, out["imp"], out["exp"], d.p_imp, d.p_exp)
+    fixed = tariff.fixed_costs(n * DT_H / 24.0)
+    throughput = float(out["dc_out"].sum())
+    degradation = float(steps["degradation_eur"].sum())
+    summary = {
+        "grid_cost_eur": grid_cost,
+        "netting_credit_eur": credit,
+        "fixed_costs_eur": fixed,
+        "net_cost_eur": grid_cost - credit + fixed,
+        "degradation_eur": degradation,
+        "total_cost_eur": grid_cost - credit + fixed + degradation,
+        "import_kwh": float(out["imp"].sum() * DT_H),
+        "export_kwh": float(out["exp"].sum() * DT_H),
+        "throughput_kwh": throughput,
+        "cycles": throughput / battery.capacity_kwh if installed else 0.0,
+    }
+    return SimResult(strategy.name, steps, summary)

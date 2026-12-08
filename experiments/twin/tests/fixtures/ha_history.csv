@@ -1,0 +1,11 @@
+entity_id,state,last_changed
+sensor.house_power,300,2025-06-01T10:00:00+00:00
+sensor.house_power,unavailable,2025-06-01T10:20:00+00:00
+sensor.house_power,900,2025-06-01T10:30:00+00:00
+sensor.house_power,300,2025-06-01T11:00:00+00:00
+sensor.pv_energy_total,5000,2025-06-01T10:00:00+00:00
+sensor.pv_energy_total,5500,2025-06-01T10:30:00+00:00
+sensor.pv_energy_total,100,2025-06-01T11:00:00+00:00
+sensor.pv_energy_total,400,2025-06-01T11:30:00+00:00
+sensor.spot,0.05,2025-06-01T10:00:00+00:00
+sensor.spot,0.07,2025-06-01T10:30:00+00:00

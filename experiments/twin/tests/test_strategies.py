@@ -1,0 +1,62 @@
+import numpy as np
+import pytest
+
+from twin.simulator import simulate
+from twin.strategies import NoBattery, PerfectForesightLP, SelfConsumption
+from twin.tariff import TariffParams
+
+from test_simulator import check_balance
+
+
+def test_self_consumption_never_imports_to_charge_or_exports_discharge(week, battery, tariff):
+    res = simulate(week, tariff, battery, SelfConsumption())
+    s = res.steps
+    charging = s["battery_kw"] > 1e-9
+    discharging = s["battery_kw"] < -1e-9
+    assert charging.any() and discharging.any()
+    assert (s.loc[charging, "import_kw"] < 1e-9).all()
+    assert (s.loc[discharging, "export_kw"] < 1e-9).all()
+    assert (s.loc[charging, "battery_kw"] <= (s["pv_kw"] - s["load_kw"] - battery.standby_kw)[charging] + 1e-9).all()
+
+
+@pytest.mark.parametrize("scenario", ["2027", "2026"])
+@pytest.mark.parametrize("which", ["week", "winter_week"])
+def test_lp_beats_self_consumption(request, battery, scenario, which):
+    frame = request.getfixturevalue(which)
+    tariff = TariffParams.scenario(scenario)
+    base = simulate(frame, tariff, battery, SelfConsumption())
+    lp_strat = PerfectForesightLP(frame, tariff, battery)
+    lp = simulate(frame, tariff, battery, lp_strat)
+    check_balance(lp, battery)
+    assert lp.summary["total_cost_eur"] <= base.summary["total_cost_eur"] + 1e-6
+    assert lp.summary["total_cost_eur"] < base.summary["total_cost_eur"] - 0.05
+    assert lp_strat.diagnostics["statuses"] == {"Optimal"}
+    none = simulate(frame, tariff, battery, NoBattery())
+    assert lp.summary["total_cost_eur"] < none.summary["total_cost_eur"]
+
+
+def test_lp_rolling_windows_run_and_respect_limits(week, battery, tariff):
+    strat = PerfectForesightLP(week, tariff, battery, window_steps=3 * 96, commit_steps=96)
+    res = simulate(week, tariff, battery, strat)
+    check_balance(res, battery)
+    assert strat.diagnostics["solves"] == 7
+    full = simulate(week, tariff, battery, PerfectForesightLP(week, tariff, battery))
+    # more foresight can only help (small tolerance for the model mismatch)
+    assert full.summary["total_cost_eur"] <= res.summary["total_cost_eur"] + 0.5
+
+
+def test_lp_binary_excludes_simultaneous_charge_discharge(week, battery, tariff):
+    short = week.iloc[: 2 * 96]
+    strat = PerfectForesightLP(short, tariff, battery, binary=True, time_limit_s=60)
+    res = simulate(short, tariff, battery, strat)
+    check_balance(res, battery)
+    assert strat.diagnostics["simultaneous_steps"] == 0
+    relaxed = PerfectForesightLP(short, tariff, battery)
+    res2 = simulate(short, tariff, battery, relaxed)
+    assert res.summary["total_cost_eur"] == pytest.approx(res2.summary["total_cost_eur"], abs=0.2)
+
+
+def test_lp_terminal_soc_not_below_start(week, battery, tariff):
+    res = simulate(week, tariff, battery, PerfectForesightLP(week, tariff, battery))
+    # model mismatch (true efficiencies) may cost a little SoC; stay within 1 kWh
+    assert res.steps["soc_kwh"].iloc[-1] >= battery.initial_soc_kwh - 1.0
