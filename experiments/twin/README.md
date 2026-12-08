@@ -110,7 +110,8 @@ Seasons: winter Dec-Feb, spring Mar-May, summer Jun-Aug, autumn Sep-Nov.
 `missed_vs_pf_eur` is the SoC-adjusted gap to `perfect_foresight_lp`, split into `arbitrage`,
 `self_consumption`, `negative_price` and `other` with simple per-quarter rules (see the module
 docstring). **These buckets are approximations**, not a causal decomposition; `other` also holds the
-end-SoC difference. Net-metering credit and fixed costs exist only in the annual figures.
+end-SoC difference; it is large for `rbc_price_threshold` mainly because that
+strategy grid-charges on days where perfect foresight does not charge. Net-metering credit and fixed costs exist only in the annual figures.
 
 `scripts/sweep_degradation.py` sweeps the planning cost (0-0.10 EUR/kWh) for `mpc_lp` and
 `perfect_foresight_lp` and writes the A (planned) x B (true cost) matrix to

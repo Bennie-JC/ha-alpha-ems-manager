@@ -25,7 +25,9 @@ that of PF. The gap is split per quarter with simple counterfactual rules:
   (b) ``self_consumption``: other days on which the strategy both exported and imported energy
       (PV given away while grid energy was bought later): the same cost difference;
   ``other``: everything else, including the difference in end-of-period SoC value and forecast
-  or physics effects. The buckets add up to ``missed_vs_pf_eur`` by construction.
+  or physics effects. For ``rbc_price_threshold`` it is large mainly because that strategy
+  grid-charges on days where perfect foresight does not charge (plus the end-SoC difference).
+  The buckets add up to ``missed_vs_pf_eur`` by construction.
 Net-metering credit (2026 scenario) and fixed costs exist only in the annual figures.
 """
 
