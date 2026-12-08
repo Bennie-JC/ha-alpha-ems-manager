@@ -1,0 +1,418 @@
+"""Offline entry point for runs with the owner's PRIVATE Home Assistant data.
+
+    python -m twin.private_run --data /data --out /out
+
+Designed for an isolated container: no network, ``/data`` and the code read-only, writes only to ``--out``.
+Prices and weather come ONLY from the committed public snapshots under ``data/``; PV is MODELLED from
+irradiance. Only aggregated results are written (see README "Private run (orchestrator)"): never raw or
+per-day / per-quarter values, entity ids, sensor names or the forecast ``bd`` field.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import subprocess
+import sys
+from argparse import Namespace
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from .battery import BatteryParams
+from .forecast import PV_SHAPE_MIX, load_forecast, pv_issue_forecast, smooth_pv
+from .frame import DEFAULT_TZ, validate_frame
+from .private_data import MIN_QUARTERS, SOURCES, PrivateData, sha256_file
+from .realdata import PVParams, latest_snapshot, load_price_snapshot, load_weather_snapshot, pv_from_irradiance
+from .run import STRATEGY_NAMES, build_strategy
+from .simulator import simulate
+from .tariff import TariffParams
+
+log = logging.getLogger("twin.private")
+REPO_ROOT = Path(__file__).resolve().parents[3]
+DEFAULT_STRATEGIES = tuple(s for s in STRATEGY_NAMES if s != "mpc_milp")
+FORECAST_DEPENDENT = ("mpc_lp", "mpc_milp")  # the only strategies whose result differs per load-forecast variant
+VARIANTS = ("twin_forecast", "integration_forecast")
+SEED = 42
+FILL_LIMIT = 8  # quarters: interior gaps up to 2 h inside an included day are interpolated (and reported)
+MAX_LIST = 24  # the output guard rejects numeric lists longer than this (no raw series)
+
+
+# ---------------------------------------------------------------- guards
+def inside_git_worktree(path: Path) -> bool:
+    """True if ``path`` (existing or not) lies in this repository or under any directory that has ``.git``."""
+    p = path.resolve()
+    if p.is_relative_to(REPO_ROOT):
+        return True
+    return any((q / ".git").exists() for q in (p, *p.parents))
+
+
+def check_output(obj, trail="") -> None:
+    """Refuse to write anything that looks like a raw series or a sensor reference."""
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            check_output(k, trail)
+            check_output(v, f"{trail}/{k}")
+    elif isinstance(obj, (list, tuple)):
+        if len(obj) > MAX_LIST and any(isinstance(x, (int, float)) for x in obj):
+            raise ValueError(f"refusing to write a numeric list of {len(obj)} values at {trail}")
+        for v in obj:
+            check_output(v, trail)
+    elif isinstance(obj, str) and ("sensor." in obj.lower() or obj == "bd"):
+        raise ValueError(f"refusing to write a sensor reference at {trail}")
+
+
+def git_commit() -> str:
+    env = os.environ.get("TWIN_GIT_COMMIT")
+    if env:
+        return env
+    try:  # local git only; no network involved
+        out = subprocess.run(["git", "-C", str(Path(__file__).parent), "rev-parse", "HEAD"],
+                             capture_output=True, text=True, timeout=10, check=True)
+        return out.stdout.strip()
+    except Exception:
+        return "unknown"
+
+
+# ---------------------------------------------------------------- data -> frames
+def load_sources(root: Path, min_quarters: int) -> tuple[PrivateData, dict]:
+    data = SOURCES["ha_storage"](root, min_quarters)
+    extra = {}
+    stats_dir, mapping = root / "ha_stats", root / "mapping.json"
+    csvs = sorted(stats_dir.glob("*.csv")) if stats_dir.is_dir() else []
+    if csvs and mapping.exists():
+        from .loaders import load_ha_statistics
+
+        frames = [load_ha_statistics(c, mapping) for c in csvs]
+        extra["stats"] = pd.concat(frames).sort_index()
+        extra["stats"] = extra["stats"][~extra["stats"].index.duplicated()]
+        for i, c in enumerate(csvs):
+            data.hashes[f"ha_stats[{i}]"] = sha256_file(c)
+        data.hashes["mapping.json"] = sha256_file(mapping)
+    return data, extra
+
+
+def day_segments(load: pd.DataFrame, min_days: int):
+    """Consecutive included local days -> list of day lists; shorter ones are dropped (counted)."""
+    days = load.groupby("local_day")["day_included"].first()
+    days.index = pd.to_datetime(days.index)
+    segs, cur = [], []
+    for day, ok in days.items():
+        if ok and cur and day - cur[-1] == pd.Timedelta(days=1):
+            cur.append(day)
+        elif ok:
+            if cur:
+                segs.append(cur)
+            cur = [day]
+        elif cur:
+            segs.append(cur)
+            cur = []
+    if cur:
+        segs.append(cur)
+    keep = [s for s in segs if len(s) >= min_days]
+    return keep, sum(len(s) for s in segs) - sum(len(s) for s in keep)
+
+
+def build_segment_frame(rows: pd.DataFrame, spot_all, wx_all, args, issued, variant, stats_pv=None):
+    """One contiguous segment -> simulator frame (kW). Returns (frame, counts)."""
+    idx = rows.index.tz_convert(DEFAULT_TZ)
+    load_kwh = rows["load_kwh"].to_numpy(float).copy()
+    counts = {"quarters": len(rows), "filled_quarters": 0, "ev_unknown_quarters": 0}
+    if args.ev_mode == "exclude":
+        ev = rows["ev_kwh"].to_numpy(float)
+        counts["ev_unknown_quarters"] = int(np.isnan(ev).sum())
+        load_kwh = load_kwh - np.nan_to_num(ev)
+    s = pd.Series(load_kwh, index=idx)
+    counts["filled_quarters"] = int(s.isna().sum())
+    s = s.interpolate(limit=FILL_LIMIT, limit_area="inside").ffill(limit=FILL_LIMIT).bfill(limit=FILL_LIMIT)
+    if s.isna().any():
+        raise ValueError("a gap longer than 2 h inside an included day; lower --min-quarters is not the fix, check the data")
+    load_kw = np.clip(s.to_numpy(), 0, None) * 4.0
+    spot = spot_all.reindex(rows.index)
+    wx = wx_all.reindex(rows.index)
+    if spot.isna().any() or wx.isna().any().any():
+        raise ValueError("public price/weather snapshots do not cover the data period; refresh them with scripts/fetch_*.py")
+    pv = PVParams(kwp=args.pv_kwp)
+    pv_kw = pv_from_irradiance(wx["gti_wm2"], wx["temp_c"], pv)
+    if stats_pv is not None:  # measured PV (ha_stats) replaces the model where present
+        meas = stats_pv.reindex(rows.index)
+        counts["pv_measured_quarters"] = int(meas.notna().sum())
+        pv_kw = np.where(meas.notna(), meas.to_numpy(), pv_kw)
+    df = pd.DataFrame({"load_kw": load_kw, "pv_kw": pv_kw, "spot_eur_kwh": spot.to_numpy(), "temp_c": wx["temp_c"].to_numpy()}, index=idx)
+    f, p10, p90 = pv_issue_forecast(pv_kw, smooth_pv(pv_kw), np.zeros(len(df)), np.full(len(df), 24.0), pv.kwp, 0.0, 0.0, PV_SHAPE_MIX)
+    df["pv_forecast_kw"], df["pv_p10_kw"], df["pv_p90_kw"] = f, p10, p90
+    df.attrs["pv_forecast"] = {"seed": SEED, "kwp": pv.kwp, "bias": 0.0, "scale": 1.0, "shape_mix": PV_SHAPE_MIX}
+    df["load_forecast_kw"] = load_forecast(df["load_kw"], fallback_kw=float(np.mean(load_kw)), lag_days=2)
+    if variant == "twin_forecast":
+        df.attrs["load_forecast"] = {"seed": SEED, "scale": 1.0}
+    else:
+        df.attrs["load_forecast_issues"] = issued
+    df.index.name = "ts"
+    return validate_frame(df), counts
+
+
+def strategy_args(args) -> Namespace:
+    return Namespace(rbc_quarters=16, terminal_frac=0.8, lp_window_days=0, lp_commit_days=0, lp_binary=False)
+
+
+def run_strategy(name, frames, tariff, battery, args):
+    """Run one strategy on every segment; additive summary fields are summed, end SoC averaged."""
+    parts, daily = [], []
+    for frame in frames:
+        strat = build_strategy(name, frame, tariff, battery, strategy_args(args))
+        res = simulate(frame, tariff, battery, strat)
+        parts.append(res.summary)
+        daily.append(res.daily())
+    total = {k: float(sum(p[k] for p in parts)) for k in parts[0]}
+    total["end_soc_kwh"] = float(np.mean([p["end_soc_kwh"] for p in parts]))
+    return total, pd.concat(daily)
+
+
+def finish(summaries: dict, dailies: dict) -> dict:
+    base = summaries.get("no_battery")
+    out = {}
+    for name, s in summaries.items():
+        row = {k: round(v, 4) for k, v in s.items()}
+        row["savings_vs_no_battery_eur"] = round(base["soc_adjusted_total_eur"] - s["soc_adjusted_total_eur"], 4) if base else None
+        out[name] = row
+    pf = out.get("perfect_foresight_lp")
+    for row in out.values():
+        ok = pf and pf["savings_vs_no_battery_eur"] and row["savings_vs_no_battery_eur"] is not None
+        row["pf_captured_pct"] = round(100 * row["savings_vs_no_battery_eur"] / pf["savings_vs_no_battery_eur"], 2) if ok else None
+    return out
+
+
+def monthly(dailies: dict) -> dict:
+    """Per month and strategy: grid cost + degradation (NOT SoC-adjusted, no fixed costs) and savings vs no_battery."""
+    cost = {}
+    for name, d in dailies.items():
+        m = (d["grid_cost_eur"] + d["degradation_eur"]).groupby(d.index.str[:7]).sum()
+        cost[name] = m
+    out = {}
+    for name, m in cost.items():
+        out[name] = {}
+        for month, v in m.items():
+            row = {"cost_eur": round(float(v), 4)}
+            if "no_battery" in cost:
+                row["savings_vs_no_battery_eur"] = round(float(cost["no_battery"][month] - v), 4)
+            out[name][month] = row
+    return out
+
+
+# ---------------------------------------------------------------- statistics
+def _month_stats(rows: pd.DataFrame) -> dict:
+    out = {}
+    for month, g in rows.groupby("month"):
+        a, f = g["actual_kwh"], g["forecast_kwh"]
+        out[month] = {
+            "days": int(len(g)),
+            "daily_mape_pct": round(float((((f - a).abs()) / a).mean() * 100), 2),
+            "bias_pct": round(float((f - a).sum() / a.sum() * 100), 2),
+        }
+    ok = rows
+    out["all"] = {
+        "days": int(len(ok)),
+        "daily_mape_pct": round(float((((ok["forecast_kwh"] - ok["actual_kwh"]).abs()) / ok["actual_kwh"]).mean() * 100), 2),
+        "bias_pct": round(float((ok["forecast_kwh"] - ok["actual_kwh"]).sum() / ok["actual_kwh"].sum() * 100), 2),
+    }
+    return out
+
+
+def forecast_error_stats(data: PrivateData) -> dict:
+    """Integration forecast (day-ahead issue) vs actual, aggregated per month. MAPE over daily energy, bias =
+    sum(forecast - actual) / sum(actual). Quarter-level wMAPE = sum|error| / sum(actual)."""
+    load = data.load[data.load["day_included"]]
+    res = {}
+    if load["load_forecast_kwh"].notna().any():
+        g = load.dropna(subset=["load_forecast_kwh", "load_kwh"])
+        full = g.groupby("local_day").filter(lambda x: len(x) >= MIN_QUARTERS)
+        variants = {"vs_load_incl_ev": full["load_kwh"]}
+        if full["ev_kwh"].notna().any():
+            variants["vs_load_excl_ev"] = full["load_kwh"] - full["ev_kwh"].fillna(0)
+        for name, actual in variants.items():
+            df = pd.DataFrame({"a": actual, "f": full["load_forecast_kwh"], "day": full["local_day"]})
+            df["abs"] = (df["f"] - df["a"]).abs()
+            day = df.groupby("day").agg(actual_kwh=("a", "sum"), forecast_kwh=("f", "sum"), abs_kwh=("abs", "sum"))
+            day = day[day["actual_kwh"] > 1.0]
+            day["month"] = day.index.str[:7]
+            if day.empty:
+                continue
+            stats = _month_stats(day)
+            for month, g2 in day.groupby("month"):
+                stats[month]["quarter_wmape_pct"] = round(float(g2["abs_kwh"].sum() / g2["actual_kwh"].sum() * 100), 2)
+            stats["all"]["quarter_wmape_pct"] = round(float(day["abs_kwh"].sum() / day["actual_kwh"].sum() * 100), 2)
+            res[name] = stats
+    idx = pd.DataFrame(data.forecast_index).T
+    if not idx.empty:
+        idx = idx.dropna(subset=["ps", "as"])
+        idx = idx[idx["as"] > 1.0]
+        if not idx.empty:
+            idx = idx.assign(actual_kwh=idx["as"], forecast_kwh=idx["ps"], month=idx.index.str[:7])
+            s = _month_stats(idx)
+            for month, g in idx.groupby("month"):
+                if "ae" in g and g["ae"].notna().any():
+                    s[month]["quarter_wmape_pct"] = round(float(g["ae"].sum() / g["as"].sum() * 100), 2)
+                if "cf" in g and g["cf"].notna().any():
+                    s[month]["mean_confidence_pct"] = round(float(g["cf"].mean()), 1)
+            res["integration_forecast_index"] = s
+    return res
+
+
+def solve_time_stats(ms) -> dict | None:
+    if not ms:
+        return None
+    a = np.array(ms, float)
+    return {"n": int(len(a)), "median_ms": round(float(np.median(a)), 1), "p95_ms": round(float(np.percentile(a, 95)), 1), "max_ms": round(float(a.max()), 1)}
+
+
+# ---------------------------------------------------------------- report
+def markdown(res: dict) -> str:
+    m = res["meta"]
+    lines = [
+        "# Private run results (aggregated)", "",
+        f"Scenario {m['year_scenario']}, strategies {', '.join(m['strategies'])}, EV mode `{m['ev_mode']}`, "
+        f"commit `{m['git_commit'][:12]}`. PV is **{m['pv_source']}** ({m['pv_kwp']} kWp, ASSUMPTION). "
+        f"Months: {', '.join(m['months'])}.", "",
+        "All savings use the SoC-adjusted total (end SoC valued at the period's mean import price x discharge efficiency). "
+        "`mpc_*` results are an UPPER estimate for the twin variant (synthetic forecast errors); `integration_forecast` uses the "
+        "forecasts the integration really issued.", "",
+    ]
+    for var, strategies in res["variants"].items():
+        lines += [f"## Variant `{var}`", "",
+                  "| Strategy | Net cost € | Total € | End SoC kWh | SoC-adj. total € | Savings vs no_battery € | % of PF savings | Cycles |",
+                  "|---|---:|---:|---:|---:|---:|---:|---:|"]
+        for n, s in strategies.items():
+            p = "n/a" if s["pf_captured_pct"] is None else f"{s['pf_captured_pct']:.1f}"
+            sv = "n/a" if s["savings_vs_no_battery_eur"] is None else f"{s['savings_vs_no_battery_eur']:.2f}"
+            lines.append(f"| {n} | {s['net_cost_eur']:.2f} | {s['total_cost_eur']:.2f} | {s['end_soc_kwh']:.2f} | "
+                         f"{s['soc_adjusted_total_eur']:.2f} | {sv} | {p} | {s['cycles']:.1f} |")
+        lines += ["", "Monthly (grid cost + degradation, not SoC-adjusted), savings vs no_battery in €:", ""]
+        months = res["monthly"][var].get("no_battery", next(iter(res["monthly"][var].values()))).keys()
+        lines += ["| Strategy | " + " | ".join(months) + " |", "|---|" + "---:|" * len(months)]
+        for n, mm in res["monthly"][var].items():
+            lines.append(f"| {n} | " + " | ".join(str(mm[k].get("savings_vs_no_battery_eur", mm[k]["cost_eur"])) for k in months) + " |")
+        lines.append("")
+    lines += ["## Integration forecast error (day-ahead)", ""]
+    for name, stats in res["forecast_error"].items():
+        lines += [f"`{name}`:", "", "| Month | Days | Daily MAPE % | Bias % |", "|---|---:|---:|---:|"]
+        lines += [f"| {k} | {v['days']} | {v['daily_mape_pct']} | {v['bias_pct']} |" for k, v in stats.items()]
+        lines.append("")
+    lines += ["## Solve times of the live optimizer (ms)", "", f"{res['solve_times'] or 'n/a'}", "",
+              "## Data coverage", "", "```json", json.dumps(res["coverage"], indent=2, sort_keys=True), "```", "",
+              "## Input sha256", ""]
+    lines += [f"* `{k}`: `{v}`" for k, v in res["meta"]["input_sha256"].items()]
+    return "\n".join(lines) + "\n"
+
+
+# ---------------------------------------------------------------- main
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m twin.private_run", description=__doc__.split("\n\n")[0])
+    ap.add_argument("--data", default=os.environ.get("TWIN_PRIVATE_DATA"), help="private data root (default: env TWIN_PRIVATE_DATA)")
+    ap.add_argument("--out", default=os.environ.get("TWIN_PRIVATE_OUT"), help="output directory outside any git work tree (default: env TWIN_PRIVATE_OUT)")
+    ap.add_argument("--year-scenario", default="2027", choices=["2026", "2027"])
+    ap.add_argument("--strategies", default=",".join(DEFAULT_STRATEGIES))
+    ap.add_argument("--degradation-eur-kwh", type=float)
+    ap.add_argument("--power-kw", type=float, help="max charge and discharge power")
+    ap.add_argument("--capacity-kwh", type=float)
+    ap.add_argument("--pv-kwp", type=float, default=5.0, help="ASSUMPTION: PV is modelled from irradiance")
+    ap.add_argument("--ev-mode", default="include", choices=["include", "exclude"])
+    ap.add_argument("--min-quarters", type=int, default=MIN_QUARTERS, help="a day with fewer measured quarters is excluded")
+    ap.add_argument("--min-segment-days", type=int, default=3, help="shorter runs of consecutive included days are dropped")
+    args = ap.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stderr)
+    if not args.data or not args.out:
+        raise SystemExit("--data and --out are required (or env TWIN_PRIVATE_DATA / TWIN_PRIVATE_OUT)")
+    out = Path(args.out)
+    if inside_git_worktree(out):
+        raise SystemExit("refusing to write private results inside a git work tree (privacy); use --out outside the repository")
+    names = [s.strip() for s in args.strategies.split(",") if s.strip()]
+    bad = [n for n in names if n not in STRATEGY_NAMES]
+    if bad:
+        raise SystemExit(f"unknown strategies {bad}; choose from {', '.join(STRATEGY_NAMES)}")
+
+    data, extra = load_sources(Path(args.data), args.min_quarters)
+    segments, dropped_days = day_segments(data.load, args.min_segment_days)
+    if not segments:
+        raise SystemExit("no segment of consecutive included days is long enough; see the coverage numbers above")
+    issued = data.issued()
+    snap_p, snap_w = latest_snapshot("prices"), latest_snapshot("weather")
+    spot_all, wx_all = load_price_snapshot(snap_p), load_weather_snapshot(snap_w)
+    stats_pv = extra["stats"]["pv_kw"] if "stats" in extra and "pv_kw" in extra["stats"] else None
+
+    battery = BatteryParams()
+    over = {k: v for k, v in {"capacity_kwh": args.capacity_kwh, "degradation_eur_kwh": args.degradation_eur_kwh}.items() if v is not None}
+    if args.power_kw is not None:
+        over.update(max_charge_kw=args.power_kw, max_discharge_kw=args.power_kw)
+    battery = replace(battery, **over)
+    tariff = TariffParams.scenario(args.year_scenario)
+
+    sim_counts = {"quarters": 0, "filled_quarters": 0, "ev_unknown_quarters": 0, "pv_measured_quarters": 0}
+    summaries = {v: {} for v in VARIANTS}
+    dailies = {v: {} for v in VARIANTS}
+    shared = {}
+    for variant in VARIANTS:
+        frames = []
+        for seg in segments:
+            keys = {d.strftime("%Y-%m-%d") for d in seg}
+            rows = data.load[data.load["local_day"].isin(keys)]
+            frame, counts = build_segment_frame(rows, spot_all, wx_all, args, issued, variant, stats_pv)
+            frames.append(frame)
+            if variant == VARIANTS[0]:
+                for k in sim_counts:
+                    sim_counts[k] += counts.get(k, 0)
+        for name in names:
+            if name not in FORECAST_DEPENDENT and name in shared:
+                summaries[variant][name], dailies[variant][name] = shared[name]
+                continue
+            log.info("variant %s: strategy %s on %d segment(s)", variant, name, len(frames))
+            summaries[variant][name], dailies[variant][name] = run_strategy(name, frames, tariff, battery, args)
+            if name not in FORECAST_DEPENDENT:
+                shared[name] = (summaries[variant][name], dailies[variant][name])
+
+    cov = dict(data.coverage)
+    cov.update(
+        segments=len(segments), simulated_days=sum(len(s) for s in segments), days_dropped_short_segments=dropped_days,
+        simulated_quarters=sim_counts["quarters"],
+        filled_quarter_share=round(sim_counts["filled_quarters"] / max(sim_counts["quarters"], 1), 4),
+        ev_unknown_quarters=sim_counts["ev_unknown_quarters"], pv_measured_quarters=sim_counts["pv_measured_quarters"],
+    )
+    months = sorted({k for d in dailies[VARIANTS[0]].values() for k in d.index.str[:7]})
+    hashes = dict(data.hashes)
+    hashes["public:prices_snapshot"] = sha256_file(snap_p)
+    hashes["public:weather_snapshot"] = sha256_file(snap_w)
+    result = {
+        "meta": {
+            "git_commit": git_commit(), "year_scenario": args.year_scenario, "strategies": names, "ev_mode": args.ev_mode,
+            "pv_source": "measured+modelled" if stats_pv is not None else "modelled", "pv_kwp": args.pv_kwp,
+            "months": months, "seed": SEED, "input_sha256": hashes,
+            "public_snapshots": {"prices": snap_p.name, "weather": snap_w.name},
+            "battery": {k: (v if v != float("inf") else "inf") for k, v in battery.__dict__.items()},
+            "tariff": tariff.__dict__,
+            "variants": {
+                "twin_forecast": "the twin's own causal load forecast with lead-dependent per-issue error (synthetic noise)",
+                "integration_forecast": "the load forecasts the integration really issued (latest issue at or before each decision time; "
+                                        "twin forecast only where no issue exists)",
+            },
+        },
+        "variants": {v: finish(summaries[v], dailies[v]) for v in VARIANTS},
+        "monthly": {v: monthly(dailies[v]) for v in VARIANTS},
+        "forecast_error": forecast_error_stats(data),
+        "solve_times": solve_time_stats(data.solve_ms),
+        "coverage": cov,
+    }
+    check_output(result)
+    text = markdown(result)
+    check_output(text)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "results.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
+    (out / "results.md").write_text(text)
+    print(text)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

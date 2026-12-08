@@ -29,6 +29,7 @@ from functools import lru_cache
 import numpy as np
 import pandas as pd
 
+from .frame import DEFAULT_TZ
 from .synthetic import _ar1
 
 WINDOWS = (7, 30, 90, 180, 365)
@@ -212,3 +213,55 @@ def _slot_mean(rows: np.ndarray):
     n_obs = (~np.isnan(rows)).sum(axis=0)
     ok = n_obs >= MIN_OBS
     return np.where(ok, np.nansum(rows, axis=0) / np.maximum(n_obs, 1), 0.0), ok
+
+
+class IssuedForecasts:
+    """Load forecasts issued by a real system: per local target day, several issues (issue time + 96
+    quarter values in kWh). ``values`` picks, for a decision time, the latest issue at or before it
+    (causal), per target quarter. Quarters without such an issue are NaN."""
+
+    def __init__(self, issues: dict):
+        """``issues``: ``{date: [(issued_at_utc Timestamp, 96 kWh values), ...]}``."""
+        self._days = {}
+        for day, items in issues.items():
+            items = sorted(items, key=lambda it: it[0])
+            ts = np.array([pd.Timestamp(t).tz_convert("UTC").value for t, _ in items], dtype=np.int64)
+            mat = np.full((len(items), 96), np.nan)
+            for k, (_, p) in enumerate(items):
+                p = np.asarray(p, float)[:96]
+                mat[k, : len(p)] = p
+            self._days[(pd.Timestamp(day) - pd.Timestamp("2000-01-01")).days] = (ts, mat)
+        self._index = None
+
+    # frame.attrs is deep-copied by pandas on every slice; the object is read-only after bind(), share it
+    def __deepcopy__(self, memo):
+        return self
+
+    def n_issues(self) -> int:
+        return sum(len(t) for t, _ in self._days.values())
+
+    def bind(self, index: pd.DatetimeIndex) -> "IssuedForecasts":
+        """Precompute day ordinal and quarter-of-day of every step of ``index``."""
+        index = index.tz_convert(DEFAULT_TZ)
+        local = index
+        self._day = _day_ord(index)
+        self._q = ((index - local.normalize()) // pd.Timedelta(minutes=15)).to_numpy().astype(np.int64)
+        self._index = index
+        return self
+
+    def values(self, decision_ts: pd.Timestamp, i: int, j: int) -> np.ndarray:
+        """Forecast kWh per quarter for steps ``i:j`` of the bound index, as issued at ``decision_ts``."""
+        t = pd.Timestamp(decision_ts).tz_convert("UTC").value
+        out = np.full(j - i, np.nan)
+        day, q = self._day[i:j], self._q[i:j]
+        for d in np.unique(day):
+            entry = self._days.get(int(d))
+            if entry is None:
+                continue
+            ts, mat = entry
+            k = int(np.searchsorted(ts, t, side="right")) - 1
+            if k < 0:
+                continue
+            sel = (day == d) & (q < mat.shape[1])
+            out[sel] = mat[k, q[sel]]
+        return out

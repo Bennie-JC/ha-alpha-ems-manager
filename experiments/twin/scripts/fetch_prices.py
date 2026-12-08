@@ -7,7 +7,7 @@ JSON: ``unix_seconds`` + ``price`` in EUR/MWh; hourly until 2025-09-30, 900 s fr
 The twin itself never calls the network; run this script by hand. The API allows about
 2 requests per minute, so requests are chunked per year and spaced >= 31 s.
 
-    python scripts/fetch_prices.py --start 2024-01-01 --end 2026-11-30
+    python scripts/fetch_prices.py --start 2024-01-01 --end 2026-12-08
 """
 
 from __future__ import annotations

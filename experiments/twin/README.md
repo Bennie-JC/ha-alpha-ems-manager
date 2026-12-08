@@ -204,14 +204,14 @@ use the SoC-adjusted total.**
 
 ## Real data (`--data nl-real`)
 
-* **Prices**: `data/prices/nl_day_ahead_2024-01-01_2026-11-30_fetched-2026-12-08.csv`, NL day-ahead
+* **Prices**: `data/prices/nl_day_ahead_2024-01-01_2026-12-08_fetched-2026-12-08.csv`, NL day-ahead
   from the Energy-Charts API (`api.energy-charts.info/price?bzn=NL`), hourly until 2025-09-30 and
   15 min from 2025-10-01; hourly values are repeated over four quarters. The source misses local
   2026-11-21: the loader fills it from the same quarters of the previous day (reported as
   `filled_quarters`; irrelevant for the 2024 and 2025 runs).
   **Attribution**: Energy-Charts (Fraunhofer ISE), data from Bundesnetzagentur | SMARD.de,
   licence CC BY 4.0.
-* **Weather**: `data/weather/debilt_2024-01-01_2026-11-30_fetched-2026-12-08.csv`, De Bilt
+* **Weather**: `data/weather/debilt_2024-01-01_2026-12-08_fetched-2026-12-08.csv`, De Bilt
   (52.10 N, 5.18 E), hourly `temperature_2m`, `shortwave_radiation` and `global_tilted_irradiance`
   (35° tilt, south) from the Open-Meteo archive API. **Attribution**: Weather data by Open-Meteo.com,
   CC BY 4.0 (<https://open-meteo.com/>). Radiation is the mean over the preceding hour and is
@@ -306,3 +306,55 @@ write the results of a real calibration inside the repository. Committed results
   Caveats: step 0 of each decision uses the live meter values (realistic for the integration too);
   errors are synthetic log-normal, not fitted to a real forecaster; the load is synthetic; PF/MPC use the
   simplified top-band-efficiency LP. Older runs are marked SUPERSEDED in `results/REPORT.md`.
+
+## Private run (orchestrator)
+
+`twin/private_run.py` is a fixed, **offline** entry point for runs with the owner's PRIVATE Home Assistant
+data. It is meant for an isolated container: no network, `/data` and the code read-only, writes only to `/out`.
+
+```bash
+python -m twin.private_run --data /data --out /out
+```
+
+`--data` / `--out` default to the env vars `TWIN_PRIVATE_DATA` / `TWIN_PRIVATE_OUT`, so `--data /inputs/<name>`
+(a read-only mount outside git) works as well. Other flags: `--year-scenario 2027` (default), `--strategies`
+(default: all except `mpc_milp`), `--degradation-eur-kwh`, `--power-kw`, `--capacity-kwh`, `--pv-kwp` (default 5,
+ASSUMPTION), `--ev-mode include|exclude` (default `include`), `--min-quarters` (90), `--min-segment-days` (3).
+
+**Expected `/data` layout** (the files of the Alpha EMS integration, copied from HA `.storage`):
+
+```
+/data/ha_storage/alpha_ems_manager.<entry>.learning          # days {m, e, x, tz}, decisions {solve_ms, ...}
+/data/ha_storage/alpha_ems_manager.<entry>.forecast.YYYY-MM  # issued load forecasts: s[] {iat, p[96], ...}
+/data/ha_storage/alpha_ems_manager.<entry>.forecast_index    # per day sum {ps, as, ae, cf}
+/data/ha_stats/*.csv + /data/mapping.json                    # optional: HA statistics CSV (twin.loaders mapping)
+```
+
+The nesting inside the store files was only known from a summary, so the loaders (`twin/private_data.py`)
+*search* for the shapes: a mapping `date -> {m: [...]}`, a dict with a list `s` of `{iat, p}` (target day = the
+nearest date-like ancestor key, `p` starts at local midnight of that day), a dict with `sum: {ps, as}`. Sources
+form a registry (`private_data.SOURCES`); a `home-assistant_v2.db` reader is not implemented. The optional stats
+CSV must map `load_kw`, `pv_kw` and a price column (the existing loader requires all three); where it has
+`pv_kw` it replaces the modelled PV (reported as `measured+modelled`).
+
+**What is simulated.** Quarters from `m` (Europe/Amsterdam -> UTC; `m` includes EV charging; `--ev-mode exclude`
+subtracts `e`, spreading a daily number over the highest-load quarters). A day with fewer than 90 measured
+quarters is excluded; runs of consecutive included days are simulated as separate segments (shorter than 3 days
+dropped) and summed. Up to 8 missing quarters inside an included day are interpolated and the share is reported.
+Prices and weather come only from the committed snapshots in `data/`; PV is **modelled** from irradiance.
+Two load-forecast variants run on exactly the same period: `twin_forecast` (the twin's causal forecast with
+synthetic per-issue errors) and `integration_forecast` (the forecasts the integration really issued: per decision
+time the latest issue with `iat` <= now; the twin forecast only where no issue exists). Strategies that use no
+forecast are run once and shared. All savings are SoC-adjusted (see "Accounting of the end SoC").
+
+**What is written** (`/out`): `results.json` and `results.md` only. Per variant and strategy: net cost, savings vs
+`no_battery`, % of PF savings, cycles, end SoC; a monthly breakdown; MAPE and bias of the integration forecast per
+month (vs actual incl. and excl. EV, and the integration's own `forecast_index`); solve-time median/p95/max;
+coverage counts; the sha256 of every input file (by role, not by name), of the public snapshots, and the git commit.
+
+**Privacy guarantees.** No network code is used (a test runs the whole entry point with sockets disabled). Only
+aggregates are written: an output guard rejects numeric lists longer than 24 values and any `sensor.` string, and
+a test asserts that no per-quarter array, per-day date or sensor string occurs. Entity ids, sensor names,
+addresses and the forecast `bd` field are never read into results. Log lines carry counts and key names only.
+`--out` is refused inside any git work tree. The results are private: never commit them (the repository is public).
+`tests/fixtures/private_like/` is SYNTHETIC (generated by `generate.py` from invented numbers).

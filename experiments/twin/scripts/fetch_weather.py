@@ -5,7 +5,7 @@ Fields: temperature_2m (degC), shortwave_radiation (global horizontal, W/m2) and
 global_tilted_irradiance (W/m2) for a plane tilted 35 deg facing south (azimuth 0 in
 Open-Meteo's convention). Times are UTC; radiation values are means over the PRECEDING hour.
 
-    python scripts/fetch_weather.py --start 2024-01-01 --end 2026-11-30
+    python scripts/fetch_weather.py --start 2024-01-01 --end 2026-12-08
 """
 
 from __future__ import annotations

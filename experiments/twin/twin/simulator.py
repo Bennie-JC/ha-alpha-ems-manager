@@ -53,6 +53,9 @@ class _Data:
         self.forecast_cols = [c for c in FORECAST_COLUMNS if c in frame.columns]
         self.pv_model = frame.attrs.get("pv_forecast")
         self.load_model = frame.attrs.get("load_forecast")
+        self.issued = frame.attrs.get("load_forecast_issues")  # real issued load forecasts (IssuedForecasts)
+        if self.issued is not None:
+            self.issued.bind(frame.index)
         if self.pv_model or self.load_model:
             self.layout = IssueLayout(frame.index)
         self.pv_smooth = smooth_pv(self.pv) if self.pv_model else None
@@ -114,6 +117,10 @@ class Info:
                 m = d.load_model
                 z = issue_z(m["seed"], STREAM_LOAD, lay.block[i], int(lay.offset[i]), k, day_rel)
                 out["load_forecast_kw"] = load_issue_forecast(out["load_forecast_kw"].to_numpy(), z, lead, m["scale"])
+        if d.issued is not None:
+            # latest real issue at or before now; quarters without one keep the frame's own column
+            kw = d.issued.values(self.ts, i, i + len(out)) / DT_H
+            out["load_forecast_kw"] = np.where(np.isnan(kw), out["load_forecast_kw"].to_numpy(), kw)
         return out
 
 
