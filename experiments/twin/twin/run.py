@@ -16,7 +16,7 @@ from .simulator import simulate
 from .strategies import NoBattery, PerfectForesightLP, SelfConsumption
 from .tariff import TariffParams
 
-STRATEGY_NAMES = ("no_battery", "self_consumption", "perfect_foresight_lp")
+STRATEGY_NAMES = ("no_battery", "self_consumption", "perfect_foresight_lp", "current_integration")
 
 
 def build_strategy(name, frame, tariff, battery, args):
@@ -28,6 +28,10 @@ def build_strategy(name, frame, tariff, battery, args):
         window = args.lp_window_days * 96 if args.lp_window_days else None
         commit = args.lp_commit_days * 96 if args.lp_commit_days else None
         return PerfectForesightLP(frame, tariff, battery, window_steps=window, commit_steps=commit, binary=args.lp_binary)
+    if name == "current_integration":
+        from .strategies import current_dp
+
+        return current_dp.from_args(args)
     raise SystemExit(f"unknown strategy {name!r}; choose from {', '.join(STRATEGY_NAMES)}")
 
 
@@ -52,7 +56,7 @@ def main(argv=None) -> int:
     ap.add_argument("--kwp", type=float, default=5.0)
     ap.add_argument("--annual-load-kwh", type=float, default=3500.0)
     ap.add_argument("--scenario", default="2027", choices=["2026", "2027"])
-    ap.add_argument("--strategies", default=",".join(STRATEGY_NAMES))
+    ap.add_argument("--strategies", default=",".join(STRATEGY_NAMES[:3]))
     ap.add_argument("--out", required=True)
     ap.add_argument("--capacity-kwh", type=float)
     ap.add_argument("--power-kw", type=float, help="max charge and discharge power")
@@ -60,6 +64,9 @@ def main(argv=None) -> int:
     ap.add_argument("--lp-window-days", type=int, default=0, help="0 = solve the whole period once")
     ap.add_argument("--lp-commit-days", type=int, default=0, help="rolling: days executed per solve (default = window)")
     ap.add_argument("--lp-binary", action="store_true", help="MILP: forbid simultaneous charge/discharge")
+    from .strategies import current_dp
+
+    current_dp.add_cli_args(ap)
     args = ap.parse_args(argv)
 
     frame = load_data(
@@ -83,6 +90,8 @@ def main(argv=None) -> int:
             d = strat.diagnostics
             timings[name].update(solves=d["solves"], solve_time_s=round(d["solve_time_s"], 2))
             res.summary["lp_simultaneous_steps"] = d["simultaneous_steps"]
+        if hasattr(strat, "runtime_stats"):
+            timings[name].update(strat.runtime_stats())
         results[name] = res
         daily.append(res.daily())
 
@@ -94,6 +103,7 @@ def main(argv=None) -> int:
         "steps": len(frame),
         "battery": {k: (v if v != float("inf") else "inf") for k, v in battery.__dict__.items()},
         "tariff": tariff.__dict__,
+        "external_files_sha256": {f: __import__("hashlib").sha256(Path(f).read_bytes()).hexdigest() for f in (args.file, args.mapping) if f} or "none",
         "strategies": {},
     }
     for name, res in results.items():
