@@ -64,6 +64,7 @@ def main(argv=None) -> int:
     ap.add_argument("--lp-window-days", type=int, default=0, help="0 = solve the whole period once")
     ap.add_argument("--lp-commit-days", type=int, default=0, help="rolling: days executed per solve (default = window)")
     ap.add_argument("--lp-binary", action="store_true", help="MILP: forbid simultaneous charge/discharge")
+    ap.add_argument("--window", help="START:END dates (inclusive) to cut out of the frame, e.g. 2025-01-13:2025-01-19")
     from .strategies import current_dp
 
     current_dp.add_cli_args(ap)
@@ -73,6 +74,8 @@ def main(argv=None) -> int:
         args.data, args.file, args.mapping,
         **({"year": args.year, "seed": args.seed, "kwp": args.kwp, "annual_load_kwh": args.annual_load_kwh} if args.data == "synthetic" else {}),
     )
+    if args.window:
+        frame = frame.loc[args.window.split(":")[0] : args.window.split(":")[1]]
     battery = BatteryParams()
     over = {k: v for k, v in {"capacity_kwh": args.capacity_kwh, "degradation_eur_kwh": args.degradation_eur_kwh}.items() if v is not None}
     if args.power_kw is not None:
