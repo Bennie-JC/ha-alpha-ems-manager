@@ -95,3 +95,63 @@ def test_pv_forecast_is_seeded_banded_and_bias_works():
     low, _, _ = pv_forecast(pv, 5.0, seed=1, bias=-0.3)
     assert low.sum() < f.sum()
     assert not np.array_equal(f, pv_forecast(pv, 5.0, seed=2)[0])
+
+
+def test_load_forecast_is_causal_with_one_day_lag():
+    """A decision on day D-1 for day D must not see ANY actual of day D-1."""
+    base = _two_week_load(28, lambda d: 2.0 if d % 7 >= 5 else 1.0)  # day 0 is a Monday
+    changed = base.copy()
+    changed.iloc[21 * 96 : 22 * 96] = 50.0  # only day 21 (Monday) differs
+    day22 = slice(22 * 96, 23 * 96)  # Tuesday, forecast during day 21
+    assert np.allclose(load_forecast(changed)[day22], load_forecast(base)[day22])  # day 21 not visible
+    day23 = slice(23 * 96, 24 * 96)  # Wednesday: day 21 is now >= 1 day old
+    assert not np.allclose(load_forecast(changed)[day23], load_forecast(base)[day23])
+    # the old (lag 1) behaviour leaked day D-1 into day D
+    assert not np.allclose(load_forecast(changed, lag_days=1)[day22], load_forecast(base, lag_days=1)[day22])
+
+
+def test_pv_error_grows_with_lead_time_and_scale():
+    from twin.forecast import pv_error_sigma, pv_forecast_lead
+
+    s = pv_error_sigma([0, 6, 12, 24, 48])
+    assert np.all(np.diff(s) >= 0) and s[0] < s[-1] and s[-1] == pytest.approx(s[-2])
+    assert pv_error_sigma(24, scale=1.5) == pytest.approx(1.5 * pv_error_sigma(24))
+    rng = np.random.default_rng(0)
+    z, pv = rng.standard_normal(20000), np.full(20000, 2.0)
+    near = np.log(pv_forecast_lead(pv, z, np.full(20000, 0.5), 5.0)[0] / pv).std()
+    far = np.log(pv_forecast_lead(pv, z, np.full(20000, 30.0), 5.0)[0] / pv).std()
+    assert near < 0.5 * far
+
+
+def test_nl_real_pv_forecast_modes_and_error_levels():
+    from twin.forecast import load_daily_mape, pv_day_ahead_mape
+    from twin.realdata import build_nl_real
+    from twin.simulator import Info, _Data
+    from twin.tariff import TariffParams
+
+    lead = build_nl_real()
+    static = build_nl_real(pv_error_mode="static")
+    assert "pv_noise_z" in lead.columns and "pv_noise_z" not in static.columns
+    y = lead.loc["2025"]
+    mape = pv_day_ahead_mape(y["pv_kw"], y["pv_noise_z"].to_numpy(), 5.0)
+    worse = pv_day_ahead_mape(y["pv_kw"], y["pv_noise_z"].to_numpy(), 5.0, scale=1.5)
+    assert 25 <= mape <= 35 and mape < worse  # realistic default: ~30 % day-ahead daily MAPE
+    assert load_daily_mape(y["load_kw"], y["load_forecast_kw"]) < 15  # synthetic load is easy to forecast
+    # Info.forecasts: the step ahead is closer to the truth than the same target 30 h ahead
+    d = _Data(lead.loc["2025-06-01":"2025-07-31"], TariffParams.scenario("2027"))
+    errs_near, errs_far = [], []
+    for k in range(0, len(d.pv) - 130, 7):
+        fc = Info(d, k, d.frame.index[k]).forecasts(128)["pv_forecast_kw"].to_numpy()
+        if d.pv[k + 1] > 0.5:
+            errs_near.append(abs(np.log(max(fc[1], 1e-6) / d.pv[k + 1])))
+        if d.pv[k + 120] > 0.5:
+            errs_far.append(abs(np.log(max(fc[120], 1e-6) / d.pv[k + 120])))
+    assert np.mean(errs_near) < np.mean(errs_far)
+
+
+def test_load_forecast_noise_option_worsens_the_forecast():
+    from twin.forecast import load_daily_mape
+    from twin.realdata import build_nl_real
+
+    base, noisy = build_nl_real(), build_nl_real(load_forecast_noise=0.45)
+    assert load_daily_mape(noisy["load_kw"], noisy["load_forecast_kw"]) > 3 * load_daily_mape(base["load_kw"], base["load_forecast_kw"])

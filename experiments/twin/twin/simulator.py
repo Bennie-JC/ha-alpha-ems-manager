@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 
 from .battery import BatteryParams, band_efficiency, max_ac_for_dc
+from .forecast import pv_forecast_lead
 from .frame import DT_H, FORECAST_COLUMNS, validate_frame
 from .tariff import TariffParams
 
@@ -48,6 +49,8 @@ class _Data:
         self.known_end = np.searchsorted(day, known_day, side="right")
         self.years = local.year.to_numpy()
         self.forecast_cols = [c for c in FORECAST_COLUMNS if c in frame.columns]
+        self.pv_model = frame.attrs.get("pv_forecast") if "pv_noise_z" in frame.columns else None
+        self.pv_z = frame["pv_noise_z"].to_numpy(float) if self.pv_model else None
 
 
 class Info:
@@ -58,7 +61,8 @@ class Info:
     * ``spot_eur_kwh`` / ``import_price`` / ``export_price``: current interval prices;
     * ``known_prices()``: day-ahead prices published so far (to 24-48 h ahead);
     * ``history()``: all frame rows strictly before this interval;
-    * ``forecasts(h)``: forecast columns (if the frame has any) for the next ``h`` steps.
+    * ``forecasts(h)``: forecast columns (if the frame has any) for the next ``h`` steps; PV
+      forecasts carry an error that grows with the lead time from this decision.
     Nothing else of the future is reachable through this object.
     """
 
@@ -88,7 +92,13 @@ class Info:
 
     def forecasts(self, horizon_steps: int = 96) -> pd.DataFrame:
         d, i = self._d, self.step
-        return d.frame[d.forecast_cols].iloc[i : i + horizon_steps]
+        out = d.frame[d.forecast_cols].iloc[i : i + horizon_steps].copy()
+        if d.pv_model:  # error grows with the hours between this decision and the target
+            sl = slice(i, i + len(out))
+            lead = np.arange(len(out)) * DT_H
+            f, p10, p90 = pv_forecast_lead(d.pv[sl], d.pv_z[sl], lead, **d.pv_model)
+            out["pv_forecast_kw"], out["pv_p10_kw"], out["pv_p90_kw"] = f, p10, p90
+        return out
 
 
 @dataclass
