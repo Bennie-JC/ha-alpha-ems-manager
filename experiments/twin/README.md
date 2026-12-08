@@ -40,6 +40,7 @@ Strategies: `no_battery, self_consumption, rbc_price_threshold, mpc_lp, mpc_milp
 | `twin/tariff.py` | `TariffParams` (all defaults are ASSUMPTIONS), scenarios 2026 / 2027 |
 | `twin/simulator.py` | step simulator, `State`, `Info`, accounting |
 | `twin/strategies/` | `no_battery`, `self_consumption`, `rbc_price_threshold`, `mpc_lp`, `mpc_milp`, `perfect_foresight_lp` |
+| `twin/accounting.py` | per-strategy cost breakdown, monthly and seasonal, missed opportunities vs PF |
 | `twin/realdata.py` | price/weather snapshot loaders, PV-from-irradiance model, `nl-real` frame |
 | `twin/forecast.py` | PV error model + integration-style load forecast |
 | `scripts/fetch_*.py` | one-off fetchers (the only code that touches the network) |
@@ -89,6 +90,31 @@ Accounting: `grid_cost = Σ(import·p_import − export·p_export)·0.25h`;
 `net cost = grid cost − net-metering credit + fixed costs`; throughput = DC kWh *discharged*;
 cycles = throughput / usable capacity; degradation = throughput × €/kWh;
 `total = net + degradation`; **savings are computed on total** versus `no_battery`.
+
+**Degradation basis.** `--degradation-eur-kwh` (`BatteryParams.degradation_eur_kwh`) is a price *per kWh
+discharged (DC)*; charged energy is never charged on top. A figure quoted per kWh of cycle throughput
+(charge + discharge) must be **doubled** before use here. The simulator, the LP (`d_ac / eta_d` is the
+DC discharge) and the MPC all use this one basis; `tests/test_accounting.py` guards it.
+
+## Cost breakdown (`twin/accounting.py`)
+
+Every run writes `strategies.<name>.accounting` in `summary.json` (keys `annual`, `monthly`,
+`seasonal`) and a `REPORT.md` with the tables. Fields: import/export kWh and EUR, `avoided_import_eur`
+and `net_savings_eur` versus `no_battery`, `losses_kwh` and `losses_value_eur` (valued at the import
+price of the quarter), `degradation_eur`, `soc_adjustment_eur`, `net_cost_eur`
+(= import - export + degradation, before the SoC adjustment), `soc_adjusted_net_cost_eur`
+(= the simulator's `soc_adjusted_total_eur`), the battery flows `grid_to_battery_kwh`,
+`pv_to_battery_kwh`, `battery_to_load_kwh`, `battery_to_grid_kwh` (allocation: PV serves the load
+first, then charges the battery) and `curtailed_kwh` (always 0, the simulator never curtails).
+Seasons: winter Dec-Feb, spring Mar-May, summer Jun-Aug, autumn Sep-Nov.
+`missed_vs_pf_eur` is the SoC-adjusted gap to `perfect_foresight_lp`, split into `arbitrage`,
+`self_consumption`, `negative_price` and `other` with simple per-quarter rules (see the module
+docstring). **These buckets are approximations**, not a causal decomposition; `other` also holds the
+end-SoC difference. Net-metering credit and fixed costs exist only in the annual figures.
+
+`scripts/sweep_degradation.py` sweeps the planning cost (0-0.10 EUR/kWh) for `mpc_lp` and
+`perfect_foresight_lp` and writes the A (planned) x B (true cost) matrix to
+`results/degradation-sweep-2025/SWEEP.md`.
 
 ## Tariff
 
