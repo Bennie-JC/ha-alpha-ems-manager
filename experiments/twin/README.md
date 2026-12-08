@@ -407,10 +407,10 @@ readings, in the order of the SORTED entity ids, i.e. A belongs to `group_1` and
   total (may be <= 1, the counter starts at installation), share of the household total on common days, energy
   signature on daily kWh vs daily mean outdoor temperature (public snapshot, `twin/signature.py`), kWh per degree-day
   (reference 18 C) in 5 C bins (an electric intensity proxy, NOT a COP), energy share in four 6-hour blocks per
-  season (no finer profile), and the summer night test (22:00-07:00 energy on days with Tmax > 28 C vs Tmax < 24 C).
+  season (no finer profile), the summer night test (22:00-07:00 energy on May-September days only, Tmax > 28 C vs Tmax < 24 C, with the day count of each set; with fewer than 5 days in either set it is reported as `insufficient` and not scored), and two separate seasonal responses (heating slope below Tb on October-April days, cooling slope above Tb on May-September days; evidence only, not scored).
 - **`aircon_group_guess`**: `group_1`, `group_2` or `undetermined`. Rule: per group +1 for R2 >= 0.3, +1 for a large
   fitted temperature response (10 K heating plus 5 K cooling >= 25 % of the base), +1 for a night ratio hot/cool
-  >= 1.25 (>= 3 days each); the best group wins with >= 2 points and a lead of >= 1. The evidence numbers are in the output.
+  >= 1.25 (May-September, >= 5 days each, else not scored); the best group wins with >= 2 points and a lead of >= 1. The evidence numbers are in the output.
 - **Output** (`/out`): `results_groups.json` and `results_groups.md`, with the sha256 of the history CSV, the weather
   snapshot and the `ha_storage` files, and the git commit (`unknown` without git). Everything passes
   `check_group_output`: the entity-id pattern guard, lists <= 24 items, no dates or clock times, no real entity id.

@@ -33,6 +33,9 @@ BIN_C = 5  # degC width of the temperature bins
 T_REF_C = 18.0  # reference temperature for degree-days |T - T_REF|
 MIN_BIN_DAYS = MIN_MONTH_DAYS
 HOT_TMAX, COOL_TMAX = 28.0, 24.0
+WARM_MONTHS = (5, 6, 7, 8, 9)  # the night test and the cooling response only use May-September days
+HEATING_MONTHS = (10, 11, 12, 1, 2, 3, 4)
+MIN_NIGHT_SET_DAYS = 5  # fewer hot or cool days -> the night test is reported as insufficient and not scored
 NIGHT_QUARTERS = 36  # 22:00-07:00
 MIN_NIGHT_QUARTERS = 32
 SEASONS = {12: "winter", 1: "winter", 2: "winter", 3: "spring", 4: "spring", 5: "spring", 6: "summer", 7: "summer",
@@ -175,9 +178,27 @@ def season_blocks(frame: pd.DataFrame, daily: pd.DataFrame, g: str) -> dict:
     return out
 
 
+def seasonal_response(daily: pd.DataFrame, g: str) -> dict:
+    """Two separate seasonal signals (NOT part of the score): the heating slope below Tb fitted on October-April
+    days, and the cooling slope above Tb fitted on May-September days (kWh per K and day, Tb, R2, days)."""
+    month = pd.Series(daily.index.str[5:7].astype(int), index=daily.index)
+    ok = _included(daily, g) & (daily[("t", "n")] >= MIN_QUARTERS)
+    out = {}
+    for name, months, slope, tb in (("heating_oct_apr", HEATING_MONTHS, "heating_kwh_per_k_day", "tb_heating_c"),
+                                    ("cooling_may_sep", WARM_MONTHS, "cooling_kwh_per_k_day", "tb_cooling_c")):
+        sel = ok & month.isin(months)
+        fit = fit_signature(daily[("t", "mean")][sel].to_numpy(), daily[(g, "kwh")][sel].to_numpy())
+        if slope not in fit:
+            out[name] = {"status": "insufficient", "days": int(sel.sum())}
+        else:
+            out[name] = {"status": "ok", "days": fit["days"], "slope_kwh_per_k_day": fit[slope], "tb_c": fit[tb], "r2": fit["r2"]}
+    return out
+
+
 def night_test(frame: pd.DataFrame, daily: pd.DataFrame, g: str) -> dict:
     """Mean night energy (22:00 of day D to 07:00 of D+1; needs >= 32 of 36 quarters, scaled to 36) on hot days
-    (Tmax > 28 degC) vs cool days (Tmax < 24 degC)."""
+    (Tmax > 28 degC) vs cool days (Tmax < 24 degC), May-September only so winter heating cannot raise the cool set.
+    With fewer than MIN_NIGHT_SET_DAYS days in either set the status is ``insufficient`` and there is no ratio."""
     local = frame.index.tz_convert(DEFAULT_TZ)
     shifted = local - pd.Timedelta(hours=7)  # night of day D = [D 22:00, D+1 07:00) -> shifted date D
     in_night = (local.hour >= 22) | (local.hour < 7)
@@ -188,12 +209,14 @@ def night_test(frame: pd.DataFrame, daily: pd.DataFrame, g: str) -> dict:
     kwh = kwh[n >= MIN_NIGHT_QUARTERS]
     tmax = daily[("t", "max")].reindex(kwh.index)
     tn = daily[("t", "n")].reindex(kwh.index)
-    kwh, tmax = kwh[tn >= MIN_QUARTERS], tmax[tn >= MIN_QUARTERS]
+    warm = pd.Series(kwh.index.str[5:7].astype(int), index=kwh.index).isin(WARM_MONTHS) & (tn >= MIN_QUARTERS)
+    kwh, tmax = kwh[warm], tmax[warm]
     hot, cool = kwh[tmax > HOT_TMAX], kwh[tmax < COOL_TMAX]
     res = {"hot_days": int(len(hot)), "cool_days": int(len(cool)),
            "hot_mean_night_kwh": round(float(hot.mean()), 3) if len(hot) else None,
-           "cool_mean_night_kwh": round(float(cool.mean()), 3) if len(cool) else None, "ratio_hot_over_cool": None}
-    if len(hot) and len(cool) and cool.mean() > 0:
+           "cool_mean_night_kwh": round(float(cool.mean()), 3) if len(cool) else None, "ratio_hot_over_cool": None,
+           "status": "ok" if min(len(hot), len(cool)) >= MIN_NIGHT_SET_DAYS else "insufficient"}
+    if res["status"] == "ok" and cool.mean() > 0:
         res["ratio_hot_over_cool"] = round(float(hot.mean() / cool.mean()), 3)
     return res
 
@@ -201,7 +224,8 @@ def night_test(frame: pd.DataFrame, daily: pd.DataFrame, g: str) -> dict:
 def infer_aircon(groups: dict) -> dict:
     """Rule-based guess. Score per group: +1 temperature explains the daily energy (R2 >= 0.3); +1 the fitted
     temperature response is large (10 K of heating plus 5 K of cooling add >= 25 % of the base); +1 night energy
-    on hot days >= 1.25 x cool days (>= 3 days each). The group with the highest score wins if it has >= 2
+    on hot days >= 1.25 x cool days (May-September, >= 5 days in each set, else the test is insufficient and not
+    scored). The seasonal heating and cooling slopes are evidence only. The group with the highest score wins if it has >= 2
     points and leads by >= 1; otherwise undetermined."""
     scores, ev = {}, {}
     for g, a in groups.items():
@@ -213,20 +237,26 @@ def infer_aircon(groups: dict) -> dict:
         pts = {
             "temperature_explains_energy": r2 is not None and r2 >= 0.3,
             "large_temperature_response": base > 0 and resp / base >= 0.25,
-            "night_rises_on_hot_days": ratio is not None and ratio >= 1.25 and min(night["hot_days"], night["cool_days"]) >= 3,
         }
+        night_ok = night["status"] == "ok" and ratio is not None
+        if night_ok:
+            pts["night_rises_on_hot_days"] = ratio >= 1.25
         scores[g] = sum(pts.values())
+        n_tests = len(pts)
         ev[g] = {"score": scores[g], "r2": r2, "temperature_response_over_base": round(resp / base, 3) if base > 0 else None,
-                 "night_ratio_hot_over_cool": ratio, **{k: bool(v) for k, v in pts.items()}}
+                 "night_ratio_hot_over_cool": ratio, "night_test_status": night["status"], "tests_scored": n_tests,
+                 "heating_slope_oct_apr": a["seasonal_response"]["heating_oct_apr"].get("slope_kwh_per_k_day"),
+                 "cooling_slope_may_sep": a["seasonal_response"]["cooling_may_sep"].get("slope_kwh_per_k_day"),
+                 **{k: bool(v) for k, v in pts.items()}}
     ranked = sorted(scores, key=lambda g: -scores[g])
     top = ranked[0] if ranked else None
     lead = scores[top] - (scores[ranked[1]] if len(ranked) > 1 else 0) if top else 0
     if top and scores[top] >= 2 and lead >= 1:
         guess = top
-        reason = f"{top} scores {scores[top]} of 3 tests (temperature dependence, size of the response, hot-day night rise) and leads by {lead}"
+        reason = f"{top} scores {scores[top]} of {max(e['tests_scored'] for e in ev.values())} tests (temperature dependence, size of the response, hot-day night rise when sufficient) and leads by {lead}"
     else:
         guess = "undetermined"
-        reason = "no group has at least 2 of 3 temperature tests with a lead of at least 1 point"
+        reason = "no group has at least 2 passed temperature tests with a lead of at least 1 point"
     return {"aircon_group_guess": guess, "reason": reason, "evidence": ev}
 
 
@@ -255,6 +285,7 @@ def analyse(frame: pd.DataFrame, wx: pd.DataFrame, household: pd.Series | None =
             "kwh_per_degree_day_bins": degree_day_bins(daily, g),
             "season_block_shares": season_blocks(frame, daily, g),
             "summer_night_test": night_test(frame, daily, g),
+            "seasonal_response": seasonal_response(daily, g),
         }
         if totals is not None:
             a["meter_total_plausibility"] = {"integrated_over_cumulative": round(total / totals[i], 3)}
@@ -271,9 +302,9 @@ def markdown(res: dict) -> str:
     L = ["# Private group-meter results", "", "Aggregates only; groups are anonymous labels (sorted by entity id).", ""]
     inf = res["inference"]
     L += [f"## Air-conditioning group guess: **{inf['aircon_group_guess']}**", "", f"Reason: {inf['reason']}", ""]
-    L += ["| group | score | R2 | response/base | night ratio hot/cool |", "|---|---|---|---|---|"]
+    L += ["| group | score | R2 | response/base | night ratio hot/cool | heating slope Oct-Apr | cooling slope May-Sep |", "|---|---|---|---|---|---|---|---|"]
     for g, e in inf["evidence"].items():
-        L.append(f"| {g} | {e['score']} | {_f(e['r2'])} | {_f(e['temperature_response_over_base'])} | {_f(e['night_ratio_hot_over_cool'])} |")
+        L.append(f"| {g} | {e['score']} | {_f(e['r2'])} | {_f(e['temperature_response_over_base'])} | {_f(e['night_ratio_hot_over_cool'])} | {_f(e['heating_slope_oct_apr'], 3)} | {_f(e['cooling_slope_may_sep'], 3)} |")
     L.append("")
     for g, a in res["groups"].items():
         s, n = a["signature"], a["summer_night_test"]
@@ -297,7 +328,11 @@ def markdown(res: dict) -> str:
         L += ["", "Share of energy per 6-hour block and season:", "", "| season | days | " + " | ".join(BLOCKS) + " |", "|---|---|---|---|---|---|"]
         for s_, v in a["season_block_shares"].items():
             L.append(f"| {s_} | {v['days']} | " + " | ".join(_f(v["share"][b], 3) for b in BLOCKS) + " |")
-        L += ["", f"Summer night test (22-07 h): hot days (Tmax > 28 C) {n['hot_days']} days, mean {_f(n['hot_mean_night_kwh'], 3)} kWh; "
+        sr = a["seasonal_response"]
+        L += ["", "Seasonal response (separate from the score): " + "; ".join(
+            f"{lbl} {_f(sr[k].get('slope_kwh_per_k_day'), 3)} kWh/K below or above {_f(sr[k].get('tb_c'), 1)} C over {sr[k]['days']} days ({sr[k]['status']})"
+            for lbl, k in (("heating Oct-Apr", "heating_oct_apr"), ("cooling May-Sep", "cooling_may_sep")))]
+        L += ["", f"Summer night test (22-07 h, May-September days only, status {n['status']}): hot days (Tmax > 28 C) {n['hot_days']} days, mean {_f(n['hot_mean_night_kwh'], 3)} kWh; "
               f"cool days (Tmax < 24 C) {n['cool_days']} days, mean {_f(n['cool_mean_night_kwh'], 3)} kWh; ratio {_f(n['ratio_hot_over_cool'], 3)}", ""]
     L += ["## Provenance", "", f"- git commit: {res['provenance']['git_commit']}"]
     L += [f"- sha256 {k}: {v}" for k, v in res["provenance"]["input_sha256"].items()]

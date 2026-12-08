@@ -111,7 +111,8 @@ def test_inference_picks_temperature_driven_group(fixture_run):
 
 
 def test_undetermined_when_both_flat():
-    flat = {"signature": {"r2": 0.0}, "summer_night_test": {"ratio_hot_over_cool": 1.0, "hot_days": 5, "cool_days": 5}}
+    flat = {"signature": {"r2": 0.0}, "seasonal_response": {"heating_oct_apr": {}, "cooling_may_sep": {}},
+            "summer_night_test": {"ratio_hot_over_cool": 1.0, "hot_days": 5, "cool_days": 5, "status": "ok"}}
     assert pg.infer_aircon({"group_1": flat, "group_2": flat})["aircon_group_guess"] == "undetermined"
 
 
@@ -142,3 +143,38 @@ def test_household_share_and_data_without_storage(tmp_path):
     out = tmp_path / "o"
     assert pg.main(["--history", str(FIX), "--out", str(out), "--data", str(tmp_path)]) == 0
     assert "no ha_storage" in json.loads((out / "results_groups.json").read_text())["household_total_source"]
+
+
+def _year_frame(tmp_path, power):
+    """Hourly synthetic 2025 history; ``power(timestamp, temp_c)`` -> W."""
+    wx = pg.load_weather_snapshot(pg.latest_snapshot("weather"))
+    hours = pd.date_range("2025-01-01", "2025-12-30 23:00", freq="h", tz="UTC")
+    temp = wx["temp_c"].reindex(hours)
+    rows = [("sensor.a_x", round(power(t, float(temp[t])), 1), t.strftime("%Y-%m-%dT%H:%M:%SZ")) for t in hours]
+    return gm.load_groups(write_csv(tmp_path / "h.csv", rows))[0], wx
+
+
+def test_winter_heating_does_not_distort_night_ratio(tmp_path):
+    # flat 100 W from May to September, strong heating load (also at night) otherwise
+    frame, wx = _year_frame(tmp_path, lambda t, T: 100.0 if 5 <= t.month <= 9 else 100.0 + 120.0 * max(0.0, 15.0 - T))
+    a = pg.analyse(frame, wx)["groups"]["group_1"]
+    night = a["summer_night_test"]
+    assert night["status"] == "ok" and night["hot_days"] >= 5 and night["cool_days"] >= 5
+    assert night["ratio_hot_over_cool"] == pytest.approx(1.0, abs=0.05)  # winter days no longer in the cool set
+    heat, cool = a["seasonal_response"]["heating_oct_apr"], a["seasonal_response"]["cooling_may_sep"]
+    assert heat["status"] == "ok" and heat["slope_kwh_per_k_day"] > 1.0
+    assert cool["status"] == "ok" and cool["slope_kwh_per_k_day"] == pytest.approx(0.0, abs=0.05)
+
+
+def test_night_test_insufficient_is_not_scored(tmp_path):
+    # winter only: no May-September days at all
+    wx = pg.load_weather_snapshot(pg.latest_snapshot("weather"))
+    hours = pd.date_range("2025-01-01", "2025-02-28 23:00", freq="h", tz="UTC")
+    rows = [("sensor.a_x", 100 + 50 * (i % 3), t.strftime("%Y-%m-%dT%H:%M:%SZ")) for i, t in enumerate(hours)]
+    frame, _ = gm.load_groups(write_csv(tmp_path / "h.csv", rows))
+    res = pg.analyse(frame, wx)
+    n = res["groups"]["group_1"]["summer_night_test"]
+    assert n["status"] == "insufficient" and n["ratio_hot_over_cool"] is None
+    ev = res["inference"]["evidence"]["group_1"]
+    assert ev["night_test_status"] == "insufficient" and "night_rises_on_hot_days" not in ev and ev["tests_scored"] == 2
+    assert res["groups"]["group_1"]["seasonal_response"]["cooling_may_sep"]["status"] == "insufficient"
