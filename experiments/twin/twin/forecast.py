@@ -1,13 +1,17 @@
 """Forecasts as they would be known at decision time.
 
-* PV (ASSUMPTION, Solcast-like): actual PV x a seeded multiplicative error.
-  Default ``lead`` mode: ``f = pv * exp(bias + s(L) * z_t)`` with ``L`` the hours between the
-  decision and the target interval, ``s(L) = scale * (s_near + (s_far - s_near) * min(1, L/24h))``
-  and ``z_t`` a fixed unit-variance seeded noise field (AR(1) per day rho 0.5 mixed with an
-  intra-day AR(1) rho 0.9). P10/P90 are ``f * exp(-/+ 1.2816 * s(L))``. The simulator evaluates
-  this per decision (``Info.forecasts``), so the error of a target grows the further ahead it is
-  predicted. ``static`` mode (``--pv-error-mode static``) is the step-2 behaviour: one fixed
-  forecast column with lead-independent error (sigma_day 0.25, sigma_step 0.10).
+* PV and load forecast ERRORS (ASSUMPTION, Solcast-like): drawn INDEPENDENTLY per forecast
+  issue. An issue is made every 6 h (00/06/12/18 UTC); a decision uses the latest issue at or
+  before it, so a forecast never changes inside a 6 h block and never sees data after the issue.
+  Per issue a seeded noise field is drawn (seed + stream + issue id; reproducible, independent
+  between issues): one AR(1) value per target day (rho 0.5) mixed with an intra-day AR(1)
+  (rho 0.9). ``f = base * exp(bias + s(L) * z)`` with ``L`` the hours from the issue to the target,
+  ``s(L) = scale * (s_near + (s_far - s_near) * min(1, L/24h))``; P10/P90 = ``f * exp(-/+1.2816 s(L))``.
+  PV additionally loses intra-day shape with lead: ``base = (1-a) * pv + a * pv_smooth`` with
+  ``a = shape_mix * min(1, L/24h)`` and ``pv_smooth`` a 4 h centred moving average of the actual PV
+  (clouds/timing are partly forgotten at long leads; ``shape_mix = 0`` switches this off).
+  Flags: ``--pv-error-mode static`` / ``--load-error-mode static`` keep the older behaviour
+  (step 2: one fixed forecast column per frame, lead-independent error / noise-free load forecast).
 * Load: reimplementation of the integration's blended history forecast
   (const.py FORECAST_WINDOWS / FORECAST_WINDOW_WEIGHTS, forecast.py ``_blend_slot``):
   per quarter-hour slot and day type, mean over the last 7/30/90/180/365 days with
@@ -19,6 +23,8 @@
 """
 
 from __future__ import annotations
+
+from functools import lru_cache
 
 import numpy as np
 import pandas as pd
@@ -32,61 +38,125 @@ MIN_DAYS_FOR_DAY_TYPE = 2
 Z_P90 = 1.2816
 
 
-PV_S_NEAR = 0.10  # log-error sigma at lead 0
-PV_S_FAR = 0.40  # log-error sigma from RAMP_H hours ahead (tuned: ~30 % day-ahead daily MAPE)
-PV_RAMP_H = 24.0
+PV_S_NEAR, PV_S_FAR = 0.10, 0.40  # log-error sigma at lead 0 / from 24 h ahead (tuned, see README)
+LOAD_S_NEAR, LOAD_S_FAR = 0.10, 0.35  # same for the load forecast
+PV_SHAPE_MIX = 0.7  # share of the smoothed profile in the PV forecast at >= 24 h lead
+RAMP_H = 24.0
+ISSUE_STEPS = 24  # a new forecast issue every 6 h
+H_ISSUE = 240  # steps (60 h) one issue covers
+STREAM_PV, STREAM_LOAD = 1, 2
+_EPOCH = pd.Timestamp("2000-01-01", tz="UTC")
 
 
-def pv_noise(n: int, seed: int = 42) -> np.ndarray:
-    """Fixed unit-variance noise field of the PV forecast error (daily + intra-day part)."""
-    rng = np.random.default_rng(seed + 2000)
-    z_day = np.repeat(_ar1(rng, n // 96 + 2, 0.5), 96)[:n]
-    return 0.9 * z_day + np.sqrt(1 - 0.81) * _ar1(rng, n, 0.9)
+def error_sigma(lead_h, scale: float = 1.0, near: float = PV_S_NEAR, far: float = PV_S_FAR):
+    return scale * (near + (far - near) * np.clip(np.asarray(lead_h, float) / RAMP_H, 0.0, 1.0))
 
 
-def pv_error_sigma(lead_h, scale: float = 1.0, s_near: float = PV_S_NEAR, s_far: float = PV_S_FAR):
-    return scale * (s_near + (s_far - s_near) * np.clip(np.asarray(lead_h, float) / PV_RAMP_H, 0.0, 1.0))
+pv_error_sigma = error_sigma
 
 
-def pv_forecast_lead(pv, z, lead_h, kwp: float, bias: float = 0.0, scale: float = 1.0,
-                     s_near: float = PV_S_NEAR, s_far: float = PV_S_FAR):
-    """(forecast, p10, p90) for targets ``lead_h`` hours ahead; error grows with the lead."""
-    sig = pv_error_sigma(lead_h, scale, s_near, s_far)
-    f = np.minimum(np.asarray(pv, float) * np.exp(bias + sig * np.asarray(z, float)), kwp)
+class IssueLayout:
+    """Per-step bookkeeping of the 6-hourly forecast issues (absolute time based, so the
+    same date gets the same issue noise whatever slice of the data is simulated)."""
+
+    def __init__(self, index: pd.DatetimeIndex):
+        steps = ((index.tz_convert("UTC") - _EPOCH) // pd.Timedelta(minutes=15)).to_numpy().astype(np.int64)
+        self.steps = steps
+        self.block = steps // ISSUE_STEPS
+        self.offset = steps % ISSUE_STEPS  # steps since the issue time
+        self.day = _day_ord(index)
+        self.issue_day = _day_ord(index - pd.to_timedelta(self.offset * 15, unit="m"))
+
+
+def _day_ord(index) -> np.ndarray:
+    local = index.tz_localize(None).normalize()
+    return ((local - pd.Timestamp("2000-01-01")) // pd.Timedelta(days=1)).to_numpy().astype(np.int64)
+
+
+@lru_cache(maxsize=4096)
+def _issue_noise(seed: int, stream: int, block: int):
+    rng = np.random.default_rng([seed, stream, int(block)])
+    return _ar1(rng, 6, 0.5), _ar1(rng, H_ISSUE, 0.9)
+
+
+def issue_z(seed: int, stream: int, block: int, offset0: int, k, day_rel) -> np.ndarray:
+    """Unit-variance noise of one issue for targets ``k`` steps after step ``offset0`` of it."""
+    z_day, u = _issue_noise(seed, stream, int(block))
+    j = offset0 + np.asarray(k)
+    return 0.9 * z_day[np.clip(np.asarray(day_rel), 0, 5)] + np.sqrt(1 - 0.81) * u[np.clip(j, 0, H_ISSUE - 1)]
+
+
+def smooth_pv(pv) -> np.ndarray:
+    return pd.Series(np.asarray(pv, float)).rolling(17, center=True, min_periods=1).mean().to_numpy()
+
+
+def pv_issue_forecast(pv, pv_smooth, z, lead_h, kwp: float, bias: float = 0.0, scale: float = 1.0,
+                      shape_mix: float = PV_SHAPE_MIX, near: float = PV_S_NEAR, far: float = PV_S_FAR):
+    """(forecast, p10, p90) of the PV power for targets ``lead_h`` hours after the issue."""
+    lead = np.asarray(lead_h, float)
+    sig = error_sigma(lead, scale, near, far)
+    a = shape_mix * np.clip(lead / RAMP_H, 0.0, 1.0)
+    base = (1 - a) * np.asarray(pv, float) + a * np.asarray(pv_smooth, float)
+    f = np.minimum(base * np.exp(bias + sig * np.asarray(z, float)), kwp)
     return f, np.minimum(f * np.exp(-Z_P90 * sig), kwp), np.minimum(f * np.exp(Z_P90 * sig), kwp)
 
 
-def pv_day_ahead_mape(pv: pd.Series, z, kwp: float, bias: float = 0.0, scale: float = 1.0,
-                      issue_hour: float = 12.0, min_kwh: float = 1.0, **kw) -> float:
-    """MAPE (%) of the daily PV energy forecast issued at ``issue_hour`` of the day before.
+def load_issue_forecast(base, z, lead_h, scale: float = 1.0, near: float = LOAD_S_NEAR, far: float = LOAD_S_FAR):
+    sig = error_sigma(lead_h, scale, near, far)
+    return np.asarray(base, float) * np.exp(sig * np.asarray(z, float))
 
-    Days with less than ``min_kwh`` actual energy are skipped (winter days make MAPE explode).
-    """
-    local = pv.index.tz_localize(None)
-    day = local.normalize()
-    hours = (local - day) / pd.Timedelta(hours=1)
-    # lead of every target step measured from 12:00 on the previous local day
-    lead = hours.to_numpy() + (24.0 - issue_hour)
-    f, _, _ = pv_forecast_lead(pv.to_numpy(float), z, lead, kwp, bias, scale, **kw)
-    act = pd.Series(pv.to_numpy(float) * 0.25, index=day).groupby(level=0).sum()
-    fc = pd.Series(f * 0.25, index=day).groupby(level=0).sum()
-    ok = act >= min_kwh
-    return float(100 * ((fc[ok] - act[ok]).abs() / act[ok]).mean())
+
+def _day_ahead_mape(index, actual, make, min_kwh: float = 1.0, issue_hour: int = 12) -> float:
+    """MAPE (%) of daily energy forecast by the issue at/after ``issue_hour`` local of the day
+    before (rounded down to the 6 h issue grid). ``make(sl, j, day_rel, block)`` returns the
+    forecast power for the target steps ``sl``. Days with < ``min_kwh`` actual are skipped."""
+    lay = IssueLayout(index)
+    local_days = index.tz_localize(None).normalize()
+    errs = []
+    for day in local_days.unique()[1:]:
+        sl = np.flatnonzero(local_days == day)
+        issue = (day - pd.Timedelta(days=1) + pd.Timedelta(hours=issue_hour)).tz_localize(index.tz)
+        i_step = int((issue.tz_convert("UTC") - _EPOCH) // pd.Timedelta(minutes=15)) // ISSUE_STEPS * ISSUE_STEPS
+        j = lay.steps[sl] - i_step
+        issue_local = (_EPOCH + pd.Timedelta(minutes=15) * i_step).tz_convert(index.tz).tz_localize(None).normalize()
+        issue_day = int((issue_local - pd.Timestamp("2000-01-01")) // pd.Timedelta(days=1))
+        fc = make(sl, j, lay.day[sl] - issue_day, i_step // ISSUE_STEPS)
+        act = float(np.asarray(actual)[sl].sum() * 0.25)
+        if act >= min_kwh:
+            errs.append(abs(float(fc.sum() * 0.25) - act) / act)
+    return float(100 * np.mean(errs))
+
+
+def pv_day_ahead_mape(pv: pd.Series, kwp: float, seed: int = 42, bias: float = 0.0, scale: float = 1.0,
+                      shape_mix: float = PV_SHAPE_MIX, **kw) -> float:
+    pv_a, sm = pv.to_numpy(float), smooth_pv(pv)
+
+    def make(sl, j, day_rel, block):
+        z = issue_z(seed, STREAM_PV, block, 0, j, day_rel)
+        return pv_issue_forecast(pv_a[sl], sm[sl], z, j * 0.25, kwp, bias, scale, shape_mix, **kw)[0]
+
+    return _day_ahead_mape(pv.index, pv_a, make)
+
+
+def load_day_ahead_mape(load: pd.Series, base, seed: int = 42, scale: float = 1.0, **kw) -> float:
+    act, base = load.to_numpy(float), np.asarray(base, float)
+
+    def make(sl, j, day_rel, block):
+        return load_issue_forecast(base[sl], issue_z(seed, STREAM_LOAD, block, 0, j, day_rel), j * 0.25, scale, **kw)
+
+    return _day_ahead_mape(load.index, act, make)
 
 
 def pv_forecast(pv_kw, kwp: float, seed: int = 42, bias: float = 0.0, sigma_day: float = 0.25, sigma_step: float = 0.10):
-    """LEGACY ``static`` mode: lead-independent error. Returns (forecast, p10, p90)."""
+    """LEGACY ``static`` mode: one fixed, lead-independent error. Returns (forecast, p10, p90)."""
     rng = np.random.default_rng(seed + 2000)
     pv = np.asarray(pv_kw, float)
     n = len(pv)
-    per_day = 96
-    z_day = np.repeat(_ar1(rng, n // per_day + 2, 0.5), per_day)[:n]
+    z_day = np.repeat(_ar1(rng, n // 96 + 2, 0.5), 96)[:n]
     err = bias + sigma_day * z_day + sigma_step * _ar1(rng, n, 0.9)
     f = np.minimum(pv * np.exp(err), kwp)
     sigma = float(np.hypot(sigma_day, sigma_step))
-    p10 = np.minimum(f * np.exp(-Z_P90 * sigma), kwp)
-    p90 = np.minimum(f * np.exp(Z_P90 * sigma), kwp)
-    return f, p10, p90
+    return f, np.minimum(f * np.exp(-Z_P90 * sigma), kwp), np.minimum(f * np.exp(Z_P90 * sigma), kwp)
 
 
 def load_daily_mape(load: pd.Series, forecast, min_kwh: float = 1.0) -> float:

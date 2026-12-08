@@ -14,7 +14,7 @@ import pandas as pd
 
 from .battery import BatteryParams
 from .calibration import NONE_LABEL, battery_params, load_calibration
-from .forecast import load_daily_mape, pv_day_ahead_mape
+from .realdata import forecast_quality
 from .loaders import load_data
 from .simulator import simulate
 from .strategies import MPC, NoBattery, PerfectForesightLP, PriceThresholdRBC, SelfConsumption
@@ -72,9 +72,11 @@ def main(argv=None) -> int:
     ap.add_argument("--rbc-quarters", type=int, default=16, help="rbc_price_threshold: N cheapest quarters")
     ap.add_argument("--terminal-frac", type=float, default=0.8, help="MPC terminal value fraction")
     ap.add_argument("--calibration", help="private calibration JSON outside the repo (or env TWIN_CALIBRATION)")
-    ap.add_argument("--pv-error-mode", default="lead", choices=["lead", "static"], help="PV forecast error: grows with lead time, or the old fixed one")
+    ap.add_argument("--pv-error-mode", default="issue", choices=["issue", "static"], help="PV forecast error: independent per issue and growing with lead, or the old fixed one")
     ap.add_argument("--pv-error-scale", type=float, default=1.0, help="multiplier on the PV forecast error (1.5 = pessimistic)")
-    ap.add_argument("--load-forecast-noise", type=float, default=0.0, help="extra log-noise sigma on the load forecast")
+    ap.add_argument("--pv-shape-mix", type=float, default=0.7, help="share of smoothed PV profile at >= 24 h lead (0 = keep true shape)")
+    ap.add_argument("--load-error-mode", default="issue", choices=["issue", "static"], help="load forecast error per issue, or the noise-free step-2b forecast")
+    ap.add_argument("--load-error-scale", type=float, default=1.0, help="multiplier on the load forecast error")
     ap.add_argument("--annual-load-kwh", type=float, default=3500.0)
     ap.add_argument("--scenario", default="2027", choices=["2026", "2027"])
     ap.add_argument("--strategies", default=",".join(STRATEGY_NAMES))
@@ -97,7 +99,7 @@ def main(argv=None) -> int:
     if args.data == "nl-real":
         kwargs.update(
             calibration=cal, pv_error_mode=args.pv_error_mode, pv_error_scale=args.pv_error_scale,
-            load_forecast_noise=args.load_forecast_noise,
+            pv_shape_mix=args.pv_shape_mix, load_error_mode=args.load_error_mode, load_error_scale=args.load_error_scale,
         )
     frame = load_data(
         args.data, args.file, args.mapping,
@@ -105,12 +107,7 @@ def main(argv=None) -> int:
     )
     if args.data == "nl-real":  # forecasts were built on the whole snapshot; simulate one year
         frame = frame.loc[str(args.year)]
-        quality = {"load_daily_mape_pct": load_daily_mape(frame["load_kw"], frame["load_forecast_kw"])}
-        if "pv_noise_z" in frame.columns:
-            quality["pv_day_ahead_daily_mape_pct"] = pv_day_ahead_mape(
-                frame["pv_kw"], frame["pv_noise_z"].to_numpy(), args.kwp, scale=args.pv_error_scale
-            )
-        quality = {k: round(v, 1) for k, v in quality.items()}
+        quality = forecast_quality(frame)  # frame.attrs survive the year slice
     battery = battery_params(cal)
     over = {k: v for k, v in {"capacity_kwh": args.capacity_kwh, "degradation_eur_kwh": args.degradation_eur_kwh}.items() if v is not None}
     if args.power_kw is not None:
@@ -147,7 +144,8 @@ def main(argv=None) -> int:
         "scenario": args.scenario,
         "forecast": {
             "pv_error_mode": args.pv_error_mode, "pv_error_scale": args.pv_error_scale,
-            "load_forecast_noise": args.load_forecast_noise, **(quality or {}),
+            "pv_shape_mix": args.pv_shape_mix, "load_error_mode": args.load_error_mode,
+            "load_error_scale": args.load_error_scale, **(quality or {}),
         },
         "data": args.data,
         "period": [str(frame.index[0]), str(frame.index[-1])],

@@ -8,7 +8,9 @@ import numpy as np
 import pandas as pd
 
 from .battery import BatteryParams, band_efficiency, max_ac_for_dc
-from .forecast import pv_forecast_lead
+from .forecast import (
+    STREAM_LOAD, STREAM_PV, IssueLayout, issue_z, load_issue_forecast, pv_issue_forecast, smooth_pv,
+)
 from .frame import DT_H, FORECAST_COLUMNS, validate_frame
 from .tariff import TariffParams
 
@@ -49,8 +51,11 @@ class _Data:
         self.known_end = np.searchsorted(day, known_day, side="right")
         self.years = local.year.to_numpy()
         self.forecast_cols = [c for c in FORECAST_COLUMNS if c in frame.columns]
-        self.pv_model = frame.attrs.get("pv_forecast") if "pv_noise_z" in frame.columns else None
-        self.pv_z = frame["pv_noise_z"].to_numpy(float) if self.pv_model else None
+        self.pv_model = frame.attrs.get("pv_forecast")
+        self.load_model = frame.attrs.get("load_forecast")
+        if self.pv_model or self.load_model:
+            self.layout = IssueLayout(frame.index)
+        self.pv_smooth = smooth_pv(self.pv) if self.pv_model else None
 
 
 class Info:
@@ -93,11 +98,22 @@ class Info:
     def forecasts(self, horizon_steps: int = 96) -> pd.DataFrame:
         d, i = self._d, self.step
         out = d.frame[d.forecast_cols].iloc[i : i + horizon_steps].copy()
-        if d.pv_model:  # error grows with the hours between this decision and the target
-            sl = slice(i, i + len(out))
-            lead = np.arange(len(out)) * DT_H
-            f, p10, p90 = pv_forecast_lead(d.pv[sl], d.pv_z[sl], lead, **d.pv_model)
-            out["pv_forecast_kw"], out["pv_p10_kw"], out["pv_p90_kw"] = f, p10, p90
+        if d.pv_model or d.load_model:
+            # errors are drawn per forecast issue (latest 6-hourly issue at or before now), grow with
+            # the hours since that issue, and never reuse the noise of another issue
+            lay, sl = d.layout, slice(i, i + len(out))
+            k = np.arange(len(out))
+            lead = (lay.offset[i] + k) * DT_H
+            day_rel = lay.day[sl] - lay.issue_day[i]
+            if d.pv_model:
+                m = d.pv_model
+                z = issue_z(m["seed"], STREAM_PV, lay.block[i], int(lay.offset[i]), k, day_rel)
+                f, p10, p90 = pv_issue_forecast(d.pv[sl], d.pv_smooth[sl], z, lead, m["kwp"], m["bias"], m["scale"], m["shape_mix"])
+                out["pv_forecast_kw"], out["pv_p10_kw"], out["pv_p90_kw"] = f, p10, p90
+            if d.load_model:
+                m = d.load_model
+                z = issue_z(m["seed"], STREAM_LOAD, lay.block[i], int(lay.offset[i]), k, day_rel)
+                out["load_forecast_kw"] = load_issue_forecast(out["load_forecast_kw"].to_numpy(), z, lead, m["scale"])
         return out
 
 

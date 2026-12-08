@@ -14,7 +14,8 @@ import pandas as pd
 
 from .calibration import apply_load
 from .forecast import (
-    _ar1, load_daily_mape, load_forecast, pv_day_ahead_mape, pv_forecast, pv_forecast_lead, pv_noise,
+    PV_SHAPE_MIX, load_daily_mape, load_day_ahead_mape, load_forecast, pv_day_ahead_mape, pv_forecast,
+    pv_issue_forecast, smooth_pv,
 )
 from .frame import DEFAULT_TZ, validate_frame
 from .synthetic import generate_load
@@ -112,9 +113,11 @@ def build_nl_real(
     pv_bias: float = 0.0,
     pv_sigma_day: float = 0.25,
     pv_sigma_step: float = 0.10,
-    pv_error_mode: str = "lead",
+    pv_error_mode: str = "issue",
     pv_error_scale: float = 1.0,
-    load_forecast_noise: float = 0.0,
+    pv_shape_mix: float = PV_SHAPE_MIX,
+    load_error_mode: str = "issue",
+    load_error_scale: float = 1.0,
     load_lag_days: int = 2,
     tz: str = DEFAULT_TZ,
     calibration=None,
@@ -135,26 +138,36 @@ def build_nl_real(
     df = pd.DataFrame(
         {"load_kw": load, "pv_kw": pv_kw, "spot_eur_kwh": spot.to_numpy(), "temp_c": temp}, index=idx
     )
+    quality = {}
     if pv_error_mode == "static":
         f, p10, p90 = pv_forecast(pv_kw, pv.kwp, seed, pv_bias, pv_sigma_day, pv_sigma_step)
-        quality = {}
-    elif pv_error_mode == "lead":
-        z = pv_noise(len(df), seed)
-        df["pv_noise_z"] = z  # simulator-internal: Info.forecasts derives lead-dependent forecasts from it
-        # the columns hold the day-ahead (>= 24 h lead) forecast; decisions get lead-dependent ones
-        f, p10, p90 = pv_forecast_lead(pv_kw, z, np.full(len(df), 24.0), pv.kwp, pv_bias, pv_error_scale)
-        df.attrs["pv_forecast"] = {"kwp": pv.kwp, "bias": pv_bias, "scale": pv_error_scale}
-        quality = {"pv_day_ahead_daily_mape_pct": pv_day_ahead_mape(df["pv_kw"], z, pv.kwp, pv_bias, pv_error_scale)}
+    elif pv_error_mode == "issue":
+        # columns = noise-free day-ahead shape; Info.forecasts draws the per-issue errors
+        f, p10, p90 = pv_issue_forecast(pv_kw, smooth_pv(pv_kw), np.zeros(len(df)), np.full(len(df), 24.0), pv.kwp, 0.0, 0.0, pv_shape_mix)
+        df.attrs["pv_forecast"] = {"seed": seed, "kwp": pv.kwp, "bias": pv_bias, "scale": pv_error_scale, "shape_mix": pv_shape_mix}
     else:
-        raise ValueError("pv_error_mode must be 'lead' or 'static'")
+        raise ValueError("pv_error_mode must be 'issue' or 'static'")
     df["pv_forecast_kw"], df["pv_p10_kw"], df["pv_p90_kw"] = f, p10, p90
-    lf = load_forecast(df["load_kw"], fallback_kw=annual_load_kwh / 8760.0, lag_days=load_lag_days)
-    if load_forecast_noise > 0:  # extra, seeded multiplicative noise: a worse load forecast
-        rng = np.random.default_rng(seed + 4000)
-        day_z = np.repeat(_ar1(rng, len(df) // 96 + 2, 0.5), 96)[: len(df)]
-        lf = lf * np.exp(load_forecast_noise * (day_z + 0.33 * _ar1(rng, len(df), 0.9)) / 1.05)
-    df["load_forecast_kw"] = lf
-    quality["load_daily_mape_pct"] = load_daily_mape(df["load_kw"], lf)
-    df.attrs["forecast_quality"] = quality
+    df["load_forecast_kw"] = load_forecast(df["load_kw"], fallback_kw=annual_load_kwh / 8760.0, lag_days=load_lag_days)
+    if load_error_mode == "issue":
+        df.attrs["load_forecast"] = {"seed": seed, "scale": load_error_scale}
+    elif load_error_mode != "static":
+        raise ValueError("load_error_mode must be 'issue' or 'static'")
+    df.attrs["forecast_quality"] = forecast_quality(df)
     df.index.name = "ts"
     return validate_frame(df)
+
+
+def forecast_quality(df: pd.DataFrame) -> dict:
+    """Day-ahead (issued 12:00 the day before) daily-energy MAPE of the PV and load forecasts."""
+    q = {}
+    pvm, lm = df.attrs.get("pv_forecast"), df.attrs.get("load_forecast")
+    if pvm:
+        q["pv_day_ahead_daily_mape_pct"] = pv_day_ahead_mape(
+            df["pv_kw"], pvm["kwp"], pvm["seed"], pvm["bias"], pvm["scale"], pvm["shape_mix"]
+        )
+    if lm:
+        q["load_day_ahead_daily_mape_pct"] = load_day_ahead_mape(df["load_kw"], df["load_forecast_kw"], lm["seed"], lm["scale"])
+    else:
+        q["load_day_ahead_daily_mape_pct"] = load_daily_mape(df["load_kw"], df["load_forecast_kw"])
+    return {k: round(v, 1) for k, v in q.items()}

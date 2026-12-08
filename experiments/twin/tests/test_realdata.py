@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from twin.forecast import load_forecast, pv_forecast
+from twin.forecast import ISSUE_STEPS, load_forecast, pv_forecast
 from twin.realdata import PVParams, load_price_snapshot, load_weather_snapshot, pv_from_irradiance
 
 FIX = Path(__file__).parent / "fixtures"
@@ -110,48 +110,82 @@ def test_load_forecast_is_causal_with_one_day_lag():
     assert not np.allclose(load_forecast(changed, lag_days=1)[day22], load_forecast(base, lag_days=1)[day22])
 
 
-def test_pv_error_grows_with_lead_time_and_scale():
-    from twin.forecast import pv_error_sigma, pv_forecast_lead
+def test_error_sigma_grows_with_lead_and_scale():
+    from twin.forecast import error_sigma
 
-    s = pv_error_sigma([0, 6, 12, 24, 48])
+    s = error_sigma([0, 6, 12, 24, 48])
     assert np.all(np.diff(s) >= 0) and s[0] < s[-1] and s[-1] == pytest.approx(s[-2])
-    assert pv_error_sigma(24, scale=1.5) == pytest.approx(1.5 * pv_error_sigma(24))
-    rng = np.random.default_rng(0)
-    z, pv = rng.standard_normal(20000), np.full(20000, 2.0)
-    near = np.log(pv_forecast_lead(pv, z, np.full(20000, 0.5), 5.0)[0] / pv).std()
-    far = np.log(pv_forecast_lead(pv, z, np.full(20000, 30.0), 5.0)[0] / pv).std()
-    assert near < 0.5 * far
+    assert error_sigma(24, scale=1.5) == pytest.approx(1.5 * error_sigma(24))
 
 
-def test_nl_real_pv_forecast_modes_and_error_levels():
-    from twin.forecast import load_daily_mape, pv_day_ahead_mape
+def test_issue_noise_is_reproducible_and_independent_between_issues():
+    from twin.forecast import issue_z
+
+    k = np.arange(96)
+    z1 = issue_z(42, 1, 1000, 0, k, k // 96)
+    np.testing.assert_array_equal(z1, issue_z(42, 1, 1000, 0, k, k // 96))
+    corr = [np.corrcoef(issue_z(42, 1, 1000 + b, 0, k, k // 96), z1)[0, 1] for b in range(1, 200)]
+    assert abs(np.mean(corr)) < 0.1 and np.max(np.abs(corr)) < 0.9  # fresh draw per issue, not one shared field
+    assert not np.allclose(issue_z(43, 1, 1000, 0, k, k // 96), z1)  # seeded
+    assert not np.allclose(issue_z(42, 2, 1000, 0, k, k // 96), z1)  # separate PV/load streams
+
+
+def test_pv_forecast_loses_shape_with_lead_and_shape_mix_can_be_switched_off():
+    from twin.forecast import pv_issue_forecast, smooth_pv
+
+    pv = np.tile(np.concatenate([np.zeros(30), [0, 4, 0, 4, 0, 4] * 6, np.zeros(30)]), 2)
+    sm = smooth_pv(pv)
+    z = np.zeros(len(pv))
+    near = pv_issue_forecast(pv, sm, z, np.zeros(len(pv)), 5.0, 0.0, 1.0)[0]
+    far = pv_issue_forecast(pv, sm, z, np.full(len(pv), 30.0), 5.0, 0.0, 1.0)[0]
+    kept = pv_issue_forecast(pv, sm, z, np.full(len(pv), 30.0), 5.0, 0.0, 1.0, shape_mix=0.0)
+    np.testing.assert_allclose(near, pv, atol=1e-9)  # at the issue the shape is exact
+    np.testing.assert_allclose(far, 0.3 * pv + 0.7 * sm, atol=1e-9)  # only noise-free blend
+    assert far.std() < 0.7 * near.std()  # the cloud flicker is (partly) gone
+    np.testing.assert_allclose(kept[0], pv, atol=1e-9)
+
+
+def test_default_day_ahead_errors_are_realistic_and_flags_keep_the_old_modes():
+    from twin.forecast import load_daily_mape, load_day_ahead_mape, pv_day_ahead_mape
+    from twin.realdata import build_nl_real, forecast_quality
+
+    f = build_nl_real()
+    for year in ("2024", "2025"):
+        y = f.loc[year]
+        pv_m = pv_day_ahead_mape(y["pv_kw"], 5.0)
+        load_m = load_day_ahead_mape(y["load_kw"], y["load_forecast_kw"])
+        assert 25 <= pv_m <= 35 and 25 <= load_m <= 35, (year, pv_m, load_m)
+        assert pv_day_ahead_mape(y["pv_kw"], 5.0, scale=1.5) > 1.3 * pv_m
+        assert load_day_ahead_mape(y["load_kw"], y["load_forecast_kw"], scale=1.5) > 1.3 * load_m
+    assert forecast_quality(f.loc["2025"])["pv_day_ahead_daily_mape_pct"] == pytest.approx(pv_day_ahead_mape(f.loc["2025", "pv_kw"], 5.0), abs=0.06)
+    old = build_nl_real(pv_error_mode="static", load_error_mode="static")
+    assert "pv_forecast" not in old.attrs and "load_forecast" not in old.attrs
+    assert load_daily_mape(old["load_kw"], old["load_forecast_kw"]) < 15  # step-2b noise-free load forecast
+
+
+def test_info_forecasts_use_one_independent_draw_per_issue_and_slice_invariant_seeding():
     from twin.realdata import build_nl_real
     from twin.simulator import Info, _Data
     from twin.tariff import TariffParams
 
-    lead = build_nl_real()
-    static = build_nl_real(pv_error_mode="static")
-    assert "pv_noise_z" in lead.columns and "pv_noise_z" not in static.columns
-    y = lead.loc["2025"]
-    mape = pv_day_ahead_mape(y["pv_kw"], y["pv_noise_z"].to_numpy(), 5.0)
-    worse = pv_day_ahead_mape(y["pv_kw"], y["pv_noise_z"].to_numpy(), 5.0, scale=1.5)
-    assert 25 <= mape <= 35 and mape < worse  # realistic default: ~30 % day-ahead daily MAPE
-    assert load_daily_mape(y["load_kw"], y["load_forecast_kw"]) < 15  # synthetic load is easy to forecast
-    # Info.forecasts: the step ahead is closer to the truth than the same target 30 h ahead
-    d = _Data(lead.loc["2025-06-01":"2025-07-31"], TariffParams.scenario("2027"))
-    errs_near, errs_far = [], []
-    for k in range(0, len(d.pv) - 130, 7):
-        fc = Info(d, k, d.frame.index[k]).forecasts(128)["pv_forecast_kw"].to_numpy()
-        if d.pv[k + 1] > 0.5:
-            errs_near.append(abs(np.log(max(fc[1], 1e-6) / d.pv[k + 1])))
-        if d.pv[k + 120] > 0.5:
-            errs_far.append(abs(np.log(max(fc[120], 1e-6) / d.pv[k + 120])))
-    assert np.mean(errs_near) < np.mean(errs_far)
-
-
-def test_load_forecast_noise_option_worsens_the_forecast():
-    from twin.forecast import load_daily_mape
-    from twin.realdata import build_nl_real
-
-    base, noisy = build_nl_real(), build_nl_real(load_forecast_noise=0.45)
-    assert load_daily_mape(noisy["load_kw"], noisy["load_forecast_kw"]) > 3 * load_daily_mape(base["load_kw"], base["load_forecast_kw"])
+    full = build_nl_real()
+    t = TariffParams.scenario("2027")
+    d_full = _Data(full, t)
+    wk = full.loc["2025-06-02":"2025-06-08"]
+    d_wk = _Data(wk, t)
+    i_full = full.index.get_loc(wk.index[40])
+    a = Info(d_full, i_full, wk.index[40]).forecasts(96)
+    b = Info(d_wk, 40, wk.index[40]).forecasts(96)
+    for col in ("pv_forecast_kw", "load_forecast_kw", "pv_p90_kw"):  # same date -> same draw whatever the slice
+        np.testing.assert_allclose(a[col].to_numpy(), b[col].to_numpy())
+    # decisions inside one 6 h issue see the same errors, the next issue draws fresh ones
+    lay = d_wk.layout
+    s0 = int(np.flatnonzero(lay.offset == 0)[3])
+    same = [Info(d_wk, s0 + n, wk.index[s0 + n]).forecasts(96)["load_forecast_kw"].to_numpy() for n in (0, 5)]
+    z_same = np.log(same[0][10:60] / full["load_forecast_kw"].loc[wk.index[s0 + 10 : s0 + 60]].to_numpy())
+    z_shift = np.log(same[1][5:55] / full["load_forecast_kw"].loc[wk.index[s0 + 10 : s0 + 60]].to_numpy())
+    assert np.corrcoef(z_same, z_shift)[0, 1] > 0.95  # same issue, same noise at the same targets
+    nxt = Info(d_wk, s0 + ISSUE_STEPS, wk.index[s0 + ISSUE_STEPS]).forecasts(96)["load_forecast_kw"].to_numpy()
+    z_next = np.log(nxt[:50] / full["load_forecast_kw"].loc[wk.index[s0 + ISSUE_STEPS : s0 + ISSUE_STEPS + 50]].to_numpy())
+    z_old = np.log(same[0][ISSUE_STEPS : ISSUE_STEPS + 50] / full["load_forecast_kw"].loc[wk.index[s0 + ISSUE_STEPS : s0 + ISSUE_STEPS + 50]].to_numpy())
+    assert abs(np.corrcoef(z_next, z_old)[0, 1]) < 0.9  # a new issue is not the old noise again
