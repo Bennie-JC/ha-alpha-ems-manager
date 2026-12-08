@@ -9,7 +9,8 @@ import pandas as pd
 
 from .battery import BatteryParams, band_efficiency, max_ac_for_dc
 from .forecast import (
-    STREAM_LOAD, STREAM_PV, IssueLayout, issue_z, load_issue_forecast, pv_issue_forecast, smooth_pv,
+    STREAM_LOAD, STREAM_PV, IssueLayout, issue_z, load_issue_forecast, pv_arrays_forecast, pv_issue_forecast,
+    smooth_pv,
 )
 from .frame import DT_H, FORECAST_COLUMNS, validate_frame
 from .tariff import TariffParams
@@ -59,6 +60,10 @@ class _Data:
         if self.pv_model or self.load_model:
             self.layout = IssueLayout(frame.index)
         self.pv_smooth = smooth_pv(self.pv) if self.pv_model else None
+        if self.pv_model and "arrays" in self.pv_model:  # one actual/smoothed series per PV array
+            self.pv_arr = [frame[a["column"]].to_numpy(float) for a in self.pv_model["arrays"]]
+            self.pv_arr_smooth = [smooth_pv(x) for x in self.pv_arr]
+            self.hours = local.hour.to_numpy()
 
 
 class Info:
@@ -110,8 +115,14 @@ class Info:
             day_rel = lay.day[sl] - lay.issue_day[i]
             if d.pv_model:
                 m = d.pv_model
-                z = issue_z(m["seed"], STREAM_PV, lay.block[i], int(lay.offset[i]), k, day_rel)
-                f, p10, p90 = pv_issue_forecast(d.pv[sl], d.pv_smooth[sl], z, lead, m["kwp"], m["bias"], m["scale"], m["shape_mix"])
+                if "arrays" in m:
+                    f, p10, p90 = pv_arrays_forecast(
+                        m, [x[sl] for x in d.pv_arr], [x[sl] for x in d.pv_arr_smooth], lay.block[i],
+                        int(lay.offset[i]), k, day_rel, lead, d.hours[sl],
+                    )
+                else:
+                    z = issue_z(m["seed"], STREAM_PV, lay.block[i], int(lay.offset[i]), k, day_rel)
+                    f, p10, p90 = pv_issue_forecast(d.pv[sl], d.pv_smooth[sl], z, lead, m["kwp"], m["bias"], m["scale"], m["shape_mix"])
                 out["pv_forecast_kw"], out["pv_p10_kw"], out["pv_p90_kw"] = f, p10, p90
             if d.load_model:
                 m = d.load_model
@@ -137,6 +148,7 @@ class SimResult:
             {
                 "load_kwh": s["load_kw"] * DT_H,
                 "pv_kwh": s["pv_kw"] * DT_H,
+                "curtailed_kwh": s["curtailed_kw"] * DT_H,
                 "import_kwh": s["import_kw"] * DT_H,
                 "export_kwh": s["export_kw"] * DT_H,
                 "grid_cost_eur": s["cost_eur"],
@@ -154,7 +166,15 @@ def simulate(frame: pd.DataFrame, tariff: TariffParams, battery: BatteryParams, 
     """Run ``strategy`` over ``frame`` and account energy and money.
 
     Sign convention of the setpoint ``p`` (AC kW at the battery inverter): + charge,
-    - discharge. Grid balance per step: ``import - export = load + standby - pv + p``.
+    - discharge. Grid balance per step: ``import - export = load + standby - (pv - curtailed) + p``.
+
+    Shared inverter limit (``battery.inverter_ac_kw = L``, only when a battery is installed): the AC
+    port of the DC-coupled hybrid carries ``pv - curtailed - p`` (PV surplus plus battery discharge
+    out, grid charging in) and must stay within +-L. PV and battery efficiencies are already in
+    ``pv_kw`` and the efficiency bands, so no separate inverter efficiency is applied (no double
+    counting). Discharge is limited to the room PV leaves (``L - pv``), grid charging to
+    ``pv + L``; PV above what the battery takes plus ``L`` is curtailed. ``frame["pv_kw"]`` is the
+    PV that is available, so strategies and the forecast never see the clipping.
     """
     validate_frame(frame)
     n = len(frame)
@@ -165,7 +185,8 @@ def simulate(frame: pd.DataFrame, tariff: TariffParams, battery: BatteryParams, 
     soc = battery.initial_soc_kwh
     lo, hi = battery.soc_min_kwh, battery.soc_max_kwh
 
-    out = {k: np.zeros(n) for k in ("p_req", "p", "soc", "imp", "exp", "dc_in", "dc_out")}
+    limit = battery.inverter_ac_kw if installed else None
+    out = {k: np.zeros(n) for k in ("p_req", "p", "soc", "imp", "exp", "dc_in", "dc_out", "cur")}
     stamps = list(frame.index)
     for i in range(n):
         p_req = 0.0
@@ -175,6 +196,8 @@ def simulate(frame: pd.DataFrame, tariff: TariffParams, battery: BatteryParams, 
             if not np.isfinite(p_req):
                 raise ValueError(f"strategy {strategy.name} returned a non-finite setpoint")
         p = min(max(p_req, -battery.max_discharge_kw), battery.max_charge_kw)
+        if limit is not None:
+            p = max(min(p, d.pv[i] + limit), -max(limit - d.pv[i], 0.0))
         dc_in = dc_out = 0.0
         if p > 1e-9:
             p = min(p, max_ac_for_dc(battery.charge_eff_bands, (hi - soc) / DT_H, True))
@@ -186,7 +209,9 @@ def simulate(frame: pd.DataFrame, tariff: TariffParams, battery: BatteryParams, 
         else:
             p = 0.0
         soc = min(max(soc + dc_in - dc_out, lo), hi) if installed else soc
-        grid = d.load[i] + standby - d.pv[i] + p
+        cur = max(d.pv[i] - p - limit, 0.0) if limit is not None else 0.0
+        grid = d.load[i] + standby - (d.pv[i] - cur) + p
+        out["cur"][i] = cur
         out["p_req"][i], out["p"][i], out["soc"][i] = p_req, p, soc
         out["imp"][i], out["exp"][i] = max(grid, 0.0), max(-grid, 0.0)
         out["dc_in"][i], out["dc_out"][i] = dc_in, dc_out
@@ -204,6 +229,7 @@ def simulate(frame: pd.DataFrame, tariff: TariffParams, battery: BatteryParams, 
             "export_price": d.p_exp,
             "dc_charged_kwh": out["dc_in"],
             "dc_discharged_kwh": out["dc_out"],
+            "curtailed_kw": out["cur"],
         },
         index=frame.index,
     )
@@ -228,6 +254,7 @@ def simulate(frame: pd.DataFrame, tariff: TariffParams, battery: BatteryParams, 
         "net_cost_eur": grid_cost - credit + fixed,
         "degradation_eur": degradation,
         "total_cost_eur": grid_cost - credit + fixed + degradation,
+        "curtailed_kwh": float(out["cur"].sum() * DT_H),
         "end_soc_kwh": end_soc if installed else 0.0,
         "soc_adjusted_total_eur": grid_cost - credit + fixed + degradation - soc_credit,
         "import_kwh": float(out["imp"].sum() * DT_H),

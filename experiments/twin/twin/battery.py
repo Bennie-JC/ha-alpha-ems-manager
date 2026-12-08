@@ -29,12 +29,18 @@ class BatteryParams:
     soc_max_frac: float = 1.0  # ASSUMPTION
     initial_soc_frac: float = 0.5  # ASSUMPTION
     degradation_eur_kwh: float = 0.04  # ASSUMPTION EUR/kWh DC discharged; sensitivity 0.01-0.07
+    # Shared AC limit (kW) of a DC-coupled hybrid inverter: PV minus battery charge plus battery
+    # discharge, as seen at the AC port, stays within +-limit. ``None`` = no shared limit (the
+    # battery and PV are then independent, the behaviour before this field existed).
+    inverter_ac_kw: float | None = None
 
     def __post_init__(self) -> None:
         if not 0 <= self.soc_min_frac < self.soc_max_frac <= 1:
             raise ValueError("need 0 <= soc_min_frac < soc_max_frac <= 1")
         if not self.soc_min_frac <= self.initial_soc_frac <= self.soc_max_frac:
             raise ValueError("initial_soc_frac outside SoC limits")
+        if self.inverter_ac_kw is not None and not self.inverter_ac_kw > 0:
+            raise ValueError("inverter_ac_kw must be > 0 (or None for no shared limit)")
         for bands in (self.charge_eff_bands, self.discharge_eff_bands):
             uppers = [u for u, _ in bands]
             if not bands or uppers != sorted(uppers) or any(not 0 < e <= 1 for _, e in bands):

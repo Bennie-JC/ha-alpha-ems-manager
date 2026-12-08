@@ -51,7 +51,8 @@ def quarter_table(steps: pd.DataFrame, battery, standby_kw: float | None = None)
     standby_kw = steps.attrs.get("standby_kw", 0.0) if standby_kw is None else standby_kw
     n = len(steps)
     demand = steps["load_kw"].to_numpy() * DT_H + standby_kw * DT_H
-    pv = steps["pv_kw"].to_numpy() * DT_H
+    curtailed = steps["curtailed_kw"].to_numpy() * DT_H if "curtailed_kw" in steps else np.zeros(n)
+    pv = steps["pv_kw"].to_numpy() * DT_H - curtailed  # PV that reached the AC side / the battery
     p = steps["battery_kw"].to_numpy()
     chg, dis = np.maximum(p, 0.0) * DT_H, np.maximum(-p, 0.0) * DT_H
     imp, exp = steps["import_kw"].to_numpy() * DT_H, steps["export_kw"].to_numpy() * DT_H
@@ -71,7 +72,7 @@ def quarter_table(steps: pd.DataFrame, battery, standby_kw: float | None = None)
             "ac_charged_kwh": chg, "ac_discharged_kwh": dis, "standby_kwh": standby,
             "grid_to_battery_kwh": chg - pv_to_bat, "pv_to_battery_kwh": pv_to_bat,
             "battery_to_load_kwh": bat_to_load, "battery_to_grid_kwh": dis - bat_to_load,
-            "curtailed_kwh": np.zeros(n),  # the simulator never curtails PV
+            "curtailed_kwh": curtailed,
             "losses_kwh": loss, "losses_value_eur": loss * p_imp,
             "dc_discharged_kwh": steps["dc_discharged_kwh"].to_numpy(),
             "degradation_eur": steps["degradation_eur"].to_numpy(),

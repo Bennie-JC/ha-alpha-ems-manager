@@ -25,10 +25,11 @@ import numpy as np
 import pandas as pd
 
 from .battery import BatteryParams
-from .forecast import PV_SHAPE_MIX, load_forecast, pv_issue_forecast, smooth_pv
+from .forecast import PV_ARRAY_CORR, PV_SHAPE_MIX, load_forecast, pv_issue_forecast, smooth_pv
 from .frame import DEFAULT_TZ, validate_frame
 from .private_data import MIN_QUARTERS, SOURCES, PrivateData, sha256_file
-from .realdata import PVParams, latest_snapshot, load_price_snapshot, load_weather_snapshot, pv_from_irradiance
+from .pvarray import parse_pv_arrays
+from .realdata import PVParams, latest_snapshot, pv_array_power, pv_arrays_forecast_columns, load_price_snapshot, load_weather_snapshot, pv_from_irradiance
 from .run import DEFAULT_STRATEGIES as RUN_DEFAULT_STRATEGIES, STRATEGY_NAMES, build_strategy
 from .strategies import current_dp
 from .simulator import simulate
@@ -142,15 +143,31 @@ def build_segment_frame(rows: pd.DataFrame, spot_all, wx_all, args, issued, vari
     if spot.isna().any() or wx.isna().any().any():
         raise ValueError("public price/weather snapshots do not cover the data period; refresh them with scripts/fetch_*.py")
     pv = PVParams(kwp=args.pv_kwp)
-    pv_kw = pv_from_irradiance(wx["gti_wm2"], wx["temp_c"], pv)
+    arrays = parse_pv_arrays(getattr(args, "pv_array", None))
+    per_array = None
+    if arrays:  # one plane-of-array model per array; measured PV (if any) is split by the modelled shares
+        per_array = pv_array_power(arrays, wx["ghi_wm2"].to_numpy(), wx["temp_c"].to_numpy(), idx)
+        pv_kw = np.sum(list(per_array.values()), axis=0)
+    else:
+        pv_kw = pv_from_irradiance(wx["gti_wm2"], wx["temp_c"], pv)
     if stats_pv is not None:  # measured PV (ha_stats) replaces the model where present
         meas = stats_pv.reindex(rows.index)
         counts["pv_measured_quarters"] = int(meas.notna().sum())
-        pv_kw = np.where(meas.notna(), meas.to_numpy(), pv_kw)
+        has = meas.notna().to_numpy()
+        if per_array:
+            for a in arrays:
+                share = np.where(pv_kw > 1e-9, per_array[a.column] / np.where(pv_kw > 1e-9, pv_kw, 1.0), a.kwp / sum(x.kwp for x in arrays))
+                per_array[a.column] = np.where(has, meas.to_numpy() * share, per_array[a.column])
+        pv_kw = np.where(has, meas.to_numpy(), pv_kw)
     df = pd.DataFrame({"load_kw": load_kw, "pv_kw": pv_kw, "spot_eur_kwh": spot.to_numpy(), "temp_c": wx["temp_c"].to_numpy()}, index=idx)
-    f, p10, p90 = pv_issue_forecast(pv_kw, smooth_pv(pv_kw), np.zeros(len(df)), np.full(len(df), 24.0), pv.kwp, 0.0, 0.0, PV_SHAPE_MIX)
+    if arrays:
+        for col, v in per_array.items():
+            df[col] = v
+        f, p10, p90, df.attrs["pv_forecast"] = pv_arrays_forecast_columns(arrays, per_array, SEED, 0.0, 1.0, PV_SHAPE_MIX, PV_ARRAY_CORR)
+    else:
+        f, p10, p90 = pv_issue_forecast(pv_kw, smooth_pv(pv_kw), np.zeros(len(df)), np.full(len(df), 24.0), pv.kwp, 0.0, 0.0, PV_SHAPE_MIX)
+        df.attrs["pv_forecast"] = {"seed": SEED, "kwp": pv.kwp, "bias": 0.0, "scale": 1.0, "shape_mix": PV_SHAPE_MIX}
     df["pv_forecast_kw"], df["pv_p10_kw"], df["pv_p90_kw"] = f, p10, p90
-    df.attrs["pv_forecast"] = {"seed": SEED, "kwp": pv.kwp, "bias": 0.0, "scale": 1.0, "shape_mix": PV_SHAPE_MIX}
     df["load_forecast_kw"] = load_forecast(df["load_kw"], fallback_kw=float(np.mean(load_kw)), lag_days=2)
     if variant == "twin_forecast":
         df.attrs["load_forecast"] = {"seed": SEED, "scale": 1.0}
@@ -307,7 +324,7 @@ def markdown(res: dict) -> str:
     lines = [
         "# Private run results (aggregated)", "",
         f"Scenario {m['year_scenario']}, strategies {', '.join(m['strategies'])}, EV mode `{m['ev_mode']}`, "
-        f"commit `{m['git_commit'][:12]}`. PV is **{m['pv_source']}** ({m['pv_kwp']} kWp, ASSUMPTION). "
+        f"commit `{m['git_commit'][:12]}`. PV is **{m['pv_source']}** ({m['pv_kwp'] if not m['pv_arrays_kwp'] else m['pv_arrays_kwp']} kWp, ASSUMPTION). "
         f"Months: {', '.join(m['months'])}.", "",
         "All savings use the SoC-adjusted total (end SoC valued at the period's mean import price x discharge efficiency). "
         "`mpc_*` results are an UPPER estimate for the twin variant (synthetic forecast errors); `integration_forecast` uses the "
@@ -362,6 +379,10 @@ def main(argv=None) -> int:
     ap.add_argument("--power-kw", type=float, help="max charge and discharge power")
     ap.add_argument("--capacity-kwh", type=float)
     ap.add_argument("--pv-kwp", type=float, default=5.0, help="ASSUMPTION: PV is modelled from irradiance")
+    ap.add_argument("--pv-array", action="append", default=[], metavar="NAME:KWP:AZIMUTH_DEG:TILT_DEG",
+                    help="repeatable: one PV array (azimuth 90 = east, 180 = south, 270 = west); replaces --pv-kwp. "
+                    "Only name and kWp are recorded in the output")
+    ap.add_argument("--inverter-ac-kw", type=float, help="shared AC limit (kW) of the hybrid inverter for PV and battery (default: off)")
     ap.add_argument("--ev-mode", default="include", choices=["include", "exclude"])
     ap.add_argument("--min-quarters", type=int, default=MIN_QUARTERS, help="a day with fewer measured quarters is excluded")
     ap.add_argument("--min-segment-days", type=int, default=3, help="shorter runs of consecutive included days are dropped")
@@ -390,6 +411,8 @@ def main(argv=None) -> int:
     over = {k: v for k, v in {"capacity_kwh": args.capacity_kwh, "degradation_eur_kwh": args.degradation_eur_kwh}.items() if v is not None}
     if args.power_kw is not None:
         over.update(max_charge_kw=args.power_kw, max_discharge_kw=args.power_kw)
+    if args.inverter_ac_kw is not None:
+        over["inverter_ac_kw"] = args.inverter_ac_kw
     battery = replace(battery, **over)
     tariff = TariffParams.scenario(args.year_scenario)
 
@@ -431,6 +454,7 @@ def main(argv=None) -> int:
         "meta": {
             "git_commit": git_commit(), "year_scenario": args.year_scenario, "strategies": names, "ev_mode": args.ev_mode,
             "pv_source": "measured+modelled" if stats_pv is not None else "modelled", "pv_kwp": args.pv_kwp,
+            "pv_arrays_kwp": {a.name: a.kwp for a in parse_pv_arrays(args.pv_array)},
             "months": months, "seed": SEED, "input_sha256": hashes,
             "public_snapshots": {"prices": snap_p.name, "weather": snap_w.name},
             "battery": {k: (v if v != float("inf") else "inf") for k, v in battery.__dict__.items()},

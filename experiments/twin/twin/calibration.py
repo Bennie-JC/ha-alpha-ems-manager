@@ -11,7 +11,10 @@ Schema (all keys optional):
   00-04, 04-08, ..., 20-24 (local time).
 * ``ev``: ``{"kwh_per_event", "events_per_month": [12], "charge_power_kw" (default 7.4)}``,
   a separate EV load added on top (events start at a seeded random evening time).
-* ``battery``: any ``BatteryParams`` field (``null``/"inf" for an infinite band edge).
+* ``battery``: any ``BatteryParams`` field (``null``/"inf" for an infinite band edge), e.g.
+  ``inverter_ac_kw`` for the shared AC limit of a hybrid inverter (omit/``null`` = no limit).
+* ``pv_arrays``: list of ``{"name", "kwp", "azimuth_deg", "tilt_deg"}`` (azimuth 90 = east,
+  180 = south, 270 = west); replaces the single-array PV model of the weather snapshot.
 """
 
 from __future__ import annotations
@@ -26,10 +29,11 @@ import pandas as pd
 
 from .battery import BatteryParams
 from .frame import DT_H
+from .pvarray import parse_pv_arrays
 
 EXAMPLE_PATH = Path(__file__).resolve().parents[1] / "calibration.example.json"
 NONE_LABEL = "none/example"
-_KEYS = {"_comment", "monthly_mean_daily_load_kwh", "block_load_share", "ev", "battery"}
+_KEYS = {"_comment", "monthly_mean_daily_load_kwh", "block_load_share", "ev", "battery", "pv_arrays"}
 
 
 @dataclass(frozen=True)
@@ -38,6 +42,7 @@ class Calibration:
     block_share: tuple | None = None
     ev: dict | None = None
     battery: dict | None = None
+    pv_arrays: tuple = ()  # validated PVArray objects
     label: str = NONE_LABEL  # sha256 of the file, or "none/example"
 
     @property
@@ -65,9 +70,10 @@ def load_calibration(path) -> Calibration:
         bad = set(battery) - {f.name for f in fields(BatteryParams)}
         if bad:
             raise ValueError(f"unknown battery fields: {sorted(bad)}")
+    pv_arrays = parse_pv_arrays(cfg.get("pv_arrays"))
     is_example = EXAMPLE_PATH.exists() and raw == EXAMPLE_PATH.read_bytes()
     label = NONE_LABEL if is_example else hashlib.sha256(raw).hexdigest()
-    return Calibration(tuple(monthly) if monthly else None, tuple(share) if share else None, ev, battery, label)
+    return Calibration(tuple(monthly) if monthly else None, tuple(share) if share else None, ev, battery, pv_arrays, label)
 
 
 def _bands(bands):
