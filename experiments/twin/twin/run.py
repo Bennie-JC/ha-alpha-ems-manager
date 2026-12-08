@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from .accounting import breakdown_markdown, build_accounting
 from .battery import BatteryParams
 from .calibration import NONE_LABEL, battery_params, load_calibration
 from .realdata import forecast_quality
@@ -166,6 +167,10 @@ def main(argv=None) -> int:
         ok = pf and pf["savings_vs_no_battery_eur"] and s["savings_vs_no_battery_eur"] is not None
         s["pf_captured_pct"] = round(100 * s["savings_vs_no_battery_eur"] / pf["savings_vs_no_battery_eur"], 2) if ok else None
 
+    acc = build_accounting(results, battery)
+    for name, a in acc.items():
+        summary["strategies"][name]["accounting"] = json.loads(json.dumps(a), parse_float=lambda x: round(float(x), 4))
+
     out.mkdir(parents=True, exist_ok=True)
     (out / "summary.json").write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n")
     md = f"# Backtest summary ({args.data}, scenario {args.scenario}, {summary['period'][0][:10]} to {summary['period'][1][:10]})\n\n"
@@ -181,6 +186,7 @@ def main(argv=None) -> int:
             "exports to net, the simulator nets proportionally, so optimiser results are overestimated.\n"
         )
     (out / "summary.md").write_text(md)
+    (out / "REPORT.md").write_text(md + "\n" + breakdown_markdown(acc))
     pd.concat(daily).round(6).to_csv(out / "daily.csv")
     (out / "timings.json").write_text(json.dumps(timings, indent=2) + "\n")
     print(markdown_table(summary) if base else json.dumps(summary["strategies"], indent=2))
