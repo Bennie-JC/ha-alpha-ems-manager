@@ -120,9 +120,7 @@ class BatterySpec:
             top = min(band.upper_kw, limit_kw)
             if top > lower:
                 out.append(
-                    Segment(
-                        (top - lower) * step_h, band.eta_charge, band.eta_discharge
-                    )
+                    Segment((top - lower) * step_h, band.eta_charge, band.eta_discharge)
                 )
             lower = top
             if lower >= limit_kw:
