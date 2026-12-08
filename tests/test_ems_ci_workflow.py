@@ -146,9 +146,12 @@ def test_heavy_checkout_full_history_and_python_setup():
     steps = _heavy()["steps"]
     assert steps[0]["uses"].startswith("actions/checkout@")
     assert steps[0]["with"]["fetch-depth"] == 0
-    py = steps[1]
-    assert py["with"]["python-version"] == "3.13"
-    assert py["with"]["cache"] == "pip"
+    # Python 3.13 comes from the job container; the pip cache from actions/cache.
+    assert _heavy()["container"].startswith("python:3.13-bookworm")
+    cache = steps[1]
+    assert cache["uses"].startswith("actions/cache@")
+    assert cache["with"]["path"] == "~/.cache/pip"
+    assert "hashFiles('requirements-test.txt')" in cache["with"]["key"]
     assert {"run": "pip install -r requirements-test.txt"} in steps
 
 

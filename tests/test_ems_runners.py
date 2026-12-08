@@ -6,6 +6,7 @@ The repository is public: a fork PR must never reach the self-hosted pool.
 from __future__ import annotations
 
 import copy
+import re
 from pathlib import Path
 
 import pytest
@@ -162,32 +163,70 @@ def test_removing_guard_from_a_real_job_turns_red():
     assert check_workflow(wf)
 
 
-def _compiler_step_missing(wf: dict) -> list[str]:
-    """Jobs that install requirements-test.txt without the rootless compiler first.
+PIP_INSTALL = "pip install -r requirements-test.txt"
+CONTAINER_IMAGE = re.compile(r"^python:3\.13-bookworm(@sha256:[0-9a-f]{64})?$")
+
+
+def _container_image(job: dict) -> str | None:
+    container = job.get("container")
+    if isinstance(container, dict):
+        container = container.get("image")
+    return container if isinstance(container, str) else None
+
+
+def check_pip_jobs_in_container(wf: dict) -> list[str]:
+    """Jobs that install requirements-test.txt outside the full Python image.
 
     Home Assistant pins lru-dict==1.3.0, which has no wheel for Python 3.13; the
-    pool container has no gcc, so pip can only build it after this step.
+    pool runners have no gcc and cannot install one, so pip can only build it in
+    python:3.13-bookworm (gcc and headers; the -slim image has neither).
     """
-    missing = []
+    problems = []
     for name, job in (wf.get("jobs") or {}).items():
-        seen_compiler = False
-        for step in job.get("steps") or []:
-            run = step.get("run") or ""
-            if "ziglang" in run and "GITHUB_PATH" in run:
-                seen_compiler = True
-            if "pip install -r requirements-test.txt" in run and not seen_compiler:
-                missing.append(name)
-    return missing
+        runs = [step.get("run") or "" for step in job.get("steps") or []]
+        if not any(PIP_INSTALL in run for run in runs):
+            continue
+        image = _container_image(job)
+        if image is None or not CONTAINER_IMAGE.match(image):
+            problems.append(
+                f"{name}: pip install outside python:3.13-bookworm: {image}"
+            )
+    return problems
 
 
 @pytest.mark.parametrize("path", WORKFLOW_FILES, ids=lambda p: p.name)
-def test_requirements_install_has_compiler_step_first(path: Path):
-    assert _compiler_step_missing(_load(path)) == []
+def test_pip_install_jobs_run_in_the_full_python_image(path: Path):
+    assert check_pip_jobs_in_container(_load(path)) == []
 
 
-def test_compiler_step_check_rejects_a_job_without_it():
-    wf = {
-        "on": {"pull_request": {}},
-        "jobs": {"a": {"steps": [{"run": "pip install -r requirements-test.txt"}]}},
-    }
-    assert _compiler_step_missing(wf) == ["a"]
+def test_the_pip_install_jobs_are_the_expected_ones():
+    found = set()
+    for path in WORKFLOW_FILES:
+        for name, job in _load(path)["jobs"].items():
+            if _container_image(job) is not None:
+                found.add(f"{path.name}:{name}")
+    assert found == {"ci.yml:test", "ems-ng-ci.yml:targeted", "ems-ng-ci.yml:heavy"}
+
+
+def _pip_job(container: object = None) -> dict:
+    job: dict = {"runs-on": GUARD, "steps": [{"run": PIP_INSTALL}]}
+    if container is not None:
+        job["container"] = container
+    return {"on": {"pull_request": {}}, "jobs": {"a": job}}
+
+
+def test_container_check_accepts_the_full_image():
+    assert check_pip_jobs_in_container(_pip_job("python:3.13-bookworm")) == []
+    assert (
+        check_pip_jobs_in_container(_pip_job({"image": "python:3.13-bookworm"})) == []
+    )
+
+
+@pytest.mark.parametrize(
+    "container",
+    [None, "python:3.13-slim-bookworm", "python:3.12-bookworm", {"options": "--x"}],
+    ids=["no container", "slim image", "wrong python", "no image"],
+)
+def test_pip_install_job_without_the_full_image_is_rejected(container):
+    problems = check_pip_jobs_in_container(_pip_job(container))
+    assert len(problems) == 1 and problems[0].startswith("a: pip install outside")

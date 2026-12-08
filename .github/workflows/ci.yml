@@ -132,6 +132,10 @@ jobs:
   test:
     name: Tests (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
+    # Home Assistant pins lru-dict==1.3.0, which has no wheel for Python 3.13, so
+    # pip compiles it. The pool runners have no gcc and cannot install one, so the
+    # job runs in the full Python image (gcc and headers; not -slim), by digest.
+    container: python:3.13-bookworm@sha256:24350ce1cdf71fde4eb3d42047cb2e822b461d9ec32308138e0fec7d450c4135
     timeout-minutes: 60
     needs: [lint, verify_sha]
     if: needs.verify_sha.outputs.already_passed != 'true'
@@ -147,30 +151,14 @@ jobs:
           # log is empty, so the guard passed by having nothing to look at.
           fetch-depth: 0
 
-      - uses: actions/setup-python@v6
+      # setup-python is not used here: Python 3.13 comes from the container image.
+      # The pip cache keeps the compiled lru-dict wheel between runs.
+      - uses: actions/cache@v4
         with:
-          python-version: "3.13"
-          cache: pip
-          cache-dependency-path: requirements-test.txt
-
-      - name: Provide a C compiler without root (lru-dict needs one)
-        # Home Assistant pins lru-dict==1.3.0, which ships no wheel for Python 3.13,
-        # so pip compiles it. The pool container has no gcc and no root, so when gcc
-        # is missing a pinned zig toolchain from PyPI is put under $RUNNER_TEMP and
-        # exposed as cc/gcc. No-op where gcc exists (GitHub-hosted runners).
-        run: |
-          command -v gcc >/dev/null && exit 0
-          pip install --target "$RUNNER_TEMP/ziglang" ziglang==0.17.1
-          zig="$RUNNER_TEMP/ziglang/ziglang/zig"
-          bin="$RUNNER_TEMP/zig-cc"
-          mkdir -p "$bin"
-          for name in cc gcc; do printf '#!/bin/sh\nexec "%s" cc "$@"\n' "$zig" > "$bin/$name"; done
-          for name in c++ g++; do printf '#!/bin/sh\nexec "%s" c++ "$@"\n' "$zig" > "$bin/$name"; done
-          chmod +x "$bin"/*
-          echo "$bin" >> "$GITHUB_PATH"
-          # The interpreter's own LDSHARED may carry GNU-ld-only flags zig rejects.
-          echo "LDSHARED=cc -shared" >> "$GITHUB_ENV"
-          "$bin/cc" --version
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-py3.13-bookworm-${{ hashFiles('requirements-test.txt') }}
+          restore-keys: |
+            pip-${{ runner.os }}-py3.13-bookworm-
       - run: pip install -r requirements-test.txt
 
       - name: Report the runner's parallelism
