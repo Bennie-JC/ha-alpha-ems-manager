@@ -309,6 +309,8 @@ def test_signature_and_forecast_mape_share_one_day_mask():
 
 def test_strategy_args_carry_current_integration_defaults():
     from twin.private_run import strategy_args
+    from twin.strategies import current_dp as cd
 
     a = strategy_args(None)
-    assert a.dp_replan_every >= 1 and a.dp_round_trip_percent > 0
+    p = cd.from_args(a).p  # unset flags fall back to the production defaults
+    assert p.replan_every >= 1 and p.round_trip_efficiency_percent > 0

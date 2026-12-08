@@ -146,7 +146,8 @@ def main(argv=None) -> int:
                 res.summary["mpc_failed_solves"] = d["failures"]
             else:
                 timings[name].update(solves=d["solves"], solve_time_s=round(d["solve_time_s"], 2))
-                res.summary["lp_objective_eur"] = d["objective_eur"]
+                if "objective_eur" in d:  # LP strategies only (current_integration has none)
+                    res.summary["lp_objective_eur"] = d["objective_eur"]
                 res.summary["lp_simultaneous_steps"] = d["simultaneous_steps"]
         if hasattr(strat, "runtime_stats"):
             timings[name].update(strat.runtime_stats())
