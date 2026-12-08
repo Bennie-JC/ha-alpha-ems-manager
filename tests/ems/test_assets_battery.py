@@ -39,7 +39,7 @@ def test_segments_drop_bands_above_limit():
 
 
 def test_segments_bad_step():
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="step_h"):
         spec().charge_segments(0)
 
 
@@ -53,7 +53,7 @@ def test_roundtrip_efficiency():
 
 @pytest.mark.parametrize("kw", [0.0, -1.0, 6.0, float("nan")])
 def test_roundtrip_out_of_range(kw):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="kw"):
         spec().roundtrip_efficiency_at(kw)
 
 
@@ -95,17 +95,17 @@ def test_eta_range(eta):
 
 
 def test_other_validation():
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="at least one"):
         spec(bands=())
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="capacity"):
         spec(capacity_kwh=0)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="min_soc_frac"):
         spec(min_soc_frac=0.9, max_soc_frac=0.5)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=">= 0"):
         spec(standby_kw=-0.1)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=">= 0"):
         spec(wear_eur_per_dc_kwh=-0.1)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="finite"):
         spec(max_charge_kw=float("nan"))
 
 
