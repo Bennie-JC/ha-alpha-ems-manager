@@ -305,3 +305,10 @@ def test_signature_and_forecast_mape_share_one_day_mask():
     s = fit_signature(t, y, np.ones(40, bool), f)
     assert s["days"] == 39 and s["shared_days"] == 38
     assert s["integration_forecast_mape_pct"] == pytest.approx(50.0, abs=0.01)
+
+
+def test_strategy_args_carry_current_integration_defaults():
+    from twin.private_run import strategy_args
+
+    a = strategy_args(None)
+    assert a.dp_replan_every >= 1 and a.dp_round_trip_percent > 0

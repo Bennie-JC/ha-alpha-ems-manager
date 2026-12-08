@@ -29,13 +29,14 @@ from .forecast import PV_SHAPE_MIX, load_forecast, pv_issue_forecast, smooth_pv
 from .frame import DEFAULT_TZ, validate_frame
 from .private_data import MIN_QUARTERS, SOURCES, PrivateData, sha256_file
 from .realdata import PVParams, latest_snapshot, load_price_snapshot, load_weather_snapshot, pv_from_irradiance
-from .run import STRATEGY_NAMES, build_strategy
+from .run import DEFAULT_STRATEGIES as RUN_DEFAULT_STRATEGIES, STRATEGY_NAMES, build_strategy
+from .strategies import current_dp
 from .simulator import simulate
 from .tariff import TariffParams
 
 log = logging.getLogger("twin.private")
 REPO_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_STRATEGIES = tuple(s for s in STRATEGY_NAMES if s != "mpc_milp")
+DEFAULT_STRATEGIES = tuple(s for s in RUN_DEFAULT_STRATEGIES if s != "mpc_milp")  # current_integration is opt-in
 FORECAST_DEPENDENT = ("mpc_lp", "mpc_milp")  # the only strategies whose result differs per load-forecast variant
 VARIANTS = ("twin_forecast", "integration_forecast")
 SEED = 42
@@ -160,7 +161,10 @@ def build_segment_frame(rows: pd.DataFrame, spot_all, wx_all, args, issued, vari
 
 
 def strategy_args(args) -> Namespace:
-    return Namespace(rbc_quarters=16, terminal_frac=0.8, lp_window_days=0, lp_commit_days=0, lp_binary=False)
+    dp = argparse.ArgumentParser()
+    current_dp.add_cli_args(dp)  # production defaults for the optional current_integration strategy
+    return Namespace(rbc_quarters=16, terminal_frac=0.8, lp_window_days=0, lp_commit_days=0, lp_binary=False,
+                     **vars(dp.parse_args([])))
 
 
 def run_strategy(name, frames, tariff, battery, args):
