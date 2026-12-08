@@ -153,6 +153,15 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-test.txt
 
+      - name: Ensure a C toolchain (lru-dict has no wheel for this Python)
+        # The pool container has no gcc; the GitHub-hosted image does. Install it
+        # only when missing and only when apt is usable (root or passwordless sudo).
+        run: |
+          command -v gcc >/dev/null && exit 0
+          SUDO=""
+          [ "$(id -u)" -eq 0 ] || SUDO="sudo -n"
+          $SUDO apt-get update -qq && $SUDO apt-get install -y -qq --no-install-recommends build-essential \
+            || echo "::warning::gcc missing and not installable; pip may fail to build lru-dict"
       - run: pip install -r requirements-test.txt
 
       - name: Report the runner's parallelism
