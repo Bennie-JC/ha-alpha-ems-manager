@@ -425,6 +425,7 @@ async def test_the_options_flow_still_opens_normally(
         "battery",
         "control",
         "economics",
+        "ev",
     }
 
     for page in ("sources", "battery", "control"):

@@ -55,7 +55,13 @@ async def test_menu_still_has_the_same_four_options(
 ) -> None:
     result = await hass.config_entries.options.async_init(setup_integration.entry_id)
     assert result["type"] is FlowResultType.MENU
-    assert result["menu_options"] == ["sources", "battery", "control", "economics", "ev"]
+    assert result["menu_options"] == [
+        "sources",
+        "battery",
+        "control",
+        "economics",
+        "ev",
+    ]
 
 
 async def test_fresh_entry_shows_legacy_dp(
