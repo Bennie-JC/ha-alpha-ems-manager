@@ -26,7 +26,11 @@ from ..assets.pv import InverterSpec
 
 # Single-column blocks, each of length ``steps``, in column order. The
 # charge and discharge segment blocks follow them (see ``_index``).
-_BLOCKS = ("import", "export", "pv_used", "soc")
+_BLOCKS = ("import", "export", "pv_used", "soc", "curtail", "spill")
+
+# Penalty on ``spill`` (EUR per kWh). It must stay far above any realistic
+# price so spill only occurs when energy physically has nowhere to go.
+SPILL_PENALTY_EUR_KWH = 10.0
 
 
 class SolveError(RuntimeError):
@@ -46,6 +50,8 @@ class Problem:
     battery: BatterySpec
     inverter: InverterSpec
     soc0_kwh: float
+    # Grid export limit in kW; None means unlimited.
+    max_export_kw: float | None = None
 
 
 @dataclass(frozen=True)
@@ -61,6 +67,10 @@ class RawSolution:
     pv_used_kwh: np.ndarray
     soc_kwh: np.ndarray
     end_soc_kwh: float
+    # PV curtailed on purpose (needs InverterSpec.curtail_supported) and
+    # energy that physically cannot go anywhere (a warning for the planner).
+    curtailed_kwh: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    forced_spill_kwh: np.ndarray = field(default_factory=lambda: np.zeros(0))
     term_values: dict[str, float] = field(default_factory=dict)
     # Steps with both charge and discharge above 1e-6 kWh. A diagnostic, not
     # an error: with negative import prices and no wear, burning energy
@@ -94,6 +104,8 @@ def _validate(problem: Problem) -> None:
     for name in ("import_price", "export_price", "load_kwh", "pv_kwh"):
         if len(getattr(problem, name)) != n:
             raise ValueError(f"{name} must have length {n}")
+    if problem.max_export_kw is not None and not problem.max_export_kw >= 0:
+        raise ValueError("max_export_kw must be >= 0 or None")
     b = problem.battery
     lo, hi = b.capacity_kwh * b.min_soc_frac, b.capacity_kwh * b.max_soc_frac
     if not lo - 1e-9 <= problem.soc0_kwh <= hi + 1e-9:
@@ -106,6 +118,8 @@ def _objective(problem: Problem, index: dict[str, np.ndarray]) -> dict[str, np.n
     imp = np.zeros(total)
     exp = np.zeros(total)
     wear = np.zeros(total)
+    spill = np.zeros(total)
+    spill[index["spill"]] = SPILL_PENALTY_EUR_KWH
     imp[index["import"]] = np.asarray(problem.import_price, dtype=float)
     exp[index["export"]] = -np.asarray(problem.export_price, dtype=float)
     segs = problem.battery.discharge_segments(problem.step_h)
@@ -113,7 +127,7 @@ def _objective(problem: Problem, index: dict[str, np.ndarray]) -> dict[str, np.n
         wear[index["discharge_ac"][k]] = (
             problem.battery.wear_eur_per_dc_kwh / seg.eta_discharge
         )
-    return {"import": imp, "export": exp, "wear": wear}
+    return {"import": imp, "export": exp, "wear": wear, "spill": spill}
 
 
 def _model_status(h) -> str:
@@ -139,7 +153,11 @@ def build_and_solve(problem: Problem) -> RawSolution:
         ub[idx["charge_ac"][k]] = seg.max_ac_kwh
     for k, seg in enumerate(dsegs):
         ub[idx["discharge_ac"][k]] = seg.max_ac_kwh
-    ub[idx["pv_used"]] = np.maximum(np.asarray(problem.pv_kwh, dtype=float), 0.0)
+    pv = np.maximum(np.asarray(problem.pv_kwh, dtype=float), 0.0)
+    ub[idx["pv_used"]] = pv
+    ub[idx["curtail"]] = pv if problem.inverter.curtail_supported else 0.0
+    if problem.max_export_kw is not None:
+        ub[idx["export"]] = problem.max_export_kw * dt
     lb[idx["soc"]] = soc_lo
     ub[idx["soc"]] = soc_hi
 
@@ -154,7 +172,8 @@ def build_and_solve(problem: Problem) -> RawSolution:
     load = np.asarray(problem.load_kwh, dtype=float)
     inv_cap = problem.inverter.max_ac_kw * dt
     for t in range(n):
-        # load + charge + export - import - pv_used - discharge = 0
+        # load + charge + export + spill - import - pv_used - discharge = 0
+        # (spill is a penalised sink for energy that cannot go anywhere)
         ccols = [int(c) for c in idx["charge_ac"][:, t]]
         dcols = [int(c) for c in idx["discharge_ac"][:, t]]
         cols = [
@@ -162,10 +181,14 @@ def build_and_solve(problem: Problem) -> RawSolution:
             int(idx["export"][t]),
             int(idx["import"][t]),
             int(idx["pv_used"][t]),
+            int(idx["spill"][t]),
             *dcols,
         ]
-        vals = [1.0] * len(ccols) + [1.0, -1.0, -1.0] + [-1.0] * len(dcols)
+        vals = [1.0] * len(ccols) + [1.0, -1.0, -1.0, 1.0] + [-1.0] * len(dcols)
         h.addRow(-load[t], -load[t], len(cols), cols, vals)
+        # pv_used + curtail = pv
+        pair = [int(idx["pv_used"][t]), int(idx["curtail"][t])]
+        h.addRow(pv[t], pv[t], 2, pair, [1.0, 1.0])
         # soc[t] - soc[t-1] - eta_c*charge + discharge/eta_d = -standby*dt
         rhs = -b.standby_kw * dt
         cols = [int(idx["soc"][t]), *ccols, *dcols]
@@ -180,12 +203,13 @@ def build_and_solve(problem: Problem) -> RawSolution:
             cols.append(int(idx["soc"][t - 1]))
             vals.append(-1.0)
         h.addRow(rhs, rhs, len(cols), cols, vals)
+        # AC limit: pv_used + discharge - spill <= inv_cap (excess is spilled)
         h.addRow(
             -inf,
             inv_cap,
-            1 + len(dcols),
-            [int(idx["pv_used"][t]), *dcols],
-            [1.0] * (1 + len(dcols)),
+            2 + len(dcols),
+            [int(idx["pv_used"][t]), int(idx["spill"][t]), *dcols],
+            [1.0, -1.0] + [1.0] * len(dcols),
         )
 
     h.run()
@@ -208,6 +232,8 @@ def build_and_solve(problem: Problem) -> RawSolution:
         pv_used_kwh=x[idx["pv_used"]],
         soc_kwh=soc,
         end_soc_kwh=float(soc[-1]),
+        curtailed_kwh=x[idx["curtail"]],
+        forced_spill_kwh=x[idx["spill"]],
         term_values={k: float(v @ x) for k, v in terms.items()},
         simultaneous_steps=tuple(int(i) for i in np.flatnonzero(both)),
     )
