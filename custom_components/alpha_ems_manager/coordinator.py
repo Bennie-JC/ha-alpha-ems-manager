@@ -457,7 +457,9 @@ from .economic import (
 )
 from .economic_evidence_store import async_record_economic_evidence
 from .ems.forecast.battery_learn import BatteryEstimate, estimate
+from .ems.forecast.state import LearnedState
 from .ems_runner import FallbackNotices, LiveSelector, RefreshView, ShadowRunner
+from .ems_store import EmsLearnedStore
 from .energy_balance import (
     COHERENCE_UNKNOWN,
     OUTCOME_SKIPPED_INCOHERENT,
@@ -1919,6 +1921,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.execution_targets: tuple[dict[str, Any], ...] = ()
         #: Shadow LP runner (plans, never sends); see ``ems_runner``.
         self.ems_shadow = ShadowRunner()
+        #: Learned EMS-NG state and its store; both are assigned at setup.
+        self.ems_store: EmsLearnedStore | None = None
+        self.ems_learned: LearnedState = LearnedState()
         #: Picks the LP's targets when steering is ``ems_lp``; data only.
         self.ems_live = LiveSelector()
         self.ems_fallback_notices = FallbackNotices()
@@ -8738,7 +8743,21 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         if changed:
             self.store.schedule_save()
+            self._ems_persist()
             self._schedule_battery_learning()
+
+    def _ems_persist(self) -> None:
+        """Hand the learned state to its store (debounced); never raises."""
+        if self.ems_store is None:
+            return
+        try:
+            self.ems_store.async_save(self.ems_learned)
+        except Exception as err:
+            _LOGGER.warning(
+                "EMS learned state could not be saved (%s: %s)",
+                type(err).__name__,
+                err,
+            )
 
     @callback
     def _schedule_battery_learning(self) -> None:
