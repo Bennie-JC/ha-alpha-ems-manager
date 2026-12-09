@@ -930,6 +930,20 @@ CONTROL_MODE_OPTIONS: Final = (
     CONTROL_MODE_ACTIVE,
 )
 
+#: Who steers the battery (the planner), a different axis from the control mode
+#: above, which is only the permission to send. An entry without the key means
+#: ``legacy_dp``.
+CONF_STEERING: Final = "steering"
+STEERING_LEGACY_DP: Final = "legacy_dp"
+STEERING_EMS_LP: Final = "ems_lp"
+STEERING_ALPHAESS_OWN: Final = "alphaess_own"
+DEFAULT_STEERING: Final = STEERING_LEGACY_DP
+STEERING_OPTIONS: Final = (
+    STEERING_LEGACY_DP,
+    STEERING_EMS_LP,
+    STEERING_ALPHAESS_OWN,
+)
+
 #: What the control pipeline actually did this refresh.
 #:
 #: ``inhibited`` and ``eligible`` are deliberately distinct: the first says the
