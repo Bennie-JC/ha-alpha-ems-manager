@@ -223,6 +223,12 @@ STORAGE_VERSION: Final = 2
 STORAGE_MINOR_VERSION: Final = 9
 STORAGE_KEY_TEMPLATE: Final = f"{DOMAIN}.{{entry_id}}.learning"
 
+#: Separate file for the EMS-NG learned parameters; the legacy stores are untouched.
+EMS_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ems"
+STORAGE_VERSION_EMS: Final = 1
+EMS_STORE_SAVE_DELAY: Final = 30
+EMS_STORE_DATA_KEY: Final = f"{DOMAIN}_ems_store"
+
 #: Config-entry schema version. v1 was the previous integration's source model,
 #: which shares no configuration keys with this one and cannot be mapped onto
 #: it. See ``async_migrate_entry``.
