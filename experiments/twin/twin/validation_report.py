@@ -18,11 +18,11 @@ from pathlib import Path
 from .ems_private_run import ALLOWED_KEYS, check_schema
 from .private_run import check_output, inside_git_worktree
 
-EXPECTED_SCHEMA_VERSION = 1  # the literal ems_private_run writes; bump together with its schema
+EXPECTED_SCHEMA_VERSION = 2  # the literal ems_private_run writes; bump together with its schema
 STRATEGY_ORDER = ("ems_lp", "current_dp", "self_consumption")
 REFERENCES = ("current_dp", "self_consumption")
 LABELS = {"ems_lp": "EMS LP", "current_dp": "Current version (DP)", "self_consumption": "Self-consumption"}
-INPUT_ORDER = ("prices", "load", "pv", "config")
+INPUT_ORDER = ("prices", "load", "pv", "config", "pv_orientations", "forecast_history")
 SECTIONS = (
     "Summary",
     "Net return vs. current version and vs. self-consumption",
@@ -33,7 +33,7 @@ SECTIONS = (
     "Caveats",
     "Sign-off",
 )
-assert set(ALLOWED_KEYS) == {"schema_version", "seed", "input_sha256", "strategies", "months"}
+assert set(ALLOWED_KEYS) == {"schema_version", "seed", "input_sha256", "strategies", "months", "forecast_error"}
 
 
 def delta_eur(summary: dict, ref: str) -> float:

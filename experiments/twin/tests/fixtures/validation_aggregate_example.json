@@ -1,9 +1,47 @@
 {
+  "forecast_error": {
+    "array_1": [
+      {
+        "bias_pct": 1.5,
+        "lead_from_h": 0,
+        "lead_to_h": 3,
+        "mae_pct": 9.25,
+        "n": 120
+      },
+      {
+        "bias_pct": -0.75,
+        "lead_from_h": 3,
+        "lead_to_h": 6,
+        "mae_pct": 12.5,
+        "n": 110
+      }
+    ],
+    "array_2": [
+      {
+        "bias_pct": 2.0,
+        "lead_from_h": 0,
+        "lead_to_h": 3,
+        "mae_pct": 10.0,
+        "n": 90
+      }
+    ],
+    "array_3": [
+      {
+        "bias_pct": -2.25,
+        "lead_from_h": 6,
+        "lead_to_h": 12,
+        "mae_pct": 14.0,
+        "n": 75
+      }
+    ]
+  },
   "input_sha256": {
     "config": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "forecast_history": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
     "load": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "prices": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "pv": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    "pv": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "pv_orientations": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
   },
   "months": {
     "current_dp": [
@@ -193,7 +231,7 @@
       }
     ]
   },
-  "schema_version": 1,
+  "schema_version": 2,
   "seed": 42,
   "strategies": {
     "current_dp": {
