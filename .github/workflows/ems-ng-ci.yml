@@ -203,3 +203,37 @@ jobs:
           python -m pytest -q -n 4 --maxschedchunk=1 \
             --durations=25 \
             ${{ steps.select.outputs.files }}
+
+  # Clean-install proof for the HACS path: a fresh virtualenv with only the
+  # Home Assistant test stack plus exactly the manifest requirements, in which
+  # the config entry must load. Same label gate as the heavy shards.
+  install:
+    name: Clean install
+    needs: [impact, lint]
+    if: >-
+      needs.impact.outputs.code == 'true' &&
+      ((github.event.action == 'labeled' && github.event.label.name == 'ci:heavy') ||
+      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'ci:heavy')))
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
+    # Same image as the heavy shards: lru-dict needs gcc, which the pool lacks.
+    container: python:3.13-bookworm@sha256:24350ce1cdf71fde4eb3d42047cb2e822b461d9ec32308138e0fec7d450c4135
+    timeout-minutes: 20
+    concurrency:
+      group: ems-ng-heavy-${{ github.event.pull_request.number }}-install
+      cancel-in-progress: true
+    env:
+      PYTHONHASHSEED: "0"
+    steps:
+      - uses: actions/checkout@v5
+      - name: Trust the checkout inside the container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Create a fresh virtualenv
+        run: python -m venv "$RUNNER_TEMP/venv"
+      - name: Install the Home Assistant test stack
+        run: |
+          "$RUNNER_TEMP/venv/bin/pip" install \
+            "$(grep -E '^pytest-homeassistant-custom-component==' requirements-test.txt)"
+      - name: Install the manifest requirements and prove the import
+        run: '"$RUNNER_TEMP/venv/bin/python" scripts/ems_install_check.py'
+      - name: Load the config entry
+        run: '"$RUNNER_TEMP/venv/bin/python" -m pytest -q tests/install/test_clean_install.py'

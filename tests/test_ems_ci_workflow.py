@@ -44,10 +44,14 @@ def test_every_job_has_timeout_and_concurrency():
         assert conc["cancel-in-progress"] is True, name
         if name == "heavy":
             continue
+        if name == "install":
+            assert conc["group"].startswith("ems-ng-heavy-"), name
+            assert conc["group"].endswith("-install"), name
+            continue
         assert conc["group"].startswith("ems-ng-light-"), name
         assert conc["group"].endswith(f"-{name}"), name
         groups.add(conc["group"])
-    assert len(groups) == len(jobs) - 1
+    assert len(groups) == len(jobs) - 2
 
 
 def test_only_heavy_is_sharded():
@@ -120,6 +124,18 @@ def test_heavy_condition_requires_code_and_label():
     )
 
 
+def test_install_job_is_label_gated_and_bounded():
+    job = _load()["jobs"]["install"]
+    assert " ".join(job["if"].split()) == " ".join(_heavy()["if"].split())
+    assert job["timeout-minutes"] == 20
+    assert job["needs"] == ["impact", "lint"]
+    assert "strategy" not in job
+    runs = " ".join(s.get("run", "") for s in job["steps"])
+    assert "scripts/ems_install_check.py" in runs
+    assert "tests/install/test_clean_install.py" in runs
+    assert "grep -E '^pytest-homeassistant-custom-component=='" in runs
+
+
 def test_heavy_needs_impact_and_lint():
     assert _heavy()["needs"] == ["impact", "lint"]
 
@@ -137,7 +153,11 @@ def test_heavy_concurrency_is_own_group_per_pr_and_shard():
         "ems-ng-heavy-${{ github.event.pull_request.number }}-${{ matrix.shard }}"
     )
     for name, job in _load()["jobs"].items():
-        if name != "heavy":
+        if name == "install":
+            assert job["concurrency"]["group"] == (
+                "ems-ng-heavy-${{ github.event.pull_request.number }}-install"
+            )
+        elif name != "heavy":
             assert job["concurrency"]["group"] != conc["group"]
             assert not job["concurrency"]["group"].startswith("ems-ng-heavy-")
 
