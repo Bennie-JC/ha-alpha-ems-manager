@@ -1,4 +1,18 @@
-"""Base LP for battery, PV and grid over quarter-hour steps (HiGHS)."""
+"""Base LP for battery, PV and grid over quarter-hour steps (HiGHS).
+
+Charge and discharge are split into one column per efficiency segment
+(``BatterySpec.charge_segments`` / ``discharge_segments``), each bounded by
+its band width and carrying its own efficiency in the SoC equation. Because
+efficiency only falls with power (concave), the LP fills the lower, more
+efficient band first without binary variables.
+
+Wear is the only wear term: ``wear_eur_per_dc_kwh`` per DC kWh taken out of
+the battery, i.e. ``wear / eta_discharge`` per AC kWh on each discharge
+segment column. Charging carries no wear, so wear is counted once. Per AC kWh
+charged, the later discharge therefore carries ``eta_charge * wear``, and the
+break-even later price of a single-band battery is
+``breakeven_later_price(source, eta_c * eta_d, eta_c * wear)``.
+"""
 
 from __future__ import annotations
 
@@ -10,8 +24,9 @@ import numpy as np
 from ..assets.battery import BatterySpec
 from ..assets.pv import InverterSpec
 
-# Variable blocks, each of length ``steps``, in column order.
-_BLOCKS = ("import", "export", "charge_ac", "discharge_ac", "pv_used", "soc")
+# Single-column blocks, each of length ``steps``, in column order. The
+# charge and discharge segment blocks follow them (see ``_index``).
+_BLOCKS = ("import", "export", "pv_used", "soc")
 
 
 class SolveError(RuntimeError):
@@ -47,12 +62,29 @@ class RawSolution:
     soc_kwh: np.ndarray
     end_soc_kwh: float
     term_values: dict[str, float] = field(default_factory=dict)
+    # Steps with both charge and discharge above 1e-6 kWh. A diagnostic, not
+    # an error: with negative import prices and no wear, burning energy
+    # through losses can be optimal.
+    simultaneous_steps: tuple[int, ...] = ()
 
 
-def _index(steps: int) -> dict[str, np.ndarray]:
-    return {
-        name: np.arange(i * steps, (i + 1) * steps) for i, name in enumerate(_BLOCKS)
-    }
+def _index(problem: Problem) -> dict[str, np.ndarray]:
+    """Column indices: 1-D per single block, (segments, steps) for the AC flows."""
+    n = problem.steps
+    idx = {name: np.arange(i * n, (i + 1) * n) for i, name in enumerate(_BLOCKS)}
+    start = len(_BLOCKS) * n
+    for name, segs in (
+        ("charge_ac", problem.battery.charge_segments(problem.step_h)),
+        ("discharge_ac", problem.battery.discharge_segments(problem.step_h)),
+    ):
+        k = len(segs)
+        idx[name] = start + np.arange(k * n).reshape(k, n)
+        start += k * n
+    return idx
+
+
+def _total(index: dict[str, np.ndarray]) -> int:
+    return int(max(a.max() for a in index.values())) + 1
 
 
 def _validate(problem: Problem) -> None:
@@ -70,12 +102,18 @@ def _validate(problem: Problem) -> None:
 
 def _objective(problem: Problem, index: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
     """Named full-length cost vectors; the LP cost is their sum."""
-    total = len(_BLOCKS) * problem.steps
+    total = _total(index)
     imp = np.zeros(total)
     exp = np.zeros(total)
+    wear = np.zeros(total)
     imp[index["import"]] = np.asarray(problem.import_price, dtype=float)
     exp[index["export"]] = -np.asarray(problem.export_price, dtype=float)
-    return {"import": imp, "export": exp}
+    segs = problem.battery.discharge_segments(problem.step_h)
+    for k, seg in enumerate(segs):
+        wear[index["discharge_ac"][k]] = (
+            problem.battery.wear_eur_per_dc_kwh / seg.eta_discharge
+        )
+    return {"import": imp, "export": exp, "wear": wear}
 
 
 def _model_status(h) -> str:
@@ -88,16 +126,19 @@ def build_and_solve(problem: Problem) -> RawSolution:
     import highspy
 
     n, dt, b = problem.steps, problem.step_h, problem.battery
-    idx = _index(n)
-    total = len(_BLOCKS) * n
-    eta_c, eta_d = b.nominal_efficiencies()
+    idx = _index(problem)
+    total = _total(idx)
+    csegs = b.charge_segments(dt)
+    dsegs = b.discharge_segments(dt)
     soc_lo, soc_hi = b.capacity_kwh * b.min_soc_frac, b.capacity_kwh * b.max_soc_frac
     inf = highspy.kHighsInf
 
     lb = np.zeros(total)
     ub = np.full(total, inf)
-    ub[idx["charge_ac"]] = b.max_charge_kw * dt
-    ub[idx["discharge_ac"]] = b.max_discharge_kw * dt
+    for k, seg in enumerate(csegs):
+        ub[idx["charge_ac"][k]] = seg.max_ac_kwh
+    for k, seg in enumerate(dsegs):
+        ub[idx["discharge_ac"][k]] = seg.max_ac_kwh
     ub[idx["pv_used"]] = np.maximum(np.asarray(problem.pv_kwh, dtype=float), 0.0)
     lb[idx["soc"]] = soc_lo
     ub[idx["soc"]] = soc_hi
@@ -114,26 +155,37 @@ def build_and_solve(problem: Problem) -> RawSolution:
     inv_cap = problem.inverter.max_ac_kw * dt
     for t in range(n):
         # load + charge + export - import - pv_used - discharge = 0
+        ccols = [int(c) for c in idx["charge_ac"][:, t]]
+        dcols = [int(c) for c in idx["discharge_ac"][:, t]]
         cols = [
-            idx["charge_ac"][t],
-            idx["export"][t],
-            idx["import"][t],
-            idx["pv_used"][t],
-            idx["discharge_ac"][t],
+            *ccols,
+            int(idx["export"][t]),
+            int(idx["import"][t]),
+            int(idx["pv_used"][t]),
+            *dcols,
         ]
-        h.addRow(-load[t], -load[t], 5, cols, [1.0, 1.0, -1.0, -1.0, -1.0])
+        vals = [1.0] * len(ccols) + [1.0, -1.0, -1.0] + [-1.0] * len(dcols)
+        h.addRow(-load[t], -load[t], len(cols), cols, vals)
         # soc[t] - soc[t-1] - eta_c*charge + discharge/eta_d = -standby*dt
         rhs = -b.standby_kw * dt
-        cols = [idx["soc"][t], idx["charge_ac"][t], idx["discharge_ac"][t]]
-        vals = [1.0, -eta_c, 1.0 / eta_d]
+        cols = [int(idx["soc"][t]), *ccols, *dcols]
+        vals = [
+            1.0,
+            *(-s.eta_charge for s in csegs),
+            *(1.0 / s.eta_discharge for s in dsegs),
+        ]
         if t == 0:
             rhs += problem.soc0_kwh
         else:
-            cols.append(idx["soc"][t - 1])
+            cols.append(int(idx["soc"][t - 1]))
             vals.append(-1.0)
         h.addRow(rhs, rhs, len(cols), cols, vals)
         h.addRow(
-            -inf, inv_cap, 2, [idx["pv_used"][t], idx["discharge_ac"][t]], [1.0, 1.0]
+            -inf,
+            inv_cap,
+            1 + len(dcols),
+            [int(idx["pv_used"][t]), *dcols],
+            [1.0] * (1 + len(dcols)),
         )
 
     h.run()
@@ -143,15 +195,19 @@ def build_and_solve(problem: Problem) -> RawSolution:
 
     x = np.asarray(h.getSolution().col_value, dtype=float)
     soc = x[idx["soc"]]
+    charge = x[idx["charge_ac"]].sum(axis=0)
+    discharge = x[idx["discharge_ac"]].sum(axis=0)
+    both = (charge > 1e-6) & (discharge > 1e-6)
     return RawSolution(
         status=status,
         objective=float(h.getInfo().objective_function_value),
         import_kwh=x[idx["import"]],
         export_kwh=x[idx["export"]],
-        charge_ac_kwh=x[idx["charge_ac"]],
-        discharge_ac_kwh=x[idx["discharge_ac"]],
+        charge_ac_kwh=charge,
+        discharge_ac_kwh=discharge,
         pv_used_kwh=x[idx["pv_used"]],
         soc_kwh=soc,
         end_soc_kwh=float(soc[-1]),
         term_values={k: float(v @ x) for k, v in terms.items()},
+        simultaneous_steps=tuple(int(i) for i in np.flatnonzero(both)),
     )
