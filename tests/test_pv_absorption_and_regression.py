@@ -422,7 +422,7 @@ async def test_the_entity_set_is_unchanged(
     solcast_config_entry: MockConfigEntry,
     solcast: FakeSolcast,
 ) -> None:
-    """Zero new entities, with a forecast in hand and both days available."""
+    """Only the insight sensors are new, with a forecast in hand."""
     enable_forecast(setup_integration, hass, solcast_config_entry)
     await hass.config_entries.async_reload(setup_integration.entry_id)
     await drive(setup_integration.runtime_data)
@@ -435,24 +435,31 @@ async def test_the_entity_set_is_unchanged(
 
     assert ours == [
         "select.alpha_ems_control_mode",
+        "sensor.alpha_ems_active_strategy",
         "sensor.alpha_ems_battery_recommendation",
-        # beta.42's three, in the sorted position they land in. Listed rather than
-        # counted, so a missing entity fails as loudly as an extra one.
         "sensor.alpha_ems_battery_return",
         "sensor.alpha_ems_control_state",
         "sensor.alpha_ems_current_campaign",
+        "sensor.alpha_ems_decision_reason",
         "sensor.alpha_ems_dynamic_battery_reserve",
         "sensor.alpha_ems_economic_action",
         "sensor.alpha_ems_economic_value",
         "sensor.alpha_ems_expected_house_load_today",
         "sensor.alpha_ems_expected_house_load_tomorrow",
+        "sensor.alpha_ems_fallback_reason",
         "sensor.alpha_ems_forecast_error_7_days",
         "sensor.alpha_ems_forecast_error_yesterday",
         "sensor.alpha_ems_last_campaign_result",
         "sensor.alpha_ems_learning_confidence",
         "sensor.alpha_ems_learning_days",
+        "sensor.alpha_ems_net_return_this_month",
+        "sensor.alpha_ems_net_return_today",
+        "sensor.alpha_ems_next_action",
         "sensor.alpha_ems_next_planned_action",
+        "sensor.alpha_ems_plan_horizon",
+        "sensor.alpha_ems_plan_net_cost",
         "sensor.alpha_ems_planned_battery_power",
+        "sensor.alpha_ems_solve_time",
         "sensor.alpha_ems_usable_battery_energy",
     ]
 

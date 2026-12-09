@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from typing import Literal
 
 from ..optimizer.result import PlanResult
+from .accounting import NetReturn
 from .explain import Action, Explanation, _action, explain_step
 
 Strategy = Literal["lp", "dp", "native", "off"]
@@ -31,6 +32,9 @@ class InsightSnapshot:
     fallback_reason: str | None
     net_today_eur: float | None
     net_month_eur: float | None
+    #: Components behind the two totals, when the accounting provides them.
+    net_today: NetReturn | None = None
+    net_month: NetReturn | None = None
 
 
 def build_snapshot(

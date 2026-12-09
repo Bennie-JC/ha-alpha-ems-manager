@@ -343,6 +343,48 @@
           "curtail_pv": "Afregelen",
           "idle": "Inactief"
         }
+      },
+      "ng_next_action": {
+        "name": "Volgende actie",
+        "state": {
+          "charge": "Laden",
+          "discharge": "Ontladen",
+          "hold": "Vasthouden",
+          "curtail": "Begrenzen"
+        }
+      },
+      "ng_plan_horizon": {
+        "name": "Planhorizon"
+      },
+      "ng_plan_net_cost": {
+        "name": "Netto plankosten"
+      },
+      "ng_solve_time": {
+        "name": "Rekentijd"
+      },
+      "ng_active_strategy": {
+        "name": "Actieve strategie",
+        "state": {
+          "lp": "LP-optimalisatie",
+          "dp": "Klassieke DP-planner",
+          "native": "Eigen modus AlphaESS",
+          "off": "Uit"
+        }
+      },
+      "ng_fallback_reason": {
+        "name": "Reden terugval",
+        "state": {
+          "solver_failed": "Oplosser mislukt",
+          "solver_timeout": "Oplosser te traag",
+          "inputs_missing": "Invoer ontbreekt",
+          "not_configured": "Niet ingesteld"
+        }
+      },
+      "ng_net_return_today": {
+        "name": "Netto rendement vandaag"
+      },
+      "ng_net_return_month": {
+        "name": "Netto rendement deze maand"
       }
     }
   }

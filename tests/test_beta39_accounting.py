@@ -1387,7 +1387,7 @@ async def test_the_accounting_block_is_publish_only(
 async def test_there_is_still_exactly_one_euro_entity(
     hass, config_data: dict, source_entities: None, setup_integration
 ) -> None:
-    """**One EUR entity, and it stays one.**
+    """**One legacy EUR entity, and it stays one.**
 
     A family of economic sensors is exactly how two of them come to disagree, so
     the day accounting lands on the entity that already exists rather than on a
@@ -1402,7 +1402,17 @@ async def test_there_is_still_exactly_one_euro_entity(
         == SensorDeviceClass.MONETARY
     ]
 
-    assert monetary == ["sensor.alpha_ems_economic_value"], monetary
+    # The insight sensors add three more monetary entities of their own (plan
+    # net cost and the two net-return totals); Economic Value stays the only
+    # *legacy* EUR entity and keeps its place and state.
+    insight = {
+        "sensor.alpha_ems_plan_net_cost",
+        "sensor.alpha_ems_net_return_today",
+        "sensor.alpha_ems_net_return_this_month",
+    }
+    assert [e for e in monetary if e not in insight] == [
+        "sensor.alpha_ems_economic_value"
+    ], monetary
 
 
 async def test_an_unavailable_refresh_still_publishes_its_reason(

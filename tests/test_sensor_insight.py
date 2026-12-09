@@ -1,0 +1,189 @@
+"""Insight sensors: values, units, classes and the ``last_reset`` hook."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
+
+import pytest
+from freezegun import freeze_time
+from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
+from homeassistant.const import CURRENCY_EURO
+from homeassistant.util import dt as dt_util
+
+from custom_components.alpha_ems_manager.const import (
+    ECONOMIC_ACTION_OPTIONS,
+    NG_ACTION_OPTIONS,
+)
+from custom_components.alpha_ems_manager.ems.insight.accounting import NetReturn
+from custom_components.alpha_ems_manager.ems.insight.explain import (
+    REASON_KEYS,
+    Action,
+    Explanation,
+)
+from custom_components.alpha_ems_manager.ems.insight.snapshot import InsightSnapshot
+from custom_components.alpha_ems_manager.sensor import SENSORS, AlphaEmsSensor
+
+AMS = ZoneInfo("Europe/Amsterdam")
+NG = {d.key: d for d in SENSORS if d.key.startswith("ng_")}
+NET = NetReturn(1.0, 2.0, -0.5, 0.25, 2.75)
+
+
+def _snapshot(**over) -> InsightSnapshot:
+    base = {
+        "plan_horizon_end": None,
+        "plan_horizon_h": 24.0,
+        "next_action": Action.CHARGE,
+        "next_action_reason": Explanation(
+            Action.CHARGE,
+            "charge_pv_surplus",
+            (("price", 0.2), ("value", 0.1)),
+            ("soc_max",),
+        ),
+        "plan_net_cost_eur": -1.5,
+        "plan_terminal_value_eur": 0.4,
+        "solve_time_ms": 120.0,
+        "active_strategy": "lp",
+        "fallback_reason": None,
+        "net_today_eur": 2.75,
+        "net_month_eur": 10.0,
+        "net_today": NET,
+        "net_month": NET,
+    }
+    base.update(over)
+    return InsightSnapshot(**base)
+
+
+def _sensor(key: str, insight) -> AlphaEmsSensor:
+    coordinator = SimpleNamespace(
+        insight=insight, entry=SimpleNamespace(entry_id="e1", title="t")
+    )
+    return AlphaEmsSensor(coordinator, NG[key])
+
+
+def test_nine_unique_sensors() -> None:
+    assert len(NG) == 9
+    ids = {_sensor(k, None).unique_id for k in NG}
+    assert ids == {f"e1_{k}" for k in NG}
+
+
+@pytest.mark.parametrize("key", sorted(NG))
+def test_no_snapshot_reports_none(key: str) -> None:
+    for insight in (None,):
+        s = _sensor(key, insight)
+        assert s.native_value is None
+        assert s.last_reset is None
+        assert isinstance(s.extra_state_attributes, dict)
+    # A coordinator without the attribute at all behaves the same.
+    bare = AlphaEmsSensor(
+        SimpleNamespace(entry=SimpleNamespace(entry_id="e1", title="t")), NG[key]
+    )
+    assert bare.native_value is None
+
+
+def test_values_units_and_classes() -> None:
+    snap = _snapshot()
+    expect = {
+        "ng_next_action": "charge",
+        "ng_decision_reason": "charge_pv_surplus",
+        "ng_plan_horizon": 24.0,
+        "ng_plan_net_cost": -1.5,
+        "ng_solve_time": 120.0,
+        "ng_active_strategy": "lp",
+        "ng_fallback_reason": None,
+        "ng_net_return_today": 2.75,
+        "ng_net_return_month": 10.0,
+    }
+    for key, value in expect.items():
+        assert _sensor(key, snap).native_value == value, key
+    assert NG["ng_plan_horizon"].device_class == SensorDeviceClass.DURATION
+    assert NG["ng_plan_horizon"].native_unit_of_measurement == "h"
+    assert NG["ng_plan_net_cost"].device_class == SensorDeviceClass.MONETARY
+    assert NG["ng_plan_net_cost"].native_unit_of_measurement == CURRENCY_EURO
+    assert NG["ng_plan_net_cost"].state_class is None
+    assert NG["ng_solve_time"].native_unit_of_measurement == "ms"
+    assert NG["ng_solve_time"].state_class == SensorStateClass.MEASUREMENT
+    for key in ("ng_net_return_today", "ng_net_return_month"):
+        assert NG[key].state_class == SensorStateClass.TOTAL
+        assert NG[key].device_class == SensorDeviceClass.MONETARY
+        attrs = _sensor(key, snap).extra_state_attributes
+        assert attrs["total_eur"] == 2.75 and attrs["wear_eur"] == -0.5
+    attrs = _sensor("ng_decision_reason", snap).extra_state_attributes
+    assert attrs["binding"] == ["soc_max"] and attrs["price"] == 0.2
+
+
+def test_unknown_values_are_none_not_zero() -> None:
+    snap = _snapshot(
+        plan_horizon_h=None,
+        solve_time_ms=None,
+        net_today_eur=None,
+        next_action=None,
+        next_action_reason=None,
+        net_today=None,
+    )
+    for key in ("ng_plan_horizon", "ng_solve_time", "ng_net_return_today"):
+        assert _sensor(key, snap).native_value is None
+    assert _sensor("ng_next_action", snap).native_value is None
+    assert _sensor("ng_decision_reason", snap).native_value is None
+    assert _sensor("ng_net_return_today", snap).extra_state_attributes == {}
+
+
+def test_values_outside_the_options_are_none() -> None:
+    snap = _snapshot(next_action="export", fallback_reason="weird", active_strategy="x")
+    assert _sensor("ng_next_action", snap).native_value is None
+    assert _sensor("ng_fallback_reason", snap).native_value is None
+    assert _sensor("ng_active_strategy", snap).native_value is None
+
+
+def test_action_options_are_the_four_actions_and_economic_is_untouched() -> None:
+    assert tuple(NG["ng_next_action"].options) == NG_ACTION_OPTIONS
+    assert set(NG_ACTION_OPTIONS) == {a.value for a in Action}
+    assert tuple(NG["ng_decision_reason"].options) == REASON_KEYS
+    assert len(ECONOMIC_ACTION_OPTIONS) > 4
+
+
+def test_existing_sensors_have_no_last_reset() -> None:
+    for d in SENSORS:
+        if not d.key.startswith("ng_net_return"):
+            assert d.last_reset_fn is None
+
+
+@pytest.fixture
+def ams_tz():
+    old = dt_util.DEFAULT_TIME_ZONE
+    dt_util.set_default_time_zone(AMS)
+    yield
+    dt_util.set_default_time_zone(old)
+
+
+@pytest.mark.parametrize(
+    ("now_utc", "day", "month"),
+    [
+        # DST ends on Sunday 2026-10-25 (25 hours long).
+        (
+            datetime(2026, 10, 25, 12, 0, tzinfo=ZoneInfo("UTC")),
+            datetime(2026, 10, 25, 0, 0, tzinfo=AMS),
+            datetime(2026, 10, 1, 0, 0, tzinfo=AMS),
+        ),
+        # Month boundary: 23:59 on the 31st versus 00:01 on the 1st (local).
+        (
+            datetime(2026, 10, 31, 22, 59, tzinfo=ZoneInfo("UTC")),
+            datetime(2026, 10, 31, 0, 0, tzinfo=AMS),
+            datetime(2026, 10, 1, 0, 0, tzinfo=AMS),
+        ),
+        (
+            datetime(2026, 10, 31, 23, 1, tzinfo=ZoneInfo("UTC")),
+            datetime(2026, 11, 1, 0, 0, tzinfo=AMS),
+            datetime(2026, 11, 1, 0, 0, tzinfo=AMS),
+        ),
+    ],
+)
+def test_last_reset_is_local_midnight(ams_tz, now_utc, day, month) -> None:
+    with freeze_time(now_utc):
+        today = _sensor("ng_net_return_today", _snapshot()).last_reset
+        this_month = _sensor("ng_net_return_month", _snapshot()).last_reset
+    assert today.tzinfo is not None and this_month.tzinfo is not None
+    assert today == day and this_month == month
+    assert today.utcoffset() == day.utcoffset()
+    assert this_month.utcoffset() == month.utcoffset()

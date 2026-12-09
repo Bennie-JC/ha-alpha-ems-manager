@@ -343,6 +343,48 @@
           "curtail_pv": "Curtail",
           "idle": "Idle"
         }
+      },
+      "ng_next_action": {
+        "name": "Next action",
+        "state": {
+          "charge": "Charge",
+          "discharge": "Discharge",
+          "hold": "Hold",
+          "curtail": "Curtail"
+        }
+      },
+      "ng_plan_horizon": {
+        "name": "Plan horizon"
+      },
+      "ng_plan_net_cost": {
+        "name": "Plan net cost"
+      },
+      "ng_solve_time": {
+        "name": "Solve time"
+      },
+      "ng_active_strategy": {
+        "name": "Active strategy",
+        "state": {
+          "lp": "LP optimizer",
+          "dp": "Legacy DP planner",
+          "native": "AlphaESS own mode",
+          "off": "Off"
+        }
+      },
+      "ng_fallback_reason": {
+        "name": "Fallback reason",
+        "state": {
+          "solver_failed": "Solver failed",
+          "solver_timeout": "Solver timed out",
+          "inputs_missing": "Inputs missing",
+          "not_configured": "Not configured"
+        }
+      },
+      "ng_net_return_today": {
+        "name": "Net return today"
+      },
+      "ng_net_return_month": {
+        "name": "Net return this month"
       }
     }
   }

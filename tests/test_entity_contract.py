@@ -23,6 +23,8 @@ from homeassistant.helpers import entity_registry as er
 
 from custom_components.alpha_ems_manager.const import DOMAIN
 
+from .insight_entities import INSIGHT_ENTITIES
+
 pytestmark = pytest.mark.usefixtures("setup_integration")
 
 #: entity_id -> expected registry and state contract.
@@ -213,7 +215,7 @@ CONTRACT: dict[str, dict[str, object]] = {
 
 
 def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
-    """Exactly the eighteen documented entities exist.
+    """Exactly the eighteen documented entities and the nine insight ones exist.
 
     Covers both platforms, so the select is held to the same table as the
     sensors rather than being checked somewhere looser.
@@ -224,8 +226,8 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
         for entity in registry.entities.values()
         if entity.platform == DOMAIN
     }
-    assert created == set(CONTRACT)
-    assert len(created) == len(CONTRACT) == 18
+    assert created == set(CONTRACT) | INSIGHT_ENTITIES
+    assert len(created) == len(CONTRACT) + len(INSIGHT_ENTITIES) == 27
 
 
 #: The entity surface, phase by phase. Named rather than counted, so a new

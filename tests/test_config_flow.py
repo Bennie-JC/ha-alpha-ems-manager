@@ -55,6 +55,7 @@ from .conftest import (
     PV_POWER,
     set_sensor,
 )
+from .insight_entities import INSIGHT_ENTITIES, LEGACY_ENTITY_COUNT
 
 # An alternative grid meter, to prove HomeWizard is not special-cased.
 DSMR_GRID = "sensor.dsmr_power_delivered"
@@ -692,5 +693,6 @@ async def test_reload_after_options_creates_no_duplicate_entities(
         for entity in registry.entities.values()
         if entity.platform == DOMAIN
     ]
-    assert len(ours) == 18
+    assert set(ours) >= INSIGHT_ENTITIES
+    assert len(ours) == LEGACY_ENTITY_COUNT + len(INSIGHT_ENTITIES)
     assert not [entity_id for entity_id in ours if entity_id.endswith("_2")]
