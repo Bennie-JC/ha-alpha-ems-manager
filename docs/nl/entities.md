@@ -402,6 +402,8 @@ nooit `0`.
 De twee netto-rendementsensoren hebben de componenten als attributen: `import_saving_eur`,
 `export_gain_eur`, `wear_eur`, `soc_adjust_eur`, `total_eur`.
 
+Voor een Lovelace-voorbeeld om te kopiëren, zie [Dashboardvoorbeeld](dashboard.md).
+
 ---
 
 ## Geld

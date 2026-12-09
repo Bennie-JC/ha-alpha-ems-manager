@@ -1,0 +1,73 @@
+"""The Lovelace examples in docs/*/dashboard.md must stay valid and honest."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+import yaml
+from homeassistant.util import slugify
+
+from custom_components.alpha_ems_manager.sensor import SENSORS
+
+DOCS = Path(__file__).resolve().parents[1] / "docs"
+PAGES = [DOCS / "en" / "dashboard.md", DOCS / "nl" / "dashboard.md"]
+STANDARD_CARDS = {"entities", "statistic", "history-graph", "horizontal-stack"}
+BLOCK = re.compile(r"^```yaml([^\n]*)\n(.*?)^```", re.S | re.M)
+PLACEHOLDER = re.compile(r"sensor\.<device>_([a-z0-9_]+)")
+
+
+def _blocks(page: Path) -> list[tuple[bool, str]]:
+    found = BLOCK.findall(page.read_text(encoding="utf-8"))
+    return [("optional" in info, body) for info, body in found]
+
+
+def _cards(node):
+    if isinstance(node, dict):
+        if "type" in node:
+            yield node
+        for value in node.values():
+            yield from _cards(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _cards(value)
+
+
+@pytest.mark.parametrize("page", PAGES, ids=lambda p: p.parent.name)
+def test_every_yaml_block_parses(page):
+    blocks = _blocks(page)
+    assert len(blocks) >= 4
+    assert any(optional for optional, _ in blocks)
+    for _, body in blocks:
+        assert isinstance(yaml.safe_load(body), dict)
+
+
+@pytest.mark.parametrize("page", PAGES, ids=lambda p: p.parent.name)
+def test_placeholders_map_to_real_sensors(page):
+    slugs = {slugify(description.name) for description in SENSORS}
+    used = set()
+    for _, body in _blocks(page):
+        used.update(PLACEHOLDER.findall(body))
+    assert len(used) >= 8
+    assert used <= slugs, sorted(used - slugs)
+    # No concrete entity id may be written in a block.
+    for _, body in _blocks(page):
+        assert not re.search(r"sensor\.(?!<device>)", body)
+
+
+@pytest.mark.parametrize("page", PAGES, ids=lambda p: p.parent.name)
+def test_non_optional_cards_are_standard(page):
+    for optional, body in _blocks(page):
+        types = {card["type"] for card in _cards(yaml.safe_load(body))}
+        if optional:
+            assert types == {"custom:apexcharts-card"}
+        else:
+            assert types <= STANDARD_CARDS, types
+
+
+@pytest.mark.parametrize("page", PAGES, ids=lambda p: p.parent.name)
+def test_page_explains_how_to_find_the_entity_id(page):
+    text = page.read_text(encoding="utf-8")
+    assert "<device>" in text
+    assert re.search(r"Devices & services|Apparaten en diensten", text)

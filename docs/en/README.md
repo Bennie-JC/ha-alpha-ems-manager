@@ -14,6 +14,7 @@ Back to the [project page](../../README.md) (Dutch).
 | [Configuration](configuration.md) | Every setting, step by step |
 | [How Alpha EMS works](how-it-works.md) | Buying, solar, the battery and selling |
 | [Sensors and entities](entities.md) | What every entity means |
+| [Dashboard example](dashboard.md) | Copy-paste Lovelace cards for the insight sensors |
 | [Economics](economics.md) | Energy value, load shifting and payback |
 | [Control and safety](control-and-safety.md) | Off, Shadow and Live |
 | [Solar](solar.md) | Solcast, forecasting and headroom |
