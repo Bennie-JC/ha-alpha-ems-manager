@@ -18,7 +18,7 @@ from .ems.execution.steering import Steering, parse_steering
 from .ems.execution.translate import ACTION_CHARGE, RowSpec, plan_to_quarter_rows
 from .ems.forecast.types import ForecastSeries
 from .ems.optimizer.result import solve_plan
-from .ems.planner.fallback import FallbackChain
+from .ems.planner.fallback import RECOVERY_CYCLES, FallbackChain, choose
 from .ems.planner.loop import PlannerLoop, PlannerOutcome
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
 from .ems_bridge import OK, BridgeSnapshot, build_problem_inputs
@@ -238,6 +238,43 @@ def lp_target(
     }
 
 
+#: LP cycles that must steer again before a fallback repair issue is deleted.
+NOTICE_CLEAR_CYCLES = 3
+SOURCE_OWN = "alphaess_own"
+
+
+class FallbackNotices:
+    """Pure bookkeeping for the fallback repair issues (data in, data out).
+
+    ``update`` returns the reasons to raise and the reasons to delete. A reason is
+    raised once however many cycles it lasts, and all are deleted after the LP
+    has steered for ``NOTICE_CLEAR_CYCLES`` consecutive cycles.
+    """
+
+    def __init__(self) -> None:
+        self.raised: set[str] = set()
+        self._lp_cycles = 0
+
+    def update(
+        self, own_mode: bool, reason: str | None, lp_steering: bool
+    ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        create: tuple[str, ...] = ()
+        delete: tuple[str, ...] = ()
+        if own_mode and reason:
+            self._lp_cycles = 0
+            if reason not in self.raised:
+                self.raised.add(reason)
+                create = (reason,)
+        elif lp_steering:
+            self._lp_cycles += 1
+            if self._lp_cycles >= NOTICE_CLEAR_CYCLES and self.raised:
+                delete = tuple(sorted(self.raised))
+                self.raised.clear()
+        else:
+            self._lp_cycles = 0
+        return create, delete
+
+
 class LiveSelector:
     """Chooses between the legacy targets and the LP's, never sends anything.
 
@@ -249,6 +286,9 @@ class LiveSelector:
         self.chain = FallbackChain()
         self.source: str = SOURCE_DP
         self.reason: str | None = None
+        #: Read-only for the publish site: True while the chosen strategy is
+        #: ``alphaess_own``, when no new plan or target may be admitted.
+        self.own_mode_active: bool = False
 
     def select(
         self,
@@ -262,10 +302,22 @@ class LiveSelector:
     ) -> tuple[dict[str, Any], ...]:
         """Return the targets to publish; the legacy ones on any doubt."""
         self.source, self.reason = SOURCE_DP, None
+        self.own_mode_active = False
         try:
-            if parse_steering(steering) is not Steering.EMS_LP:
+            mode = parse_steering(steering)
+            if mode is Steering.EMS_LP:
+                choice = self.chain.update(steering, outcome, bool(legacy))
+            else:
+                # The chain's LP hysteresis is untouched outside ``ems_lp``.
+                choice = choose(mode, None, bool(legacy), RECOVERY_CYCLES)
+            if choice.source == SOURCE_OWN:
+                # Own mode: nothing new is admitted. A run in progress ends
+                # through the existing executor and ownership logic.
+                self.own_mode_active = True
+                self.source, self.reason = SOURCE_OWN, str(choice.reason)
+                return ()
+            if mode is not Steering.EMS_LP:
                 return legacy
-            choice = self.chain.update(steering, outcome, bool(legacy))
             self.reason = str(choice.reason)
             if choice.source != SOURCE_LP or outcome is None or outcome.plan is None:
                 return legacy
@@ -283,4 +335,5 @@ class LiveSelector:
         except Exception:
             _LOGGER.debug("live selector failed; legacy targets stay", exc_info=True)
             self.source, self.reason = SOURCE_DP, "selector_error"
+            self.own_mode_active = False
             return legacy

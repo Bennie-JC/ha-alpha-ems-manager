@@ -397,5 +397,11 @@
         "name": "Netto rendement deze maand"
       }
     }
+  },
+  "issues": {
+    "ems_fallback": {
+      "title": "EMS-terugval: eigen modus van AlphaESS",
+      "description": "De EMS-planner kan niet sturen (reden: {reason}). Er worden geen nieuwe plannen toegelaten en het AlphaESS-apparaat keert terug naar zijn eigen modus zodra een lopende run is afgelopen. Deze melding verdwijnt nadat de LP weer 3 cycli heeft gestuurd."
+    }
   }
 }
