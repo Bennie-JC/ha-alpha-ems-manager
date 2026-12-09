@@ -25,8 +25,9 @@ from .tariff import TariffParams
 REPO_ROOT = Path(__file__).resolve().parents[3]
 STRATEGY_NAMES = (
     "no_battery", "self_consumption", "rbc_price_threshold", "mpc_lp", "mpc_milp", "perfect_foresight_lp",
-    "current_integration",
+    "current_integration", "ems_lp",
 )
+NEAR_UPPER_BOUND = "near-upper-bound"
 DEFAULT_STRATEGIES = STRATEGY_NAMES[:6]  # current_integration is opt-in (slow)
 
 
@@ -43,6 +44,10 @@ def build_strategy(name, frame, tariff, battery, args):
         window = args.lp_window_days * 96 if args.lp_window_days else None
         commit = args.lp_commit_days * 96 if args.lp_commit_days else None
         return PerfectForesightLP(frame, tariff, battery, window_steps=window, commit_steps=commit, binary=args.lp_binary)
+    if name == "ems_lp":
+        from .strategies import EmsLP
+
+        return EmsLP(battery, tariff, terminal_frac=args.terminal_frac)
     if name == "current_integration":
         from .strategies import current_dp
 
@@ -105,6 +110,7 @@ def main(argv=None) -> int:
     ap.add_argument("--degradation-eur-kwh", type=float, help="sensitivity range 0.01-0.07")
     ap.add_argument("--lp-window-days", type=int, default=0, help="0 = solve the whole period once")
     ap.add_argument("--lp-commit-days", type=int, default=0, help="rolling: days executed per solve (default = window)")
+    ap.add_argument("--same-physics", action="store_true", help="declare that ems_lp is solved under the simulator's physics; without it the result is labelled near-upper-bound")
     ap.add_argument("--lp-binary", action="store_true", help="MILP: forbid simultaneous charge/discharge")
     ap.add_argument("--window", help="START:END dates (inclusive) to cut out of the frame, e.g. 2025-01-13:2025-01-19")
     from .strategies import current_dp
@@ -200,6 +206,8 @@ def main(argv=None) -> int:
         s["savings_vs_no_battery_eur"] = (
             round(base.summary["soc_adjusted_total_eur"] - res.summary["soc_adjusted_total_eur"], 4) if base else None
         )
+        if name == "ems_lp":  # lesson e00413a1: only same-physics results may be called a bound
+            s["bound_label"] = "upper-bound" if getattr(args, "same_physics", False) else NEAR_UPPER_BOUND
         summary["strategies"][name] = s
     pf = summary["strategies"].get("perfect_foresight_lp")
     for s in summary["strategies"].values():
@@ -219,6 +227,8 @@ def main(argv=None) -> int:
         "SoC-adj. total = Total - (end SoC - start SoC) x mean import price x discharge efficiency "
         "(stored energy valued as future savings). Savings and % of PF savings use the SoC-adjusted total.\n"
     )
+    if "ems_lp" in summary["strategies"]:
+        md += f"\n`ems_lp` ({summary['strategies']['ems_lp']['bound_label']}): shared-optimizer LP with constant efficiencies, re-simulated on the twin's physics; `lp_objective_eur` is its first plan's objective.\n"
     if args.scenario == "2026":
         md += (
             "\n2026 caveat: the LP/MPC model netting per exported kWh and pick the most valuable "
