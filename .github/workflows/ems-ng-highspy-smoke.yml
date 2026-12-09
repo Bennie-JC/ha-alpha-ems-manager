@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   impact:
-    name: Impact
+    name: HiGHS smoke impact
     runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     timeout-minutes: 5
     outputs:

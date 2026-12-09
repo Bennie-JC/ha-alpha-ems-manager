@@ -248,3 +248,12 @@ def test_smoke_impact_job_checks_relevant_paths():
     ):
         assert path in script
     assert "workflow_dispatch" in script
+
+
+def test_job_names_are_unique_across_workflows():
+    seen: dict[str, str] = {}
+    for path in sorted(SMOKE.parent.glob("*.yml")):
+        for key, job in yaml.safe_load(path.read_text())["jobs"].items():
+            name = job.get("name", key)
+            assert name not in seen, f"{path.name}:{key} repeats {seen[name]}"
+            seen[name] = f"{path.name}:{key}"
