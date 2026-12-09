@@ -230,3 +230,79 @@ def test_container_check_accepts_the_full_image():
 def test_pip_install_job_without_the_full_image_is_rejected(container):
     problems = check_pip_jobs_in_container(_pip_job(container))
     assert len(problems) == 1 and problems[0].startswith("a: pip install outside")
+
+
+SAFE_DIRECTORY = 'git config --global --add safe.directory "$GITHUB_WORKSPACE"'
+
+
+def check_container_jobs_trust_checkout(wf: dict) -> list[str]:
+    """Container jobs whose checkout is not followed directly by safe.directory.
+
+    The job container runs as another uid than the owner of the checkout, so every
+    git call fails with "dubious ownership" unless git is told to trust it.
+    """
+    problems = []
+    for name, job in (wf.get("jobs") or {}).items():
+        if "container" not in job:
+            continue
+        steps = job.get("steps") or []
+        idx = [
+            i
+            for i, step in enumerate(steps)
+            if str(step.get("uses", "")).startswith("actions/checkout@")
+        ]
+        if not idx:
+            problems.append(f"{name}: container job without actions/checkout")
+            continue
+        nxt = steps[idx[0] + 1] if idx[0] + 1 < len(steps) else {}
+        if " ".join(str(nxt.get("run", "")).split()) != SAFE_DIRECTORY:
+            problems.append(f"{name}: no safe.directory step right after checkout")
+    return problems
+
+
+@pytest.mark.parametrize("path", WORKFLOW_FILES, ids=lambda p: p.name)
+def test_container_jobs_trust_the_checkout(path: Path):
+    assert check_container_jobs_trust_checkout(_load(path)) == []
+
+
+def _container_job(steps: list[dict]) -> dict:
+    job = {"runs-on": GUARD, "container": "python:3.13-bookworm", "steps": steps}
+    return {"on": {"pull_request": {}}, "jobs": {"a": job}}
+
+
+CHECKOUT = {"uses": "actions/checkout@v5"}
+
+
+def test_safe_directory_check_accepts_the_step_after_checkout():
+    wf = _container_job([CHECKOUT, {"run": SAFE_DIRECTORY}, {"run": PIP_INSTALL}])
+    assert check_container_jobs_trust_checkout(wf) == []
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        [CHECKOUT, {"run": PIP_INSTALL}],
+        [CHECKOUT, {"run": PIP_INSTALL}, {"run": SAFE_DIRECTORY}],
+        [CHECKOUT],
+        [{"run": SAFE_DIRECTORY}, {"run": PIP_INSTALL}],
+    ],
+    ids=["missing", "not right after checkout", "checkout last", "no checkout"],
+)
+def test_container_job_without_safe_directory_is_rejected(steps):
+    assert len(check_container_jobs_trust_checkout(_container_job(steps))) == 1
+
+
+def test_pip_cache_path_is_the_same_for_pip_and_actions_cache():
+    for path in WORKFLOW_FILES:
+        for name, job in _load(path)["jobs"].items():
+            if "container" not in job:
+                continue
+            caches = [
+                s
+                for s in job["steps"]
+                if str(s.get("uses", "")).startswith("actions/cache@")
+            ]
+            assert len(caches) == 1, f"{path.name}:{name}"
+            pip_dir = job["env"]["PIP_CACHE_DIR"]
+            assert pip_dir.startswith("/") and "~" not in pip_dir
+            assert caches[0]["with"]["path"] == pip_dir, f"{path.name}:{name}"

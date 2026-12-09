@@ -136,6 +136,10 @@ jobs:
     # pip compiles it. The pool runners have no gcc and cannot install one, so the
     # job runs in the full Python image (gcc and headers; not -slim), by digest.
     container: python:3.13-bookworm@sha256:24350ce1cdf71fde4eb3d42047cb2e822b461d9ec32308138e0fec7d450c4135
+    # pip and actions/cache must use one absolute path; `~` differs between them
+    # in a container job. /github/home is the job container's mounted HOME.
+    env:
+      PIP_CACHE_DIR: /github/home/.cache/pip
     timeout-minutes: 60
     needs: [lint, verify_sha]
     if: needs.verify_sha.outputs.already_passed != 'true'
@@ -150,12 +154,16 @@ jobs:
           # credits an author it should not. Under the default depth-1 checkout that
           # log is empty, so the guard passed by having nothing to look at.
           fetch-depth: 0
+      # The container runs as another uid than the checkout's owner, so git
+      # refuses the repository (dubious ownership) without this.
+      - name: Trust the checkout inside the container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       # setup-python is not used here: Python 3.13 comes from the container image.
       # The pip cache keeps the compiled lru-dict wheel between runs.
       - uses: actions/cache@v4
         with:
-          path: ~/.cache/pip
+          path: /github/home/.cache/pip
           key: pip-${{ runner.os }}-py3.13-bookworm-${{ hashFiles('requirements-test.txt') }}
           restore-keys: |
             pip-${{ runner.os }}-py3.13-bookworm-

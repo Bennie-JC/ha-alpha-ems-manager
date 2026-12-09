@@ -66,17 +66,25 @@ jobs:
     # pip compiles it. The pool runners have no gcc and cannot install one, so the
     # job runs in the full Python image (gcc and headers; not -slim), by digest.
     container: python:3.13-bookworm@sha256:24350ce1cdf71fde4eb3d42047cb2e822b461d9ec32308138e0fec7d450c4135
+    # pip and actions/cache must use one absolute path; `~` differs between them
+    # in a container job. /github/home is the job container's mounted HOME.
+    env:
+      PIP_CACHE_DIR: /github/home/.cache/pip
     timeout-minutes: 20
     concurrency:
       group: ems-ng-light-${{ github.event.pull_request.number }}-targeted
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@v5
+      # The container runs as another uid than the checkout's owner, so git
+      # refuses the repository (dubious ownership) without this.
+      - name: Trust the checkout inside the container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       # setup-python is not used here: Python 3.13 comes from the container image.
       # The pip cache keeps the compiled lru-dict wheel between runs.
       - uses: actions/cache@v4
         with:
-          path: ~/.cache/pip
+          path: /github/home/.cache/pip
           key: pip-${{ runner.os }}-py3.13-bookworm-${{ hashFiles('requirements-test.txt') }}
           restore-keys: |
             pip-${{ runner.os }}-py3.13-bookworm-
@@ -151,7 +159,10 @@ jobs:
     concurrency:
       group: ems-ng-heavy-${{ github.event.pull_request.number }}-${{ matrix.shard }}
       cancel-in-progress: true
+    # pip and actions/cache must use one absolute path; `~` differs between them
+    # in a container job. /github/home is the job container's mounted HOME.
     env:
+      PIP_CACHE_DIR: /github/home/.cache/pip
       PYTHONHASHSEED: "0"
     strategy:
       fail-fast: false
@@ -161,12 +172,16 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+      # The container runs as another uid than the checkout's owner, so git
+      # refuses the repository (dubious ownership) without this.
+      - name: Trust the checkout inside the container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       # setup-python is not used here: Python 3.13 comes from the container image.
       # The pip cache keeps the compiled lru-dict wheel between runs.
       - uses: actions/cache@v4
         with:
-          path: ~/.cache/pip
+          path: /github/home/.cache/pip
           key: pip-${{ runner.os }}-py3.13-bookworm-${{ hashFiles('requirements-test.txt') }}
           restore-keys: |
             pip-${{ runner.os }}-py3.13-bookworm-

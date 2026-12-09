@@ -148,9 +148,14 @@ def test_heavy_checkout_full_history_and_python_setup():
     assert steps[0]["with"]["fetch-depth"] == 0
     # Python 3.13 comes from the job container; the pip cache from actions/cache.
     assert _heavy()["container"].startswith("python:3.13-bookworm")
-    cache = steps[1]
+    # Git must trust the checkout, which another uid owns, before any git call.
+    assert steps[1]["run"] == (
+        'git config --global --add safe.directory "$GITHUB_WORKSPACE"'
+    )
+    cache = steps[2]
     assert cache["uses"].startswith("actions/cache@")
-    assert cache["with"]["path"] == "~/.cache/pip"
+    assert cache["with"]["path"] == _heavy()["env"]["PIP_CACHE_DIR"]
+    assert cache["with"]["path"].startswith("/")
     assert "hashFiles('requirements-test.txt')" in cache["with"]["key"]
     assert {"run": "pip install -r requirements-test.txt"} in steps
 
