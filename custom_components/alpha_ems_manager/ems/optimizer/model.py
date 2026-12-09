@@ -38,6 +38,10 @@ class SolveError(RuntimeError):
     """The solver did not return an optimal solution."""
 
 
+class SolveTimeout(SolveError):
+    """The solver stopped at its time limit without proving optimality."""
+
+
 @dataclass(frozen=True)
 class Problem:
     """Inputs of one optimisation run (energies in kWh per step, prices in EUR/kWh)."""
@@ -162,8 +166,13 @@ def _model_status(h) -> str:
     return h.modelStatusToString(h.getModelStatus())
 
 
-def build_and_solve(problem: Problem) -> RawSolution:
-    """Solve the LP; ValueError on bad input, SolveError if not optimal."""
+def build_and_solve(
+    problem: Problem, *, time_limit_s: float | None = None
+) -> RawSolution:
+    """Solve the LP; ValueError on bad input, SolveError if not optimal.
+
+    With ``time_limit_s`` HiGHS stops at that limit and ``SolveTimeout`` is raised.
+    """
     _validate(problem)
     import highspy
 
@@ -197,6 +206,8 @@ def build_and_solve(problem: Problem) -> RawSolution:
 
     h = highspy.Highs()
     h.setOptionValue("output_flag", False)
+    if time_limit_s is not None:
+        h.setOptionValue("time_limit", float(time_limit_s))
     h.addVars(total, lb, ub)
     h.changeColsCost(total, np.arange(total, dtype=np.int32), cost)
 
@@ -265,6 +276,8 @@ def build_and_solve(problem: Problem) -> RawSolution:
             )
     h.run()
     status = _model_status(h)
+    if status == "Time limit reached":
+        raise SolveTimeout(f"solver status: {status}")
     if status != "Optimal":
         raise SolveError(f"solver status: {status}")
 

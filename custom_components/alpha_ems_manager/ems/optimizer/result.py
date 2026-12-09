@@ -162,6 +162,6 @@ def to_plan(problem: Problem, raw: RawSolution) -> PlanResult:
     )
 
 
-def solve_plan(problem: Problem) -> PlanResult:
-    """Solve ``problem`` and return the typed plan."""
-    return to_plan(problem, build_and_solve(problem))
+def solve_plan(problem: Problem, *, time_limit_s: float | None = None) -> PlanResult:
+    """Solve ``problem`` and return the typed plan (``SolveTimeout`` at the limit)."""
+    return to_plan(problem, build_and_solve(problem, time_limit_s=time_limit_s))
