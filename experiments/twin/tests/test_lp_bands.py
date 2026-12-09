@@ -2,7 +2,6 @@
 
 import numpy as np
 import pytest
-
 from twin.battery import BatteryParams, band_efficiency
 from twin.frame import DT_H
 from twin.strategies.lp import solve_schedule
@@ -13,16 +12,16 @@ TARIFF = TariffParams.scenario("2027")
 
 
 def bat(**kw):
-    base = dict(
-        capacity_kwh=10.0,
-        max_charge_kw=4.0,
-        max_discharge_kw=4.0,
-        standby_w=0.0,
-        soc_min_frac=0.0,
-        soc_max_frac=1.0,
-        initial_soc_frac=0.5,
-        degradation_eur_kwh=0.02,
-    )
+    base = {
+        "capacity_kwh": 10.0,
+        "max_charge_kw": 4.0,
+        "max_discharge_kw": 4.0,
+        "standby_w": 0.0,
+        "soc_min_frac": 0.0,
+        "soc_max_frac": 1.0,
+        "initial_soc_frac": 0.5,
+        "degradation_eur_kwh": 0.02,
+    }
     base.update(kw)
     return BatteryParams(**base)
 
@@ -54,7 +53,7 @@ def test_bands_cost_bounds_top_and_reevaluated_top():
     _, _, top = solve(
         args, b, eff_mode="top", binary=True, mip_gap=GAP, terminal_soc=term
     )
-    c, d, bands = solve(
+    _, _, bands = solve(
         args, b, eff_mode="bands", binary=True, mip_gap=GAP, terminal_soc=term
     )
     assert bands["objective"] >= top["objective"] - 1e-9
@@ -107,14 +106,12 @@ def _intervals(bands, pmax):
 
 def test_power_at_band_edge_is_accounted_at_lower_band_efficiency():
     b = bat()
-    # only 0.5 kW of PV surplus in step 0 (free to waste), then a load that the stored energy serves
+    # 0.5 kW PV surplus in step 0 (free to waste), then a load the stored energy serves
     load = np.array([0.0, 5.0])
     pv = np.array([0.5, 0.0])
-    p_imp, p_exp = (
-        np.array([1e5, 1.0]),
-        np.zeros(2),
-    )  # no import: even 1e-6 kW above the edge would cost more than it gains
-    c, d, info = solve(
+    # no import in step 0: 1e-6 kW above the edge would cost more than it gains
+    p_imp, p_exp = np.array([1e5, 1.0]), np.zeros(2)
+    c, _, info = solve(
         (load, pv, p_imp, p_exp, np.full(2, 2025)),
         b,
         eff_mode="bands",
@@ -135,7 +132,7 @@ def test_three_step_hand_solved_example():
     load = np.array([0.0, 2.0, 0.0])
     pv = np.zeros(3)
     p_imp, p_exp = np.array([0.1, 0.5, 0.5]), np.zeros(3)
-    # step 1 is served at 2 kW (top band, eff 0.94) from energy stored in step 0 (eff 0.94)
+    # step 1 is served at 2 kW (top band, eff 0.94) from energy stored in step 0
     dc_needed = DT_H * 2.0 / 0.94
     c0 = dc_needed / (DT_H * 0.94)
     expected = DT_H * 0.1 * c0 + 1e-7 * (c0 + 2.0)
