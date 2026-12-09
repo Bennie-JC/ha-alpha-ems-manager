@@ -32,6 +32,7 @@ from .ems.planner.compare import (
 from .ems.planner.fallback import RECOVERY_CYCLES, FallbackChain, choose
 from .ems.planner.loop import PlannerLoop, PlannerOutcome
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
+from .ems.tariffs.from_options import options_from_mapping, prices_for_quarters
 from .ems_bridge import OK, BridgeSnapshot, build_problem_inputs
 from .storage import interval_start_utc
 
@@ -87,6 +88,44 @@ def _day_values(forecast: Any) -> list[float | None] | None:
         return None
     values = list(getattr(forecast, "intervals", ()) or ())
     return values or None
+
+
+def _tariff_prices(
+    cfg: Any,
+    view: RefreshView,
+    first: datetime,
+    by_start: dict[datetime, Any],
+    imports: list[float],
+    exports: list[float],
+) -> tuple[list[float], list[float]]:
+    """Rebuild prices from the market price when the tariff options are set.
+
+    Opt-in: unset options return the finished prices untouched. An interval
+    without a market price keeps its finished price.
+    """
+    opts = options_from_mapping(
+        {
+            "tariff_rules_from": getattr(cfg, "tariff_rules_from", ""),
+            "energy_tax_eur_kwh": getattr(cfg, "energy_tax_eur_kwh", None),
+            "export_tax_refund_eur_kwh": getattr(
+                cfg, "export_tax_refund_eur_kwh", None
+            ),
+        }
+    )
+    if opts is None:
+        return imports, exports
+    starts = [first + _STEP * i for i in range(len(imports))]
+    market = [by_start[at].market_price_eur_kwh for at in starts]
+    known = [i for i, m in enumerate(market) if m is not None]
+    if not known:
+        return imports, exports
+    new_imp, new_exp = prices_for_quarters(
+        [market[i] for i in known], [starts[i] for i in known], opts, view.tz
+    )
+    out_imp, out_exp = list(imports), list(exports)
+    for k, i in enumerate(known):
+        out_imp[i], out_exp[i] = new_imp[k], new_exp[k]
+    return out_imp, out_exp
 
 
 def _quarter_floor(now: datetime) -> datetime:
@@ -160,6 +199,8 @@ def snapshot_from_refresh(
         imports.append(interval.import_price_eur_kwh)
         exports.append(interval.export_price_eur_kwh)
         at += _STEP
+    if imports:
+        imports, exports = _tariff_prices(cfg, view, first, by_start, imports, exports)
 
     return BridgeSnapshot(
         now=now,
@@ -191,6 +232,8 @@ class ShadowRunner:
     timings: SolveTimings = field(default_factory=SolveTimings)
     last_outcome: PlannerOutcome | None = None
     last_reason: str | None = None
+    #: Trigger of the last replan that actually ran (closed set, see loop.py).
+    last_trigger: str | None = None
     comparisons: deque[Comparison] = field(default_factory=lambda: deque(maxlen=96))
     #: ``no_dp_plan``, ``misaligned``, ``error`` or ``None``.
     last_comparison_skip: str | None = None
@@ -207,6 +250,8 @@ class ShadowRunner:
             self.loop.step, now, result.inputs
         )
         self.last_outcome = outcome
+        if outcome.trigger is not None:
+            self.last_trigger = outcome.trigger
         if outcome.status != "idle":
             status = (
                 outcome.status
@@ -262,8 +307,42 @@ class ShadowRunner:
             problem.export_price[k : k + n],
             v,
         )
-        self.comparisons.append(comparison_for_insight(record, v))
+        comparison = comparison_for_insight(record, v)
+        self.comparisons.append(comparison)
         self.last_comparison_skip = None
+        _LOGGER.info(
+            "EMS shadow DP vs LP: steps=%d delta_eur=%.4f dp_net_eur=%.4f "
+            "lp_net_eur=%.4f",
+            n,
+            comparison.delta_eur,
+            comparison.a_net_eur,
+            comparison.b_net_eur,
+        )
+
+    def diagnostics(self) -> dict[str, Any] | None:
+        """Numbers and closed-enum strings only; ``None`` before any run."""
+        outcome = self.last_outcome
+        if outcome is None:
+            return None
+        return {
+            "timings": self.timings.summary(),
+            "last_status": outcome.status,
+            "last_trigger": self.last_trigger,
+            "last_input_reason": self.last_reason,
+            "last_comparison_skip": self.last_comparison_skip,
+            "comparisons": [
+                {
+                    "dp_net_eur": c.a_net_eur,
+                    "lp_net_eur": c.b_net_eur,
+                    "delta_eur": c.delta_eur,
+                    "dp_end_soc_kwh": c.a_end_soc_kwh,
+                    "lp_end_soc_kwh": c.b_end_soc_kwh,
+                    "soc_price_eur_kwh": c.soc_price_eur_kwh,
+                    "label": c.label,
+                }
+                for c in self.comparisons
+            ],
+        }
 
 
 SOURCE_LP = "lp"
