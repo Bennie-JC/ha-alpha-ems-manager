@@ -22,6 +22,12 @@ from .ems.execution.translate import ACTION_CHARGE, RowSpec, plan_to_quarter_row
 from .ems.forecast.types import ForecastSeries
 from .ems.insight.comparison import Comparison
 from .ems.optimizer.result import solve_plan
+from .ems.planner.committed import (
+    CommittedInputs,
+    SequencedSample,
+    committed_steps,
+    dedupe_samples,
+)
 from .ems.planner.compare import (
     common_window,
     compare_summaries,
@@ -40,6 +46,8 @@ from .storage import interval_start_utc
 
 _LOGGER = logging.getLogger(__name__)
 _STEP = timedelta(minutes=15)
+#: Committed-step samples older than this (against the newest) are dropped.
+_SAMPLE_RETENTION = timedelta(days=3)
 
 
 _EV_CONNECTED = frozenset({"on", "connected", "plugged_in", "charging", "true"})
@@ -191,6 +199,18 @@ def _quarter_floor(now: datetime) -> datetime:
     return now_utc - (now_utc - datetime(1970, 1, 1, tzinfo=UTC)) % _STEP
 
 
+def _dp_starts(view: RefreshView, desired: Any) -> list[datetime]:
+    """UTC start of every interval of the legacy DP plan."""
+    return [
+        interval_start_utc(view.today, e.index, view.tz)
+        if e.index < view.today_interval_count
+        else interval_start_utc(
+            view.tomorrow, e.index - view.today_interval_count, view.tz
+        )
+        for e in desired.intervals
+    ]
+
+
 def _finite(x: Any) -> bool:
     return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
 
@@ -298,6 +318,9 @@ class ShadowRunner:
     ev_reason: str | None = None
     #: Shadow record of the last cycle with EV planning on; ``None`` otherwise.
     ev_shadow: EvShadow | None = None
+    #: Committed-step samples (dp, lp, baseline) of the last 3 days; in memory.
+    committed_samples: list[SequencedSample] = field(default_factory=list)
+    _sequence: int = field(default=0, init=False)
     _ev_spec: Any = None
     _ev_cycles: int = 0
     _ev_intent: EvIntent | None = None
@@ -334,8 +357,70 @@ class ShadowRunner:
             except Exception:
                 _LOGGER.debug("DP versus LP comparison failed", exc_info=True)
                 self.last_comparison_skip = "error"
+        if outcome.status == STATUS_OK and outcome.plan is not None:
+            try:
+                self._record_committed(inputs, outcome.plan, now, view)
+            except Exception:
+                _LOGGER.debug("Committed-step samples failed", exc_info=True)
         self._record_ev_shadow(coordinator, now, outcome)
         return outcome
+
+    def _record_committed(
+        self, inputs: Any, lp_plan: Any, now: datetime, view: RefreshView
+    ) -> None:
+        """Keep the committed-step samples of this run; never writes.
+
+        Approximation: for slot 0 the measured ``soc0_kwh`` (taken mid-quarter)
+        starts a full-quarter step; for slot 1 the start is the LP projection.
+        """
+        problem = inputs.problem
+        economic = view.economic
+        dp = summary_from_legacy_plan(getattr(economic, "desired", None))
+        window: Any = None
+        if dp is not None and dp.soc_kwh:
+            window = common_window(
+                _dp_starts(view, economic.desired),
+                _quarter_floor(now),
+                len(dp.grid_import_kwh),
+                len(lp_plan.steps),
+                timedelta(hours=problem.step_h),
+            )
+        if isinstance(window, str) or window is None:
+            window = None
+            dp = None
+        k = window.lp_offset if window is not None else 1
+        b = problem.battery
+        band = b.bands[0]
+        committed = CommittedInputs(
+            slot_start=_quarter_floor(now) + k * timedelta(hours=problem.step_h),
+            dt_h=problem.step_h,
+            load_kwh=problem.load_kwh[k],
+            pv_kwh=problem.pv_kwh[k],
+            import_price_eur_kwh=problem.import_price[k],
+            export_price_eur_kwh=problem.export_price[k],
+            wear_eur_per_dc_kwh=b.wear_eur_per_dc_kwh,
+            capacity_kwh=b.capacity_kwh,
+            soc_min_kwh=b.capacity_kwh * b.min_soc_frac,
+            soc_max_kwh=b.capacity_kwh * b.max_soc_frac,
+            max_charge_kw=b.max_charge_kw,
+            max_discharge_kw=b.max_discharge_kw,
+            eta_charge=band.eta_charge,
+            eta_discharge=band.eta_discharge,
+            soc_start_kwh=problem.soc0_kwh if k == 0 else lp_plan.steps[k - 1].soc_kwh,
+            soc_value_eur_per_kwh=_edge_value(economic),
+        )
+        new = committed_steps(
+            committed,
+            dp=window_summary(dp, window.dp_offset, 1) if window is not None else None,
+            lp=window_summary(summary_from_plan(lp_plan), k, 1),
+            sequence=self._sequence + 1,
+        )
+        merged = dedupe_samples(self.committed_samples + new)
+        newest = max(x.sample.slot_start for x in merged)
+        self.committed_samples = [
+            x for x in merged if newest - x.sample.slot_start <= _SAMPLE_RETENTION
+        ]
+        self._sequence += 1
 
     def _record_ev_shadow(self, coordinator: Any, now: datetime, outcome: Any) -> None:
         """Compute the would-be EV intent; never raises, never writes."""
@@ -418,14 +503,7 @@ class ShadowRunner:
             self.last_comparison_skip = "no_dp_plan"
             return
         problem = inputs.problem
-        starts = [
-            interval_start_utc(view.today, e.index, view.tz)
-            if e.index < view.today_interval_count
-            else interval_start_utc(
-                view.tomorrow, e.index - view.today_interval_count, view.tz
-            )
-            for e in desired.intervals
-        ]
+        starts = _dp_starts(view, desired)
         window = common_window(
             starts,
             _quarter_floor(now),
