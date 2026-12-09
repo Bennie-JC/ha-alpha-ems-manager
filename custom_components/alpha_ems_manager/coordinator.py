@@ -9030,6 +9030,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         legacy: tuple[dict[str, Any], ...],
         now: datetime,
         view: RefreshView,
+        published_before: tuple[dict[str, Any], ...] = (),
     ) -> tuple[dict[str, Any], ...]:
         """Return the targets to publish: the LP's under ``ems_lp``, else legacy.
 
@@ -9051,7 +9052,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _LOGGER.debug("live LP planner failed", exc_info=True)
                 return legacy
             previous = dict(self._execution_revisions)
-            previous.update({i.get("plan_id"): i for i in self.execution_targets})
+            previous.update({i.get("plan_id"): i for i in published_before})
             floor = self.config.battery_capacity_kwh * (
                 self.config.battery_min_soc_percent / 100.0
             )
@@ -9231,7 +9232,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # quarter stale, with a plan_id and revision lagging behind the plan they
         # describe. Found by walking twelve refreshes and noticing the window it
         # was working to had not started yet.
-        legacy_targets = self._execution_targets(
+        published_before = self.execution_targets
+        self.execution_targets = self._execution_targets(
             outcome=economic,
             plan=plan,
             today_interval_count=baseline_today.interval_count,
@@ -9252,7 +9254,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # The one live-steering hook: the same publication path, new content only
         # when steering is ``ems_lp`` and the fallback chain picks the LP.
         self.execution_targets = await self._async_live_targets(
-            legacy_targets, now, shadow_view
+            self.execution_targets, now, shadow_view, published_before
         )
         # Remembered across a restart, so a reboot does not tell Stage B that
         # every target it has been tracking for hours is brand new.

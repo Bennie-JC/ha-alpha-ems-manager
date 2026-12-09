@@ -248,7 +248,7 @@ def test_runner_imports_nothing_that_can_write():
 def test_live_hook_sits_between_target_build_and_control_report():
     src = (PKG / "coordinator.py").read_text()
     assert (
-        src.index("legacy_targets = self._execution_targets(")
+        src.index("self.execution_targets = self._execution_targets(")
         < src.index("await self._async_live_targets(")
         < src.index("control = self._build_control_report_safely(")
     )
