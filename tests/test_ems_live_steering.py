@@ -1,0 +1,254 @@
+"""Live steering: the LP feeds the legacy admission path and nothing else."""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from custom_components.alpha_ems_manager import coordinator as coord_mod
+from custom_components.alpha_ems_manager import ems_runner
+from custom_components.alpha_ems_manager.const import (
+    CONF_STEERING,
+    CONTROL_EXECUTABLE_DISPATCH_MODES,
+    CONTROL_MODE_OFF,
+    CONTROL_MODE_SHADOW,
+    STEERING_ALPHAESS_OWN,
+    STEERING_EMS_LP,
+    STEERING_LEGACY_DP,
+)
+from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+from custom_components.alpha_ems_manager.economic import execution_revision
+from custom_components.alpha_ems_manager.ems.optimizer.result import (
+    PlanResult,
+    StepPlan,
+)
+from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
+from custom_components.alpha_ems_manager.execution import admit_plan, parse_target
+from custom_components.alpha_ems_manager.safety import authorize_start
+
+TZ = ZoneInfo("Europe/Amsterdam")
+NOW = datetime(2027, 1, 5, 10, 7, tzinfo=TZ)
+PKG = Path(coord_mod.__file__).parent
+LEGACY = (
+    {
+        "plan_id": "legacy-1",
+        "intent": "grid_charge",
+        "window_start": "2027-01-05T09:00:00+01:00",
+        "window_end": "2027-01-05T11:00:00+01:00",
+        "battery_target_kwh": 1.5,
+        "revision": 3,
+        "quarter_schedule": [],
+    },
+)
+
+
+def _step(i: int, charge: float = 0.0, discharge: float = 0.0) -> StepPlan:
+    return StepPlan(
+        step=i,
+        import_kwh=charge,
+        export_kwh=0.0,
+        charge_ac_kwh=charge,
+        discharge_ac_kwh=discharge,
+        pv_used_kwh=0.0,
+        curtailed_kwh=0.0,
+        spill_kwh=0.0,
+        soc_kwh=5.0,
+        stored_energy_value_eur_kwh=0.0,
+    )
+
+
+def _outcome(steps, status="ok") -> PlannerOutcome:
+    plan = PlanResult(
+        status="optimal",
+        objective_eur=0.0,
+        breakdown=None,
+        steps=tuple(steps),
+        end_soc_kwh=5.0,
+        curtailed_kwh=0.0,
+        forced_spill_kwh=0.0,
+    )
+    return PlannerOutcome(plan=plan, status=status, solve_ms=5.0, trigger="x")
+
+
+CHARGING = _outcome([_step(0, 0.5), _step(1, 0.5), _step(2), _step(3, 0.4)])
+
+
+def _select(steering, outcome, legacy=LEGACY, selector=None, **kw):
+    selector = selector or ems_runner.LiveSelector()
+    out = selector.select(steering, outcome, legacy, NOW, **kw)
+    return selector, out
+
+
+def test_legacy_steering_publishes_the_legacy_targets_unchanged():
+    selector, out = _select(STEERING_LEGACY_DP, CHARGING)
+    assert out is LEGACY
+    assert repr(out) == repr(LEGACY)
+    assert selector.source == "dp"
+    _, out = _select(STEERING_ALPHAESS_OWN, CHARGING)
+    assert out is LEGACY
+
+
+def test_ok_lp_is_admitted_from_the_lp_rows():
+    selector, out = _select(
+        STEERING_EMS_LP, CHARGING, revision=execution_revision, previous={}
+    )
+    assert selector.source == "lp" and len(out) == 1
+    target = parse_target(out[0])
+    assert target is not None and target.revision == 1
+    plan = admit_plan(target, run=None, now=NOW)
+    assert plan is not None
+    charge = [r for r in plan.rows if r.not_executable is None and r.battery_kwh > 0]
+    assert [round(r.battery_kwh, 3) for r in charge] == [0.5, 0.5, 0.4]
+    # The idle quarter inside the window stays a row, but never a command.
+    assert any(r.battery_kwh == 0 for r in plan.rows)
+    assert plan.rows[0].start == NOW.replace(minute=0, second=0, microsecond=0)
+
+
+def test_dp_choice_empty_translation_and_errors_keep_the_legacy_targets():
+    failed = _outcome([_step(0, 0.5)], status="timeout")
+    for outcome in (failed, None, _outcome([_step(0), _step(1)])):
+        selector, out = _select(STEERING_EMS_LP, outcome)
+        assert out is LEGACY and selector.source == "dp"
+    # Only discharge: translated rows are all not executable.
+    selector, out = _select(STEERING_EMS_LP, _outcome([_step(0, discharge=0.5)]))
+    assert out is LEGACY and selector.source == "dp"
+    # Sub-resolution charge is not executable either.
+    selector, out = _select(STEERING_EMS_LP, _outcome([_step(0, 0.01)]))
+    assert out is LEGACY and selector.source == "dp"
+    with patch.object(ems_runner, "plan_to_quarter_rows", side_effect=ValueError):
+        selector, out = _select(STEERING_EMS_LP, CHARGING)
+    assert out is LEGACY and selector.source == "dp"
+    assert selector.reason == "selector_error"
+
+
+def test_no_legacy_plan_and_a_bad_lp_means_no_lp_steering():
+    selector, out = _select(STEERING_EMS_LP, _outcome([_step(0, 0.5)], "error"), ())
+    assert out == () and selector.source == "dp"
+
+
+def _coord(steering, outcome):
+    coord = AlphaEmsCoordinator.__new__(AlphaEmsCoordinator)
+    coord.entry = SimpleNamespace(options={CONF_STEERING: steering})
+    coord.config = SimpleNamespace(
+        battery_capacity_kwh=10.0, battery_min_soc_percent=10.0
+    )
+    coord.ems_live = ems_runner.LiveSelector()
+    coord.ems_shadow = SimpleNamespace(async_run=AsyncMock(return_value=outcome))
+    coord._execution_revisions = {}
+    coord.execution_targets = ()
+    coord._lp_ran_this_refresh = False
+    return coord
+
+
+def test_coordinator_hook_legacy_does_not_even_plan():
+    coord = _coord(STEERING_LEGACY_DP, CHARGING)
+    out = asyncio.run(coord._async_live_targets(LEGACY, NOW, MagicMock()))
+    assert out is LEGACY
+    coord.ems_shadow.async_run.assert_not_called()
+    assert coord._lp_ran_this_refresh is False
+
+
+def test_coordinator_hook_lp_and_failure_paths():
+    coord = _coord(STEERING_EMS_LP, CHARGING)
+    out = asyncio.run(coord._async_live_targets(LEGACY, NOW, MagicMock()))
+    assert out != LEGACY and out[0]["plan_source"] == "lp"
+    assert coord.ems_live.source == "lp" and coord._lp_ran_this_refresh is True
+    assert out[0]["reserve_floor_kwh"] == 1.0
+    # Exceptions anywhere (here: the config) keep the legacy targets.
+    coord.config = None
+    out = asyncio.run(coord._async_live_targets(LEGACY, NOW, MagicMock()))
+    assert out is LEGACY
+
+
+@pytest.mark.parametrize("mode", [CONTROL_MODE_OFF, CONTROL_MODE_SHADOW])
+def test_control_mode_off_or_shadow_authorizes_nothing_with_lp_steering(mode):
+    _, out = _select(STEERING_EMS_LP, CHARGING)
+    target = parse_target(out[0])
+    planned = len([r for r in target.quarter_schedule if r.battery_kwh > 0])
+    decision = authorize_start(
+        SimpleNamespace(safe=True, inhibit_reason=None),
+        SimpleNamespace(mode=mode, execution_enabled=True),
+        commands_planned=planned,
+        starts_or_increases=True,
+        action="charge",
+        intent=target.intent,
+    )
+    assert decision.authorized is False
+    coord = AlphaEmsCoordinator.__new__(AlphaEmsCoordinator)
+    execute = AsyncMock()
+    with patch.object(coord_mod, "async_execute", execute):
+        asyncio.run(coord._async_dispatch({"authorization": decision.as_dict()}, NOW))
+    execute.assert_not_called()
+
+
+def test_the_only_executable_dispatch_mode_is_two():
+    assert frozenset({2}) == CONTROL_EXECUTABLE_DISPATCH_MODES
+    _, out = _select(STEERING_EMS_LP, CHARGING)
+    assert not any("mode" in key for key in out[0])
+    assert all("mode" not in row for row in out[0]["quarter_schedule"])
+
+
+def _enclosing_calls(source: str, names: set[str]) -> set[tuple[str, str | None]]:
+    found: set[tuple[str, str | None]] = set()
+
+    def walk(node: ast.AST, current: str | None) -> None:
+        for child in ast.iter_child_nodes(node):
+            nxt = (
+                child.name
+                if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef)
+                else current
+            )
+            if isinstance(child, ast.Call):
+                f = child.func
+                name = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
+                if name in names:
+                    found.add((name, current))
+            walk(child, nxt)
+
+    walk(ast.parse(source), None)
+    return found
+
+
+def test_coordinator_write_call_sites_are_unchanged():
+    found = _enclosing_calls(
+        (PKG / "coordinator.py").read_text(), {"async_execute", "_async_send_locked"}
+    )
+    assert {c for n, c in found if n == "async_execute"} == {
+        "_async_dispatch",
+        "_async_send_locked",
+    }
+    assert {c for n, c in found if n == "_async_send_locked"} == {
+        "_async_correct_setpoint",
+        "_async_emergency_self_stop",
+        "_async_hold_at_zero",
+        "_async_stop_dispatch",
+    }
+    # The live hook itself reaches no write at all.
+    assert not any(c == "_async_live_targets" for _, c in found)
+
+
+def test_runner_imports_nothing_that_can_write():
+    forbidden = {"dispatch", "alphaess_adapter", "control"}
+    for node in ast.walk(ast.parse((PKG / "ems_runner.py").read_text())):
+        if isinstance(node, ast.ImportFrom):
+            names = set((node.module or "").split(".")) | {a.name for a in node.names}
+            assert not names & forbidden, ast.unparse(node)
+        elif isinstance(node, ast.Import):
+            for a in node.names:
+                assert not set(a.name.split(".")) & forbidden
+
+
+def test_live_hook_sits_between_target_build_and_control_report():
+    src = (PKG / "coordinator.py").read_text()
+    assert (
+        src.index("self.execution_targets = self._execution_targets(")
+        < src.index("await self._async_live_targets(")
+        < src.index("control = self._build_control_report_safely(")
+    )
