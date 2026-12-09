@@ -9320,6 +9320,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             forecast_tomorrow=forecast_tomorrow,
             pv_forecasts=pv_forecasts,
             price_forecasts=price_forecasts,
+            economic=economic,
         )
         # The one live-steering hook: the same publication path, new content only
         # when steering is ``ems_lp`` and the fallback chain picks the LP.
