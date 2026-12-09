@@ -1,0 +1,31 @@
+{
+  "no_battery": {
+    "total_s": 0.01
+  },
+  "self_consumption": {
+    "total_s": 0.07
+  },
+  "mpc_lp": {
+    "total_s": 12.0,
+    "solves": 672,
+    "failures": 0,
+    "step_mean_ms": 17.45,
+    "step_p95_ms": 62.14,
+    "highs_mean_ms": 7.54,
+    "highs_p95_ms": 49.16
+  },
+  "perfect_foresight_lp": {
+    "total_s": 0.09,
+    "solves": 1,
+    "solve_time_s": 0.07
+  },
+  "current_integration": {
+    "total_s": 3135.22,
+    "solves": 168,
+    "solve_time_s": 3130.52,
+    "dp_calls": 168,
+    "dp_mean_ms": 18634.06,
+    "dp_p95_ms": 32805.31,
+    "dp_max_ms": 39676.5
+  }
+}
