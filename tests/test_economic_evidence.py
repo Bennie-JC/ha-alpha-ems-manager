@@ -23,6 +23,7 @@ Two storage decisions here are deliberate and both cost something:
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -579,3 +580,141 @@ def test_the_new_scalars_round_trip_like_the_rest() -> None:
     # The lattice provenance is still recorded, and still round-trips.
     assert snapshot.bucket_rule is not None
     assert EconomicSnapshot.from_dict(NORMAL, snapshot.to_dict()) == snapshot
+
+
+# --- the persistence step is a pure move (golden) ---------------------------
+
+
+GOLDEN_DOCUMENT = {
+    "a": 1,
+    "at": "2026-08-19T09:05:00+00:00",
+    "bk": 0.25,
+    "br": "constant_bucket",
+    "ca": "charge",
+    "cf": "c564dc65c83ffade",
+    "cv": 2.0897,
+    "da": "charge",
+    "dc": 2,
+    "dv": 2.0897,
+    "eb": "execution_not_enabled",
+    "eva": None,
+    "evai": None,
+    "evc": None,
+    "evcf": None,
+    "evcm": None,
+    "evhr": None,
+    "evm": None,
+    "evmr": None,
+    "evrc": None,
+    "evs": None,
+    "evtd": None,
+    "evte": None,
+    "evtk": None,
+    "evtm": None,
+    "evur": None,
+    "f": "81de2885cfbddb17",
+    "fg": 0.0,
+    "lb": "complete",
+    "lf": None,
+    "mrc": 9.487,
+    "mrd": 9.487,
+    "mv": 1,
+    "n": 8,
+    "pf": None,
+    "rf": None,
+    "rp": 0.0,
+    "rs": "cheap_window",
+    "sb": 0.0,
+    "sf": "42133cd68f8e23a5",
+    "tb": 1,
+    "tf": 11.0,
+    "tfrc": None,
+    "tplc": None,
+    "tpli": None,
+    "tz": "Europe/Amsterdam",
+    "ur": None,
+    "vf": None,
+    "vi": 0.0,
+}
+
+
+async def _record_fixed_input(
+    hass: HomeAssistant, entry: MockConfigEntry, monkeypatch: pytest.MonkeyPatch
+):
+    """Drive the coordinator's recording step with one fixed input."""
+    coordinator = entry.runtime_data
+    seed(coordinator, history_before(NORMAL))
+    table = reference_table()
+    outcome = outcome_for(table, eight_interval_horizon(table), start_kwh=START_KWH)
+    monkeypatch.setattr(
+        coordinator, "_economic_value_for", lambda *_a, **_k: {"fixed": 1.5}
+    )
+    return coordinator, outcome
+
+
+async def test_the_persisted_document_for_a_fixed_input_is_golden(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The stored document must not change when the code moves."""
+    coordinator, outcome = await _record_fixed_input(
+        hass, setup_integration, monkeypatch
+    )
+
+    await coordinator._async_record_economic_evidence(
+        outcome=outcome,
+        plan=object(),
+        now=ISSUED,
+        today=NORMAL,
+        tz=ZoneInfo("Europe/Amsterdam"),
+    )
+
+    stored = coordinator.history.economic_snapshots(NORMAL)
+    assert len(stored) == 1
+    assert stored[0].to_dict() == GOLDEN_DOCUMENT
+
+
+async def test_no_outcome_or_no_plan_persists_nothing(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    coordinator, outcome = await _record_fixed_input(
+        hass, setup_integration, monkeypatch
+    )
+    tz = ZoneInfo("Europe/Amsterdam")
+
+    await coordinator._async_record_economic_evidence(
+        outcome=None, plan=object(), now=ISSUED, today=NORMAL, tz=tz
+    )
+    await coordinator._async_record_economic_evidence(
+        outcome=outcome, plan=None, now=ISSUED, today=NORMAL, tz=tz
+    )
+
+    assert coordinator.history.economic_snapshots(NORMAL) == []
+
+
+async def test_a_failing_partition_load_is_swallowed_and_nothing_is_stored(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    coordinator, outcome = await _record_fixed_input(
+        hass, setup_integration, monkeypatch
+    )
+
+    async def boom(_days):
+        raise OSError("disk gone")
+
+    monkeypatch.setattr(coordinator.history, "async_ensure_days", boom)
+
+    await coordinator._async_record_economic_evidence_safely(
+        outcome=outcome,
+        plan=object(),
+        now=ISSUED,
+        today=NORMAL,
+        tz=ZoneInfo("Europe/Amsterdam"),
+    )
+
+    assert coordinator.history.economic_snapshots(NORMAL) == []
