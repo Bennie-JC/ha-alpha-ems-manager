@@ -446,7 +446,7 @@ from .economic import (
     select_bucket_kwh,
     start_energy_at_index,
 )
-from .ems_runner import ShadowRunner
+from .ems_runner import RefreshView, ShadowRunner
 from .energy_balance import (
     COHERENCE_UNKNOWN,
     OUTCOME_SKIPPED_INCOHERENT,
@@ -9008,10 +9008,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     # -- derived values --------------------------------------------------
 
-    async def _async_run_shadow(self, now: datetime) -> None:
+    async def _async_run_shadow(self, now: datetime, view: RefreshView) -> None:
         """Run the shadow LP planner; a failure is logged and changes nothing."""
         try:
-            await self.ems_shadow.async_run(self, now)
+            await self.ems_shadow.async_run(self, now, view)
         except Exception:
             _LOGGER.debug("shadow planner failed", exc_info=True)
 
@@ -9199,7 +9199,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Refuses on every path in this release. Called unconditionally so the
         # refusal is exercised rather than merely assumed.
         await self._async_dispatch(control, now)
-        await self._async_run_shadow(now)
+        await self._async_run_shadow(
+            now,
+            RefreshView(
+                plan=plan,
+                today=today,
+                tomorrow=tomorrow,
+                tz=tz,
+                today_interval_count=baseline_today.interval_count,
+                baseline_today=baseline_today,
+                forecast_tomorrow=forecast_tomorrow,
+                pv_forecasts=pv_forecasts,
+                price_forecasts=price_forecasts,
+            ),
+        )
         # **Publish-ordering, not control. beta.39.** Two blocks of the report above
         # describe facts the write boundary has only just settled; this re-renders
         # them into the same dict before it becomes ``self.data``.
