@@ -61,6 +61,8 @@ class PlanResult:
     curtailed_kwh: float
     forced_spill_kwh: float
     simultaneous_steps: tuple[int, ...] = ()
+    # Planned kW per load and step, keyed by load name.
+    loads: dict[str, tuple[float, ...]] = field(default_factory=dict)
     raw: RawSolution | None = field(default=None, compare=False, repr=False)
 
     def to_dict(self) -> dict:
@@ -96,6 +98,7 @@ class PlanResult:
             "curtailed_kwh": self.curtailed_kwh,
             "forced_spill_kwh": self.forced_spill_kwh,
             "simultaneous_steps": list(self.simultaneous_steps),
+            "loads": {k: list(v) for k, v in self.loads.items()},
         }
 
 
@@ -158,6 +161,7 @@ def to_plan(problem: Problem, raw: RawSolution) -> PlanResult:
         curtailed_kwh=float(raw.curtailed_kwh.sum()),
         forced_spill_kwh=float(raw.forced_spill_kwh.sum()),
         simultaneous_steps=raw.simultaneous_steps,
+        loads={k: tuple(float(v) for v in a) for k, a in raw.load_kw.items()},
         raw=raw,
     )
 

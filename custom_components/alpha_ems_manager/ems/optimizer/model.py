@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ..assets.battery import BatterySpec
+from ..assets.load import LoadModule
 from ..assets.pv import InverterSpec
 from .terminal import TerminalValue
 
@@ -63,6 +64,10 @@ class Problem:
     # Effective trade hurdle (EUR per AC kWh charged from the grid, see
     # ``margins.effective_hurdle``); PV-sourced charging carries none.
     hurdle_eur_kwh: float = 0.0
+    # Flexible loads joined into the one shared LP (columns after the base
+    # columns, a signed term in each step's energy balance). Empty means the
+    # base problem, unchanged.
+    loads: Sequence[LoadModule] = ()
 
 
 @dataclass(frozen=True)
@@ -90,6 +95,8 @@ class RawSolution:
     # Dual of the SoC balance row per step (EUR per kWh of DC energy added
     # at that step). A shadow price of the final LP basis, not a guarantee.
     soc_balance_dual: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    # Planned power per load in kW per step, keyed by ``LoadSpec.name``.
+    load_kw: dict[str, np.ndarray] = field(default_factory=dict)
 
 
 def _index(problem: Problem) -> dict[str, np.ndarray]:
@@ -105,7 +112,33 @@ def _index(problem: Problem) -> dict[str, np.ndarray]:
         idx[name] = start + np.arange(k * n).reshape(k, n)
         start += k * n
     idx["terminal"] = np.array([start])  # the epigraph variable v
+    start += 1
+    # Load columns come last, so the base column order never shifts. They are
+    # keyed by load name (``load:<name>``); read results by name, not position.
+    for load in problem.loads:
+        k = len(load.variables(n))
+        idx[_load_key(load)] = start + np.arange(k)
+        start += k
     return idx
+
+
+def _load_key(load: LoadModule) -> str:
+    return f"load:{load.spec.name}"
+
+
+def _load_coeffs(load: LoadModule, n: int) -> np.ndarray:
+    """Per-variable energy coefficients (kWh per unit), shape (variables, steps).
+
+    ``contribution_kwh`` is linear in the load's variables, so unit vectors
+    give the coefficient of each variable in each step's energy balance.
+    """
+    k = len(load.variables(n))
+    out = np.zeros((k, n))
+    for j in range(k):
+        unit = [0.0] * k
+        unit[j] = 1.0
+        out[j] = np.asarray(load.contribution_kwh(unit), dtype=float)
+    return out
 
 
 def _total(index: dict[str, np.ndarray]) -> int:
@@ -130,6 +163,21 @@ def _validate(problem: Problem) -> None:
     t = problem.terminal
     if t is not None and abs(t.usable_kwh - b.usable_kwh) > 1e-9:
         raise ValueError("terminal.usable_kwh must equal battery.usable_kwh")
+    names: set[str] = set()
+    for load in problem.loads:
+        name = load.spec.name
+        if name in names:
+            raise ValueError(f"duplicate load name {name!r}")
+        names.add(name)
+        if load.spec.steps != n:
+            raise ValueError(f"load {name!r} has {load.spec.steps} steps, need {n}")
+        if abs(load.spec.step_hours - problem.step_h) > 1e-12:
+            raise ValueError(f"load {name!r} step_hours must equal step_h")
+        k = len(load.variables(n))
+        if k != len(load.bounds(n)):
+            raise ValueError(f"load {name!r}: variables and bounds differ in length")
+        if len(load.contribution_kwh([0.0] * k)) != n:
+            raise ValueError(f"load {name!r}: contribution must have length {n}")
 
 
 def _objective(problem: Problem, index: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
@@ -200,6 +248,12 @@ def build_and_solve(
     # v is only free when a terminal value is present; otherwise fixed at 0.
     lb[idx["terminal"]] = -inf if problem.terminal is not None else 0.0
     ub[idx["terminal"]] = inf if problem.terminal is not None else 0.0
+    load_coeffs: list[np.ndarray] = []
+    for load in problem.loads:
+        cols = idx[_load_key(load)]
+        for c, (lo_kw, hi_kw) in zip(cols, load.bounds(n), strict=True):
+            lb[c], ub[c] = lo_kw, hi_kw
+        load_coeffs.append(_load_coeffs(load, n))
 
     terms = _objective(problem, idx)
     cost = sum(terms.values())
@@ -228,6 +282,13 @@ def build_and_solve(
             *dcols,
         ]
         vals = [1.0] * len(ccols) + [1.0, -1.0, -1.0, 1.0] + [-1.0] * len(dcols)
+        # A load's energy is a grid-side sink like ``load_kwh`` (left-hand
+        # side, same sign as the charge columns).
+        for mod, coef in zip(problem.loads, load_coeffs, strict=True):
+            for j, c in enumerate(idx[_load_key(mod)]):
+                if coef[j, t] != 0.0:
+                    cols.append(int(c))
+                    vals.append(float(coef[j, t]))
         h.addRow(-load[t], -load[t], len(cols), cols, vals)
         if problem.hurdle_eur_kwh > 0:
             # grid_charge >= charge_ac - pv_used (the part PV does not cover)
@@ -274,6 +335,16 @@ def build_and_solve(
                 [int(idx["terminal"][0]), int(idx["soc"][-1])],
                 [1.0, -slope],
             )
+    # Load linking rows join the same model: still exactly one ``run`` per cycle.
+    for load in problem.loads:
+        for row in load.rows(n, int(idx[_load_key(load)][0])):
+            h.addRow(
+                row.lower,
+                row.upper,
+                len(row.columns),
+                [int(c) for c in row.columns],
+                list(row.coeffs),
+            )
     h.run()
     status = _model_status(h)
     if status == "Time limit reached":
@@ -301,4 +372,11 @@ def build_and_solve(
         term_values={k: float(v @ x) for k, v in terms.items()},
         simultaneous_steps=tuple(int(i) for i in np.flatnonzero(both)),
         soc_balance_dual=np.asarray(h.getSolution().row_dual, dtype=float)[soc_rows],
+        load_kw={
+            load.spec.name: np.asarray(
+                load.contribution_kwh(list(x[idx[_load_key(load)]])), dtype=float
+            )
+            / dt
+            for load in problem.loads
+        },
     )
