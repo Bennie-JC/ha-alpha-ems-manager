@@ -29,6 +29,11 @@ from .const import (
 from .ems.assets.battery import BatterySpec, EfficiencyBand
 from .ems.assets.pv import InverterSpec
 from .ems.execution.translate import ACTION_CHARGE, RowSpec
+from .ems.forecast.battery_learn import (
+    CAPACITY_FRAC_RANGE,
+    ROUND_TRIP_RANGE,
+    STANDBY_W_RANGE,
+)
 from .ems.forecast.types import ForecastSeries
 from .ems.optimizer.model import Problem
 from .ems.planner.loop import PlannerInputs
@@ -71,6 +76,11 @@ class BridgeSnapshot:
     # integration already holds the finished import and export prices.
     import_prices: tuple[float, ...] | None = None
     export_prices: tuple[float, ...] | None = None
+    # Learned battery model (None: use the configured value). Round trip is a
+    # fraction; each value is used only inside the learner's range constants.
+    battery_standby_w: float | None = None
+    battery_round_trip_learned: float | None = None
+    battery_capacity_learned_kwh: float | None = None
 
 
 @dataclass(frozen=True)
@@ -99,6 +109,10 @@ def _slice(series: ForecastSeries, start: datetime, steps: int) -> list[float] |
     return [float(v) for v in series.p50[off : off + steps]]
 
 
+def _in_range(value: Any, lo: float, hi: float) -> bool:
+    return _fin(value) and lo <= value <= hi
+
+
 def _battery(snap: BridgeSnapshot) -> BatterySpec | None:
     cap = snap.battery_capacity_kwh
     chg, dis = snap.battery_max_charge_kw, snap.battery_max_discharge_kw
@@ -108,6 +122,17 @@ def _battery(snap: BridgeSnapshot) -> BatterySpec | None:
         return None
     if not 0 < rt <= 100:
         return None
+    standby_kw = 0.0
+    if _in_range(snap.battery_standby_w, *STANDBY_W_RANGE):
+        standby_kw = snap.battery_standby_w / 1000.0
+    if _in_range(snap.battery_round_trip_learned, *ROUND_TRIP_RANGE):
+        rt = snap.battery_round_trip_learned * 100.0
+    if cap > 0 and _in_range(
+        snap.battery_capacity_learned_kwh,
+        CAPACITY_FRAC_RANGE[0] * cap,
+        CAPACITY_FRAC_RANGE[1] * cap,
+    ):
+        cap = snap.battery_capacity_learned_kwh
     eta = math.sqrt(rt / 100.0)
     try:
         return BatterySpec(
@@ -117,6 +142,7 @@ def _battery(snap: BridgeSnapshot) -> BatterySpec | None:
             max_charge_kw=chg,
             max_discharge_kw=dis,
             bands=(EfficiencyBand(max(chg, dis), eta, eta),),
+            standby_kw=standby_kw,
         )
     except ValueError:
         return None
@@ -241,8 +267,12 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
     def g(name: str, default: Any = None) -> Any:
         return getattr(coordinator, name, default)
 
+    learned = g("learned_battery")
     return BridgeSnapshot(
         now=now,
+        battery_standby_w=getattr(learned, "standby_w", None),
+        battery_round_trip_learned=getattr(learned, "round_trip", None),
+        battery_capacity_learned_kwh=getattr(learned, "capacity_kwh", None),
         soc_kwh=g("soc_kwh"),
         battery_capacity_kwh=c("battery_capacity_kwh"),
         battery_min_soc_percent=c("battery_min_soc_percent", 0.0),

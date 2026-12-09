@@ -26,6 +26,7 @@ __init__.py::async_remove_entry::async_remove storage runs only when the user re
 alphaess_adapter.py::async_execute::async_call service the only actuator write; capability check, executable-set check and dispatch value check refuse first
 coordinator.py::AlphaEmsCoordinator._async_store_site_selection::async_update_entry config stores the chosen site in options; no actuator effect
 coordinator.py::AlphaEmsCoordinator._fire_lifecycle::async_fire event campaign lifecycle event on the bus; informational only
+coordinator.py::AlphaEmsCoordinator.async_learn_battery::async_save storage schedules a delayed write of the learned battery estimate in our own learned-state store; no actuator effect
 ems_store.py::EmsLearnedStore.async_flush::async_save storage writes our own learned-state store; no actuator effect
 ems_store.py::EmsLearnedStore.async_remove::async_remove storage method sharing the name; deletes our own store on entry removal
 ems_store.py::EmsLearnedStore.async_save::async_delay_save storage delayed write of our own learned-state store
