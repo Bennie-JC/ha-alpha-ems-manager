@@ -1,0 +1,79 @@
+# EMS-NG safety checklist
+
+This checklist lists every write-like call in `custom_components/alpha_ems_manager/`.
+`tests/test_ems_write_sites.py` scans the package by AST, by called attribute
+name, and fails when a site is missing from the block below or when a block
+entry has no site. An issue that adds a write site updates the block in the
+same pull request.
+
+Classes: `service` = `async_call`; `storage` = `async_save`, `async_delay_save`,
+`async_remove`; `config` = `async_update_entry`; `event` = `async_fire`.
+`async_write_ha_state` only publishes entity state and is excluded.
+Ids are `path::function::callname`; the scan classifies by name, so a
+harmless method that shares a name is listed too and its guard says so.
+
+## 1. Write sites
+
+Each line of the block is `id class guard`. The guard column says what stands
+between the call and the effect. Who may call: only the code path named in the
+id. Behaviour in shadow mode: no `service` site runs; the other classes keep
+their ordinary behaviour (learned state, logbook entries) and never touch the
+inverter.
+
+<!-- write-sites
+__init__.py::_migrate_2_1_to_2_2::async_update_entry config one-off options schema migration at setup; touches options only
+__init__.py::async_remove_entry::async_remove storage runs only when the user removes the config entry; deletes our own stores
+alphaess_adapter.py::async_execute::async_call service the only actuator write; capability check, executable-set check and dispatch value check refuse first
+coordinator.py::AlphaEmsCoordinator._async_store_site_selection::async_update_entry config stores the chosen site in options; no actuator effect
+coordinator.py::AlphaEmsCoordinator._fire_lifecycle::async_fire event campaign lifecycle event on the bus; informational only
+ems_store.py::EmsLearnedStore.async_flush::async_save storage writes our own learned-state store; no actuator effect
+ems_store.py::EmsLearnedStore.async_remove::async_remove storage method sharing the name; deletes our own store on entry removal
+ems_store.py::EmsLearnedStore.async_save::async_delay_save storage delayed write of our own learned-state store
+history_store.py::ForecastHistoryStore.async_drop_empty_months::async_remove storage deletes empty history partitions of our own store
+history_store.py::ForecastHistoryStore.async_remove::async_remove storage deletes our own history store on entry removal
+history_store.py::ForecastHistoryStore.async_save_now::async_save storage immediate write of our own history store
+history_store.py::ForecastHistoryStore.schedule_save::async_delay_save storage delayed write of our own history store
+sensor.py::AlphaEmsSensor._file_activity::async_fire event logbook entry only; informational
+solcast_source.py::read_facts::async_call service read-only query action with return_response; no state change
+solcast_source.py::read_forecast::async_call service read-only query action with return_response; no state change
+storage.py::LearningStore.async_remove::async_remove storage method sharing the name; deletes our own store on entry removal
+storage.py::LearningStore.async_save_now::async_save storage immediate write of our own learning store
+storage.py::LearningStore.schedule_save::async_delay_save storage delayed write of our own learning store
+-->
+
+`ems/` and `ems_runner.py` have no `service` site. A `Store` import is allowed
+only in `storage.py`, `history_store.py` and `ems_store.py`.
+
+## 2. Default-off flags
+
+- Steering defaults to `legacy_dp`; the LP path (`ems_lp`) is opt-in.
+- Shadow mode plans and compares only; it never reaches the adapter.
+
+## 3. Shadow guarantees
+
+- Shadow mode performs zero actuator writes: no `service` site other than the
+  adapter exists, and the adapter is not reachable from the shadow runner.
+- The existing guards in `tests/test_phase_four_boundaries.py`,
+  `tests/test_capability_mutations.py` and `tests/test_safe_discharge_clamp.py`
+  pin the set of modules that call services.
+
+## 4. Fallback chain
+
+LP, then DP, then the inverter's own mode.
+
+- LP steering goes through the existing admission path; it may write only
+  what the adapter lets through.
+- DP is the legacy planner; it writes through the same adapter.
+- The inverter's own mode needs no write from us; on failure we stop writing.
+
+## 5. Privacy guards
+
+- No household data in the repository, raw or derived; the repository is public.
+- Private runs read their input from outside the repository and the twin
+  output guard rejects entity-like strings and oversized output.
+- Calibration and private data are never committed (lesson fd8e09e5).
+- This checklist names no entity ids; a test enforces it.
+
+## 6. Release gate
+
+A merge to `main` happens only after the director has explicitly approved it. Nothing from the program branch merges to `main` automatically.

@@ -1,0 +1,110 @@
+"""Tariff options on the economics page: defaults, validation, no side effects."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+import voluptuous as vol
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.alpha_ems_manager.const import (
+    CONF_ENERGY_TAX_EUR_KWH,
+    CONF_EXPORT_TAX_REFUND_EUR_KWH,
+    CONF_TARIFF_RULES_FROM,
+    CONFIG_ENTRY_VERSION,
+)
+
+TARIFF_KEYS = {
+    CONF_TARIFF_RULES_FROM,
+    CONF_ENERGY_TAX_EUR_KWH,
+    CONF_EXPORT_TAX_REFUND_EUR_KWH,
+}
+
+
+async def open_economics(hass: HomeAssistant, entry_id: str) -> dict[str, Any]:
+    result = await hass.config_entries.options.async_init(entry_id)
+    return await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "economics"}
+    )
+
+
+async def submit(hass: HomeAssistant, entry_id: str, **tariff: Any) -> dict[str, Any]:
+    form = await open_economics(hass, entry_id)
+    return await hass.config_entries.options.async_configure(form["flow_id"], tariff)
+
+
+async def test_form_shows_the_three_fields_with_defaults(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    assert not TARIFF_KEYS & set(setup_integration.options)
+    form = await open_economics(hass, setup_integration.entry_id)
+    assert form["type"] is FlowResultType.FORM
+    schema = form["data_schema"].schema
+    assert {str(k) for k in schema} >= TARIFF_KEYS
+    defaults = {str(k): k.default() for k in schema if k.default is not vol.UNDEFINED}
+    assert defaults[CONF_TARIFF_RULES_FROM] == ""
+    assert defaults[CONF_ENERGY_TAX_EUR_KWH] == 0.0
+    assert defaults[CONF_EXPORT_TAX_REFUND_EUR_KWH] == 0.0
+
+
+async def test_saving_untouched_stores_the_defaults(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await submit(hass, setup_integration.entry_id)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    options = setup_integration.options
+    assert options[CONF_TARIFF_RULES_FROM] == ""
+    assert options[CONF_ENERGY_TAX_EUR_KWH] == 0.0
+    assert options[CONF_EXPORT_TAX_REFUND_EUR_KWH] == 0.0
+    assert setup_integration.version == CONFIG_ENTRY_VERSION
+
+
+async def test_valid_values_are_stored(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await submit(
+        hass,
+        setup_integration.entry_id,
+        tariff_rules_from="2027-01-01",
+        energy_tax_eur_kwh=0.1228,
+        export_tax_refund_eur_kwh=0.05,
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options[CONF_TARIFF_RULES_FROM] == "2027-01-01"
+    assert setup_integration.options[CONF_ENERGY_TAX_EUR_KWH] == 0.1228
+
+
+@pytest.mark.parametrize("bad", ["2027-13-01", "tomorrow", "01-01-2027"])
+async def test_malformed_date_is_rejected(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, bad: str
+) -> None:
+    before = dict(setup_integration.options)
+    result = await submit(hass, setup_integration.entry_id, tariff_rules_from=bad)
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"]["base"] == "invalid_date"
+    assert dict(setup_integration.options) == before
+
+
+@pytest.mark.parametrize(
+    "field", [CONF_ENERGY_TAX_EUR_KWH, CONF_EXPORT_TAX_REFUND_EUR_KWH]
+)
+@pytest.mark.parametrize("date_value", ["", "2027-01-01"])
+async def test_negative_tax_is_rejected(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    field: str,
+    date_value: str,
+) -> None:
+    before = dict(setup_integration.options)
+    result = await submit(
+        hass,
+        setup_integration.entry_id,
+        tariff_rules_from=date_value,
+        **{field: -0.01},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"]["base"] == "invalid_tax"
+    assert dict(setup_integration.options) == before
