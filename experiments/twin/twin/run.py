@@ -15,6 +15,7 @@ import pandas as pd
 from .accounting import breakdown_markdown, build_accounting
 from .battery import BatteryParams
 from .calibration import NONE_LABEL, battery_params, load_calibration
+from .scenarios import SCENARIOS, apply_scenario
 from .realdata import forecast_quality
 from .loaders import load_data
 from .pvarray import parse_pv_arrays
@@ -148,6 +149,7 @@ def main(argv=None) -> int:
     ap.add_argument("--load-error-scale", type=float, default=1.0, help="multiplier on the load forecast error")
     ap.add_argument("--annual-load-kwh", type=float, default=3500.0)
     ap.add_argument("--scenario", default="2027", choices=["2026", "2027"])
+    ap.add_argument("--price-scenario", choices=SCENARIOS, help="named spot-price transform A-E (default: none = unchanged spot series)")
     ap.add_argument("--strategies", default=",".join(DEFAULT_STRATEGIES))
     ap.add_argument("--out", required=True)
     ap.add_argument("--capacity-kwh", type=float)
@@ -190,6 +192,8 @@ def main(argv=None) -> int:
         quality = forecast_quality(frame)  # frame.attrs survive the year slice
     if args.window:
         frame = frame.loc[args.window.split(":")[0] : args.window.split(":")[1]]
+    if args.price_scenario:
+        frame = apply_scenario(frame, args.price_scenario)
     battery = battery_params(cal)
     over = {k: v for k, v in {"capacity_kwh": args.capacity_kwh, "degradation_eur_kwh": args.degradation_eur_kwh}.items() if v is not None}
     if args.power_kw is not None:
@@ -234,6 +238,7 @@ def main(argv=None) -> int:
     summary = {
         "calibration": cal.label if cal else NONE_LABEL,  # sha256 of the calibration file used
         "scenario": args.scenario,
+        **({"price_scenario": args.price_scenario} if args.price_scenario else {}),  # absent = output as before
         "forecast": {
             "pv_error_mode": args.pv_error_mode, "pv_error_scale": args.pv_error_scale,
             "pv_shape_mix": args.pv_shape_mix, "load_error_mode": args.load_error_mode,
