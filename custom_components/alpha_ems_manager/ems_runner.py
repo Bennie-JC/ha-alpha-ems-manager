@@ -191,6 +191,8 @@ class ShadowRunner:
     timings: SolveTimings = field(default_factory=SolveTimings)
     last_outcome: PlannerOutcome | None = None
     last_reason: str | None = None
+    #: Trigger of the last replan that actually ran (closed set, see loop.py).
+    last_trigger: str | None = None
     comparisons: deque[Comparison] = field(default_factory=lambda: deque(maxlen=96))
     #: ``no_dp_plan``, ``misaligned``, ``error`` or ``None``.
     last_comparison_skip: str | None = None
@@ -207,6 +209,8 @@ class ShadowRunner:
             self.loop.step, now, result.inputs
         )
         self.last_outcome = outcome
+        if outcome.trigger is not None:
+            self.last_trigger = outcome.trigger
         if outcome.status != "idle":
             status = (
                 outcome.status
@@ -262,8 +266,42 @@ class ShadowRunner:
             problem.export_price[k : k + n],
             v,
         )
-        self.comparisons.append(comparison_for_insight(record, v))
+        comparison = comparison_for_insight(record, v)
+        self.comparisons.append(comparison)
         self.last_comparison_skip = None
+        _LOGGER.info(
+            "EMS shadow DP vs LP: steps=%d delta_eur=%.4f dp_net_eur=%.4f "
+            "lp_net_eur=%.4f",
+            n,
+            comparison.delta_eur,
+            comparison.a_net_eur,
+            comparison.b_net_eur,
+        )
+
+    def diagnostics(self) -> dict[str, Any] | None:
+        """Numbers and closed-enum strings only; ``None`` before any run."""
+        outcome = self.last_outcome
+        if outcome is None:
+            return None
+        return {
+            "timings": self.timings.summary(),
+            "last_status": outcome.status,
+            "last_trigger": self.last_trigger,
+            "last_input_reason": self.last_reason,
+            "last_comparison_skip": self.last_comparison_skip,
+            "comparisons": [
+                {
+                    "dp_net_eur": c.a_net_eur,
+                    "lp_net_eur": c.b_net_eur,
+                    "delta_eur": c.delta_eur,
+                    "dp_end_soc_kwh": c.a_end_soc_kwh,
+                    "lp_end_soc_kwh": c.b_end_soc_kwh,
+                    "soc_price_eur_kwh": c.soc_price_eur_kwh,
+                    "label": c.label,
+                }
+                for c in self.comparisons
+            ],
+        }
 
 
 SOURCE_LP = "lp"
