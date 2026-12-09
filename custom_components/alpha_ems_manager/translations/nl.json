@@ -253,6 +253,20 @@
       }
     },
     "sensor": {
+      "ng_decision_reason": {
+        "name": "Beslisreden",
+        "state": {
+          "charge_cheap_vs_future": "Laden: de prijs is laag ten opzichte van de verwachte toekomstige waarde",
+          "charge_pv_surplus": "Laden met overtollige zonnestroom",
+          "discharge_high_price": "Ontladen: de prijs is hoger dan de waarde van de opgeslagen energie",
+          "hold_value_above_price": "Vasthouden: opgeslagen energie is meer waard dan de huidige prijs",
+          "hold_no_spread": "Vasthouden: geen zinvol prijsverschil",
+          "curtail_negative_price": "Zonnestroom begrenzen: de terugleverprijs is negatief",
+          "curtail_export_limit": "Zonnestroom begrenzen: de terugleverlimiet is bereikt",
+          "curtail_no_room": "Zonnestroom begrenzen: geen plek voor de energie",
+          "limited_by_soc_bound": "Beperkt door de laadgrenzen van de batterij"
+        }
+      },
       "control_state": {
         "name": "Regelstatus",
         "state": {
