@@ -19,6 +19,7 @@ from custom_components.alpha_ems_manager.ems.forecast.battery_learn import (
     BatteryEstimate,
 )
 from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
+from custom_components.alpha_ems_manager.ems_runtime import learned as learned_mod
 from custom_components.alpha_ems_manager.ems_store import EmsLearnedStore
 from custom_components.alpha_ems_manager.quarter import QuarterResult
 
@@ -194,7 +195,7 @@ async def test_learning_the_battery_survives_a_later_quarter_save(
         coordinator.config, battery_capacity_kwh=10.0
     )
     estimate = BatteryEstimate(standby_w=30.0, round_trip=0.9, capacity_kwh=9.0)
-    with patch.object(coordinator_module, "estimate", return_value=estimate):
+    with patch.object(learned_mod, "estimate", return_value=estimate):
         await coordinator.async_learn_battery()
     coordinator._ingest([_quarter(1.0)], [])
     assert await hass.config_entries.async_unload(setup_integration.entry_id)

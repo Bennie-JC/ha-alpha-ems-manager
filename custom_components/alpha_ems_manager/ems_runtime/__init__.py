@@ -1,0 +1,25 @@
+"""EMS-NG runtime glue moved out of the coordinator (re-exports only)."""
+
+from .hooks import (
+    EmsHooks,
+    fire_finalised_quarter,
+    fire_refresh,
+    register_finalised_quarter,
+    register_refresh,
+)
+from .learned import learn_battery, persist_learned, schedule_battery_learning
+from .shadow import live_targets, run_shadow, sync_fallback_issues
+
+__all__ = [
+    "EmsHooks",
+    "fire_finalised_quarter",
+    "fire_refresh",
+    "learn_battery",
+    "live_targets",
+    "persist_learned",
+    "register_finalised_quarter",
+    "register_refresh",
+    "run_shadow",
+    "schedule_battery_learning",
+    "sync_fallback_issues",
+]
