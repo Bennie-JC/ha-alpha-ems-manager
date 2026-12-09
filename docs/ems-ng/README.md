@@ -12,6 +12,8 @@ Architecture and rollout rules: [`docs/EMS_NG_ARCHITECTURE.md`](../EMS_NG_ARCHIT
 of the day-to-day development; `main` is only merged *into* this branch to
 keep it current.
 
+Write sites and the release gate: [`SAFETY_CHECKLIST.md`](SAFETY_CHECKLIST.md).
+
 ## Digital twin
 
 The digital twin lives in `experiments/twin/`: the privacy guard, east-west PV,
