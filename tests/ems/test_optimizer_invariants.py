@@ -1,0 +1,172 @@
+"""Optimizer invariants on synthetic days, plus an exact brute-force cross-check."""
+
+from __future__ import annotations
+
+from itertools import pairwise
+
+import numpy as np
+import pytest
+
+from custom_components.alpha_ems_manager.ems.assets.battery import (
+    BatterySpec,
+    EfficiencyBand,
+)
+from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
+from custom_components.alpha_ems_manager.ems.optimizer import (
+    Problem,
+    TerminalValue,
+    build_and_solve,
+)
+from custom_components.alpha_ems_manager.ems.tariffs import (
+    TariffRules,
+    quarter_prices,
+)
+
+from .fixtures import synthetic as syn
+
+INV = InverterSpec(max_ac_kw=5.0, curtail_supported=False)
+
+
+def _day_problem(seed: int, days: int = 1, *, wear: float = 0.0, **kw) -> Problem:
+    n = syn.STEPS_PER_DAY * days
+    battery = BatterySpec(wear_eur_per_dc_kwh=wear)
+    imp, exp = quarter_prices(
+        syn.prices(seed, days, **kw), TariffRules(energy_tax=0.10)
+    )
+    return Problem(
+        steps=n,
+        step_h=syn.STEP_H,
+        import_price=imp,
+        export_price=exp,
+        load_kwh=syn.load(seed + 1, days),
+        pv_kwh=syn.pv(seed + 2, days, cloud=0.3),
+        battery=battery,
+        inverter=INV,
+        soc0_kwh=5.0,
+        terminal=TerminalValue.constant(battery.usable_kwh, 0.10),
+    )
+
+
+def test_fixtures_deterministic() -> None:
+    for gen in (syn.prices, syn.pv, syn.load):
+        assert gen(7, 2) == gen(7, 2)
+    assert syn.prices(1) != syn.prices(2)
+    assert syn.toy_case(3) == syn.toy_case(3)
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_balance_and_soc_bounds(seed: int) -> None:
+    p = _day_problem(seed, days=2, wear=0.02)
+    s = build_and_solve(p)
+    lhs = np.asarray(p.load_kwh) + s.charge_ac_kwh + s.export_kwh + s.forced_spill_kwh
+    rhs = s.import_kwh + s.pv_used_kwh + s.discharge_ac_kwh
+    assert np.max(np.abs(lhs - rhs)) < 1e-6
+    b = p.battery
+    assert s.soc_kwh.min() >= b.capacity_kwh * b.min_soc_frac - 1e-7
+    assert s.soc_kwh.max() <= b.capacity_kwh * b.max_soc_frac + 1e-7
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_no_simultaneous_charge_discharge_with_wear(seed: int) -> None:
+    s = build_and_solve(_day_problem(seed, days=2, wear=0.02))
+    assert s.simultaneous_steps == ()
+
+
+def test_terminal_value_monotone() -> None:
+    ends = []
+    for slope in (0.0, 0.08, 0.16, 0.30, 0.60):
+        p = _day_problem(11, wear=0.02)
+        p = Problem(
+            **{
+                **p.__dict__,
+                "terminal": TerminalValue.constant(p.battery.usable_kwh, slope),
+            }
+        )
+        ends.append(build_and_solve(p).end_soc_kwh)
+    assert all(b >= a - 1e-7 for a, b in pairwise(ends))
+    assert ends[-1] > ends[0] + 1.0
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_tariff_sanity(seed: int) -> None:
+    market = syn.prices(seed, 2, negative_midday=-0.04)
+    imp, exp = quarter_prices(market, TariffRules(energy_tax=0.10))
+    assert len(imp) == len(exp) == len(market)
+    assert all(i >= e for i, e in zip(imp, exp, strict=True))
+    assert min(exp) < 0  # negative market prices are not clamped
+
+
+def test_sunny_days_keep_room_before_negative_window() -> None:
+    days = 3
+    n = syn.STEPS_PER_DAY * days
+    battery = BatterySpec(wear_eur_per_dc_kwh=0.01)
+    imp, exp = quarter_prices(
+        syn.prices(5, days, negative_midday=-0.08), TariffRules(energy_tax=0.10)
+    )
+    p = Problem(
+        steps=n,
+        step_h=syn.STEP_H,
+        import_price=imp,
+        export_price=exp,
+        load_kwh=syn.load(6, days),
+        pv_kwh=syn.pv(7, days, peak_kwh=1.2, cloud=[0.0, 0.1, 0.0]),
+        battery=battery,
+        inverter=INV,
+        soc0_kwh=battery.capacity_kwh * battery.max_soc_frac,
+        terminal=TerminalValue.constant(battery.usable_kwh, 0.10),
+    )
+    s = build_and_solve(p)
+    full = battery.capacity_kwh * battery.max_soc_frac
+    for d in range(days):
+        start = d * syn.STEPS_PER_DAY + int(11 / syn.STEP_H)
+        # SoC at the end of the step before the negative-price window opens
+        assert s.soc_kwh[start - 1] < full - 1.0, f"day {d} battery full"
+
+
+def _brute_force(case: dict) -> float:
+    """Exact DP over the 0.5 kWh SoC grid; includes the terminal term."""
+    grid = [0.5 * k for k in range(5)]  # 0..2 kWh
+    inf = float("inf")
+    best = {s: (0.0 if s == case["soc0_kwh"] else inf) for s in grid}
+    for t in range(len(case["load_kwh"])):
+        nxt = dict.fromkeys(grid, inf)
+        for s, c in best.items():
+            if c == inf:
+                continue
+            for s2 in grid:
+                if abs(s2 - s) > 1.0 + 1e-12:
+                    continue
+                net = case["load_kwh"][t] - case["pv_kwh"][t] + (s2 - s)
+                price = case["import_price"][t] if net >= 0 else case["export_price"][t]
+                nxt[s2] = min(nxt[s2], c + price * net)
+        best = nxt
+    return min(c - case["slope"] * s for s, c in best.items())
+
+
+@pytest.mark.parametrize("seed", range(50))
+def test_lp_matches_brute_force(seed: int) -> None:
+    case = syn.toy_case(seed)
+    battery = BatterySpec(
+        capacity_kwh=2.0,
+        min_soc_frac=0.0,
+        max_soc_frac=1.0,
+        max_charge_kw=1.0,
+        max_discharge_kw=1.0,
+        bands=(EfficiencyBand(1.0, 1.0, 1.0),),
+    )
+    p = Problem(
+        steps=len(case["load_kwh"]),
+        step_h=1.0,
+        import_price=case["import_price"],
+        export_price=case["export_price"],
+        load_kwh=case["load_kwh"],
+        pv_kwh=case["pv_kwh"],
+        battery=battery,
+        inverter=InverterSpec(max_ac_kw=10.0, curtail_supported=False),
+        soc0_kwh=case["soc0_kwh"],
+        terminal=TerminalValue.constant(2.0, case["slope"]),
+    )
+    lp = build_and_solve(p).objective
+    dp = _brute_force(case)
+    assert lp <= dp + 1e-7
+    assert dp - lp <= 0.01
