@@ -253,6 +253,20 @@
       }
     },
     "sensor": {
+      "ng_decision_reason": {
+        "name": "Decision reason",
+        "state": {
+          "charge_cheap_vs_future": "Charging: the price is low compared to the expected future value",
+          "charge_pv_surplus": "Charging from surplus solar power",
+          "discharge_high_price": "Discharging: the price is higher than the stored energy is worth",
+          "hold_value_above_price": "Holding: stored energy is worth more than the current price",
+          "hold_no_spread": "Holding: no worthwhile price difference",
+          "curtail_negative_price": "Curtailing solar: the export price is negative",
+          "curtail_export_limit": "Curtailing solar: the export limit is reached",
+          "curtail_no_room": "Curtailing solar: nowhere to put the energy",
+          "limited_by_soc_bound": "Limited by the battery charge limits"
+        }
+      },
       "control_state": {
         "name": "Control State",
         "state": {
