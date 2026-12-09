@@ -7,14 +7,18 @@ import of, and no path to, the dispatch, adapter or control modules.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
+from .ems.execution.steering import Steering, parse_steering
+from .ems.execution.translate import ACTION_CHARGE, RowSpec, plan_to_quarter_rows
 from .ems.forecast.types import ForecastSeries
 from .ems.optimizer.result import solve_plan
+from .ems.planner.fallback import FallbackChain
 from .ems.planner.loop import PlannerLoop, PlannerOutcome
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
 from .ems_bridge import OK, BridgeSnapshot, build_problem_inputs
@@ -177,3 +181,106 @@ class ShadowRunner:
             )
             self.timings.record(outcome.solve_ms, status)
         return outcome
+
+
+SOURCE_LP = "lp"
+SOURCE_DP = "dp"
+#: Same intent the legacy publication uses for a grid charge.
+LP_INTENT = "grid_charge"
+LP_STALE_MINUTES = 30
+
+
+def _lp_plan_id(window_start: datetime) -> str:
+    digest = hashlib.sha256(f"lp|{window_start.isoformat()}".encode()).hexdigest()
+    return digest[:16]
+
+
+def lp_target(
+    rows: Iterable[RowSpec],
+    now: datetime,
+    reserve_floor_kwh: float,
+) -> dict[str, Any] | None:
+    """Return a published-target dict from the executable charge rows, or ``None``.
+
+    The dict has the shape ``execution.parse_target`` reads, so the unchanged
+    admission path and safety layers see it like any legacy target. Rows that are
+    not executable stay in the schedule marked as such and never become commands.
+    """
+    rows = tuple(rows)
+    executable = [r for r in rows if r.action == ACTION_CHARGE and not r.not_executable]
+    if not executable:
+        return None
+    start, end = executable[0].start, executable[-1].end
+    schedule = [r.as_dict() for r in rows if start <= r.start < end]
+    energy = sum(r.battery_kwh for r in executable)
+    hours = (end - start).total_seconds() / 3600.0
+    first = executable[0]
+    return {
+        "plan_id": _lp_plan_id(start),
+        "campaign_id": None,
+        "campaign_end": None,
+        "intent": LP_INTENT,
+        "purpose": LP_INTENT,
+        "compelled_kwh": None,
+        "window_start": start.isoformat(),
+        "window_end": end.isoformat(),
+        "issued_at": now.isoformat(),
+        "stale_after": (now + timedelta(minutes=LP_STALE_MINUTES)).isoformat(),
+        "battery_target_kwh": round(energy, 3),
+        "grid_target_kwh": None,
+        "desired_grid_kw": round(first.desired_grid_kw, 3),
+        "average_power_kw": round(energy / hours, 3) if hours > 0 else 0.0,
+        "first_power_kw": round(first.battery_kwh / 0.25, 3),
+        "reserve_floor_kwh": max(0.0, reserve_floor_kwh),
+        "charge_source": "grid",
+        "quarter_schedule": schedule,
+        "plan_source": SOURCE_LP,
+    }
+
+
+class LiveSelector:
+    """Chooses between the legacy targets and the LP's, never sends anything.
+
+    Only data goes in and out: the result is fed by the coordinator to the same
+    publication and admission path the legacy plan uses.
+    """
+
+    def __init__(self) -> None:
+        self.chain = FallbackChain()
+        self.source: str = SOURCE_DP
+        self.reason: str | None = None
+
+    def select(
+        self,
+        steering: object,
+        outcome: PlannerOutcome | None,
+        legacy: tuple[dict[str, Any], ...],
+        now: datetime,
+        reserve_floor_kwh: float = 0.0,
+        previous: Mapping[Any, dict[str, Any]] | None = None,
+        revision: Any = None,
+    ) -> tuple[dict[str, Any], ...]:
+        """Return the targets to publish; the legacy ones on any doubt."""
+        self.source, self.reason = SOURCE_DP, None
+        try:
+            if parse_steering(steering) is not Steering.EMS_LP:
+                return legacy
+            choice = self.chain.update(steering, outcome, bool(legacy))
+            self.reason = str(choice.reason)
+            if choice.source != SOURCE_LP or outcome is None or outcome.plan is None:
+                return legacy
+            target = lp_target(
+                plan_to_quarter_rows(outcome.plan, now), now, reserve_floor_kwh
+            )
+            if target is None:
+                return legacy
+            if revision is not None:
+                target["revision"] = revision(
+                    (previous or {}).get(target["plan_id"]), target
+                )
+            self.source = SOURCE_LP
+            return (target,)
+        except Exception:
+            _LOGGER.debug("live selector failed; legacy targets stay", exc_info=True)
+            self.source, self.reason = SOURCE_DP, "selector_error"
+            return legacy

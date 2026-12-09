@@ -154,6 +154,7 @@ from .const import (
     CONF_PV_POWER_ENTITY,
     CONF_SELECTED_SOLCAST_SITE_IDS,
     CONF_SOLCAST_ENTRY_ID,
+    CONF_STEERING,
     CONF_USE_PV_FORECAST,
     CONTROL_EXECUTABLE_ACTIONS,
     CONTROL_EXECUTION_AVAILABLE,
@@ -188,6 +189,7 @@ from .const import (
     DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     DEFAULT_GRID_POWER_SIGN,
     DEFAULT_MINIMUM_TRADE_GAIN_EUR,
+    DEFAULT_STEERING,
     DISPATCH_LIMIT_NONE,
     DISPATCH_POWER_DEADBAND_KW,
     ECONOMIC_ACTION_CURTAIL,
@@ -385,6 +387,7 @@ from .const import (
     SHORTFALL_QUARTER_EXPIRED,
     SHORTFALL_SENSOR_INCOHERENCE,
     SHORTFALL_TARGET_REACHED,
+    STEERING_EMS_LP,
     STOP_SCOPE_ABORT,
     STOP_SCOPE_CAMPAIGN,
     STOP_SCOPE_ROW,
@@ -446,7 +449,7 @@ from .economic import (
     select_bucket_kwh,
     start_energy_at_index,
 )
-from .ems_runner import RefreshView, ShadowRunner
+from .ems_runner import LiveSelector, RefreshView, ShadowRunner
 from .energy_balance import (
     COHERENCE_UNKNOWN,
     OUTCOME_SKIPPED_INCOHERENT,
@@ -1898,6 +1901,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.execution_targets: tuple[dict[str, Any], ...] = ()
         #: Shadow LP runner (plans, never sends); see ``ems_runner``.
         self.ems_shadow = ShadowRunner()
+        #: Picks the LP's targets when steering is ``ems_lp``; data only.
+        self.ems_live = LiveSelector()
+        self._lp_ran_this_refresh = False
         #: The same, as remembered across a restart. Only the fields
         #: ``execution_revision`` compares, so a reboot does not announce every
         #: target it has been tracking for hours as brand new.
@@ -9008,12 +9014,59 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     # -- derived values --------------------------------------------------
 
-    async def _async_run_shadow(self, now: datetime, view: RefreshView) -> None:
-        """Run the shadow LP planner; a failure is logged and changes nothing."""
+    async def _async_run_shadow(self, now: datetime, view: RefreshView) -> Any:
+        """Run the shadow LP planner; a failure is logged and changes nothing.
+
+        Returns this run's outcome, ``None`` when there was none.
+        """
         try:
-            await self.ems_shadow.async_run(self, now, view)
+            return await self.ems_shadow.async_run(self, now, view)
         except Exception:
             _LOGGER.debug("shadow planner failed", exc_info=True)
+            return None
+
+    async def _async_live_targets(
+        self,
+        legacy: tuple[dict[str, Any], ...],
+        now: datetime,
+        view: RefreshView,
+    ) -> tuple[dict[str, Any], ...]:
+        """Return the targets to publish: the LP's under ``ems_lp``, else legacy.
+
+        Only data: the result goes through ``parse_target``, ``admit_plan`` and
+        ``_async_dispatch`` like any legacy target. Any failure keeps ``legacy``.
+        """
+        self._lp_ran_this_refresh = False
+        try:
+            steering = self.entry.options.get(CONF_STEERING, DEFAULT_STEERING)
+            if steering != STEERING_EMS_LP:
+                self.ems_live.source = "dp"
+                return legacy
+            # The LP must plan before the targets are published, so it runs here
+            # and the later shadow call is skipped for this refresh.
+            self._lp_ran_this_refresh = True
+            try:
+                outcome = await self.ems_shadow.async_run(self, now, view)
+            except Exception:
+                _LOGGER.debug("live LP planner failed", exc_info=True)
+                return legacy
+            previous = dict(self._execution_revisions)
+            previous.update({i.get("plan_id"): i for i in self.execution_targets})
+            floor = self.config.battery_capacity_kwh * (
+                self.config.battery_min_soc_percent / 100.0
+            )
+            return self.ems_live.select(
+                steering,
+                outcome,
+                legacy,
+                now,
+                reserve_floor_kwh=floor,
+                previous=previous,
+                revision=execution_revision,
+            )
+        except Exception:
+            _LOGGER.debug("live steering failed; legacy targets stay", exc_info=True)
+            return legacy
 
     async def _async_update_data(self) -> dict[str, Any]:
         """Recompute forecasts and confidence from the learned history."""
@@ -9178,12 +9231,28 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # quarter stale, with a plan_id and revision lagging behind the plan they
         # describe. Found by walking twelve refreshes and noticing the window it
         # was working to had not started yet.
-        self.execution_targets = self._execution_targets(
+        legacy_targets = self._execution_targets(
             outcome=economic,
             plan=plan,
             today_interval_count=baseline_today.interval_count,
             tz=tz,
             issued_at=now,
+        )
+        shadow_view = RefreshView(
+            plan=plan,
+            today=today,
+            tomorrow=tomorrow,
+            tz=tz,
+            today_interval_count=baseline_today.interval_count,
+            baseline_today=baseline_today,
+            forecast_tomorrow=forecast_tomorrow,
+            pv_forecasts=pv_forecasts,
+            price_forecasts=price_forecasts,
+        )
+        # The one live-steering hook: the same publication path, new content only
+        # when steering is ``ems_lp`` and the fallback chain picks the LP.
+        self.execution_targets = await self._async_live_targets(
+            legacy_targets, now, shadow_view
         )
         # Remembered across a restart, so a reboot does not tell Stage B that
         # every target it has been tracking for hours is brand new.
@@ -9199,20 +9268,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Refuses on every path in this release. Called unconditionally so the
         # refusal is exercised rather than merely assumed.
         await self._async_dispatch(control, now)
-        await self._async_run_shadow(
-            now,
-            RefreshView(
-                plan=plan,
-                today=today,
-                tomorrow=tomorrow,
-                tz=tz,
-                today_interval_count=baseline_today.interval_count,
-                baseline_today=baseline_today,
-                forecast_tomorrow=forecast_tomorrow,
-                pv_forecasts=pv_forecasts,
-                price_forecasts=price_forecasts,
-            ),
-        )
+        if not self._lp_ran_this_refresh:
+            await self._async_run_shadow(now, shadow_view)
+        self._lp_ran_this_refresh = False
         # **Publish-ordering, not control. beta.39.** Two blocks of the report above
         # describe facts the write boundary has only just settled; this re-renders
         # them into the same dict before it becomes ``self.data``.
@@ -9232,6 +9290,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "battery_plan": plan,
             "economic": economic,
             "execution_targets": self.execution_targets,
+            "plan_source": self.ems_live.source,
             # The instant this refresh describes. Published so a consumer that
             # needs to know "now" reads the same one the plan, the reserve and the
             # economic solve were all computed at, rather than taking a second
