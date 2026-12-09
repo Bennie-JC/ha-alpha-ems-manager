@@ -60,6 +60,7 @@ from .economic import (
     EconomicOutcome,
     economic_as_dict,
 )
+from .ems.insight.report import insight_report
 from .forecast import REASON_NOT_BUILT, DayForecast
 from .forecast_history import (
     LIFECYCLE_PENDING,
@@ -602,6 +603,23 @@ async def _forecast_history_report(
         # answers and neither is allowed to render as the other.
         "economic_value": coordinator.economic_value(),
     }
+
+
+def _insight_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Return the insight block; every source may be absent (then ``None``)."""
+    ring = getattr(getattr(coordinator, "ems_shadow", None), "comparisons", None)
+    try:
+        comparison = ring[-1] if ring else None
+    except (IndexError, KeyError, TypeError):
+        comparison = None
+    reports = getattr(coordinator, "insight_reports", None)
+    get = reports.get if isinstance(reports, dict) else (lambda _key: None)
+    return insight_report(
+        getattr(coordinator, "insight", None),
+        comparison,
+        get("quality"),
+        get("missed"),
+    )
 
 
 def _economic_report(coordinator: AlphaEmsCoordinator, tz: Any) -> dict[str, Any]:
@@ -1521,6 +1539,9 @@ async def async_get_config_entry_diagnostics(
         # actuators could achieve, what the difference costs, and why nothing is
         # sent. Nothing here is executed.
         "economic_plan": _economic_report(coordinator, tz),
+        # Insight: plan summary, net return, forecast quality, missed value.
+        # Aggregates and closed-enum strings only.
+        "insight": _insight_report(coordinator),
         # Phase 4. What the control pipeline made of that decision: which parts
         # of the control surface were found, what the inverter is doing, the
         # intent, the quantised command, the exact ordered command list, the
