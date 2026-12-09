@@ -2474,6 +2474,28 @@ SENSOR_ECONOMIC_VALUE: Final = "economic_value"
 #: No ``state_class``, for the reason the other signed and derived figures omit one.
 SENSOR_BATTERY_ROI: Final = "battery_roi"
 
+#: Insight sensors (EMS next generation). They read ``coordinator.insight``.
+SENSOR_NG_NEXT_ACTION: Final = "ng_next_action"
+SENSOR_NG_DECISION_REASON: Final = "ng_decision_reason"
+SENSOR_NG_PLAN_HORIZON: Final = "ng_plan_horizon"
+SENSOR_NG_PLAN_NET_COST: Final = "ng_plan_net_cost"
+SENSOR_NG_SOLVE_TIME: Final = "ng_solve_time"
+SENSOR_NG_ACTIVE_STRATEGY: Final = "ng_active_strategy"
+SENSOR_NG_FALLBACK_REASON: Final = "ng_fallback_reason"
+SENSOR_NG_NET_RETURN_TODAY: Final = "ng_net_return_today"
+SENSOR_NG_NET_RETURN_MONTH: Final = "ng_net_return_month"
+
+#: The four values of the insight ``Action``. Its own tuple on purpose:
+#: ``ECONOMIC_ACTION_OPTIONS`` has a larger vocabulary and stays untouched.
+NG_ACTION_OPTIONS: Final = ("charge", "discharge", "hold", "curtail")
+NG_STRATEGY_OPTIONS: Final = ("lp", "dp", "native", "off")
+NG_FALLBACK_REASON_OPTIONS: Final = (
+    "solver_failed",
+    "solver_timeout",
+    "inputs_missing",
+    "not_configured",
+)
+
 SENSOR_CURRENT_CAMPAIGN: Final = "current_campaign"
 SENSOR_LAST_CAMPAIGN_RESULT: Final = "last_campaign_result"
 

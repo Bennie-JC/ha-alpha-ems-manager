@@ -51,6 +51,16 @@ SENSORS = (
     "sensor.alpha_ems_battery_return",
     "sensor.alpha_ems_current_campaign",
     "sensor.alpha_ems_last_campaign_result",
+    # The nine insight sensors (EMS next generation).
+    "sensor.alpha_ems_next_action",
+    "sensor.alpha_ems_decision_reason",
+    "sensor.alpha_ems_plan_horizon",
+    "sensor.alpha_ems_plan_net_cost",
+    "sensor.alpha_ems_solve_time",
+    "sensor.alpha_ems_active_strategy",
+    "sensor.alpha_ems_fallback_reason",
+    "sensor.alpha_ems_net_return_today",
+    "sensor.alpha_ems_net_return_this_month",
     "select.alpha_ems_control_mode",
 )
 
