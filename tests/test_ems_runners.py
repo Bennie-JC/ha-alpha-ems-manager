@@ -19,6 +19,10 @@ GUARD = (
     "github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || "
     'fromJSON(\'["self-hosted","linux","alpha-ems-ci"]\') }}'
 )
+# The aarch64 musl smoke test needs a GitHub-hosted arm64 runner (the pool has
+# none); it is opt-in behind the ci:heavy label and runs no untrusted fork code
+# with secrets (permissions: contents read).
+ARM_RUNNER = "ubuntu-24.04-arm"
 POOL = '${{ fromJSON(\'["self-hosted","linux","alpha-ems-ci"]\') }}'
 FORBIDDEN_TRIGGERS = {"pull_request_target", "workflow_run"}
 
@@ -52,7 +56,9 @@ def check_workflow(wf: dict) -> list[str]:
             problems.append(f"{name}: no runs-on")
             continue
         runs_on = _norm(job["runs-on"])
-        allowed = {_norm(GUARD)} if has_pr else {_norm(GUARD), _norm(POOL)}
+        allowed = {_norm(GUARD), _norm(ARM_RUNNER)}
+        if not has_pr:
+            allowed.add(_norm(POOL))
         if runs_on not in allowed:
             problems.append(f"{name}: runs-on is not the fork guard: {runs_on}")
     return problems
@@ -80,7 +86,9 @@ def test_real_workflow_is_guarded(path: Path):
 def test_guard_in_real_workflows_is_the_exact_expression():
     for path in WORKFLOW_FILES:
         for name, job in _load(path)["jobs"].items():
-            assert _norm(job["runs-on"]) == _norm(GUARD), f"{path.name}:{name}"
+            assert _norm(job["runs-on"]) in {_norm(GUARD), _norm(ARM_RUNNER)}, (
+                f"{path.name}:{name}"
+            )
 
 
 def _synthetic(runs_on: object = GUARD, on: object = None) -> dict:
