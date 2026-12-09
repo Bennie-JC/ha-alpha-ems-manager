@@ -446,6 +446,7 @@ from .economic import (
     select_bucket_kwh,
     start_energy_at_index,
 )
+from .ems_runner import RefreshView, ShadowRunner
 from .energy_balance import (
     COHERENCE_UNKNOWN,
     OUTCOME_SKIPPED_INCOHERENT,
@@ -1895,6 +1896,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: property of the refresh that produced it, not of whoever happened to
         #: download a report.
         self.execution_targets: tuple[dict[str, Any], ...] = ()
+        #: Shadow LP runner (plans, never sends); see ``ems_runner``.
+        self.ems_shadow = ShadowRunner()
         #: The same, as remembered across a restart. Only the fields
         #: ``execution_revision`` compares, so a reboot does not announce every
         #: target it has been tracking for hours as brand new.
@@ -9005,6 +9008,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     # -- derived values --------------------------------------------------
 
+    async def _async_run_shadow(self, now: datetime, view: RefreshView) -> None:
+        """Run the shadow LP planner; a failure is logged and changes nothing."""
+        try:
+            await self.ems_shadow.async_run(self, now, view)
+        except Exception:
+            _LOGGER.debug("shadow planner failed", exc_info=True)
+
     async def _async_update_data(self) -> dict[str, Any]:
         """Recompute forecasts and confidence from the learned history."""
         now = dt_util.now()
@@ -9189,6 +9199,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Refuses on every path in this release. Called unconditionally so the
         # refusal is exercised rather than merely assumed.
         await self._async_dispatch(control, now)
+        await self._async_run_shadow(
+            now,
+            RefreshView(
+                plan=plan,
+                today=today,
+                tomorrow=tomorrow,
+                tz=tz,
+                today_interval_count=baseline_today.interval_count,
+                baseline_today=baseline_today,
+                forecast_tomorrow=forecast_tomorrow,
+                pv_forecasts=pv_forecasts,
+                price_forecasts=price_forecasts,
+            ),
+        )
         # **Publish-ordering, not control. beta.39.** Two blocks of the report above
         # describe facts the write boundary has only just settled; this re-renders
         # them into the same dict before it becomes ``self.data``.

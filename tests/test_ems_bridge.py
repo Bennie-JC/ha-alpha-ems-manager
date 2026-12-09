@@ -166,3 +166,18 @@ def test_snapshot_from_coordinator_reads_only():
 def test_snapshot_from_bare_coordinator_gives_reason_not_error():
     snap = b.snapshot_from_coordinator(SimpleNamespace(), NOW)
     assert b.build_problem_inputs(snap).inputs is None
+
+
+def test_final_import_and_export_prices_replace_the_tariff():
+    imp = tuple(0.30 + 0.001 * (i % 7) for i in range(400))
+    exp = tuple(0.04 for _ in range(400))
+    snap = _snap(market_prices=(), tariff=None, import_prices=imp, export_prices=exp)
+    res = b.build_problem_inputs(snap)
+    assert res.reason == "ok"
+    off = (NOW - T0) // timedelta(minutes=15)
+    assert res.inputs.problem.import_price[0] == imp[off]
+    assert res.inputs.problem.export_price[0] == 0.04
+    short = _snap(
+        market_prices=(), tariff=None, import_prices=imp, export_prices=exp[:50]
+    )
+    assert b.build_problem_inputs(short).reason == "no_prices"

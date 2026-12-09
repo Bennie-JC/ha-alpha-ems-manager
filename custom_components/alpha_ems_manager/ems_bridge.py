@@ -66,6 +66,11 @@ class BridgeSnapshot:
     # None: the sum of the battery limits is used as an AC bound.
     inverter_max_ac_kw: float | None = None
     max_export_kw: float | None = None
+    # Final per-quarter prices (EUR/kWh), the first one starting at prices_start.
+    # When both are given they replace ``market_prices`` + ``tariff``: the
+    # integration already holds the finished import and export prices.
+    import_prices: tuple[float, ...] | None = None
+    export_prices: tuple[float, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -131,7 +136,14 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
         return BridgeResult(None, INVALID_CONFIG)
     start = now - (now - datetime(1970, 1, 1, tzinfo=UTC)) % STEP
     ps = _utc(snap.prices_start) if snap.prices_start else None
-    if not snap.market_prices or ps is None or snap.tariff is None:
+    final = snap.import_prices is not None and snap.export_prices is not None
+    if final and len(snap.import_prices) != len(snap.export_prices):
+        return BridgeResult(None, NO_PRICES)
+    if final:
+        series = tuple(snap.import_prices)
+    else:
+        series = tuple(snap.market_prices)
+    if not series or ps is None or (not final and snap.tariff is None):
         return BridgeResult(None, NO_PRICES)
     if not _fin(snap.soc_kwh):
         return BridgeResult(None, NO_SOC)
@@ -144,7 +156,7 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
     off, rem = divmod(start - ps, STEP)
     if rem or off < 0:
         return BridgeResult(None, NO_PRICES)
-    market = snap.market_prices[off : off + MAX_STEPS]
+    market = series[off : off + MAX_STEPS]
     if len(market) < MIN_STEPS or not all(_fin(m) for m in market):
         return BridgeResult(None, NO_PRICES)
     steps = len(market)
@@ -166,7 +178,13 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
         if load is None or pv is None or not all(_fin(v) for v in (*load, *pv)):
             return BridgeResult(None, NO_FORECAST)
 
-    imports, exports = quarter_prices(market, snap.tariff)
+    if final:
+        imports = list(market)
+        exports = list(snap.export_prices[off : off + steps])
+        if len(exports) < steps or not all(_fin(e) for e in exports):
+            return BridgeResult(None, NO_PRICES)
+    else:
+        imports, exports = quarter_prices(market, snap.tariff)
     ac = snap.inverter_max_ac_kw
     if ac is None:
         ac = battery.max_charge_kw + battery.max_discharge_kw
@@ -187,7 +205,7 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
         max_export_kw=snap.max_export_kw,
     )
     digest = hashlib.sha256(
-        repr((start.isoformat(), tuple(market), snap.tariff)).encode()
+        repr((start.isoformat(), tuple(market), tuple(exports), snap.tariff)).encode()
     ).hexdigest()[:16]
     stamp = max(
         _utc(snap.load_forecast.issued_at) or now,
