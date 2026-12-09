@@ -91,8 +91,9 @@ def test_legacy_steering_publishes_the_legacy_targets_unchanged():
     assert out is LEGACY
     assert repr(out) == repr(LEGACY)
     assert selector.source == "dp"
-    _, out = _select(STEERING_ALPHAESS_OWN, CHARGING)
-    assert out is LEGACY
+    # Steering to the AlphaESS own mode admits nothing new (issue #52).
+    selector, out = _select(STEERING_ALPHAESS_OWN, CHARGING)
+    assert out == () and selector.own_mode_active
 
 
 def test_ok_lp_is_admitted_from_the_lp_rows():
@@ -130,7 +131,9 @@ def test_dp_choice_empty_translation_and_errors_keep_the_legacy_targets():
 
 def test_no_legacy_plan_and_a_bad_lp_means_no_lp_steering():
     selector, out = _select(STEERING_EMS_LP, _outcome([_step(0, 0.5)], "error"), ())
-    assert out == () and selector.source == "dp"
+    # Nothing to fall back on: the chain ends at the AlphaESS own mode.
+    assert out == () and selector.source == "alphaess_own"
+    assert selector.own_mode_active
 
 
 def _coord(steering, outcome):
@@ -140,6 +143,8 @@ def _coord(steering, outcome):
         battery_capacity_kwh=10.0, battery_min_soc_percent=10.0
     )
     coord.ems_live = ems_runner.LiveSelector()
+    coord.ems_fallback_notices = ems_runner.FallbackNotices()
+    coord.hass = MagicMock()
     coord.ems_shadow = SimpleNamespace(async_run=AsyncMock(return_value=outcome))
     coord._execution_revisions = {}
     coord.execution_targets = ()

@@ -1,0 +1,232 @@
+"""Tests for the pure learned battery model (synthetic numbers only)."""
+
+from __future__ import annotations
+
+import ast
+import math
+import random
+from dataclasses import replace
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from custom_components.alpha_ems_manager.ems.forecast import battery_learn as bl
+from custom_components.alpha_ems_manager.ems.forecast.battery_learn import (
+    CAPACITY_FRAC_RANGE,
+    ROUND_TRIP_RANGE,
+    STANDBY_W_RANGE,
+    BatteryEstimate,
+    QuarterSample,
+    estimate,
+)
+
+T0 = datetime(2030, 1, 1)
+CONFIGURED = 10.0
+
+
+def simulate(
+    days: int = 30,
+    rt: float = 0.88,
+    standby_w: float = 40.0,
+    cap_frac: float = 0.9,
+    charge_ac: float = 0.8,
+    discharge_ac: float = 0.62,
+    noise: float = 0.0005,
+    seed: int = 1,
+) -> list[QuarterSample]:
+    """Daily pattern: 30 idle, 10 charge, 30 idle, 10 discharge, 16 idle."""
+    rng = random.Random(seed)
+    cap = cap_frac * CONFIGURED
+    s = math.sqrt(rt)
+    soc = 0.5 * cap
+    out = []
+    for q in range(days * 96):
+        k = q % 96
+        ch = charge_ac if 30 <= k < 40 else 0.0
+        dis = discharge_ac if 70 <= k < 80 else 0.0
+        soc += ch * s - dis / s - standby_w / 1000 * 0.25
+        soc = min(max(soc, 0.0), cap)
+        reported = soc / cap * CONFIGURED + rng.gauss(0.0, noise)
+        out.append(
+            QuarterSample(
+                T0 + timedelta(minutes=15 * q),
+                0.25,
+                reported,
+                ch,
+                dis,
+                ch == 0 and dis == 0,
+            )
+        )
+    return out
+
+
+def test_recovers_known_model_within_five_percent():
+    est = estimate(simulate(), CONFIGURED)
+    assert est.standby_w == pytest.approx(40.0, rel=0.05)
+    assert est.round_trip == pytest.approx(0.88, rel=0.05)
+    assert est.capacity_kwh == pytest.approx(9.0, rel=0.05)
+
+
+def test_input_is_not_mutated_and_result_is_frozen():
+    samples = simulate(days=8)
+    before = list(samples)
+    est = estimate(samples, CONFIGURED)
+    assert samples == before
+    with pytest.raises(AttributeError):
+        est.standby_w = 1.0  # type: ignore[misc]
+
+
+def test_range_constants_are_exported():
+    assert STANDBY_W_RANGE == (0.0, 150.0)
+    assert ROUND_TRIP_RANGE == (0.75, 0.97)
+    assert CAPACITY_FRAC_RANGE == (0.7, 1.05)
+
+
+def test_thin_input_gives_all_none():
+    assert estimate([], CONFIGURED) == BatteryEstimate(None, None, None)
+
+
+def _active_prefix(samples, n):
+    count = 0
+    for i, s in enumerate(samples):
+        count += not s.idle
+        if count == n:
+            return samples[: i + 1]
+    raise AssertionError
+
+
+def test_active_quarter_minimum():
+    samples = simulate()
+    below = estimate(_active_prefix(samples, bl.MIN_ACTIVE_QUARTERS - 1), CONFIGURED)
+    at = estimate(_active_prefix(samples, bl.MIN_ACTIVE_QUARTERS), CONFIGURED)
+    assert bl.MIN_ACTIVE_QUARTERS == 500
+    assert below.round_trip is None
+    assert below.standby_w is not None
+    assert below.capacity_kwh is not None
+    assert at.round_trip is not None
+
+
+def _keep_idle(samples, n, days):
+    """Keep n idle quarters (half at the start, half at the end of the window)."""
+    window = samples[: days * 96]
+    idle_idx = [i for i, s in enumerate(window) if s.idle]
+    keep = set(idle_idx[: n // 2]) | set(idle_idx[-(n - n // 2) :])
+    return [
+        s if (i in keep or not s.idle) else replace(s, idle=False)
+        for i, s in enumerate(window)
+    ]
+
+
+def test_idle_quarter_minimum():
+    samples = simulate()
+    at = estimate(_keep_idle(samples, 200, 7), CONFIGURED)
+    below = estimate(_keep_idle(samples, 199, 7), CONFIGURED)
+    assert at.standby_w == pytest.approx(40.0, rel=0.05)
+    assert below.standby_w is None
+
+
+def test_span_minimum_for_standby_and_round_trip():
+    samples = simulate()
+    assert estimate(_keep_idle(samples, 200, 6), CONFIGURED).standby_w is None
+    short = samples[: 6 * 96]
+    assert estimate(short, CONFIGURED).round_trip is None
+    assert estimate(short, CONFIGURED).standby_w is None
+    week = estimate(samples[: 7 * 96], CONFIGURED)
+    assert week.standby_w is not None
+    # 7 days hold only 140 active quarters: round trip needs the count as well
+    assert week.round_trip is None
+
+
+def test_swing_minimum():
+    # a swing is a >= 50 point charge or discharge run; 4 days give 4 of each
+    samples = simulate(days=30)
+
+    def swings(days):
+        return estimate(samples[: days * 96], CONFIGURED).capacity_kwh
+
+    assert bl.MIN_SWINGS == 5
+    assert swings(2) is None  # 2 charge + 2 discharge swings
+    assert swings(3) is not None  # 6 swings (clamped or not, it is estimated)
+    only_charge = [replace(s, discharge_ac_kwh=0.0) for s in samples[: 3 * 96]]
+    assert estimate(only_charge, CONFIGURED).capacity_kwh is None
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "field", "bound"),
+    [
+        ({"standby_w": 400.0}, "standby_w", STANDBY_W_RANGE[1]),
+        (
+            {"rt": 0.60, "charge_ac": 0.8, "discharge_ac": 0.5},
+            "round_trip",
+            ROUND_TRIP_RANGE[0],
+        ),
+        ({"rt": 0.995, "discharge_ac": 0.7}, "round_trip", ROUND_TRIP_RANGE[1]),
+        (
+            {"cap_frac": 0.4, "charge_ac": 0.35, "discharge_ac": 0.28},
+            "capacity_kwh",
+            CAPACITY_FRAC_RANGE[0] * CONFIGURED,
+        ),
+        ({"cap_frac": 1.4}, "capacity_kwh", CAPACITY_FRAC_RANGE[1] * CONFIGURED),
+    ],
+)
+def test_out_of_range_truth_is_clamped(kwargs, field, bound):
+    est = estimate(simulate(**kwargs), CONFIGURED)
+    assert getattr(est, field) == pytest.approx(bound)
+
+
+def test_dropped_quarter_is_not_a_consecutive_pair():
+    # 400 flat idle quarters; one quarter is dropped after the 200th, where the
+    # SoC jumps by 5 kWh. Pairing across the gap would show up as a huge loss.
+    samples = []
+    for i in range(400):
+        soc = 8.0 if i < 200 else 3.0
+        start = T0 + timedelta(minutes=15 * (i + (1 if i >= 200 else 0)))
+        samples.append(QuarterSample(start, 0.25, soc, 0.0, 0.0, True))
+    segs = bl._segments(bl._clean(samples))
+    assert [len(seg) for seg in segs] == [200, 200]
+    # make the span long enough by stretching every quarter by the same factor
+    stretched = [
+        replace(s, start=T0 + (s.start - T0) * 40, dt_h=0.25 * 40) for s in samples
+    ]
+    est = bl._standby(bl._segments(bl._clean(stretched)))
+    assert est == 0.0
+
+
+def test_gap_does_not_bias_standby_estimate():
+    samples = simulate(days=8)
+    # drop a whole charge quarter's neighbour region: remove one idle quarter
+    gapped = samples[:50] + samples[51:]
+    est = estimate(gapped, CONFIGURED)
+    assert est.standby_w == pytest.approx(40.0, rel=0.05)
+
+
+def test_bad_samples_are_skipped_without_raising():
+    samples = simulate(days=8)
+    clean = estimate(samples, CONFIGURED)
+    bad = [
+        replace(samples[10], soc_kwh=float("nan")),
+        replace(samples[11], dt_h=0.0),
+        replace(samples[12], dt_h=-0.25),
+        replace(samples[13], charge_ac_kwh=float("inf")),
+        replace(samples[5]),  # out of order (earlier than its predecessor)
+    ]
+    mixed = samples[:20] + bad + samples[20:]
+    assert estimate(mixed, CONFIGURED) == clean
+
+
+@pytest.mark.parametrize("configured", [0.0, -1.0, float("nan")])
+def test_invalid_configured_capacity_gives_no_capacity(configured):
+    assert estimate(simulate(days=8), configured).capacity_kwh is None
+
+
+def test_module_imports_nothing_from_homeassistant():
+    tree = ast.parse(Path(bl.__file__).read_text())
+    names = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names += [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            names.append(("." * node.level) + (node.module or ""))
+    assert names
+    assert not [n for n in names if n.split(".")[0] == "homeassistant"]

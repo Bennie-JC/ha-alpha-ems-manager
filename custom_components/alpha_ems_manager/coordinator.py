@@ -30,6 +30,7 @@ from homeassistant.const import (
     SUN_EVENT_SUNSET,
 )
 from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import (
     async_call_later,
     async_track_state_change_event,
@@ -195,6 +196,7 @@ from .const import (
     DEFAULT_STEERING,
     DISPATCH_LIMIT_NONE,
     DISPATCH_POWER_DEADBAND_KW,
+    DOMAIN,
     ECONOMIC_ACTION_CURTAIL,
     ECONOMIC_ACTION_EXPORT,
     ECONOMIC_ACTION_MIXED_BUY,
@@ -452,7 +454,7 @@ from .economic import (
     select_bucket_kwh,
     start_energy_at_index,
 )
-from .ems_runner import LiveSelector, RefreshView, ShadowRunner
+from .ems_runner import FallbackNotices, LiveSelector, RefreshView, ShadowRunner
 from .energy_balance import (
     COHERENCE_UNKNOWN,
     OUTCOME_SKIPPED_INCOHERENT,
@@ -1916,6 +1918,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.ems_shadow = ShadowRunner()
         #: Picks the LP's targets when steering is ``ems_lp``; data only.
         self.ems_live = LiveSelector()
+        self.ems_fallback_notices = FallbackNotices()
         self._lp_ran_this_refresh = False
         #: The same, as remembered across a restart. Only the fields
         #: ``execution_revision`` compares, so a reboot does not announce every
@@ -9054,8 +9057,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         try:
             steering = self.entry.options.get(CONF_STEERING, DEFAULT_STEERING)
             if steering != STEERING_EMS_LP:
-                self.ems_live.source = "dp"
-                return legacy
+                targets = self.ems_live.select(steering, None, legacy, now)
+                self._sync_fallback_issues(steering)
+                return targets
             # The LP must plan before the targets are published, so it runs here
             # and the later shadow call is skipped for this refresh.
             self._lp_ran_this_refresh = True
@@ -9069,7 +9073,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             floor = self.config.battery_capacity_kwh * (
                 self.config.battery_min_soc_percent / 100.0
             )
-            return self.ems_live.select(
+            targets = self.ems_live.select(
                 steering,
                 outcome,
                 legacy,
@@ -9078,9 +9082,35 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 previous=previous,
                 revision=execution_revision,
             )
+            self._sync_fallback_issues(steering)
+            return targets
         except Exception:
             _LOGGER.debug("live steering failed; legacy targets stay", exc_info=True)
             return legacy
+
+    def _sync_fallback_issues(self, steering: str) -> None:
+        """Raise one repair issue per fallback reason; delete after 3 LP cycles.
+
+        Notification only: it writes nothing to the device, in any control mode.
+        """
+        live = self.ems_live
+        create, delete = self.ems_fallback_notices.update(
+            live.own_mode_active,
+            live.reason,
+            steering == STEERING_EMS_LP and live.source == "lp",
+        )
+        for reason in create:
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                f"ems_fallback_{reason}",
+                is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="ems_fallback",
+                translation_placeholders={"reason": reason},
+            )
+        for reason in delete:
+            ir.async_delete_issue(self.hass, DOMAIN, f"ems_fallback_{reason}")
 
     async def _async_update_data(self) -> dict[str, Any]:
         """Recompute forecasts and confidence from the learned history."""

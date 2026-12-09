@@ -397,5 +397,11 @@
         "name": "Net return this month"
       }
     }
+  },
+  "issues": {
+    "ems_fallback": {
+      "title": "EMS fallback: AlphaESS own mode",
+      "description": "The EMS planner cannot steer (reason: {reason}). No new plans are admitted and the AlphaESS device returns to its own mode once any active run has ended. This notice clears after the LP has steered again for 3 cycles."
+    }
   }
 }
