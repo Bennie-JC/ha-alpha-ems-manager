@@ -83,6 +83,9 @@ class RawSolution:
     # an error: with negative import prices and no wear, burning energy
     # through losses can be optimal.
     simultaneous_steps: tuple[int, ...] = ()
+    # Dual of the SoC balance row per step (EUR per kWh of DC energy added
+    # at that step). A shadow price of the final LP basis, not a guarantee.
+    soc_balance_dual: np.ndarray = field(default_factory=lambda: np.zeros(0))
 
 
 def _index(problem: Problem) -> dict[str, np.ndarray]:
@@ -197,6 +200,7 @@ def build_and_solve(problem: Problem) -> RawSolution:
     h.addVars(total, lb, ub)
     h.changeColsCost(total, np.arange(total, dtype=np.int32), cost)
 
+    soc_rows: list[int] = []
     load = np.asarray(problem.load_kwh, dtype=float)
     inv_cap = problem.inverter.max_ac_kw * dt
     for t in range(n):
@@ -234,6 +238,7 @@ def build_and_solve(problem: Problem) -> RawSolution:
         else:
             cols.append(int(idx["soc"][t - 1]))
             vals.append(-1.0)
+        soc_rows.append(h.getNumRow())
         h.addRow(rhs, rhs, len(cols), cols, vals)
         # AC limit: pv_used + discharge - spill <= inv_cap (excess is spilled)
         h.addRow(
@@ -282,4 +287,5 @@ def build_and_solve(problem: Problem) -> RawSolution:
         forced_spill_kwh=x[idx["spill"]],
         term_values={k: float(v @ x) for k, v in terms.items()},
         simultaneous_steps=tuple(int(i) for i in np.flatnonzero(both)),
+        soc_balance_dual=np.asarray(h.getSolution().row_dual, dtype=float)[soc_rows],
     )
