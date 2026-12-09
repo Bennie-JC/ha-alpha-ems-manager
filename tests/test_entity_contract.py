@@ -23,6 +23,8 @@ from homeassistant.helpers import entity_registry as er
 
 from custom_components.alpha_ems_manager.const import DOMAIN
 
+from .insight_entities import INSIGHT_ENTITIES
+
 pytestmark = pytest.mark.usefixtures("setup_integration")
 
 #: entity_id -> expected registry and state contract.
@@ -209,21 +211,6 @@ CONTRACT: dict[str, dict[str, object]] = {
         "state_class": None,
         "icon": "mdi:tune-variant",
     },
-}
-
-
-#: The nine insight sensors of the EMS next generation; their values, units and
-#: classes are pinned in ``test_sensor_insight.py``.
-INSIGHT_ENTITIES = {
-    "sensor.alpha_ems_next_action",
-    "sensor.alpha_ems_decision_reason",
-    "sensor.alpha_ems_plan_horizon",
-    "sensor.alpha_ems_plan_net_cost",
-    "sensor.alpha_ems_solve_time",
-    "sensor.alpha_ems_active_strategy",
-    "sensor.alpha_ems_fallback_reason",
-    "sensor.alpha_ems_net_return_today",
-    "sensor.alpha_ems_net_return_this_month",
 }
 
 

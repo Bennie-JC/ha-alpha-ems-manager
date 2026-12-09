@@ -26,6 +26,8 @@ from custom_components.alpha_ems_manager.const import (
     LEGACY_CONF_MARKER,
 )
 
+from .insight_entities import INSIGHT_ENTITIES, LEGACY_ENTITY_COUNT
+
 #: The v1 configuration exactly as the previous release wrote it.
 LEGACY_DATA: dict[str, Any] = {
     "cumulative_house_load_sensor": "sensor.alphaess_today_s_house_load",
@@ -234,8 +236,9 @@ async def test_reload_creates_no_duplicate_entities(
     created = [
         item.entity_id for item in registry.entities.values() if item.platform == DOMAIN
     ]
-    assert len(created) == 18
-    assert len(set(created)) == 18
+    assert set(created) >= INSIGHT_ENTITIES
+    assert len(created) == LEGACY_ENTITY_COUNT + len(INSIGHT_ENTITIES)
+    assert len(set(created)) == len(created)
     assert not [entity_id for entity_id in created if entity_id.endswith("_2")]
 
 
