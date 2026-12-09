@@ -221,12 +221,21 @@ jobs:
     concurrency:
       group: ems-ng-heavy-${{ github.event.pull_request.number }}-install
       cancel-in-progress: true
+    # pip and actions/cache must use one absolute path (see the heavy job).
     env:
+      PIP_CACHE_DIR: /github/home/.cache/pip
       PYTHONHASHSEED: "0"
     steps:
       - uses: actions/checkout@v5
       - name: Trust the checkout inside the container
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      # Only the download/wheel cache is shared; the virtualenv itself is fresh.
+      - uses: actions/cache@v4
+        with:
+          path: /github/home/.cache/pip
+          key: pip-${{ runner.os }}-py3.13-bookworm-${{ hashFiles('requirements-test.txt') }}
+          restore-keys: |
+            pip-${{ runner.os }}-py3.13-bookworm-
       - name: Create a fresh virtualenv
         run: python -m venv "$RUNNER_TEMP/venv"
       - name: Install the Home Assistant test stack
