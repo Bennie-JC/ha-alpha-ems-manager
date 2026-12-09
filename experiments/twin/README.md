@@ -117,6 +117,18 @@ strategy grid-charges on days where perfect foresight does not charge. Net-meter
 `perfect_foresight_lp` and writes the A (planned) x B (true cost) matrix to
 `results/degradation-sweep-2025/SWEEP.md`.
 
+## Price scenarios (`--price-scenario A|B|C|D|E`)
+
+Pure transforms of the raw spot series (`twin/scenarios.py`), applied right after the frame is
+built and recorded as `price_scenario` in `summary.json` (absent without the flag: output unchanged).
+They are documented design choices for robustness testing, **not forecasts**. They act on the spot
+price, so tariff markups, energy tax and VAT still apply on top.
+
+* **A** base (identity). **B** spread x0.5 around each local day's mean; **C** spread x1.5
+  (daily mean unchanged; DST days use the quarters actually present).
+* **D** solar dip: 11:00-15:00 local time, April-September: `max(p - 0.10, -0.20)` EUR/kWh.
+* **E** `p + 0.05` EUR/kWh on every quarter.
+
 ## Tariff
 
 * import = (spot + import markup + energy tax) × (1 + VAT 0.21). Import markup **0.015 excl.
