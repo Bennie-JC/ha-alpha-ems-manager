@@ -70,6 +70,7 @@ from .const import (
     CONF_SOLCAST_ENTRY_ID,
     CONF_STEERING,
     CONF_USE_PV_FORECAST,
+    CONFIG_ENTRY_MINOR_VERSION,
     CONFIG_ENTRY_VERSION,
     DEFAULT_ALLOW_BATTERY_EXPORT,
     DEFAULT_ALLOW_GRID_CHARGING,
@@ -607,6 +608,7 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
     # async_migrate_entry recognise and reject a legacy entry instead of loading
     # it with no usable sources.
     VERSION = CONFIG_ENTRY_VERSION
+    MINOR_VERSION = CONFIG_ENTRY_MINOR_VERSION
 
     def __init__(self) -> None:
         """Start with an empty draft configuration."""

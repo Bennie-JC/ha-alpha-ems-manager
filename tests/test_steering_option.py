@@ -61,7 +61,10 @@ async def test_menu_still_has_the_same_four_options(
 async def test_fresh_entry_shows_legacy_dp(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
-    assert CONF_STEERING not in setup_integration.options
+    # The fixture entry is at minor version 1, so setup migrates it to (2, 2),
+    # which adds the defaulted option.
+    assert setup_integration.minor_version == 2
+    assert setup_integration.options[CONF_STEERING] == DEFAULT_STEERING
     result = await open_options(hass, setup_integration.entry_id, "control")
     assert result["step_id"] == "control"
     assert _control_default(result) == "legacy_dp"
@@ -82,6 +85,8 @@ async def test_each_value_is_saved_and_other_options_kept(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert setup_integration.options[CONF_STEERING] == value
     for key, old in before.items():
+        if key == CONF_STEERING:
+            continue
         assert setup_integration.options[key] == old
 
 
