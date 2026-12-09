@@ -13,7 +13,7 @@ from custom_components.alpha_ems_manager.ems.execution import ev
 from custom_components.alpha_ems_manager.ems.execution.ev import EvIntent, ev_intent
 
 T0 = datetime(2030, 1, 1, 12, 0, tzinfo=UTC)
-KW = {"min_kw": 1.4, "max_kw": 11.0}
+KW = {"min_kw": 1.4, "max_kw": 11.0, "min_dwell_minutes": 5.0}
 
 
 def test_below_minimum_is_off() -> None:
