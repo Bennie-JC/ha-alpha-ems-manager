@@ -1,0 +1,214 @@
+"""Pure battery model learner: standby loss, round trip and usable capacity.
+
+Works on quarter samples. ``soc_kwh`` is the stored energy at the END of the
+quarter. Every field of the result is ``None`` when its evidence minimum is not
+met; the caller then keeps the configured value. No Home Assistant imports.
+"""
+
+from __future__ import annotations
+
+import math
+import statistics
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from itertools import pairwise
+
+STANDBY_W_RANGE = (0.0, 150.0)
+ROUND_TRIP_RANGE = (0.75, 0.97)
+CAPACITY_FRAC_RANGE = (0.7, 1.05)
+
+MIN_IDLE_QUARTERS = 200
+MIN_ACTIVE_QUARTERS = 500
+MIN_SPAN_DAYS = 7
+MIN_SWINGS = 5
+SWING_MIN_FRACTION = 0.5
+
+_MIN_SPAN = timedelta(days=MIN_SPAN_DAYS)
+_FALLBACK_ROUND_TRIP = 0.9
+
+
+@dataclass(frozen=True)
+class QuarterSample:
+    start: datetime
+    dt_h: float
+    soc_kwh: float
+    charge_ac_kwh: float
+    discharge_ac_kwh: float
+    idle: bool
+
+
+@dataclass(frozen=True)
+class BatteryEstimate:
+    standby_w: float | None
+    round_trip: float | None
+    capacity_kwh: float | None
+
+
+def _clamp(value: float, bounds: tuple[float, float]) -> float:
+    return min(max(value, bounds[0]), bounds[1])
+
+
+def _finite(*values: float) -> bool:
+    try:
+        return all(math.isfinite(v) for v in values)
+    except TypeError:
+        return False
+
+
+def _clean(samples: Iterable[QuarterSample]) -> list[QuarterSample]:
+    """Drop non-finite, dt_h <= 0 and non-monotonic samples (never raises)."""
+    out: list[QuarterSample] = []
+    for s in samples:
+        try:
+            if not _finite(s.dt_h, s.soc_kwh, s.charge_ac_kwh, s.discharge_ac_kwh):
+                continue
+            if s.dt_h <= 0 or s.charge_ac_kwh < 0 or s.discharge_ac_kwh < 0:
+                continue
+            if out and not s.start > out[-1].start:
+                continue
+        except (AttributeError, TypeError):
+            continue
+        out.append(s)
+    return out
+
+
+def _segments(samples: Sequence[QuarterSample]) -> list[list[QuarterSample]]:
+    """Split into runs of gapless consecutive quarters."""
+    segs: list[list[QuarterSample]] = []
+    for s in samples:
+        if segs:
+            prev = segs[-1][-1]
+            if abs((s.start - prev.start).total_seconds() / 3600.0 - s.dt_h) < 1e-9:
+                segs[-1].append(s)
+                continue
+        segs.append([s])
+    return segs
+
+
+def _span(used: list[QuarterSample]) -> timedelta:
+    if not used:
+        return timedelta(0)
+    return used[-1].start + timedelta(hours=used[-1].dt_h) - used[0].start
+
+
+def _standby(segs: list[list[QuarterSample]]) -> float | None:
+    rates: list[float] = []
+    used: set[datetime] = set()
+    for seg in segs:
+        for prev, cur in pairwise(seg):
+            if not (prev.idle and cur.idle):
+                continue
+            used.add(prev.start)
+            used.add(cur.start)
+            drop = prev.soc_kwh - cur.soc_kwh
+            if drop >= 0:
+                rates.append(drop / cur.dt_h * 1000.0)
+    if len(used) < MIN_IDLE_QUARTERS or not rates:
+        return None
+    idle = sorted(
+        (s for seg in segs for s in seg if s.start in used), key=lambda s: s.start
+    )
+    if _span(idle) < _MIN_SPAN:
+        return None
+    return statistics.median(rates)
+
+
+def _round_trip(
+    segs: list[list[QuarterSample]], standby_w: float | None, scale: float
+) -> float | None:
+    active = [s for seg in segs for s in seg if not s.idle]
+    if len(active) < MIN_ACTIVE_QUARTERS or _span(active) < _MIN_SPAN:
+        return None
+    charge = discharge = delta = 0.0
+    loss_kw = (standby_w or 0.0) / 1000.0
+    for seg in segs:
+        for s in seg[1:]:
+            charge += s.charge_ac_kwh
+            discharge += s.discharge_ac_kwh
+            delta += s.dt_h * loss_kw
+        delta += (seg[-1].soc_kwh - seg[0].soc_kwh) * scale
+    if charge <= 0 or discharge <= 0:
+        return None
+    # charge*s - discharge/s = delta (stored energy gained, standby added back),
+    # with s = sqrt(round trip): solve s^2*charge - s*delta - discharge = 0.
+    s = (delta + math.sqrt(delta * delta + 4.0 * charge * discharge)) / (2.0 * charge)
+    return _clamp(s * s, ROUND_TRIP_RANGE)
+
+
+def _capacity(
+    segs: list[list[QuarterSample]],
+    configured: float,
+    round_trip: float | None,
+    standby_w: float | None,
+) -> float | None:
+    s_eff = math.sqrt(round_trip if round_trip else _FALLBACK_ROUND_TRIP)
+    loss_kw = (standby_w or 0.0) / 1000.0
+    estimates: list[float] = []
+
+    def close(
+        direction: int, start_soc: float, last: QuarterSample, flow: float, hours: float
+    ):
+        if direction == 0:
+            return
+        swing = (last.soc_kwh - start_soc) * direction
+        if swing / configured < SWING_MIN_FRACTION:
+            return
+        loss = loss_kw * hours
+        moved = flow * s_eff - loss if direction > 0 else flow / s_eff + loss
+        if moved > 0:
+            estimates.append(configured * moved / swing)
+
+    for seg in segs:
+        direction, start_soc, flow, hours = 0, seg[0].soc_kwh, 0.0, 0.0
+        for prev, s in pairwise(seg):
+            d = 1 if s.charge_ac_kwh > 0 else -1 if s.discharge_ac_kwh > 0 else 0
+            if d and direction and d != direction:
+                close(direction, start_soc, prev, flow, hours)
+                direction, start_soc, flow, hours = 0, prev.soc_kwh, 0.0, 0.0
+            if d:
+                if not direction:
+                    direction, start_soc = d, prev.soc_kwh
+                flow += s.charge_ac_kwh if d > 0 else s.discharge_ac_kwh
+            if direction:
+                hours += s.dt_h
+        close(direction, start_soc, seg[-1], flow, hours)
+    if len(estimates) < MIN_SWINGS:
+        return None
+    return _clamp(
+        statistics.median(estimates),
+        (CAPACITY_FRAC_RANGE[0] * configured, CAPACITY_FRAC_RANGE[1] * configured),
+    )
+
+
+def estimate(
+    samples: Iterable[QuarterSample], configured_capacity_kwh: float
+) -> BatteryEstimate:
+    """Learn the battery model; a field is None when its evidence is too thin.
+
+    ``soc_kwh`` is a fraction of the configured capacity, so energies derived
+    from SoC differences are scaled by capacity / configured (``scale``). The
+    three estimates depend on each other through that scale, so refine it a
+    few times starting from 1.
+    """
+    segs = _segments(_clean(samples))
+    raw_standby = _standby(segs)
+    usable = _finite(configured_capacity_kwh) and configured_capacity_kwh > 0
+    scale = 1.0
+    standby: float | None = None
+    round_trip: float | None = None
+    capacity: float | None = None
+    for _ in range(3):
+        standby = (
+            None
+            if raw_standby is None
+            else _clamp(raw_standby * scale, STANDBY_W_RANGE)
+        )
+        round_trip = _round_trip(segs, standby, scale)
+        if not usable:
+            break
+        capacity = _capacity(segs, configured_capacity_kwh, round_trip, standby)
+        if capacity is None:
+            break
+        scale = capacity / configured_capacity_kwh
+    return BatteryEstimate(standby, round_trip, capacity)
