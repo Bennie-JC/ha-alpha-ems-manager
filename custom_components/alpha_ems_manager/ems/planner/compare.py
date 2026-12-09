@@ -149,6 +149,13 @@ def _cost(
     )
 
 
+def soc_adjustment(
+    soc_end_kwh: float, soc_end_reference_kwh: float, soc_value_eur_per_kwh: float
+) -> float:
+    """Value of ending above (positive) or below the reference energy."""
+    return (soc_end_kwh - soc_end_reference_kwh) * soc_value_eur_per_kwh
+
+
 def compare_plans(
     dp: PlanSummary,
     lp: PlanResult,
@@ -185,6 +192,11 @@ def compare_summaries(
         "import_price": len(import_price),
         "export_price": len(export_price),
     }
+    # Per-step energies are optional: only a non-empty tuple is checked.
+    if dp.soc_kwh:
+        lengths["dp soc_kwh"] = len(dp.soc_kwh)
+    if lp_sum.soc_kwh:
+        lengths["lp soc_kwh"] = len(lp_sum.soc_kwh)
     bad = {k: v for k, v in lengths.items() if v != n}
     if bad:
         raise ValueError(
@@ -208,7 +220,7 @@ def compare_summaries(
         dp_end_soc_kwh=dp.end_soc_kwh,
         lp_end_soc_kwh=lp_sum.end_soc_kwh,
         soc_adjusted_delta_eur=delta
-        + (lp_sum.end_soc_kwh - dp.end_soc_kwh) * soc_value_eur_per_kwh,
+        + soc_adjustment(lp_sum.end_soc_kwh, dp.end_soc_kwh, soc_value_eur_per_kwh),
         first_action_agrees=agrees,
     )
 

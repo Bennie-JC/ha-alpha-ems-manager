@@ -19,6 +19,7 @@ from custom_components.alpha_ems_manager.ems.planner.compare import (
     compare_plans,
     compare_summaries,
     comparison_for_insight,
+    soc_adjustment,
     summary_from_legacy_plan,
     summary_from_plan,
     window_summary,
@@ -204,3 +205,34 @@ def test_four_step_window_hand_computed_comparison() -> None:
     assert c.delta_eur == pytest.approx(-r.soc_adjusted_delta_eur)
     assert (c.a_end_soc_kwh, c.b_end_soc_kwh) == (2.0, 3.0)
     assert c.soc_price_eur_kwh == 0.2 and c.label == "shadow-estimate"
+
+
+def test_soc_adjustment() -> None:
+    assert soc_adjustment(2.0, 1.0, 0.2) == pytest.approx(0.2)
+    assert soc_adjustment(1.0, 2.0, 0.2) == pytest.approx(-0.2)
+
+
+def test_soc_kwh_length_is_checked_only_when_non_empty() -> None:
+    lp = _plan()
+    base = summary_from_plan(lp)
+    for field in ("dp", "lp"):
+        bad = PlanSummary(
+            base.grid_import_kwh,
+            base.grid_export_kwh,
+            base.battery_charge_kwh,
+            base.battery_discharge_kwh,
+            base.end_soc_kwh,
+            (1.0, 2.0),
+        )
+        dp_s, lp_s = (bad, base) if field == "dp" else (base, bad)
+        with pytest.raises(ValueError, match=f"{field} soc_kwh"):
+            compare_summaries(dp_s, lp_s, IMP, EXP, 0.2)
+    empty = PlanSummary(
+        base.grid_import_kwh,
+        base.grid_export_kwh,
+        base.battery_charge_kwh,
+        base.battery_discharge_kwh,
+        base.end_soc_kwh,
+    )
+    compare_summaries(empty, base, IMP, EXP, 0.2)
+    compare_summaries(base, empty, IMP, EXP, 0.2)
