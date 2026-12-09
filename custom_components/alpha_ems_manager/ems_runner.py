@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import math
+from collections import deque
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta, tzinfo
@@ -17,7 +19,16 @@ from typing import Any
 from .ems.execution.steering import Steering, parse_steering
 from .ems.execution.translate import ACTION_CHARGE, RowSpec, plan_to_quarter_rows
 from .ems.forecast.types import ForecastSeries
+from .ems.insight.comparison import Comparison
 from .ems.optimizer.result import solve_plan
+from .ems.planner.compare import (
+    common_window,
+    compare_summaries,
+    comparison_for_insight,
+    summary_from_legacy_plan,
+    summary_from_plan,
+    window_summary,
+)
 from .ems.planner.fallback import RECOVERY_CYCLES, FallbackChain, choose
 from .ems.planner.loop import PlannerLoop, PlannerOutcome
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
@@ -42,6 +53,7 @@ class RefreshView:
     forecast_tomorrow: Any
     pv_forecasts: Mapping[date, Any]
     price_forecasts: Mapping[date, Any]
+    economic: Any = None
 
 
 def _series(
@@ -116,6 +128,26 @@ def _tariff_prices(
     return out_imp, out_exp
 
 
+def _quarter_floor(now: datetime) -> datetime:
+    """The UTC start of the quarter hour that contains ``now``."""
+    now_utc = now.astimezone(UTC)
+    return now_utc - (now_utc - datetime(1970, 1, 1, tzinfo=UTC)) % _STEP
+
+
+def _finite(x: Any) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+
+def _edge_value(economic: Any) -> float:
+    """The rate the DP valued terminal energy at (EUR/kWh), else 0.0."""
+    value = getattr(economic, "edge_value_eur_per_kwh", None)
+    if _finite(value):
+        return float(value)
+    terminal = getattr(getattr(economic, "desired", None), "terminal_value", None)
+    value = getattr(terminal, "edge_value_eur_per_kwh", None)
+    return float(value) if _finite(value) else 0.0
+
+
 def snapshot_from_refresh(
     coordinator: Any, now: datetime, view: RefreshView
 ) -> BridgeSnapshot:
@@ -152,8 +184,7 @@ def snapshot_from_refresh(
     for forecast in view.price_forecasts.values():
         for interval in forecast.intervals:
             by_start[interval.start_utc] = interval
-    now_utc = now.astimezone(UTC)
-    first = now_utc - (now_utc - datetime(1970, 1, 1, tzinfo=UTC)) % _STEP
+    first = _quarter_floor(now)
     imports: list[float] = []
     exports: list[float] = []
     at = first
@@ -201,6 +232,9 @@ class ShadowRunner:
     timings: SolveTimings = field(default_factory=SolveTimings)
     last_outcome: PlannerOutcome | None = None
     last_reason: str | None = None
+    comparisons: deque[Comparison] = field(default_factory=lambda: deque(maxlen=96))
+    #: ``no_dp_plan``, ``misaligned``, ``error`` or ``None``.
+    last_comparison_skip: str | None = None
 
     async def async_run(
         self, coordinator: Any, now: datetime, view: RefreshView
@@ -221,7 +255,56 @@ class ShadowRunner:
                 else STATUS_ERROR
             )
             self.timings.record(outcome.solve_ms, status)
+        if outcome.plan is not None:
+            try:
+                self._compare(result.inputs, outcome.plan, now, view)
+            except Exception:
+                _LOGGER.debug("DP versus LP comparison failed", exc_info=True)
+                self.last_comparison_skip = "error"
         return outcome
+
+    def _compare(
+        self, inputs: Any, lp_plan: Any, now: datetime, view: RefreshView
+    ) -> None:
+        """Append one DP-versus-LP record on the common window, or set a skip."""
+        economic = view.economic
+        desired = getattr(economic, "desired", None)
+        dp = summary_from_legacy_plan(desired)
+        if dp is None:
+            self.last_comparison_skip = "no_dp_plan"
+            return
+        problem = inputs.problem
+        starts = [
+            interval_start_utc(view.today, e.index, view.tz)
+            if e.index < view.today_interval_count
+            else interval_start_utc(
+                view.tomorrow, e.index - view.today_interval_count, view.tz
+            )
+            for e in desired.intervals
+        ]
+        window = common_window(
+            starts,
+            _quarter_floor(now),
+            len(dp.grid_import_kwh),
+            len(lp_plan.steps),
+            timedelta(hours=problem.step_h),
+        )
+        if isinstance(window, str):
+            self.last_comparison_skip = window
+            return
+        k, n = window.lp_offset, window.n
+        dp_w = window_summary(dp, window.dp_offset, n)
+        lp_w = window_summary(summary_from_plan(lp_plan), k, n)
+        v = _edge_value(economic)
+        record = compare_summaries(
+            dp_w,
+            lp_w,
+            problem.import_price[k : k + n],
+            problem.export_price[k : k + n],
+            v,
+        )
+        self.comparisons.append(comparison_for_insight(record, v))
+        self.last_comparison_skip = None
 
 
 SOURCE_LP = "lp"
