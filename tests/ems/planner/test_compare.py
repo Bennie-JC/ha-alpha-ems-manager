@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
 import pytest
 
 from custom_components.alpha_ems_manager.ems.optimizer.result import (
@@ -10,8 +13,15 @@ from custom_components.alpha_ems_manager.ems.optimizer.result import (
     StepPlan,
 )
 from custom_components.alpha_ems_manager.ems.planner.compare import (
+    CommonWindow,
+    PlanSummary,
+    common_window,
     compare_plans,
+    compare_summaries,
+    comparison_for_insight,
+    summary_from_legacy_plan,
     summary_from_plan,
+    window_summary,
 )
 
 IMP = [0.30, 0.10, 0.25]
@@ -88,3 +98,109 @@ def test_first_action_tolerance(gap: float, agrees: bool) -> None:
     dp2 = summary_from_plan(_plan())
     lp2 = _plan(discharge0=gap)
     assert compare_plans(dp2, lp2, IMP, EXP, 0.2).first_action_agrees is agrees
+
+
+STEP = timedelta(minutes=15)
+T0 = datetime(2027, 1, 5, 10, 0, tzinfo=UTC)
+
+
+def _legacy(indices=(10, 11, 12), available=True):
+    ivs = tuple(
+        SimpleNamespace(
+            index=i,
+            start_energy_dc_kwh=2.0 + k,
+            grid_import_kwh=1.0 + k,
+            grid_export_kwh=0.1 * k,
+            battery_charge_ac_kwh=0.5 * k,
+            battery_discharge_ac_kwh=0.25 * k,
+        )
+        for k, i in enumerate(indices)
+    )
+    return SimpleNamespace(intervals=ivs, available=available, end_energy_dc_kwh=9.0)
+
+
+def test_legacy_plan_maps_to_summary() -> None:
+    s = summary_from_legacy_plan(_legacy())
+    assert s is not None
+    assert s.grid_import_kwh == (1.0, 2.0, 3.0)
+    assert s.battery_discharge_kwh == (0.0, 0.25, 0.5)
+    assert s.soc_kwh == (3.0, 4.0, 9.0)
+    assert s.end_soc_kwh == 9.0
+
+
+def test_legacy_plan_unusable_cases_give_none() -> None:
+    assert summary_from_legacy_plan(None) is None
+    assert summary_from_legacy_plan(_legacy(available=False)) is None
+    assert summary_from_legacy_plan(_legacy(indices=())) is None
+    assert summary_from_legacy_plan(_legacy(indices=(10, 12))) is None
+
+
+def test_summary_from_plan_carries_soc_and_old_form_has_none() -> None:
+    assert summary_from_plan(_plan(end_soc=3.0)).soc_kwh == (3.0, 3.0, 3.0)
+    assert PlanSummary((), (), (), (), 0.0).soc_kwh == ()
+
+
+def test_common_window_alignment() -> None:
+    def starts(first, n):
+        return [first + i * STEP for i in range(n)]
+
+    assert common_window(starts(T0 + STEP, 150), T0, 150, 192, STEP) == CommonWindow(
+        0, 1, 150
+    )
+    assert common_window(starts(T0, 5), T0, 5, 5, STEP) == CommonWindow(0, 0, 5)
+    assert common_window(starts(T0 - 2 * STEP, 8), T0, 8, 192, STEP) == CommonWindow(
+        2, 0, 6
+    )
+    assert common_window(starts(T0 + 2 * STEP, 5), T0, 5, 9, STEP) == "misaligned"
+    assert (
+        common_window(starts(T0 + timedelta(minutes=5), 5), T0, 5, 9, STEP)
+        == "misaligned"
+    )
+    assert common_window(starts(T0 - STEP, 1), T0, 1, 9, STEP) == "misaligned"
+
+
+def test_common_window_length_and_gap() -> None:
+    dp = [T0 + STEP + i * STEP for i in range(200)]
+    assert common_window(dp, T0, 200, 192, STEP) == CommonWindow(0, 1, 191)
+    gapped = [T0 + STEP, T0 + 2 * STEP, T0 + 4 * STEP, T0 + 5 * STEP]
+    assert common_window(gapped, T0, 4, 50, STEP) == CommonWindow(0, 1, 2)
+
+
+def test_window_summary_end_soc_and_errors() -> None:
+    s = summary_from_legacy_plan(_legacy())
+    w = window_summary(s, 0, 2)
+    assert w.end_soc_kwh == 4.0 and w.grid_import_kwh == (1.0, 2.0)
+    assert window_summary(s, 1, 2).end_soc_kwh == s.end_soc_kwh == 9.0
+    with pytest.raises(ValueError, match="window"):
+        window_summary(s, 2, 2)
+    with pytest.raises(ValueError, match="window"):
+        window_summary(PlanSummary((1.0,), (0.0,), (0.0,), (0.0,), 1.0), 0, 1)
+
+
+def test_four_step_window_hand_computed_comparison() -> None:
+    dp = PlanSummary(
+        (1.0, 1.0, 0.0, 0.0),
+        (0.0, 0.0, 0.5, 0.5),
+        (0.0,) * 4,
+        (0.0,) * 4,
+        2.0,
+        (2.0,) * 4,
+    )
+    lp = PlanSummary(
+        (0.0, 1.0, 0.0, 0.0),
+        (0.0, 0.0, 1.0, 0.0),
+        (0.0,) * 4,
+        (0.0,) * 4,
+        3.0,
+        (3.0,) * 4,
+    )
+    imp, exp = [0.3] * 4, [0.1] * 4
+    r = compare_summaries(dp, lp, imp, exp, 0.2)
+    # dp cost 0.6 - 0.1 = 0.5, lp cost 0.3 - 0.1 = 0.2
+    c = comparison_for_insight(r, 0.2)
+    assert c.a_net_eur == pytest.approx(-0.5 + 2.0 * 0.2)
+    assert c.b_net_eur == pytest.approx(-0.2 + 3.0 * 0.2)
+    assert c.delta_eur == pytest.approx(-0.3 - 0.2)
+    assert c.delta_eur == pytest.approx(-r.soc_adjusted_delta_eur)
+    assert (c.a_end_soc_kwh, c.b_end_soc_kwh) == (2.0, 3.0)
+    assert c.soc_price_eur_kwh == 0.2 and c.label == "shadow-estimate"
