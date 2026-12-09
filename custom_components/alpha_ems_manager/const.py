@@ -669,6 +669,11 @@ CONF_DAILY_HOUSE_LOAD_ENTITY: Final = "daily_house_load_entity"
 #: flexible loads can be added later without another schema change.
 CONF_EV_POWER_ENTITY: Final = "ev_power_entity"
 
+#: Role per device-consumption statistic id (dict[str, str]); absent = unclassified.
+CONF_DEVICE_ROLES: Final = "device_roles"
+#: Allowed device roles, in display order.
+DEVICE_ROLES: Final = ("base", "airco", "boiler", "ev", "deferrable", "ignore")
+
 #: EV planning options. All optional, all defaulted, and none is stored until the
 #: user saves the EV options page, so existing entries load unchanged and the
 #: entry version is not bumped. Planning is **off** by default.
