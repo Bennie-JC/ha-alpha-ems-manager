@@ -213,7 +213,12 @@ def test_the_pip_install_jobs_are_the_expected_ones():
         for name, job in _load(path)["jobs"].items():
             if _container_image(job) is not None:
                 found.add(f"{path.name}:{name}")
-    assert found == {"ci.yml:test", "ems-ng-ci.yml:targeted", "ems-ng-ci.yml:heavy"}
+    assert found == {
+        "ci.yml:test",
+        "ems-ng-ci.yml:targeted",
+        "ems-ng-ci.yml:heavy",
+        "ems-ng-ci.yml:install",
+    }
 
 
 def _pip_job(container: object = None) -> dict:
