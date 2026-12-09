@@ -1,0 +1,99 @@
+"""Structured, translatable explanation of one planned step (pure Python).
+
+Derived from the step's actions, the stored-energy shadow price and the
+binding constraint names of a ``PlanResult``; nothing is re-solved. Only
+keys and numbers are returned, the text is a translation concern.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import StrEnum
+
+from ..optimizer.result import PlanResult, StepPlan
+
+
+class Action(StrEnum):
+    CHARGE = "charge"
+    DISCHARGE = "discharge"
+    HOLD = "hold"
+    CURTAIL = "curtail"
+
+
+REASON_KEYS: tuple[str, ...] = (
+    "charge_cheap_vs_future",
+    "charge_pv_surplus",
+    "discharge_high_price",
+    "hold_value_above_price",
+    "hold_no_spread",
+    "curtail_negative_price",
+    "curtail_export_limit",
+    "curtail_no_room",
+    "limited_by_soc_bound",
+)
+
+
+@dataclass(frozen=True)
+class Explanation:
+    action: Action
+    reason_key: str
+    params: tuple[tuple[str, float], ...]
+    binding: tuple[str, ...]
+
+
+def _action(s: StepPlan, eps_kwh: float) -> Action:
+    if s.curtailed_kwh > eps_kwh:
+        return Action.CURTAIL
+    if s.charge_ac_kwh > eps_kwh:
+        return Action.CHARGE
+    if s.discharge_ac_kwh > eps_kwh:
+        return Action.DISCHARGE
+    return Action.HOLD
+
+
+def explain_step(
+    result: PlanResult,
+    step: int = 0,
+    *,
+    import_price: float,
+    export_price: float,
+    spread_eps: float = 0.005,
+    eps_kwh: float = 1e-3,
+) -> Explanation:
+    """Explain why ``result.steps[step]`` does what it does (first match wins)."""
+    s = result.steps[step]
+    action = _action(s, eps_kwh)
+    lam = s.stored_energy_value_eur_kwh
+    binding = tuple(s.binding)
+    price = (("price", import_price), ("value", lam))
+
+    def out(key: str, params: tuple[tuple[str, float], ...] = ()) -> Explanation:
+        return Explanation(action, key, params, binding)
+
+    if action is Action.CURTAIL:
+        if export_price < 0:
+            return out("curtail_negative_price", (("price", export_price),))
+        if "export_limit" in binding:
+            return out("curtail_export_limit")
+        return out("curtail_no_room")
+    if action is Action.CHARGE:
+        # AC balance: pv - load = export + charge + spill - import - discharge.
+        surplus = (
+            s.export_kwh
+            + s.charge_ac_kwh
+            + s.spill_kwh
+            - s.import_kwh
+            - s.discharge_ac_kwh
+        )
+        if surplus >= s.charge_ac_kwh - eps_kwh:
+            return out("charge_pv_surplus")
+        return out("charge_cheap_vs_future", price)
+    if action is Action.DISCHARGE:
+        return out("discharge_high_price", price)
+    if "soc_max" in binding or "soc_min" in binding:
+        return out("limited_by_soc_bound")
+    if abs(import_price - lam) <= spread_eps:
+        return out("hold_no_spread", price)
+    if lam > import_price:
+        return out("hold_value_above_price", price)
+    return out("hold_no_spread", price)

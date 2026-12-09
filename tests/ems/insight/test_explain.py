@@ -1,0 +1,79 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from custom_components.alpha_ems_manager.ems.insight import explain
+from custom_components.alpha_ems_manager.ems.insight.explain import (
+    REASON_KEYS,
+    Action,
+    explain_step,
+)
+from custom_components.alpha_ems_manager.ems.optimizer.result import (
+    ObjectiveBreakdown,
+    PlanResult,
+    StepPlan,
+)
+
+
+def plan(binding=(), lam=0.2, **kw) -> PlanResult:
+    base = {
+        "step": 0, "import_kwh": 0.0, "export_kwh": 0.0, "charge_ac_kwh": 0.0,
+        "discharge_ac_kwh": 0.0, "pv_used_kwh": 0.0, "curtailed_kwh": 0.0,
+        "spill_kwh": 0.0, "soc_kwh": 5.0, "stored_energy_value_eur_kwh": lam,
+        "binding": tuple(binding),
+    }  # fmt: skip
+    base.update(kw)
+    return PlanResult(
+        status="optimal", objective_eur=0.0,
+        breakdown=ObjectiveBreakdown(0, 0, 0, 0, 0, 0),
+        steps=(StepPlan(**base),), end_soc_kwh=5.0, curtailed_kwh=0.0,
+        forced_spill_kwh=0.0,
+    )  # fmt: skip
+
+
+CASES = [
+    ("curtail_negative_price", Action.CURTAIL, {"curtailed_kwh": 1.0}, 0.3, -0.02),
+    ("curtail_export_limit", Action.CURTAIL,
+     {"curtailed_kwh": 1.0, "binding": ("export_limit",)}, 0.3, 0.05),
+    ("curtail_no_room", Action.CURTAIL, {"curtailed_kwh": 1.0}, 0.3, 0.05),
+    ("charge_pv_surplus", Action.CHARGE,
+     {"charge_ac_kwh": 1.0, "pv_used_kwh": 1.0}, 0.3, 0.05),
+    ("charge_cheap_vs_future", Action.CHARGE,
+     {"charge_ac_kwh": 1.0, "import_kwh": 1.0}, 0.1, 0.05),
+    ("discharge_high_price", Action.DISCHARGE,
+     {"discharge_ac_kwh": 1.0}, 0.4, 0.05),
+    ("limited_by_soc_bound", Action.HOLD, {"binding": ("soc_max",)}, 0.3, 0.05),
+    ("limited_by_soc_bound", Action.HOLD, {"binding": ("soc_min",)}, 0.3, 0.05),
+    ("hold_no_spread", Action.HOLD, {"lam": 0.301}, 0.3, 0.05),
+    ("hold_value_above_price", Action.HOLD, {"lam": 0.5}, 0.3, 0.05),
+    ("hold_no_spread", Action.HOLD, {"lam": 0.1}, 0.3, 0.05),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("key", "action", "kw", "imp", "exp"), CASES)
+def test_decision_table(key, action, kw, imp, exp):
+    res = plan(**kw)
+    e = explain_step(res, import_price=imp, export_price=exp)
+    assert (e.reason_key, e.action) == (key, action)
+    assert e.reason_key in REASON_KEYS
+    assert set(e.binding) <= set(res.steps[0].binding)
+    assert e.binding == res.steps[0].binding
+    assert hash(e) == hash(explain_step(res, import_price=imp, export_price=exp))
+
+
+def test_power_limit_stays_visible():
+    e = explain_step(
+        plan(binding=("ac_limit",), discharge_ac_kwh=1.0),
+        import_price=0.3, export_price=0.05,
+    )  # fmt: skip
+    assert e.reason_key == "discharge_high_price" and e.binding == ("ac_limit",)
+
+
+def test_all_keys_reachable():
+    assert {c[0] for c in CASES} == set(REASON_KEYS)
+
+
+def test_no_homeassistant_import():
+    assert "homeassistant" not in Path(explain.__file__).read_text()
