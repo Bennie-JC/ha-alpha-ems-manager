@@ -38,6 +38,9 @@ CONFIG_FIELDS = {
     "battery_max_charge_kw": 5.0,
     "battery_max_discharge_kw": 5.0,
     "battery_round_trip_efficiency_percent": 90.0,
+    "tariff_rules_from": "",
+    "energy_tax_eur_kwh": None,
+    "export_tax_refund_eur_kwh": None,
 }
 
 
@@ -126,6 +129,80 @@ def _coordinator(solver=None, writes: MagicMock | None = None):
 def test_config_names_the_runner_reads_exist_on_the_real_config():
     fields = {f.name for f in dataclasses.fields(SourceConfig)}
     assert set(CONFIG_FIELDS) <= fields
+
+
+def _snapshot(view, **opts):
+    cfg = SimpleNamespace(**{**CONFIG_FIELDS, **opts})
+    return ems_runner.snapshot_from_refresh(SimpleNamespace(config=cfg), NOW, view)
+
+
+def test_tariff_options_unset_leave_prices_untouched():
+    view = _view()
+    base = _snapshot(view)
+    legacy = ems_runner.snapshot_from_refresh(
+        SimpleNamespace(
+            config=SimpleNamespace(
+                **{k: v for k, v in CONFIG_FIELDS.items() if k.startswith("battery")}
+            )
+        ),
+        NOW,
+        view,
+    )
+    assert legacy.import_prices == base.import_prices
+    assert legacy.export_prices == base.export_prices
+
+
+def test_tariff_options_set_rebuild_prices_from_the_market_price():
+    from custom_components.alpha_ems_manager.ems.tariffs.from_options import (
+        options_from_mapping,
+        prices_for_quarters,
+    )
+
+    view = _view()
+    base = _snapshot(view)
+    snap = _snapshot(
+        view,
+        tariff_rules_from="2027-01-01",
+        energy_tax_eur_kwh=0.1,
+        export_tax_refund_eur_kwh=0.02,
+    )
+    n = len(base.import_prices)
+    starts = [snap.prices_start + timedelta(minutes=15 * i) for i in range(n)]
+    opts = options_from_mapping(
+        {
+            "tariff_rules_from": "2027-01-01",
+            "energy_tax_eur_kwh": 0.1,
+            "export_tax_refund_eur_kwh": 0.02,
+        }
+    )
+    imp, exp = prices_for_quarters([0.1] * n, starts, opts, TZ)
+    assert list(snap.import_prices) == imp
+    assert list(snap.export_prices) == exp
+    assert snap.import_prices != base.import_prices
+
+
+def test_tariff_options_keep_finished_price_without_market_price():
+    view = _view()
+    day = view.price_forecasts[TODAY]
+    now_utc = NOW.astimezone(ems_runner.UTC)
+    first = now_utc - timedelta(minutes=now_utc.minute % 15)
+    ivs = tuple(
+        dataclasses.replace(iv, market_price_eur_kwh=None)
+        if iv.start_utc == first
+        else iv
+        for iv in day.intervals
+    )
+    view.price_forecasts[TODAY] = dataclasses.replace(day, intervals=ivs)
+    base = _snapshot(view)
+    snap = _snapshot(
+        view,
+        tariff_rules_from="2027-01-01",
+        energy_tax_eur_kwh=0.1,
+        export_tax_refund_eur_kwh=0.02,
+    )
+    assert snap.import_prices[0] == base.import_prices[0]
+    assert snap.export_prices[0] == base.export_prices[0]
+    assert snap.import_prices[1] != base.import_prices[1]
 
 
 def test_real_refresh_view_builds_inputs_and_calls_the_solver():

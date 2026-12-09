@@ -141,7 +141,9 @@ from .const import (
     CONF_CONTROL_EXECUTION_ENABLED,
     CONF_CONTROL_EXPORT_MARGIN_PERCENT,
     CONF_DAILY_HOUSE_LOAD_ENTITY,
+    CONF_ENERGY_TAX_EUR_KWH,
     CONF_EV_POWER_ENTITY,
+    CONF_EXPORT_TAX_REFUND_EUR_KWH,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
@@ -156,6 +158,7 @@ from .const import (
     CONF_SELECTED_SOLCAST_SITE_IDS,
     CONF_SOLCAST_ENTRY_ID,
     CONF_STEERING,
+    CONF_TARIFF_RULES_FROM,
     CONF_USE_PV_FORECAST,
     CONTROL_EXECUTABLE_ACTIONS,
     CONTROL_EXECUTION_AVAILABLE,
@@ -897,6 +900,11 @@ class SourceConfig:
     battery_subsidy_eur: float | None
     other_one_time_credit_eur: float | None
     battery_investment_date: str | None
+    #: Tariff options for the shadow runner prices. Off (empty date, None) means
+    #: the runner keeps the prices the price forecast finished.
+    tariff_rules_from: str = ""
+    energy_tax_eur_kwh: float | None = None
+    export_tax_refund_eur_kwh: float | None = None
 
     @classmethod
     def from_entry(cls, entry: ConfigEntry) -> SourceConfig:
@@ -989,6 +997,11 @@ class SourceConfig:
                 value(CONF_OTHER_ONE_TIME_CREDIT_EUR)
             ),
             battery_investment_date=_optional_date(value(CONF_BATTERY_INVESTMENT_DATE)),
+            tariff_rules_from=str(value(CONF_TARIFF_RULES_FROM) or ""),
+            energy_tax_eur_kwh=_optional_number(value(CONF_ENERGY_TAX_EUR_KWH)),
+            export_tax_refund_eur_kwh=_optional_number(
+                value(CONF_EXPORT_TAX_REFUND_EUR_KWH)
+            ),
         )
 
 
