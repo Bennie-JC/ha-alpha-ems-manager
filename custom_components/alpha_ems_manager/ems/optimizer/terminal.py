@@ -1,0 +1,116 @@
+"""End-of-horizon value of stored energy (and of free capacity) over SoC.
+
+The LP does not use a fixed reserve: it maximises a concave piecewise-linear
+value of the DC energy ``x`` above the minimum SoC at the horizon end.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass
+from itertools import pairwise
+
+from ..assets.battery import BatterySpec
+
+_EPS = 1e-12
+
+
+@dataclass(frozen=True)
+class TerminalValue:
+    """Concave piecewise-linear value (EUR) of ``x`` in [0, usable_kwh].
+
+    ``breakpoints_kwh`` are the inner segment boundaries, strictly increasing
+    and strictly inside (0, usable_kwh). ``slopes_eur_kwh`` has one more entry:
+    segment i runs from boundary i-1 (0 for the first) to boundary i
+    (usable_kwh for the last) with slope i. The value is 0 at x = 0.
+    """
+
+    usable_kwh: float
+    breakpoints_kwh: tuple[float, ...]
+    slopes_eur_kwh: tuple[float, ...]
+
+    def __post_init__(self) -> None:
+        bps, slopes = self.breakpoints_kwh, self.slopes_eur_kwh
+        if not (math.isfinite(self.usable_kwh) and self.usable_kwh > 0):
+            raise ValueError("usable_kwh must be finite and > 0")
+        if len(slopes) != len(bps) + 1:
+            raise ValueError(
+                "slopes_eur_kwh must have one more entry than breakpoints_kwh"
+            )
+        if not all(math.isfinite(v) for v in (*bps, *slopes)):
+            raise ValueError("breakpoints and slopes must be finite")
+        edges = (0.0, *bps, self.usable_kwh)
+        if any(b <= a for a, b in pairwise(edges)):
+            raise ValueError(
+                "breakpoints must be strictly increasing inside (0, usable_kwh)"
+            )
+        if any(b > a for a, b in pairwise(slopes)):
+            raise ValueError("slopes must be non-increasing (concave)")
+
+    @classmethod
+    def constant(cls, usable_kwh: float, slope: float) -> TerminalValue:
+        return cls(usable_kwh, (), (slope,))
+
+    def intercepts(self) -> tuple[float, ...]:
+        """Intercept a_i of each segment line so the function is continuous, a_0 = 0."""
+        edges = self.breakpoints_kwh
+        out = [0.0]
+        for i, edge in enumerate(edges):
+            out.append(
+                out[-1] + (self.slopes_eur_kwh[i] - self.slopes_eur_kwh[i + 1]) * edge
+            )
+        return tuple(out)
+
+    def value(self, x_kwh: float) -> float:
+        """Value of ``x_kwh``, clamped to [0, usable_kwh]."""
+        x = min(max(x_kwh, 0.0), self.usable_kwh)
+        return min(
+            a + s * x
+            for a, s in zip(self.intercepts(), self.slopes_eur_kwh, strict=True)
+        )
+
+
+def terminal_from_scenarios(
+    later_import_eur_kwh: Sequence[float],
+    later_export_eur_kwh: Sequence[float],
+    expected_load_kwh: float,
+    expected_surplus_kwh: float,
+    battery: BatterySpec,
+) -> TerminalValue:
+    """Terminal value from the expected period after the horizon.
+
+    Prices are effective per-quarter prices; load is the AC load not covered
+    by PV and surplus the AC PV surplus, both after the horizon.
+    """
+    if not len(later_import_eur_kwh) or not len(later_export_eur_kwh):
+        raise ValueError("later price series must not be empty")
+    if expected_load_kwh < 0 or expected_surplus_kwh < 0:
+        raise ValueError("expected load and surplus must be >= 0")
+    eta_c, eta_d = battery.nominal_efficiencies()
+    w = battery.wear_eur_per_dc_kwh
+    u = battery.usable_kwh
+    s_high = math.fsum(later_import_eur_kwh) / len(later_import_eur_kwh) * eta_d - w
+    s_mid = min(
+        s_high, math.fsum(later_export_eur_kwh) / len(later_export_eur_kwh) * eta_d - w
+    )
+    s_low = min(s_mid, min(later_export_eur_kwh) * eta_d - w)
+    b1 = min(u, expected_load_kwh / eta_d)
+    b2 = min(u, max(b1, u - expected_surplus_kwh * eta_c))
+
+    ends: list[float] = []
+    slopes: list[float] = []
+    lower = 0.0
+    for end, slope in ((b1, s_high), (b2, s_mid), (u, s_low)):
+        if end - lower <= _EPS:
+            continue
+        if slopes and slopes[-1] == slope:
+            ends[-1] = end
+        else:
+            ends.append(end)
+            slopes.append(slope)
+        lower = end
+    if not slopes:  # unreachable for u > 0, kept for safety
+        return TerminalValue.constant(u, s_low)
+    ends[-1] = u
+    return TerminalValue(u, tuple(ends[:-1]), tuple(slopes))

@@ -23,6 +23,7 @@ import numpy as np
 
 from ..assets.battery import BatterySpec
 from ..assets.pv import InverterSpec
+from .terminal import TerminalValue
 
 # Single-column blocks, each of length ``steps``, in column order. The
 # charge and discharge segment blocks follow them (see ``_index``).
@@ -52,6 +53,9 @@ class Problem:
     soc0_kwh: float
     # Grid export limit in kW; None means unlimited.
     max_export_kw: float | None = None
+    # Value of the DC energy above the minimum SoC at the horizon end; None
+    # means no terminal term (the end SoC is then only limited by its bounds).
+    terminal: TerminalValue | None = None
 
 
 @dataclass(frozen=True)
@@ -90,6 +94,7 @@ def _index(problem: Problem) -> dict[str, np.ndarray]:
         k = len(segs)
         idx[name] = start + np.arange(k * n).reshape(k, n)
         start += k * n
+    idx["terminal"] = np.array([start])  # the epigraph variable v
     return idx
 
 
@@ -110,6 +115,9 @@ def _validate(problem: Problem) -> None:
     lo, hi = b.capacity_kwh * b.min_soc_frac, b.capacity_kwh * b.max_soc_frac
     if not lo - 1e-9 <= problem.soc0_kwh <= hi + 1e-9:
         raise ValueError(f"soc0_kwh must lie within [{lo}, {hi}]")
+    t = problem.terminal
+    if t is not None and abs(t.usable_kwh - b.usable_kwh) > 1e-9:
+        raise ValueError("terminal.usable_kwh must equal battery.usable_kwh")
 
 
 def _objective(problem: Problem, index: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
@@ -120,6 +128,9 @@ def _objective(problem: Problem, index: dict[str, np.ndarray]) -> dict[str, np.n
     wear = np.zeros(total)
     spill = np.zeros(total)
     spill[index["spill"]] = SPILL_PENALTY_EUR_KWH
+    terminal = np.zeros(total)
+    if problem.terminal is not None:
+        terminal[index["terminal"]] = -1.0
     imp[index["import"]] = np.asarray(problem.import_price, dtype=float)
     exp[index["export"]] = -np.asarray(problem.export_price, dtype=float)
     segs = problem.battery.discharge_segments(problem.step_h)
@@ -127,7 +138,13 @@ def _objective(problem: Problem, index: dict[str, np.ndarray]) -> dict[str, np.n
         wear[index["discharge_ac"][k]] = (
             problem.battery.wear_eur_per_dc_kwh / seg.eta_discharge
         )
-    return {"import": imp, "export": exp, "wear": wear, "spill": spill}
+    return {
+        "import": imp,
+        "export": exp,
+        "wear": wear,
+        "spill": spill,
+        "terminal": terminal,
+    }
 
 
 def _model_status(h) -> str:
@@ -160,6 +177,9 @@ def build_and_solve(problem: Problem) -> RawSolution:
         ub[idx["export"]] = problem.max_export_kw * dt
     lb[idx["soc"]] = soc_lo
     ub[idx["soc"]] = soc_hi
+    # v is only free when a terminal value is present; otherwise fixed at 0.
+    lb[idx["terminal"]] = -inf if problem.terminal is not None else 0.0
+    ub[idx["terminal"]] = inf if problem.terminal is not None else 0.0
 
     terms = _objective(problem, idx)
     cost = sum(terms.values())
@@ -212,6 +232,20 @@ def build_and_solve(problem: Problem) -> RawSolution:
             [1.0, -1.0] + [1.0] * len(dcols),
         )
 
+    if problem.terminal is not None:
+        # v <= a_i + s_i * (soc_end - soc_lo) for every segment i
+        for a, slope in zip(
+            problem.terminal.intercepts(),
+            problem.terminal.slopes_eur_kwh,
+            strict=True,
+        ):
+            h.addRow(
+                -inf,
+                a - slope * soc_lo,
+                2,
+                [int(idx["terminal"][0]), int(idx["soc"][-1])],
+                [1.0, -slope],
+            )
     h.run()
     status = _model_status(h)
     if status != "Optimal":
