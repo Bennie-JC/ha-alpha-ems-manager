@@ -1,0 +1,222 @@
+"""Boiler thermal buffer as a flexible LP load module (model only, no steering).
+
+Pure standard-library code plus the ``..forecast.thermal`` COP helper: no Home
+Assistant, no solver imports, no write path. The module implements the
+``LoadModule`` protocol. Per step ``t`` it has the electrical power
+``p_el[t]`` (kW), and over the horizon a tank temperature state ``T[0..n]``
+and a band slack ``s[0..n]`` (degrees):
+
+* dynamics (equality rows): ``T[t+1] = T[t] - loss*(T[t] - t_amb[t])
+  + (COP[t]*p_el[t]*step_hours - draw_kwh_th[t]) / heat_capacity``, with
+  ``T[0]`` fixed to the measured start temperature;
+* band (ranged rows): ``t_min <= T[t] + s[t]`` and ``T[t] - s[t] <= t_max``;
+  the slack is priced far above any energy price through ``costs``;
+* legionella: with ``legionella_by_step`` set, ``T`` at that step has the
+  lower bound ``legionella_min_c`` and gets no slack. The constructor refuses
+  a target that full power cannot reach, so the LP is never silently infeasible.
+
+``t_amb_c`` is the ambient temperature around the tank per step; it drives
+the standing loss and is the source temperature of the heating COP. Thermal
+parameters are estimates; calibrated values live outside git.
+
+Example (synthetic values)::
+
+    BoilerBufferLoad(
+        steps=4,
+        step_hours=0.25,
+        power_max_kw=2.0,
+        volume_l=200.0,
+        t_min_c=45.0,
+        t_max_c=65.0,
+        start_temp_c=55.0,
+        loss_per_step=0.002,
+        t_amb_c=[15.0] * 4,
+        draw_kwh_th=[0.0, 0.5, 0.0, 0.0],
+    )
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+
+from ..forecast.thermal import DEFAULT_COP_HEATING, CopParams, cop_heating
+from .load import LoadRow, LoadSpec, _finite
+
+WATER_KWH_PER_L_K = 4.186 / 3600.0
+_INF = float("inf")
+
+
+@dataclass(frozen=True)
+class BoilerBufferLoad:
+    """Thermal buffer model of one boiler over ``steps`` planning steps."""
+
+    steps: int
+    step_hours: float
+    power_max_kw: float
+    volume_l: float
+    t_min_c: float
+    t_max_c: float
+    start_temp_c: float
+    loss_per_step: float
+    t_amb_c: tuple[float, ...]
+    draw_kwh_th: tuple[float, ...]
+    legionella_min_c: float = 60.0
+    legionella_by_step: int | None = None
+    cop_heating_params: CopParams = DEFAULT_COP_HEATING
+    slack_penalty_eur_per_c: float = 1000.0
+    name: str = "boiler_buffer"
+    spec: LoadSpec = field(init=False)
+    cop: tuple[float, ...] = field(init=False)
+    heat_capacity_kwh_per_k: float = field(init=False)
+
+    def __post_init__(self) -> None:
+        if self.volume_l is None or isinstance(self.volume_l, bool):
+            raise ValueError("volume_l must be a finite number")
+        spec = LoadSpec(
+            self.name,
+            self.steps,
+            power_max_kw=self.power_max_kw,
+            step_hours=self.step_hours,
+        )
+        for nm in (
+            "volume_l",
+            "t_min_c",
+            "t_max_c",
+            "start_temp_c",
+            "loss_per_step",
+            "legionella_min_c",
+            "slack_penalty_eur_per_c",
+        ):
+            _finite(nm, getattr(self, nm))
+        amb = tuple(self.t_amb_c)
+        draw = tuple(self.draw_kwh_th)
+        for nm, series in (("t_amb_c", amb), ("draw_kwh_th", draw)):
+            if len(series) != self.steps:
+                raise ValueError(
+                    f"{nm} must have {self.steps} entries, got {len(series)}"
+                )
+            for i, v in enumerate(series):
+                _finite(f"{nm}[{i}]", v)
+        if any(v < 0 for v in draw):
+            raise ValueError("draw_kwh_th must be >= 0")
+        if self.t_min_c > self.t_max_c:
+            raise ValueError("t_min_c must be <= t_max_c")
+        if self.volume_l <= 0:
+            raise ValueError(f"volume_l must be > 0, got {self.volume_l!r}")
+        if self.power_max_kw <= 0:
+            raise ValueError(f"power_max_kw must be > 0, got {self.power_max_kw!r}")
+        if not 0 <= self.loss_per_step < 1:
+            raise ValueError("loss_per_step must be in [0, 1)")
+        if self.slack_penalty_eur_per_c <= 0:
+            raise ValueError("slack_penalty_eur_per_c must be > 0")
+        if self.legionella_min_c > self.t_max_c:
+            raise ValueError("legionella_min_c must be <= t_max_c")
+        k = self.legionella_by_step
+        if k is not None and (
+            isinstance(k, bool) or not isinstance(k, int) or not 1 <= k <= self.steps
+        ):
+            raise ValueError(
+                f"legionella_by_step must be an integer in [1, {self.steps}], got {k!r}"
+            )
+        cop = tuple(cop_heating(t, self.cop_heating_params) for t in amb)
+        object.__setattr__(self, "spec", spec)
+        object.__setattr__(self, "t_amb_c", amb)
+        object.__setattr__(self, "draw_kwh_th", draw)
+        object.__setattr__(self, "cop", cop)
+        object.__setattr__(
+            self,
+            "heat_capacity_kwh_per_k",
+            self.volume_l * WATER_KWH_PER_L_K,
+        )
+        if k is not None and not self.is_reachable():
+            raise ValueError(
+                f"legionella target {self.legionella_min_c} C is not reachable "
+                f"by step {k} at full power from {self.start_temp_c} C"
+            )
+
+    def _next_temp(self, t: int, temp: float, p_el_kw: float) -> float:
+        heat = self.cop[t] * p_el_kw * self.step_hours - self.draw_kwh_th[t]
+        return (
+            temp
+            - self.loss_per_step * (temp - self.t_amb_c[t])
+            + heat / self.heat_capacity_kwh_per_k
+        )
+
+    def is_reachable(self) -> bool:
+        """Whether full power reaches the legionella target by its step."""
+        k = self.legionella_by_step
+        if k is None:
+            return True
+        temp = self.start_temp_c
+        for t in range(k):
+            temp = self._next_temp(t, temp, self.power_max_kw)
+        return temp >= self.legionella_min_c - 1e-9
+
+    # Column layout: p_el[0..n-1], T[0..n], s[0..n].
+    def _temp(self, n: int, t: int) -> int:
+        return n + t
+
+    def _slack(self, n: int, t: int) -> int:
+        return 2 * n + 1 + t
+
+    def variables(self, n: int) -> list[str]:
+        return (
+            [f"{self.name}_pel_{t}" for t in range(n)]
+            + [f"{self.name}_temp_{t}" for t in range(n + 1)]
+            + [f"{self.name}_slack_{t}" for t in range(n + 1)]
+        )
+
+    def bounds(self, n: int) -> list[tuple[float, float]]:
+        temp = [(self.start_temp_c, self.start_temp_c)] + [(-_INF, _INF)] * n
+        slack = [(0.0, _INF)] * (n + 1)
+        k = self.legionella_by_step
+        if k is not None and k <= n:
+            temp[k] = (self.legionella_min_c, _INF)
+            slack[k] = (0.0, 0.0)
+        return [(0.0, self.power_max_kw)] * n + temp + slack
+
+    def rows(self, n: int, offset: int) -> list[LoadRow]:
+        rows: list[LoadRow] = []
+        keep = 1.0 - self.loss_per_step
+        for t in range(n):
+            # T[t+1] - keep*T[t] - COP*dt/C * p_el = loss*T_amb - draw/C
+            rhs = (
+                self.loss_per_step * self.t_amb_c[t]
+                - self.draw_kwh_th[t] / self.heat_capacity_kwh_per_k
+            )
+            rows.append(
+                LoadRow(
+                    (
+                        offset + self._temp(n, t + 1),
+                        offset + self._temp(n, t),
+                        offset + t,
+                    ),
+                    (
+                        1.0,
+                        -keep,
+                        -self.cop[t] * self.step_hours / self.heat_capacity_kwh_per_k,
+                    ),
+                    rhs,
+                    rhs,
+                )
+            )
+        k = self.legionella_by_step
+        for t in range(n + 1):
+            if k is not None and t == k:
+                # Hard target: the lower bound sits on the column, no slack.
+                tcol = (offset + self._temp(n, t),)
+                rows.append(LoadRow(tcol, (1.0,), -_INF, self.t_max_c))
+                continue
+            cols = (offset + self._temp(n, t), offset + self._slack(n, t))
+            rows.append(LoadRow(cols, (1.0, 1.0), self.t_min_c, _INF))
+            rows.append(LoadRow(cols, (1.0, -1.0), -_INF, self.t_max_c))
+        return rows
+
+    def costs(self, n: int) -> list[float]:
+        """EUR per unit column: only the slack is priced (far above energy)."""
+        return [0.0] * (2 * n + 1) + [self.slack_penalty_eur_per_c] * (n + 1)
+
+    def contribution_kwh(self, solution: Sequence[float]) -> list[float]:
+        """Per-step electrical energy (kWh): linear in ``p_el``."""
+        return [float(solution[t]) * self.step_hours for t in range(self.steps)]
