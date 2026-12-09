@@ -1,0 +1,140 @@
+"""Tests for net-return accounting."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from custom_components.alpha_ems_manager.ems.insight.accounting import (
+    StepFlow,
+    aggregate,
+    baseline_step,
+    net_return,
+)
+
+AMS = ZoneInfo("Europe/Amsterdam")
+WEAR = 0.05
+STORED = 0.10
+
+
+def _day(y, m, d, price_fn, soc0=2.0, battery=True):
+    """Quarter-hour flows for one local day, built from UTC instants."""
+    start = datetime(y, m, d, tzinfo=AMS).astimezone(UTC)
+    end = datetime(y, m, d, tzinfo=AMS) + timedelta(days=1)
+    end = datetime(end.year, end.month, end.day, tzinfo=AMS).astimezone(UTC)
+    flows, prices, soc, i = [], [], soc0, 0
+    t = start
+    while t < end:
+        load, pv = 0.3, (0.5 if i % 8 < 4 else 0.0)
+        pi, pe = price_fn(i)
+        net = load - pv
+        thr = 0.0
+        if battery:
+            thr = 0.1
+            soc += 0.05 if i % 2 else -0.04
+            net_grid = net + (0.1 if i % 2 else -0.1)
+        else:
+            net_grid = net
+        flows.append(
+            StepFlow(
+                t, 0.25, load, pv, max(0.0, net_grid), max(0.0, -net_grid), thr, soc
+            )
+        )
+        prices.append((pi, pe))
+        t += timedelta(minutes=15)
+        i += 1
+    return flows, prices
+
+
+def _peak(i):
+    return (0.4, 0.1) if 60 <= i < 80 else (0.2, 0.05)
+
+
+def _neg(i):
+    return (0.2, -0.05) if 40 <= i < 60 else (0.2, 0.05)
+
+
+def _check(n):
+    parts = n.import_saving_eur + n.export_gain_eur + n.wear_eur + n.soc_adjust_eur
+    assert parts == pytest.approx(n.total_eur, abs=0.01)
+
+
+@pytest.mark.parametrize("fn", [_peak, _neg])
+def test_sum_of_parts(fn):
+    flows, prices = _day(2027, 3, 10, fn)
+    n = net_return(flows, prices, WEAR, 2.0, STORED)
+    _check(n)
+    assert n.wear_eur <= 0
+
+
+def test_zero_battery_flows_give_zero_saving():
+    flows, prices = _day(2027, 3, 10, _peak, battery=False)
+    n = net_return(flows, prices, WEAR, 2.0, STORED)
+    assert n.import_saving_eur == pytest.approx(0.0, abs=1e-12)
+    assert n.export_gain_eur == pytest.approx(0.0, abs=1e-12)
+
+
+def test_negative_export_price_baseline_curtails():
+    f = StepFlow(datetime(2027, 6, 1, tzinfo=UTC), 0.25, 0.1, 0.5, 0, 0.4, 0, 1)
+    assert baseline_step(f, (0.2, -0.05)) == (0.0, 0.0)
+    assert baseline_step(f, (0.2, 0.05)) == (0.0, pytest.approx(0.4))
+    n = net_return([f], [(0.2, -0.05)], 0.0, 1.0, 0.0)
+    assert n.export_gain_eur <= 0
+
+
+def test_negative_price_day_export_gain_not_positive():
+    flows, prices = _day(2027, 3, 10, _neg)
+    n = net_return(flows, prices, WEAR, 2.0, STORED)
+    neg = [
+        (f, p)
+        for f, p in zip(flows, prices, strict=True)
+        if p[1] < 0 and f.grid_export_kwh > 0
+    ]
+    assert neg
+    assert sum(p[1] * f.grid_export_kwh for f, p in neg) <= 0
+    _check(n)
+
+
+@pytest.mark.parametrize(
+    ("date", "steps"), [((2027, 3, 28), 92), ((2027, 10, 31), 100)]
+)
+def test_dst_days(date, steps):
+    flows, prices = _day(*date, _peak)
+    res = aggregate(flows, prices, WEAR, 2.0, STORED, AMS, "day")
+    assert list(res) == [f"{date[0]}-{date[1]:02d}-{date[2]:02d}"]
+    assert next(iter(res.values())).steps == steps
+
+
+def test_month_chains_soc():
+    flows, prices, soc = [], [], 2.0
+    for d in (9, 10, 11):
+        f, p = _day(2027, 3, d, _peak, soc0=soc)
+        soc = f[-1].soc_end_kwh
+        flows += f
+        prices += p
+    days = aggregate(flows, prices, WEAR, 2.0, STORED, AMS, "day")
+    month = aggregate(flows, prices, WEAR, 2.0, STORED, AMS, "month")
+    assert list(month) == ["2027-03"]
+    assert len(days) == 3
+    assert sum(d.net.soc_adjust_eur for d in days.values()) == pytest.approx(
+        month["2027-03"].net.soc_adjust_eur
+    )
+    assert sum(d.net.total_eur for d in days.values()) == pytest.approx(
+        month["2027-03"].net.total_eur
+    )
+
+
+def test_length_mismatch_and_naive_start():
+    flows, prices = _day(2027, 3, 10, _peak)
+    with pytest.raises(ValueError, match=r"length|aware"):
+        net_return(flows, prices[:-1], WEAR, 2.0, STORED)
+    naive = StepFlow(datetime(2027, 3, 10), 0.25, 0, 0, 0, 0, 0, 0)
+    with pytest.raises(ValueError, match=r"length|aware"):
+        aggregate([naive], [(0.1, 0.1)], 0, 0, 0, AMS, "day")
+
+
+def test_empty_flows():
+    n = net_return([], [], WEAR, 1.0, STORED)
+    assert n.total_eur == 0.0
