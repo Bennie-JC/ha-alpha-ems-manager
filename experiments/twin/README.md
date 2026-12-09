@@ -441,3 +441,23 @@ readings, in the order of the SORTED entity ids, i.e. A belongs to `group_1` and
   `check_group_output`: the entity-id pattern guard, lists <= 24 items, no dates or clock times, no real entity id.
 - **Fixture**: `tests/fixtures/private_like/ha_history/` (synthetic, made by `generate_history.py`); tests in
   `tests/test_private_groups.py`.
+
+## `ems_lp` forecasts: causality tests and the central / pessimistic pair
+
+* `EmsLP` takes its load and PV forecast for decision time t from `Info.forecasts` (the per-issue
+  model above, or real `IssuedForecasts` when the frame carries them) through
+  `EmsLP.forecast_arrays`; there is no second forecast path and `forecast.py` is unchanged.
+* `tests/test_ems_forecast_causal.py` checks the arrays `EmsLP` receives: mutating load, spot (and,
+  for static PV columns, PV) values after t leaves them bit-identical, as do issues published after
+  t; the PV model's forecast is a noisy copy of the synthetic PV truth by design, so only
+  non-PV future values are mutated there. The forecast error std grows over the lead buckets
+  0-6, 6-12, 12-24 and 24-36 h; consecutive issues are independent (checked per target quarter
+  across seeds 0..199, since one seed gives a single strongly autocorrelated realisation); the same
+  seed gives byte-identical arrays.
+* `python -m twin.run --strategies no_battery,ems_lp ...` writes the central `ems_lp` run and an
+  `ems_lp_pessimistic` run (PV and load error scales multiplied by `--pessimistic-scale`, default
+  1.5) side by side under "ems_lp forecast sensitivity" in `summary.md`, and `forecast_label` in
+  `summary.json`. The central run is labelled **upper estimate**: its synthetic errors are not fitted
+  to a real forecaster. Read both numbers as a range; the pessimistic one can hide real gains.
+  Frames with static forecast columns have no error model to scale, so no pessimistic run is made.
+* Parameters in git are synthetic defaults; any real calibration stays outside git.

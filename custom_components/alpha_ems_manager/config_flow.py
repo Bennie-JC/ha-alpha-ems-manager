@@ -68,6 +68,7 @@ from .const import (
     CONF_PV_POWER_ENTITY,
     CONF_SELECTED_SOLCAST_SITE_IDS,
     CONF_SOLCAST_ENTRY_ID,
+    CONF_STEERING,
     CONF_USE_PV_FORECAST,
     CONFIG_ENTRY_VERSION,
     DEFAULT_ALLOW_BATTERY_EXPORT,
@@ -83,6 +84,7 @@ from .const import (
     DEFAULT_GRID_POWER_SIGN,
     DEFAULT_INSTANCE_NAME,
     DEFAULT_MINIMUM_TRADE_GAIN_EUR,
+    DEFAULT_STEERING,
     DOMAIN,
     DOMAIN_FRANK,
     DOMAIN_SOLCAST,
@@ -104,6 +106,7 @@ from .const import (
     MIN_GRID_CHARGE_BUDGET_KWH,
     MIN_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     MIN_MINIMUM_TRADE_GAIN_EUR,
+    STEERING_OPTIONS,
 )
 from .solcast_source import discover as discover_solcast
 from .solcast_source import read_facts
@@ -268,6 +271,10 @@ def _control_schema(
                     )
                 ),
             ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_STEERING,
+                default=current(CONF_STEERING, DEFAULT_STEERING),
+            ): _sign_selector(STEERING_OPTIONS, "steering"),
         }
     )
 

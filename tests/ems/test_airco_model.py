@@ -1,0 +1,171 @@
+"""Airco comfort band and COP model as an LP asset module (synthetic values)."""
+
+from __future__ import annotations
+
+import ast
+import random
+from pathlib import Path
+
+import highspy
+import pytest
+
+from custom_components.alpha_ems_manager.ems.assets.airco import AircoLoad
+from custom_components.alpha_ems_manager.ems.assets.battery import (
+    BatterySpec,
+    EfficiencyBand,
+)
+from custom_components.alpha_ems_manager.ems.assets.load import LoadModule
+from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
+from custom_components.alpha_ems_manager.ems.forecast.thermal import CopParams
+from custom_components.alpha_ems_manager.ems.optimizer import (
+    Problem,
+    build_and_solve,
+)
+
+N = 24
+DT = 0.25
+BAT = BatterySpec(
+    capacity_kwh=10.0,
+    min_soc_frac=0.0,
+    max_soc_frac=1.0,
+    bands=(EfficiencyBand(5.0, 0.95, 0.95),),
+    wear_eur_per_dc_kwh=0.02,
+)
+SRC = (
+    Path(__file__).resolve().parents[2]
+    / "custom_components/alpha_ems_manager/ems/assets/airco.py"
+)
+
+
+def airco(t_out, start=22.0, power_max=3.0, **kw) -> AircoLoad:
+    return AircoLoad(
+        steps=len(t_out),
+        t_out_c=tuple(t_out),
+        start_temp_c=start,
+        a=0.9,
+        b=0.5,
+        c=0.1,
+        power_max_kw=power_max,
+        **kw,
+    )
+
+
+def solve(mod: AircoLoad):
+    n = mod.steps
+    problem = Problem(
+        steps=n,
+        step_h=DT,
+        import_price=[0.1 + 0.3 * (t % 8 > 3) for t in range(n)],
+        export_price=[0.05] * n,
+        load_kwh=[0.2] * n,
+        pv_kwh=[0.0] * n,
+        battery=BAT,
+        inverter=InverterSpec(max_ac_kw=10.0, curtail_supported=False),
+        soc0_kwh=2.0,
+        loads=[mod],
+    )
+    raw = build_and_solve(problem)
+    return mod.plan(raw.load_values[mod.name]), raw.load_values[mod.name]
+
+
+def test_is_a_load_module() -> None:
+    assert isinstance(airco([10.0] * 4), LoadModule)
+
+
+def test_100_seeded_days_stay_in_band() -> None:
+    for seed in range(100):
+        rng = random.Random(seed)
+        base = rng.uniform(-5.0, 35.0)
+        t_out = [min(35.0, max(-5.0, base + rng.uniform(-8, 8))) for _ in range(N)]
+        plan, _ = solve(airco(t_out, start=rng.uniform(20.0, 24.0)))
+        assert all(20.0 - 1e-6 <= v <= 24.0 + 1e-6 for v in plan.temp_c), seed
+        assert max(plan.slack_c) <= 1e-6, seed
+        assert not plan.comfort_violated
+        assert plan.infeasible_reason is None
+
+
+def test_hot_day_cools_and_cold_day_heats() -> None:
+    mod = airco([35.0] * N)
+    plan, x = solve(mod)
+    assert max(plan.temp_c) <= 24.0 + 1e-6
+    assert sum(x[N : 2 * N]) > 0 and sum(x[:N]) == pytest.approx(0.0, abs=1e-6)
+    mod = airco([0.0] * N)
+    plan, x = solve(mod)
+    assert min(plan.temp_c) >= 20.0 - 1e-6
+    assert sum(x[:N]) > 0 and sum(x[N : 2 * N]) == pytest.approx(0.0, abs=1e-6)
+
+
+def test_start_outside_band_reports_violation_and_no_reserve() -> None:
+    plan, _ = solve(airco([20.0] * N, start=26.0))
+    assert plan.slack_c[0] == pytest.approx(2.0)
+    assert plan.comfort_violated
+    assert plan.infeasible_reason
+    assert plan.reserve_kw == (0.0,) * N
+
+
+def test_underpowered_extreme_is_reported_not_infeasible() -> None:
+    plan, _ = solve(airco([35.0] * N, start=24.0, power_max=0.05))
+    assert max(plan.slack_c) > 0.1
+    assert plan.comfort_violated
+    assert plan.infeasible_reason
+    assert plan.reserve_kw == (0.0,) * N
+
+
+def test_higher_cop_gives_lower_energy() -> None:
+    heat_q = [0.0] * (4 * 4 + 2)
+    heat_q[:4] = [2.0, 1.0, 3.0, 0.5]
+    cool_q = [0.0] * (4 * 4 + 2)
+    cool_q[4:8] = [2.0, 1.0, 3.0, 0.5]
+    t_out = [10.0] * 4
+
+    def energy(vec, **kw):
+        return sum(airco(t_out, **kw).contribution_kwh(vec))
+
+    lo_h = energy(heat_q, cop_heating_params=CopParams(2.0, 0.05))
+    hi_h = energy(heat_q, cop_heating_params=CopParams(3.0, 0.05))
+    assert hi_h < lo_h
+    lo_c = energy(cool_q, cop_cooling_params=CopParams(3.0, -0.05))
+    hi_c = energy(cool_q, cop_cooling_params=CopParams(4.0, -0.05))
+    assert hi_c < lo_c
+
+
+def test_reserve_is_headroom_in_a_hand_checked_case() -> None:
+    mod = airco([0.0, 0.0], power_max=3.0)  # COP heat at 0 degrees = 2.5
+    sol = [2.0, 0.0, 0.0, 0.0, 22.0, 22.0, 22.0, 0.0, 0.0, 0.0]
+    plan = mod.plan(sol)
+    assert plan.planned_kw == pytest.approx((0.8, 0.0))
+    assert plan.reserve_kw == pytest.approx((3.0 - 0.8, 3.0))
+    assert not plan.comfort_violated
+
+
+def test_single_solve_through_shared_lp(monkeypatch) -> None:
+    calls = {"n": 0}
+
+    class Counting(highspy.Highs):
+        def run(self):
+            calls["n"] += 1
+            return super().run()
+
+    monkeypatch.setattr(highspy, "Highs", Counting)
+    solve(airco([30.0] * 8))
+    assert calls["n"] == 1
+
+
+def test_invalid_input_rejected() -> None:
+    with pytest.raises(ValueError, match="t_min_c"):
+        airco([10.0] * 4, t_min_c=25.0)
+    with pytest.raises(ValueError, match="t_out_c"):
+        AircoLoad(4, (1.0,), 22.0, 0.9, 0.5, 0.1, 3.0)
+
+
+def test_module_makes_no_service_call() -> None:
+    tree = ast.parse(SRC.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            mod = getattr(node, "module", None) or ""
+            names = [mod] + [a.name for a in node.names]
+            assert not any("homeassistant" in x for x in names)
+        if isinstance(node, ast.Attribute):
+            assert "service" not in node.attr.lower()
+        if isinstance(node, ast.Name):
+            assert node.id not in {"hass", "async_call"}

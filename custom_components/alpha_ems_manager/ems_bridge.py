@@ -28,6 +28,7 @@ from .const import (
 )
 from .ems.assets.battery import BatterySpec, EfficiencyBand
 from .ems.assets.pv import InverterSpec
+from .ems.execution.translate import ACTION_CHARGE, RowSpec
 from .ems.forecast.types import ForecastSeries
 from .ems.optimizer.model import Problem
 from .ems.planner.loop import PlannerInputs
@@ -241,3 +242,34 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         inverter_max_ac_kw=g("inverter_max_ac_kw"),
         max_export_kw=g("max_export_kw"),
     )
+
+
+def rows_to_target_dict(
+    rows: tuple[RowSpec, ...], *, plan_id: str, issued_at: datetime
+) -> dict[str, Any] | None:
+    """Build the dict ``execution.parse_target`` accepts, or ``None`` without rows.
+
+    Data only. The intent is always grid charge, the one executable kind; rows of
+    any other action ride along marked not executable. Everything else on the
+    target is left absent so the parser defaults it inertly.
+    """
+    if not rows:
+        return None
+    charge = [r for r in rows if r.action == ACTION_CHARGE and r.not_executable is None]
+    total = sum(r.battery_kwh for r in charge)
+    first = rows[0]
+    mean_kw = total / (len(charge) * STEP_H) if charge else 0.0
+    return {
+        "plan_id": plan_id,
+        "revision": 1,
+        "intent": "grid_charge",
+        "purpose": "lp_plan",
+        "window_start": first.start.isoformat(),
+        "window_end": rows[-1].end.isoformat(),
+        "issued_at": issued_at.isoformat(),
+        "battery_target_kwh": total,
+        "average_power_kw": mean_kw,
+        "first_power_kw": first.desired_grid_kw if first in charge else 0.0,
+        "desired_grid_kw": first.desired_grid_kw,
+        "quarter_schedule": [r.as_dict() for r in rows],
+    }

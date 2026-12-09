@@ -186,12 +186,14 @@
         "data": {
           "control_export_margin_percent": "Export safety margin",
           "grid_charge_budget_kwh": "Grid energy budget per charge run",
-          "control_execution_enabled": "Allow Alpha EMS to send commands"
+          "control_execution_enabled": "Allow Alpha EMS to send commands",
+          "steering": "Who steers"
         },
         "data_description": {
           "control_export_margin_percent": "How far below your current house load a discharge command must stay, in percent. A forced discharge sets the battery's rate, so anything the house cannot use goes out to the grid -- and the inverter's own feed-in limit does not apply to it. If a command would exceed this, the whole command is refused rather than made smaller.",
           "grid_charge_budget_kwh": "A commissioning limit on how much energy one charge run may buy from the grid, in kilowatt-hours. Leave it at zero to switch the limit off -- zero means no extra limit, not a ban on charging. The plan's own expected grid contribution is always the real ceiling; this can only ever stop a run earlier, which is what makes it useful for a first supervised run. Energy the sun puts into the battery does not count against it.",
-          "control_execution_enabled": "Your consent for Alpha EMS to write to the inverter. It is one of two things that must both be true, and it is the only one you control: this release also holds the final step closed in its own code, so turning this on does not by itself make anything happen. Set the Control Mode entity to Shadow to watch what would have been sent."
+          "control_execution_enabled": "Your consent for Alpha EMS to write to the inverter. It is one of two things that must both be true, and it is the only one you control: this release also holds the final step closed in its own code, so turning this on does not by itself make anything happen. Set the Control Mode entity to Shadow to watch what would have been sent.",
+          "steering": "The planner that decides what the battery does. Legacy DP is the existing planner (default). EMS LP is the new shared optimizer. AlphaESS own mode leaves steering to the inverter's own mode. This is separate from the Control Mode entity, which only decides whether commands may be sent."
         }
       },
       "economics": {
@@ -234,6 +236,13 @@
         "positive_is_import": "Positive means importing from the grid",
         "negative_is_import": "Negative means importing from the grid"
       }
+    },
+    "steering": {
+      "options": {
+        "legacy_dp": "Legacy DP planner (default)",
+        "ems_lp": "EMS LP optimizer",
+        "alphaess_own": "AlphaESS own mode"
+      }
     }
   },
   "exceptions": {
@@ -253,6 +262,20 @@
       }
     },
     "sensor": {
+      "ng_decision_reason": {
+        "name": "Decision reason",
+        "state": {
+          "charge_cheap_vs_future": "Charging: the price is low compared to the expected future value",
+          "charge_pv_surplus": "Charging from surplus solar power",
+          "discharge_high_price": "Discharging: the price is higher than the stored energy is worth",
+          "hold_value_above_price": "Holding: stored energy is worth more than the current price",
+          "hold_no_spread": "Holding: no worthwhile price difference",
+          "curtail_negative_price": "Curtailing solar: the export price is negative",
+          "curtail_export_limit": "Curtailing solar: the export limit is reached",
+          "curtail_no_room": "Curtailing solar: nowhere to put the energy",
+          "limited_by_soc_bound": "Limited by the battery charge limits"
+        }
+      },
       "control_state": {
         "name": "Control State",
         "state": {

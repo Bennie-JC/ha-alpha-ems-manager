@@ -399,6 +399,12 @@ def test_the_realignment_does_not_cost_solve_time() -> None:
     -- reaches only 9.8663 kW and takes several times as long. Aligning it
     reaches 10.0000 kW on a *smaller* lattice. The bound is loose because a
     shared machine is noisy; the ordering is the claim.
+
+    One sample per table was noise-dominated on the shared CI pool (four xdist
+    workers next to other jobs), so each table is timed several times,
+    interleaved so that drift hits both alike, and the fastest run of each is
+    compared. The minimum is the run least disturbed by other load, so the
+    factor 2.0 still means alignment does not make the solve slower.
     """
     before, after, _rule, _bucket = tables_for(REFERENCE)
     assert after.buckets <= before.buckets
@@ -411,12 +417,14 @@ def test_the_realignment_does_not_cost_solve_time() -> None:
     # And refining does not even reach the configured power.
     assert fine.max_representable_charge_kw < 10.0
 
-    elapsed = []
-    for table in (before, after):
-        started = time.perf_counter()
-        power_bound_plan(table, dear_quarters=4, saleable=12.0)
-        elapsed.append(time.perf_counter() - started)
-    assert elapsed[1] < elapsed[0] * 2.0
+    repetitions = 5
+    elapsed: dict[str, list[float]] = {"before": [], "after": []}
+    for _ in range(repetitions):
+        for name, table in (("before", before), ("after", after)):
+            started = time.perf_counter()
+            power_bound_plan(table, dear_quarters=4, saleable=12.0)
+            elapsed[name].append(time.perf_counter() - started)
+    assert min(elapsed["after"]) < min(elapsed["before"]) * 2.0
 
 
 def test_the_directional_pair_is_reported_not_just_the_maximum() -> None:

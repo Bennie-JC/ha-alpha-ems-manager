@@ -223,6 +223,12 @@ STORAGE_VERSION: Final = 2
 STORAGE_MINOR_VERSION: Final = 9
 STORAGE_KEY_TEMPLATE: Final = f"{DOMAIN}.{{entry_id}}.learning"
 
+#: Separate file for the EMS-NG learned parameters; the legacy stores are untouched.
+EMS_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ems"
+STORAGE_VERSION_EMS: Final = 1
+EMS_STORE_SAVE_DELAY: Final = 30
+EMS_STORE_DATA_KEY: Final = f"{DOMAIN}_ems_store"
+
 #: Config-entry schema version. v1 was the previous integration's source model,
 #: which shares no configuration keys with this one and cannot be mapped onto
 #: it. See ``async_migrate_entry``.
@@ -922,6 +928,20 @@ CONTROL_MODE_OPTIONS: Final = (
     CONTROL_MODE_OFF,
     CONTROL_MODE_SHADOW,
     CONTROL_MODE_ACTIVE,
+)
+
+#: Who steers the battery (the planner), a different axis from the control mode
+#: above, which is only the permission to send. An entry without the key means
+#: ``legacy_dp``.
+CONF_STEERING: Final = "steering"
+STEERING_LEGACY_DP: Final = "legacy_dp"
+STEERING_EMS_LP: Final = "ems_lp"
+STEERING_ALPHAESS_OWN: Final = "alphaess_own"
+DEFAULT_STEERING: Final = STEERING_LEGACY_DP
+STEERING_OPTIONS: Final = (
+    STEERING_LEGACY_DP,
+    STEERING_EMS_LP,
+    STEERING_ALPHAESS_OWN,
 )
 
 #: What the control pipeline actually did this refresh.

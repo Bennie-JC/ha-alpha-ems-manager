@@ -25,8 +25,9 @@ from .tariff import TariffParams
 REPO_ROOT = Path(__file__).resolve().parents[3]
 STRATEGY_NAMES = (
     "no_battery", "self_consumption", "rbc_price_threshold", "mpc_lp", "mpc_milp", "perfect_foresight_lp",
-    "current_integration",
+    "current_integration", "ems_lp",
 )
+NEAR_UPPER_BOUND = "near-upper-bound"
 DEFAULT_STRATEGIES = STRATEGY_NAMES[:6]  # current_integration is opt-in (slow)
 
 
@@ -43,6 +44,10 @@ def build_strategy(name, frame, tariff, battery, args):
         window = args.lp_window_days * 96 if args.lp_window_days else None
         commit = args.lp_commit_days * 96 if args.lp_commit_days else None
         return PerfectForesightLP(frame, tariff, battery, window_steps=window, commit_steps=commit, binary=args.lp_binary)
+    if name == "ems_lp":
+        from .strategies import EmsLP
+
+        return EmsLP(battery, tariff, terminal_frac=args.terminal_frac)
     if name == "current_integration":
         from .strategies import current_dp
 
@@ -67,6 +72,51 @@ def markdown_table(summary: dict) -> str:
             f"{s['savings_vs_no_battery_eur']:.2f} | {pct(s['pf_captured_pct'])} | {s['import_kwh']:.1f} | {s['export_kwh']:.1f} | {s.get('curtailed_kwh', 0.0):.1f} | {s['cycles']:.1f} |"
         )
     return "\n".join(rows)
+
+
+UPPER_ESTIMATE = "upper estimate"
+PESSIMISTIC = "ems_lp_pessimistic"
+
+
+def pessimistic_frame(frame, scale: float):
+    """Copy of ``frame`` whose issued PV and load forecast errors are ``scale`` times larger.
+
+    Only the existing error-scale parameters of the issue model are touched (no new forecast
+    function). Returns None when the frame has no issue-based forecast model (static columns),
+    where a scale has no effect and a second run would only repeat the first.
+    """
+    pv, load = frame.attrs.get("pv_forecast"), frame.attrs.get("load_forecast")
+    if not pv and not load:
+        return None
+    out = frame.copy()
+    for key in ("pv_forecast", "load_forecast"):
+        if out.attrs.get(key):
+            out.attrs[key] = {**out.attrs[key], "scale": out.attrs[key]["scale"] * scale}
+    return out
+
+
+def ems_lp_forecast_markdown(summary: dict) -> str:
+    """Central and pessimistic EmsLP run side by side (the central one is an upper estimate)."""
+    st = summary["strategies"]
+    if "ems_lp" not in st:
+        return ""
+    rows = ["| Run | Forecast errors | Total € | SoC-adj. total € | Savings vs no_battery € | % of PF savings |", "|---|---|---:|---:|---:|---:|"]
+    for key in ("ems_lp", PESSIMISTIC):
+        if key not in st:
+            continue
+        s = st[key]
+        rows.append(
+            f"| {key} | {s['forecast_label']} | {s['total_cost_eur']:.2f} | {s['soc_adjusted_total_eur']:.2f} | "
+            f"{s['savings_vs_no_battery_eur'] if s['savings_vs_no_battery_eur'] is None else format(s['savings_vs_no_battery_eur'], '.2f')} | {pct(s['pf_captured_pct'])} |"
+        )
+    note = (
+        "\n\nThe central run keeps the synthetic default forecast errors and is an **upper estimate**; the pessimistic run "
+        f"multiplies the PV and load forecast errors by {summary['forecast']['pessimistic_scale']}. The real result lies in between or below; "
+        "keep both numbers.\n"
+        if PESSIMISTIC in st
+        else "\n\nNo pessimistic run: the frame has no issue-based forecast model (static forecast columns), so an error scale has no effect.\n"
+    )
+    return "\n## ems_lp forecast sensitivity\n\n" + "\n".join(rows) + note
 
 
 def share_pv(frame, h0: int, h1: int) -> float:
@@ -105,6 +155,8 @@ def main(argv=None) -> int:
     ap.add_argument("--degradation-eur-kwh", type=float, help="sensitivity range 0.01-0.07")
     ap.add_argument("--lp-window-days", type=int, default=0, help="0 = solve the whole period once")
     ap.add_argument("--lp-commit-days", type=int, default=0, help="rolling: days executed per solve (default = window)")
+    ap.add_argument("--pessimistic-scale", type=float, default=1.5, help="error multiplier of the pessimistic ems_lp run reported next to the central one")
+    ap.add_argument("--same-physics", action="store_true", help="declare that ems_lp is solved under the simulator's physics; without it the result is labelled near-upper-bound")
     ap.add_argument("--lp-binary", action="store_true", help="MILP: forbid simultaneous charge/discharge")
     ap.add_argument("--window", help="START:END dates (inclusive) to cut out of the frame, e.g. 2025-01-13:2025-01-19")
     from .strategies import current_dp
@@ -148,29 +200,34 @@ def main(argv=None) -> int:
     tariff = TariffParams.scenario(args.scenario)
 
     results, timings, daily = {}, {}, []
+    runs = []  # (result key, strategy name, frame the run sees)
     for name in [s.strip() for s in args.strategies.split(",") if s.strip()]:
-        strat = build_strategy(name, frame, tariff, battery, args)
+        runs.append((name, name, frame))
+        if name == "ems_lp" and (pess := pessimistic_frame(frame, args.pessimistic_scale)) is not None:
+            runs.append((PESSIMISTIC, name, pess))
+    for key, name, run_frame in runs:
+        strat = build_strategy(name, run_frame, tariff, battery, args)
         t0 = time.perf_counter()
-        res = simulate(frame, tariff, battery, strat)
-        timings[name] = {"total_s": round(time.perf_counter() - t0, 2)}
+        res = simulate(run_frame, tariff, battery, strat)
+        timings[key] = {"total_s": round(time.perf_counter() - t0, 2)}
         if hasattr(strat, "diagnostics"):
             d = strat.diagnostics
             if "step_times" in d:
                 st, ht = np.array(d["step_times"] or [0.0]), np.array(d["solve_times"] or [0.0])
-                timings[name].update(
+                timings[key].update(
                     solves=d["solves"], failures=d["failures"],
                     step_mean_ms=round(st.mean() * 1e3, 2), step_p95_ms=round(np.percentile(st, 95) * 1e3, 2),
                     highs_mean_ms=round(ht.mean() * 1e3, 2), highs_p95_ms=round(np.percentile(ht, 95) * 1e3, 2),
                 )
                 res.summary["mpc_failed_solves"] = d["failures"]
             else:
-                timings[name].update(solves=d["solves"], solve_time_s=round(d["solve_time_s"], 2))
+                timings[key].update(solves=d["solves"], solve_time_s=round(d["solve_time_s"], 2))
                 if "objective_eur" in d:  # LP strategies only (current_integration has none)
                     res.summary["lp_objective_eur"] = d["objective_eur"]
                 res.summary["lp_simultaneous_steps"] = d["simultaneous_steps"]
         if hasattr(strat, "runtime_stats"):
-            timings[name].update(strat.runtime_stats())
-        results[name] = res
+            timings[key].update(strat.runtime_stats())
+        results[key] = res
         daily.append(res.daily())
 
     base = results.get("no_battery")
@@ -180,7 +237,7 @@ def main(argv=None) -> int:
         "forecast": {
             "pv_error_mode": args.pv_error_mode, "pv_error_scale": args.pv_error_scale,
             "pv_shape_mix": args.pv_shape_mix, "load_error_mode": args.load_error_mode,
-            "load_error_scale": args.load_error_scale, **(quality or {}),
+            "load_error_scale": args.load_error_scale, "pessimistic_scale": args.pessimistic_scale, **(quality or {}),
         },
         "data": args.data,
         "period": [str(frame.index[0]), str(frame.index[-1])],
@@ -200,6 +257,9 @@ def main(argv=None) -> int:
         s["savings_vs_no_battery_eur"] = (
             round(base.summary["soc_adjusted_total_eur"] - res.summary["soc_adjusted_total_eur"], 4) if base else None
         )
+        if name in ("ems_lp", PESSIMISTIC):  # lesson e00413a1: only same-physics results may be called a bound
+            s["bound_label"] = "upper-bound" if getattr(args, "same_physics", False) else NEAR_UPPER_BOUND
+            s["forecast_label"] = UPPER_ESTIMATE if name == "ems_lp" else f"pessimistic (errors x{args.pessimistic_scale})"
         summary["strategies"][name] = s
     pf = summary["strategies"].get("perfect_foresight_lp")
     for s in summary["strategies"].values():
@@ -219,6 +279,9 @@ def main(argv=None) -> int:
         "SoC-adj. total = Total - (end SoC - start SoC) x mean import price x discharge efficiency "
         "(stored energy valued as future savings). Savings and % of PF savings use the SoC-adjusted total.\n"
     )
+    if "ems_lp" in summary["strategies"]:
+        md += f"\n`ems_lp` ({summary['strategies']['ems_lp']['bound_label']}): shared-optimizer LP with constant efficiencies, re-simulated on the twin's physics; `lp_objective_eur` is its first plan's objective.\n"
+    md += ems_lp_forecast_markdown(summary)
     if args.scenario == "2026":
         md += (
             "\n2026 caveat: the LP/MPC model netting per exported kWh and pick the most valuable "
