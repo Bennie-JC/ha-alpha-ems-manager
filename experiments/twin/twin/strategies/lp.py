@@ -23,6 +23,10 @@ band curve is convex in the stored-energy sense, which a plain LP would exploit 
 the wrong order. The simulator re-evaluates the schedule with the true bands, so
 reported results are always the real-model outcome.
 
+``eff_mode='bands'`` (MILP, ``binary=True`` required) models the real power-dependent bands: per
+step at most one band binary (charge or discharge) is on and the power lies in that band's
+half-open ``(lo, hi]`` interval, accounted at the band's efficiency (open edge = ``lo + 1e-6`` kW).
+
 Shared inverter limit (``battery.inverter_ac_kw = L``, DC-coupled hybrid): a curtailment variable
 ``cur`` in [0, pv] enters the balance (``imp - exp = load + standby - (pv - cur) + c - d``) and the
 AC port ``pv - cur - c + d`` is held within +-L:  ``pv - L <= c - d + cur <= pv + L``. This limits
@@ -75,11 +79,19 @@ def solve_schedule(
     eff_mode: str = "top",
     binary: bool = False,
     time_limit_s: float = 600.0,
+    mip_gap: float | None = None,
 ):
-    """Solve the LP/MILP over arrays of equal length. Returns (c, d, info dict)."""
+    """Solve the LP/MILP over arrays of equal length. Returns (c, d, info dict).
+
+    ``eff_mode='bands'`` (MILP only) lets each step charge or discharge in exactly one power band
+    at that band's efficiency, with the simulator's half-open band edges ``(lo, hi]``.
+    """
+    bands_mode = eff_mode == "bands"
+    if bands_mode and not binary:
+        raise ValueError("eff_mode='bands' requires the MILP path (binary=True)")
     n = len(load)
     sb = battery.standby_kw if standby_kw is None else standby_kw
-    eff_c, eff_d = battery.lp_efficiency(eff_mode)
+    eff_c, eff_d = battery.lp_efficiency("top" if bands_mode else eff_mode)
     soc0 = min(max(soc0, battery.soc_min_kwh), battery.soc_max_kwh)
     term = soc0 if terminal_soc is None else terminal_soc
     if terminal_value is not None:  # soft terminal: stored energy is valued, no hard constraint
@@ -92,17 +104,46 @@ def solve_schedule(
     limit = battery.inverter_ac_kw
     CUR = np.arange(n) + col if limit is not None else None
     col += n if limit is not None else 0
-    Z = np.arange(n) + col if binary else None
-    ncol = col + (n if binary else 0)
+    Z = np.arange(n) + col if binary and not bands_mode else None
+    col += n if Z is not None else 0
+    # band columns per direction: (power cols, binary cols, lo, hi, eff)
+    cbands, dbands, bin_cols = [], [], []
+    if bands_mode:
+        for target, spec, pmax in (
+            (cbands, battery.charge_eff_bands, battery.max_charge_kw),
+            (dbands, battery.discharge_eff_bands, battery.max_discharge_kw),
+        ):
+            lo = 0.0
+            for hi_edge, eff in spec:
+                if lo >= pmax:
+                    break
+                hi = min(hi_edge, pmax)
+                if hi > lo:
+                    target.append((np.arange(n) + col, np.arange(n) + col + n, lo, hi, eff))
+                    bin_cols.append(target[-1][1])
+                    col += 2 * n
+                lo = hi_edge
+    ncol = col
+    # (columns, efficiency) pairs used by every row that touches charge / discharge power
+    ccols = [(b[0], b[4]) for b in cbands] if bands_mode else [(C, eff_c)]
+    dcols = [(b[0], b[4]) for b in dbands] if bands_mode else [(D, eff_d)]
 
     cost = np.zeros(ncol)
     lower = np.zeros(ncol)
     upper = np.full(ncol, highspy.kHighsInf)
-    cost[C] = 1e-7  # tie-break: avoid pointless tiny cycling
-    cost[D] = DT_H * battery.degradation_eur_kwh / eff_d + 1e-7
+    for cols, _ in ccols:
+        cost[cols] = 1e-7  # tie-break: avoid pointless tiny cycling
+    for cols, e in dcols:
+        cost[cols] = DT_H * battery.degradation_eur_kwh / e + 1e-7
     cost[IMP] = DT_H * p_imp
     cost[EXP] = -DT_H * p_exp
-    upper[C], upper[D] = battery.max_charge_kw, battery.max_discharge_kw
+    if bands_mode:
+        upper[C], upper[D] = 0.0, 0.0  # plain columns unused: the band columns carry the power
+        for b in (*cbands, *dbands):
+            upper[b[0]] = b[3]
+            upper[b[1]] = 1.0
+    else:
+        upper[C], upper[D] = battery.max_charge_kw, battery.max_discharge_kw
     lower[SOC], upper[SOC] = battery.soc_min_kwh, battery.soc_max_kwh
     lower[SOC[-1]] = min(max(term, battery.soc_min_kwh), battery.soc_max_kwh)
     if terminal_value is not None:
@@ -112,29 +153,31 @@ def solve_schedule(
     if limit is not None:
         cost[CUR] = 1e-7  # tie-break: only curtail when it is needed or pays
         upper[CUR] = np.asarray(pv, float)
-    if binary:
+    if Z is not None:
         upper[Z] = 1.0
 
     r, c_, v, rlo, rup = [], [], [], [], []
     t = np.arange(n)
     # balance rows 0..n-1:  c - d - imp + exp = pv - load - sb
-    for cols, val in ((C, 1.0), (D, -1.0), (IMP, -1.0), (EXP, 1.0)):
+    for cols, val in (*[(x, 1.0) for x, _ in ccols], *[(x, -1.0) for x, _ in dcols], (IMP, -1.0), (EXP, 1.0)):
         r.append(t), c_.append(cols), v.append(np.full(n, val))
     if limit is not None:
         r.append(t), c_.append(CUR), v.append(np.ones(n))
     rhs = pv - load - sb
     rlo.append(rhs), rup.append(rhs)
     # soc rows n..2n-1:  soc_t - soc_{t-1} - eff_c*dt*c + dt/eff_d*d = (soc0 if t==0)
-    r += [n + t, n + t, n + t]
-    c_ += [SOC, C, D]
-    v += [np.ones(n), np.full(n, -eff_c * DT_H), np.full(n, DT_H / eff_d)]
+    r.append(n + t), c_.append(SOC), v.append(np.ones(n))
+    for cols, e in ccols:
+        r.append(n + t), c_.append(cols), v.append(np.full(n, -e * DT_H))
+    for cols, e in dcols:
+        r.append(n + t), c_.append(cols), v.append(np.full(n, DT_H / e))
     r.append(n + t[1:]), c_.append(SOC[:-1]), v.append(-np.ones(n - 1))
     rhs = np.zeros(n)
     rhs[0] = soc0
     rlo.append(rhs), rup.append(rhs)
     nrow = 2 * n
     if limit is not None:  # pv - L <= c - d + cur <= pv + L
-        for cols, val in ((C, 1.0), (D, -1.0), (CUR, 1.0)):
+        for cols, val in (*[(x, 1.0) for x, _ in ccols], *[(x, -1.0) for x, _ in dcols], (CUR, 1.0)):
             r.append(nrow + t), c_.append(cols), v.append(np.full(n, val))
         rlo.append(np.asarray(pv, float) - limit), rup.append(np.asarray(pv, float) + limit)
         nrow += n
@@ -149,7 +192,26 @@ def solve_schedule(
         v += [np.ones(n), -np.ones(n)]
         rlo.append(np.full(len(uniq), -highspy.kHighsInf)), rup.append(np.zeros(len(uniq)))
         nrow += len(uniq)
-    if binary:
+    if bands_mode:
+        eps = 1e-6  # kW: reproduces the simulator's open lower band edge
+        inf = highspy.kHighsInf
+        for cols, ybin, lo, hi, _e in (*cbands, *dbands):
+            r += [nrow + t, nrow + t]  # P_k - hi*y_k <= 0
+            c_ += [cols, ybin]
+            v += [np.ones(n), np.full(n, -hi)]
+            rlo.append(np.full(n, -inf)), rup.append(np.zeros(n))
+            nrow += n
+            if lo > 0:
+                r += [nrow + t, nrow + t]  # P_k - (lo+eps)*y_k >= 0
+                c_ += [cols, ybin]
+                v += [np.ones(n), np.full(n, -(lo + eps))]
+                rlo.append(np.zeros(n)), rup.append(np.full(n, inf))
+                nrow += n
+        for ybin in bin_cols:  # at most one band (either direction) per step
+            r.append(nrow + t), c_.append(ybin), v.append(np.ones(n))
+        rlo.append(np.full(n, -inf)), rup.append(np.ones(n))
+        nrow += n
+    elif binary:
         r += [nrow + t, nrow + t]  # c - Pc*z <= 0
         c_ += [C, Z]
         v += [np.ones(n), np.full(n, -battery.max_charge_kw)]
@@ -168,14 +230,23 @@ def solve_schedule(
     lp.a_matrix_.format_ = highspy.MatrixFormat.kColwise
     lp.a_matrix_.start_, lp.a_matrix_.index_, lp.a_matrix_.value_ = _csc(r, c_, v, ncol)
     if binary:
-        lp.integrality_ = [highspy.HighsVarType.kContinuous] * (ncol - n) + [highspy.HighsVarType.kInteger] * n
+        integrality = [highspy.HighsVarType.kContinuous] * ncol
+        for cols in bin_cols if bands_mode else [Z]:
+            for j in cols:
+                integrality[int(j)] = highspy.HighsVarType.kInteger
+        lp.integrality_ = integrality
 
     h = highspy.Highs()
     h.setOptionValue("output_flag", False)
     h.setOptionValue("time_limit", float(time_limit_s))
     h.setOptionValue("threads", 1)
     if binary:
-        h.setOptionValue("mip_rel_gap", 1e-4)
+        h.setOptionValue("mip_rel_gap", 1e-4 if mip_gap is None else float(mip_gap))
+    if bands_mode:
+        # the lower band edge is lo + 1e-6: feasibility tolerances must be well below that, or the
+        # solver may sit "inside" the edge and take the higher band's efficiency
+        h.setOptionValue("primal_feasibility_tolerance", 1e-9)
+        h.setOptionValue("mip_feasibility_tolerance", 1e-9)
     h.passModel(lp)
     t0 = time.perf_counter()
     h.run()
@@ -186,7 +257,8 @@ def solve_schedule(
         raise RuntimeError(f"HiGHS returned no solution (status: {status})")
     if status not in ("Optimal", "Time limit reached"):
         raise RuntimeError(f"HiGHS status: {status}")
-    c, d = np.clip(sol[C], 0, None), np.clip(sol[D], 0, None)
+    c = np.clip(sum(sol[cols] for cols, _ in ccols), 0, None)
+    d = np.clip(sum(sol[cols] for cols, _ in dcols), 0, None)
     simult = int(np.sum((c > 1e-6) & (d > 1e-6)))
     cur = np.clip(sol[CUR], 0, None) if limit is not None else np.zeros(n)
     return c, d, {"curtailed": cur, "status": status, "solve_time_s": elapsed, "objective": h.getInfo().objective_function_value, "simultaneous_steps": simult}
