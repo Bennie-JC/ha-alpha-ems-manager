@@ -396,6 +396,8 @@ latest insight snapshot and are `unknown` until one exists; an unknown value is 
 The two net-return sensors carry the components as attributes: `import_saving_eur`,
 `export_gain_eur`, `wear_eur`, `soc_adjust_eur`, `total_eur`.
 
+For a copy-paste Lovelace example, see [Dashboard example](dashboard.md).
+
 ---
 
 ## Money
