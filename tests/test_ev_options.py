@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import voluptuous as vol
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -51,7 +52,9 @@ async def test_the_form_shows_defaults_with_planning_off(
     assert result["step_id"] == "ev"
     schema = result["data_schema"]
     assert {str(k) for k in schema.schema} == EV_KEYS
-    defaults = {str(k): k.default() for k in schema.schema if k.default is not None}
+    defaults = {
+        str(k): k.default() for k in schema.schema if k.default is not vol.UNDEFINED
+    }
     assert defaults[CONF_EV_PLANNING_ENABLED] is False
     assert CONF_EV_CHARGER_ENTITY not in defaults
 
