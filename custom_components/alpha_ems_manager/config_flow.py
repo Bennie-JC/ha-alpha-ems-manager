@@ -343,7 +343,7 @@ _THROUGHPUT_COST_SELECTOR = _number_selector(
 #: so a negative value reaches the step and shows ``invalid_tax`` on the form.
 _TARIFF_PRICE_SELECTOR = selector.NumberSelector(
     selector.NumberSelectorConfig(
-        step=0.0001,
+        step="any",
         unit_of_measurement="EUR/kWh",
         mode=selector.NumberSelectorMode.BOX,
     )
