@@ -233,6 +233,9 @@ EMS_STORE_DATA_KEY: Final = f"{DOMAIN}_ems_store"
 #: which shares no configuration keys with this one and cannot be mapped onto
 #: it. See ``async_migrate_entry``.
 CONFIG_ENTRY_VERSION: Final = 2
+#: Minor version within major 2. HA gives every existing entry minor 1.
+#: Minor 2 adds the defaulted ``steering`` option (EMS-NG).
+CONFIG_ENTRY_MINOR_VERSION: Final = 2
 
 #: A key that only ever existed in the v1 configuration model, used to identify
 #: a legacy entry precisely rather than by absence of the new keys.
