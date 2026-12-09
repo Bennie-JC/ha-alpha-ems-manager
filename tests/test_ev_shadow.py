@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -77,7 +78,7 @@ def test_cycles_increase_by_one_per_refresh():
 def test_no_service_call_over_96_cycles():
     coord = _coord()
     for i in range(96):
-        _run(coord, NOW.replace(minute=0) + ems_runner._STEP * i)
+        _run(coord, NOW + timedelta(minutes=i))
     assert coord.ems_shadow.ev_shadow.cycles == 96
     coord.hass.services.async_call.assert_not_called()
 
