@@ -28,17 +28,17 @@ N = 8
 
 
 def _problem(**kw) -> Problem:
-    base = dict(
-        steps=N,
-        step_h=0.25,
-        import_price=[0.1] * 4 + [0.5] * 4,
-        export_price=[0.05] * N,
-        load_kwh=[0.2] * N,
-        pv_kwh=[0.0] * N,
-        battery=BAT,
-        inverter=InverterSpec(max_ac_kw=10.0, curtail_supported=False),
-        soc0_kwh=2.0,
-    )
+    base = {
+        "steps": N,
+        "step_h": 0.25,
+        "import_price": [0.1] * 4 + [0.5] * 4,
+        "export_price": [0.05] * N,
+        "load_kwh": [0.2] * N,
+        "pv_kwh": [0.0] * N,
+        "battery": BAT,
+        "inverter": InverterSpec(max_ac_kw=10.0, curtail_supported=False),
+        "soc0_kwh": 2.0,
+    }
     base.update(kw)
     return Problem(**base)
 
