@@ -14,9 +14,13 @@ import yaml
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 
+# W14 form: a null head repo (deleted fork) gives '' != owner/repo, which is true,
+# so it fails closed to the GitHub-hosted runner. Never base the guard on
+# head.repo.fork: that is null/falsy for a deleted fork and fails open.
 GUARD = (
-    "${{ (github.event_name == 'pull_request' && "
-    "github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || "
+    "${{ github.event.pull_request && "
+    "github.event.pull_request.head.repo.full_name != github.repository && "
+    "'ubuntu-latest' || "
     'fromJSON(\'["self-hosted","linux","alpha-ems-ci"]\') }}'
 )
 # The aarch64 musl smoke test needs a GitHub-hosted arm64 runner (the pool has
@@ -24,7 +28,7 @@ GUARD = (
 # with secrets (permissions: contents read).
 ARM_RUNNER = "ubuntu-24.04-arm"
 POOL = '${{ fromJSON(\'["self-hosted","linux","alpha-ems-ci"]\') }}'
-FORBIDDEN_TRIGGERS = {"pull_request_target", "workflow_run"}
+FORBIDDEN_TRIGGERS = {"pull_request_target", "workflow_run", "issue_comment"}
 
 
 def _norm(value: object) -> str:
@@ -52,6 +56,11 @@ def check_workflow(wf: dict) -> list[str]:
         problems.append(f"forbidden trigger {bad}")
     has_pr = any(t.startswith("pull_request") for t in triggers)
     for name, job in (wf.get("jobs") or {}).items():
+        if "uses" in job:
+            uses = str(job["uses"])
+            if not uses.startswith("./"):
+                problems.append(f"{name}: external reusable workflow {uses}")
+            continue
         if "runs-on" not in job:
             problems.append(f"{name}: no runs-on")
             continue
@@ -61,6 +70,24 @@ def check_workflow(wf: dict) -> list[str]:
             allowed.add(_norm(POOL))
         if runs_on not in allowed:
             problems.append(f"{name}: runs-on is not the fork guard: {runs_on}")
+    return problems
+
+
+def check_workflows(wfs: dict[str, dict]) -> list[str]:
+    """Check all workflows and callees reached from a forbidden trigger."""
+    problems = [f"{n}: {p}" for n, wf in wfs.items() for p in check_workflow(wf)]
+    for caller, wf in wfs.items():
+        if not _triggers(wf) & FORBIDDEN_TRIGGERS:
+            continue
+        for job_name, job in (wf.get("jobs") or {}).items():
+            uses = str(job.get("uses", ""))
+            if uses.startswith("./"):
+                callee = uses.rsplit("/", 1)[-1].split("@")[0]
+                if callee in wfs and "workflow_call" in _triggers(wfs[callee]):
+                    problems.append(
+                        f"{callee}: reusable workflow called from {caller}:{job_name}"
+                        " under a forbidden trigger"
+                    )
     return problems
 
 
@@ -81,6 +108,15 @@ def test_real_workflow_is_guarded(path: Path):
     wf = _load(path)
     assert wf.get("jobs"), path.name
     assert check_workflow(wf) == []
+
+
+def test_real_workflows_as_a_set_pass():
+    assert check_workflows({p.name: _load(p) for p in WORKFLOW_FILES}) == []
+
+
+def test_no_fork_based_guard_remains_in_workflow_files():
+    for path in WORKFLOW_FILES:
+        assert "head.repo.fork" not in path.read_text(), path.name
 
 
 def test_guard_in_real_workflows_is_the_exact_expression():
@@ -119,8 +155,46 @@ def _inverted_guard():
     )
 
 
-def _guard_without_fork():
-    return _synthetic(GUARD.replace(".head.repo.fork", ".head.repo"))
+OLD_FORK_GUARD = (
+    "${{ (github.event_name == 'pull_request' && "
+    "github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || "
+    'fromJSON(\'["self-hosted","linux","alpha-ems-ci"]\') }}'
+)
+
+
+def _old_fork_guard():
+    return _synthetic(OLD_FORK_GUARD)
+
+
+def _fork_variant():
+    return _synthetic(
+        GUARD.replace(
+            "head.repo.full_name != github.repository", "head.repo.fork == true"
+        )
+    )
+
+
+def _equal_comparison():
+    return _synthetic(GUARD.replace("!=", "=="))
+
+
+def _missing_full_name_clause():
+    return _synthetic(
+        GUARD.replace(
+            "github.event.pull_request.head.repo.full_name != github.repository",
+            "github.event.pull_request.head.repo",
+        )
+    )
+
+
+def _issue_comment():
+    return _synthetic(on={"issue_comment": {}})
+
+
+def _external_reusable():
+    wf = _synthetic()
+    wf["jobs"]["b"] = {"uses": "other/repo/.github/workflows/x.yml@v1"}
+    return wf
 
 
 def _pull_request_target():
@@ -145,7 +219,12 @@ MUTATIONS = {
     "bare self-hosted list under pull_request": _bare_self_hosted,
     "bare ubuntu-latest": _bare_ubuntu,
     "inverted guard": _inverted_guard,
-    "guard without the fork clause": _guard_without_fork,
+    "old head.repo.fork guard": _old_fork_guard,
+    "guard variant using fork": _fork_variant,
+    "inverted comparison": _equal_comparison,
+    "guard without the full_name clause": _missing_full_name_clause,
+    "issue_comment workflow": _issue_comment,
+    "external reusable workflow": _external_reusable,
     "pull_request_target workflow": _pull_request_target,
     "job without runs-on": _no_runs_on,
     "on key parsed as True": _on_parsed_as_true,
@@ -155,6 +234,29 @@ MUTATIONS = {
 @pytest.mark.parametrize("name", MUTATIONS)
 def test_mutation_is_rejected(name: str):
     assert check_workflow(MUTATIONS[name]()) != [], name
+
+
+def test_workflow_call_reached_from_pull_request_target_is_rejected():
+    callee = {
+        "on": {"workflow_call": {}},
+        "jobs": {"a": {"runs-on": POOL, "steps": []}},
+    }
+    caller = {
+        "on": {"pull_request_target": {}},
+        "jobs": {"c": {"uses": "./.github/workflows/callee.yml"}},
+    }
+    problems = check_workflows({"caller.yml": caller, "callee.yml": callee})
+    assert any(
+        p.startswith("callee.yml: reusable workflow called from") for p in problems
+    )
+    # The same callee alone, without a forbidden caller, is fine.
+    assert check_workflows({"callee.yml": callee}) == []
+
+
+def test_local_reusable_workflow_job_is_allowed():
+    wf = _synthetic()
+    wf["jobs"]["b"] = {"uses": "./.github/workflows/x.yml"}
+    assert check_workflow(wf) == []
 
 
 def test_on_true_key_is_read_and_enforced():
