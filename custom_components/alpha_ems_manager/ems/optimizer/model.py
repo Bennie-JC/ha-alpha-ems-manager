@@ -27,7 +27,7 @@ from .terminal import TerminalValue
 
 # Single-column blocks, each of length ``steps``, in column order. The
 # charge and discharge segment blocks follow them (see ``_index``).
-_BLOCKS = ("import", "export", "pv_used", "soc", "curtail", "spill")
+_BLOCKS = ("import", "export", "pv_used", "soc", "curtail", "spill", "grid_charge")
 
 # Penalty on ``spill`` (EUR per kWh). It must stay far above any realistic
 # price so spill only occurs when energy physically has nowhere to go.
@@ -56,6 +56,9 @@ class Problem:
     # Value of the DC energy above the minimum SoC at the horizon end; None
     # means no terminal term (the end SoC is then only limited by its bounds).
     terminal: TerminalValue | None = None
+    # Effective trade hurdle (EUR per AC kWh charged from the grid, see
+    # ``margins.effective_hurdle``); PV-sourced charging carries none.
+    hurdle_eur_kwh: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -115,6 +118,8 @@ def _validate(problem: Problem) -> None:
     lo, hi = b.capacity_kwh * b.min_soc_frac, b.capacity_kwh * b.max_soc_frac
     if not lo - 1e-9 <= problem.soc0_kwh <= hi + 1e-9:
         raise ValueError(f"soc0_kwh must lie within [{lo}, {hi}]")
+    if not problem.hurdle_eur_kwh >= 0:
+        raise ValueError("hurdle_eur_kwh must be >= 0")
     t = problem.terminal
     if t is not None and abs(t.usable_kwh - b.usable_kwh) > 1e-9:
         raise ValueError("terminal.usable_kwh must equal battery.usable_kwh")
@@ -128,6 +133,8 @@ def _objective(problem: Problem, index: dict[str, np.ndarray]) -> dict[str, np.n
     wear = np.zeros(total)
     spill = np.zeros(total)
     spill[index["spill"]] = SPILL_PENALTY_EUR_KWH
+    margin = np.zeros(total)
+    margin[index["grid_charge"]] = problem.hurdle_eur_kwh
     terminal = np.zeros(total)
     if problem.terminal is not None:
         terminal[index["terminal"]] = -1.0
@@ -143,6 +150,7 @@ def _objective(problem: Problem, index: dict[str, np.ndarray]) -> dict[str, np.n
         "export": exp,
         "wear": wear,
         "spill": spill,
+        "margin": margin,
         "terminal": terminal,
     }
 
@@ -206,6 +214,10 @@ def build_and_solve(problem: Problem) -> RawSolution:
         ]
         vals = [1.0] * len(ccols) + [1.0, -1.0, -1.0, 1.0] + [-1.0] * len(dcols)
         h.addRow(-load[t], -load[t], len(cols), cols, vals)
+        if problem.hurdle_eur_kwh > 0:
+            # grid_charge >= charge_ac - pv_used (the part PV does not cover)
+            cols = [int(idx["grid_charge"][t]), int(idx["pv_used"][t]), *ccols]
+            h.addRow(0.0, inf, len(cols), cols, [1.0, 1.0] + [-1.0] * len(ccols))
         # pv_used + curtail = pv
         pair = [int(idx["pv_used"][t]), int(idx["curtail"][t])]
         h.addRow(pv[t], pv[t], 2, pair, [1.0, 1.0])
