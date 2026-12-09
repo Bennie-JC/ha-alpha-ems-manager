@@ -19,6 +19,7 @@ from custom_components.alpha_ems_manager.const import (
     BATTERY_SIGN_OPTIONS,
     DOMAIN,
     GRID_SIGN_OPTIONS,
+    STEERING_OPTIONS,
 )
 
 LANGUAGES = ("en", "nl")
@@ -104,6 +105,8 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         # the form says so rather than implying this switch is sufficient.
         "grid_charge_budget_kwh",
         "control_execution_enabled",
+        # Who steers (planner choice), separate from the control mode.
+        "steering",
     ],
     # Phase 8. Three fields, all with defaults. The two opt-ins *are* offered,
     # unlike the execution enable, and the difference is that they change the
@@ -327,6 +330,7 @@ async def test_the_sign_convention_options_are_translated(
     for selector_key, options in (
         ("battery_power_sign", BATTERY_SIGN_OPTIONS),
         ("grid_power_sign", GRID_SIGN_OPTIONS),
+        ("steering", STEERING_OPTIONS),
     ):
         for option in options:
             key = f"component.{DOMAIN}.selector.{selector_key}.options.{option}"
