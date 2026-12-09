@@ -686,6 +686,17 @@ DEFAULT_EV_POWER_MAX_W: Final = 11000.0
 MAX_EV_REQUIRED_ENERGY_KWH: Final = 200.0
 MAX_EV_POWER_W: Final = 22000.0
 
+#: Tariff options (economics page). ``tariff_rules_from`` is an ISO date, empty
+#: means off. Prices in EUR/kWh, excl. VAT; the refund is a flat amount per
+#: exported kWh. Not stored until the user saves the page, so existing entries
+#: load unchanged and the entry version is not bumped.
+CONF_TARIFF_RULES_FROM: Final = "tariff_rules_from"
+CONF_ENERGY_TAX_EUR_KWH: Final = "energy_tax_eur_kwh"
+CONF_EXPORT_TAX_REFUND_EUR_KWH: Final = "export_tax_refund_eur_kwh"
+DEFAULT_TARIFF_RULES_FROM: Final = ""
+DEFAULT_ENERGY_TAX_EUR_KWH: Final = 0.0
+DEFAULT_EXPORT_TAX_REFUND_EUR_KWH: Final = 0.0
+
 #: Boiler as a forecast-only load. ``boiler_forecast_enabled`` (default off) adds
 #: the boiler's electrical forecast to the house load. ``boiler_control_confirmed``
 #: is RESERVED: it defaults to false, nothing reads it and it has no effect; the

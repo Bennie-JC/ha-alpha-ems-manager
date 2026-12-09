@@ -112,7 +112,9 @@
       "solcast_entry_required": "Je hebt de PV-voorspelling ingeschakeld, dus een Solcast-instantie is vereist.",
       "ev_entity_same_as_house_load": "De sensor voor flexibele belasting moet een andere entiteit zijn dan de sensor voor huisbelasting. De basisbelasting is de gemeten belasting min de flexibele belasting, dus dezelfde entiteit twee keer kiezen zou die voor elk interval nul maken.",
       "min_soc_not_below_max": "De minimale laadtoestand moet nog bruikbare energie overlaten en dus onder 100 % liggen.",
-      "ev_power_min_above_max": "Het minimale laadvermogen mag niet hoger zijn dan het maximale."
+      "ev_power_min_above_max": "Het minimale laadvermogen mag niet hoger zijn dan het maximale.",
+      "invalid_date": "Vul de datum in als JJJJ-MM-DD, of laat het leeg.",
+      "invalid_tax": "Belastingen moeten eindige getallen van nul of meer zijn."
     },
     "step": {
       "init": {
@@ -210,7 +212,10 @@
           "battery_investment_eur": "Investering batterij (bruto)",
           "battery_subsidy_eur": "Ontvangen subsidie",
           "other_one_time_credit_eur": "Overige eenmalige vergoeding",
-          "battery_investment_date": "Aankoopdatum"
+          "battery_investment_date": "Aankoopdatum",
+          "tariff_rules_from": "Tariefregels vanaf (datum)",
+          "energy_tax_eur_kwh": "Energiebelasting (EUR/kWh)",
+          "export_tax_refund_eur_kwh": "Teruggave belasting op teruglevering (EUR/kWh)"
         },
         "data_description": {
           "minimum_trade_gain_eur": "Hoeveel een enkele laad- of ontlaadbeweging moet opbrengen voordat die het plannen waard is, in euro's. Eenmaal per aaneengesloten reeks van dezelfde handeling gerekend, niet per kilowattuur -- dat is wat een plan vol handelingen van twee cent voorkomt die de accu voor niets belasten. Nul betekent: neem elke handeling die de prijzen rechtvaardigen. Dit is geen slijtagemodel, maar jouw antwoord op \"hoe klein is te klein\". Laden om de reserve te beschermen negeert deze grens, want het huis voorzien is geen handel -- en je eigen zon die de accu in gaat ook, want daar heeft niemand voor gekozen.",
@@ -221,7 +226,10 @@
           "battery_investment_eur": "Wat de batterij-installatie heeft gekost, in euro, voor aftrek van subsidie. Optioneel, en leeg laten is niet hetzelfde als nul invullen: zonder bedrag is de sensor Batterijrendement niet beschikbaar met een reden, in plaats van een terugverdienpercentage te tonen tegen een batterij die niets kostte. Deze instelling raakt niets dat beslist -- investeringskosten zijn geen marginale kosten en het grootste deel van een geplaatste batterij is verzonken, dus een aanschafprijs mag nooit een aansturing kunnen verschuiven.",
           "battery_subsidy_eur": "Ontvangen subsidie of korting, in euro. Wordt van het brutobedrag afgetrokken om de netto-investering te bepalen waartegen het terugverdienpercentage wordt gemeten.",
           "other_one_time_credit_eur": "Elke andere eenmalige vergoeding op de aanschaf, in euro -- inruil, bijdrage van de leverancier, garantieafwikkeling. Wordt samen met de subsidie afgetrokken.",
-          "battery_investment_date": "Wanneer de batterij is gekocht. Wordt alleen gebruikt om te melden welke periode het cumulatieve bedrag dekt: ligt de datum voor de eerste dag waarvoor deze integratie gezaghebbende boekhouding heeft, dan wordt het totaal nog steeds gepubliceerd -- het is een echte meting van de dagen die het wel dekt -- en meldt de sensor dat de historie onvolledig is, in plaats van te suggereren dat het voordeel eerder is gemeten dan het geval was. Het gat wordt nooit geschat."
+          "battery_investment_date": "Wanneer de batterij is gekocht. Wordt alleen gebruikt om te melden welke periode het cumulatieve bedrag dekt: ligt de datum voor de eerste dag waarvoor deze integratie gezaghebbende boekhouding heeft, dan wordt het totaal nog steeds gepubliceerd -- het is een echte meting van de dagen die het wel dekt -- en meldt de sensor dat de historie onvolledig is, in plaats van te suggereren dat het voordeel eerder is gemeten dan het geval was. Het gat wordt nooit geschat.",
+          "tariff_rules_from": "Datum (JJJJ-MM-DD) vanaf wanneer de tariefregels van 2027 gelden; ervoor wordt gesaldeerd. Laat leeg om de tariefregels uit te zetten.",
+          "energy_tax_eur_kwh": "Energiebelasting per kWh, excl. btw. Standaard nul.",
+          "export_tax_refund_eur_kwh": "Vast bedrag teruggave per teruggeleverde kWh, vanaf de datum hierboven. Standaard nul."
         }
       },
       "ev": {

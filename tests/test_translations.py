@@ -151,6 +151,10 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         # A date, and the only non-numeric field on this page. It says what period
         # the cumulative figure covers and nothing else.
         "battery_investment_date",
+        # Tariff options (UI and stored options only).
+        "tariff_rules_from",
+        "energy_tax_eur_kwh",
+        "export_tax_refund_eur_kwh",
     ],
 }
 
