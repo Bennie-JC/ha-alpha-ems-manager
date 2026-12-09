@@ -1,12 +1,12 @@
-"""Size and shape guards of ``check_output`` (lesson 705447b7), each with an isolated case and a mutation check.
+"""Size and shape guards of ``check_output`` (lesson 705447b7).
 
-Every reject case trips exactly ONE limit, so disabling that limit alone must make its case pass (lesson 651af48a).
-Synthetic payloads only."""
+Each reject case has an isolated payload and a mutation check. Every case trips
+exactly ONE limit, so disabling that limit alone must make its case pass
+(lesson 651af48a). Synthetic payloads only."""
 
 import re
 
 import pytest
-
 from twin import private_run
 from twin.private_run import check_output
 
@@ -29,8 +29,13 @@ LESSON_SHAPES = {
     "numeric_96": {str(i): 0.0 for i in range(96)},
     "q_96": {f"q{i}": 0.0 for i in range(96)},
 }
-OFFENDING = {"list": "0.5", "epoch_s": "1700000000", "epoch_ms": "1700000000000", "date_int": "20250110",
-             "date_str": "20250110"}
+OFFENDING = {
+    "list": "0.5",
+    "epoch_s": "1700000000",
+    "epoch_ms": "1700000000000",
+    "date_int": "20250110",
+    "date_str": "20250110",
+}
 
 # (attribute, disabled value, dedicated case)
 MUTATIONS = [
@@ -48,7 +53,7 @@ MUTATIONS = [
 
 @pytest.mark.parametrize("name", list(CASES))
 def test_reject_case(name):
-    with pytest.raises(ValueError) as exc:
+    with pytest.raises(ValueError, match="refusing to write") as exc:
         check_output(CASES[name])
     if name in OFFENDING:
         assert OFFENDING[name] not in str(exc.value)
@@ -56,13 +61,17 @@ def test_reject_case(name):
 
 @pytest.mark.parametrize("name", list(LESSON_SHAPES))
 def test_reject_lesson_shapes(name):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="refusing to write"):
         check_output(LESSON_SHAPES[name])
 
 
-@pytest.mark.parametrize("attr,disabled,case", MUTATIONS, ids=[f"{a}-{c}" for a, _, c in MUTATIONS])
+@pytest.mark.parametrize(
+    ("attr", "disabled", "case"),
+    MUTATIONS,
+    ids=[f"{a}-{c}" for a, _, c in MUTATIONS],
+)
 def test_each_limit_guards_its_own_case(monkeypatch, attr, disabled, case):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="refusing to write"):
         check_output(CASES[case])
     monkeypatch.setattr(private_run, attr, disabled)
     check_output(CASES[case])  # no other limit rescues it
