@@ -1290,7 +1290,10 @@ async def async_get_config_entry_diagnostics(
         # which keeps the field an integer rather than turning it null.
         learned_days = len(coordinator.learned_day_dates())
 
-    return {
+    ems_shadow = getattr(coordinator, "ems_shadow", None)
+    ems_shadow_report = None if ems_shadow is None else ems_shadow.diagnostics()
+
+    report: dict[str, Any] = {
         "integration": {
             "version": entry.version,
             "entry_title": entry.title,
@@ -1702,3 +1705,6 @@ async def async_get_config_entry_diagnostics(
             "solcast_available": coordinator.solcast_available,
         },
     }
+    if ems_shadow_report is not None:
+        report["ems_shadow"] = ems_shadow_report
+    return report
