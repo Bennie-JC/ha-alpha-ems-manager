@@ -10,8 +10,10 @@ from custom_components.alpha_ems_manager.ems.execution.steering import Steering
 from custom_components.alpha_ems_manager.ems.planner.fallback import (
     Choice,
     FallbackChain,
-    FallbackReason as R,
     choose,
+)
+from custom_components.alpha_ems_manager.ems.planner.fallback import (
+    FallbackReason as R,
 )
 from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
 
