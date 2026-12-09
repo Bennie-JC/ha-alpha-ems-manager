@@ -59,7 +59,7 @@ EXPECTED_CONFIG_FIELDS: dict[str, list[str]] = {
 }
 
 #: The options flow is a menu of three pages. All are checked, in order.
-EXPECTED_OPTIONS_MENU = ("sources", "battery", "control", "economics")
+EXPECTED_OPTIONS_MENU = ("sources", "battery", "control", "economics", "ev")
 
 EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     "sources": [
@@ -112,6 +112,14 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     # unlike the execution enable, and the difference is that they change the
     # published plan: turning grid charging on moves the economic action, the
     # value forgone and the per-run diagnostics without a command being sent.
+    "ev": [
+        "ev_planning_enabled",
+        "ev_charger_entity",
+        "ev_departure_time",
+        "ev_required_energy_kwh",
+        "ev_power_min_w",
+        "ev_power_max_w",
+    ],
     "economics": [
         "minimum_trade_gain_eur",
         # beta.18: an additional per-kWh requirement on marginal grid-caused

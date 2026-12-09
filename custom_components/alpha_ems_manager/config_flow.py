@@ -53,7 +53,13 @@ from .const import (
     CONF_CONTROL_EXECUTION_ENABLED,
     CONF_CONTROL_EXPORT_MARGIN_PERCENT,
     CONF_DAILY_HOUSE_LOAD_ENTITY,
+    CONF_EV_CHARGER_ENTITY,
+    CONF_EV_DEPARTURE_TIME,
+    CONF_EV_PLANNING_ENABLED,
     CONF_EV_POWER_ENTITY,
+    CONF_EV_POWER_MAX_W,
+    CONF_EV_POWER_MIN_W,
+    CONF_EV_REQUIRED_ENERGY_KWH,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
@@ -80,6 +86,11 @@ from .const import (
     DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
+    DEFAULT_EV_DEPARTURE_TIME,
+    DEFAULT_EV_PLANNING_ENABLED,
+    DEFAULT_EV_POWER_MAX_W,
+    DEFAULT_EV_POWER_MIN_W,
+    DEFAULT_EV_REQUIRED_ENERGY_KWH,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     DEFAULT_GRID_POWER_SIGN,
@@ -96,6 +107,8 @@ from .const import (
     MAX_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     MAX_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     MAX_CONTROL_EXPORT_MARGIN_PERCENT,
+    MAX_EV_POWER_W,
+    MAX_EV_REQUIRED_ENERGY_KWH,
     MAX_GRID_CHARGE_BUDGET_KWH,
     MAX_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     MAX_MINIMUM_TRADE_GAIN_EUR,
@@ -322,6 +335,48 @@ _INVESTMENT_SELECTOR = _number_selector(
     step=1.0,
     unit="EUR",
 )
+
+
+def _ev_schema(
+    current: Callable[[str, Any], Any],
+) -> vol.Schema:
+    """Return the EV-planning schema.
+
+    Everything has a default and planning is off, so opening and saving the page
+    never starts anything by accident. The charger entity is optional.
+    """
+    return vol.Schema(
+        {
+            vol.Required(
+                CONF_EV_PLANNING_ENABLED,
+                default=current(CONF_EV_PLANNING_ENABLED, DEFAULT_EV_PLANNING_ENABLED),
+            ): selector.BooleanSelector(),
+            vol.Optional(
+                CONF_EV_CHARGER_ENTITY,
+                description={"suggested_value": current(CONF_EV_CHARGER_ENTITY, None)},
+            ): selector.EntitySelector(),
+            vol.Required(
+                CONF_EV_DEPARTURE_TIME,
+                default=current(CONF_EV_DEPARTURE_TIME, DEFAULT_EV_DEPARTURE_TIME),
+            ): selector.TimeSelector(),
+            vol.Required(
+                CONF_EV_REQUIRED_ENERGY_KWH,
+                default=current(
+                    CONF_EV_REQUIRED_ENERGY_KWH, DEFAULT_EV_REQUIRED_ENERGY_KWH
+                ),
+            ): _number_selector(
+                minimum=0.0, maximum=MAX_EV_REQUIRED_ENERGY_KWH, step=0.5, unit="kWh"
+            ),
+            vol.Required(
+                CONF_EV_POWER_MIN_W,
+                default=current(CONF_EV_POWER_MIN_W, DEFAULT_EV_POWER_MIN_W),
+            ): _number_selector(minimum=0.0, maximum=MAX_EV_POWER_W, step=50, unit="W"),
+            vol.Required(
+                CONF_EV_POWER_MAX_W,
+                default=current(CONF_EV_POWER_MAX_W, DEFAULT_EV_POWER_MAX_W),
+            ): _number_selector(minimum=0.0, maximum=MAX_EV_POWER_W, step=50, unit="W"),
+        }
+    )
 
 
 def _economics_schema(
@@ -872,7 +927,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         """Offer the three groups of options."""
         return self.async_show_menu(
             step_id="init",
-            menu_options=["sources", "battery", "control", "economics"],
+            menu_options=["sources", "battery", "control", "economics", "ev"],
         )
 
     async def async_step_control(
@@ -899,6 +954,36 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             data_schema=self.add_suggested_values_to_schema(
                 _control_schema(current), user_input
             ),
+        )
+
+    async def async_step_ev(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show and validate the EV-planning options.
+
+        Merges like its siblings, so unknown keys survive. Nothing is stored for
+        an entry until this page is saved.
+        """
+        entry = self.config_entry
+
+        def current(key: str, default: Any = None) -> Any:
+            return entry.options.get(key, entry.data.get(key, default))
+
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if user_input[CONF_EV_POWER_MIN_W] > user_input[CONF_EV_POWER_MAX_W]:
+                errors[CONF_EV_POWER_MIN_W] = "ev_power_min_above_max"
+            else:
+                return self.async_create_entry(
+                    title="", data={**entry.options, **user_input}
+                )
+
+        return self.async_show_form(
+            step_id="ev",
+            data_schema=self.add_suggested_values_to_schema(
+                _ev_schema(current), user_input
+            ),
+            errors=errors,
         )
 
     async def async_step_economics(
