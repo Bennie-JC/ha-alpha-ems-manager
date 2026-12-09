@@ -24,14 +24,13 @@ def _blocks(page: Path) -> list[tuple[bool, str]]:
 
 
 def _cards(node):
-    if isinstance(node, dict):
-        if "type" in node:
-            yield node
-        for value in node.values():
-            yield from _cards(value)
-    elif isinstance(node, list):
-        for value in node:
-            yield from _cards(value)
+    """Yield the card itself and the cards nested through ``cards:`` stacks.
+
+    Other ``type`` keys (such as the ApexCharts series type) are not cards.
+    """
+    yield node
+    for child in node.get("cards", []):
+        yield from _cards(child)
 
 
 @pytest.mark.parametrize("page", PAGES, ids=lambda p: p.parent.name)
