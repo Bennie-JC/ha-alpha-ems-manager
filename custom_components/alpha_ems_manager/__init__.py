@@ -120,6 +120,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     await coordinator.async_prepare()
     entry.runtime_data = coordinator
 
+    # The learned state is loaded before the first refresh so nothing that runs
+    # during it can see an unloaded state. A missing or corrupt file yields an
+    # empty state and leaves the stored file untouched (read-only store).
+    ems_store = EmsLearnedStore(hass, entry.entry_id)
+    coordinator.ems_learned = await ems_store.async_load()
+    coordinator.ems_store = ems_store
+    hass.data.setdefault(EMS_STORE_DATA_KEY, {})[entry.entry_id] = ems_store
+
     await coordinator.async_config_entry_first_refresh()
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -128,9 +136,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     # one of them is unregistered by async_on_unload on reload. Nothing is
     # tracked in a module-level structure, so two instances never interfere and
     # a reload cannot leave a duplicate behind.
-    hass.data.setdefault(EMS_STORE_DATA_KEY, {})[entry.entry_id] = EmsLearnedStore(
-        hass, entry.entry_id
-    )
     coordinator.async_start()
 
     async def _flush_on_stop(_event: Event) -> None:

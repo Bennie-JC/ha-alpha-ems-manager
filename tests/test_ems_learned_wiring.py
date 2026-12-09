@@ -1,0 +1,203 @@
+"""Wiring of the EMS-NG learned state: loaded at setup, saved on finalised quarters."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import logging
+from datetime import UTC, datetime
+from typing import Any
+from unittest.mock import MagicMock, patch
+
+import pytest
+from homeassistant.core import HomeAssistant
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.alpha_ems_manager import coordinator as coordinator_module
+from custom_components.alpha_ems_manager.const import DOMAIN, EMS_STORE_DATA_KEY
+from custom_components.alpha_ems_manager.ems.forecast.battery_learn import (
+    BatteryEstimate,
+)
+from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
+from custom_components.alpha_ems_manager.ems_store import EmsLearnedStore
+from custom_components.alpha_ems_manager.quarter import QuarterResult
+
+
+def _key(entry: MockConfigEntry) -> str:
+    return f"{DOMAIN}.{entry.entry_id}.ems"
+
+
+def _state() -> LearnedState:
+    return LearnedState(extra={"wiring": {"k": 1}})
+
+
+def _quarter(coverage: float) -> QuarterResult:
+    start = datetime(2026, 6, 1, 10, 0, tzinfo=UTC)
+    return QuarterResult(
+        start_utc=start, day=start.date(), slot=40, energy_kwh=0.5, coverage=coverage
+    )
+
+
+@pytest.fixture
+def stored(
+    hass_storage: dict[str, Any], mock_config_entry: MockConfigEntry
+) -> LearnedState:
+    state = _state()
+    hass_storage[_key(mock_config_entry)] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": _key(mock_config_entry),
+        "data": state.to_dict(),
+    }
+    return state
+
+
+async def test_stored_state_is_loaded_at_setup(
+    hass: HomeAssistant,
+    stored: LearnedState,
+    setup_integration: MockConfigEntry,
+) -> None:
+    # ``stored`` precedes ``setup_integration`` so the file exists at setup.
+    mock_config_entry = setup_integration
+    coordinator = mock_config_entry.runtime_data
+    assert coordinator.ems_learned == stored
+    assert (
+        coordinator.ems_store
+        is hass.data[EMS_STORE_DATA_KEY][mock_config_entry.entry_id]
+    )
+
+
+async def test_load_happens_before_first_refresh(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    source_entities: None,
+    stored: LearnedState,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[LearnedState] = []
+    original = coordinator_module.AlphaEmsCoordinator.async_config_entry_first_refresh
+
+    async def spy(self: Any) -> None:
+        seen.append(self.ems_learned)
+        await original(self)
+
+    monkeypatch.setattr(
+        coordinator_module.AlphaEmsCoordinator, "async_config_entry_first_refresh", spy
+    )
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    assert seen == [stored]
+
+
+async def test_no_file_gives_empty_state(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    hass_storage: dict[str, Any],
+) -> None:
+    assert setup_integration.runtime_data.ems_learned == LearnedState()
+    assert _key(setup_integration) not in hass_storage
+
+
+async def test_corrupt_file_is_left_untouched(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    source_entities: None,
+    hass_storage: dict[str, Any],
+) -> None:
+    corrupt = {
+        "version": 7,  # newer than the store handles: unreadable, read-only
+        "minor_version": 1,
+        "key": _key(mock_config_entry),
+        "data": {"load": "not-a-section"},
+    }
+    hass_storage[_key(mock_config_entry)] = corrupt
+    before = json.dumps(corrupt, sort_keys=True)
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    coordinator = mock_config_entry.runtime_data
+    assert coordinator.ems_learned == LearnedState()
+    coordinator._ems_persist()
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    assert json.dumps(hass_storage[_key(mock_config_entry)], sort_keys=True) == before
+
+
+async def test_ingest_saves_once_with_the_learned_state(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    store = MagicMock(spec=EmsLearnedStore)
+    coordinator.ems_store = store
+    coordinator._ingest([_quarter(1.0)], [])
+    store.async_save.assert_called_once_with(coordinator.ems_learned)
+    assert store.async_save.call_args.args[0] is coordinator.ems_learned
+
+
+async def test_ingest_without_accepted_quarter_does_not_save(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    store = MagicMock(spec=EmsLearnedStore)
+    coordinator.ems_store = store
+    coordinator._ingest([_quarter(0.0)], [])
+    coordinator._ingest([], [])
+    store.async_save.assert_not_called()
+
+
+async def test_failing_save_is_logged_not_raised(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    coordinator = setup_integration.runtime_data
+    store = MagicMock(spec=EmsLearnedStore)
+    store.async_save.side_effect = RuntimeError("disk full")
+    coordinator.ems_store = store
+    with caplog.at_level(logging.WARNING):
+        coordinator._ingest([_quarter(1.0)], [])
+    store.async_save.assert_called_once()
+    assert any(
+        r.levelno == logging.WARNING and "disk full" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+async def test_persist_without_store_is_a_noop(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    coordinator.ems_store = None
+    coordinator._ems_persist()
+
+
+async def test_unload_still_flushes_through_hass_data(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    hass_storage: dict[str, Any],
+) -> None:
+    coordinator = setup_integration.runtime_data
+    coordinator.ems_learned = _state()
+    coordinator._ems_persist()
+    assert _key(setup_integration) not in hass_storage
+    assert await hass.config_entries.async_unload(setup_integration.entry_id)
+    assert hass_storage[_key(setup_integration)]["data"] == _state().to_dict()
+    assert setup_integration.entry_id not in hass.data[EMS_STORE_DATA_KEY]
+
+
+async def test_learning_the_battery_survives_a_later_quarter_save(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    hass_storage: dict[str, Any],
+) -> None:
+    coordinator = setup_integration.runtime_data
+    coordinator.ems_learned = _state()
+    coordinator.config = dataclasses.replace(
+        coordinator.config, battery_capacity_kwh=10.0
+    )
+    estimate = BatteryEstimate(standby_w=30.0, round_trip=0.9, capacity_kwh=9.0)
+    with patch.object(coordinator_module, "estimate", return_value=estimate):
+        await coordinator.async_learn_battery()
+    coordinator._ingest([_quarter(1.0)], [])
+    assert await hass.config_entries.async_unload(setup_integration.entry_id)
+    saved = hass_storage[_key(setup_integration)]["data"]
+    assert saved["battery"] == dataclasses.asdict(estimate)
+    assert saved["wiring"] == {"k": 1}
