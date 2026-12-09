@@ -178,3 +178,85 @@ def test_heavy_hash_seed_and_no_artifacts():
     text = yaml.safe_dump(heavy)
     assert "junitxml" not in text
     assert "upload-artifact" not in text
+
+
+SMOKE = (
+    Path(__file__).resolve().parents[1]
+    / ".github"
+    / "workflows"
+    / "ems-ng-highspy-smoke.yml"
+)
+
+
+def _smoke_wf() -> dict:
+    return yaml.safe_load(SMOKE.read_text())
+
+
+def test_smoke_triggers_and_permissions():
+    wf = _smoke_wf()
+    on = wf.get("on", wf.get(True))
+    assert set(on) == {"pull_request", "workflow_dispatch"}
+    pr = on["pull_request"]
+    assert pr["types"] == ["opened", "synchronize", "reopened", "labeled"]
+    assert pr["branches"] == [BASE]
+    assert "main" not in SMOKE.read_text().split("jobs:")[0].replace(BASE, "")
+    assert wf["permissions"] == {"contents": "read"}
+
+
+def test_smoke_job_runner_timeout_and_concurrency():
+    job = _smoke_wf()["jobs"]["smoke"]
+    assert job["runs-on"] == "ubuntu-24.04-arm"
+    assert job["timeout-minutes"] == 15
+    assert job["needs"] == "impact"
+    conc = job["concurrency"]
+    assert conc["cancel-in-progress"] is True
+    assert conc["group"] == (
+        "ems-ng-highspy-smoke-${{ github.event.pull_request.number || github.run_id }}"
+    )
+
+
+def test_smoke_condition_uses_label_event_name():
+    cond = _smoke_wf()["jobs"]["smoke"]["if"]
+    assert "github.event_name == 'workflow_dispatch'" in cond
+    assert "github.event.label.name == 'ci:heavy'" in cond
+    assert "contains(github.event.pull_request.labels.*.name, 'ci:heavy')" in cond
+    assert "needs.impact.outputs.relevant == 'true'" in cond
+
+
+def test_smoke_runs_in_musl_container_and_uploads_always():
+    steps = _smoke_wf()["jobs"]["smoke"]["steps"]
+    run = next(s["run"] for s in steps if "run" in s)
+    assert "python:3.13-alpine" in run
+    assert "scripts/highspy_smoke.py" in run
+    upload = steps[-1]
+    assert upload["uses"].startswith("actions/upload-artifact@")
+    assert upload["if"] == "always()"
+    assert upload["with"]["path"] == "highspy-smoke.json"
+
+
+def test_smoke_impact_job_checks_relevant_paths():
+    job = _smoke_wf()["jobs"]["impact"]
+    assert job["timeout-minutes"] == 5
+    assert job["outputs"]["relevant"] == "${{ steps.impact.outputs.relevant }}"
+    assert job["steps"][0]["with"]["fetch-depth"] == 0
+    script = job["steps"][1]["run"]
+    for path in (
+        "manifest",
+        "requirements-test",
+        "highspy_smoke",
+        "ems/optimizer/",
+    ):
+        assert path in script
+    assert "workflow_dispatch" in script
+
+
+def test_smoke_job_names_do_not_repeat_other_workflows():
+    def names(path: Path) -> set[str]:
+        jobs = yaml.safe_load(path.read_text())["jobs"]
+        return {job.get("name", key) for key, job in jobs.items()}
+
+    others: set[str] = set()
+    for path in SMOKE.parent.glob("*.yml"):
+        if path != SMOKE:
+            others |= names(path)
+    assert names(SMOKE) & others == set()
