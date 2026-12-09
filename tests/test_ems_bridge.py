@@ -1,0 +1,168 @@
+"""Tests for the integration-to-optimizer inputs bridge."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+
+from custom_components.alpha_ems_manager import ems_bridge as b
+from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
+from custom_components.alpha_ems_manager.ems.tariffs.model import TariffRules
+
+T0 = datetime(2027, 1, 5, 0, 0, tzinfo=UTC)
+NOW = T0 + timedelta(hours=10, minutes=7)
+
+
+def _fc(n: int, v: float, start: datetime = T0) -> ForecastSeries:
+    p = (v,) * n
+    return ForecastSeries(T0, start, 15, p, p, p)
+
+
+def _snap(**kw) -> b.BridgeSnapshot:
+    base = {
+        "now": NOW,
+        "soc_kwh": 5.0,
+        "battery_capacity_kwh": 10.0,
+        "battery_min_soc_percent": 10.0,
+        "battery_max_charge_kw": 5.0,
+        "battery_max_discharge_kw": 5.0,
+        "battery_round_trip_efficiency_percent": 90.0,
+        "market_prices": tuple(0.1 + 0.001 * (i % 10) for i in range(400)),
+        "prices_start": T0,
+        "load_forecast": _fc(400, 0.2),
+        "pv_forecast": _fc(400, 0.1),
+        "tariff": TariffRules(energy_tax=0.1),
+    }
+    base.update(kw)
+    return b.BridgeSnapshot(**base)
+
+
+def test_synthetic_snapshot_gives_inputs():
+    r = b.build_problem_inputs(_snap())
+    assert r.reason == "ok" and r.inputs is not None
+    p = r.inputs.problem
+    assert 96 <= p.steps <= 192
+    assert len(p.import_price) == len(p.load_kwh) == len(p.pv_kwh) == p.steps
+
+
+def test_short_horizon_is_cut_to_available_data():
+    r = b.build_problem_inputs(_snap(market_prices=(0.1,) * (40 + 100)))
+    assert r.inputs is not None and r.inputs.problem.steps == 100
+
+
+def test_too_short_prices_or_forecast():
+    assert b.build_problem_inputs(_snap(market_prices=(0.1,) * 130)).reason == (
+        "no_prices"
+    )
+    short = _fc(40 + 50, 0.2)
+    assert b.build_problem_inputs(_snap(load_forecast=short)).reason == "no_forecast"
+
+
+@pytest.mark.parametrize(
+    ("kw", "reason"),
+    [
+        ({"market_prices": ()}, "no_prices"),
+        ({"prices_start": None}, "no_prices"),
+        ({"tariff": None}, "no_prices"),
+        ({"soc_kwh": None}, "no_soc"),
+        ({"soc_kwh": float("nan")}, "no_soc"),
+        ({"load_forecast": None}, "no_forecast"),
+        ({"pv_forecast": None}, "no_forecast"),
+        ({"battery_capacity_kwh": None}, "invalid_config"),
+        ({"battery_capacity_kwh": -1.0}, "invalid_config"),
+        ({"battery_round_trip_efficiency_percent": 0.0}, "invalid_config"),
+        ({"now": datetime(2027, 1, 5, 10)}, "invalid_config"),
+    ],
+)
+def test_missing_inputs_never_raise(kw, reason):
+    r = b.build_problem_inputs(_snap(**kw))
+    assert r.inputs is None and r.reason == reason
+
+
+def test_starts_are_utc_quarters_and_increasing():
+    r = b.build_problem_inputs(_snap())
+    p = r.inputs.problem
+    # The horizon starts on the quarter containing now (10:00 = index 40) and
+    # steps are consecutive quarters, so prices follow the source series.
+    assert p.step_h == 0.25
+    tariff = _snap().tariff
+    market = _snap().market_prices[40 : 40 + p.steps]
+    imports, _ = b.quarter_prices(market, tariff)
+    assert list(p.import_price) == pytest.approx(imports)
+
+
+def test_battery_mapping():
+    p = b.build_problem_inputs(_snap()).inputs.problem
+    assert p.battery.usable_kwh == pytest.approx(9.0, abs=1e-9)
+    (band,) = p.battery.bands
+    assert band.eta_charge == pytest.approx(math.sqrt(0.9))
+    assert band.eta_discharge == pytest.approx(0.948683, abs=1e-6)
+    assert p.battery.max_charge_kw == 5.0
+
+
+def test_soc_is_clamped_into_window():
+    r = b.build_problem_inputs(_snap(soc_kwh=0.0))
+    assert r.inputs.soc_kwh == pytest.approx(1.0)
+
+
+def test_sign_conventions():
+    # Import positive and above export; negative market gives negative export.
+    snap = _snap(market_prices=(-0.05,) * 400)
+    p = b.build_problem_inputs(snap).inputs.problem
+    assert p.import_price[0] > 0
+    assert p.export_price[0] < 0
+    assert p.load_kwh[0] >= 0 and p.pv_kwh[0] >= 0
+    assert p.soc0_kwh == 5.0  # absolute DC kWh, not above minimum
+
+
+def test_fingerprint_changes_with_prices():
+    a = b.build_problem_inputs(_snap()).inputs
+    c = b.build_problem_inputs(_snap(market_prices=(0.2,) * 400)).inputs
+    assert a.price_set_id != c.price_set_id
+    assert replace(_snap()) == _snap()
+
+
+class _ReadOnly:
+    def __init__(self, inner):
+        object.__setattr__(self, "_inner", inner)
+
+    def __getattr__(self, name):
+        v = getattr(self._inner, name)
+        return _ReadOnly(v) if isinstance(v, SimpleNamespace) else v
+
+    def __setattr__(self, name, value):
+        raise AssertionError(f"write to {name}")
+
+
+def test_snapshot_from_coordinator_reads_only():
+    s = _snap()
+    cfg = SimpleNamespace(
+        battery_capacity_kwh=10.0,
+        battery_min_soc_percent=10.0,
+        battery_max_charge_kw=5.0,
+        battery_max_discharge_kw=5.0,
+        battery_round_trip_efficiency_percent=90.0,
+    )
+    coord = _ReadOnly(
+        SimpleNamespace(
+            config=cfg,
+            soc_kwh=5.0,
+            market_prices=s.market_prices,
+            prices_start=T0,
+            load_forecast=s.load_forecast,
+            pv_forecast=s.pv_forecast,
+            tariff_rules=s.tariff,
+        )
+    )
+    snap = b.snapshot_from_coordinator(coord, NOW)
+    assert snap == s
+    assert b.build_problem_inputs(snap).reason == "ok"
+
+
+def test_snapshot_from_bare_coordinator_gives_reason_not_error():
+    snap = b.snapshot_from_coordinator(SimpleNamespace(), NOW)
+    assert b.build_problem_inputs(snap).inputs is None

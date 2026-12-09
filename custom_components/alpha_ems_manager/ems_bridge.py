@@ -1,0 +1,243 @@
+"""Bridge from integration state to optimizer ``Problem`` inputs.
+
+A thin adapter: the core (``ems/``) must not import Home Assistant, so the
+integration state is first frozen into a ``BridgeSnapshot`` (reads only, no
+writes) and then mapped by the pure function ``build_problem_inputs``.
+
+Units: energy kWh, power kW, prices EUR/kWh, quarter steps of 15 minutes
+starting on a quarter boundary in timezone-aware UTC. Load and PV forecasts
+are P50 energy per quarter (kWh).
+
+Sign conventions: grid import is positive, grid export is a separate
+non-negative flow; battery charge is positive, discharge is a separate
+non-negative flow; SoC is DC kWh of the battery, absolute (not above the
+minimum SoC) and clamped into the configured window.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import math
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from .const import (
+    BATTERY_MAX_SOC_PERCENT,
+    DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
+)
+from .ems.assets.battery import BatterySpec, EfficiencyBand
+from .ems.assets.pv import InverterSpec
+from .ems.forecast.types import ForecastSeries
+from .ems.optimizer.model import Problem
+from .ems.planner.loop import PlannerInputs
+from .ems.tariffs.model import TariffRules, quarter_prices
+
+OK = "ok"
+NO_PRICES = "no_prices"
+NO_SOC = "no_soc"
+NO_FORECAST = "no_forecast"
+INVALID_CONFIG = "invalid_config"
+
+MIN_STEPS = 96
+MAX_STEPS = 192
+STEP = timedelta(minutes=15)
+STEP_H = 0.25
+
+
+@dataclass(frozen=True)
+class BridgeSnapshot:
+    """Everything the bridge needs, read once from the integration."""
+
+    now: datetime
+    soc_kwh: float | None
+    battery_capacity_kwh: float | None
+    battery_min_soc_percent: float
+    battery_max_charge_kw: float | None
+    battery_max_discharge_kw: float | None
+    battery_round_trip_efficiency_percent: float
+    # Market price (EUR/kWh) per quarter, the first one starting at prices_start.
+    market_prices: tuple[float, ...] = ()
+    prices_start: datetime | None = None
+    load_forecast: ForecastSeries | None = None
+    pv_forecast: ForecastSeries | None = None
+    tariff: TariffRules | None = None
+    # None: the sum of the battery limits is used as an AC bound.
+    inverter_max_ac_kw: float | None = None
+    max_export_kw: float | None = None
+
+
+@dataclass(frozen=True)
+class BridgeResult:
+    inputs: PlannerInputs | None
+    reason: str
+
+
+def _fin(x: Any) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+
+def _utc(t: datetime) -> datetime | None:
+    if t.tzinfo is None or t.tzinfo.utcoffset(t) is None:
+        return None
+    return t.astimezone(UTC)
+
+
+def _slice(series: ForecastSeries, start: datetime, steps: int) -> list[float] | None:
+    s = _utc(series.start)
+    if s is None:
+        return None
+    off, rem = divmod(start - s, STEP)
+    if rem or off < 0 or off + steps > len(series.p50):
+        return None
+    return [float(v) for v in series.p50[off : off + steps]]
+
+
+def _battery(snap: BridgeSnapshot) -> BatterySpec | None:
+    cap = snap.battery_capacity_kwh
+    chg, dis = snap.battery_max_charge_kw, snap.battery_max_discharge_kw
+    rt = snap.battery_round_trip_efficiency_percent
+    mn = snap.battery_min_soc_percent
+    if not all(_fin(x) for x in (cap, chg, dis, rt, mn)):
+        return None
+    if not 0 < rt <= 100:
+        return None
+    eta = math.sqrt(rt / 100.0)
+    try:
+        return BatterySpec(
+            capacity_kwh=cap,
+            min_soc_frac=mn / 100.0,
+            max_soc_frac=BATTERY_MAX_SOC_PERCENT / 100.0,
+            max_charge_kw=chg,
+            max_discharge_kw=dis,
+            bands=(EfficiencyBand(max(chg, dis), eta, eta),),
+        )
+    except ValueError:
+        return None
+
+
+def build_problem_inputs(snapshot: BridgeSnapshot) -> BridgeResult:
+    """Map a snapshot to planner inputs; never raises."""
+    try:
+        return _build(snapshot)
+    except Exception:  # the bridge contract is "never raise"
+        return BridgeResult(None, INVALID_CONFIG)
+
+
+def _build(snap: BridgeSnapshot) -> BridgeResult:
+    now = _utc(snap.now)
+    if now is None:
+        return BridgeResult(None, INVALID_CONFIG)
+    start = now - (now - datetime(1970, 1, 1, tzinfo=UTC)) % STEP
+    ps = _utc(snap.prices_start) if snap.prices_start else None
+    if not snap.market_prices or ps is None or snap.tariff is None:
+        return BridgeResult(None, NO_PRICES)
+    if not _fin(snap.soc_kwh):
+        return BridgeResult(None, NO_SOC)
+    if snap.load_forecast is None or snap.pv_forecast is None:
+        return BridgeResult(None, NO_FORECAST)
+    battery = _battery(snap)
+    if battery is None:
+        return BridgeResult(None, INVALID_CONFIG)
+
+    off, rem = divmod(start - ps, STEP)
+    if rem or off < 0:
+        return BridgeResult(None, NO_PRICES)
+    market = snap.market_prices[off : off + MAX_STEPS]
+    if len(market) < MIN_STEPS or not all(_fin(m) for m in market):
+        return BridgeResult(None, NO_PRICES)
+    steps = len(market)
+    load = _slice(snap.load_forecast, start, steps)
+    pv = _slice(snap.pv_forecast, start, steps)
+    if load is None or pv is None or not all(_fin(v) for v in (*load, *pv)):
+        # A shorter forecast shortens the horizon, down to the minimum.
+        n = min(
+            len(snap.load_forecast.p50) - _off(snap.load_forecast, start),
+            len(snap.pv_forecast.p50) - _off(snap.pv_forecast, start),
+            steps,
+        )
+        if n < MIN_STEPS:
+            return BridgeResult(None, NO_FORECAST)
+        steps = n
+        market = market[:steps]
+        load = _slice(snap.load_forecast, start, steps)
+        pv = _slice(snap.pv_forecast, start, steps)
+        if load is None or pv is None or not all(_fin(v) for v in (*load, *pv)):
+            return BridgeResult(None, NO_FORECAST)
+
+    imports, exports = quarter_prices(market, snap.tariff)
+    ac = snap.inverter_max_ac_kw
+    if ac is None:
+        ac = battery.max_charge_kw + battery.max_discharge_kw
+    soc = min(
+        max(snap.soc_kwh, battery.capacity_kwh * battery.min_soc_frac),
+        battery.capacity_kwh * battery.max_soc_frac,
+    )
+    problem = Problem(
+        steps=steps,
+        step_h=STEP_H,
+        import_price=imports,
+        export_price=exports,
+        load_kwh=load,
+        pv_kwh=pv,
+        battery=battery,
+        inverter=InverterSpec(max_ac_kw=ac, curtail_supported=False),
+        soc0_kwh=soc,
+        max_export_kw=snap.max_export_kw,
+    )
+    digest = hashlib.sha256(
+        repr((start.isoformat(), tuple(market), snap.tariff)).encode()
+    ).hexdigest()[:16]
+    stamp = max(
+        _utc(snap.load_forecast.issued_at) or now,
+        _utc(snap.pv_forecast.issued_at) or now,
+    )
+    return BridgeResult(
+        PlannerInputs(
+            problem=problem,
+            soc_kwh=soc,
+            expected_soc_kwh=None,
+            price_set_id=digest,
+            forecast_stamp=stamp,
+        ),
+        OK,
+    )
+
+
+def _off(series: ForecastSeries, start: datetime) -> int:
+    s = _utc(series.start)
+    if s is None:
+        return len(series.p50)
+    return max(0, (start - s) // STEP) if start >= s else 10**9
+
+
+# Attribute names read from the coordinator (all optional, read-only).
+def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot:
+    """Read the coordinator into a snapshot; only ``getattr``, never writes."""
+    cfg = getattr(coordinator, "config", None)
+
+    def c(name: str, default: Any = None) -> Any:
+        return getattr(cfg, name, default)
+
+    def g(name: str, default: Any = None) -> Any:
+        return getattr(coordinator, name, default)
+
+    return BridgeSnapshot(
+        now=now,
+        soc_kwh=g("soc_kwh"),
+        battery_capacity_kwh=c("battery_capacity_kwh"),
+        battery_min_soc_percent=c("battery_min_soc_percent", 0.0),
+        battery_max_charge_kw=c("battery_max_charge_kw"),
+        battery_max_discharge_kw=c("battery_max_discharge_kw"),
+        battery_round_trip_efficiency_percent=c(
+            "battery_round_trip_efficiency_percent",
+            DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
+        ),
+        market_prices=tuple(g("market_prices", ()) or ()),
+        prices_start=g("prices_start"),
+        load_forecast=g("load_forecast"),
+        pv_forecast=g("pv_forecast"),
+        tariff=g("tariff_rules"),
+        inverter_max_ac_kw=g("inverter_max_ac_kw"),
+        max_export_kw=g("max_export_kw"),
+    )
