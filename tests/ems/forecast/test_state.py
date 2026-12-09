@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+
 import pytest
 
 from custom_components.alpha_ems_manager.ems.forecast.state import (
@@ -14,11 +16,12 @@ from custom_components.alpha_ems_manager.ems.forecast.state import (
 
 def test_round_trip_with_extra():
     raw = {
-        "version": 1,
+        "version": 2,
         "load": {"a": 1.5, "n": 3, "s": "x", "l": [1, 2.0]},
         "pv": {"k": {"z": 1}},
         "thermal": {"t": 2},
         "price": {},
+        "battery": {"standby_w": 30.0},
         "future_key": {"q": [1]},
     }
     state = LearnedState.from_dict(raw)
@@ -27,9 +30,9 @@ def test_round_trip_with_extra():
     assert LearnedState.from_dict(state.to_dict()) == state
 
 
-def test_empty_dict_gives_empty_version_one():
+def test_empty_dict_gives_empty_current_version():
     state = LearnedState.from_dict({})
-    assert state == LearnedState(version=1)
+    assert state == LearnedState(version=2)
     assert state.load == state.pv == state.thermal == state.price == state.extra == {}
 
 
@@ -64,11 +67,41 @@ def test_invalid_version_raises_value_error(bad):
         migrate({}, bad)
 
 
-def test_missing_version_migrates_to_one():
+def test_missing_version_migrates_to_current():
     out = migrate({"load": {"a": 1}, "other": 5}, 0)
-    assert out == {"load": {"a": 1}, "other": 5, "version": 1}
+    assert out == {"load": {"a": 1}, "other": 5, "battery": {}, "version": 2}
     state = LearnedState.from_dict({"load": {"a": 1}, "other": 5})
-    assert state.version == 1 and state.extra == {"other": 5}
+    assert state.version == 2 and state.extra == {"other": 5}
+    assert state.battery == {}
+
+
+def test_version_one_migrates_to_two_keeping_sections():
+    raw = {
+        "version": 1,
+        "load": {"a": [1]},
+        "pv": {"b": 2},
+        "thermal": {"c": 3},
+        "price": {"d": 4},
+        "z": 5,
+    }
+    snapshot = copy.deepcopy(raw)
+    state = LearnedState.from_dict(raw)
+    assert raw == snapshot
+    assert state.version == 2 and state.battery == {}
+    assert (state.load, state.pv, state.thermal, state.price, state.extra) == (
+        {"a": [1]},
+        {"b": 2},
+        {"c": 3},
+        {"d": 4},
+        {"z": 5},
+    )
+
+
+def test_battery_section_round_trips():
+    state = LearnedState(battery={"standby_w": 30.0, "round_trip": None})
+    assert LearnedState.from_dict(state.to_dict()) == state
+    with pytest.raises(UnsupportedVersion):
+        LearnedState.from_dict({"version": 3})
 
 
 def test_migrate_does_not_mutate_input():
@@ -85,6 +118,7 @@ def test_serialised_key_set_is_pinned():
         "pv",
         "thermal",
         "price",
+        "battery",
     }
     assert set(LearnedState(extra={"z": 1}).to_dict()) == {
         "version",
@@ -92,5 +126,6 @@ def test_serialised_key_set_is_pinned():
         "pv",
         "thermal",
         "price",
+        "battery",
         "z",
     }

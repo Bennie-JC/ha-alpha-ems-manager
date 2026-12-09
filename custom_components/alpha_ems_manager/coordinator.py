@@ -12,6 +12,7 @@ registry, so this integration adds no API traffic of its own.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import hashlib
 import logging
 import math
@@ -76,6 +77,7 @@ from .alphaess_device import (
 )
 from .api import load_forecast_from
 from .battery import INTERVAL_HOURS, BatteryLimits, sanitize_soc_percent
+from .battery_history import samples_from_records
 from .confidence import ConfidenceBreakdown, compute_confidence
 from .const import (
     ACCOUNTING_OPENING_ENERGY_TOLERANCE_KWH,
@@ -206,6 +208,7 @@ from .const import (
     ECONOMIC_BLOCKED_NO_PRIMITIVE_CURTAIL,
     ECONOMIC_BLOCKED_NONE,
     ECONOMIC_BLOCKED_NOT_ENABLED,
+    EMS_STORE_DATA_KEY,
     EV_ABSENCE_GRACE_REFRESHES,
     EVENT_CAMPAIGN_LIFECYCLE,
     EXECUTION_ABORT_STOP_REASONS,
@@ -451,6 +454,7 @@ from .economic import (
     select_bucket_kwh,
     start_energy_at_index,
 )
+from .ems.forecast.battery_learn import BatteryEstimate, estimate
 from .ems_runner import FallbackNotices, LiveSelector, RefreshView, ShadowRunner
 from .energy_balance import (
     COHERENCE_UNKNOWN,
@@ -1976,6 +1980,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: The most recently rejected interval and why, for diagnostics.
         self.last_rejected_quarter: datetime | None = None
         self.last_rejected_reason: str | None = None
+        #: Learned battery model (standby, round trip, capacity); ``None`` until
+        #: enough evidence exists. Read by the planner bridge, bounds applied there.
+        self.learned_battery: BatteryEstimate | None = None
+        #: Local day on which the learner last ran (once per local day).
+        self._battery_learn_day: date | None = None
         #: Intervals whose measured load was accepted but whose flexible-load
         #: reading was not, so their baseline is unusable.
         self.invalid_ev_quarters = 0
@@ -8717,6 +8726,37 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         if changed:
             self.store.schedule_save()
+            self._schedule_battery_learning()
+
+    @callback
+    def _schedule_battery_learning(self) -> None:
+        """Start the daily battery learning job when the local date changed."""
+        today = dt_util.now().date()
+        if self._battery_learn_day == today:
+            return
+        self._battery_learn_day = today
+        self.hass.async_create_task(self.async_learn_battery())
+
+    async def async_learn_battery(self) -> None:
+        """Estimate the battery model and persist it; never raises."""
+        try:
+            store = self.hass.data.get(EMS_STORE_DATA_KEY, {}).get(self.entry.entry_id)
+            capacity = getattr(self.config, "battery_capacity_kwh", None)
+            if store is None or not capacity or capacity <= 0:
+                return
+            state = await store.async_load()
+            records = list(self.store.days.values())
+
+            def _learn() -> BatteryEstimate:
+                return estimate(samples_from_records(records, capacity), capacity)
+
+            result = await self.hass.async_add_executor_job(_learn)
+            self.learned_battery = result
+            store.async_save(
+                dataclasses.replace(state, battery=dataclasses.asdict(result))
+            )
+        except Exception as err:
+            _LOGGER.debug("battery learning skipped: %s", err)
 
     @callback
     def _observe_soc_coherence(

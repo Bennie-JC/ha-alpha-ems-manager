@@ -15,8 +15,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-LEARNED_STATE_VERSION = 1
-SECTIONS = ("load", "pv", "thermal", "price")
+LEARNED_STATE_VERSION = 2
+SECTIONS = ("load", "pv", "thermal", "price", "battery")
 
 
 class UnsupportedVersion(ValueError):
@@ -32,6 +32,7 @@ class LearnedState:
     pv: dict[str, Any] = field(default_factory=dict)
     thermal: dict[str, Any] = field(default_factory=dict)
     price: dict[str, Any] = field(default_factory=dict)
+    battery: dict[str, Any] = field(default_factory=dict)
     extra: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -78,6 +79,9 @@ def migrate(raw: Mapping[str, Any], from_version: int) -> dict[str, Any]:
     for key, value in raw.items():
         if key != "version":
             out[key] = copy.deepcopy(value)
+    # 1 -> 2: the ``battery`` section is added (empty unless already present).
+    if from_version < 2:
+        out.setdefault("battery", {})
     out["version"] = LEARNED_STATE_VERSION
     return out
 

@@ -181,3 +181,60 @@ def test_final_import_and_export_prices_replace_the_tariff():
         market_prices=(), tariff=None, import_prices=imp, export_prices=exp[:50]
     )
     assert b.build_problem_inputs(short).reason == "no_prices"
+
+
+def _spec(**kw):
+    return b._battery(_snap(**kw))
+
+
+def test_no_learned_values_gives_the_configured_spec():
+    assert _spec() == _spec(
+        battery_standby_w=None,
+        battery_round_trip_learned=None,
+        battery_capacity_learned_kwh=None,
+    )
+    assert _spec().standby_kw == 0.0
+
+
+def test_learned_round_trip_equals_configured_percent():
+    assert _spec(battery_round_trip_learned=0.90) == _spec(
+        battery_round_trip_efficiency_percent=90.0
+    )
+    learned = _spec(battery_round_trip_learned=0.80)
+    assert learned.bands[0].eta_charge == pytest.approx(math.sqrt(0.8))
+
+
+def test_learned_standby_and_capacity_are_used_inside_bounds():
+    spec = _spec(battery_standby_w=40.0, battery_capacity_learned_kwh=9.0)
+    assert spec.standby_kw == pytest.approx(0.04)
+    assert spec.capacity_kwh == 9.0
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {"battery_standby_w": float("nan")},
+        {"battery_standby_w": 500.0},
+        {"battery_standby_w": -1.0},
+        {"battery_round_trip_learned": float("nan")},
+        {"battery_round_trip_learned": 0.5},
+        {"battery_round_trip_learned": 1.0},
+        {"battery_capacity_learned_kwh": 3.0},
+        {"battery_capacity_learned_kwh": 20.0},
+        {"battery_capacity_learned_kwh": float("inf")},
+    ],
+)
+def test_out_of_range_learned_values_fall_back(kw):
+    assert _spec(**kw) == _spec()
+
+
+def test_snapshot_reads_learned_battery_from_the_coordinator():
+    est = SimpleNamespace(standby_w=30.0, round_trip=0.9, capacity_kwh=9.5)
+    snap = b.snapshot_from_coordinator(SimpleNamespace(learned_battery=est), NOW)
+    assert (
+        snap.battery_standby_w,
+        snap.battery_round_trip_learned,
+        snap.battery_capacity_learned_kwh,
+    ) == (30.0, 0.9, 9.5)
+    none = b.snapshot_from_coordinator(SimpleNamespace(learned_battery=None), NOW)
+    assert none.battery_standby_w is None
