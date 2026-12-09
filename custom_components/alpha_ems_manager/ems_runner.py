@@ -16,6 +16,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
+from .ems.execution.ev import EvIntent, ev_intent
 from .ems.execution.steering import Steering, parse_steering
 from .ems.execution.translate import ACTION_CHARGE, RowSpec, plan_to_quarter_rows
 from .ems.forecast.types import ForecastSeries
@@ -69,6 +70,31 @@ def read_ev_state(hass: Any, options: Mapping[str, Any]) -> EvState:
     if value in _EV_DISCONNECTED:
         return EvState(False)
     return EvState(None)
+
+
+@dataclass(frozen=True)
+class EvShadow:
+    """The would-be EV charger command of one cycle; recorded, never sent."""
+
+    #: Off, or a limit (``on`` with ``limit_w`` / ``limit_a``).
+    intent: EvIntent
+    planned_kw: float
+    would_be_limit_w: float | None
+    #: ``below_min``, ``not_connected``, ``disabled``, ``state_unknown``,
+    #: ``after_departure`` or ``None`` (not off).
+    reason_off: str | None
+    #: Cycles with EV planning on since the runner started.
+    cycles: int
+
+    def diagnostics(self) -> dict[str, Any]:
+        return {
+            "intent": "limit" if self.intent.on else "off",
+            "planned_kw": self.planned_kw,
+            "would_be_limit_w": self.would_be_limit_w,
+            "would_be_limit_a": self.intent.limit_a if self.intent.on else None,
+            "reason_off": self.reason_off,
+            "cycles": self.cycles,
+        }
 
 
 @dataclass(frozen=True)
@@ -270,6 +296,13 @@ class ShadowRunner:
     last_comparison_skip: str | None = None
     #: Why the last cycle had no EV (closed set, see ev_inputs.py) or ``None``.
     ev_reason: str | None = None
+    #: Shadow record of the last cycle with EV planning on; ``None`` otherwise.
+    ev_shadow: EvShadow | None = None
+    _ev_spec: Any = None
+    _ev_cycles: int = 0
+    _ev_intent: EvIntent | None = None
+    #: (plan time, planned EV kW per step) of the last plan that had the EV.
+    _ev_plan: tuple[datetime, tuple[float, ...]] | None = None
 
     async def async_run(
         self, coordinator: Any, now: datetime, view: RefreshView
@@ -279,6 +312,7 @@ class ShadowRunner:
         self.last_reason = result.reason
         if result.reason != OK or result.inputs is None:
             self.ev_reason = None
+            self.ev_shadow = None
             return None
         inputs = self._with_ev(coordinator, now, result.inputs)
         outcome = await coordinator.hass.async_add_executor_job(
@@ -300,7 +334,53 @@ class ShadowRunner:
             except Exception:
                 _LOGGER.debug("DP versus LP comparison failed", exc_info=True)
                 self.last_comparison_skip = "error"
+        self._record_ev_shadow(coordinator, now, outcome)
         return outcome
+
+    def _record_ev_shadow(self, coordinator: Any, now: datetime, outcome: Any) -> None:
+        """Compute the would-be EV intent; never raises, never writes."""
+        try:
+            if not ev_options(coordinator).get("ev_planning_enabled"):
+                self.ev_shadow = None
+                self._ev_intent = None
+                self._ev_plan = None
+                return
+            self._ev_cycles += 1
+            self.ev_shadow = self._ev_shadow(now, outcome)
+        except Exception:
+            _LOGGER.debug("EV shadow failed", exc_info=True)
+            self.ev_shadow = None
+
+    def _ev_shadow(self, now: datetime, outcome: Any) -> EvShadow:
+        spec = self._ev_spec
+        if spec is None:
+            self._ev_intent = None
+            self._ev_plan = None
+            reason = self.ev_reason or "state_unknown"
+            off = EvIntent(False, 0.0, 0.0, now)
+            return EvShadow(off, 0.0, None, reason, self._ev_cycles)
+        loads = getattr(getattr(outcome, "plan", None), "loads", None)
+        if isinstance(loads, Mapping) and spec.name in loads:
+            self._ev_plan = (now, tuple(float(v) for v in loads[spec.name]))
+        planned = 0.0
+        if self._ev_plan is not None:
+            at, kw = self._ev_plan
+            index = max(0, int((now - at) / _STEP))
+            planned = kw[index] if index < len(kw) else 0.0
+        intent = ev_intent(
+            planned,
+            self._ev_intent,
+            now=now,
+            min_kw=max(spec.power_min_kw, 1e-9),
+            max_kw=max(spec.power_max_kw, spec.power_min_kw, 1e-9),
+            step_minutes=spec.step_hours * 60.0,
+        )
+        self._ev_intent = intent
+        reason = None
+        if not intent.on:
+            reason = "after_departure" if spec.departure_step == 0 else "below_min"
+        limit = intent.limit_w if intent.on else None
+        return EvShadow(intent, planned, limit, reason, self._ev_cycles)
 
     def _with_ev(self, coordinator: Any, now: datetime, inputs: Any) -> Any:
         """Add the EV to the problem when planned; never raises, never writes."""
@@ -318,8 +398,10 @@ class ShadowRunner:
         except Exception:
             _LOGGER.debug("EV inputs failed", exc_info=True)
             self.ev_reason = "state_unknown"
+            self._ev_spec = None
             return inputs
         self.ev_reason = ev.reason
+        self._ev_spec = ev.spec
         if ev.spec is None:
             return inputs
         loads = (*problem.loads, ev.spec)

@@ -1707,4 +1707,7 @@ async def async_get_config_entry_diagnostics(
     }
     if ems_shadow_report is not None:
         report["ems_shadow"] = ems_shadow_report
+    ev_shadow = getattr(ems_shadow, "ev_shadow", None)
+    if ev_shadow is not None:
+        report["ev_shadow"] = ev_shadow.diagnostics()
     return report
