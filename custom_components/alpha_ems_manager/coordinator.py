@@ -457,7 +457,9 @@ from .economic import (
 )
 from .economic_evidence_store import async_record_economic_evidence
 from .ems.forecast.battery_learn import BatteryEstimate, estimate
+from .ems.forecast.load import BiasCorrectedLoadForecaster
 from .ems.forecast.state import LearnedState
+from .ems_history import FixedSeriesForecaster, issued_base_by_quarter
 from .ems_runner import FallbackNotices, LiveSelector, RefreshView, ShadowRunner
 from .ems_store import EmsLearnedStore
 from .energy_balance import (
@@ -1924,6 +1926,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Learned EMS-NG state and its store; both are assigned at setup.
         self.ems_store: EmsLearnedStore | None = None
         self.ems_learned: LearnedState = LearnedState()
+        # Legacy baseline P50 per quarter start (UTC) as issued; lets a closed
+        # quarter teach the EMS-NG load learner. Lost on restart, never guessed.
+        self._ems_issued_load: dict[datetime, float] = {}
         #: Picks the LP's targets when steering is ``ems_lp``; data only.
         self.ems_live = LiveSelector()
         self.ems_fallback_notices = FallbackNotices()
@@ -8730,6 +8735,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if result.start_utc == latest_start and soc_percent is not None:
                 self._observe_soc_coherence(record, index, soc_percent)
 
+            self._ems_teach_load(result, ev_kwh, ev_expected, tz)
+
             self.last_finalized_quarter = result.start_utc
             self.store.last_finalized = result.start_utc.isoformat()
             changed = True
@@ -8745,6 +8752,37 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.store.schedule_save()
             self._ems_persist()
             self._schedule_battery_learning()
+
+    def _ems_teach_load(
+        self,
+        result: QuarterResult,
+        ev_kwh: float | None,
+        ev_expected: bool,
+        tz: tzinfo,
+    ) -> None:
+        """Teach the EMS-NG load learner one realised quarter; never raises."""
+        try:
+            issued = self._ems_issued_load.get(result.start_utc)
+            if issued is None or result.energy_kwh is None:
+                return
+            if ev_expected and ev_kwh is None:
+                return
+            actual = max(result.energy_kwh - (ev_kwh or 0.0), 0.0)
+            state = self.ems_learned.load
+            if state:
+                learner = BiasCorrectedLoadForecaster.from_state(
+                    state, FixedSeriesForecaster(None)
+                )
+            else:
+                learner = BiasCorrectedLoadForecaster(FixedSeriesForecaster(None))
+            learner.record(result.start_utc.astimezone(tz), actual, issued)
+            self.ems_learned = dataclasses.replace(
+                self.ems_learned, load=learner.to_state()
+            )
+        except Exception as err:
+            _LOGGER.warning(
+                "EMS load learner update failed (%s: %s)", type(err).__name__, err
+            )
 
     def _ems_persist(self) -> None:
         """Hand the learned state to its store (debounced); never raises."""
@@ -9375,6 +9413,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Refuses on every path in this release. Called unconditionally so the
         # refusal is exercised rather than merely assumed.
         await self._async_dispatch(control, now)
+        try:
+            self._ems_issued_load = issued_base_by_quarter(shadow_view, tz)
+        except Exception as err:
+            _LOGGER.warning(
+                "EMS issued load buffer not refreshed (%s: %s)", type(err).__name__, err
+            )
         if not self._lp_ran_this_refresh:
             await self._async_run_shadow(now, shadow_view)
         self._lp_ran_this_refresh = False
