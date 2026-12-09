@@ -20,6 +20,7 @@ Two selection styles are used deliberately:
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from datetime import date
 from typing import Any
 
 import voluptuous as vol
@@ -54,6 +55,7 @@ from .const import (
     CONF_CONTROL_EXECUTION_ENABLED,
     CONF_CONTROL_EXPORT_MARGIN_PERCENT,
     CONF_DAILY_HOUSE_LOAD_ENTITY,
+    CONF_ENERGY_TAX_EUR_KWH,
     CONF_EV_CHARGER_ENTITY,
     CONF_EV_DEPARTURE_TIME,
     CONF_EV_PLANNING_ENABLED,
@@ -61,6 +63,7 @@ from .const import (
     CONF_EV_POWER_MAX_W,
     CONF_EV_POWER_MIN_W,
     CONF_EV_REQUIRED_ENERGY_KWH,
+    CONF_EXPORT_TAX_REFUND_EUR_KWH,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
@@ -76,6 +79,7 @@ from .const import (
     CONF_SELECTED_SOLCAST_SITE_IDS,
     CONF_SOLCAST_ENTRY_ID,
     CONF_STEERING,
+    CONF_TARIFF_RULES_FROM,
     CONF_USE_PV_FORECAST,
     CONFIG_ENTRY_MINOR_VERSION,
     CONFIG_ENTRY_VERSION,
@@ -88,17 +92,20 @@ from .const import (
     DEFAULT_BOILER_FORECAST_ENABLED,
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
+    DEFAULT_ENERGY_TAX_EUR_KWH,
     DEFAULT_EV_DEPARTURE_TIME,
     DEFAULT_EV_PLANNING_ENABLED,
     DEFAULT_EV_POWER_MAX_W,
     DEFAULT_EV_POWER_MIN_W,
     DEFAULT_EV_REQUIRED_ENERGY_KWH,
+    DEFAULT_EXPORT_TAX_REFUND_EUR_KWH,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     DEFAULT_GRID_POWER_SIGN,
     DEFAULT_INSTANCE_NAME,
     DEFAULT_MINIMUM_TRADE_GAIN_EUR,
     DEFAULT_STEERING,
+    DEFAULT_TARIFF_RULES_FROM,
     DOMAIN,
     DOMAIN_FRANK,
     DOMAIN_SOLCAST,
@@ -124,6 +131,7 @@ from .const import (
     MIN_MINIMUM_TRADE_GAIN_EUR,
     STEERING_OPTIONS,
 )
+from .ems.tariffs.from_options import options_from_mapping
 from .solcast_source import discover as discover_solcast
 from .solcast_source import read_facts
 from .validation import (
@@ -331,6 +339,17 @@ _THROUGHPUT_COST_SELECTOR = _number_selector(
 #: this figure decides nothing, so a wrong one costs a wrong recovery percentage and
 #: not a wrong dispatch, and a tight bound would only reject a legitimate
 #: whole-site installation.
+#: Deliberately unbounded below: the bound is enforced by ``options_from_mapping``
+#: so a negative value reaches the step and shows ``invalid_tax`` on the form.
+_TARIFF_PRICE_SELECTOR = selector.NumberSelector(
+    selector.NumberSelectorConfig(
+        step=0.0001,
+        unit_of_measurement="EUR/kWh",
+        mode=selector.NumberSelectorMode.BOX,
+    )
+)
+
+
 _INVESTMENT_SELECTOR = _number_selector(
     minimum=0.0,
     maximum=MAX_BATTERY_INVESTMENT_EUR,
@@ -479,8 +498,43 @@ def _economics_schema(
                     "suggested_value": current(CONF_BATTERY_INVESTMENT_DATE, None)
                 },
             ): selector.DateSelector(),
+            # Tariff options. A text box, not a DateSelector: the default is the
+            # empty string (feature off), which a date picker cannot hold.
+            vol.Required(
+                CONF_TARIFF_RULES_FROM,
+                default=current(CONF_TARIFF_RULES_FROM, DEFAULT_TARIFF_RULES_FROM),
+            ): selector.TextSelector(),
+            vol.Required(
+                CONF_ENERGY_TAX_EUR_KWH,
+                default=current(CONF_ENERGY_TAX_EUR_KWH, DEFAULT_ENERGY_TAX_EUR_KWH),
+            ): _TARIFF_PRICE_SELECTOR,
+            vol.Required(
+                CONF_EXPORT_TAX_REFUND_EUR_KWH,
+                default=current(
+                    CONF_EXPORT_TAX_REFUND_EUR_KWH, DEFAULT_EXPORT_TAX_REFUND_EUR_KWH
+                ),
+            ): _TARIFF_PRICE_SELECTOR,
         }
     )
+
+
+def _validate_tariff(user_input: dict[str, Any]) -> dict[str, str]:
+    """Return form errors for the tariff fields, empty when they are valid."""
+    raw_date = str(user_input.get(CONF_TARIFF_RULES_FROM) or "").strip()
+    if raw_date:
+        try:
+            date.fromisoformat(raw_date)
+        except ValueError:
+            return {"base": "invalid_date"}
+    try:
+        # A probe date makes the parser validate the numbers even when the
+        # feature is off (empty date), so a bad tax is never stored.
+        options_from_mapping(
+            {**user_input, CONF_TARIFF_RULES_FROM: raw_date or "2000-01-01"}
+        )
+    except ValueError:
+        return {"base": "invalid_tax"}
+    return {}
 
 
 BATTERY_HARDWARE_KEYS = (
@@ -1009,16 +1063,22 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         def current(key: str, default: Any = None) -> Any:
             return entry.options.get(key, entry.data.get(key, default))
 
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(
-                title="", data={**entry.options, **user_input}
-            )
+            errors = _validate_tariff(user_input)
+            if not errors:
+                data = {**entry.options, **user_input}
+                data[CONF_TARIFF_RULES_FROM] = str(
+                    data.get(CONF_TARIFF_RULES_FROM) or ""
+                ).strip()
+                return self.async_create_entry(title="", data=data)
 
         return self.async_show_form(
             step_id="economics",
             data_schema=self.add_suggested_values_to_schema(
                 _economics_schema(current), user_input
             ),
+            errors=errors,
         )
 
     async def async_step_battery(

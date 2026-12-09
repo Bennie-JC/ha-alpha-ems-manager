@@ -112,7 +112,9 @@
       "solcast_entry_required": "You enabled the PV forecast, so a Solcast instance is required.",
       "ev_entity_same_as_house_load": "The flexible-load sensor must be a different entity from the house-load sensor. Baseline load is measured load minus flexible load, so selecting the same entity twice would make it zero for every interval.",
       "min_soc_not_below_max": "The minimum state of charge must leave some usable energy, so it has to be below 100 %.",
-      "ev_power_min_above_max": "The minimum charge power cannot be higher than the maximum."
+      "ev_power_min_above_max": "The minimum charge power cannot be higher than the maximum.",
+      "invalid_date": "Enter the date as YYYY-MM-DD, or leave it empty.",
+      "invalid_tax": "Taxes must be finite numbers of zero or more."
     },
     "step": {
       "init": {
@@ -210,7 +212,10 @@
           "battery_investment_eur": "Battery investment (gross)",
           "battery_subsidy_eur": "Subsidy received",
           "other_one_time_credit_eur": "Other one-time credit",
-          "battery_investment_date": "Purchase date"
+          "battery_investment_date": "Purchase date",
+          "tariff_rules_from": "Tariff rules from (date)",
+          "energy_tax_eur_kwh": "Energy tax (EUR/kWh)",
+          "export_tax_refund_eur_kwh": "Export tax refund (EUR/kWh)"
         },
         "data_description": {
           "minimum_trade_gain_eur": "How much a single charge or discharge has to earn before it is worth planning, in euros. Charged once per stretch of one action, not per kilowatt-hour, which is what stops a plan full of two-cent trades that wear the battery for nothing. Zero means take every trade the prices justify. This is not a wear model: it is your answer to \"how small is too small\". Charging to protect the reserve ignores it, because keeping the house supplied is not a trade -- and so does your own solar entering the battery, because nobody chose to do that.",
@@ -221,7 +226,10 @@
           "battery_investment_eur": "What the battery installation cost, in euros, before any subsidy. Optional, and leaving it empty is not the same as entering zero: with no figure here the Battery Return sensor is unavailable with a reason, rather than reporting a recovery against a battery that cost nothing. This setting reaches nothing that decides -- capital cost is not a marginal cost and most of an installed battery is sunk, so a purchase price must never be able to move a dispatch.",
           "battery_subsidy_eur": "Any subsidy or rebate received, in euros. Subtracted from the gross figure to give the net investment the recovery percentage is measured against.",
           "other_one_time_credit_eur": "Any other one-time credit against the purchase, in euros -- a trade-in, a supplier contribution, a warranty settlement. Subtracted alongside the subsidy.",
-          "battery_investment_date": "When the battery was bought. Used only to say what period the cumulative figure covers: if it predates the first day this integration has authoritative accounting for, the total is still published -- it is a true measurement of the days it does cover -- and the sensor reports that the lifetime history is incomplete rather than implying benefit was measured before it was. The gap is never estimated."
+          "battery_investment_date": "When the battery was bought. Used only to say what period the cumulative figure covers: if it predates the first day this integration has authoritative accounting for, the total is still published -- it is a true measurement of the days it does cover -- and the sensor reports that the lifetime history is incomplete rather than implying benefit was measured before it was. The gap is never estimated.",
+          "tariff_rules_from": "Date (YYYY-MM-DD) from which the 2027 tariff rules apply; before it, netting is used. Leave empty to switch the tariff rules off.",
+          "energy_tax_eur_kwh": "Energy tax per kWh, excl. VAT. Zero by default.",
+          "export_tax_refund_eur_kwh": "Flat refund per exported kWh, applied on or after the date above. Zero by default."
         }
       },
       "ev": {
