@@ -1,0 +1,124 @@
+"""Terminal value of stored energy over SoC in the base LP."""
+
+from __future__ import annotations
+
+from itertools import pairwise
+
+import numpy as np
+import pytest
+
+from custom_components.alpha_ems_manager.ems.assets.battery import (
+    BatterySpec,
+    EfficiencyBand,
+)
+from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
+from custom_components.alpha_ems_manager.ems.optimizer import (
+    Problem,
+    TerminalValue,
+    build_and_solve,
+    terminal_from_scenarios,
+)
+
+BAT = BatterySpec(
+    capacity_kwh=10.0,
+    min_soc_frac=0.0,
+    max_soc_frac=1.0,
+    bands=(EfficiencyBand(5.0, 0.95, 0.95),),
+    wear_eur_per_dc_kwh=0.05,
+)
+N = 8
+
+
+def _solve(terminal, soc0=5.0, imp=0.3, exp=0.1, pv=0.0, load=0.0, battery=BAT):
+    n = N
+    p = Problem(
+        steps=n,
+        step_h=0.25,
+        import_price=[imp] * n,
+        export_price=[exp] * n,
+        load_kwh=[load] * n,
+        pv_kwh=[pv] * n,
+        battery=battery,
+        inverter=InverterSpec(max_ac_kw=10.0, curtail_supported=False),
+        soc0_kwh=soc0,
+        terminal=terminal,
+    )
+    return build_and_solve(p)
+
+
+def test_scenario_slopes_match_the_spec_example() -> None:
+    t = terminal_from_scenarios([0.30] * 96, [0.10] * 96, 4.75, 0.0, BAT)
+    assert t.usable_kwh == pytest.approx(10.0)
+    assert t.breakpoints_kwh == pytest.approx((5.0,), abs=1e-9)
+    assert t.slopes_eur_kwh == pytest.approx((0.235, 0.045), abs=1e-9)
+
+
+def test_surplus_adds_a_low_segment_and_merges_equal_slopes() -> None:
+    t = terminal_from_scenarios([0.3] * 4, [-0.2, 0.1, 0.1, 0.1], 4.75, 2.0, BAT)
+    assert len(t.slopes_eur_kwh) == 3
+    assert t.breakpoints_kwh[1] == pytest.approx(10.0 - 2.0 * 0.95)
+    flat = terminal_from_scenarios([0.1] * 4, [0.1] * 4, 4.75, 2.0, BAT)
+    assert flat.breakpoints_kwh == () and len(flat.slopes_eur_kwh) == 1
+
+
+@pytest.mark.parametrize(
+    ("bps", "slopes"),
+    [
+        ((5.0,), (0.2,)),
+        ((), (0.2, 0.1)),
+        ((6.0, 5.0), (0.3, 0.2, 0.1)),
+        ((5.0, 5.0), (0.3, 0.2, 0.1)),
+        ((0.0,), (0.2, 0.1)),
+        ((10.0,), (0.2, 0.1)),
+        ((11.0,), (0.2, 0.1)),
+        ((5.0,), (0.1, 0.2)),
+    ],
+)
+def test_invalid_terminal_values_raise(bps, slopes) -> None:
+    with pytest.raises(ValueError, match=r"slopes|breakpoints|usable"):
+        TerminalValue(10.0, bps, slopes)
+
+
+def test_value_is_continuous_and_concave() -> None:
+    t = TerminalValue(10.0, (5.0,), (0.2, 0.05))
+    assert t.value(0.0) == 0.0
+    assert t.value(5.0) == pytest.approx(1.0)
+    assert t.value(10.0) == pytest.approx(1.25)
+    assert t.value(2.5) == pytest.approx(0.5)
+
+
+def test_higher_later_import_price_gives_higher_end_soc() -> None:
+    ends = []
+    for later in (0.05, 0.15, 0.25, 0.35, 0.50):
+        t = terminal_from_scenarios([later] * 96, [0.0] * 96, 20.0, 0.0, BAT)
+        ends.append(_solve(t, imp=0.2, exp=0.0).end_soc_kwh)
+    assert all(b >= a - 1e-9 for a, b in pairwise(ends))
+    assert ends[-1] > ends[0] + 1.0
+
+
+def test_surplus_with_negative_export_keeps_room() -> None:
+    later_export = [0.3] * 90 + [-0.3] * 6  # mean positive, worst quarter negative
+    plain = terminal_from_scenarios([0.3] * 96, later_export, 2.0, 0.0, BAT)
+    surplus = terminal_from_scenarios([0.3] * 96, later_export, 2.0, 8.0, BAT)
+    # Free grid energy tempts the plan to fill up; room for the surplus must win.
+    full = _solve(plain, soc0=5.0, imp=0.0, exp=0.0).end_soc_kwh
+    roomy = _solve(surplus, soc0=5.0, imp=0.0, exp=0.0).end_soc_kwh
+    assert full == pytest.approx(10.0, abs=1e-6)
+    assert roomy < full - 1.0
+
+
+def test_zero_constant_value_empties_the_battery() -> None:
+    s = _solve(TerminalValue.constant(10.0, 0.0), soc0=8.0, exp=0.2, imp=0.4)
+    assert s.end_soc_kwh == pytest.approx(0.0, abs=1e-6)
+
+
+def test_end_soc_present_without_and_with_terminal() -> None:
+    for t in (None, TerminalValue.constant(10.0, 0.1)):
+        s = _solve(t)
+        assert np.isfinite(s.end_soc_kwh) and s.end_soc_kwh == s.soc_kwh[-1]
+    assert "terminal" in _solve(TerminalValue.constant(10.0, 0.1)).term_values
+
+
+def test_terminal_must_match_the_battery() -> None:
+    with pytest.raises(ValueError, match="usable_kwh"):
+        _solve(TerminalValue.constant(7.0, 0.1))
