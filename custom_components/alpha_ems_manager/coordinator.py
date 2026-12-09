@@ -434,7 +434,6 @@ from .economic import (
     TerminalValue,
     actionable_intervals,
     bucket_at_or_below_kwh,
-    build_economic_snapshot,
     build_horizon,
     build_outcome,
     build_physics_table,
@@ -447,13 +446,13 @@ from .economic import (
     edge_value_eur_per_kwh,
     execution_revision,
     execution_target,
-    fingerprint_settings,
     floor_reached_index,
     post_horizon_window,
     run_state_for_intent,
     select_bucket_kwh,
     start_energy_at_index,
 )
+from .economic_evidence_store import async_record_economic_evidence
 from .ems_runner import FallbackNotices, LiveSelector, RefreshView, ShadowRunner
 from .energy_balance import (
     COHERENCE_UNKNOWN,
@@ -14432,77 +14431,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         today: date,
         tz: tzinfo,
     ) -> None:
-        """Store the plan, and the settings and capability it was computed under.
-
-        **The settings fingerprint is why this exists.** Prices, load, production
-        and the reserve are all persisted already, so the arithmetic is
-        reproducible -- but a threshold the user changed, or an opt-in they turned
-        on, would otherwise make every earlier plan unverifiable.
-
-        Change-triggered by *input* fingerprint, so ninety-six refreshes against
-        unchanged inputs store one document. The plan itself differs every
-        quarter-hour, which is exactly why it is not what the digest is over.
-        """
-        if outcome is None or plan is None:
-            return
-
-        try:
-            await self.history.async_ensure_days([today])
-        except Exception:
-            _LOGGER.debug("economic evidence partitions unavailable", exc_info=True)
-            return
-
-        load_snapshots = self.history.snapshots(today)
-        pv_snapshot = self.history.latest_pv_snapshot(today)
-        price_snapshot = self.history.latest_price_snapshot(today)
-        reserve_snapshot = self.history.latest_reserve_snapshot(today)
-        snapshot = build_economic_snapshot(
-            outcome,
-            issued_at=now,
-            target_day=today,
-            tz_key=str(tz),
-            execution_blocked_reason=self.economic_blocked_reason,
-            config_fingerprint=fingerprint_battery_config(
-                capacity_kwh=self.config.battery_capacity_kwh,
-                min_soc_percent=self.config.battery_min_soc_percent,
-                max_charge_kw=self.config.battery_max_charge_kw,
-                max_discharge_kw=self.config.battery_max_discharge_kw,
-                round_trip_efficiency_percent=(
-                    self.config.battery_round_trip_efficiency_percent
-                ),
-                max_soc_percent=BATTERY_MAX_SOC_PERCENT,
-            ),
-            settings_fingerprint=fingerprint_settings(
-                minimum_trade_gain_eur=self.config.minimum_trade_gain_eur,
-                grid_charge_margin_eur_per_kwh=(
-                    self.config.grid_charge_margin_eur_per_kwh
-                ),
-                battery_throughput_cost_eur_per_kwh=(
-                    self.config.battery_throughput_cost_eur_per_kwh
-                ),
-                allow_grid_charging=self.config.allow_grid_charging,
-                allow_battery_export=self.config.allow_battery_export,
-                bucket_kwh=outcome.bucket_kwh,
-            ),
-            price_fingerprint=(
-                None if price_snapshot is None else price_snapshot.fingerprint
-            ),
-            load_fingerprint=(
-                load_snapshots[-1].fingerprint if load_snapshots else None
-            ),
-            pv_fingerprint=None if pv_snapshot is None else pv_snapshot.fingerprint,
-            reserve_fingerprint=(
-                None if reserve_snapshot is None else reserve_snapshot.fingerprint
-            ),
-            # **The same derivation the entity publishes. beta.37.** Passed in rather
-            # than recomputed inside the builder, so a persisted figure and a
-            # dashboard figure describing the same solve cannot differ -- and so the
-            # pure snapshot layer keeps knowing nothing about calendars or prices.
-            economic_value=self._economic_value_for(outcome, plan, now),
+        """Delegate to :mod:`economic_evidence_store` (a pure move)."""
+        economic_value = (
+            None
+            if outcome is None or plan is None
+            else self._economic_value_for(outcome, plan, now)
         )
-        if self.history.add_economic_snapshot(snapshot):
-            # Debounced, like the four evidence layers beside it.
-            self.history.schedule_save()
+        await async_record_economic_evidence(
+            self.history,
+            self.config,
+            outcome=outcome,
+            plan=plan,
+            now=now,
+            today=today,
+            tz=tz,
+            blocked_reason=self.economic_blocked_reason,
+            economic_value=economic_value,
+        )
 
     async def _async_record_reserve_evidence_safely(
         self,
