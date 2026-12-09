@@ -30,10 +30,12 @@ from homeassistant.exceptions import ConfigEntryError
 from .const import (
     CONFIG_ENTRY_VERSION,
     DOMAIN,
+    EMS_STORE_DATA_KEY,
     LEGACY_CONF_MARKER,
     PLATFORMS,
 )
 from .coordinator import AlphaEmsCoordinator, SourceConfig
+from .ems_store import EmsLearnedStore
 from .history_store import ForecastHistoryStore
 from .storage import LearningStore
 
@@ -103,6 +105,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     # one of them is unregistered by async_on_unload on reload. Nothing is
     # tracked in a module-level structure, so two instances never interfere and
     # a reload cannot leave a duplicate behind.
+    hass.data.setdefault(EMS_STORE_DATA_KEY, {})[entry.entry_id] = EmsLearnedStore(
+        hass, entry.entry_id
+    )
     coordinator.async_start()
 
     async def _flush_on_stop(_event: Event) -> None:
@@ -128,6 +133,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
         # Flush before the entry goes away so a reload resumes from the last
         # finalised interval rather than from the last debounced write.
         await coordinator.async_shutdown_store()
+        ems_store = hass.data.get(EMS_STORE_DATA_KEY, {}).pop(entry.entry_id, None)
+        if ems_store is not None:
+            await ems_store.async_flush()
     return unloaded
 
 
@@ -145,6 +153,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     first every month file but the current one would survive.
     """
     await LearningStore(hass, entry.entry_id).async_remove()
+    await EmsLearnedStore(hass, entry.entry_id).async_remove()
 
     history = ForecastHistoryStore(hass, entry.entry_id)
     await history.async_load()
