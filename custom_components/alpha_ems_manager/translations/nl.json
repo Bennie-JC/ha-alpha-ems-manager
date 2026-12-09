@@ -111,7 +111,8 @@
       "pv_entity_required": "Je hebt aangegeven dat dit systeem zonnepanelen heeft, dus een PV-productiesensor is vereist.",
       "solcast_entry_required": "Je hebt de PV-voorspelling ingeschakeld, dus een Solcast-instantie is vereist.",
       "ev_entity_same_as_house_load": "De sensor voor flexibele belasting moet een andere entiteit zijn dan de sensor voor huisbelasting. De basisbelasting is de gemeten belasting min de flexibele belasting, dus dezelfde entiteit twee keer kiezen zou die voor elk interval nul maken.",
-      "min_soc_not_below_max": "De minimale laadtoestand moet nog bruikbare energie overlaten en dus onder 100 % liggen."
+      "min_soc_not_below_max": "De minimale laadtoestand moet nog bruikbare energie overlaten en dus onder 100 % liggen.",
+      "ev_power_min_above_max": "Het minimale laadvermogen mag niet hoger zijn dan het maximale."
     },
     "step": {
       "init": {
@@ -121,7 +122,8 @@
           "sources": "Bronnen",
           "battery": "Accuplanning",
           "control": "Regeling",
-          "economics": "Economie"
+          "economics": "Economie",
+          "ev": "EV-laden"
         }
       },
       "sources": {
@@ -220,6 +222,26 @@
           "battery_subsidy_eur": "Ontvangen subsidie of korting, in euro. Wordt van het brutobedrag afgetrokken om de netto-investering te bepalen waartegen het terugverdienpercentage wordt gemeten.",
           "other_one_time_credit_eur": "Elke andere eenmalige vergoeding op de aanschaf, in euro -- inruil, bijdrage van de leverancier, garantieafwikkeling. Wordt samen met de subsidie afgetrokken.",
           "battery_investment_date": "Wanneer de batterij is gekocht. Wordt alleen gebruikt om te melden welke periode het cumulatieve bedrag dekt: ligt de datum voor de eerste dag waarvoor deze integratie gezaghebbende boekhouding heeft, dan wordt het totaal nog steeds gepubliceerd -- het is een echte meting van de dagen die het wel dekt -- en meldt de sensor dat de historie onvolledig is, in plaats van te suggereren dat het voordeel eerder is gemeten dan het geval was. Het gat wordt nooit geschat."
+        }
+      },
+      "ev": {
+        "title": "EV-laden",
+        "description": "Optionele planning voor het laden van een elektrische auto. Planning staat standaard uit; er wordt niets opgeslagen tot je deze pagina bewaart.",
+        "data": {
+          "ev_planning_enabled": "EV-laden plannen",
+          "ev_charger_entity": "Laderentiteit",
+          "ev_departure_time": "Vertrektijd",
+          "ev_required_energy_kwh": "Benodigde energie",
+          "ev_power_min_w": "Minimaal laadvermogen",
+          "ev_power_max_w": "Maximaal laadvermogen"
+        },
+        "data_description": {
+          "ev_planning_enabled": "Standaard uit. Indien aan wordt EV-laden meegenomen in de planning.",
+          "ev_charger_entity": "De entiteit die je EV-lader bestuurt of weergeeft. Optioneel.",
+          "ev_departure_time": "Het tijdstip waarop de auto geladen moet zijn.",
+          "ev_required_energy_kwh": "De energie in kWh die de auto nodig heeft op het vertrekmoment.",
+          "ev_power_min_w": "Het laagste vermogen in W waarmee de lader kan laden.",
+          "ev_power_max_w": "Het hoogste vermogen in W dat de lader kan leveren."
         }
       }
     }

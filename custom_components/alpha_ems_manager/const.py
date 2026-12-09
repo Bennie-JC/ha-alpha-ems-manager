@@ -669,6 +669,23 @@ CONF_DAILY_HOUSE_LOAD_ENTITY: Final = "daily_house_load_entity"
 #: flexible loads can be added later without another schema change.
 CONF_EV_POWER_ENTITY: Final = "ev_power_entity"
 
+#: EV planning options. All optional, all defaulted, and none is stored until the
+#: user saves the EV options page, so existing entries load unchanged and the
+#: entry version is not bumped. Planning is **off** by default.
+CONF_EV_PLANNING_ENABLED: Final = "ev_planning_enabled"
+CONF_EV_CHARGER_ENTITY: Final = "ev_charger_entity"
+CONF_EV_DEPARTURE_TIME: Final = "ev_departure_time"
+CONF_EV_REQUIRED_ENERGY_KWH: Final = "ev_required_energy_kwh"
+CONF_EV_POWER_MIN_W: Final = "ev_power_min_w"
+CONF_EV_POWER_MAX_W: Final = "ev_power_max_w"
+DEFAULT_EV_PLANNING_ENABLED: Final = False
+DEFAULT_EV_DEPARTURE_TIME: Final = "07:00:00"
+DEFAULT_EV_REQUIRED_ENERGY_KWH: Final = 10.0
+DEFAULT_EV_POWER_MIN_W: Final = 1400.0
+DEFAULT_EV_POWER_MAX_W: Final = 11000.0
+MAX_EV_REQUIRED_ENERGY_KWH: Final = 200.0
+MAX_EV_POWER_W: Final = 22000.0
+
 CONF_HAS_PV: Final = "has_pv"
 CONF_PV_POWER_ENTITY: Final = "pv_power_entity"
 
