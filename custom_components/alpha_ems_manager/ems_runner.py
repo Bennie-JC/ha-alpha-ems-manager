@@ -12,7 +12,7 @@ import logging
 import math
 from collections import deque
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
@@ -29,6 +29,7 @@ from .ems.planner.compare import (
     summary_from_plan,
     window_summary,
 )
+from .ems.planner.ev_inputs import EvState, ev_spec_from_state
 from .ems.planner.fallback import RECOVERY_CYCLES, FallbackChain, choose
 from .ems.planner.loop import PlannerLoop, PlannerOutcome
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
@@ -38,6 +39,36 @@ from .storage import interval_start_utc
 
 _LOGGER = logging.getLogger(__name__)
 _STEP = timedelta(minutes=15)
+
+
+_EV_CONNECTED = frozenset({"on", "connected", "plugged_in", "charging", "true"})
+_EV_DISCONNECTED = frozenset(
+    {"off", "disconnected", "unplugged", "not_connected", "false"}
+)
+
+
+def ev_options(coordinator: Any) -> dict[str, Any]:
+    """The entry's data and options merged (options win); read only."""
+    entry = getattr(coordinator, "entry", None)
+    return {**(entry.data or {}), **(entry.options or {})} if entry else {}
+
+
+def read_ev_state(hass: Any, options: Mapping[str, Any]) -> EvState:
+    """Read the configured charger entity as plain values (no HA types).
+
+    A missing entity, ``unavailable``, ``unknown`` or any state that is not a
+    known connected/disconnected word is unknown (``connected`` is None).
+    """
+    entity_id = options.get("ev_charger_entity")
+    if not entity_id:
+        return EvState(None)
+    state = hass.states.get(entity_id)
+    value = str(getattr(state, "state", "") or "").strip().lower()
+    if value in _EV_CONNECTED:
+        return EvState(True)
+    if value in _EV_DISCONNECTED:
+        return EvState(False)
+    return EvState(None)
 
 
 @dataclass(frozen=True)
@@ -237,6 +268,8 @@ class ShadowRunner:
     comparisons: deque[Comparison] = field(default_factory=lambda: deque(maxlen=96))
     #: ``no_dp_plan``, ``misaligned``, ``error`` or ``None``.
     last_comparison_skip: str | None = None
+    #: Why the last cycle had no EV (closed set, see ev_inputs.py) or ``None``.
+    ev_reason: str | None = None
 
     async def async_run(
         self, coordinator: Any, now: datetime, view: RefreshView
@@ -245,9 +278,11 @@ class ShadowRunner:
         result = build_problem_inputs(snapshot_from_refresh(coordinator, now, view))
         self.last_reason = result.reason
         if result.reason != OK or result.inputs is None:
+            self.ev_reason = None
             return None
+        inputs = self._with_ev(coordinator, now, result.inputs)
         outcome = await coordinator.hass.async_add_executor_job(
-            self.loop.step, now, result.inputs
+            self.loop.step, now, inputs
         )
         self.last_outcome = outcome
         if outcome.trigger is not None:
@@ -261,11 +296,34 @@ class ShadowRunner:
             self.timings.record(outcome.solve_ms, status)
         if outcome.plan is not None:
             try:
-                self._compare(result.inputs, outcome.plan, now, view)
+                self._compare(inputs, outcome.plan, now, view)
             except Exception:
                 _LOGGER.debug("DP versus LP comparison failed", exc_info=True)
                 self.last_comparison_skip = "error"
         return outcome
+
+    def _with_ev(self, coordinator: Any, now: datetime, inputs: Any) -> Any:
+        """Add the EV to the problem when planned; never raises, never writes."""
+        try:
+            options = ev_options(coordinator)
+            state = (
+                read_ev_state(coordinator.hass, options)
+                if options.get("ev_planning_enabled")
+                else None
+            )
+            problem = inputs.problem
+            ev = ev_spec_from_state(
+                options, state, now, steps=problem.steps, step_hours=problem.step_h
+            )
+        except Exception:
+            _LOGGER.debug("EV inputs failed", exc_info=True)
+            self.ev_reason = "state_unknown"
+            return inputs
+        self.ev_reason = ev.reason
+        if ev.spec is None:
+            return inputs
+        loads = (*problem.loads, ev.spec)
+        return replace(inputs, problem=replace(problem, loads=loads))
 
     def _compare(
         self, inputs: Any, lp_plan: Any, now: datetime, view: RefreshView
