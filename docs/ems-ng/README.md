@@ -29,3 +29,20 @@ go into it, whether raw or derived:
   `--calibration <path>` or `TWIN_CALIBRATION`.
 - Only generic example files and schemas are committed.
 - Results that are committed contain aggregates only.
+
+## EV planning
+
+With `ev_planning_enabled` on, each planning cycle reads the configured
+charger entity and adds one EV charger to the shared LP when the car is
+connected. The result is kept as `ev_reason` on the shadow runner: `disabled`,
+`state_unknown`, `not_connected`, `capped` or none.
+
+- Unknown or unavailable charger state means no EV load (never zero
+  consumption); the plan is then identical to the plan without an EV.
+- The departure time is the next occurrence of the local time, also across a
+  DST change.
+- The car's state of charge is not available to the integration, so the
+  required energy is a user-supplied option. A value that is too high is
+  capped at the energy reachable before departure (`capped`); the plan
+  replans every quarter.
+- Nothing is written to the charger: the shadow runner only reads its state.
