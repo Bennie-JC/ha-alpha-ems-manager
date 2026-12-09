@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 from datetime import UTC, datetime
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -14,6 +15,9 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager import coordinator as coordinator_module
 from custom_components.alpha_ems_manager.const import DOMAIN, EMS_STORE_DATA_KEY
+from custom_components.alpha_ems_manager.ems.forecast.battery_learn import (
+    BatteryEstimate,
+)
 from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
 from custom_components.alpha_ems_manager.ems_store import EmsLearnedStore
 from custom_components.alpha_ems_manager.quarter import QuarterResult
@@ -177,3 +181,23 @@ async def test_unload_still_flushes_through_hass_data(
     assert await hass.config_entries.async_unload(setup_integration.entry_id)
     assert hass_storage[_key(setup_integration)]["data"] == _state().to_dict()
     assert setup_integration.entry_id not in hass.data[EMS_STORE_DATA_KEY]
+
+
+async def test_learning_the_battery_survives_a_later_quarter_save(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    hass_storage: dict[str, Any],
+) -> None:
+    coordinator = setup_integration.runtime_data
+    coordinator.ems_learned = _state()
+    coordinator.config = dataclasses.replace(
+        coordinator.config, battery_capacity_kwh=10.0
+    )
+    estimate = BatteryEstimate(standby_w=30.0, round_trip=0.9, capacity_kwh=9.0)
+    with patch.object(coordinator_module, "estimate", return_value=estimate):
+        await coordinator.async_learn_battery()
+    coordinator._ingest([_quarter(1.0)], [])
+    assert await hass.config_entries.async_unload(setup_integration.entry_id)
+    saved = hass_storage[_key(setup_integration)]["data"]
+    assert saved["battery"] == dataclasses.asdict(estimate)
+    assert saved["wiring"] == {"k": 1}

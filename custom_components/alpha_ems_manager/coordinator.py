@@ -8775,17 +8775,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             capacity = getattr(self.config, "battery_capacity_kwh", None)
             if store is None or not capacity or capacity <= 0:
                 return
-            state = await store.async_load()
             records = list(self.store.days.values())
 
             def _learn() -> BatteryEstimate:
                 return estimate(samples_from_records(records, capacity), capacity)
 
             result = await self.hass.async_add_executor_job(_learn)
-            self.learned_battery = result
-            store.async_save(
-                dataclasses.replace(state, battery=dataclasses.asdict(result))
+            # ``ems_learned`` is the single in-memory state shared with the
+            # per-quarter save, so neither path can overwrite the other.
+            learned = dataclasses.replace(
+                self.ems_learned, battery=dataclasses.asdict(result)
             )
+            store.async_save(learned)
+            self.ems_learned = learned
+            self.learned_battery = result
         except Exception as err:
             _LOGGER.debug("battery learning skipped: %s", err)
 

@@ -23,12 +23,9 @@ class FakeStore:
     def __init__(self, state, fail=False):
         self.state, self.fail, self.saved = state, fail, []
 
-    async def async_load(self):
+    def async_save(self, state):
         if self.fail:
             raise RuntimeError("boom")
-        return self.state
-
-    def async_save(self, state):
         self.saved.append(state)
 
 
@@ -45,8 +42,9 @@ class FakeHass:
         task.close()
 
 
-def _make(store, learned=None):
+def _make(store, learned=None, state=None):
     return SimpleNamespace(
+        ems_learned=state if state is not None else LearnedState(),
         hass=FakeHass(store),
         entry=SimpleNamespace(entry_id="e1"),
         config=SimpleNamespace(battery_capacity_kwh=10.0),
@@ -59,7 +57,7 @@ def _make(store, learned=None):
 async def test_hook_sets_estimate_and_keeps_other_sections():
     state = LearnedState(load={"a": 1}, pv={"b": 2}, thermal={"c": 3}, extra={"z": 4})
     store = FakeStore(state)
-    me = _make(store)
+    me = _make(store, state=state)
     with patch.object(coord, "estimate", return_value=EST):
         await Coordinator.async_learn_battery(me)
     assert me.learned_battery == EST
@@ -72,13 +70,14 @@ async def test_hook_sets_estimate_and_keeps_other_sections():
 async def test_failures_leave_the_value_unchanged(failing):
     store = FakeStore(LearnedState(), fail=failing == "store")
     me = _make(store, learned=EST)
+    before = me.ems_learned
     if failing == "estimator":
         with patch.object(coord, "estimate", side_effect=ValueError("x")):
             await Coordinator.async_learn_battery(me)
     else:
         await Coordinator.async_learn_battery(me)
     assert me.learned_battery == EST
-    assert store.saved == []
+    assert me.ems_learned is before
 
 
 async def test_missing_store_is_a_no_op():
