@@ -97,6 +97,8 @@ class RawSolution:
     soc_balance_dual: np.ndarray = field(default_factory=lambda: np.zeros(0))
     # Planned power per load in kW per step, keyed by ``LoadSpec.name``.
     load_kw: dict[str, np.ndarray] = field(default_factory=dict)
+    # Raw variable values per load (aligned with ``LoadModule.variables``).
+    load_values: dict[str, np.ndarray] = field(default_factory=dict)
 
 
 def _index(problem: Problem) -> dict[str, np.ndarray]:
@@ -256,7 +258,13 @@ def build_and_solve(
         load_coeffs.append(_load_coeffs(load, n))
 
     terms = _objective(problem, idx)
-    cost = sum(terms.values())
+    cost = np.array(sum(terms.values()), dtype=float)
+    # Optional hook: a load may price its own columns (EUR per unit), e.g. a
+    # comfort-slack penalty; plain loads have none and cost only their energy.
+    for load in problem.loads:
+        price = getattr(load, "costs", None)
+        if price is not None:
+            cost[idx[_load_key(load)]] += np.asarray(price(n), dtype=float)
 
     h = highspy.Highs()
     h.setOptionValue("output_flag", False)
@@ -378,5 +386,8 @@ def build_and_solve(
             )
             / dt
             for load in problem.loads
+        },
+        load_values={
+            load.spec.name: x[idx[_load_key(load)]].copy() for load in problem.loads
         },
     )
