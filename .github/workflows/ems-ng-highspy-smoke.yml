@@ -1,0 +1,58 @@
+name: EMS NG HiGHS smoke (aarch64 musl)
+
+# Runs the HiGHS smoke script in an Alpine (musl) container on an arm64 runner,
+# the same platform as Home Assistant OS on aarch64. Opt-in: pull requests need
+# the ci:heavy label and a relevant change; workflow_dispatch always runs.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    branches: [agent/ems-next-generation]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  impact:
+    name: HiGHS smoke impact
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
+    timeout-minutes: 5
+    outputs:
+      relevant: ${{ steps.impact.outputs.relevant }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - id: impact
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "relevant=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -Eq '^(custom_components/alpha_ems_manager/manifest\.json|requirements-test\.txt|scripts/highspy_smoke\.py|custom_components/alpha_ems_manager/ems/optimizer/)'; then
+            echo "relevant=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "relevant=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  smoke:
+    name: HiGHS smoke (aarch64 musl)
+    needs: impact
+    if: github.event_name == 'workflow_dispatch' || (needs.impact.outputs.relevant == 'true' && ((github.event.action == 'labeled' && github.event.label.name == 'ci:heavy') || (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'ci:heavy'))))
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    concurrency:
+      group: ems-ng-highspy-smoke-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v5
+      - name: Run the smoke script in an Alpine container
+        run: >-
+          docker run --rm -v "$PWD":/w -w /w python:3.13-alpine
+          sh -c 'pip install "$(grep -E ^highspy== requirements-test.txt)" && python scripts/highspy_smoke.py > highspy-smoke.json'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: highspy-smoke
+          path: highspy-smoke.json
+          if-no-files-found: warn
