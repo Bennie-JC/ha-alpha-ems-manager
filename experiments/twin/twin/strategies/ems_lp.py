@@ -81,6 +81,19 @@ class EmsLP(Strategy):
     def reset(self, ctx) -> None:
         self._reset_diagnostics()
 
+    def forecast_arrays(self, info: Info, h: int):
+        """Load and PV forecast (kW) for the next ``h`` steps, as issued at the decision time.
+
+        Only the twin's existing issue API is used (``Info.forecasts``: per-issue noise that grows
+        with lead, real ``IssuedForecasts`` when the frame carries them); there is no second
+        forecast path. Step 0 is the live meter reading of the running interval.
+        """
+        fc = info.forecasts(h)
+        load = fc["load_forecast_kw"].to_numpy(float).copy()
+        pv = fc[self.pv_column].to_numpy(float).copy()
+        load[0], pv[0] = info.load_kw, info.pv_kw
+        return load, pv
+
     def build_problem(self, state: State, info: Info):
         """Map the twin's state and information set to an optimizer ``Problem``."""
         opt = load_ems("optimizer")
@@ -90,10 +103,7 @@ class EmsLP(Strategy):
         b = self.battery
         kp = info.known_prices()
         h = min(len(kp), self.max_h)
-        fc = info.forecasts(h)
-        load = fc["load_forecast_kw"].to_numpy(float).copy()
-        pv = fc[self.pv_column].to_numpy(float).copy()
-        load[0], pv[0] = info.load_kw, info.pv_kw  # nowcast for the running interval
+        load, pv = self.forecast_arrays(info, h)
         p_imp = kp["import_price"].to_numpy(float)[:h]
         p_exp = kp["export_price"].to_numpy(float)[:h]
         eta_c, eta_d = b.lp_efficiency("top")
