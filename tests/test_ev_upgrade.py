@@ -1,0 +1,187 @@
+"""A stored entry from the current beta loads unchanged with the EV options present.
+
+The entry carries no EV key and (in the main case) already sits at the current
+minor version. Every claim is driven through the real config entry and the real
+entity registry; the fixtures are the synthetic ones of ``test_beta6_upgrade``.
+"""
+
+from __future__ import annotations
+
+import pytest
+from homeassistant.const import EVENT_CALL_SERVICE
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import entity_registry as er
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.alpha_ems_manager.const import (
+    CONF_EV_CHARGER_ENTITY,
+    CONF_EV_DEPARTURE_TIME,
+    CONF_EV_PLANNING_ENABLED,
+    CONF_EV_POWER_MAX_W,
+    CONF_EV_POWER_MIN_W,
+    CONF_EV_REQUIRED_ENERGY_KWH,
+    CONF_STEERING,
+    CONFIG_ENTRY_MINOR_VERSION,
+    CONFIG_ENTRY_VERSION,
+    DEFAULT_EV_PLANNING_ENABLED,
+    DEFAULT_STEERING,
+    DOMAIN,
+)
+
+from .conftest import TEST_TIMEZONE
+from .insight_entities import INSIGHT_ENTITIES, LEGACY_ENTITY_COUNT
+from .test_beta6_upgrade import beta6_config
+from .test_ev_options import EV_KEYS, open_ev
+
+OPTIONS = {"future_option": "keep me", CONF_STEERING: DEFAULT_STEERING}
+
+
+def _ours(hass: HomeAssistant, entry: MockConfigEntry) -> dict[str, str]:
+    registry = er.async_get(hass)
+    return {
+        e.entity_id: e.unique_id
+        for e in registry.entities.values()
+        if e.platform == DOMAIN and e.config_entry_id == entry.entry_id
+    }
+
+
+def _is_ev(text: str) -> bool:
+    return "ev_" in text or "_ev" in text
+
+
+@pytest.fixture
+async def stored(
+    hass: HomeAssistant, source_entities: None, frank_config_entry: MockConfigEntry
+) -> MockConfigEntry:
+    """A current-beta entry: no EV key, no migration pending."""
+    await hass.config.async_set_time_zone(TEST_TIMEZONE)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Alpha EMS",
+        data=beta6_config(frank_config_entry.entry_id),
+        options=dict(OPTIONS),
+        version=CONFIG_ENTRY_VERSION,
+        minor_version=CONFIG_ENTRY_MINOR_VERSION,
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+async def test_setup_changes_neither_data_nor_options(
+    hass: HomeAssistant, stored: MockConfigEntry
+) -> None:
+    before_data, before_options = dict(stored.data), dict(stored.options)
+    assert not EV_KEYS & (set(before_data) | set(before_options))
+
+    assert await hass.config_entries.async_setup(stored.entry_id)
+    await hass.async_block_till_done()
+
+    assert stored.state.name == "LOADED"
+    assert (stored.version, stored.minor_version) == (
+        CONFIG_ENTRY_VERSION,
+        CONFIG_ENTRY_MINOR_VERSION,
+    )
+    assert dict(stored.data) == before_data
+    assert dict(stored.options) == before_options
+
+
+async def test_an_older_minor_adds_only_the_steering_key(
+    hass: HomeAssistant, stored: MockConfigEntry
+) -> None:
+    """The one pre-existing minor step must not drag any EV key along."""
+    hass.config_entries.async_update_entry(
+        stored, options={"future_option": "keep me"}, minor_version=1
+    )
+    before_data = dict(stored.data)
+
+    assert await hass.config_entries.async_setup(stored.entry_id)
+    await hass.async_block_till_done()
+
+    assert stored.state.name == "LOADED"
+    assert dict(stored.data) == before_data
+    assert dict(stored.options) == OPTIONS
+    assert not EV_KEYS & set(stored.options)
+
+
+async def test_entity_and_unique_ids_are_stable_across_a_reload(
+    hass: HomeAssistant, stored: MockConfigEntry
+) -> None:
+    assert await hass.config_entries.async_setup(stored.entry_id)
+    await hass.async_block_till_done()
+    first = _ours(hass, stored)
+
+    assert await hass.config_entries.async_reload(stored.entry_id)
+    await hass.async_block_till_done()
+
+    assert _ours(hass, stored) == first
+    assert len(first) == LEGACY_ENTITY_COUNT + len(INSIGHT_ENTITIES)
+    assert set(first) >= INSIGHT_ENTITIES
+    assert not any("_2" in entity_id for entity_id in first)
+
+
+async def test_the_ev_stays_off_without_entities_or_service_calls(
+    hass: HomeAssistant, stored: MockConfigEntry
+) -> None:
+    calls: list[str] = []
+    hass.bus.async_listen(
+        EVENT_CALL_SERVICE,
+        lambda event: calls.append(
+            f"{event.data.get('domain')} {event.data.get('service')} "
+            f"{event.data.get('service_data')}"
+        ),
+    )
+    assert await hass.config_entries.async_setup(stored.entry_id)
+    await hass.async_block_till_done()
+
+    assert DEFAULT_EV_PLANNING_ENABLED is False
+    assert CONF_EV_PLANNING_ENABLED not in stored.options
+    assert not any(_is_ev(unique_id) for unique_id in _ours(hass, stored).values())
+    assert not [c for c in calls if _is_ev(c)]
+    assert stored.state.name == "LOADED"
+
+
+async def test_ev_options_set_then_cleared_keep_the_unrelated_keys(
+    hass: HomeAssistant, stored: MockConfigEntry
+) -> None:
+    assert await hass.config_entries.async_setup(stored.entry_id)
+    await hass.async_block_till_done()
+    before_ids = _ours(hass, stored)
+    before_data = dict(stored.data)
+
+    result = await open_ev(hass, stored.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_EV_PLANNING_ENABLED: True,
+            CONF_EV_DEPARTURE_TIME: "06:30:00",
+            CONF_EV_REQUIRED_ENERGY_KWH: 12.5,
+            CONF_EV_POWER_MIN_W: 1400,
+            CONF_EV_POWER_MAX_W: 7400,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert stored.options[CONF_EV_PLANNING_ENABLED] is True
+
+    result = await open_ev(hass, stored.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_EV_PLANNING_ENABLED: False,
+            CONF_EV_DEPARTURE_TIME: "07:00:00",
+            CONF_EV_REQUIRED_ENERGY_KWH: 10,
+            CONF_EV_POWER_MIN_W: 1400,
+            CONF_EV_POWER_MAX_W: 11000,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+
+    unrelated = {k: v for k, v in stored.options.items() if k not in EV_KEYS}
+    assert unrelated == OPTIONS
+    assert stored.options[CONF_EV_PLANNING_ENABLED] is False
+    assert CONF_EV_CHARGER_ENTITY not in stored.options
+    assert dict(stored.data) == before_data
+    assert stored.state.name == "LOADED"
+    assert _ours(hass, stored) == before_ids
