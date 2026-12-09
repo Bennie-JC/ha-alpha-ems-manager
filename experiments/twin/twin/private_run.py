@@ -56,7 +56,8 @@ INDEX_KEY = re.compile(r"(?:[hq])?\d+", re.I)
 DATE_COMPACT = re.compile(r"\b\d{8}\b")  # YYYYMMDD
 DATE_SLASH = re.compile(r"\b\d{1,2}/\d{1,2}/\d{2,4}\b")
 EPOCH_RANGES = ((946_684_800, 4_102_444_800), (946_684_800_000, 4_102_444_800_000))  # 2000..2100 in s and ms
-EPOCH_OK_KEYS: frozenset = frozenset()  # keys that may hold an int in the epoch ranges (none today)
+DATE_INT_RANGE = (19_000_101, 21_001_231)  # an int in this range looks like a YYYYMMDD date
+EPOCH_OK_KEYS: frozenset = frozenset()  # keys that may hold an int in the epoch or YYYYMMDD ranges (none today)
 
 
 # ---------------------------------------------------------------- guards
@@ -101,6 +102,8 @@ def _walk_output(obj, trail: str, key: str) -> int:
     elif isinstance(obj, int) and not isinstance(obj, bool) and key not in EPOCH_OK_KEYS:
         if any(lo <= obj < hi for lo, hi in EPOCH_RANGES):
             raise ValueError(f"refusing to write an epoch timestamp at {trail}")
+        if DATE_INT_RANGE[0] <= obj <= DATE_INT_RANGE[1]:
+            raise ValueError(f"refusing to write an integer date at {trail}")
     return 1
 
 

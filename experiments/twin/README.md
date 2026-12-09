@@ -461,3 +461,13 @@ readings, in the order of the SORTED entity ids, i.e. A belongs to `group_1` and
   to a real forecaster. Read both numbers as a range; the pessimistic one can hide real gains.
   Frames with static forecast columns have no error model to scale, so no pessimistic run is made.
 * Parameters in git are synthetic defaults; any real calibration stays outside git.
+
+## Shielded EmsLP backtest on private data (`twin.ems_private_run`)
+
+`python -m twin.ems_private_run --data <path> --out <dir> [--seed 42]` (or `TWIN_PRIVATE_DATA`) runs `ems_lp`,
+the current-DP strategy and `self_consumption` on private data and writes only `ems_summary.json` to `--out`.
+`--out` must be outside any git work tree (symlinks resolved) and outside the data directory; it is refused before
+`--data` is opened. The result has a fixed key set (`ALLOWED_KEYS`): per strategy the total, the SoC-adjusted total,
+the end SoC, the pessimistic delta (and the LP objective for `ems_lp`), up to 12 month rows (month index, days, net
+cost; thin months hidden), and the sha256 of every input. It passes `private_run.check_output` before anything is
+created. This note contains no figures; never commit a real output.

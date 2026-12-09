@@ -28,7 +28,10 @@ from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
 
 from .const import (
+    CONF_STEERING,
+    CONFIG_ENTRY_MINOR_VERSION,
     CONFIG_ENTRY_VERSION,
+    DEFAULT_STEERING,
     DOMAIN,
     EMS_STORE_DATA_KEY,
     LEGACY_CONF_MARKER,
@@ -77,8 +80,28 @@ async def async_migrate_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -
         )
         return False
 
-    # Nothing newer than the current version is understood either.
-    return entry.version == CONFIG_ENTRY_VERSION
+    # Nothing newer than the current major version is understood either.
+    if entry.version != CONFIG_ENTRY_VERSION:
+        return False
+
+    # A newer minor version (a downgrade) is left exactly as it is.
+    while entry.minor_version < CONFIG_ENTRY_MINOR_VERSION:
+        step = _MINOR_STEPS.get((entry.version, entry.minor_version))
+        if step is None:
+            return False
+        step(hass, entry)
+    return True
+
+
+def _migrate_2_1_to_2_2(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+    """Add the defaulted ``steering`` option; ``data`` and the stores are untouched."""
+    options = dict(entry.options)
+    options.setdefault(CONF_STEERING, DEFAULT_STEERING)
+    hass.config_entries.async_update_entry(entry, options=options, minor_version=2)
+
+
+#: Table-driven minor steps keyed by (major, minor) they migrate *from*.
+_MINOR_STEPS = {(2, 1): _migrate_2_1_to_2_2}
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> bool:
