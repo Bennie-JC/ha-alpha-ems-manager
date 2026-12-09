@@ -686,6 +686,15 @@ DEFAULT_EV_POWER_MAX_W: Final = 11000.0
 MAX_EV_REQUIRED_ENERGY_KWH: Final = 200.0
 MAX_EV_POWER_W: Final = 22000.0
 
+#: Boiler as a forecast-only load. ``boiler_forecast_enabled`` (default off) adds
+#: the boiler's electrical forecast to the house load. ``boiler_control_confirmed``
+#: is RESERVED: it defaults to false, nothing reads it and it has no effect; the
+#: boiler is never steered until its control path is confirmed.
+CONF_BOILER_FORECAST_ENABLED: Final = "boiler_forecast_enabled"
+CONF_BOILER_CONTROL_CONFIRMED: Final = "boiler_control_confirmed"
+DEFAULT_BOILER_FORECAST_ENABLED: Final = False
+DEFAULT_BOILER_CONTROL_CONFIRMED: Final = False
+
 CONF_HAS_PV: Final = "has_pv"
 CONF_PV_POWER_ENTITY: Final = "pv_power_entity"
 

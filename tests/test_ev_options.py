@@ -10,6 +10,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.const import (
+    CONF_BOILER_FORECAST_ENABLED,
     CONF_EV_CHARGER_ENTITY,
     CONF_EV_DEPARTURE_TIME,
     CONF_EV_PLANNING_ENABLED,
@@ -22,6 +23,7 @@ from custom_components.alpha_ems_manager.const import (
 
 EV_KEYS = {
     CONF_EV_PLANNING_ENABLED,
+    CONF_BOILER_FORECAST_ENABLED,
     CONF_EV_CHARGER_ENTITY,
     CONF_EV_DEPARTURE_TIME,
     CONF_EV_REQUIRED_ENERGY_KWH,

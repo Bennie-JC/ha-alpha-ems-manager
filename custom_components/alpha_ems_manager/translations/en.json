@@ -233,7 +233,8 @@
           "ev_departure_time": "Departure time",
           "ev_required_energy_kwh": "Required energy",
           "ev_power_min_w": "Minimum charge power",
-          "ev_power_max_w": "Maximum charge power"
+          "ev_power_max_w": "Maximum charge power",
+          "boiler_forecast_enabled": "Include boiler forecast"
         },
         "data_description": {
           "ev_planning_enabled": "Off by default. When on, EV charging is included in planning.",
@@ -241,7 +242,8 @@
           "ev_departure_time": "The time of day by which the vehicle should be charged.",
           "ev_required_energy_kwh": "The energy, in kWh, the vehicle needs by the departure time.",
           "ev_power_min_w": "The lowest power the charger can deliver while charging, in W.",
-          "ev_power_max_w": "The highest power the charger can deliver, in W."
+          "ev_power_max_w": "The highest power the charger can deliver, in W.",
+          "boiler_forecast_enabled": "Off by default. Adds the boiler's forecast electricity use to the house load. Forecast only: the boiler is never steered."
         }
       }
     }
