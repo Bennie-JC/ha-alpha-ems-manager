@@ -7,15 +7,16 @@ tested without a running instance.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import date, datetime
 from typing import Any
 
 from .ems.forecast.load import BiasCorrectedLoadForecaster
 from .ems.forecast.pv import DEFAULT_RHO, ArrayCorrection, PvForecaster
+from .ems.forecast.state import LearnedState
 from .ems.forecast.types import ForecastSeries, History
-from .storage import DayRecord, interval_start_utc
+from .storage import SLOTS_PER_DAY, DayRecord, interval_start_utc
 
 #: Today plus tomorrow at the widest (a fall-back day has 100 quarters).
 ISSUED_CAP = 192
@@ -23,24 +24,135 @@ ISSUED_CAP = 192
 PV_ARRAY = "total"
 
 
-def history_from_days(days: Iterable[DayRecord], before_day: date, tz: Any) -> History:
-    """Return ``(aware start, baseline kWh)`` samples of finalised days.
+#: Roles whose sub-meter energy is taken out of the training basis and added
+#: back to the LP load series. ``ev`` is handled by the legacy EV series
+#: (``DayRecord.ev``), ``base`` and ``ignore`` are never subtracted.
+FLEX_ROLES = ("airco", "boiler", "deferrable")
+#: Number of finalised days behind ``role_quarter_means``.
+ROLE_MEAN_DAYS = 14
+LOAD_BASIS_TOTAL = "total"
+LOAD_BASIS_KEY = "load_basis"
 
-    The baseline is the measured household energy with the flexible (EV) load
-    removed. Days from ``before_day`` onwards are excluded and ``None`` values
-    are skipped, never zero-filled. Sorted ascending by timestamp.
+
+def flex_roles(roles: Mapping[str, str] | Iterable[str]) -> frozenset[str]:
+    """The classified flexible roles of a ``{statistic_id: role}`` map (or roles)."""
+    values = roles.values() if isinstance(roles, Mapping) else roles
+    return frozenset(role for role in values if role in FLEX_ROLES)
+
+
+def base_quarter_kwh(
+    measured_kwh: float | None,
+    ev_kwh: float | None,
+    ev_expected: bool,
+    role_kwh: Mapping[str, float | None] | None,
+    flex: Collection[str],
+) -> float | None:
+    """Base load of one quarter: household minus EV minus the classified roles.
+
+    ``None`` when the household reading is missing, when an expected EV reading
+    is missing, or when a classified role has no sample for the quarter: a gap
+    is never zero-filled. Without ``flex`` this is the legacy baseline.
+    """
+    if measured_kwh is None or (ev_expected and ev_kwh is None):
+        return None
+    value = measured_kwh - (ev_kwh or 0.0)
+    for role in flex:
+        sample = (role_kwh or {}).get(role)
+        if sample is None:
+            return None
+        value -= sample
+    return max(value, 0.0)
+
+
+def _role_sample(record: DayRecord, role: str, index: int) -> float | None:
+    series = record.role_kwh.get(role)
+    if series is None or not 0 <= index < len(series):
+        return None
+    return series[index]
+
+
+def history_from_days(
+    days: Iterable[DayRecord],
+    before_day: date,
+    tz: Any,
+    flex: Collection[str] = (),
+) -> History:
+    """Return ``(aware start, base kWh)`` samples of finalised days.
+
+    The value is the measured household energy with the flexible (EV) load
+    removed and, for the classified roles in ``flex``, their sub-meter energy
+    too. Days from ``before_day`` onwards are excluded and ``None`` values are
+    skipped, never zero-filled. Sorted ascending by timestamp.
     """
     samples: list[tuple[datetime, float]] = []
     for record in days:
         if record.day >= before_day:
             continue
         for index in range(record.interval_count):
-            value = record.baseline_at(index)
+            value = base_quarter_kwh(
+                record.measured[index],
+                record.ev[index],
+                record.ev_expected[index],
+                {role: _role_sample(record, role, index) for role in flex},
+                flex,
+            )
             if value is None:
                 continue
             samples.append((interval_start_utc(record.day, index, tz), value))
     samples.sort(key=lambda sample: sample[0])
     return samples
+
+
+def role_quarter_means(
+    days: Iterable[DayRecord], role: str, window_days: int = ROLE_MEAN_DAYS
+) -> list[float]:
+    """Mean energy of ``role`` per local slot over the last ``window_days`` days.
+
+    ``None`` samples are ignored; a slot without any sample is 0.0.
+    """
+    sums = [0.0] * SLOTS_PER_DAY
+    counts = [0] * SLOTS_PER_DAY
+    for record in sorted(days, key=lambda r: r.day)[-window_days:]:
+        for index in range(record.interval_count):
+            sample = _role_sample(record, role, index)
+            if sample is None:
+                continue
+            slot = record.local_slot(index)
+            sums[slot] += sample
+            counts[slot] += 1
+    return [s / c if c else 0.0 for s, c in zip(sums, counts, strict=True)]
+
+
+def add_back_flexible(
+    base: Sequence[float],
+    role_means: Mapping[str, Sequence[float]],
+    modelled: frozenset[str],
+) -> list[float]:
+    """LP load: the base forecast plus the mean of every flexible role that the
+    Problem does not model as an asset (a modelled role is never added twice).
+
+    ``role_means[role]`` is aligned with ``base`` (one value per step).
+    """
+    out = list(base)
+    for role, means in role_means.items():
+        if role in modelled:
+            continue
+        for i in range(len(out)):
+            out[i] += means[i]
+    return out
+
+
+def ensure_load_basis(state: LearnedState, basis: str) -> LearnedState:
+    """``state`` unchanged when its load basis matches, else a copy that drops
+    the learned load bias and records the new basis."""
+    if state.extra.get(LOAD_BASIS_KEY, LOAD_BASIS_TOTAL) == basis:
+        return state
+    return replace(state, load={}, extra={**state.extra, LOAD_BASIS_KEY: basis})
+
+
+def load_basis(flex: Collection[str]) -> str:
+    """``total`` without classified flexible roles, else ``base:`` + sorted roles."""
+    return "base:" + ",".join(sorted(flex)) if flex else LOAD_BASIS_TOTAL
 
 
 class FixedSeriesForecaster:
