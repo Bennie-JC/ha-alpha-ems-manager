@@ -16,7 +16,21 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
-from .const import CONF_PV_CURTAIL_SUPPORTED, CONF_STEERING
+from .const import (
+    AIRCO_DEFAULT_START_TEMP_C,
+    AIRCO_OUTDOOR_RANGE_C,
+    CONF_AIRCO_COOL_ABOVE_C,
+    CONF_AIRCO_HEAT_BELOW_C,
+    CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY,
+    CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY,
+    CONF_AIRCO_PLANNING_ENABLED,
+    CONF_AIRCO_POWER_MAX_KW,
+    CONF_PV_CURTAIL_SUPPORTED,
+    CONF_STEERING,
+    DEFAULT_AIRCO_COOL_ABOVE_C,
+    DEFAULT_AIRCO_HEAT_BELOW_C,
+    DEFAULT_AIRCO_POWER_MAX_KW,
+)
 from .ems.execution.ev import EvIntent, ev_intent
 from .ems.execution.steering import Steering, parse_steering
 from .ems.execution.translate import ACTION_CHARGE, RowSpec, plan_to_quarter_rows
@@ -42,11 +56,80 @@ from .ems.planner.fallback import RECOVERY_CYCLES, FallbackChain, choose
 from .ems.planner.loop import PlannerLoop, PlannerOutcome
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
 from .ems.tariffs.from_options import options_from_mapping, prices_for_quarters
-from .ems_bridge import OK, BridgeSnapshot, build_problem_inputs, entry_options
+from .ems_bridge import (
+    MAX_STEPS,
+    OK,
+    AircoInputs,
+    BridgeSnapshot,
+    build_problem_inputs,
+    entry_options,
+)
 from .ems_history import history_from_days, learned_load_series
 from .storage import interval_start_utc
 
 _LOGGER = logging.getLogger(__name__)
+
+_airco_unreadable_logged = False
+
+
+def _temperature(coordinator: Any, entity_id: Any) -> float | None:
+    """A finite temperature from a local ``sensor`` or ``weather`` entity."""
+    if not isinstance(entity_id, str) or not entity_id:
+        return None
+    try:
+        state = coordinator.hass.states.get(entity_id)
+        if state is None:
+            return None
+        raw = state.state
+        if entity_id.startswith("weather."):
+            raw = (state.attributes or {}).get("temperature")
+        value = float(raw)
+    except (AttributeError, TypeError, ValueError):
+        return None
+    lo, hi = AIRCO_OUTDOOR_RANGE_C
+    return value if math.isfinite(value) and lo <= value <= hi else None
+
+
+def airco_from_options(
+    coordinator: Any, options: Mapping[str, Any]
+) -> AircoInputs | None:
+    """Local airco inputs; ``None`` when off or the outdoor reading is unusable.
+
+    The outdoor series is the one current reading repeated for every horizon
+    step (coarse on purpose; no forecast call, no network). An unreadable
+    outdoor entity logs one INFO line per process, without the entity id.
+    """
+    global _airco_unreadable_logged
+    if options.get(CONF_AIRCO_PLANNING_ENABLED, False) is not True:
+        return None
+    outdoor = _temperature(
+        coordinator, options.get(CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY)
+    )
+    if outdoor is None:
+        if not _airco_unreadable_logged:
+            _airco_unreadable_logged = True
+            _LOGGER.info(
+                "Airco planning is on but the outdoor temperature is unreadable"
+            )
+        return None
+    indoor = _temperature(
+        coordinator, options.get(CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY)
+    )
+    return AircoInputs(
+        t_out_c=(outdoor,) * MAX_STEPS,
+        start_temp_c=AIRCO_DEFAULT_START_TEMP_C if indoor is None else indoor,
+        power_max_kw=float(
+            options.get(CONF_AIRCO_POWER_MAX_KW, DEFAULT_AIRCO_POWER_MAX_KW)
+        ),
+        heat_below_c=float(
+            options.get(CONF_AIRCO_HEAT_BELOW_C, DEFAULT_AIRCO_HEAT_BELOW_C)
+        ),
+        cool_above_c=float(
+            options.get(CONF_AIRCO_COOL_ABOVE_C, DEFAULT_AIRCO_COOL_ABOVE_C)
+        ),
+    )
+
+
 _STEP = timedelta(minutes=15)
 LOAD_SOURCE_LEARNED = "learned"
 LOAD_SOURCE_LEGACY = "legacy"
@@ -336,6 +419,7 @@ def snapshot_from_refresh(
         export_prices=tuple(exports),
         pv_curtail_supported=options.get(CONF_PV_CURTAIL_SUPPORTED, False) is True,
         steering=str(parse_steering(options.get(CONF_STEERING))),
+        airco=airco_from_options(coordinator, options),
     )
 
 

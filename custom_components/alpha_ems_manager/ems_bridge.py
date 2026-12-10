@@ -24,12 +24,16 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .const import (
+    AIRCO_THERMAL_A,
+    AIRCO_THERMAL_B,
+    AIRCO_THERMAL_C,
     BATTERY_MAX_SOC_PERCENT,
     CONF_PV_CURTAIL_SUPPORTED,
     CONF_STEERING,
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     DEFAULT_STEERING,
 )
+from .ems.assets.airco import AircoLoad
 from .ems.assets.battery import BatterySpec, EfficiencyBand
 from .ems.assets.pv import InverterSpec
 from .ems.execution.steering import Steering, parse_steering
@@ -55,6 +59,17 @@ MIN_STEPS = 96
 MAX_STEPS = 192
 STEP = timedelta(minutes=15)
 STEP_H = 0.25
+
+
+@dataclass(frozen=True)
+class AircoInputs:
+    """Local readings and options for the shadow-only airco load."""
+
+    t_out_c: tuple[float, ...]
+    start_temp_c: float
+    power_max_kw: float
+    heat_below_c: float
+    cool_above_c: float
 
 
 @dataclass(frozen=True)
@@ -93,6 +108,8 @@ class BridgeSnapshot:
     steering: str = DEFAULT_STEERING
     # Terminal value of the stored energy from the trailing 24 h of the horizon.
     terminal_enabled: bool = True
+    # Shadow-only airco load; None (default) adds no load.
+    airco: AircoInputs | None = None
 
 
 @dataclass(frozen=True)
@@ -257,6 +274,7 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
         max(snap.soc_kwh, battery.capacity_kwh * battery.min_soc_frac),
         battery.capacity_kwh * battery.max_soc_frac,
     )
+    airco = _airco_load(snap.airco, steps)
     problem = Problem(
         steps=steps,
         step_h=STEP_H,
@@ -268,6 +286,7 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
         inverter=InverterSpec(max_ac_kw=ac, curtail_supported=_curtail_allowed(snap)),
         soc0_kwh=soc,
         max_export_kw=snap.max_export_kw,
+        loads=(airco,) if airco is not None else (),
         terminal=(
             terminal_for_horizon(imports, exports, load, pv, battery, STEP_H)
             if snap.terminal_enabled
@@ -290,6 +309,25 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
             forecast_stamp=stamp,
         ),
         OK,
+    )
+
+
+def _airco_load(airco: AircoInputs | None, steps: int) -> AircoLoad | None:
+    """One ``AircoLoad`` with heat/cool gated by the outdoor thresholds."""
+    if airco is None or len(airco.t_out_c) < steps:
+        return None
+    t_out = tuple(airco.t_out_c[:steps])
+    return AircoLoad(
+        steps=steps,
+        t_out_c=t_out,
+        start_temp_c=airco.start_temp_c,
+        a=AIRCO_THERMAL_A,
+        b=AIRCO_THERMAL_B,
+        c=AIRCO_THERMAL_C,
+        power_max_kw=airco.power_max_kw,
+        step_hours=STEP_H,
+        heat_allowed=tuple(t < airco.heat_below_c for t in t_out),
+        cool_allowed=tuple(t > airco.cool_above_c for t in t_out),
     )
 
 
