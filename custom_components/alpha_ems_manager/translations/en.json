@@ -126,7 +126,8 @@
           "battery": "Battery planning",
           "control": "Control",
           "economics": "Economics",
-          "ev": "EV charging"
+          "ev": "EV charging",
+          "energy": "Energy dashboard"
         }
       },
       "sources": {
@@ -268,6 +269,17 @@
           "ev_power_max_w": "The highest power the charger can deliver, in W.",
           "boiler_forecast_enabled": "Off by default. Adds the boiler's forecast electricity use to the house load. Forecast only: the boiler is never steered."
         }
+      },
+      "energy": {
+        "title": "Energy dashboard",
+        "description": "Classify the devices of your Home Assistant energy dashboard. Devices by number:\n{devices}\n\nWithout an energy dashboard configuration there is nothing to classify and nothing is saved.",
+        "data": {
+          "energy_prefill_sources": "Fill empty sources from the energy dashboard",
+          "device_role": "Role of this device"
+        },
+        "data_description": {
+          "energy_prefill_sources": "Off by default. When on, the grid, PV and battery power sensors of the energy dashboard are stored in source fields that are still empty. Existing values are never replaced."
+        }
       }
     }
   },
@@ -289,6 +301,16 @@
         "legacy_dp": "Legacy DP planner (default)",
         "ems_lp": "EMS LP optimizer",
         "alphaess_own": "AlphaESS own mode"
+      }
+    },
+    "device_role": {
+      "options": {
+        "base": "Base load",
+        "airco": "Air conditioner",
+        "boiler": "Boiler",
+        "ev": "EV charger",
+        "deferrable": "Deferrable load",
+        "ignore": "Ignore"
       }
     }
   },

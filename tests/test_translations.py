@@ -59,9 +59,10 @@ EXPECTED_CONFIG_FIELDS: dict[str, list[str]] = {
 }
 
 #: The options flow is a menu of three pages. All are checked, in order.
-EXPECTED_OPTIONS_MENU = ("sources", "battery", "control", "economics", "ev")
+EXPECTED_OPTIONS_MENU = ("sources", "battery", "control", "economics", "ev", "energy")
 
 EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
+    "energy": ["energy_prefill_sources"],
     "sources": [
         "house_load_entity",
         "daily_house_load_entity",

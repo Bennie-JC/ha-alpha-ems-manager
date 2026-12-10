@@ -61,6 +61,8 @@ from .const import (
     CONF_CONTROL_EXECUTION_ENABLED,
     CONF_CONTROL_EXPORT_MARGIN_PERCENT,
     CONF_DAILY_HOUSE_LOAD_ENTITY,
+    CONF_DEVICE_ROLES,
+    CONF_ENERGY_PREFILL_SOURCES,
     CONF_ENERGY_TAX_EUR_KWH,
     CONF_EV_CHARGER_ENTITY,
     CONF_EV_DEPARTURE_TIME,
@@ -118,6 +120,7 @@ from .const import (
     DEFAULT_PV_CURTAIL_SUPPORTED,
     DEFAULT_STEERING,
     DEFAULT_TARIFF_RULES_FROM,
+    DEVICE_ROLES,
     DOMAIN,
     DOMAIN_FRANK,
     DOMAIN_SOLCAST,
@@ -146,6 +149,7 @@ from .const import (
     STEERING_OPTIONS,
 )
 from .ems.tariffs.from_options import options_from_mapping
+from .energy_adapter import async_read_energy_prefs
 from .solcast_source import discover as discover_solcast
 from .solcast_source import read_facts
 from .validation import (
@@ -1055,7 +1059,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         """Offer the three groups of options."""
         return self.async_show_menu(
             step_id="init",
-            menu_options=["sources", "battery", "control", "economics", "ev"],
+            menu_options=["sources", "battery", "control", "economics", "ev", "energy"],
         )
 
     async def async_step_control(
@@ -1094,6 +1098,79 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 _control_schema(current), user_input
             ),
             errors=errors,
+        )
+
+    async def async_step_energy(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Classify the energy-dashboard devices and optionally prefill sources.
+
+        Reads the dashboard through the adapter. Only ``device_roles``, the
+        prefill flag and (when the flag is on) *empty* source keys are written;
+        every other option survives, and stored roles for statistic ids that are
+        no longer on the dashboard are kept.
+        """
+        entry = self.config_entry
+        proposal = await async_read_energy_prefs(self.hass)
+        devices = tuple(proposal.devices) if proposal is not None else ()
+        stored = entry.options.get(CONF_DEVICE_ROLES)
+        stored = dict(stored) if isinstance(stored, dict) else {}
+
+        if user_input is not None:
+            if proposal is None:
+                return self.async_create_entry(title="", data=dict(entry.options))
+            roles = dict(stored)
+            for index, device in enumerate(devices):
+                role = user_input.get(f"device_{index}")
+                if role in DEVICE_ROLES:
+                    roles[device.stat_consumption] = role
+            prefill = bool(user_input.get(CONF_ENERGY_PREFILL_SOURCES, False))
+            data = {
+                **entry.options,
+                CONF_DEVICE_ROLES: roles,
+                CONF_ENERGY_PREFILL_SOURCES: prefill,
+            }
+            if prefill:
+                battery = proposal.battery_discharge or proposal.battery_charge
+                found = {
+                    CONF_GRID_POWER_ENTITY: proposal.grid_import,
+                    CONF_PV_POWER_ENTITY: proposal.pv,
+                    CONF_BATTERY_POWER_ENTITY: battery,
+                }
+                for key, flow in found.items():
+                    if flow is None or not flow.power:
+                        continue
+                    if not entry.options.get(key) and not entry.data.get(key):
+                        data[key] = flow.power
+            return self.async_create_entry(title="", data=data)
+
+        fields: dict[Any, Any] = {
+            vol.Optional(
+                CONF_ENERGY_PREFILL_SOURCES,
+                default=bool(entry.options.get(CONF_ENERGY_PREFILL_SOURCES, False)),
+            ): selector.BooleanSelector()
+        }
+        for index, device in enumerate(devices):
+            role = stored.get(device.stat_consumption, "base")
+            if role not in DEVICE_ROLES:
+                role = "ignore"
+            fields[vol.Optional(f"device_{index}", default=role)] = (
+                selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=list(DEVICE_ROLES),
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                        translation_key="device_role",
+                    )
+                )
+            )
+        listing = "\n".join(
+            f"- device_{i}: {d.name or d.stat_consumption}"
+            for i, d in enumerate(devices)
+        )
+        return self.async_show_form(
+            step_id="energy",
+            data_schema=vol.Schema(fields),
+            description_placeholders={"devices": listing or "-"},
         )
 
     async def async_step_ev(

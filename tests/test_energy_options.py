@@ -1,0 +1,159 @@
+"""Energy options page: device roles and optional source prefill."""
+
+from __future__ import annotations
+
+from typing import Any
+from unittest.mock import patch
+
+import voluptuous as vol
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.alpha_ems_manager.const import (
+    CONF_BATTERY_POWER_ENTITY,
+    CONF_DEVICE_ROLES,
+    CONF_ENERGY_PREFILL_SOURCES,
+    CONF_GRID_POWER_ENTITY,
+    CONF_PV_POWER_ENTITY,
+)
+from custom_components.alpha_ems_manager.ems.forecast.energy_prefs import (
+    DeviceConsumption,
+    EnergyFlowMapping,
+    EnergyPrefsProposal,
+)
+
+READ = "custom_components.alpha_ems_manager.config_flow.async_read_energy_prefs"
+
+PROPOSAL = EnergyPrefsProposal(
+    grid_import=EnergyFlowMapping("sensor.grid_kwh", "sensor.dash_grid_w"),
+    pv=EnergyFlowMapping("sensor.pv_kwh", "sensor.dash_pv_w"),
+    battery_discharge=EnergyFlowMapping("sensor.bat_kwh", "sensor.dash_bat_w"),
+    devices=(
+        DeviceConsumption("sensor.a_kwh", name="A"),
+        DeviceConsumption("sensor.b_kwh"),
+        DeviceConsumption("sensor.c_kwh", name="C"),
+    ),
+)
+
+
+async def open_energy(
+    hass: HomeAssistant, entry: MockConfigEntry, proposal: Any
+) -> dict[str, Any]:
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert "energy" in result["menu_options"]
+    with patch(READ, return_value=proposal):
+        return await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "energy"}
+        )
+
+
+async def save(
+    hass: HomeAssistant, form: dict[str, Any], proposal: Any, data: dict[str, Any]
+) -> dict[str, Any]:
+    with patch(READ, return_value=proposal):
+        return await hass.config_entries.options.async_configure(form["flow_id"], data)
+
+
+def keys(form: dict[str, Any]) -> list[str]:
+    return [str(k) for k in form["data_schema"].schema]
+
+
+async def test_no_energy_config_shows_form_and_saves_nothing(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    before = dict(setup_integration.options)
+    form = await open_energy(hass, setup_integration, None)
+    assert form["type"] is FlowResultType.FORM
+    assert keys(form) == [CONF_ENERGY_PREFILL_SOURCES]
+    result = await save(hass, form, None, {CONF_ENERGY_PREFILL_SOURCES: True})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert dict(setup_integration.options) == before
+    assert CONF_DEVICE_ROLES not in setup_integration.options
+
+
+async def test_three_devices_three_selectors_and_roles_saved(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    form = await open_energy(hass, setup_integration, PROPOSAL)
+    assert keys(form) == [
+        CONF_ENERGY_PREFILL_SOURCES,
+        "device_0",
+        "device_1",
+        "device_2",
+    ]
+    before = dict(setup_integration.options)
+    result = await save(hass, form, PROPOSAL, {"device_0": "airco", "device_2": "ev"})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    opts = setup_integration.options
+    assert opts[CONF_DEVICE_ROLES]["sensor.a_kwh"] == "airco"
+    assert opts[CONF_DEVICE_ROLES]["sensor.c_kwh"] == "ev"
+    assert opts[CONF_DEVICE_ROLES]["sensor.b_kwh"] == "base"
+    for key, value in before.items():
+        if key != CONF_DEVICE_ROLES:
+            assert opts[key] == value
+
+
+async def test_prefill_off_leaves_sources_untouched(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, CONF_PV_POWER_ENTITY: ""},
+    )
+    form = await open_energy(hass, setup_integration, PROPOSAL)
+    await save(hass, form, PROPOSAL, {CONF_ENERGY_PREFILL_SOURCES: False})
+    assert setup_integration.options[CONF_PV_POWER_ENTITY] == ""
+    assert CONF_BATTERY_POWER_ENTITY not in setup_integration.options or (
+        setup_integration.options[CONF_BATTERY_POWER_ENTITY] != "sensor.dash_bat_w"
+    )
+
+
+async def test_prefill_on_fills_only_empty_keys(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    existing = setup_integration.data.get(CONF_GRID_POWER_ENTITY) or "sensor.mine"
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            CONF_GRID_POWER_ENTITY: existing,
+            CONF_PV_POWER_ENTITY: "",
+            CONF_BATTERY_POWER_ENTITY: "",
+        },
+        data={
+            k: v
+            for k, v in setup_integration.data.items()
+            if k not in (CONF_PV_POWER_ENTITY, CONF_BATTERY_POWER_ENTITY)
+        },
+    )
+    form = await open_energy(hass, setup_integration, PROPOSAL)
+    await save(hass, form, PROPOSAL, {CONF_ENERGY_PREFILL_SOURCES: True})
+    opts = setup_integration.options
+    assert opts[CONF_GRID_POWER_ENTITY] == existing
+    assert opts[CONF_PV_POWER_ENTITY] == "sensor.dash_pv_w"
+    assert opts[CONF_BATTERY_POWER_ENTITY] == "sensor.dash_bat_w"
+    assert opts[CONF_ENERGY_PREFILL_SOURCES] is True
+
+
+async def test_unknown_stored_role_is_kept_and_shown_as_ignore(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            CONF_DEVICE_ROLES: {"sensor.a_kwh": "mystery", "sensor.gone": "ev"},
+        },
+    )
+    form = await open_energy(hass, setup_integration, PROPOSAL)
+    defaults = {
+        str(k): k.default()
+        for k in form["data_schema"].schema
+        if k.default is not vol.UNDEFINED
+    }
+    assert defaults["device_0"] == "ignore"
+    assert defaults["device_1"] == "base"
+    await save(hass, form, PROPOSAL, {})
+    roles = setup_integration.options[CONF_DEVICE_ROLES]
+    assert roles["sensor.gone"] == "ev"

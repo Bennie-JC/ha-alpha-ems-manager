@@ -673,6 +673,9 @@ CONF_EV_POWER_ENTITY: Final = "ev_power_entity"
 CONF_DEVICE_ROLES: Final = "device_roles"
 #: Allowed device roles, in display order.
 DEVICE_ROLES: Final = ("base", "airco", "boiler", "ev", "deferrable", "ignore")
+#: Static boolean on the energy options page. Off by default; when on, the grid,
+#: PV and battery sensors of the energy dashboard fill the *empty* source keys.
+CONF_ENERGY_PREFILL_SOURCES: Final = "energy_prefill_sources"
 
 #: EV planning options. All optional, all defaulted, and none is stored until the
 #: user saves the EV options page, so existing entries load unchanged and the
