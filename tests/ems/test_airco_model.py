@@ -169,3 +169,28 @@ def test_module_makes_no_service_call() -> None:
             assert "service" not in node.attr.lower()
         if isinstance(node, ast.Name):
             assert node.id not in {"hass", "async_call"}
+
+
+def test_fitted_rc_solves_in_airco_load() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.rc_fit import fit_rc
+
+    rng = random.Random(7)
+    n = 384
+    out = [15.0 + 8.0 * ((i // 48) % 2) + rng.gauss(0, 0.3) for i in range(n)]
+    ind = [22.0]
+    for i in range(n - 1):
+        ind.append(0.93 * ind[i] + 0.07 * out[i])
+    fit = fit_rc(ind, out, [1.0 if i % 96 < 4 else 0.0 for i in range(n)], DT)
+    assert fit is not None
+    mod = AircoLoad(
+        steps=8,
+        t_out_c=(30.0,) * 8,
+        start_temp_c=22.0,
+        a=fit.a,
+        b=0.5,
+        c=fit.c,
+        power_max_kw=3.0,
+    )
+    plan, _ = solve(mod)
+    assert plan.infeasible_reason is None
+    assert max(plan.temp_c) <= 24.0 + 1e-6
