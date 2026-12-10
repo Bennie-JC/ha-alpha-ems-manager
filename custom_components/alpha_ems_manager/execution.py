@@ -3532,7 +3532,7 @@ def battery_power_for_export_kw(
     Introduced shadow-only in beta.19, so the arithmetic was reviewable before
     anything could act on it. Since beta.27 export is executed by
     ``decide_export`` in Dispatch mode 2 with a positive power, gated by
-    ``allow_battery_export`` and ``authorize_export``.
+    ``allow_battery_export`` and the export permission check.
     """
     return max(0.0, grid_target_kw) + max(0.0, house_load_kw)
 
