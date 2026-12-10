@@ -215,7 +215,7 @@ CONTRACT: dict[str, dict[str, object]] = {
 
 
 def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
-    """Exactly the eighteen documented entities and the ten insight ones exist.
+    """Exactly the eighteen documented entities and the twelve insight ones exist.
 
     Covers both platforms, so the select is held to the same table as the
     sensors rather than being checked somewhere looser.
@@ -227,7 +227,7 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
         if entity.platform == DOMAIN
     }
     assert created == set(CONTRACT) | INSIGHT_ENTITIES
-    assert len(created) == len(CONTRACT) + len(INSIGHT_ENTITIES) == 28
+    assert len(created) == len(CONTRACT) + len(INSIGHT_ENTITIES) == 30
 
 
 #: The entity surface, phase by phase. Named rather than counted, so a new

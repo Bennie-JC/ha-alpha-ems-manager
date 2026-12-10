@@ -2572,6 +2572,8 @@ SENSOR_NG_FALLBACK_REASON: Final = "ng_fallback_reason"
 SENSOR_NG_NET_RETURN_TODAY: Final = "ng_net_return_today"
 SENSOR_NG_NET_RETURN_MONTH: Final = "ng_net_return_month"
 SENSOR_NG_START_ADVICE_TIME: Final = "ng_start_advice_time"
+SENSOR_NG_THROUGHPUT_TODAY: Final = "ng_throughput_today"
+SENSOR_NG_EQUIVALENT_CYCLES_TODAY: Final = "ng_equivalent_cycles_today"
 
 #: The four values of the insight ``Action``. Its own tuple on purpose:
 #: ``ECONOMIC_ACTION_OPTIONS`` has a larger vocabulary and stays untouched.

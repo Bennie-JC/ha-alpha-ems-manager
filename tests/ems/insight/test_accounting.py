@@ -138,3 +138,34 @@ def test_length_mismatch_and_naive_start():
 def test_empty_flows():
     n = net_return([], [], WEAR, 1.0, STORED)
     assert n.total_eur == 0.0
+
+
+def test_throughput_is_summed_and_zero_without_flows():
+    f1 = StepFlow(datetime(2027, 3, 10, tzinfo=UTC), 0.25, 0.3, 0.0, 0.3, 0, 0.5, 1.0)
+    f2 = StepFlow(
+        datetime(2027, 3, 10, 0, 15, tzinfo=UTC), 0.25, 0.3, 0.0, 0.3, 0, 0.25, 1.0
+    )
+    n = net_return([f1, f2], [(0.2, 0.1)] * 2, WEAR, 1.0, STORED)
+    assert n.throughput_dc_kwh == 0.75
+    assert net_return([], [], WEAR, 1.0, STORED).throughput_dc_kwh == 0.0
+
+
+def test_aggregate_day_throughput_is_each_days_own_sum():
+    flows, prices = [], []
+    soc = 2.0
+    for d in (9, 10):
+        f, p = _day(2027, 3, d, _peak, soc0=soc)
+        soc = f[-1].soc_end_kwh
+        flows += f
+        prices += p
+    days = aggregate(flows, prices, WEAR, 2.0, STORED, AMS, "day")
+    assert {k: round(v.net.throughput_dc_kwh, 6) for k, v in days.items()} == {
+        "2027-03-09": round(0.1 * days["2027-03-09"].steps, 6),
+        "2027-03-10": round(0.1 * days["2027-03-10"].steps, 6),
+    }
+
+
+def test_net_return_throughput_defaults_to_none():
+    from custom_components.alpha_ems_manager.ems.insight.accounting import NetReturn
+
+    assert NetReturn(1.0, 2.0, -0.5, 0.25, 2.75).throughput_dc_kwh is None
