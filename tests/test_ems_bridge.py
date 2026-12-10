@@ -11,6 +11,7 @@ import pytest
 
 from custom_components.alpha_ems_manager import ems_bridge as b
 from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
+from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
 from custom_components.alpha_ems_manager.ems.tariffs.model import TariffRules
 
 T0 = datetime(2027, 1, 5, 0, 0, tzinfo=UTC)
@@ -303,3 +304,64 @@ def test_a_supplied_load_series_reaches_the_problem_unchanged():
     assert r.inputs is not None
     n = r.inputs.problem.steps
     assert list(r.inputs.problem.load_kwh) == list(load.p50[:n])
+
+
+def _mispriced():
+    imp = [0.30] * 400
+    exp = [0.04] * 400
+    off = (NOW - T0) // timedelta(minutes=15)
+    for k in (2, 5):
+        imp[off + k] = 0.10
+        exp[off + k] = 0.12
+    return tuple(imp), tuple(exp), off
+
+
+def _assert_clamped(res, off):
+    assert res.reason == "ok"
+    assert res.export_clamped_steps == 2
+    p = res.inputs.problem
+    for k in (2, 5):
+        assert p.export_price[k] == p.import_price[k]
+    plan = solve_plan(p)
+    assert all(not (s.import_kwh > 1e-6 and s.export_kwh > 1e-6) for s in plan.steps)
+
+
+def test_bridge_clamps_tariff_path():
+    # A very negative spot price drives import below export in two quarters.
+    market = [0.3] * 400
+    off = (NOW - T0) // timedelta(minutes=15)
+    for k in (2, 5):
+        market[off + k] = -0.6
+    snap = _snap(market_prices=tuple(market), tariff=TariffRules(energy_tax=0.0))
+    res = b.build_problem_inputs(snap)
+    p = res.inputs.problem
+    assert res.export_clamped_steps == 2
+    assert all(i >= e for i, e in zip(p.import_price, p.export_price, strict=True))
+    plan = solve_plan(p)
+    assert all(not (s.import_kwh > 1e-6 and s.export_kwh > 1e-6) for s in plan.steps)
+
+
+def test_bridge_clamps_final_prices_path():
+    imp, exp, off = _mispriced()
+    snap = _snap(market_prices=(), tariff=None, import_prices=imp, export_prices=exp)
+    _assert_clamped(b.build_problem_inputs(snap), off)
+
+
+def test_bridge_does_not_clamp_normal_series():
+    res = b.build_problem_inputs(_snap())
+    assert res.export_clamped_steps == 0
+
+
+def test_fingerprint_uses_clamped_exports():
+    imp, exp, off = _mispriced()
+
+    def run(e):
+        s = _snap(market_prices=(), tariff=None, import_prices=imp, export_prices=e)
+        return b.build_problem_inputs(s).inputs.price_set_id
+
+    assert run(exp) == run(exp)
+    other = list(exp)
+    other[off + 2] = 0.50  # still clamped to 0.10: same digest
+    assert run(tuple(other)) == run(exp)
+    other[off + 3] = 0.05  # unclamped step changes
+    assert run(tuple(other)) != run(exp)

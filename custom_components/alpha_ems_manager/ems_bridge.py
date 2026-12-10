@@ -17,6 +17,7 @@ minimum SoC) and clamped into the configured window.
 from __future__ import annotations
 
 import hashlib
+import logging
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
@@ -46,10 +47,12 @@ from .ems.forecast.battery_learn import (
 )
 from .ems.forecast.types import ForecastSeries
 from .ems.optimizer.margins import effective_hurdle, wear_dc_from_ac_option
-from .ems.optimizer.model import Problem
+from .ems.optimizer.model import Problem, clamp_exports
 from .ems.optimizer.terminal import TerminalValue, terminal_from_scenarios
 from .ems.planner.loop import PlannerInputs
 from .ems.tariffs.model import TariffRules, quarter_prices
+
+_LOGGER = logging.getLogger(__name__)
 
 OK = "ok"
 NO_PRICES = "no_prices"
@@ -128,6 +131,8 @@ class BridgeSnapshot:
 class BridgeResult:
     inputs: PlannerInputs | None
     reason: str
+    # Steps whose export price was lowered to the import price (mispriced input).
+    export_clamped_steps: int = 0
 
 
 def _fin(x: Any) -> bool:
@@ -303,6 +308,9 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
             return BridgeResult(None, NO_PRICES)
     else:
         imports, exports = quarter_prices(market, snap.tariff)
+    exports, clamped = clamp_exports(imports, exports)
+    if clamped:
+        _LOGGER.info("Export price above import price at %d step(s); clamped", clamped)
     ac = snap.inverter_max_ac_kw
     if ac is None:
         ac = battery.max_charge_kw + battery.max_discharge_kw
@@ -348,6 +356,7 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
             forecast_stamp=stamp,
         ),
         OK,
+        export_clamped_steps=clamped,
     )
 
 
