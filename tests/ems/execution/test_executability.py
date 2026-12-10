@@ -6,10 +6,16 @@ import ast
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
+
 from custom_components.alpha_ems_manager.ems.assets.battery import BatterySpec
 from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
 from custom_components.alpha_ems_manager.ems.execution import executability
+from custom_components.alpha_ems_manager.ems.execution.ev_quantise import (
+    quantise_ev_plan,
+)
 from custom_components.alpha_ems_manager.ems.execution.executability import (
+    EvLimits,
     PlanLimits,
     ViolationCode,
     check_plan,
@@ -147,6 +153,89 @@ def test_limits_from_specs() -> None:
     limits = PlanLimits.from_specs(battery, inverter, 4.0)
     assert limits == PlanLimits(5.0, 4.0, 4.0, 18.0, 8.0, 4.0)
     assert PlanLimits.from_specs(battery, inverter, None).max_export_kw is None
+
+
+EV = EvLimits(min_kw=1.4, max_kw=7.0, max_current_a=10.0)
+
+
+def _ev(ev_kw, ev=EV):
+    plan = _plan([_step(i) for i in range(len(ev_kw))])
+    return check_plan(plan, replace(LIMITS, ev=ev), [0.1] * len(ev_kw), DT, ev_kw=ev_kw)
+
+
+def test_ev_below_min() -> None:
+    found = _ev([0.0, 0.5, 2.0])
+    assert _codes(found) == [(ViolationCode.EV_BELOW_MIN, 1)]
+    assert found[0].severity == "error"
+
+
+def test_ev_zero_and_minimum_allowed() -> None:
+    assert _ev([0.0, 1.4, 0.0]) == []
+
+
+def test_ev_above_max() -> None:
+    found = _ev([0.0, 7.5, 0.0], EvLimits(1.4, 7.0, 20.0))
+    assert _codes(found) == [(ViolationCode.EV_ABOVE_MAX, 1)]
+    assert found[0].severity == "error"
+
+
+def test_ev_over_amps() -> None:
+    ev = EvLimits(1.4, 11.0, 10.0)
+    found = _ev([0.0, 7.0, 0.0, 6.9], ev)
+    assert _codes(found) == [(ViolationCode.EV_OVER_AMPS, 1)]
+    assert found[0].severity == "error"
+
+
+def test_ev_target_missed() -> None:
+    ev = EvLimits(1.4, 7.0, 32.0, departure_step=4, required_kwh=3.0)
+    found = _ev([2.0, 2.0, 0.0, 0.0, 6.0, 6.0], ev)
+    assert _codes(found) == [(ViolationCode.EV_TARGET_MISSED, 4)]
+    assert found[0].severity == "note"
+    met = EvLimits(1.4, 7.0, 32.0, departure_step=4, required_kwh=1.0)
+    assert _ev([2.0, 2.0, 0.0, 0.0, 6.0, 6.0], met) == []
+
+
+def test_ev_target_not_judged() -> None:
+    plan = [2.0, 2.0, 0.0, 0.0, 6.0, 6.0]
+    for dep, req in ((None, 3.0), (4, None), (4, 0.0), (6, 30.0), (9, 30.0)):
+        ev = EvLimits(1.4, 7.0, 32.0, departure_step=dep, required_kwh=req)
+        assert _ev(plan, ev) == []
+
+
+def test_ev_dwell() -> None:
+    ev = EvLimits(1.4, 7.0, 32.0, min_dwell_steps=2)
+    found = _ev([0.0, 3.0, 0.0, 0.0, 0.0], ev)
+    assert _codes(found) == [(ViolationCode.EV_DWELL, 2)]
+    assert found[0].severity == "error"
+    assert _ev([0.0, 3.0, 3.0, 0.0, 0.0], ev) == []
+    assert _ev([3.0, 0.0, 0.0, 0.0], ev) == []
+    assert _ev([3.0, 3.05, 2.98, 3.0], ev) == []
+    one = EvLimits(1.4, 7.0, 32.0, min_dwell_steps=1)
+    assert _ev([0.0, 3.0, 0.0, 3.0, 0.0], one) == []
+
+
+def test_ev_valid_plan_and_quantised_output() -> None:
+    assert _ev([0.0, 3.0, 3.0, 6.9, 0.0]) == []
+    raw = [0.0, 1.0, 5.0, 0.5, 4.0, 0.0, 2.0, 0.0]
+    quantised, _short = quantise_ev_plan(raw, 1.4, 7.0, len(raw), DT)
+    found = _ev(list(quantised))
+    assert ViolationCode.EV_BELOW_MIN not in {v.code for v in found}
+
+
+def test_check_ev_input_mismatch_raises() -> None:
+    plan = _plan([_step(0), _step(1)])
+    limits = replace(LIMITS, ev=EV)
+    with pytest.raises(ValueError, match="ev_kw"):
+        check_plan(plan, limits, [0.1] * 2, DT)
+    with pytest.raises(ValueError, match="ev_kw"):
+        check_plan(plan, limits, [0.1] * 2, DT, ev_kw=[1.4])
+
+
+def test_check_plan_without_ev_unchanged() -> None:
+    plan = _plan([_step(0), _step(1, charge_ac_kwh=5.0), _step(2)])
+    base = check_plan(plan, LIMITS, [0.1] * 3, DT)
+    assert check_plan(plan, LIMITS, [0.1] * 3, DT, ev_kw=[0.5, 99.0, 1.0]) == base
+    assert check_plan(plan, LIMITS, [0.1] * 3, DT, ev_kw=[0.5]) == base
 
 
 def test_executability_module_is_pure() -> None:

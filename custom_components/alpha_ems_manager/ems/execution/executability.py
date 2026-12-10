@@ -28,6 +28,11 @@ class ViolationCode(StrEnum):
     INVERTER_AC_LIMIT = "inverter_ac_limit"
     EXPORT_LIMIT = "export_limit"
     SIMULTANEOUS_BATTERY = "simultaneous_battery"
+    EV_BELOW_MIN = "ev_below_min"
+    EV_ABOVE_MAX = "ev_above_max"
+    EV_OVER_AMPS = "ev_over_amps"
+    EV_TARGET_MISSED = "ev_target_missed"
+    EV_DWELL = "ev_dwell"
 
 
 @dataclass(frozen=True)
@@ -39,6 +44,26 @@ class Violation:
 
 
 @dataclass(frozen=True)
+class EvLimits:
+    """EV charger limits. Energy is grid side (no charge efficiency).
+
+    ``required_kwh`` is the grid-side energy the plan must deliver before
+    ``departure_step``. ``min_dwell_steps`` is a step count, not minutes; the
+    caller converts minutes to steps when it builds the limits.
+    """
+
+    min_kw: float
+    max_kw: float
+    max_current_a: float
+    volts: float = 230.0
+    phases: int = 3
+    departure_step: int | None = None
+    required_kwh: float | None = None
+    min_dwell_steps: int = 1
+    hysteresis_kw: float = 0.1
+
+
+@dataclass(frozen=True)
 class PlanLimits:
     max_charge_kw: float
     max_discharge_kw: float
@@ -46,6 +71,7 @@ class PlanLimits:
     soc_max_kwh: float
     max_ac_kw: float
     max_export_kw: float | None
+    ev: EvLimits | None = None
 
     @classmethod
     def from_specs(
@@ -69,8 +95,17 @@ def check_plan(
     limits: PlanLimits,
     prices: Sequence[float],
     dt_h: float,
+    *,
+    ev_kw: Sequence[float] | None = None,
 ) -> list[Violation]:
-    """Return the violations of ``plan``, ordered by step then code order."""
+    """Return the violations of ``plan``, ordered by step then code order.
+
+    ``ev_kw`` (kW per step, grid side, same grid as the plan) is read only when
+    ``limits.ev`` is set; then it must match the plan's step count or
+    ``ValueError`` is raised. The EV violations follow the plan violations.
+    """
+    if limits.ev is not None and (ev_kw is None or len(ev_kw) != len(plan.steps)):
+        raise ValueError("ev_kw needs one value per plan step when limits.ev is set")
     simultaneous = set(plan.simultaneous_steps)
     out: list[Violation] = []
     for s in plan.steps:
@@ -142,4 +177,74 @@ def check_plan(
                     "note" if negative else "error",
                 )
             )
+    if limits.ev is not None and ev_kw is not None:
+        out.extend(check_ev(ev_kw, limits.ev, dt_h))
+    return out
+
+
+def check_ev(ev_kw: Sequence[float], limits: EvLimits, dt_h: float) -> list[Violation]:
+    """Return the EV violations of ``ev_kw``, ordered by step."""
+    out: list[Violation] = []
+    amps_per_kw = 1000.0 / (limits.volts * limits.phases)
+    for i, p in enumerate(ev_kw):
+        if 0 < p < limits.min_kw:
+            out.append(
+                Violation(
+                    ViolationCode.EV_BELOW_MIN,
+                    i,
+                    f"EV {p:.3f} kW below minimum {limits.min_kw:.3f} kW",
+                    "error",
+                )
+            )
+        if p > limits.max_kw:
+            out.append(
+                Violation(
+                    ViolationCode.EV_ABOVE_MAX,
+                    i,
+                    f"EV {p:.3f} kW > {limits.max_kw:.3f} kW",
+                    "error",
+                )
+            )
+        if p * amps_per_kw > limits.max_current_a + _TOL_KW:
+            out.append(
+                Violation(
+                    ViolationCode.EV_OVER_AMPS,
+                    i,
+                    f"EV {p * amps_per_kw:.2f} A > {limits.max_current_a:.2f} A",
+                    "error",
+                )
+            )
+    last_change: int | None = None
+    for t in range(1, len(ev_kw)):
+        if abs(ev_kw[t] - ev_kw[t - 1]) > limits.hysteresis_kw:
+            if last_change is not None and t - last_change < limits.min_dwell_steps:
+                out.append(
+                    Violation(
+                        ViolationCode.EV_DWELL,
+                        t,
+                        f"EV power changed {t - last_change} step(s) after the "
+                        f"previous change, minimum {limits.min_dwell_steps}",
+                        "error",
+                    )
+                )
+            last_change = t
+    dep = limits.departure_step
+    if (
+        limits.required_kwh is not None
+        and limits.required_kwh > 0
+        and dep is not None
+        and 0 <= dep < len(ev_kw)
+    ):
+        delivered = sum(ev_kw[:dep]) * dt_h
+        if delivered < limits.required_kwh - 0.01:
+            out.append(
+                Violation(
+                    ViolationCode.EV_TARGET_MISSED,
+                    dep,
+                    f"EV delivers {delivered:.3f} kWh before departure, "
+                    f"{limits.required_kwh:.3f} kWh required",
+                    "note",
+                )
+            )
+    out.sort(key=lambda v: v.step)
     return out
