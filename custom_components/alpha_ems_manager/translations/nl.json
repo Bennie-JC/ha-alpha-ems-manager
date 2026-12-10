@@ -114,7 +114,8 @@
       "min_soc_not_below_max": "De minimale laadtoestand moet nog bruikbare energie overlaten en dus onder 100 % liggen.",
       "ev_power_min_above_max": "Het minimale laadvermogen mag niet hoger zijn dan het maximale.",
       "invalid_date": "Vul de datum in als JJJJ-MM-DD, of laat het leeg.",
-      "invalid_tax": "Belastingen moeten eindige getallen van nul of meer zijn."
+      "invalid_tax": "Belastingen moeten eindige getallen van nul of meer zijn.",
+      "airco_cool_below_heat": "De koeltemperatuur mag niet lager zijn dan de verwarmtemperatuur."
     },
     "step": {
       "init": {
@@ -192,14 +193,26 @@
           "grid_charge_budget_kwh": "Netenergie per laadronde",
           "control_execution_enabled": "Alpha EMS mag opdrachten sturen",
           "steering": "Wie stuurt",
-          "pv_curtail_supported": "PV-begrenzing ondersteund"
+          "pv_curtail_supported": "PV-begrenzing ondersteund",
+          "airco_planning_enabled": "Airco plannen (schaduw)",
+          "airco_outdoor_temperature_entity": "Buitentemperatuur-entiteit airco",
+          "airco_indoor_temperature_entity": "Binnentemperatuur-entiteit airco",
+          "airco_power_max_kw": "Maximaal elektrisch vermogen airco",
+          "airco_heat_below_c": "Verwarmen onder buitentemperatuur",
+          "airco_cool_above_c": "Koelen boven buitentemperatuur"
         },
         "data_description": {
           "control_export_margin_percent": "Hoeveel procent onder je huidige huisverbruik een ontlaadopdracht moet blijven. Een geforceerde ontlading stelt het vermogen van de batterij in, dus wat het huis niet gebruikt gaat naar het net -- en de teruglevergrens van de omvormer geldt daar niet voor. Zou een opdracht hierboven uitkomen, dan wordt de hele opdracht geweigerd in plaats van verkleind.",
           "grid_charge_budget_kwh": "Een inbedrijfstellingsgrens voor hoeveel energie een laadronde van het net mag kopen, in kilowattuur. Laat het op nul staan om de grens uit te zetten -- nul betekent geen extra grens, geen laadverbod. De verwachte netbijdrage uit het plan is altijd het echte plafond; dit kan een ronde alleen eerder stoppen, en daarom is het nuttig voor een eerste ronde onder toezicht. Energie die de zon in de batterij stopt telt niet mee.",
           "control_execution_enabled": "Jouw toestemming dat Alpha EMS naar de omvormer schrijft. Het is een van twee dingen die beide waar moeten zijn, en het enige waar jij over gaat: deze versie houdt de laatste stap ook in de eigen code gesloten, dus hiermee aanzetten laat op zichzelf niets gebeuren. Zet de entiteit Control Mode op Shadow om te zien wat er gestuurd zou zijn.",
           "steering": "De planner die bepaalt wat de batterij doet. Legacy DP is de bestaande planner (standaard). EMS LP is de nieuwe gedeelde optimizer. AlphaESS eigen modus laat de sturing aan de omvormer zelf. Dit staat los van de entiteit Control Mode, die alleen bepaalt of opdrachten gestuurd mogen worden.",
-          "pv_curtail_supported": "Zet aan als jouw omvormer PV-opbrengst kan begrenzen. Het werkt alleen op het schaduwplan (de vergelijkingsrun van de nieuwe optimizer); de oude planner leest het nooit. Standaard uit."
+          "pv_curtail_supported": "Zet aan als jouw omvormer PV-opbrengst kan begrenzen. Het werkt alleen op het schaduwplan (de vergelijkingsrun van de nieuwe optimizer); de oude planner leest het nooit. Standaard uit.",
+          "airco_planning_enabled": "Standaard uit. Voegt de airco alleen toe aan het schaduwplan; er wordt nooit iets naar de airco gestuurd. Vereist een lokale buitentemperatuur-entiteit.",
+          "airco_outdoor_temperature_entity": "Een lokale sensor- of weer-entiteit met de buitentemperatuur. Lokaal gelezen, geen externe dienst. Standaard leeg.",
+          "airco_indoor_temperature_entity": "Optionele binnentemperatuursensor. Zonder start het plan op 22 °C.",
+          "airco_power_max_kw": "Maximaal elektrisch vermogen van de airco in kW (0,5 tot 10, standaard 2,0).",
+          "airco_heat_below_c": "De airco verwarmt als de buitentemperatuur onder deze waarde ligt (standaard 14 °C).",
+          "airco_cool_above_c": "De airco koelt als de buitentemperatuur boven deze waarde ligt (standaard 18 °C). Mag niet onder de verwarmwaarde liggen; daartussen staat de airco uit."
         }
       },
       "economics": {

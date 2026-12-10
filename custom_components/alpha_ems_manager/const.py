@@ -995,6 +995,33 @@ DEFAULT_STEERING: Final = STEERING_LEGACY_DP
 #: never by the legacy DP. An entry without the key means off.
 CONF_PV_CURTAIL_SUPPORTED: Final = "pv_curtail_supported"
 DEFAULT_PV_CURTAIL_SUPPORTED: Final = False
+
+#: Airco planning (shadow LP only, never translated into commands). Default off.
+#: The outdoor temperature is read from a local entity: no external fetch. The
+#: airco heats below ``airco_heat_below_c``, cools above ``airco_cool_above_c``
+#: and is idle in between. Power is electrical, in kW.
+CONF_AIRCO_PLANNING_ENABLED: Final = "airco_planning_enabled"
+CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY: Final = "airco_outdoor_temperature_entity"
+CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY: Final = "airco_indoor_temperature_entity"
+CONF_AIRCO_POWER_MAX_KW: Final = "airco_power_max_kw"
+CONF_AIRCO_HEAT_BELOW_C: Final = "airco_heat_below_c"
+CONF_AIRCO_COOL_ABOVE_C: Final = "airco_cool_above_c"
+DEFAULT_AIRCO_PLANNING_ENABLED: Final = False
+DEFAULT_AIRCO_POWER_MAX_KW: Final = 2.0
+DEFAULT_AIRCO_HEAT_BELOW_C: Final = 14.0
+DEFAULT_AIRCO_COOL_ABOVE_C: Final = 18.0
+MIN_AIRCO_POWER_MAX_KW: Final = 0.5
+MAX_AIRCO_POWER_MAX_KW: Final = 10.0
+#: Indoor start temperature when no indoor entity is readable (band midpoint).
+AIRCO_DEFAULT_START_TEMP_C: Final = 22.0
+#: Rough synthetic thermal constants of the airco model (T[t+1] = A*T[t] +
+#: B*q - B*q_cool + C*T_out). An estimate, not calibrated: real values need
+#: calibration outside git.
+AIRCO_THERMAL_A: Final = 0.9
+AIRCO_THERMAL_B: Final = 0.5
+AIRCO_THERMAL_C: Final = 0.1
+#: Plausible outdoor temperature range (deg C) accepted from the entity.
+AIRCO_OUTDOOR_RANGE_C: Final = (-40.0, 60.0)
 STEERING_OPTIONS: Final = (
     STEERING_LEGACY_DP,
     STEERING_EMS_LP,

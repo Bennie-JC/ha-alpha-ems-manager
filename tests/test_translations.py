@@ -108,6 +108,12 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         # Who steers (planner choice), separate from the control mode.
         "steering",
         "pv_curtail_supported",
+        "airco_planning_enabled",
+        "airco_outdoor_temperature_entity",
+        "airco_indoor_temperature_entity",
+        "airco_power_max_kw",
+        "airco_heat_below_c",
+        "airco_cool_above_c",
     ],
     # Phase 8. Three fields, all with defaults. The two opt-ins *are* offered,
     # unlike the execution enable, and the difference is that they change the

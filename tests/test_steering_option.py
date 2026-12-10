@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+import voluptuous as vol
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -82,7 +83,11 @@ async def test_each_value_is_saved_and_other_options_kept(
 ) -> None:
     before = dict(setup_integration.options)
     result = await open_options(hass, setup_integration.entry_id, "control")
-    form_defaults = {str(m): m.default() for m in result["data_schema"].schema}
+    form_defaults = {
+        str(m): m.default()
+        for m in result["data_schema"].schema
+        if m.default is not vol.UNDEFINED
+    }
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {**form_defaults, CONF_STEERING: value}
     )
