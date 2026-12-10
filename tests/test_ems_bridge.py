@@ -146,6 +146,7 @@ def test_snapshot_from_coordinator_reads_only():
         battery_max_charge_kw=5.0,
         battery_max_discharge_kw=5.0,
         battery_round_trip_efficiency_percent=90.0,
+        allow_grid_charging=True,
     )
     coord = _ReadOnly(
         SimpleNamespace(

@@ -33,6 +33,7 @@ RUNNER = Path(ems_runner.__file__)
 FORBIDDEN_MODULES = {"dispatch", "alphaess_adapter", "control"}
 FORBIDDEN_NAMES = {"_async_dispatch", "_async_send_locked"}
 CONFIG_FIELDS = {
+    "allow_grid_charging": True,
     "battery_capacity_kwh": 10.0,
     "battery_min_soc_percent": 10.0,
     "battery_max_charge_kw": 5.0,

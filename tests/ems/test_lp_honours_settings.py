@@ -1,0 +1,221 @@
+"""The LP honours the grid-charge switch, the effective hurdle and the wear cost."""
+
+from __future__ import annotations
+
+import ast
+import math
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from custom_components.alpha_ems_manager import ems_bridge as bridge
+from custom_components.alpha_ems_manager.ems.assets.battery import (
+    BatterySpec,
+    EfficiencyBand,
+)
+from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
+from custom_components.alpha_ems_manager.ems.execution.translate import (
+    GRID_CHARGING_DISABLED,
+    plan_to_quarter_rows,
+)
+from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
+from custom_components.alpha_ems_manager.ems.optimizer import (
+    Problem,
+    build_and_solve,
+    effective_hurdle,
+)
+from custom_components.alpha_ems_manager.ems.optimizer.margins import (
+    wear_dc_from_ac_option,
+)
+from custom_components.alpha_ems_manager.ems.optimizer.result import StepPlan
+from custom_components.alpha_ems_manager.ems.tariffs.model import TariffRules
+from custom_components.alpha_ems_manager.ems_runtime import missed as missed_mod
+
+ETA = 0.9
+
+
+def _bat(wear: float = 0.0) -> BatterySpec:
+    return BatterySpec(
+        capacity_kwh=10.0,
+        min_soc_frac=0.0,
+        max_soc_frac=1.0,
+        bands=(EfficiencyBand(5.0, ETA, ETA),),
+        wear_eur_per_dc_kwh=wear,
+    )
+
+
+def _problem(**kw) -> Problem:
+    base = {
+        "steps": 4,
+        "step_h": 1.0,
+        # cheap night, PV in step 1, expensive evening load
+        "import_price": [0.05, 0.05, 0.40, 0.40],
+        "export_price": [0.0] * 4,
+        "load_kwh": [0.0, 0.0, 2.0, 2.0],
+        "pv_kwh": [0.0, 1.0, 0.0, 0.0],
+        "battery": _bat(),
+        "inverter": InverterSpec(max_ac_kw=10.0, curtail_supported=False),
+        "soc0_kwh": 0.0,
+    }
+    base.update(kw)
+    return Problem(**base)
+
+
+def test_wear_helper_is_pinned_with_round_numbers() -> None:
+    assert wear_dc_from_ac_option(0.01, 0.9, 0.9) == pytest.approx(
+        0.01 * (0.9 + 1 / 0.9)
+    )
+    assert wear_dc_from_ac_option(0.01, 0.9, 0.9) == pytest.approx(0.0201111, abs=1e-7)
+    assert wear_dc_from_ac_option(0.0, 0.9, 0.9) == 0.0
+    assert wear_dc_from_ac_option(0.01, 1.0, 1.0) == pytest.approx(0.02)
+    with pytest.raises(ValueError, match="efficiencies"):
+        wear_dc_from_ac_option(0.01, 0.0, 0.9)
+
+
+def test_lp_wear_on_a_round_trip_equals_legacy() -> None:
+    option = 0.01
+    wear = wear_dc_from_ac_option(option, ETA, ETA)
+    sol = build_and_solve(_problem(battery=_bat(wear)))
+    charge, discharge = sol.charge_ac_kwh.sum(), sol.discharge_ac_kwh.sum()
+    assert charge > 1.0 and sol.soc_kwh[-1] == pytest.approx(0.0, abs=1e-6)
+    assert sol.term_values["wear"] == pytest.approx(
+        option * (charge + discharge), abs=1e-6
+    )
+
+
+def test_grid_charging_off_charges_only_from_pv() -> None:
+    on = build_and_solve(_problem(allow_grid_charging=True))
+    off = build_and_solve(_problem(allow_grid_charging=False))
+    assert on.import_kwh[:2].sum() > 1.0
+    assert off.import_kwh[:2].sum() == pytest.approx(0.0, abs=1e-6)
+    assert off.charge_ac_kwh.sum() > 0.5
+    assert (off.charge_ac_kwh <= off.pv_used_kwh + 1e-6).all()
+
+
+def test_grid_charging_off_holds_without_a_hurdle_and_with_zero_pv() -> None:
+    off = build_and_solve(
+        _problem(allow_grid_charging=False, pv_kwh=[0.0] * 4, hurdle_eur_kwh=0.0)
+    )
+    assert off.charge_ac_kwh.sum() == pytest.approx(0.0, abs=1e-6)
+
+
+def test_hurdle_above_the_spread_blocks_grid_charging_below_allows_it() -> None:
+    # gain per charged AC kWh is about 0.9*0.9*0.40 - 0.05 = 0.274
+    pv0 = [0.0] * 4
+    high = build_and_solve(_problem(pv_kwh=pv0, hurdle_eur_kwh=0.30))
+    low = build_and_solve(_problem(pv_kwh=pv0, hurdle_eur_kwh=0.20))
+    assert high.charge_ac_kwh.sum() == pytest.approx(0.0, abs=1e-6)
+    assert low.charge_ac_kwh.sum() > 1.0
+
+
+def _row_plan(*steps: StepPlan):
+    return SimpleNamespace(steps=steps)
+
+
+def _step(i, imp, charge) -> StepPlan:
+    return StepPlan(i, imp, 0.0, charge, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+
+
+def test_translation_refuses_only_grid_charge_rows_when_switch_is_off() -> None:
+    plan = _row_plan(_step(0, 1.0, 1.0), _step(1, 0.0, 1.0), _step(2, 0.0, 0.0))
+    now = datetime(2027, 1, 5, 0, 0, tzinfo=UTC)
+    off = plan_to_quarter_rows(plan, now, allow_grid_charging=False)
+    assert off[0].not_executable == GRID_CHARGING_DISABLED
+    assert off[1].not_executable is None and off[1].action == "charge"
+    assert off[2].not_executable is None or off[2].action == "hold"
+    on = plan_to_quarter_rows(plan, now)
+    assert on[0].not_executable is None
+
+
+def _snap(**kw) -> bridge.BridgeSnapshot:
+    t0 = datetime(2027, 1, 5, 0, 0, tzinfo=UTC)
+    fc = ForecastSeries(t0, t0, 15, (0.2,) * 400, (0.2,) * 400, (0.2,) * 400)
+    base = {
+        "now": t0 + timedelta(hours=10, minutes=7),
+        "soc_kwh": 5.0,
+        "battery_capacity_kwh": 10.0,
+        "battery_min_soc_percent": 10.0,
+        "battery_max_charge_kw": 5.0,
+        "battery_max_discharge_kw": 5.0,
+        "battery_round_trip_efficiency_percent": 81.0,
+        "market_prices": (0.1,) * 400,
+        "prices_start": t0,
+        "load_forecast": fc,
+        "pv_forecast": fc,
+        "tariff": TariffRules(energy_tax=0.1),
+    }
+    base.update(kw)
+    return bridge.BridgeSnapshot(**base)
+
+
+def test_bridge_passes_the_effective_hurdle_wear_and_switch() -> None:
+    snap = _snap(
+        allow_grid_charging=False,
+        minimum_trade_gain_eur=0.9,
+        grid_charge_margin_eur_per_kwh=0.02,
+        battery_throughput_cost_eur_per_kwh=0.01,
+    )
+    problem = bridge.build_problem_inputs(snap).inputs.problem
+    wear = wear_dc_from_ac_option(0.01, ETA, ETA)
+    assert problem.battery.wear_eur_per_dc_kwh == pytest.approx(wear)
+    usable = 10.0 * (bridge.BATTERY_MAX_SOC_PERCENT / 100.0 - 0.1)
+    assert problem.hurdle_eur_kwh == pytest.approx(
+        effective_hurdle(0.9, usable, 0.02, wear, math.sqrt(0.81))
+    )
+    assert problem.allow_grid_charging is False
+
+
+def test_bridge_defaults_add_no_hurdle_or_wear() -> None:
+    problem = bridge.build_problem_inputs(_snap()).inputs.problem
+    assert problem.hurdle_eur_kwh == 0.0
+    assert problem.battery.wear_eur_per_dc_kwh == 0.0
+    assert problem.allow_grid_charging is True
+
+
+def test_snapshot_reads_the_legacy_settings_from_the_config() -> None:
+    config = SimpleNamespace(
+        allow_grid_charging=False,
+        minimum_trade_gain_eur=0.5,
+        grid_charge_margin_eur_per_kwh=0.03,
+        battery_throughput_cost_eur_per_kwh=0.02,
+    )
+    coord = SimpleNamespace(config=config, entry=SimpleNamespace(data={}, options={}))
+    snap = bridge.snapshot_from_coordinator(coord, datetime(2027, 1, 5, tzinfo=UTC))
+    assert snap.allow_grid_charging is False
+    assert snap.minimum_trade_gain_eur == 0.5
+    assert snap.grid_charge_margin_eur_per_kwh == 0.03
+    assert snap.battery_throughput_cost_eur_per_kwh == 0.02
+    # No config at all: the legacy default (off) applies.
+    bare = bridge.snapshot_from_coordinator(
+        SimpleNamespace(entry=SimpleNamespace(data={}, options={})),
+        datetime(2027, 1, 5, tzinfo=UTC),
+    )
+    assert bare.allow_grid_charging is False
+
+
+def test_missed_value_uses_the_same_wear_helper() -> None:
+    src = ast.parse(Path(missed_mod.__file__).read_text())
+    names = {n.id for n in ast.walk(src) if isinstance(n, ast.Name)}
+    assert "wear_dc_from_ac_option" in names
+
+
+def test_live_snapshot_carries_the_settings_into_the_lp() -> None:
+    from custom_components.alpha_ems_manager import ems_runner
+    from tests.test_ems_shadow_runner import CONFIG_FIELDS, NOW, _view
+
+    cfg = SimpleNamespace(
+        **{
+            **CONFIG_FIELDS,
+            "allow_grid_charging": False,
+            "minimum_trade_gain_eur": 0.5,
+            "grid_charge_margin_eur_per_kwh": 0.03,
+            "battery_throughput_cost_eur_per_kwh": 0.02,
+        }
+    )
+    snap = ems_runner.snapshot_from_refresh(SimpleNamespace(config=cfg), NOW, _view())
+    assert snap.allow_grid_charging is False
+    assert snap.minimum_trade_gain_eur == 0.5
+    assert snap.grid_charge_margin_eur_per_kwh == 0.03
+    assert snap.battery_throughput_cost_eur_per_kwh == 0.02
