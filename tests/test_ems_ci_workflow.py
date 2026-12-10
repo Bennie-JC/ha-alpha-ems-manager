@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import yaml
@@ -277,12 +278,38 @@ def test_smoke_impact_is_relevant_on_push():
 def test_smoke_runs_in_musl_container_and_uploads_always():
     steps = _smoke_wf()["jobs"]["smoke"]["steps"]
     run = next(s["run"] for s in steps if "run" in s)
-    assert "python:3.13-alpine" in run
+    assert "python:${{ matrix.python }}-alpine" in run
+    assert "--only-binary=:all:" in run
+    assert "grep -E ^highspy== requirements-test.txt" in run
     assert "scripts/highspy_smoke.py" in run
     upload = steps[-1]
     assert upload["uses"].startswith("actions/upload-artifact@")
     assert upload["if"] == "always()"
     assert upload["with"]["path"] == "highspy-smoke.json"
+    assert upload["with"]["name"] == "highspy-smoke-${{ matrix.python }}"
+
+
+def test_smoke_matrix_covers_python_313_and_314():
+    job = _smoke_wf()["jobs"]["smoke"]
+    assert job["strategy"]["matrix"] == {"python": ["3.13", "3.14"]}
+    assert job["strategy"]["fail-fast"] is False
+    assert job["name"] == "HiGHS smoke (aarch64 musl, ${{ matrix.python }})"
+
+
+def test_highspy_pin_matches_manifest_and_test_requirements():
+    root = Path(__file__).resolve().parents[1]
+    manifest = json.loads(
+        (root / "custom_components/alpha_ems_manager/manifest.json").read_text()
+    )
+    manifest_pins = [r for r in manifest["requirements"] if r.startswith("highspy")]
+    test_pins = [
+        line.strip()
+        for line in (root / "requirements-test.txt").read_text().splitlines()
+        if line.startswith("highspy")
+    ]
+    assert len(manifest_pins) == 1
+    assert len(test_pins) == 1
+    assert manifest_pins == test_pins
 
 
 def test_smoke_impact_job_checks_relevant_paths():
