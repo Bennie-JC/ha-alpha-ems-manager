@@ -11,6 +11,8 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from custom_components.alpha_ems_manager import ems_runner
 from custom_components.alpha_ems_manager.coordinator import (
     AlphaEmsCoordinator,
@@ -340,18 +342,37 @@ def test_default_runner_solves_the_refresh_view_with_the_real_lp():
 
 
 def test_tariff_prices_uses_the_adapter():
-    from custom_components.alpha_ems_manager.ems.tariffs import priced_intervals
-
-    view = _view()
-    snap = _snapshot(view, tariff_rules_from="2027-01-01", energy_tax_eur_kwh=0.1)
-    n = len(snap.import_prices)
-    starts = [snap.prices_start + timedelta(minutes=15 * i) for i in range(n)]
-    opts = ems_runner._tariff_options(
-        SimpleNamespace(
-            **{**CONFIG_FIELDS, "tariff_rules_from": "2027-01-01"},
-            energy_tax_eur_kwh=0.1,
-        )
+    from custom_components.alpha_ems_manager.ems.tariffs import (
+        options_from_config,
+        priced_intervals,
     )
-    imp, exp = priced_intervals([0.1] * n, starts, opts, TZ, [0.0] * n, [0.0] * n)
-    assert list(snap.import_prices) == imp
-    assert list(snap.export_prices) == exp
+
+    cfg = SimpleNamespace(
+        **{
+            **CONFIG_FIELDS,
+            "tariff_rules_from": "2027-01-01",
+            "energy_tax_eur_kwh": 0.088,
+        }
+    )
+    first = datetime(2027, 1, 1, tzinfo=TZ).astimezone(ems_runner.UTC)
+    starts = [first + timedelta(minutes=15 * i) for i in range(3)]
+    market = [0.05, None, 0.05]
+    by_start = {
+        at: SimpleNamespace(market_price_eur_kwh=m)
+        for at, m in zip(starts, market, strict=True)
+    }
+    finished_imp, finished_exp = [0.3, 0.4, 0.5], [0.1, 0.2, 0.3]
+    imp, exp = ems_runner._tariff_prices(
+        cfg,
+        SimpleNamespace(tz=TZ),
+        first,
+        by_start,
+        finished_imp,
+        finished_exp,
+    )
+    assert imp[0] == pytest.approx(0.18513, abs=1e-9)
+    assert exp[0] == pytest.approx(0.0682, abs=1e-9)
+    assert (imp[1], exp[1]) == (0.4, 0.2)
+    assert (imp, exp) == priced_intervals(
+        market, starts, options_from_config(cfg), TZ, finished_imp, finished_exp
+    )
