@@ -52,7 +52,12 @@ SLACK_TOL = 1e-6
 
 @dataclass(frozen=True)
 class AircoPlan:
-    """Interpreted solution: electrical plan, temperatures, slack and reserve."""
+    """Interpreted solution: electrical plan, temperatures and slack.
+
+    ``reserve_kw`` is computed by ``plan()`` and covered by
+    ``tests/ems/test_airco_model.py``, but it is informational only: no module
+    reads it, and neither the planning problem nor the bridge uses it.
+    """
 
     planned_kw: tuple[float, ...]
     temp_c: tuple[float, ...]
