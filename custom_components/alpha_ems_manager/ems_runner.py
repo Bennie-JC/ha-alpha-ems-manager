@@ -28,6 +28,7 @@ from .const import (
     CONF_HORIZON_EXTENDED_ENABLED,
     CONF_PV_CURTAIL_SUPPORTED,
     CONF_STEERING,
+    CONF_WEATHER_ENTITY,
     DEFAULT_AIRCO_COOL_ABOVE_C,
     DEFAULT_AIRCO_HEAT_BELOW_C,
     DEFAULT_AIRCO_POWER_MAX_KW,
@@ -142,6 +143,14 @@ def _temperature(coordinator: Any, entity_id: Any) -> float | None:
         return None
     lo, hi = AIRCO_OUTDOOR_RANGE_C
     return value if math.isfinite(value) and lo <= value <= hi else None
+
+
+def observed_outdoor_c(coordinator: Any, options: Mapping[str, Any]) -> float | None:
+    """Observed outdoor temperature: airco outdoor entity, else the weather entity."""
+    entity = options.get(CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY) or options.get(
+        CONF_WEATHER_ENTITY
+    )
+    return _temperature(coordinator, entity)
 
 
 def airco_from_options(
