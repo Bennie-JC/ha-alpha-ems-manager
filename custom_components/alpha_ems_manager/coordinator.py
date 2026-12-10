@@ -1901,6 +1901,10 @@ class _ThrottledLogger:
 class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Learns household load and publishes derived forecasts."""
 
+    #: Declared on the class so instances built without ``__init__`` (and spec
+    #: mocks) see it; ``__init__`` assigns the real registry.
+    own_contexts: OwnContextRegistry | None = None
+
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Initialise the coordinator for ``entry``."""
         super().__init__(
