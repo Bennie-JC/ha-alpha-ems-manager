@@ -17,6 +17,10 @@ reported in ``diagnostics``. ``binary=True`` switches to a MILP with one binary 
 step (c <= Pmax*z, d <= Pmax*(1-z)) that excludes simultaneity exactly (slow on a
 full year; use rolling windows).
 
+Grid exclusivity: in steps with import price < export price (never otherwise profitable) one binary
+per step makes import and export mutually exclusive (big-M = grid flow the balance can need);
+without it simultaneous import and export is an unbounded gain. Other steps are unchanged.
+
 Efficiency per power band: the LP uses ONE constant efficiency per direction (the
 top band, or the mean over bands, see ``BatteryParams.lp_efficiency``) because the
 band curve is convex in the stored-energy sense, which a plain LP would exploit in
@@ -126,6 +130,11 @@ def solve_schedule(
                     bin_cols.append(target[-1][1])
                     col += 2 * n
                 lo = hi_edge
+    # grid exclusivity: only in steps where importing is cheaper than exporting is simultaneous
+    # import and export ever profitable (and then unbounded), so only those steps get a binary
+    gsteps = np.flatnonzero(np.asarray(p_imp, float) < np.asarray(p_exp, float))
+    GB = np.arange(len(gsteps)) + col
+    col += len(gsteps)
     ncol = col
     # (columns, efficiency) pairs used by every row that touches charge / discharge power
     ccols = [(b[0], b[4]) for b in cbands] if bands_mode else [(C, eff_c)]
@@ -158,6 +167,7 @@ def solve_schedule(
         upper[CUR] = np.asarray(pv, float)
     if Z is not None:
         upper[Z] = 1.0
+    upper[GB] = 1.0
 
     r, c_, v, rlo, rup = [], [], [], [], []
     t = np.arange(n)
@@ -225,6 +235,22 @@ def solve_schedule(
         v += [np.ones(n), np.full(n, battery.max_discharge_kw)]
         rlo.append(np.full(n, -highspy.kHighsInf)), rup.append(np.full(n, battery.max_discharge_kw))
         nrow += n
+    if len(gsteps):  # imp <= Mi*g, exp <= Me*(1-g): big-M = the largest grid flow the balance can need
+        g = len(gsteps)
+        pc, pd = battery.max_charge_kw, battery.max_discharge_kw
+        net = np.asarray(pv, float)[gsteps] - np.asarray(load, float)[gsteps] - sb
+        m_imp, m_exp = np.maximum(-net, 0.0) + pc, np.maximum(net, 0.0) + pd
+        gi = np.arange(g)
+        r += [nrow + gi, nrow + gi]  # imp - Mi*g <= 0
+        c_ += [IMP[gsteps], GB]
+        v += [np.ones(g), -m_imp]
+        rlo.append(np.full(g, -highspy.kHighsInf)), rup.append(np.zeros(g))
+        nrow += g
+        r += [nrow + gi, nrow + gi]  # exp + Me*g <= Me
+        c_ += [EXP[gsteps], GB]
+        v += [np.ones(g), m_exp]
+        rlo.append(np.full(g, -highspy.kHighsInf)), rup.append(m_exp)
+        nrow += g
 
     lp = highspy.HighsLp()
     lp.num_col_, lp.num_row_ = ncol, nrow
@@ -232,9 +258,10 @@ def solve_schedule(
     lp.row_lower_, lp.row_upper_ = np.concatenate(rlo), np.concatenate(rup)
     lp.a_matrix_.format_ = highspy.MatrixFormat.kColwise
     lp.a_matrix_.start_, lp.a_matrix_.index_, lp.a_matrix_.value_ = _csc(r, c_, v, ncol)
-    if binary:
+    mixed = binary or len(gsteps) > 0
+    if mixed:
         integrality = [highspy.HighsVarType.kContinuous] * ncol
-        for cols in bin_cols if bands_mode else [Z]:
+        for cols in ([*bin_cols] if bands_mode else [Z] if binary else []) + [GB]:
             for j in cols:
                 integrality[int(j)] = highspy.HighsVarType.kInteger
         lp.integrality_ = integrality
@@ -243,7 +270,7 @@ def solve_schedule(
     h.setOptionValue("output_flag", False)
     h.setOptionValue("time_limit", float(time_limit_s))
     h.setOptionValue("threads", 1)
-    if binary:
+    if mixed:
         h.setOptionValue("mip_rel_gap", 1e-4 if mip_gap is None else float(mip_gap))
     if bands_mode:
         # the lower band edge is lo + 1e-6: feasibility tolerances must be well below that, or the

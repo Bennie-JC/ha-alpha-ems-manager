@@ -27,21 +27,24 @@ Results: `results/price-scenarios/<A..E>/deg<0.01|0.07>/`, each holding exactly 
 
 ## Stage timings
 
-Three batches (4 + 4 + 3 invocations; the failed scenario C run is counted in batch 1 and was re-run in batch 2).
+Three batches (4 + 4 + 3 invocations). The two scenario C runs were later repeated (2 parallel invocations) after the grid exclusivity fix.
 Wall clock per invocation was about 730-780 s with four in parallel on a 32-core machine, so one batch took about
 12.5 minutes; the whole sweep about 40 minutes. Not determinism evidence. For scale: the 189 s / 35,040 solves
 figure in `results/nl-real-2025-2027-issue/timings.json` (`mpc_lp.total_s` 189.11, `solves` 35040) is the
 `mpc_lp` analogue; `ems_lp` was not measured there.
 
-## Scenario C: perfect_foresight_lp is unbounded
+## Scenario C: grid import/export exclusivity in perfect_foresight_lp
 
 Under scenario C (daily spread x1.5) the minimum spot price is -0.528 EUR/kWh, and in 4 quarters the import
 price falls below the export price (import = (spot + 0.015 + tax) x 1.21, export = spot + 0.0182). With no grid
-limit in the LP, buying and selling in the same quarter is then an unbounded gain, and `perfect_foresight_lp`
-fails with `HiGHS status: Unbounded` (the whole `twin.run` invocation aborts, writing nothing). Scenario C was
-therefore run with `--strategies no_battery,self_consumption,ems_lp` (plus the automatic `ems_lp_pessimistic`):
-4 instead of 5 entries in the two C summaries. This is reported, not tuned away; the other eight runs hold all
-five entries.  `ems_lp` and `self_consumption` still produced finite results on the same data.
+limit, buying and selling in the same quarter is an unbounded gain, so the first run of `perfect_foresight_lp`
+failed with `HiGHS status: Unbounded`. The LP now adds one binary per step where import price < export price,
+making grid import and export mutually exclusive in that step (big-M = the grid flow the balance can need:
+load - pv plus the battery power bound). Other steps get no binary, so the model is unchanged there. In A, B, D
+and E no quarter has import < export, hence their `perfect_foresight_lp` models and committed numbers are
+identical and were not re-run; only the two C runs were re-run, now with all five entries
+(`lp_simultaneous_steps` of the C PF run: 45 at wear 0.01, 0 at 0.07: simultaneous battery charge and discharge
+that the existing relaxation collapses to the net setpoint, unrelated to the grid).
 
 ## Results (EUR per year; SoC-adjusted total, savings vs no_battery, full cycles)
 
@@ -71,12 +74,12 @@ five entries.  `ems_lp` and `self_consumption` still produced finite results on 
 | C | 0.01 | self_consumption | 158.22 | 220.02 | 81.4 |
 | C | 0.01 | ems_lp | -354.27 | 732.52 | 237.1 |
 | C | 0.01 | ems_lp_pessimistic | -346.64 | 724.88 | 238.3 |
-| C | 0.01 | perfect_foresight_lp | not run (unbounded LP) | n/a | n/a |
+| C | 0.01 | perfect_foresight_lp | -378.48 | 756.72 | 237.0 |
 | C | 0.07 | no_battery | 378.24 | 0.00 | 0.0 |
 | C | 0.07 | self_consumption | 263.77 | 114.47 | 81.4 |
 | C | 0.07 | ems_lp | -73.04 | 451.28 | 185.4 |
 | C | 0.07 | ems_lp_pessimistic | -66.73 | 444.98 | 186.0 |
-| C | 0.07 | perfect_foresight_lp | not run (unbounded LP) | n/a | n/a |
+| C | 0.07 | perfect_foresight_lp | -103.63 | 481.88 | 187.4 |
 | D | 0.01 | no_battery | 426.44 | 0.00 | 0.0 |
 | D | 0.01 | self_consumption | 213.77 | 212.67 | 81.4 |
 | D | 0.01 | ems_lp | -300.63 | 727.07 | 222.1 |
