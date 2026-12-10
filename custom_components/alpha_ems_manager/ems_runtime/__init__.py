@@ -7,7 +7,12 @@ from .hooks import (
     register_finalised_quarter,
     register_refresh,
 )
-from .learned import learn_battery, persist_learned, schedule_battery_learning
+from .learned import (
+    learn_battery,
+    persist_learned,
+    schedule_battery_learning,
+    teach_load,
+)
 from .shadow import live_targets, run_shadow, sync_fallback_issues
 
 __all__ = [
@@ -22,4 +27,5 @@ __all__ = [
     "run_shadow",
     "schedule_battery_learning",
     "sync_fallback_issues",
+    "teach_load",
 ]

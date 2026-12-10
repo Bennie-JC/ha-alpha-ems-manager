@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+from datetime import tzinfo
 from typing import Any
 
 from homeassistant.util import dt as dt_util
@@ -11,6 +12,8 @@ from homeassistant.util import dt as dt_util
 from ..battery_history import samples_from_records
 from ..const import EMS_STORE_DATA_KEY
 from ..ems.forecast.battery_learn import BatteryEstimate, estimate
+from ..ems.forecast.load import BiasCorrectedLoadForecaster
+from ..ems_history import FixedSeriesForecaster
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -61,3 +64,35 @@ async def learn_battery(coord: Any) -> None:
         coord.learned_battery = result
     except Exception as err:
         _LOGGER.debug("battery learning skipped: %s", err)
+
+
+def teach_load(
+    coord: Any,
+    result: Any,
+    ev_kwh: float | None,
+    ev_expected: bool,
+    tz: tzinfo,
+) -> None:
+    """Teach the EMS-NG load learner one realised quarter; never raises."""
+    try:
+        issued = coord._ems_issued_load.get(result.start_utc)
+        if issued is None or result.energy_kwh is None:
+            return
+        if ev_expected and ev_kwh is None:
+            return
+        actual = max(result.energy_kwh - (ev_kwh or 0.0), 0.0)
+        state = coord.ems_learned.load
+        if state:
+            learner = BiasCorrectedLoadForecaster.from_state(
+                state, FixedSeriesForecaster(None)
+            )
+        else:
+            learner = BiasCorrectedLoadForecaster(FixedSeriesForecaster(None))
+        learner.record(result.start_utc.astimezone(tz), actual, issued)
+        coord.ems_learned = dataclasses.replace(
+            coord.ems_learned, load=learner.to_state()
+        )
+    except Exception as err:
+        _LOGGER.warning(
+            "EMS load learner update failed (%s: %s)", type(err).__name__, err
+        )
