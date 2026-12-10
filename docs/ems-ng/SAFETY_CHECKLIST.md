@@ -46,6 +46,7 @@ solcast_source.py::read_forecast::async_call service read-only query action with
 storage.py::LearningStore.async_remove::async_remove storage method sharing the name; deletes our own store on entry removal
 storage.py::LearningStore.async_save_now::async_save storage immediate write of our own learning store
 storage.py::LearningStore.schedule_save::async_delay_save storage delayed write of our own learning store
+weather_source.py::_get_forecasts::async_call service read-only query action with return_response; no state change; only the weather domain and get_forecasts
 -->
 
 `ems/`, `ems_runtime/` and `ems_runner.py` have no `service` site. A `Store` import is allowed
