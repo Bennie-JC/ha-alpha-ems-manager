@@ -30,9 +30,10 @@ def _lerp(a: float | None, b: float | None, frac: float) -> float | None:
 def hourly_to_quarters(
     points: Sequence[WeatherPoint], start: datetime, steps: int
 ) -> tuple[QuarterWeather, ...]:
-    """Return ``steps`` quarter values at ``start + 15 min * i`` (UTC; absolute time, so DST-safe).
+    """Return ``steps`` quarter values at ``start + 15 min * i``.
 
-    ``start`` must be timezone-aware (a quarter boundary). A quarter is
+    Times are returned in UTC (absolute steps, DST-safe). ``start`` must be
+    timezone-aware (a quarter boundary). A quarter is
     interpolated only between two neighbouring points at most
     ``MAX_INTERPOLATION_GAP_H`` hours apart; before the first point, after
     the last point or inside a larger gap its fields are ``None``. A field
