@@ -1553,6 +1553,8 @@ class LiveSelector:
         #: ``select``, also when the LP chose itself but had no charge row to
         #: publish (``source`` is then ``dp``). Read by the insight snapshot.
         self.chosen: str = SOURCE_DP
+        #: ``chosen`` as of the last logged (or first stored) ``select``.
+        self._logged_choice: str | None = None
         #: Read-only for the publish site: True while the chosen strategy is
         #: ``alphaess_own``, when no new plan or target may be admitted.
         self.own_mode_active: bool = False
@@ -1578,6 +1580,50 @@ class LiveSelector:
         return outcome, now
 
     def select(
+        self,
+        steering: object,
+        outcome: PlannerOutcome | None,
+        legacy: tuple[dict[str, Any], ...],
+        now: datetime,
+        reserve_floor_kwh: float = 0.0,
+        previous: Mapping[Any, dict[str, Any]] | None = None,
+        revision: Any = None,
+        allow_grid_charging: bool = True,
+        guard: InputGuard | None = None,
+    ) -> tuple[dict[str, Any], ...]:
+        """Run ``_select`` and log one INFO line when the chosen source changed."""
+        try:
+            return self._select(
+                steering,
+                outcome,
+                legacy,
+                now,
+                reserve_floor_kwh,
+                previous,
+                revision,
+                allow_grid_charging,
+                guard,
+            )
+        finally:
+            self._log_source_change()
+
+    def _log_source_change(self) -> None:
+        """Compare ``chosen`` with the previous call; never raises."""
+        try:
+            old, new = self._logged_choice, self.chosen
+            self._logged_choice = new
+            if old is not None and old != new:
+                _LOGGER.info(
+                    "EMS steering changed: %s -> %s (reason=%s, ok_streak=%s)",
+                    old,
+                    new,
+                    self.reason,
+                    self.chain.ok_streak,
+                )
+        except Exception:  # pragma: no cover - logging must not affect steering
+            pass
+
+    def _select(
         self,
         steering: object,
         outcome: PlannerOutcome | None,
