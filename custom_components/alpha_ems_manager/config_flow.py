@@ -77,7 +77,9 @@ from .const import (
     CONF_EV_POWER_MAX_W,
     CONF_EV_POWER_MIN_W,
     CONF_EV_REQUIRED_ENERGY_KWH,
+    CONF_EXPORT_FLOOR_EUR_KWH,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
+    CONF_FEED_IN_FEE_EUR_KWH,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
@@ -126,7 +128,9 @@ from .const import (
     DEFAULT_EV_POWER_MAX_W,
     DEFAULT_EV_POWER_MIN_W,
     DEFAULT_EV_REQUIRED_ENERGY_KWH,
+    DEFAULT_EXPORT_FLOOR_EUR_KWH,
     DEFAULT_EXPORT_TAX_REFUND_EUR_KWH,
+    DEFAULT_FEED_IN_FEE_EUR_KWH,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     DEFAULT_GRID_POWER_SIGN,
@@ -659,6 +663,20 @@ def _economics_schema(
                 default=current(
                     CONF_EXPORT_TAX_REFUND_EUR_KWH, DEFAULT_EXPORT_TAX_REFUND_EUR_KWH
                 ),
+            ): _TARIFF_PRICE_SELECTOR,
+            # No default: a number box cannot hold an empty default. A cleared
+            # field vanishes from user_input; async_step_economics stores "".
+            vol.Optional(
+                CONF_EXPORT_FLOOR_EUR_KWH,
+                description={
+                    "suggested_value": current(
+                        CONF_EXPORT_FLOOR_EUR_KWH, DEFAULT_EXPORT_FLOOR_EUR_KWH
+                    )
+                },
+            ): _TARIFF_PRICE_SELECTOR,
+            vol.Required(
+                CONF_FEED_IN_FEE_EUR_KWH,
+                default=current(CONF_FEED_IN_FEE_EUR_KWH, DEFAULT_FEED_IN_FEE_EUR_KWH),
             ): _TARIFF_PRICE_SELECTOR,
             vol.Optional(
                 CONF_ENERGY_TAX_TABLE,
@@ -1307,6 +1325,8 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             errors = _validate_tariff(user_input)
             if not errors:
                 data = {**entry.options, **user_input}
+                if CONF_EXPORT_FLOOR_EUR_KWH not in user_input:
+                    data[CONF_EXPORT_FLOOR_EUR_KWH] = DEFAULT_EXPORT_FLOOR_EUR_KWH
                 data[CONF_TARIFF_RULES_FROM] = str(
                     data.get(CONF_TARIFF_RULES_FROM) or ""
                 ).strip()
