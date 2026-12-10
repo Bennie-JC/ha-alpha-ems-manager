@@ -27,7 +27,12 @@ CLASSES = {
     "async_fire": "event",
 }
 # async_write_ha_state only publishes entity state and is deliberately absent.
-STORE_MODULES = {"storage.py", "history_store.py", "ems_store.py"}
+STORE_MODULES = {
+    "storage.py",
+    "history_store.py",
+    "ems_store.py",
+    "ems_ledger_store.py",
+}
 BLOCK_RE = re.compile(r"<!-- write-sites\n(.*?)-->", re.S)
 RELEASE_GATE = (
     "A merge to `main` happens only after the director has explicitly approved "
@@ -153,10 +158,10 @@ def test_ems_and_runner_have_no_service_sites():
     assert offenders == []
 
 
-def test_only_the_adapter_and_solcast_call_services():
+def test_only_the_adapter_solcast_and_easee_call_services():
     sites, _ = scan(PACKAGE)
     modules = {i.split("::")[0] for i, c in sites if c == "service"}
-    assert modules == {"alphaess_adapter.py", "solcast_source.py"}
+    assert modules == {"alphaess_adapter.py", "solcast_source.py", "easee_write.py"}
 
 
 def test_store_is_imported_only_by_the_store_modules():

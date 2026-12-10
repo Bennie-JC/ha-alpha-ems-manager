@@ -14,6 +14,8 @@ keep it current.
 
 Write sites and the release gate: [`SAFETY_CHECKLIST.md`](SAFETY_CHECKLIST.md).
 
+Gates before the default steering may change: [`RELEASE_READINESS.md`](RELEASE_READINESS.md).
+
 ## Digital twin
 
 The digital twin lives in `experiments/twin/`: the privacy guard, east-west PV,

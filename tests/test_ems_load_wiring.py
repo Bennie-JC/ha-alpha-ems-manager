@@ -93,7 +93,7 @@ def test_empty_state_equals_baseline_exactly():
     plain = SimpleNamespace(config=_coordinator().config)
     old = ems_runner.snapshot_from_refresh(plain, NOW, view)  # 3 args, no learner
     assert snap.load_forecast == old.load_forecast
-    assert sources == {"load": "legacy"}
+    assert sources == {"load": "legacy", "pv": "legacy"}
 
 
 def test_too_few_samples_stay_legacy():

@@ -78,6 +78,9 @@ class AircoLoad:
     slack_penalty_eur_per_c: float = 1000.0
     step_hours: float = 0.25
     name: str = "airco"
+    # Optional per-step mode gating; None keeps both modes allowed everywhere.
+    heat_allowed: tuple[bool, ...] | None = None
+    cool_allowed: tuple[bool, ...] | None = None
     spec: LoadSpec = field(init=False)
     cop_heat: tuple[float, ...] = field(init=False)
     cop_cool: tuple[float, ...] = field(init=False)
@@ -96,6 +99,16 @@ class AircoLoad:
             )
         for i, v in enumerate(t_out):
             _finite(f"t_out_c[{i}]", v)
+        for nm, gate in (
+            ("heat_allowed", self.heat_allowed),
+            ("cool_allowed", self.cool_allowed),
+        ):
+            if gate is not None:
+                if len(gate) != self.steps:
+                    raise ValueError(
+                        f"{nm} must have {self.steps} entries, got {len(gate)}"
+                    )
+                object.__setattr__(self, nm, tuple(bool(v) for v in gate))
         for nm in ("start_temp_c", "a", "b", "c", "t_min_c", "t_max_c"):
             _finite(nm, getattr(self, nm))
         _finite("slack_penalty_eur_per_c", self.slack_penalty_eur_per_c)
@@ -143,9 +156,19 @@ class AircoLoad:
         inf = float("inf")
         qmax = lambda cops: [self.power_max_kw * cops[t] for t in range(n)]  # noqa: E731
         temp = [(self.start_temp_c, self.start_temp_c)] + [(-inf, inf)] * n
+        heat = qmax(self.cop_heat)
+        cool = qmax(self.cop_cool)
+        if self.heat_allowed is not None:
+            heat = [
+                q if ok else 0.0 for q, ok in zip(heat, self.heat_allowed, strict=True)
+            ]
+        if self.cool_allowed is not None:
+            cool = [
+                q if ok else 0.0 for q, ok in zip(cool, self.cool_allowed, strict=True)
+            ]
         return (
-            [(0.0, q) for q in qmax(self.cop_heat)]
-            + [(0.0, q) for q in qmax(self.cop_cool)]
+            [(0.0, q) for q in heat]
+            + [(0.0, q) for q in cool]
             + temp
             + [(0.0, inf)] * (n + 1)
         )

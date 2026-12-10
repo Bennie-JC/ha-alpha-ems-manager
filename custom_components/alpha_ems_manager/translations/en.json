@@ -114,7 +114,8 @@
       "min_soc_not_below_max": "The minimum state of charge must leave some usable energy, so it has to be below 100 %.",
       "ev_power_min_above_max": "The minimum charge power cannot be higher than the maximum.",
       "invalid_date": "Enter the date as YYYY-MM-DD, or leave it empty.",
-      "invalid_tax": "Taxes must be finite numbers of zero or more."
+      "invalid_tax": "Taxes must be finite numbers of zero or more.",
+      "airco_cool_below_heat": "The cooling temperature cannot be lower than the heating temperature."
     },
     "step": {
       "init": {
@@ -125,7 +126,8 @@
           "battery": "Battery planning",
           "control": "Control",
           "economics": "Economics",
-          "ev": "EV charging"
+          "ev": "EV charging",
+          "energy": "Energy dashboard"
         }
       },
       "sources": {
@@ -192,14 +194,26 @@
           "grid_charge_budget_kwh": "Grid energy budget per charge run",
           "control_execution_enabled": "Allow Alpha EMS to send commands",
           "steering": "Who steers",
-          "pv_curtail_supported": "PV curtailment supported"
+          "pv_curtail_supported": "PV curtailment supported",
+          "airco_planning_enabled": "Plan the airco (shadow)",
+          "airco_outdoor_temperature_entity": "Airco outdoor temperature entity",
+          "airco_indoor_temperature_entity": "Airco indoor temperature entity",
+          "airco_power_max_kw": "Airco maximum electrical power",
+          "airco_heat_below_c": "Heat below outdoor temperature",
+          "airco_cool_above_c": "Cool above outdoor temperature"
         },
         "data_description": {
           "control_export_margin_percent": "How far below your current house load a discharge command must stay, in percent. A forced discharge sets the battery's rate, so anything the house cannot use goes out to the grid -- and the inverter's own feed-in limit does not apply to it. If a command would exceed this, the whole command is refused rather than made smaller.",
           "grid_charge_budget_kwh": "A commissioning limit on how much energy one charge run may buy from the grid, in kilowatt-hours. Leave it at zero to switch the limit off -- zero means no extra limit, not a ban on charging. The plan's own expected grid contribution is always the real ceiling; this can only ever stop a run earlier, which is what makes it useful for a first supervised run. Energy the sun puts into the battery does not count against it.",
           "control_execution_enabled": "Your consent for Alpha EMS to write to the inverter. It is one of two things that must both be true, and it is the only one you control: this release also holds the final step closed in its own code, so turning this on does not by itself make anything happen. Set the Control Mode entity to Shadow to watch what would have been sent.",
           "steering": "The planner that decides what the battery does. Legacy DP is the existing planner (default). EMS LP is the new shared optimizer. AlphaESS own mode leaves steering to the inverter's own mode. This is separate from the Control Mode entity, which only decides whether commands may be sent.",
-          "pv_curtail_supported": "Turn on if your inverter can curtail PV output. It only affects the shadow plan (the new optimizer's comparison run); the legacy planner never reads it. Default off."
+          "pv_curtail_supported": "Turn on if your inverter can curtail PV output. It only affects the shadow plan (the new optimizer's comparison run); the legacy planner never reads it. Default off.",
+          "airco_planning_enabled": "Off by default. Adds the airco to the shadow plan only; nothing is ever sent to the airco. Needs a local outdoor temperature entity.",
+          "airco_outdoor_temperature_entity": "A local sensor or weather entity with the outdoor temperature. Read locally, no external service. Default empty.",
+          "airco_indoor_temperature_entity": "Optional indoor temperature sensor. Without it the plan starts from 22 °C.",
+          "airco_power_max_kw": "Maximum electrical power of the airco in kW (0.5 to 10, default 2.0).",
+          "airco_heat_below_c": "The airco heats when the outdoor temperature is below this value (default 14 °C).",
+          "airco_cool_above_c": "The airco cools when the outdoor temperature is above this value (default 18 °C). Must not be below the heating value; in between the airco is idle."
         }
       },
       "economics": {
@@ -244,6 +258,9 @@
           "ev_required_energy_kwh": "Required energy",
           "ev_power_min_w": "Minimum charge power",
           "ev_power_max_w": "Maximum charge power",
+          "ev_control_enabled": "Allow EV charger control",
+          "ev_charger_device": "Charger device",
+          "ev_max_current_a": "Maximum charge current",
           "boiler_forecast_enabled": "Include boiler forecast"
         },
         "data_description": {
@@ -253,7 +270,21 @@
           "ev_required_energy_kwh": "The energy, in kWh, the vehicle needs by the departure time.",
           "ev_power_min_w": "The lowest power the charger can deliver while charging, in W.",
           "ev_power_max_w": "The highest power the charger can deliver, in W.",
+          "ev_control_enabled": "Off by default. When on, and only in active control mode, the planned EV limit is sent to the charger device with one service call per changed limit. This release does not enable it.",
+          "ev_charger_device": "The Easee charger device that receives the circuit dynamic limit. Optional; without it nothing is sent.",
+          "ev_max_current_a": "The ceiling, in A per phase, of any current sent to the charger.",
           "boiler_forecast_enabled": "Off by default. Adds the boiler's forecast electricity use to the house load. Forecast only: the boiler is never steered."
+        }
+      },
+      "energy": {
+        "title": "Energy dashboard",
+        "description": "Classify the devices of your Home Assistant energy dashboard. Devices by number:\n{devices}\n\nWithout an energy dashboard configuration there is nothing to classify and nothing is saved.",
+        "data": {
+          "energy_prefill_sources": "Fill empty sources from the energy dashboard",
+          "device_role": "Role of this device"
+        },
+        "data_description": {
+          "energy_prefill_sources": "Off by default. When on, the grid, PV and battery power sensors of the energy dashboard are stored in source fields that are still empty. Existing values are never replaced."
         }
       }
     }
@@ -277,6 +308,16 @@
         "ems_lp": "EMS LP optimizer",
         "alphaess_own": "AlphaESS own mode"
       }
+    },
+    "device_role": {
+      "options": {
+        "base": "Base load",
+        "airco": "Air conditioner",
+        "boiler": "Boiler",
+        "ev": "EV charger",
+        "deferrable": "Deferrable load",
+        "ignore": "Ignore"
+      }
     }
   },
   "exceptions": {
@@ -297,7 +338,6 @@
     },
     "sensor": {
       "ng_decision_reason": {
-        "name": "Decision reason",
         "state": {
           "charge_cheap_vs_future": "Charging: the price is low compared to the expected future value",
           "charge_pv_surplus": "Charging from surplus solar power",
@@ -357,7 +397,6 @@
         }
       },
       "ng_next_action": {
-        "name": "Next action",
         "state": {
           "charge": "Charge",
           "discharge": "Discharge",
@@ -365,17 +404,7 @@
           "curtail": "Curtail"
         }
       },
-      "ng_plan_horizon": {
-        "name": "Plan horizon"
-      },
-      "ng_plan_net_cost": {
-        "name": "Plan net cost"
-      },
-      "ng_solve_time": {
-        "name": "Solve time"
-      },
       "ng_active_strategy": {
-        "name": "Active strategy",
         "state": {
           "lp": "LP optimizer",
           "dp": "Legacy DP planner",
@@ -384,19 +413,12 @@
         }
       },
       "ng_fallback_reason": {
-        "name": "Fallback reason",
         "state": {
           "solver_failed": "Solver failed",
           "solver_timeout": "Solver timed out",
           "inputs_missing": "Inputs missing",
           "not_configured": "Not configured"
         }
-      },
-      "ng_net_return_today": {
-        "name": "Net return today"
-      },
-      "ng_net_return_month": {
-        "name": "Net return this month"
       }
     }
   },

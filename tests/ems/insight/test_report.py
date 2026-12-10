@@ -74,3 +74,19 @@ def test_strings_outside_the_closed_enums_are_dropped() -> None:
     assert out["fallback_reason"] is None
     assert out["missed"] == {"lost_eur": None, "bound_label": None}
     assert not any(_ENTITY_ID.match(s) for s in _strings(out))
+
+
+def test_curtailment_key_is_none_without_the_argument() -> None:
+    assert insight_report(None, None, None, None)["curtailment"] is None
+
+
+def test_curtailment_is_always_marked_not_executable() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.missed import CurtailValue
+
+    out = insight_report(None, None, None, None, curtail=CurtailValue(1.5, 3.0))
+    assert out["curtailment"] == {
+        "eur": 1.5,
+        "kwh_curtailed": 3.0,
+        "executable": False,
+    }
+    json.dumps(out)

@@ -37,6 +37,12 @@ from homeassistant.helpers import selector
 from .const import (
     BATTERY_MAX_SOC_PERCENT,
     BATTERY_SIGN_OPTIONS,
+    CONF_AIRCO_COOL_ABOVE_C,
+    CONF_AIRCO_HEAT_BELOW_C,
+    CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY,
+    CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY,
+    CONF_AIRCO_PLANNING_ENABLED,
+    CONF_AIRCO_POWER_MAX_KW,
     CONF_ALLOW_BATTERY_EXPORT,
     CONF_ALLOW_GRID_CHARGING,
     CONF_BATTERY_CAPACITY_KWH,
@@ -55,9 +61,14 @@ from .const import (
     CONF_CONTROL_EXECUTION_ENABLED,
     CONF_CONTROL_EXPORT_MARGIN_PERCENT,
     CONF_DAILY_HOUSE_LOAD_ENTITY,
+    CONF_DEVICE_ROLES,
+    CONF_ENERGY_PREFILL_SOURCES,
     CONF_ENERGY_TAX_EUR_KWH,
+    CONF_EV_CHARGER_DEVICE,
     CONF_EV_CHARGER_ENTITY,
+    CONF_EV_CONTROL_ENABLED,
     CONF_EV_DEPARTURE_TIME,
+    CONF_EV_MAX_CURRENT_A,
     CONF_EV_PLANNING_ENABLED,
     CONF_EV_POWER_ENTITY,
     CONF_EV_POWER_MAX_W,
@@ -84,6 +95,10 @@ from .const import (
     CONF_USE_PV_FORECAST,
     CONFIG_ENTRY_MINOR_VERSION,
     CONFIG_ENTRY_VERSION,
+    DEFAULT_AIRCO_COOL_ABOVE_C,
+    DEFAULT_AIRCO_HEAT_BELOW_C,
+    DEFAULT_AIRCO_PLANNING_ENABLED,
+    DEFAULT_AIRCO_POWER_MAX_KW,
     DEFAULT_ALLOW_BATTERY_EXPORT,
     DEFAULT_ALLOW_GRID_CHARGING,
     DEFAULT_BATTERY_MIN_SOC_PERCENT,
@@ -94,7 +109,9 @@ from .const import (
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
     DEFAULT_ENERGY_TAX_EUR_KWH,
+    DEFAULT_EV_CONTROL_ENABLED,
     DEFAULT_EV_DEPARTURE_TIME,
+    DEFAULT_EV_MAX_CURRENT_A,
     DEFAULT_EV_PLANNING_ENABLED,
     DEFAULT_EV_POWER_MAX_W,
     DEFAULT_EV_POWER_MIN_W,
@@ -108,21 +125,25 @@ from .const import (
     DEFAULT_PV_CURTAIL_SUPPORTED,
     DEFAULT_STEERING,
     DEFAULT_TARIFF_RULES_FROM,
+    DEVICE_ROLES,
     DOMAIN,
     DOMAIN_FRANK,
     DOMAIN_SOLCAST,
     GRID_SIGN_OPTIONS,
+    MAX_AIRCO_POWER_MAX_KW,
     MAX_BATTERY_CAPACITY_KWH,
     MAX_BATTERY_INVESTMENT_EUR,
     MAX_BATTERY_POWER_KW,
     MAX_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     MAX_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     MAX_CONTROL_EXPORT_MARGIN_PERCENT,
+    MAX_EV_CURRENT_A,
     MAX_EV_POWER_W,
     MAX_EV_REQUIRED_ENERGY_KWH,
     MAX_GRID_CHARGE_BUDGET_KWH,
     MAX_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     MAX_MINIMUM_TRADE_GAIN_EUR,
+    MIN_AIRCO_POWER_MAX_KW,
     MIN_BATTERY_CAPACITY_KWH,
     MIN_BATTERY_POWER_KW,
     MIN_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
@@ -134,6 +155,7 @@ from .const import (
     STEERING_OPTIONS,
 )
 from .ems.tariffs.from_options import options_from_mapping
+from .energy_adapter import async_read_energy_prefs
 from .solcast_source import discover as discover_solcast
 from .solcast_source import read_facts
 from .validation import (
@@ -307,9 +329,55 @@ def _control_schema(
                     current(CONF_PV_CURTAIL_SUPPORTED, DEFAULT_PV_CURTAIL_SUPPORTED)
                 ),
             ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_AIRCO_PLANNING_ENABLED,
+                default=bool(
+                    current(CONF_AIRCO_PLANNING_ENABLED, DEFAULT_AIRCO_PLANNING_ENABLED)
+                ),
+            ): selector.BooleanSelector(),
+            vol.Optional(
+                CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY,
+                description={
+                    "suggested_value": current(CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY)
+                },
+            ): selector.EntitySelector(
+                selector.EntitySelectorConfig(
+                    domain=[Platform.SENSOR, Platform.WEATHER]
+                )
+            ),
+            vol.Optional(
+                CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY,
+                description={
+                    "suggested_value": current(CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY)
+                },
+            ): selector.EntitySelector(
+                selector.EntitySelectorConfig(domain=Platform.SENSOR)
+            ),
+            vol.Required(
+                CONF_AIRCO_POWER_MAX_KW,
+                default=current(CONF_AIRCO_POWER_MAX_KW, DEFAULT_AIRCO_POWER_MAX_KW),
+            ): _number_selector(
+                minimum=MIN_AIRCO_POWER_MAX_KW,
+                maximum=MAX_AIRCO_POWER_MAX_KW,
+                step=0.1,
+                unit="kW",
+            ),
+            vol.Required(
+                CONF_AIRCO_HEAT_BELOW_C,
+                default=current(CONF_AIRCO_HEAT_BELOW_C, DEFAULT_AIRCO_HEAT_BELOW_C),
+            ): _number_selector(minimum=-40.0, maximum=60.0, step=0.5, unit="°C"),
+            vol.Required(
+                CONF_AIRCO_COOL_ABOVE_C,
+                default=current(CONF_AIRCO_COOL_ABOVE_C, DEFAULT_AIRCO_COOL_ABOVE_C),
+            ): _number_selector(minimum=-40.0, maximum=60.0, step=0.5, unit="°C"),
         }
     )
 
+
+_AIRCO_OPTIONAL_ENTITY_KEYS = (
+    CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY,
+    CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY,
+)
 
 _TRADE_GAIN_SELECTOR = _number_selector(
     minimum=MIN_MINIMUM_TRADE_GAIN_EUR,
@@ -404,6 +472,22 @@ def _ev_schema(
                 CONF_EV_POWER_MAX_W,
                 default=current(CONF_EV_POWER_MAX_W, DEFAULT_EV_POWER_MAX_W),
             ): _number_selector(minimum=0.0, maximum=MAX_EV_POWER_W, step=50, unit="W"),
+            vol.Required(
+                CONF_EV_CONTROL_ENABLED,
+                default=current(CONF_EV_CONTROL_ENABLED, DEFAULT_EV_CONTROL_ENABLED),
+            ): selector.BooleanSelector(),
+            vol.Optional(
+                CONF_EV_CHARGER_DEVICE,
+                description={"suggested_value": current(CONF_EV_CHARGER_DEVICE, None)},
+            ): selector.DeviceSelector(
+                selector.DeviceSelectorConfig(integration="easee")
+            ),
+            vol.Required(
+                CONF_EV_MAX_CURRENT_A,
+                default=current(CONF_EV_MAX_CURRENT_A, DEFAULT_EV_MAX_CURRENT_A),
+            ): _number_selector(
+                minimum=6.0, maximum=MAX_EV_CURRENT_A, step=1, unit="A"
+            ),
             vol.Required(
                 CONF_BOILER_FORECAST_ENABLED,
                 default=current(
@@ -997,7 +1081,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         """Offer the three groups of options."""
         return self.async_show_menu(
             step_id="init",
-            menu_options=["sources", "battery", "control", "economics", "ev"],
+            menu_options=["sources", "battery", "control", "economics", "ev", "energy"],
         )
 
     async def async_step_control(
@@ -1014,16 +1098,101 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         def current(key: str, default: Any = None) -> Any:
             return entry.options.get(key, entry.data.get(key, default))
 
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(
-                title="", data={**entry.options, **user_input}
-            )
+            heat = user_input.get(CONF_AIRCO_HEAT_BELOW_C, DEFAULT_AIRCO_HEAT_BELOW_C)
+            cool = user_input.get(CONF_AIRCO_COOL_ABOVE_C, DEFAULT_AIRCO_COOL_ABOVE_C)
+            if cool < heat:
+                errors[CONF_AIRCO_COOL_ABOVE_C] = "airco_cool_below_heat"
+            else:
+                # An emptied optional entity selector is absent from the input:
+                # drop the stored value so the entity can be cleared.
+                kept = {
+                    k: v
+                    for k, v in entry.options.items()
+                    if k not in _AIRCO_OPTIONAL_ENTITY_KEYS or k in user_input
+                }
+                return self.async_create_entry(title="", data={**kept, **user_input})
 
         return self.async_show_form(
             step_id="control",
             data_schema=self.add_suggested_values_to_schema(
                 _control_schema(current), user_input
             ),
+            errors=errors,
+        )
+
+    async def async_step_energy(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Classify the energy-dashboard devices and optionally prefill sources.
+
+        Reads the dashboard through the adapter. Only ``device_roles``, the
+        prefill flag and (when the flag is on) *empty* source keys are written;
+        every other option survives, and stored roles for statistic ids that are
+        no longer on the dashboard are kept.
+        """
+        entry = self.config_entry
+        proposal = await async_read_energy_prefs(self.hass)
+        devices = tuple(proposal.devices) if proposal is not None else ()
+        stored = entry.options.get(CONF_DEVICE_ROLES)
+        stored = dict(stored) if isinstance(stored, dict) else {}
+
+        if user_input is not None:
+            if proposal is None:
+                return self.async_create_entry(title="", data=dict(entry.options))
+            roles = dict(stored)
+            for index, device in enumerate(devices):
+                role = user_input.get(f"device_{index}")
+                if role in DEVICE_ROLES:
+                    roles[device.stat_consumption] = role
+            prefill = bool(user_input.get(CONF_ENERGY_PREFILL_SOURCES, False))
+            data = {
+                **entry.options,
+                CONF_DEVICE_ROLES: roles,
+                CONF_ENERGY_PREFILL_SOURCES: prefill,
+            }
+            if prefill:
+                battery = proposal.battery_discharge or proposal.battery_charge
+                found = {
+                    CONF_GRID_POWER_ENTITY: proposal.grid_import,
+                    CONF_PV_POWER_ENTITY: proposal.pv,
+                    CONF_BATTERY_POWER_ENTITY: battery,
+                }
+                for key, flow in found.items():
+                    if flow is None or not flow.power:
+                        continue
+                    if not entry.options.get(key) and not entry.data.get(key):
+                        data[key] = flow.power
+            return self.async_create_entry(title="", data=data)
+
+        fields: dict[Any, Any] = {
+            vol.Optional(
+                CONF_ENERGY_PREFILL_SOURCES,
+                default=bool(entry.options.get(CONF_ENERGY_PREFILL_SOURCES, False)),
+            ): selector.BooleanSelector()
+        }
+        for index, device in enumerate(devices):
+            role = stored.get(device.stat_consumption, "base")
+            if role not in DEVICE_ROLES:
+                role = "ignore"
+            fields[vol.Optional(f"device_{index}", default=role)] = (
+                selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=list(DEVICE_ROLES),
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                        translation_key="device_role",
+                    )
+                )
+            )
+        listing = "\n".join(
+            f"- device_{i}: {d.name or d.stat_consumption}"
+            for i, d in enumerate(devices)
+        )
+        return self.async_show_form(
+            step_id="energy",
+            data_schema=vol.Schema(fields),
+            description_placeholders={"devices": listing or "-"},
         )
 
     async def async_step_ev(

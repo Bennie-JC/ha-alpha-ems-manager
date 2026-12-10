@@ -24,6 +24,7 @@ from custom_components.alpha_ems_manager.ems.insight.comparison import (
 )
 from custom_components.alpha_ems_manager.ems.insight.missed import (
     StepActual,
+    curtailment_value,
     missed_value,
     plan_to_flows,
 )
@@ -55,7 +56,7 @@ def _actuals(imp=IMP, load=LOAD):
     ]
 
 
-def _make(actuals, soc0, min_end, wear=0.0):
+def _make(actuals, soc0, min_end, allow_curtail=False, wear=0.0):
     n = len(actuals)
     assert min_end >= 0
     return Problem(
@@ -66,7 +67,7 @@ def _make(actuals, soc0, min_end, wear=0.0):
         load_kwh=[a.load_kwh for a in actuals],
         pv_kwh=[a.pv_kwh for a in actuals],
         battery=replace(BATT, wear_eur_per_dc_kwh=wear),
-        inverter=INV,
+        inverter=replace(INV, curtail_supported=allow_curtail),
         soc0_kwh=soc0,
         terminal=_floor(min_end),
     )
@@ -159,3 +160,49 @@ def test_length_mismatch_raises() -> None:
     actuals = _actuals()
     with pytest.raises(ValueError, match="same number"):
         missed_value(_hold_run(actuals[:-1]), actuals, _make, 0.0, 0.0, True)
+
+
+def _pv_actuals(exp_price):
+    # PV surplus with no load: exports earn exp_price per kWh.
+    return [
+        StepActual(T0 + timedelta(minutes=15 * i), 0.0, 1.0, 0.30, exp_price)
+        for i in range(6)
+    ]
+
+
+def test_curtailment_value_positive_with_negative_export_prices() -> None:
+    actuals = _pv_actuals(-0.10)
+    val = curtailment_value(actuals, 1.0, 1.0, _make)
+    assert val.eur > 0
+    assert val.kwh_curtailed > 0
+    assert val.executable is False
+
+
+def test_curtailment_value_zero_with_positive_export_prices() -> None:
+    val = curtailment_value(_pv_actuals(0.05), 1.0, 1.0, _make)
+    assert val.eur == 0.0
+    assert val.kwh_curtailed == 0.0
+    assert val.executable is False
+
+
+def test_curtailment_replays_end_at_or_above_the_floor() -> None:
+    seen = []
+
+    def spy(actuals, soc0, min_end, allow_curtail):
+        seen.append((min_end, allow_curtail))
+        return _make(actuals, soc0, min_end, allow_curtail)
+
+    curtailment_value(_pv_actuals(-0.10), 1.0, 1.5, spy)
+    assert seen == [(1.5, False), (1.5, True)]
+
+    def no_floor(actuals, soc0, min_end, allow_curtail):
+        return replace(_make(actuals, soc0, 1.0, allow_curtail), terminal=None)
+
+    with pytest.raises(ValueError, match="min_end_soc_kwh"):
+        curtailment_value(_pv_actuals(0.05), 0.0, 1.0, no_floor)
+
+
+def test_make_default_builds_the_same_problem() -> None:
+    actuals = _actuals()
+    assert _make(actuals, SOC0, SOC0) == _make(actuals, SOC0, SOC0, False)
+    assert _make(actuals, SOC0, SOC0, True).inverter.curtail_supported is True

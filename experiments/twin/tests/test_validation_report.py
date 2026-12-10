@@ -122,3 +122,81 @@ def test_template_and_fixture_hold_no_private_markers():
     text = (root / "docs/ems-ng/VALIDATION_REPORT_TEMPLATE.md").read_text()
     assert not HEX.search(text)
     assert "sensor." not in text and "sensor." not in FIX.read_text()
+
+
+REALIZED = Path(__file__).parent / "fixtures" / "realized_monthly_example.json"
+
+
+def run_realized(agg, tmp_path, realized, name="rr.md"):
+    src = tmp_path / "in.json"
+    src.write_text(json.dumps(agg))
+    rel = tmp_path / "realized.json"
+    rel.write_text(realized if isinstance(realized, str) else json.dumps(realized))
+    out = tmp_path / name
+    return vr.main(["--in", str(src), "--out", str(out), "--realized", str(rel)]), out
+
+
+def test_realized_section_with_option(agg, tmp_path):
+    rc, out = run_realized(agg, tmp_path, json.loads(REALIZED.read_text()))
+    assert rc == 0
+    text = out.read_text()
+    assert "## Twin vs. realized\n" in text
+    assert "Not provided" not in text
+    assert "| 1 | 29 | 7.50 | yes |" in text  # 32.25 vs 30.0
+    assert "| 2 | 30 | -12.50 | yes |" in text  # 31.5 vs 36.0
+    assert "| 3 |" not in text.split("## Twin vs. realized")[1].split("## Caveats")[0]  # thin month hidden
+    assert "| 4 | 29 | n/a | n/a |" in text
+    assert "Reported only, not judged." in text
+    assert len(re.findall(r"^## ", text, re.M)) == len(vr.SECTIONS) + 1
+
+
+def test_realized_section_not_provided_without_option(agg, tmp_path):
+    rc, out = run(agg, tmp_path)
+    assert "Not provided (no `--realized` input)." in out.read_text()
+
+
+def test_realized_numbers_are_derived(agg):
+    rel = json.loads(REALIZED.read_text())
+    text = vr.render(agg, rel)
+    sec = text.split("## Twin vs. realized")[1].split("## Caveats")[0]
+    nums = vr.numbers_of(agg, rel)["realized"]
+    allowed = {float(nums["margin"] * 100), float(nums["mape_pct"]), float(nums["bias_pct"]), float(nums["hidden_months"])}
+    for m in nums["months"]:
+        allowed |= {float(m["month_index"]), float(m["days"])} | ({m["deviation_pct"]} if "deviation_pct" in m else set())
+    found = {float(x) for x in re.findall(r"(?<![\w.])-?\d+(?:\.\d+)?(?![\w])", sec)}
+    assert found <= allowed
+
+
+REALIZED_BAD = {
+    "unknown_key": lambda d: d.update(extra_secret_key=1),
+    "row_key": lambda d: d["months"][0].update(extra_secret_key=1),
+    "twin_key": lambda d: d["months"][0].update(twin_eur=1.0),
+    "version": lambda d: d.update(schema_version=999),
+    "rows13": lambda d: d.update(months=[d["months"][0]] * 13),
+}
+
+
+@pytest.mark.parametrize("name", REALIZED_BAD)
+def test_invalid_realized_refused(agg, tmp_path, name):
+    rel = json.loads(REALIZED.read_text())
+    REALIZED_BAD[name](rel)
+    with pytest.raises(SystemExit) as e:
+        run_realized(agg, tmp_path, rel)
+    assert "extra_secret_key" not in str(e.value) and "999" not in str(e.value)
+    assert not (tmp_path / "rr.md").exists()
+
+
+def test_realized_not_json_refused(agg, tmp_path):
+    with pytest.raises(SystemExit):
+        run_realized(agg, tmp_path, "not json")
+    assert not (tmp_path / "rr.md").exists()
+
+
+def test_out_inside_repo_refused_with_realized(agg, tmp_path):
+    target = Path(vr.__file__).parent / "never_written.md"
+    src, rel = tmp_path / "in.json", tmp_path / "rel.json"
+    src.write_text(json.dumps(agg))
+    rel.write_text(REALIZED.read_text())
+    with pytest.raises(SystemExit):
+        vr.main(["--in", str(src), "--out", str(target), "--realized", str(rel)])
+    assert not target.exists()

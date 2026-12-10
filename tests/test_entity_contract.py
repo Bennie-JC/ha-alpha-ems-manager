@@ -215,7 +215,7 @@ CONTRACT: dict[str, dict[str, object]] = {
 
 
 def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
-    """Exactly the eighteen documented entities and the nine insight ones exist.
+    """Exactly the eighteen documented entities and the twelve insight ones exist.
 
     Covers both platforms, so the select is held to the same table as the
     sensors rather than being checked somewhere looser.
@@ -227,7 +227,7 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
         if entity.platform == DOMAIN
     }
     assert created == set(CONTRACT) | INSIGHT_ENTITIES
-    assert len(created) == len(CONTRACT) + len(INSIGHT_ENTITIES) == 27
+    assert len(created) == len(CONTRACT) + len(INSIGHT_ENTITIES) == 30
 
 
 #: The entity surface, phase by phase. Named rather than counted, so a new
@@ -562,3 +562,102 @@ def test_no_entity_exposes_a_large_array(hass: HomeAssistant) -> None:
             if isinstance(value, (list, tuple)):
                 assert len(value) <= 8, f"{entity_id}.{key} exposes {len(value)} items"
             assert not isinstance(value, dict), f"{entity_id}.{key} exposes a mapping"
+
+
+#: The twelve EMS-NG sensors: key, English object id, unit, device class and
+#: state class. Kept apart from ``CONTRACT`` so the phase tables above stay as
+#: they were; ``INSIGHT_ENTITIES`` already pins that exactly these exist.
+NG_CONTRACT: dict[str, dict[str, object]] = {
+    "ng_next_action": {
+        "entity_id": "sensor.alpha_ems_next_action",
+        "unit": None,
+        "device_class": "enum",
+        "state_class": None,
+    },
+    "ng_decision_reason": {
+        "entity_id": "sensor.alpha_ems_decision_reason",
+        "unit": None,
+        "device_class": "enum",
+        "state_class": None,
+    },
+    "ng_plan_horizon": {
+        "entity_id": "sensor.alpha_ems_plan_horizon",
+        "unit": "h",
+        "device_class": "duration",
+        "state_class": None,
+    },
+    "ng_plan_net_cost": {
+        "entity_id": "sensor.alpha_ems_plan_net_cost",
+        "unit": "€",
+        "device_class": "monetary",
+        "state_class": None,
+    },
+    "ng_solve_time": {
+        "entity_id": "sensor.alpha_ems_solve_time",
+        "unit": "ms",
+        "device_class": None,
+        "state_class": "measurement",
+    },
+    "ng_active_strategy": {
+        "entity_id": "sensor.alpha_ems_active_strategy",
+        "unit": None,
+        "device_class": "enum",
+        "state_class": None,
+    },
+    "ng_fallback_reason": {
+        "entity_id": "sensor.alpha_ems_fallback_reason",
+        "unit": None,
+        "device_class": "enum",
+        "state_class": None,
+    },
+    "ng_net_return_today": {
+        "entity_id": "sensor.alpha_ems_net_return_today",
+        "unit": "€",
+        "device_class": "monetary",
+        "state_class": "total",
+    },
+    "ng_net_return_month": {
+        "entity_id": "sensor.alpha_ems_net_return_this_month",
+        "unit": "€",
+        "device_class": "monetary",
+        "state_class": "total",
+    },
+    "ng_start_advice_time": {
+        "entity_id": "sensor.alpha_ems_start_advice",
+        "unit": None,
+        "device_class": "timestamp",
+        "state_class": None,
+    },
+    "ng_throughput_today": {
+        "entity_id": "sensor.alpha_ems_throughput_today",
+        "unit": "kWh",
+        "device_class": "energy",
+        "state_class": "total",
+    },
+    "ng_equivalent_cycles_today": {
+        "entity_id": "sensor.alpha_ems_equivalent_cycles_today",
+        "unit": "cycles",
+        "device_class": None,
+        "state_class": "total",
+    },
+}
+
+
+def test_ng_contract_covers_exactly_the_insight_sensors() -> None:
+    """The table below pins all twelve ``ng_*`` sensors and no other."""
+    assert len(NG_CONTRACT) == 12
+    assert {row["entity_id"] for row in NG_CONTRACT.values()} == INSIGHT_ENTITIES
+
+
+@pytest.mark.parametrize("key", sorted(NG_CONTRACT))
+def test_ng_registry_metadata(hass: HomeAssistant, key: str) -> None:
+    """Key, object id, unit, device class and state class of every ng sensor."""
+    expected = NG_CONTRACT[key]
+    entry = er.async_get(hass).async_get(str(expected["entity_id"]))
+    assert entry is not None
+    assert entry.unique_id == f"{entry.config_entry_id}_{key}"
+    assert entry.unit_of_measurement == expected["unit"]
+    assert entry.original_device_class == expected["device_class"]
+    state = hass.states.get(str(expected["entity_id"]))
+    assert state is not None
+    assert state.attributes.get("state_class") == expected["state_class"]

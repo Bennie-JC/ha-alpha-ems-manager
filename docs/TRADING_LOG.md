@@ -62,6 +62,14 @@ cannot change meaning later. Values: `economic_buy`, `coverage_buy`, `safety_buy
 `mixed_buy`, `economic_export`, `serve_load`, `unknown`. **`unknown` and `null` render
 no type segment at all** -- never the word "unknown".
 
+**The event is emitted under every steering mode** (`legacy_dp`, `ems_lp` and
+`alphaess_own`), so a log built on it keeps working after a switch to `ems_lp`. Under
+`ems_lp` each steered charge window is one campaign with a stable id (derived from its
+first steered quarter, so a re-plan of the same window opens no second campaign) and
+a planned end. LP charge campaigns are always classified `economic_buy`: LP rows carry
+no safety or coverage marker. Its `economic_buy_kwh` is the planned energy of the LP
+target and the other buy fields are `0.0`.
+
 ## Outcome mapping
 
 | `result` | action line | terminal line | reason shown |

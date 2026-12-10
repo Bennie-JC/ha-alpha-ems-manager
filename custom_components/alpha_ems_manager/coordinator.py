@@ -456,8 +456,11 @@ from .ems.forecast.load import (
 )
 from .ems.forecast.state import LearnedState
 from .ems.insight.snapshot import build_snapshot
-from .ems_history import issued_base_by_quarter
+from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
+from .ems_insight_inputs import capture_day_prices
+from .ems_ledger_store import LedgerStore
 from .ems_runner import (
+    SOURCE_LP,
     FallbackNotices,
     LiveSelector,
     RefreshView,
@@ -466,15 +469,21 @@ from .ems_runner import (
 )
 from .ems_runtime import (
     EmsHooks,
+    feed_weekly_ledger,
     fire_finalised_quarter,
     fire_refresh,
     learn_battery,
     live_targets,
     persist_learned,
+    register_finalised_quarter,
     run_shadow,
     schedule_battery_learning,
     sync_fallback_issues,
     teach_load,
+    teach_pv,
+)
+from .ems_runtime import (
+    missed as insight_missed,
 )
 from .ems_runtime import (
     quality as insight_quality,
@@ -1970,6 +1979,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Legacy baseline P50 per quarter start (UTC) as issued; lets a closed
         # quarter teach the EMS-NG load learner. Lost on restart, never guessed.
         self._ems_issued_load: dict[datetime, float] = {}
+        # The same for the legacy PV P50, teaching the PV correction.
+        self._ems_issued_pv: dict[datetime, float] = {}
         #: Forecast quality per closed local day (``QualityReport`` objects),
         #: read by diagnostics; ``_insight_day`` is the newest day seen so far.
         self.insight_reports: dict[str, Any] = {}
@@ -1980,6 +1991,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._lp_ran_this_refresh = False
         #: Listener registries for EMS-NG code; see ``ems_runtime.hooks``.
         self.ems_hooks = EmsHooks()
+        #: Weekly shadow ledger and its store; assigned at setup.
+        self.ledger: LedgerStore | None = None
+        register_finalised_quarter(self.ems_hooks, feed_weekly_ledger)
         #: The same, as remembered across a restart. Only the fields
         #: ``execution_revision`` compares, so a reboot does not announce every
         #: target it has been tracking for hours as brand new.
@@ -2376,6 +2390,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: allowed to move under a surviving instance and freezing it here would
         #: publish a stale word beside a live figure.
         self._campaign_classifications: dict[str, dict[str, Any]] = {}
+        #: LP charge campaigns' classification, layered over the legacy one.
+        self._lp_campaign_classifications: dict[str, dict[str, Any]] = {}
         #: The last public terminal, as published. Read by the result sensor, which
         #: therefore never re-derives it -- one derivation, one figure.
         self._last_campaign_result: dict[str, Any] | None = None
@@ -2517,6 +2533,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.price_forecasts: dict[date, PriceForecast] = {}
         #: UTC quarter start -> market price, last 14 days, in memory only.
         self.price_history: dict[datetime, float] = {}
+        #: Local day -> UTC quarter start -> (import, export) price, last 3 days,
+        #: in memory only; feeds the missed-value replay of a closed day.
+        self._day_prices: dict[date, dict[datetime, tuple[float, float]]] = {}
         self.price_capability = FrankCapability()
         self.price_options = FrankOptions(readable=False)
 
@@ -7133,7 +7152,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # instant: a campaign whose end moves is a different campaign.
             plan = self._plan
             self._campaign_planned_end_utc = (
-                None
+                self._published_campaign_end(current)
                 if plan is None or plan.campaign_id != current
                 else plan.campaign_end
             )
@@ -7181,6 +7200,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             plan = self._plan
             if plan is not None and plan.campaign_id == self._campaign_id:
                 self._campaign_planned_end_utc = plan.campaign_end
+            else:
+                self._campaign_planned_end_utc = self._published_campaign_end(
+                    self._campaign_id
+                )
 
         # **Read while it is still there.** The objective is re-read on every
         # refresh that still publishes this campaign, and only until the freeze --
@@ -8040,6 +8063,57 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._forward = None
 
     @callback
+    def _published_campaign_end(self, campaign_id: str | None) -> datetime | None:
+        """Return the ``campaign_end`` a published target carries for this id.
+
+        The fallback for a campaign with no admitted legacy plan: an LP target names
+        its own campaign and planned end, and nothing else holds them.
+        """
+        if campaign_id is None:
+            return None
+        for target in self.execution_targets:
+            if target.get("campaign_id") == campaign_id:
+                closes = instant_of(target.get("campaign_end"))
+                if closes is not None:
+                    return closes
+        return None
+
+    @callback
+    def _apply_lp_campaign_classifications(self) -> None:
+        """Classify the LP's charge campaigns ``economic_buy``, after the legacy pass.
+
+        ``_classify_campaigns`` replaces ``_campaign_classifications`` from the
+        legacy Stage A outcome every refresh and knows nothing of an LP target, so
+        this runs after it on the LP publish path and adds the LP ids on top. LP rows
+        carry no safety or coverage marker, so every LP charge campaign is an
+        economic buy of its planned energy. The entry of the open campaign is kept
+        for as long as it is open, so its ``removed`` still reads ``economic_buy``
+        after the target is gone.
+        """
+        held = self._lp_campaign_classifications
+        live: set[str] = set()
+        for target in self.execution_targets:
+            campaign_id = target.get("campaign_id")
+            if target.get("plan_source") != SOURCE_LP or not isinstance(
+                campaign_id, str
+            ):
+                continue
+            live.add(campaign_id)
+            held[campaign_id] = {
+                "classification": LIFECYCLE_CLASS_ECONOMIC_BUY,
+                "safety_buy_kwh": 0.0,
+                "coverage_buy_kwh": 0.0,
+                "economic_buy_kwh": round(
+                    float(target.get("battery_target_kwh") or 0.0), 4
+                ),
+            }
+        for campaign_id in list(held):
+            if campaign_id not in live and campaign_id != self._campaign_id:
+                del held[campaign_id]
+        for campaign_id, entry in held.items():
+            self._campaign_classifications[campaign_id] = dict(entry)
+
+    @callback
     def _campaign_still_published(self) -> bool:
         """Return whether Stage A is still publishing the open campaign.
 
@@ -8794,7 +8868,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if result.start_utc == latest_start and soc_percent is not None:
                 self._observe_soc_coherence(record, index, soc_percent)
 
-            self._ems_teach_load(result, ev_kwh, ev_expected, tz)
+            self._ems_teach_load(
+                result,
+                ev_kwh,
+                ev_expected,
+                tz,
+                pair_role_quarter(role_results, result.start_utc),
+            )
+            teach_pv(
+                self, result, None if pv_result is None else pv_result.energy_kwh, tz
+            )
 
             self.last_finalized_quarter = result.start_utc
             self.store.last_finalized = result.start_utc.isoformat()
@@ -8809,7 +8892,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ev_problem = None
 
         if changed:
-            insight_quality.on_ingest(self, max(day for day, _ in stored_quarters), tz)
+            closed_day = insight_quality.on_ingest(
+                self, max(day for day, _ in stored_quarters), tz
+            )
+            if closed_day is not None:
+                insight_missed.on_day_close(self, closed_day, tz)
             self.store.schedule_save()
             self._ems_persist()
             self._schedule_battery_learning()
@@ -8823,9 +8910,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ev_kwh: float | None,
         ev_expected: bool,
         tz: tzinfo,
+        role_kwh: dict[str, float | None] | None = None,
     ) -> None:
         """Teach the EMS-NG load learner one realised quarter; never raises."""
-        teach_load(self, result, ev_kwh, ev_expected, tz)
+        teach_load(self, result, ev_kwh, ev_expected, tz, role_kwh)
 
     def _ems_persist(self) -> None:
         """Hand the learned state to its store (debounced); never raises."""
@@ -9232,6 +9320,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         price_forecasts = self._price_forecasts_safely(now=now, today=today, tz=tz)
         self.price_forecasts = price_forecasts
         update_price_history(self.price_history, price_forecasts, now)
+        capture_day_prices(self._day_prices, price_forecasts, tz)
         # **The one measurement the unknown-price policy needs and nobody has
         # taken.** The publication *time* is deliberately not modelled anywhere --
         # day-ahead can publish early or late -- so the instant tomorrow first
@@ -9347,6 +9436,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.execution_targets = await self._async_live_targets(
             self.execution_targets, now, shadow_view, published_before
         )
+        self._apply_lp_campaign_classifications()
         # Remembered across a restart, so a reboot does not tell Stage B that
         # every target it has been tracking for hours is brand new.
         self._remember_execution_revisions()
@@ -9366,6 +9456,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except Exception as err:
             _LOGGER.warning(
                 "EMS issued load buffer not refreshed (%s: %s)", type(err).__name__, err
+            )
+        try:
+            self._ems_issued_pv = issued_pv_by_quarter(shadow_view, tz)
+        except Exception as err:
+            _LOGGER.warning(
+                "EMS issued PV buffer not refreshed (%s: %s)", type(err).__name__, err
             )
         if not self._lp_ran_this_refresh:
             await self._async_run_shadow(now, shadow_view)

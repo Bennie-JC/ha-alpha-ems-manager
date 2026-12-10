@@ -23,11 +23,15 @@ inverter.
 <!-- write-sites
 __init__.py::_migrate_2_1_to_2_2::async_update_entry config one-off options schema migration at setup; touches options only
 __init__.py::async_remove_entry::async_remove storage runs only when the user removes the config entry; deletes our own stores
-alphaess_adapter.py::async_execute::async_call service the only actuator write; capability check, executable-set check and dispatch value check refuse first
+alphaess_adapter.py::async_execute::async_call service the only inverter write; capability check, executable-set check and dispatch value check refuse first
+easee_write.py::async_write_ev_limit::async_call service the only EV charger write, one literal call; needs release constant EV_CONTROL_EXECUTION_AVAILABLE (shipped false), option ev_control_enabled (default off) and control mode active; writes on change only
 coordinator.py::AlphaEmsCoordinator._async_store_site_selection::async_update_entry config stores the chosen site in options; no actuator effect
 coordinator.py::AlphaEmsCoordinator._fire_lifecycle::async_fire event campaign lifecycle event on the bus; informational only
 ems_runtime/learned.py::persist_learned::async_save storage hands the learned state to our own learned-state store (delayed save); no actuator effect
 ems_runtime/learned.py::learn_battery::async_save storage schedules a delayed write of the learned battery estimate in our own learned-state store; no actuator effect
+ems_ledger_store.py::LedgerStore.async_flush::async_save storage writes our own weekly-ledger store on unload; no actuator effect
+ems_ledger_store.py::LedgerStore.async_remove::async_remove storage method sharing the name; deletes our own weekly-ledger store on entry removal
+ems_ledger_store.py::LedgerStore.schedule_save::async_delay_save storage delayed write of our own weekly-ledger store
 ems_store.py::EmsLearnedStore.async_flush::async_save storage writes our own learned-state store; no actuator effect
 ems_store.py::EmsLearnedStore.async_remove::async_remove storage method sharing the name; deletes our own store on entry removal
 ems_store.py::EmsLearnedStore.async_save::async_delay_save storage delayed write of our own learned-state store
@@ -44,17 +48,26 @@ storage.py::LearningStore.schedule_save::async_delay_save storage delayed write 
 -->
 
 `ems/`, `ems_runtime/` and `ems_runner.py` have no `service` site. A `Store` import is allowed
-only in `storage.py`, `history_store.py` and `ems_store.py`.
+only in `storage.py`, `history_store.py`, `ems_store.py` and `ems_ledger_store.py`.
 
 ## 2. Default-off flags
 
 - Steering defaults to `legacy_dp`; the LP path (`ems_lp`) is opt-in.
 - Shadow mode plans and compares only; it never reaches the adapter.
+- The EV charger write path (`easee_write.py`) is off by default and has three
+  gates that must all hold: the release constant `EV_CONTROL_EXECUTION_AVAILABLE`
+  (shipped false), the option `ev_control_enabled` (default false) and control
+  mode `active`. It sends one literal service call, `easee.set_circuit_dynamic_limit`,
+  with the keys `device_id`, `current_p1`, `current_p2`, `current_p3`, only when
+  the limit changed. Options: `ev_charger_device` (device id of the charger, no
+  default, nothing is sent without it) and `ev_max_current_a` (default 16 A, the
+  per-phase ceiling). The owner confirms the service contract before any live use.
 
 ## 3. Shadow guarantees
 
-- Shadow mode performs zero actuator writes: no `service` site other than the
-  adapter exists, and the adapter is not reachable from the shadow runner.
+- Shadow mode performs zero actuator writes: the only `service` sites that can
+  change anything are the adapter and the gated EV write path, and neither sends
+  in shadow mode.
 - The existing guards in `tests/test_phase_four_boundaries.py`,
   `tests/test_capability_mutations.py` and `tests/test_safe_discharge_clamp.py`
   pin the set of modules that call services.

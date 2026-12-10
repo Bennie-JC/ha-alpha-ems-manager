@@ -114,7 +114,8 @@
       "min_soc_not_below_max": "De minimale laadtoestand moet nog bruikbare energie overlaten en dus onder 100 % liggen.",
       "ev_power_min_above_max": "Het minimale laadvermogen mag niet hoger zijn dan het maximale.",
       "invalid_date": "Vul de datum in als JJJJ-MM-DD, of laat het leeg.",
-      "invalid_tax": "Belastingen moeten eindige getallen van nul of meer zijn."
+      "invalid_tax": "Belastingen moeten eindige getallen van nul of meer zijn.",
+      "airco_cool_below_heat": "De koeltemperatuur mag niet lager zijn dan de verwarmtemperatuur."
     },
     "step": {
       "init": {
@@ -125,7 +126,8 @@
           "battery": "Accuplanning",
           "control": "Regeling",
           "economics": "Economie",
-          "ev": "EV-laden"
+          "ev": "EV-laden",
+          "energy": "Energiedashboard"
         }
       },
       "sources": {
@@ -192,14 +194,26 @@
           "grid_charge_budget_kwh": "Netenergie per laadronde",
           "control_execution_enabled": "Alpha EMS mag opdrachten sturen",
           "steering": "Wie stuurt",
-          "pv_curtail_supported": "PV-begrenzing ondersteund"
+          "pv_curtail_supported": "PV-begrenzing ondersteund",
+          "airco_planning_enabled": "Airco plannen (schaduw)",
+          "airco_outdoor_temperature_entity": "Buitentemperatuur-entiteit airco",
+          "airco_indoor_temperature_entity": "Binnentemperatuur-entiteit airco",
+          "airco_power_max_kw": "Maximaal elektrisch vermogen airco",
+          "airco_heat_below_c": "Verwarmen onder buitentemperatuur",
+          "airco_cool_above_c": "Koelen boven buitentemperatuur"
         },
         "data_description": {
           "control_export_margin_percent": "Hoeveel procent onder je huidige huisverbruik een ontlaadopdracht moet blijven. Een geforceerde ontlading stelt het vermogen van de batterij in, dus wat het huis niet gebruikt gaat naar het net -- en de teruglevergrens van de omvormer geldt daar niet voor. Zou een opdracht hierboven uitkomen, dan wordt de hele opdracht geweigerd in plaats van verkleind.",
           "grid_charge_budget_kwh": "Een inbedrijfstellingsgrens voor hoeveel energie een laadronde van het net mag kopen, in kilowattuur. Laat het op nul staan om de grens uit te zetten -- nul betekent geen extra grens, geen laadverbod. De verwachte netbijdrage uit het plan is altijd het echte plafond; dit kan een ronde alleen eerder stoppen, en daarom is het nuttig voor een eerste ronde onder toezicht. Energie die de zon in de batterij stopt telt niet mee.",
           "control_execution_enabled": "Jouw toestemming dat Alpha EMS naar de omvormer schrijft. Het is een van twee dingen die beide waar moeten zijn, en het enige waar jij over gaat: deze versie houdt de laatste stap ook in de eigen code gesloten, dus hiermee aanzetten laat op zichzelf niets gebeuren. Zet de entiteit Control Mode op Shadow om te zien wat er gestuurd zou zijn.",
           "steering": "De planner die bepaalt wat de batterij doet. Legacy DP is de bestaande planner (standaard). EMS LP is de nieuwe gedeelde optimizer. AlphaESS eigen modus laat de sturing aan de omvormer zelf. Dit staat los van de entiteit Control Mode, die alleen bepaalt of opdrachten gestuurd mogen worden.",
-          "pv_curtail_supported": "Zet aan als jouw omvormer PV-opbrengst kan begrenzen. Het werkt alleen op het schaduwplan (de vergelijkingsrun van de nieuwe optimizer); de oude planner leest het nooit. Standaard uit."
+          "pv_curtail_supported": "Zet aan als jouw omvormer PV-opbrengst kan begrenzen. Het werkt alleen op het schaduwplan (de vergelijkingsrun van de nieuwe optimizer); de oude planner leest het nooit. Standaard uit.",
+          "airco_planning_enabled": "Standaard uit. Voegt de airco alleen toe aan het schaduwplan; er wordt nooit iets naar de airco gestuurd. Vereist een lokale buitentemperatuur-entiteit.",
+          "airco_outdoor_temperature_entity": "Een lokale sensor- of weer-entiteit met de buitentemperatuur. Lokaal gelezen, geen externe dienst. Standaard leeg.",
+          "airco_indoor_temperature_entity": "Optionele binnentemperatuursensor. Zonder start het plan op 22 °C.",
+          "airco_power_max_kw": "Maximaal elektrisch vermogen van de airco in kW (0,5 tot 10, standaard 2,0).",
+          "airco_heat_below_c": "De airco verwarmt als de buitentemperatuur onder deze waarde ligt (standaard 14 °C).",
+          "airco_cool_above_c": "De airco koelt als de buitentemperatuur boven deze waarde ligt (standaard 18 °C). Mag niet onder de verwarmwaarde liggen; daartussen staat de airco uit."
         }
       },
       "economics": {
@@ -244,6 +258,9 @@
           "ev_required_energy_kwh": "Benodigde energie",
           "ev_power_min_w": "Minimaal laadvermogen",
           "ev_power_max_w": "Maximaal laadvermogen",
+          "ev_control_enabled": "EV-lader aansturen toestaan",
+          "ev_charger_device": "Laderapparaat",
+          "ev_max_current_a": "Maximale laadstroom",
           "boiler_forecast_enabled": "Boilerprognose meenemen"
         },
         "data_description": {
@@ -253,7 +270,21 @@
           "ev_required_energy_kwh": "De energie in kWh die de auto nodig heeft op het vertrekmoment.",
           "ev_power_min_w": "Het laagste vermogen in W waarmee de lader kan laden.",
           "ev_power_max_w": "Het hoogste vermogen in W dat de lader kan leveren.",
+          "ev_control_enabled": "Standaard uit. Indien aan, en alleen in de actieve regelmodus, wordt de geplande EV-limiet met één serviceaanroep per gewijzigde limiet naar het laderapparaat gestuurd. Deze release schakelt dit niet in.",
+          "ev_charger_device": "Het Easee-laderapparaat dat de dynamische circuitlimiet ontvangt. Optioneel; zonder wordt niets verstuurd.",
+          "ev_max_current_a": "Het maximum in A per fase van elke stroom die naar de lader wordt gestuurd.",
           "boiler_forecast_enabled": "Standaard uit. Voegt het voorspelde stroomverbruik van de boiler toe aan het huisverbruik. Alleen prognose: de boiler wordt nooit aangestuurd."
+        }
+      },
+      "energy": {
+        "title": "Energiedashboard",
+        "description": "Classificeer de apparaten van je Home Assistant-energiedashboard. Apparaten op nummer:\n{devices}\n\nZonder energiedashboard-configuratie is er niets te classificeren en wordt niets opgeslagen.",
+        "data": {
+          "energy_prefill_sources": "Lege bronnen vullen vanuit het energiedashboard",
+          "device_role": "Rol van dit apparaat"
+        },
+        "data_description": {
+          "energy_prefill_sources": "Standaard uit. Indien aan worden de net-, PV- en batterijvermogenssensoren van het energiedashboard opgeslagen in bronvelden die nog leeg zijn. Bestaande waarden worden nooit vervangen."
         }
       }
     }
@@ -277,6 +308,16 @@
         "ems_lp": "EMS LP-optimizer",
         "alphaess_own": "AlphaESS eigen modus"
       }
+    },
+    "device_role": {
+      "options": {
+        "base": "Basislast",
+        "airco": "Airco",
+        "boiler": "Boiler",
+        "ev": "EV-lader",
+        "deferrable": "Uitstelbare last",
+        "ignore": "Negeren"
+      }
     }
   },
   "exceptions": {
@@ -297,7 +338,6 @@
     },
     "sensor": {
       "ng_decision_reason": {
-        "name": "Beslisreden",
         "state": {
           "charge_cheap_vs_future": "Laden: de prijs is laag ten opzichte van de verwachte toekomstige waarde",
           "charge_pv_surplus": "Laden met overtollige zonnestroom",
@@ -357,7 +397,6 @@
         }
       },
       "ng_next_action": {
-        "name": "Volgende actie",
         "state": {
           "charge": "Laden",
           "discharge": "Ontladen",
@@ -365,17 +404,7 @@
           "curtail": "Begrenzen"
         }
       },
-      "ng_plan_horizon": {
-        "name": "Planhorizon"
-      },
-      "ng_plan_net_cost": {
-        "name": "Netto plankosten"
-      },
-      "ng_solve_time": {
-        "name": "Rekentijd"
-      },
       "ng_active_strategy": {
-        "name": "Actieve strategie",
         "state": {
           "lp": "LP-optimalisatie",
           "dp": "Klassieke DP-planner",
@@ -384,19 +413,12 @@
         }
       },
       "ng_fallback_reason": {
-        "name": "Reden terugval",
         "state": {
           "solver_failed": "Oplosser mislukt",
           "solver_timeout": "Oplosser te traag",
           "inputs_missing": "Invoer ontbreekt",
           "not_configured": "Niet ingesteld"
         }
-      },
-      "ng_net_return_today": {
-        "name": "Netto rendement vandaag"
-      },
-      "ng_net_return_month": {
-        "name": "Netto rendement deze maand"
       }
     }
   },

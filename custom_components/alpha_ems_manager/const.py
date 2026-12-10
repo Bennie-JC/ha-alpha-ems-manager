@@ -229,6 +229,13 @@ STORAGE_VERSION_EMS: Final = 1
 EMS_STORE_SAVE_DELAY: Final = 30
 EMS_STORE_DATA_KEY: Final = f"{DOMAIN}_ems_store"
 
+#: Own file for the weekly shadow ledger (never shares a key with the EMS store).
+LEDGER_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ledger"
+LEDGER_STORAGE_VERSION: Final = 1
+LEDGER_STORE_SAVE_DELAY: Final = 30
+LEDGER_KEEP_WEEKS: Final = 30
+LEDGER_STORE_DATA_KEY: Final = f"{DOMAIN}_ledger_store"
+
 #: Config-entry schema version. v1 was the previous integration's source model,
 #: which shares no configuration keys with this one and cannot be mapped onto
 #: it. See ``async_migrate_entry``.
@@ -673,6 +680,9 @@ CONF_EV_POWER_ENTITY: Final = "ev_power_entity"
 CONF_DEVICE_ROLES: Final = "device_roles"
 #: Allowed device roles, in display order.
 DEVICE_ROLES: Final = ("base", "airco", "boiler", "ev", "deferrable", "ignore")
+#: Static boolean on the energy options page. Off by default; when on, the grid,
+#: PV and battery sensors of the energy dashboard fill the *empty* source keys.
+CONF_ENERGY_PREFILL_SOURCES: Final = "energy_prefill_sources"
 
 #: EV planning options. All optional, all defaulted, and none is stored until the
 #: user saves the EV options page, so existing entries load unchanged and the
@@ -684,6 +694,16 @@ CONF_EV_REQUIRED_ENERGY_KWH: Final = "ev_required_energy_kwh"
 CONF_EV_POWER_MIN_W: Final = "ev_power_min_w"
 CONF_EV_POWER_MAX_W: Final = "ev_power_max_w"
 DEFAULT_EV_PLANNING_ENABLED: Final = False
+#: Release gate of the EV charger write path (``easee_write.py``). Shipped False:
+#: no charger command can be sent until a release flips it on purpose.
+EV_CONTROL_EXECUTION_AVAILABLE: Final = False
+CONF_EV_CONTROL_ENABLED: Final = "ev_control_enabled"
+CONF_EV_CHARGER_DEVICE: Final = "ev_charger_device"
+CONF_EV_MAX_CURRENT_A: Final = "ev_max_current_a"
+DEFAULT_EV_CONTROL_ENABLED: Final = False
+#: Ceiling of each per-phase current written to the charger, in A.
+DEFAULT_EV_MAX_CURRENT_A: Final = 16.0
+MAX_EV_CURRENT_A: Final = 32.0
 DEFAULT_EV_DEPARTURE_TIME: Final = "07:00:00"
 DEFAULT_EV_REQUIRED_ENERGY_KWH: Final = 10.0
 DEFAULT_EV_POWER_MIN_W: Final = 1400.0
@@ -988,6 +1008,33 @@ DEFAULT_STEERING: Final = STEERING_LEGACY_DP
 #: never by the legacy DP. An entry without the key means off.
 CONF_PV_CURTAIL_SUPPORTED: Final = "pv_curtail_supported"
 DEFAULT_PV_CURTAIL_SUPPORTED: Final = False
+
+#: Airco planning (shadow LP only, never translated into commands). Default off.
+#: The outdoor temperature is read from a local entity: no external fetch. The
+#: airco heats below ``airco_heat_below_c``, cools above ``airco_cool_above_c``
+#: and is idle in between. Power is electrical, in kW.
+CONF_AIRCO_PLANNING_ENABLED: Final = "airco_planning_enabled"
+CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY: Final = "airco_outdoor_temperature_entity"
+CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY: Final = "airco_indoor_temperature_entity"
+CONF_AIRCO_POWER_MAX_KW: Final = "airco_power_max_kw"
+CONF_AIRCO_HEAT_BELOW_C: Final = "airco_heat_below_c"
+CONF_AIRCO_COOL_ABOVE_C: Final = "airco_cool_above_c"
+DEFAULT_AIRCO_PLANNING_ENABLED: Final = False
+DEFAULT_AIRCO_POWER_MAX_KW: Final = 2.0
+DEFAULT_AIRCO_HEAT_BELOW_C: Final = 14.0
+DEFAULT_AIRCO_COOL_ABOVE_C: Final = 18.0
+MIN_AIRCO_POWER_MAX_KW: Final = 0.5
+MAX_AIRCO_POWER_MAX_KW: Final = 10.0
+#: Indoor start temperature when no indoor entity is readable (band midpoint).
+AIRCO_DEFAULT_START_TEMP_C: Final = 22.0
+#: Rough synthetic thermal constants of the airco model (T[t+1] = A*T[t] +
+#: B*q - B*q_cool + C*T_out). An estimate, not calibrated: real values need
+#: calibration outside git.
+AIRCO_THERMAL_A: Final = 0.9
+AIRCO_THERMAL_B: Final = 0.5
+AIRCO_THERMAL_C: Final = 0.1
+#: Plausible outdoor temperature range (deg C) accepted from the entity.
+AIRCO_OUTDOOR_RANGE_C: Final = (-40.0, 60.0)
 STEERING_OPTIONS: Final = (
     STEERING_LEGACY_DP,
     STEERING_EMS_LP,
@@ -2534,6 +2581,9 @@ SENSOR_NG_ACTIVE_STRATEGY: Final = "ng_active_strategy"
 SENSOR_NG_FALLBACK_REASON: Final = "ng_fallback_reason"
 SENSOR_NG_NET_RETURN_TODAY: Final = "ng_net_return_today"
 SENSOR_NG_NET_RETURN_MONTH: Final = "ng_net_return_month"
+SENSOR_NG_START_ADVICE_TIME: Final = "ng_start_advice_time"
+SENSOR_NG_THROUGHPUT_TODAY: Final = "ng_throughput_today"
+SENSOR_NG_EQUIVALENT_CYCLES_TODAY: Final = "ng_equivalent_cycles_today"
 
 #: The four values of the insight ``Action``. Its own tuple on purpose:
 #: ``ECONOMIC_ACTION_OPTIONS`` has a larger vocabulary and stays untouched.

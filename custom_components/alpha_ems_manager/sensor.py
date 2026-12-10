@@ -35,6 +35,11 @@ from the *translated* name, so a translation key would hand a Dutch user
 ``sensor.alpha_ems_verwachte_huisbelasting_vandaag``. Stable ids that automations
 can rely on are worth more here than a translated default name the user can
 override in the UI anyway.
+
+The four EMS-NG enum sensors (next action, decision reason, active strategy and
+fallback reason) are the one exception: they keep a ``translation_key`` only so
+their *states* are translated. Their translation blocks deliberately carry no
+``name``, so the English description name still decides the entity id.
 """
 
 from __future__ import annotations
@@ -55,6 +60,7 @@ from homeassistant.const import (
     CURRENCY_EURO,
     EVENT_LOGBOOK_ENTRY,
     PERCENTAGE,
+    EntityCategory,
     UnitOfEnergy,
     UnitOfPower,
     UnitOfTime,
@@ -142,6 +148,7 @@ from .const import (
     SENSOR_NEXT_PLANNED_ACTION,
     SENSOR_NG_ACTIVE_STRATEGY,
     SENSOR_NG_DECISION_REASON,
+    SENSOR_NG_EQUIVALENT_CYCLES_TODAY,
     SENSOR_NG_FALLBACK_REASON,
     SENSOR_NG_NET_RETURN_MONTH,
     SENSOR_NG_NET_RETURN_TODAY,
@@ -149,6 +156,8 @@ from .const import (
     SENSOR_NG_PLAN_HORIZON,
     SENSOR_NG_PLAN_NET_COST,
     SENSOR_NG_SOLVE_TIME,
+    SENSOR_NG_START_ADVICE_TIME,
+    SENSOR_NG_THROUGHPUT_TODAY,
 )
 from .coordinator import AlphaEmsCoordinator, grid_purchase_blocks
 from .economic import (
@@ -156,6 +165,7 @@ from .economic import (
     EconomicOutcome,
     objective_boundary_for,
 )
+from .ems.insight.accounting import equivalent_cycles
 from .ems.insight.explain import REASON_KEYS
 from .plan import BatteryPlan
 from .realized import _basis_map
@@ -169,7 +179,7 @@ _LOGGER = logging.getLogger(__name__)
 class AlphaEmsSensorDescription(SensorEntityDescription):
     """Describes one Alpha EMS sensor and how to derive it."""
 
-    value_fn: Callable[[AlphaEmsCoordinator], float | int | str | None]
+    value_fn: Callable[[AlphaEmsCoordinator], float | int | str | datetime | None]
     attributes_fn: Callable[[AlphaEmsCoordinator], dict[str, Any]] | None = None
     #: Optional, and set on exactly one sensor. Given the previous entry, returns
     #: the Activity line this refresh deserves -- or ``None``, which is the
@@ -182,6 +192,8 @@ class AlphaEmsSensorDescription(SensorEntityDescription):
     #: Optional. Home Assistant reads ``last_reset`` from the entity, so the
     #: description carries the hook; only the insight net-return sensors set it.
     last_reset_fn: Callable[[AlphaEmsCoordinator], datetime | None] | None = None
+    #: Optional. When set and false, the entity is unavailable (not just unknown).
+    available_fn: Callable[[AlphaEmsCoordinator], bool] | None = None
 
 
 def _insight(coordinator: AlphaEmsCoordinator) -> Any:
@@ -245,6 +257,56 @@ def _ng_net_return_attributes(
         }
 
     return attributes
+
+
+def _ng_start_advice_available(coordinator: AlphaEmsCoordinator) -> bool:
+    snapshot = _insight(coordinator)
+    return (
+        snapshot is not None
+        and snapshot.start_advice is not None
+        and snapshot.start_advice_at is not None
+    )
+
+
+def _ng_start_advice_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    snapshot = _insight(coordinator)
+    advice = None if snapshot is None else snapshot.start_advice
+    start = None if snapshot is None else snapshot.start_advice_at
+    if advice is None or start is None:
+        return {}
+    length = advice.end_step - advice.start_step
+    return {
+        "end": start + length * timedelta(minutes=15),
+        "cost_eur": advice.cost_eur,
+        "saving_eur": advice.saving_eur,
+    }
+
+
+def _ng_throughput_today(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Today's DC throughput in kWh, or ``None`` without a snapshot."""
+    snapshot = _insight(coordinator)
+    net = None if snapshot is None else getattr(snapshot, "net_today", None)
+    if net is None or net.throughput_dc_kwh is None:
+        return None
+    return round(net.throughput_dc_kwh, 3)
+
+
+def _ng_usable_kwh(coordinator: AlphaEmsCoordinator) -> float | None:
+    plan = getattr(coordinator, "battery_plan", None)
+    return None if plan is None else plan.usable_energy_kwh
+
+
+def _ng_equivalent_cycles_today(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Today's equivalent full cycles, or ``None`` without throughput or capacity."""
+    cycles = equivalent_cycles(
+        _ng_throughput_today(coordinator), _ng_usable_kwh(coordinator)
+    )
+    return None if cycles is None else round(cycles, 3)
+
+
+def _ng_cycles_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """State the divisor: cycles are a proxy, not a battery-health measure."""
+    return {"usable_capacity_kwh": _ng_usable_kwh(coordinator)}
 
 
 def _ng_last_reset(monthly: bool) -> Callable[[AlphaEmsCoordinator], datetime | None]:
@@ -2286,6 +2348,38 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         attributes_fn=_ng_net_return_attributes("net_month"),
         last_reset_fn=_ng_last_reset(True),
     ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_NG_START_ADVICE_TIME,
+        name="Start advice",
+        icon="mdi:clock-start",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_ng_field("start_advice_at"),
+        attributes_fn=_ng_start_advice_attributes,
+        available_fn=_ng_start_advice_available,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_NG_THROUGHPUT_TODAY,
+        name="Throughput today",
+        icon="mdi:battery-sync",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_ng_throughput_today,
+        last_reset_fn=_ng_last_reset(False),
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_NG_EQUIVALENT_CYCLES_TODAY,
+        name="Equivalent cycles today",
+        icon="mdi:battery-sync-outline",
+        native_unit_of_measurement="cycles",
+        state_class=SensorStateClass.TOTAL,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_ng_equivalent_cycles_today,
+        attributes_fn=_ng_cycles_attributes,
+        last_reset_fn=_ng_last_reset(False),
+    ),
 )
 
 
@@ -2331,7 +2425,13 @@ class AlphaEmsSensor(CoordinatorEntity[AlphaEmsCoordinator], SensorEntity):
         )
 
     @property
-    def native_value(self) -> float | int | str | None:
+    def available(self) -> bool:
+        """Return whether the sensor has a value to show."""
+        fn = self.entity_description.available_fn
+        return super().available and (fn is None or fn(self.coordinator))
+
+    @property
+    def native_value(self) -> float | int | str | datetime | None:
         """Return the current sensor value."""
         return self.entity_description.value_fn(self.coordinator)
 

@@ -171,3 +171,23 @@ def test_imports_without_homeassistant():
         [sys.executable, "-I", "-c", code], capture_output=True, text=True
     )
     assert res.returncode == 0, res.stderr
+
+
+@pytest.mark.parametrize("rho", [0.0, 0.8, 1.0])
+def test_single_array_scales_the_bands_and_rho_is_irrelevant(rho):
+    corr = ArrayCorrection(alpha=1.0)
+    ratios = {"morning": 1.25, "midday": 1.0, "afternoon": 1.0}
+    _feed(corr, date(2026, 5, 31), ratios, array="total")
+    series = _series([0.1, 0.2, 0.0], [0.3, 0.5, 0.2], [0.6, 0.9, 0.5])
+    out = PvForecaster.combine({"total": series}, corr, rho=rho)
+    # All three quarters start in the morning bucket.
+    assert out.p10 == pytest.approx(tuple(v * 1.25 for v in series.p10))
+    assert out.p50 == pytest.approx(tuple(v * 1.25 for v in series.p50))
+    assert out.p90 == pytest.approx(tuple(v * 1.25 for v in series.p90))
+
+
+def test_empty_correction_leaves_a_single_array_unchanged():
+    series = _series([0.1, 0.2, 0.0], [0.3, 0.5, 0.2], [0.6, 0.9, 0.5])
+    out = PvForecaster.combine({"total": series}, ArrayCorrection())
+    assert (out.p10, out.p50, out.p90) == (series.p10, series.p50, series.p90)
+    assert ArrayCorrection().to_dict()["factors"] == {}

@@ -51,17 +51,20 @@ def _store(
     coord.insight_reports[key] = quality_report(series_from_issued(issued), actuals)
 
 
-def on_ingest(coord: Any, newest_day: date, tz: Any) -> None:
-    """Detect a local day close from the newest finalised day; never raises."""
+def on_ingest(coord: Any, newest_day: date, tz: Any) -> date | None:
+    """Detect a local day close from the newest finalised day; never raises.
+
+    Returns the day that just closed, else ``None``.
+    """
     previous = coord._insight_day
     if previous is None or newest_day > previous:
         coord._insight_day = newest_day
     if previous is None or newest_day <= previous:
-        return
+        return None
     try:
         record = coord.store.days.get(previous)
         if record is None:
-            return
+            return previous
         load = history_from_days([record], previous + timedelta(days=1), tz)
         _store(coord, "quality", getattr(coord, "_ems_issued_load", None), load)
         # Only when the PV issued buffer exists; never guessed.
@@ -78,3 +81,4 @@ def on_ingest(coord: Any, newest_day: date, tz: Any) -> None:
             type(err).__name__,
             err,
         )
+    return previous

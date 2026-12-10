@@ -65,12 +65,24 @@ def _price_fill(fill: Any) -> dict[str, Any]:
     }
 
 
+def _curtailment(curtail: Any) -> dict[str, Any] | None:
+    """The shadow curtailment number; always marked not executable."""
+    if curtail is None:
+        return None
+    return {
+        "eur": _num(getattr(curtail, "eur", None)),
+        "kwh_curtailed": _num(getattr(curtail, "kwh_curtailed", None)),
+        "executable": False,
+    }
+
+
 def insight_report(
     snapshot: Any,
     comparison: Any,
     quality: Any,
     missed: Any,
     price_fill: Any = None,
+    curtail: Any = None,
 ) -> dict[str, Any]:
     """Return the JSON-serialisable insight block."""
 
@@ -100,4 +112,5 @@ def insight_report(
             "bound_label": _enum(getattr(missed, "bound_label", None), BOUND_LABELS),
         },
         "price_fill": _price_fill(price_fill),
+        "curtailment": _curtailment(curtail),
     }
