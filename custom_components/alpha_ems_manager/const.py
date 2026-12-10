@@ -2594,7 +2594,19 @@ NG_FALLBACK_REASON_OPTIONS: Final = (
     "solver_timeout",
     "inputs_missing",
     "not_configured",
+    "stale_prices",
+    "stale_pv_forecast",
+    "modelled_prices_only",
 )
+
+#: Oldest price data (minutes since the supplier price source last wrote its
+#: state) that ``ems_lp`` still steers on: three missed hourly refreshes. Older
+#: data skips LP steering for the cycle (reason ``stale_prices``).
+EMS_MAX_PRICE_AGE_MINUTES: Final = 180
+#: Oldest PV forecast (minutes since it was issued) that ``ems_lp`` still steers
+#: on: fits a forecast that refreshes a few times a day. Older data skips LP
+#: steering for the cycle (reason ``stale_pv_forecast``).
+EMS_MAX_PV_FORECAST_AGE_MINUTES: Final = 360
 
 SENSOR_CURRENT_CAMPAIGN: Final = "current_campaign"
 SENSOR_LAST_CAMPAIGN_RESULT: Final = "last_campaign_result"

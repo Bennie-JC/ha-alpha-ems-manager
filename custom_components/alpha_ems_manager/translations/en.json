@@ -417,7 +417,10 @@
           "solver_failed": "Solver failed",
           "solver_timeout": "Solver timed out",
           "inputs_missing": "Inputs missing",
-          "not_configured": "Not configured"
+          "not_configured": "Not configured",
+          "stale_prices": "Stale prices",
+          "stale_pv_forecast": "Stale PV forecast",
+          "modelled_prices_only": "Only modelled prices"
         }
       }
     }

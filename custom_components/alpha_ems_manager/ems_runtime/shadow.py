@@ -80,7 +80,13 @@ async def live_targets(
                     coord.config, "allow_grid_charging", DEFAULT_ALLOW_GRID_CHARGING
                 )
             ),
+            guard=getattr(coord.ems_shadow, "input_guard", None),
         )
+        fill = getattr(coord.ems_shadow, "price_fill", None)
+        if isinstance(fill, dict):
+            fill["skipped_modelled_price_quarters"] = (
+                coord.ems_live.skipped_modelled_quarters
+            )
         apply_strategy(coord)
         coord._sync_fallback_issues(steering)
         return targets
