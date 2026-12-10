@@ -25,6 +25,9 @@ class StepFlow:
     grid_export_kwh: float
     throughput_dc_kwh: float
     soc_end_kwh: float
+    # DC energy discharged in the step; the wear basis of the LP. ``None`` keeps
+    # the legacy basis (``throughput_dc_kwh``, charge plus discharge).
+    discharge_dc_kwh: float | None = None
 
 
 @dataclass(frozen=True)
@@ -63,6 +66,8 @@ def net_return(
     """Net return of the realised flows versus the no-battery baseline.
 
     ``stored_value_eur_kwh`` values the change in stored energy; it is an input.
+    Wear is charged on DC discharge only (the LP's basis) when every flow has
+    ``discharge_dc_kwh``; otherwise on ``throughput_dc_kwh`` (legacy).
     """
     if len(flows) != len(prices):
         raise ValueError("flows and prices must have the same length")
@@ -76,7 +81,11 @@ def net_return(
         for f, p, b in zip(flows, prices, bases, strict=True)
     )
     throughput = math.fsum(f.throughput_dc_kwh for f in flows)
-    wear = -wear_eur_per_dc_kwh * throughput
+    if all(f.discharge_dc_kwh is not None for f in flows):
+        wear_basis = math.fsum(f.discharge_dc_kwh or 0.0 for f in flows)
+    else:
+        wear_basis = throughput
+    wear = -wear_eur_per_dc_kwh * wear_basis
     soc_end = flows[-1].soc_end_kwh if flows else soc_start_kwh
     soc_adjust = (soc_end - soc_start_kwh) * stored_value_eur_kwh
     total = import_saving + export_gain + wear + soc_adjust

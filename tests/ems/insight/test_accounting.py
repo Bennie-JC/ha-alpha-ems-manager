@@ -169,3 +169,31 @@ def test_net_return_throughput_defaults_to_none():
     from custom_components.alpha_ems_manager.ems.insight.accounting import NetReturn
 
     assert NetReturn(1.0, 2.0, -0.5, 0.25, 2.75).throughput_dc_kwh is None
+
+
+def _wear_flows(discharge):
+    t = datetime(2027, 6, 1, tzinfo=UTC)
+    return [
+        StepFlow(
+            t, 0.25, 0.0, 0.0, 0.0, 0.0, 0.5 + 0.2, 1.0, discharge_dc_kwh=discharge
+        )
+        for _ in range(2)
+    ]
+
+
+def test_net_return_wear_discharge_only():
+    flows = _wear_flows(0.2)
+    n = net_return(flows, [(0.2, 0.05)] * 2, 0.1, 1.0, 0.0)
+    assert n.wear_eur == pytest.approx(-0.1 * 0.4)
+
+
+def test_net_return_wear_legacy_without_discharge_field():
+    t = datetime(2027, 6, 1, tzinfo=UTC)
+    flows = [StepFlow(t, 0.25, 0.0, 0.0, 0.0, 0.0, 0.7, 1.0) for _ in range(2)]
+    n = net_return(flows, [(0.2, 0.05)] * 2, 0.1, 1.0, 0.0)
+    assert n.wear_eur == pytest.approx(-0.1 * 1.4)
+
+
+def test_equivalent_cycles_still_use_charge_plus_discharge():
+    n = net_return(_wear_flows(0.2), [(0.2, 0.05)] * 2, 0.1, 1.0, 0.0)
+    assert n.throughput_dc_kwh == pytest.approx(1.4)

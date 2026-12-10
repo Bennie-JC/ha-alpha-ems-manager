@@ -639,7 +639,17 @@ class NetReturnAccumulator:
             if 0 < dt_h <= _MAX_FLOW_GAP_H and all(_finite(v) for v in values):
                 load, pv, imp, exp, chg, dis = (v / 1000.0 * dt_h for v in values)
                 self._flows.append(
-                    StepFlow(previous, dt_h, load, pv, imp, exp, chg + dis, soc_kwh)
+                    StepFlow(
+                        previous,
+                        dt_h,
+                        load,
+                        pv,
+                        imp,
+                        exp,
+                        chg + dis,
+                        soc_kwh,
+                        discharge_dc_kwh=dis,
+                    )
                 )
                 self._prices.append(price)
         self._drop_old_months(now, tz)
@@ -906,7 +916,9 @@ class ShadowRunner:
         try:
             problem = inputs.problem
             price = (problem.import_price[0], problem.export_price[0])
-            today, month = self._net_totals(coordinator, now, price, view)
+            today, month = self._net_totals(
+                coordinator, now, price, view, problem.battery.wear_eur_per_dc_kwh
+            )
             if outcome.plan is None:
                 _apply_totals(coordinator, today, month)
                 return
@@ -928,11 +940,18 @@ class ShadowRunner:
             _LOGGER.debug("Insight snapshot failed", exc_info=True)
 
     def _net_totals(
-        self, coordinator: Any, now: datetime, price: tuple[float, float], view: Any
+        self,
+        coordinator: Any,
+        now: datetime,
+        price: tuple[float, float],
+        view: Any,
+        wear: float,
     ) -> tuple[float | None, float | None]:
-        """Add this refresh's metered flows; ``(None, None)`` when unreadable."""
+        """Add this refresh's metered flows; ``(None, None)`` when unreadable.
+
+        ``wear`` is the LP's DC wear rate, charged on DC discharge only.
+        """
         try:
-            wear = coordinator.config.battery_throughput_cost_eur_per_kwh
             return self.net_return.add(
                 now,
                 coordinator.read_flows(),
