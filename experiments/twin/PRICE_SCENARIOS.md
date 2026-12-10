@@ -110,3 +110,26 @@ that the existing relaxation collapses to the net setpoint, unrelated to the gri
   costlier than `ems_lp` by 4-9 EUR in the SoC-adjusted total. The strategies end the year at different SoC
   (`end_soc_kwh` is in each `summary.json`), which is why the SoC-adjusted total is the comparison basis.
 - Results are reported as produced; no scenario or parameter was tuned.
+
+## Synthetic sun week
+
+A fully synthetic seven-day case for the multi-day question: a warm-up Friday, a negative-price weekend
+(spot -0.08 EUR/kWh from 11:00 to 16:00), three sunny weekdays (midday spot 0.02) and one dark day (PV at
+10 % of a sunny day). All numbers are invented and generic (5 kWp, clear-sky yield 5 kWh/kWp, load 0.4 kW plus
+1.2 kW from 18:00 to 21:00, weekend load +10 %); no file is read and the calibration is `none`.
+
+```
+python -m twin.sun_week --out <dir> --seed 42
+```
+
+- Runs `no_battery`, `self_consumption`, `ems_lp`, `perfect_foresight_lp` and the mandatory
+  `ems_lp_pessimistic` (forecast error scale 1.5). Forecast errors are causal, grow with the lead and are
+  drawn independently per issue (the existing issue model of `twin.forecast`); the module raises when the
+  pessimistic run is not possible.
+- `summary.json` holds aggregates only: `total_cost_eur`, `end_soc_kwh`, `soc_adjusted_total_eur`,
+  `lp_objective_eur` (LP strategies only), `seed` and `calibration`. Compare strategies on the SoC-adjusted
+  total, since they end the week at different SoC. Only the `perfect_foresight_lp` entry carries the label key:
+  `upper-bound` when every check passes, otherwise `near-upper-bound`.
+- A week is short: the figures illustrate the multi-day effect and are no savings claim. Results are only
+  meaningful for the multi-day question once the LP handles negative prices (P-170) and has a terminal value
+  (P-193); until then they show the current LP, not the intended one.
