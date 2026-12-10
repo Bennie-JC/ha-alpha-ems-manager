@@ -512,6 +512,7 @@ from .ems_runtime.roles import (
     role_entities,
     sample_roles,
 )
+from .ems_runtime.weather_refresh import WeatherState, start_weather_refresh
 from .ems_store import EmsLearnedStore, EvWriteStore
 from .energy_balance import (
     COHERENCE_UNKNOWN,
@@ -2048,6 +2049,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Picks the LP's targets when steering is ``ems_lp``; data only.
         self.ems_live = LiveSelector()
         self.ems_fallback_notices = FallbackNotices()
+        self.weather: WeatherState = WeatherState()
         self._lp_ran_this_refresh = False
         #: Listener registries for EMS-NG code; see ``ems_runtime.hooks``.
         self.ems_hooks = EmsHooks()
@@ -2725,6 +2727,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         )
 
+        start_weather_refresh(self)
         self.entry.async_on_unload(
             async_track_time_interval(
                 self.hass,

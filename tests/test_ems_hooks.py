@@ -139,6 +139,7 @@ def test_init_still_assigns_the_ems_attributes() -> None:
         "_lp_ran_this_refresh",
         "ems_hooks",
         "_external_writes",
+        "weather",
     }
     assert expected <= assigned
 
