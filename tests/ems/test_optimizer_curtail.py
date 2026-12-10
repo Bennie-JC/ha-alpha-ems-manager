@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -17,6 +19,15 @@ N = 8
 BAT = BatterySpec(bands=(EfficiencyBand(5.0, 0.95, 0.95),))
 # Prohibitive wear: the battery never discharges, so only PV flows are tested.
 INERT = BatterySpec(bands=(EfficiencyBand(5.0, 0.95, 0.95),), wear_eur_per_dc_kwh=5.0)
+# Long negative-price window: 24 quarters, window = steps 8..19 (invented values).
+WIN_BAT = BatterySpec(
+    capacity_kwh=5.0,
+    bands=(EfficiencyBand(5.0, 0.95, 0.95),),
+    wear_eur_per_dc_kwh=0.0,
+)
+WIN_N = 24
+WIN = slice(8, 20)
+WIN_CEILING = WIN_BAT.capacity_kwh * WIN_BAT.max_soc_frac
 
 
 def _solve(curtail, pv, imp=0.3, exp=-0.1, load=0.0, ac=10.0, soc0=None, **kw):
@@ -26,7 +37,7 @@ def _solve(curtail, pv, imp=0.3, exp=-0.1, load=0.0, ac=10.0, soc0=None, **kw):
         steps=n,
         step_h=DT,
         import_price=[imp] * n if np.isscalar(imp) else imp,
-        export_price=[exp] * n,
+        export_price=[exp] * n if np.isscalar(exp) else exp,
         load_kwh=[load] * n if np.isscalar(load) else load,
         pv_kwh=pv,
         battery=b,
@@ -109,3 +120,84 @@ def test_normal_case_has_zero_spill() -> None:
 def test_negative_max_export_rejected() -> None:
     with pytest.raises(ValueError, match="max_export_kw"):
         _solve(False, [1.0] * N, max_export_kw=-1.0)
+
+
+def _window(inside, outside, n=WIN_N):
+    return [inside if 8 <= i < 20 else outside for i in range(n)]
+
+
+def _solve_window(curtail, **kw):
+    """PV 3 kW, load 0.1 kWh/step, export -0.10 / import 0.05 inside the window."""
+    return _solve(
+        curtail,
+        [0.75] * WIN_N,
+        imp=_window(0.05, 0.30),
+        exp=_window(-0.10, 0.05),
+        load=0.1,
+        soc0=1.0,
+        battery=WIN_BAT,
+        **kw,
+    )
+
+
+def test_negative_window_with_curtail_exports_nothing() -> None:
+    s, p = _solve_window(True)
+    assert s.export_kwh[WIN].sum() == pytest.approx(0.0, abs=1e-6)
+    assert s.forced_spill_kwh.sum() == pytest.approx(0.0, abs=1e-6)
+    pv = np.asarray(p.pv_kwh)
+    assert (s.pv_used_kwh + s.curtailed_kwh).sum() == pytest.approx(pv.sum(), abs=1e-6)
+    _balance(s, p)
+
+
+def test_negative_window_without_curtail_exports_pv_surplus() -> None:
+    s, p = _solve_window(False)
+    assert s.curtailed_kwh.sum() == 0.0
+    assert s.forced_spill_kwh.sum() == pytest.approx(0.0, abs=1e-6)
+    # Without curtailment the LP burns surplus through simultaneous charge and
+    # discharge (round-trip losses) at the negative export price, so the export
+    # stays below the plain PV surplus minus the battery room. Pin only what holds.
+    surplus = 12 * (0.75 - 0.1)
+    assert 0.0 < s.export_kwh[WIN].sum() <= surplus + 1e-6
+    assert s.export_kwh[WIN].sum() < surplus - (WIN_CEILING - 1.0) / 0.95
+    _balance(s, p)
+
+
+def test_negative_window_export_limit_spills_when_forced() -> None:
+    s, p = _solve_window(False, max_export_kw=1.0)
+    assert s.export_kwh.max() <= 1.0 * DT + 1e-6
+    assert s.forced_spill_kwh.sum() > 0.0
+    _balance(s, p)
+
+
+def _negative_import_solve(soc0, battery=WIN_BAT):
+    return _solve(
+        False,
+        [0.0] * WIN_N,
+        imp=_window(-0.05, 0.30),
+        exp=_window(-0.10, 0.05),
+        soc0=soc0,
+        battery=battery,
+    )
+
+
+def test_negative_import_price_is_absorbed() -> None:
+    s, p = _negative_import_solve(1.0)
+    assert s.soc_kwh[19] == pytest.approx(WIN_CEILING, abs=1e-4)
+    gain = s.charge_ac_kwh[WIN].sum() * 0.95
+    assert gain >= WIN_CEILING - 1.0 - 1e-4
+    assert s.import_kwh[WIN].sum() > 0.0
+    _balance(s, p)
+
+
+def test_simultaneous_steps_inside_negative_window_only() -> None:
+    # Full battery, zero wear: burning energy through the round-trip losses is
+    # the only way to earn from the negative import price.
+    s, p = _negative_import_solve(WIN_CEILING)
+    assert len(s.simultaneous_steps) >= 1
+    assert all(8 <= i < 20 for i in s.simultaneous_steps)
+    assert s.import_kwh[WIN].sum() > 12 * 0.1
+    _balance(s, p)
+    # Wear on the throughput switches the burning off.
+    worn = replace(WIN_BAT, wear_eur_per_dc_kwh=0.10)
+    s2, _ = _negative_import_solve(WIN_CEILING, battery=worn)
+    assert len(s2.simultaneous_steps) == 0
