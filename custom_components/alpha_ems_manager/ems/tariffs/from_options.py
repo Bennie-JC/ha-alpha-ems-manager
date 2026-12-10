@@ -14,6 +14,21 @@ from typing import Any
 
 from .model import TariffRules, quarter_prices
 
+#: From this local date an empty ``tariff_rules_from`` is worth a warning: the
+#: 2027 rules start soon and without the option the supplier prices stay as is.
+TARIFF_RULES_WARN_FROM = date(2026, 12, 1)
+
+
+def tariff_rules_missing(raw_rules_from: Any, now_local_date: date) -> bool:
+    """True when the option is unset and ``now_local_date`` is on/after the warn date.
+
+    A set option is never missing, even when malformed: the form validates it.
+    The caller passes the local date; there is no clock in here.
+    """
+    if raw_rules_from is not None and str(raw_rules_from).strip():
+        return False
+    return now_local_date >= TARIFF_RULES_WARN_FROM
+
 
 @dataclass(frozen=True)
 class TariffOptions:

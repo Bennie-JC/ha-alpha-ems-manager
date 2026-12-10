@@ -329,3 +329,27 @@ def test_options_from_config_bare_object():
     assert opts.rules_from == D
     assert opts.energy_tax_eur_kwh == 0.0
     assert opts.energy_tax_table == ()
+
+
+def test_tariff_rules_missing_boundary():
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.ems.tariffs.from_options import (
+        tariff_rules_missing,
+    )
+
+    assert tariff_rules_missing("", date(2026, 12, 15)) is True
+    assert tariff_rules_missing(None, date(2026, 12, 15)) is True
+    assert tariff_rules_missing("  ", date(2026, 12, 15)) is True
+    assert tariff_rules_missing("", date(2026, 11, 30)) is False
+    assert tariff_rules_missing("", date(2026, 12, 1)) is True
+
+
+def test_tariff_rules_missing_false_when_set():
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.ems.tariffs.from_options import (
+        tariff_rules_missing,
+    )
+
+    assert tariff_rules_missing("2027-01-01", date(2026, 12, 15)) is False
