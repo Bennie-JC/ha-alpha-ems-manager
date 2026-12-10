@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import dataclasses
 import random
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
@@ -128,6 +129,48 @@ def test_shuffled_input_gives_identical_result():
         shuffled = samples[:]
         random.Random(seed).shuffle(shuffled)
         assert aggregate_weeks(shuffled) == ref
+
+
+_MEASURED = (
+    "measured_import_kwh",
+    "measured_export_kwh",
+    "measured_charge_kwh",
+    "measured_discharge_kwh",
+    "measured_pv_kwh",
+)
+
+
+def test_ledger_sample_measured_default_none():
+    s = sample()
+    assert all(getattr(s, n) is None for n in _MEASURED)
+
+
+def test_ledger_sample_measured_values_kept():
+    s = replace(sample(), **{n: float(i) for i, n in enumerate(_MEASURED, 1)})
+    assert [getattr(s, n) for n in _MEASURED] == [1.0, 2.0, 3.0, 4.0, 5.0]
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        s.measured_pv_kwh = 9.0
+
+
+def test_aggregate_ignores_measured_fields():
+    plain = [sample(ts=utc(2025, 3, 3, 12 + i)) for i in range(4)]
+    mixed = [
+        replace(plain[0], measured_import_kwh=1.5, measured_pv_kwh=0.5),
+        plain[1],
+        replace(plain[2], **dict.fromkeys(_MEASURED, 7.0)),
+        plain[3],
+    ]
+    assert aggregate_weeks(mixed) == aggregate_weeks(plain)
+
+
+def test_order_ignores_measured_fields():
+    ts = utc(2025, 3, 3, 12)
+    a = replace(sample(ts=ts), measured_import_kwh=1.0)
+    b = sample(ts=ts)
+    c = replace(sample(ts=ts), measured_import_kwh=9.0, measured_pv_kwh=2.0)
+    ref = aggregate_weeks([a, b, c])
+    for order in ([c, b, a], [b, a, c], [b, c, a]):
+        assert aggregate_weeks(order) == ref
 
 
 def test_init_still_exports_accounting_aggregate():

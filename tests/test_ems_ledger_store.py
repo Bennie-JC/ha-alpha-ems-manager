@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -54,6 +55,34 @@ async def test_save_and_reload_give_identical_totals(
     await again.async_load()
     assert again.weeks == store.weeks
     assert again.last_slot_start == store.last_slot_start
+
+
+async def test_merge_with_measured_fields_keeps_row_width(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    plain = _store(hass)
+    plain.merge(_weekly("lp", 2))
+    await plain.async_flush()
+    plain_rows = hass_storage[KEY]["data"]["weeks"]["lp"]
+    saved_before = json.loads(json.dumps(hass_storage[KEY]))
+
+    measured = _store(hass)
+    samples = [
+        replace(s, measured_import_kwh=1.0, measured_charge_kwh=2.0)
+        for s in _weekly("lp", 2)
+    ]
+    measured.merge(samples)
+    await measured.async_flush()
+    rows = hass_storage[KEY]["data"]["weeks"]["lp"]
+    assert [len(r) for r in rows] == [len(r) for r in plain_rows]
+    assert rows == plain_rows
+    assert measured.weeks == plain.weeks
+
+    # A payload saved before the change still loads.
+    hass_storage[KEY] = saved_before
+    again = _store(hass)
+    await again.async_load()
+    assert again.weeks == plain.weeks
 
 
 async def test_31_weeks_leave_30_and_drop_the_oldest(hass: HomeAssistant) -> None:
