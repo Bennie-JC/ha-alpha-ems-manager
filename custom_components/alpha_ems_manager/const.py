@@ -718,6 +718,12 @@ MAX_EV_POWER_W: Final = 22000.0
 CONF_TARIFF_RULES_FROM: Final = "tariff_rules_from"
 CONF_ENERGY_TAX_EUR_KWH: Final = "energy_tax_eur_kwh"
 CONF_EXPORT_TAX_REFUND_EUR_KWH: Final = "export_tax_refund_eur_kwh"
+#: Optional export price floor (EUR/kWh; empty = off) and a per-kWh feed-in fee
+#: (default 0). Both are read only when ``tariff_rules_from`` is set.
+CONF_EXPORT_FLOOR_EUR_KWH: Final = "export_floor_eur_kwh"
+CONF_FEED_IN_FEE_EUR_KWH: Final = "feed_in_fee_eur_kwh"
+DEFAULT_EXPORT_FLOOR_EUR_KWH: Final = ""
+DEFAULT_FEED_IN_FEE_EUR_KWH: Final = 0.0
 #: Optional dated energy tax table (JSON text, ``[["2026-01-01", 0.0916]]``),
 #: EUR/kWh excl. VAT; empty means none. The user's own assumption, no built-in.
 CONF_ENERGY_TAX_TABLE: Final = "energy_tax_table"
@@ -734,6 +740,13 @@ CONF_BOILER_FORECAST_ENABLED: Final = "boiler_forecast_enabled"
 CONF_BOILER_CONTROL_CONFIRMED: Final = "boiler_control_confirmed"
 DEFAULT_BOILER_FORECAST_ENABLED: Final = False
 DEFAULT_BOILER_CONTROL_CONFIRMED: Final = False
+#: Release gate of the boiler write path (``boiler_write.py``). Shipped False: no
+#: boiler command can be sent until a release flips it on purpose. A separate
+#: option from the reserved ``boiler_control_confirmed``, which nothing reads.
+BOILER_CONTROL_EXECUTION_AVAILABLE: Final = False
+CONF_BOILER_CONTROL_ENABLED: Final = "boiler_control_enabled"
+CONF_BOILER_DEVICE: Final = "boiler_device"
+DEFAULT_BOILER_CONTROL_ENABLED: Final = False
 
 CONF_HAS_PV: Final = "has_pv"
 CONF_PV_POWER_ENTITY: Final = "pv_power_entity"

@@ -243,6 +243,8 @@
           "tariff_rules_from": "Tariff rules from (date)",
           "energy_tax_eur_kwh": "Energy tax (EUR/kWh)",
           "export_tax_refund_eur_kwh": "Export tax refund (EUR/kWh)",
+          "export_floor_eur_kwh": "Export price floor (EUR/kWh)",
+          "feed_in_fee_eur_kwh": "Feed-in fee (EUR/kWh)",
           "energy_tax_table": "Energy tax table (dated, JSON)"
         },
         "data_description": {
@@ -258,6 +260,8 @@
           "tariff_rules_from": "Date (YYYY-MM-DD) from which the 2027 tariff rules apply; before it, netting is used. Leave empty to switch the tariff rules off.",
           "energy_tax_eur_kwh": "Energy tax per kWh, excl. VAT. Zero by default.",
           "export_tax_refund_eur_kwh": "Flat refund per exported kWh, applied on or after the date above. Zero by default.",
+          "export_floor_eur_kwh": "Optional. The lowest export price you expect to receive, after the feed-in fee. Leave empty for no floor. Only used when a date is set above.",
+          "feed_in_fee_eur_kwh": "Supplier fee per exported kWh. Zero by default. Only used when a date is set above.",
           "energy_tax_table": "Optional. Your own assumption, not an official figure: a JSON list of [valid-from date, EUR/kWh excl. VAT] rows in ascending date order, for example [[\"2026-01-01\", 0.0916], [\"2027-01-01\", 0.0880]] (invented values). Each quarter uses the row valid on its local date; before the first row the flat energy tax above applies. Leave empty for no table."
         }
       },
@@ -274,7 +278,9 @@
           "ev_control_enabled": "Allow EV charger control",
           "ev_charger_device": "Charger device",
           "ev_max_current_a": "Maximum charge current",
-          "boiler_forecast_enabled": "Include boiler forecast"
+          "boiler_forecast_enabled": "Include boiler forecast",
+          "boiler_control_enabled": "Allow boiler control",
+          "boiler_device": "Boiler device"
         },
         "data_description": {
           "ev_planning_enabled": "Off by default. When on, EV charging is included in planning.",
@@ -286,7 +292,9 @@
           "ev_control_enabled": "Off by default. When on, and only in active control mode, the planned EV limit is sent to the charger device with one service call per changed limit. This release does not enable it.",
           "ev_charger_device": "The Easee charger device that receives the circuit dynamic limit. Optional; without it nothing is sent.",
           "ev_max_current_a": "The ceiling, in A per phase, of any current sent to the charger.",
-          "boiler_forecast_enabled": "Off by default. Adds the boiler's forecast electricity use to the house load. Forecast only: the boiler is never steered."
+          "boiler_forecast_enabled": "Off by default. Adds the boiler's forecast electricity use to the house load. Forecast only: the boiler is never steered.",
+          "boiler_control_enabled": "Off by default. When on, and only in active control mode, a boiler setpoint could be sent. This release sends nothing.",
+          "boiler_device": "The boiler's water heater device. Optional; this release sends nothing."
         }
       },
       "energy": {

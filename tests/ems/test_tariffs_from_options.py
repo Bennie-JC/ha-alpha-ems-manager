@@ -353,3 +353,41 @@ def test_tariff_rules_missing_false_when_set():
     )
 
     assert tariff_rules_missing("2027-01-01", date(2026, 12, 15)) is False
+
+
+def test_floor_and_fee_validation():
+    base = {"tariff_rules_from": "2027-01-01"}
+    for floor in (None, ""):
+        assert (
+            options_from_mapping(
+                {**base, "export_floor_eur_kwh": floor}
+            ).export_floor_eur_kwh
+            is None
+        )
+    o = options_from_mapping(
+        {**base, "export_floor_eur_kwh": "0", "feed_in_fee_eur_kwh": 0.01}
+    )
+    assert o.export_floor_eur_kwh == 0.0
+    assert o.feed_in_fee_eur_kwh == 0.01
+    for key in ("export_floor_eur_kwh", "feed_in_fee_eur_kwh"):
+        for bad in (-0.01, float("nan"), float("inf"), "x"):
+            with pytest.raises(ValueError, match="must"):
+                options_from_mapping({**base, key: bad})
+
+
+def test_floor_and_fee_ignored_without_rules_from_date():
+    cfg = {"export_floor_eur_kwh": 0.5, "feed_in_fee_eur_kwh": 0.1}
+    assert options_from_mapping({"tariff_rules_from": "", **cfg}) is None
+    assert options_from_mapping(cfg) is None
+
+
+def test_floor_and_fee_only_after_rules_from():
+    opts = _opts(export_floor_eur_kwh=0.2, feed_in_fee_eur_kwh=0.01)
+    before = _starts(datetime(2026, 12, 31, 12, 0, tzinfo=AMS), 1)
+    after = _starts(datetime(2027, 1, 1, 12, 0, tzinfo=AMS), 1)
+    imp, exp = prices_for_quarters([0.05], before, opts, AMS)
+    assert exp == imp
+    _, exp = prices_for_quarters([0.05], after, opts, AMS)
+    assert exp == [0.2]
+    _, exp = prices_for_quarters([0.5], after, opts, AMS)
+    assert exp[0] == pytest.approx(0.5 + 0.0182 - 0.01)
