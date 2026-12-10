@@ -227,6 +227,7 @@ STORAGE_KEY_TEMPLATE: Final = f"{DOMAIN}.{{entry_id}}.learning"
 EMS_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ems"
 STORAGE_VERSION_EMS: Final = 1
 EMS_STORE_SAVE_DELAY: Final = 30
+EV_WRITE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ev_write"
 EMS_STORE_DATA_KEY: Final = f"{DOMAIN}_ems_store"
 
 #: Own file for the weekly shadow ledger (never shares a key with the EMS store).
@@ -697,6 +698,11 @@ DEFAULT_EV_PLANNING_ENABLED: Final = False
 #: Release gate of the EV charger write path (``easee_write.py``). Shipped False:
 #: no charger command can be sent until a release flips it on purpose.
 EV_CONTROL_EXECUTION_AVAILABLE: Final = False
+#: ``time_to_live`` (minutes, the service accepts 0-1080) sent with every EV
+#: charger limit write: a few write intervals long, so a live integration keeps
+#: renewing the limit (at half this age) and a stopped one lets it expire on the
+#: charger circuit instead of leaving it in place indefinitely.
+EV_WRITE_TIME_TO_LIVE_MINUTES: Final = 30
 CONF_EV_CONTROL_ENABLED: Final = "ev_control_enabled"
 CONF_EV_CHARGER_DEVICE: Final = "ev_charger_device"
 CONF_EV_MAX_CURRENT_A: Final = "ev_max_current_a"

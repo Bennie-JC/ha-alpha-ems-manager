@@ -508,7 +508,7 @@ from .ems_runtime.roles import (
     role_entities,
     sample_roles,
 )
-from .ems_store import EmsLearnedStore
+from .ems_store import EmsLearnedStore, EvWriteStore
 from .energy_balance import (
     COHERENCE_UNKNOWN,
     OUTCOME_SKIPPED_INCOHERENT,
@@ -2026,6 +2026,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         #: Learned EMS-NG state and its store; both are assigned at setup.
         self.ems_store: EmsLearnedStore | None = None
+        self.ev_write_store: EvWriteStore | None = None
         self.ems_learned: LearnedState = LearnedState()
         # Legacy baseline P50 per quarter start (UTC) as issued; lets a closed
         # quarter teach the EMS-NG load learner. Lost on restart, never guessed.

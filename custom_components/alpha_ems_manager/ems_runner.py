@@ -1252,6 +1252,7 @@ class ShadowRunner:
         shadow = self.ev_shadow
         if shadow is None:
             return
+        before = (self.ev_write.last_written, self.ev_write.written_at)
         try:
             await async_write_ev_limit(
                 coordinator.hass,
@@ -1263,6 +1264,18 @@ class ShadowRunner:
             )
         except Exception:
             _LOGGER.debug("EV write failed", exc_info=True)
+        if before != (self.ev_write.last_written, self.ev_write.written_at):
+            await self._persist_ev_write(coordinator)
+
+    async def _persist_ev_write(self, coordinator: Any) -> None:
+        """Store the last written limit so a restart can still clear it."""
+        store = getattr(coordinator, "ev_write_store", None)
+        if store is None:
+            return
+        try:
+            await store.async_save(self.ev_write.snapshot())
+        except Exception:
+            _LOGGER.debug("EV write state not persisted", exc_info=True)
 
     def _ev_shadow(self, now: datetime, outcome: Any) -> EvShadow:
         spec = self._ev_spec
