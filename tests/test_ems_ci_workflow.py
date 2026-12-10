@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
+import re
+import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 WORKFLOW = (
@@ -245,28 +249,46 @@ def test_smoke_triggers_and_permissions():
     assert wf["permissions"] == {"contents": "read"}
 
 
-def test_smoke_job_runner_timeout_and_concurrency():
-    job = _smoke_wf()["jobs"]["smoke"]
-    assert job["runs-on"] == "ubuntu-24.04-arm"
-    assert job["timeout-minutes"] == 15
-    assert job["needs"] == "impact"
-    conc = job["concurrency"]
-    assert conc["cancel-in-progress"] == CANCEL
-    assert conc["group"] == (
+LEGS = ("smoke-py313", "smoke-py314", "smoke-ha-core")
+LEG_CONDITION = (
+    "needs.impact.outputs.relevant == 'true' || "
+    "contains(github.event.pull_request.labels.*.name, 'ci:heavy')"
+)
+HA_IMAGE_RE = r"ghcr\.io/home-assistant/home-assistant:2026\.11\.\d+"
+
+
+def test_smoke_legs_runner_timeout_and_needs():
+    jobs = _smoke_wf()["jobs"]
+    assert set(jobs) == {"impact", *LEGS, "gate"}
+    for leg in LEGS:
+        assert jobs[leg]["runs-on"] == "ubuntu-24.04-arm"
+        assert jobs[leg]["timeout-minutes"] == 20
+        assert jobs[leg]["needs"] == "impact"
+        assert "concurrency" not in jobs[leg]
+
+
+def test_smoke_workflow_level_concurrency():
+    wf = _smoke_wf()
+    assert wf["concurrency"]["cancel-in-progress"] == CANCEL
+    assert wf["concurrency"]["group"] == (
         "ems-ng-highspy-smoke-${{ github.event.pull_request.number || github.run_id }}"
     )
 
 
-def test_smoke_condition_uses_label_event_name():
-    cond = _smoke_wf()["jobs"]["smoke"]["if"]
-    assert "github.event_name == 'workflow_dispatch'" in cond
-    assert "github.event.label.name == 'ci:heavy'" in cond
-    assert "contains(github.event.pull_request.labels.*.name, 'ci:heavy')" in cond
-    assert "needs.impact.outputs.relevant == 'true'" in cond
-    assert (
-        "github.event_name == 'push' && github.ref == 'refs/heads/agent/ems-ng-nightly'"
-    ) in cond
-    assert cond.index("github.ref ==") < cond.index("needs.impact.outputs.relevant")
+def test_no_job_has_a_matrix_and_every_job_has_a_timeout():
+    for name, job in _smoke_wf()["jobs"].items():
+        assert "matrix" not in job.get("strategy", {}), name
+        assert "timeout-minutes" in job, name
+
+
+def test_smoke_legs_run_on_relevant_for_every_event_plus_heavy_label():
+    jobs = _smoke_wf()["jobs"]
+    for leg in LEGS:
+        cond = jobs[leg]["if"]
+        assert cond == LEG_CONDITION
+        # No label-event restriction: a `labeled` run still runs relevant legs.
+        assert "github.event.action" not in cond
+        assert "github.event.label" not in cond
 
 
 def test_smoke_impact_is_relevant_on_push():
@@ -275,25 +297,91 @@ def test_smoke_impact_is_relevant_on_push():
     assert '"$GITHUB_EVENT_NAME" = "push"' in run.split("exit 0")[0]
 
 
-def test_smoke_runs_in_musl_container_and_uploads_always():
-    steps = _smoke_wf()["jobs"]["smoke"]["steps"]
-    run = next(s["run"] for s in steps if "run" in s)
-    assert "python:${{ matrix.python }}-alpine" in run
-    assert "--only-binary=:all:" in run
-    assert "grep -E ^highspy== requirements-test.txt" in run
-    assert "scripts/highspy_smoke.py" in run
-    upload = steps[-1]
-    assert upload["uses"].startswith("actions/upload-artifact@")
-    assert upload["if"] == "always()"
-    assert upload["with"]["path"] == "highspy-smoke.json"
-    assert upload["with"]["name"] == "highspy-smoke-${{ matrix.python }}"
+def test_smoke_legs_run_in_musl_containers_and_upload_always():
+    jobs = _smoke_wf()["jobs"]
+    expected = {
+        "smoke-py313": ("python:3.13-alpine", "highspy-smoke-3.13"),
+        "smoke-py314": ("python:3.14-alpine", "highspy-smoke-3.14"),
+        "smoke-ha-core": ("home-assistant:2026.11.", "highspy-smoke-ha-core"),
+    }
+    for leg, (image, artifact) in expected.items():
+        steps = jobs[leg]["steps"]
+        runs = "\n".join(s["run"] for s in steps if "run" in s)
+        assert image in runs
+        assert "--only-binary=:all:" in runs
+        assert "custom_components/alpha_ems_manager/manifest.json" in runs
+        assert "scripts/highspy_smoke.py" in runs
+        assert "platform.machine()" in runs
+        upload = steps[-1]
+        assert upload["uses"].startswith("actions/upload-artifact@")
+        assert upload["if"] == "always()"
+        assert upload["with"]["path"] == "highspy-smoke.json"
+        assert upload["with"]["name"] == artifact
 
 
-def test_smoke_matrix_covers_python_313_and_314():
-    job = _smoke_wf()["jobs"]["smoke"]
-    assert job["strategy"]["matrix"] == {"python": ["3.13", "3.14"]}
-    assert job["strategy"]["fail-fast"] is False
-    assert job["name"] == "HiGHS smoke (aarch64 musl, ${{ matrix.python }})"
+def test_smoke_ha_core_leg_pins_image_and_bypasses_entrypoint():
+    steps = _smoke_wf()["jobs"]["smoke-ha-core"]["steps"]
+    run = "\n".join(s["run"] for s in steps if "run" in s)
+    assert re.search(HA_IMAGE_RE, run)
+    assert "home-assistant:latest" not in run
+    assert "--entrypoint sh" in run
+    assert "bumped together with the Home Assistant version" in run
+
+
+def test_smoke_gate_job():
+    gate = _smoke_wf()["jobs"]["gate"]
+    assert gate["name"] == "HiGHS smoke gate"
+    assert gate["needs"] == ["impact", *LEGS]
+    assert gate["if"] == "always()"
+    step = gate["steps"][0]
+    env = step["env"]
+    assert env["IMPACT"] == "${{ needs.impact.result }}"
+    assert env["RELEVANT"] == "${{ needs.impact.outputs.relevant }}"
+    for leg in LEGS:
+        assert f"${{{{ needs.{leg}.result }}}}" in env["LEGS"]
+    run = step["run"]
+    assert '[ "$IMPACT" = "success" ] ||' in run
+    assert '[ "$RELEVANT" = "true" ] && [ "$r" != "success" ]' in run
+    assert '"$r" = "cancelled"' in run
+
+
+def _gate_passes(impact: str, relevant: str, legs: list[str]) -> bool:
+    run = _smoke_wf()["jobs"]["gate"]["steps"][0]["run"]
+    env = {
+        "IMPACT": impact,
+        "RELEVANT": relevant,
+        "LEGS": " ".join(legs),
+        "PATH": os.environ["PATH"],
+    }
+    return subprocess.run(["bash", "-c", run], env=env).returncode == 0
+
+
+@pytest.mark.parametrize(
+    ("impact", "relevant", "legs", "ok"),
+    [
+        ("success", "false", ["skipped"] * 3, True),
+        ("success", "true", ["success"] * 3, True),
+        ("success", "true", ["success", "skipped", "success"], False),
+        ("success", "true", ["skipped"] * 3, False),
+        ("success", "true", ["success", "success", "failure"], False),
+        ("success", "true", ["cancelled", "success", "success"], False),
+        ("success", "false", ["success", "failure", "skipped"], False),
+        ("failure", "false", ["skipped"] * 3, False),
+        ("cancelled", "", ["skipped"] * 3, False),
+    ],
+)
+def test_smoke_gate_pass_rule(impact, relevant, legs, ok):
+    assert _gate_passes(impact, relevant, legs) is ok
+
+
+def test_smoke_gate_uses_the_w14_runs_on_guard():
+    gate = _smoke_wf()["jobs"]["gate"]
+    assert gate["runs-on"] == (
+        "${{ github.event.pull_request && "
+        "github.event.pull_request.head.repo.full_name != github.repository && "
+        "'ubuntu-latest' || "
+        'fromJSON(\'["self-hosted","linux","alpha-ems-ci"]\') }}'
+    )
 
 
 def test_highspy_pin_matches_manifest_and_test_requirements():
@@ -319,10 +407,11 @@ def test_smoke_impact_job_checks_relevant_paths():
     assert job["steps"][0]["with"]["fetch-depth"] == 0
     script = job["steps"][1]["run"]
     for path in (
-        "manifest",
-        "requirements-test",
-        "highspy_smoke",
-        "ems/optimizer/",
+        r"custom_components/alpha_ems_manager/manifest\.json",
+        r"requirements[^/]*\.txt",
+        r"scripts/highspy_smoke\.py",
+        "custom_components/alpha_ems_manager/ems/optimizer/",
+        r"\.github/workflows/ems-ng-highspy-smoke\.yml",
     ):
         assert path in script
     assert "workflow_dispatch" in script
