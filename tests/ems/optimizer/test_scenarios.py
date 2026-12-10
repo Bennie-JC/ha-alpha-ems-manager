@@ -16,6 +16,7 @@ from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSerie
 from custom_components.alpha_ems_manager.ems.optimizer.scenarios import (
     Scenario,
     TerminalInputs,
+    expected_load_surplus,
     generate_scenarios,
     robust_reserve_kwh,
     terminal_inputs,
@@ -205,3 +206,21 @@ def test_terminal_inputs_hand_computed_and_bounds():
     for bad in (-1, 3):
         with pytest.raises(ValueError, match="tail_start"):
             terminal_inputs(sc, bad, RULES)
+
+
+def test_expected_load_surplus_matches_terminal_inputs():
+    start = datetime(2027, 1, 10, tzinfo=UTC)
+    sc = [
+        Scenario(0, start, 15, (9.0, 2.0, 1.0), (0.0, 1.0, 3.0), (0.1, 0.1, 0.2)),
+        Scenario(1, start, 15, (9.0, 4.0, 0.0), (0.0, 1.0, 1.0), (0.1, 0.3, 0.4)),
+    ]
+    assert expected_load_surplus(sc, 1) == pytest.approx((2.0, 1.5))
+    ti = terminal_inputs(sc, 1, RULES)
+    assert (ti.expected_load_kwh, ti.expected_surplus_kwh) == expected_load_surplus(
+        sc, 1
+    )
+    gen = generate_scenarios(*fixture(8), n=4)
+    ti = terminal_inputs(gen, 4, RULES)
+    assert (ti.expected_load_kwh, ti.expected_surplus_kwh) == expected_load_surplus(
+        gen, 4
+    )
