@@ -441,3 +441,97 @@ def test_error_does_not_extend_last_ok_plan():
     _at(selector, _outcome([_step(0, 0.5)], "timeout"), 5)
     _, out = _at(selector, IDLE, 10)
     assert out is LEGACY and selector.source == "dp"
+
+
+def _export_problem(export_price: float, evening_load: float = 0.0, soc0: float = 5.0):
+    from custom_components.alpha_ems_manager.ems.assets.battery import (
+        BatterySpec,
+        EfficiencyBand,
+    )
+    from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
+    from custom_components.alpha_ems_manager.ems.optimizer import Problem
+
+    # Invented values: cheap early quarters, a high evening export price.
+    return Problem(
+        steps=8,
+        step_h=0.25,
+        import_price=[0.05] * 4 + [1.20] * 4,
+        export_price=[0.0] * 4 + [export_price] * 4,
+        load_kwh=[0.0] * 4 + [evening_load] * 4,
+        pv_kwh=[0.0] * 8,
+        battery=BatterySpec(
+            capacity_kwh=10.0,
+            min_soc_frac=0.0,
+            max_soc_frac=1.0,
+            bands=(EfficiencyBand(5.0, 0.9, 0.9),),
+            wear_eur_per_dc_kwh=0.0,
+        ),
+        inverter=InverterSpec(max_ac_kw=10.0, curtail_supported=False),
+        soc0_kwh=soc0,
+    )
+
+
+def _solved_rows(export_price: float, evening_load: float = 0.0, soc0: float = 5.0):
+    from custom_components.alpha_ems_manager.ems.execution.translate import (
+        plan_to_quarter_rows,
+    )
+    from custom_components.alpha_ems_manager.ems.optimizer.result import solve_plan
+
+    plan = solve_plan(_export_problem(export_price, evening_load, soc0))
+    return plan_to_quarter_rows(plan, NOW, True)
+
+
+def test_lp_export_target_parses_and_admits():
+    rows = _solved_rows(1.0)
+    target = ems_runner.lp_export_target(rows, NOW, 0.0)
+    assert target is not None and target["intent"] == "net_export"
+    parsed = parse_target(target)
+    assert parsed is not None
+    admitted = admit_plan(parsed, run=None, now=NOW)
+    assert admitted is not None and admitted.intent == "net_export"
+    export_rows = [r for r in admitted.rows if r.executable]
+    assert export_rows and all(r.grid_export_target_kwh > 0 for r in export_rows)
+    assert parsed.grid_target_kwh == pytest.approx(
+        sum(r.grid_export_target_kwh for r in export_rows)
+    )
+
+
+def test_lp_export_target_none_without_export():
+    rows = _solved_rows(0.0, 0.5, 0.0)
+    assert ems_runner.lp_export_target(rows, NOW, 0.0) is None
+
+
+def test_export_ids_are_distinct_and_charge_ids_unchanged():
+    import hashlib
+
+    rows = _solved_rows(1.0)
+    charge = ems_runner.lp_target(rows, NOW, 0.0)
+    export = ems_runner.lp_export_target(rows, NOW, 0.0)
+    assert export is not None
+    if charge is not None:
+        assert charge["plan_id"] != export["plan_id"]
+        assert charge["campaign_id"] != export["campaign_id"]
+    start = NOW.replace(minute=0, second=0, microsecond=0)
+    legacy = hashlib.sha256(f"lp|{start.isoformat()}".encode()).hexdigest()[:16]
+    assert ems_runner._lp_plan_id(start) == legacy
+    assert legacy == "0d8143d80ad44149"
+    assert ems_runner._lp_plan_id(start, "net_export") != legacy
+
+
+def test_export_target_schedule_has_only_export_rows_executable():
+    rows = _solved_rows(1.0)
+    target = ems_runner.lp_export_target(rows, NOW, 0.0)
+    assert target is not None
+    parsed = parse_target(target)
+    assert parsed is not None
+    by_start = {r.start.isoformat(): r for r in rows}
+    for q in parsed.quarter_schedule:
+        src = by_start[q.start.isoformat()]
+        assert q.executable == (src.action == "export" and not src.not_executable)
+    assert any(q.executable for q in parsed.quarter_schedule)
+
+
+def test_export_target_skips_modelled_price_quarters():
+    rows = _solved_rows(1.0)
+    export_starts = frozenset(r.start for r in rows if r.action == "export")
+    assert ems_runner.lp_export_target(rows, NOW, 0.0, export_starts) is None

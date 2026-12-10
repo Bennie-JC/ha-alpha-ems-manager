@@ -33,12 +33,14 @@ from .const import (
     DEFAULT_ALLOW_GRID_CHARGING,
     EMS_MAX_PRICE_AGE_MINUTES,
     EMS_MAX_PV_FORECAST_AGE_MINUTES,
+    EXECUTION_INTENT_NET_EXPORT,
 )
 from .easee_write import EvWriteState, async_write_ev_limit
 from .ems.execution.ev import EvIntent, ev_intent
 from .ems.execution.steering import Steering, parse_steering
 from .ems.execution.translate import (
     ACTION_CHARGE,
+    ACTION_EXPORT,
     RowSpec,
     plan_to_quarter_rows,
     rows_for_intent,
@@ -1221,8 +1223,12 @@ LP_INTENT = "grid_charge"
 LP_STALE_MINUTES = 30
 
 
-def _lp_plan_id(window_start: datetime) -> str:
-    digest = hashlib.sha256(f"lp|{window_start.isoformat()}".encode()).hexdigest()
+def _lp_plan_id(window_start: datetime, intent: str = LP_INTENT) -> str:
+    """Plan id of a window; the grid-charge digest input stays ``lp|<start>``."""
+    key = f"lp|{window_start.isoformat()}"
+    if intent != LP_INTENT:
+        key = f"lp|{intent}|{window_start.isoformat()}"
+    digest = hashlib.sha256(key.encode()).hexdigest()
     return digest[:16]
 
 
@@ -1284,9 +1290,11 @@ def stale_input_reason(guard: InputGuard | None, now: datetime) -> str | None:
 
 
 def mark_modelled_rows(
-    rows: Iterable[RowSpec], modelled_starts: frozenset[datetime]
+    rows: Iterable[RowSpec],
+    modelled_starts: frozenset[datetime],
+    action: str = ACTION_CHARGE,
 ) -> tuple[tuple[RowSpec, ...], int]:
-    """Mark executable charge rows in modelled-price quarters as not executable.
+    """Mark executable ``action`` rows in modelled-price quarters as not executable.
 
     Returns the rows and how many were marked. The plan itself is untouched: the
     rows stay in the schedule, they only never become commands.
@@ -1294,11 +1302,7 @@ def mark_modelled_rows(
     out: list[RowSpec] = []
     skipped = 0
     for r in rows:
-        if (
-            r.action == ACTION_CHARGE
-            and not r.not_executable
-            and r.start in modelled_starts
-        ):
+        if r.action == action and not r.not_executable and r.start in modelled_starts:
             r = replace(r, not_executable="modelled_price")
             skipped += 1
         out.append(r)
@@ -1350,6 +1354,53 @@ def lp_target(
         "first_power_kw": round(first.battery_kwh / 0.25, 3),
         "reserve_floor_kwh": max(0.0, reserve_floor_kwh),
         "charge_source": "grid",
+        "quarter_schedule": schedule,
+        "plan_source": SOURCE_LP,
+    }
+
+
+def lp_export_target(
+    rows: Iterable[RowSpec],
+    now: datetime,
+    reserve_floor_kwh: float,
+    modelled_starts: frozenset[datetime] = frozenset(),
+) -> dict[str, Any] | None:
+    """Return a ``net_export`` published-target dict from the export rows, or ``None``.
+
+    Mirrors ``lp_target``: only executable export rows count, and export rows in
+    modelled-price quarters are not steered. ``grid_target_kwh`` is the meter
+    export energy, ``battery_target_kwh`` the discharge ceiling. Not selected yet.
+    """
+    rows, _ = mark_modelled_rows(rows, modelled_starts, ACTION_EXPORT)
+    executable = [r for r in rows if r.action == ACTION_EXPORT and not r.not_executable]
+    if not executable:
+        return None
+    intent = EXECUTION_INTENT_NET_EXPORT
+    start, end = executable[0].start, executable[-1].end
+    schedule = [
+        r.as_dict() for r in rows_for_intent(rows, intent) if start <= r.start < end
+    ]
+    energy = sum(r.battery_kwh for r in executable)
+    hours = (end - start).total_seconds() / 3600.0
+    first = executable[0]
+    return {
+        "plan_id": _lp_plan_id(start, intent),
+        "campaign_id": lp_campaign_id(start, intent),
+        "campaign_end": end.isoformat(),
+        "intent": intent,
+        "purpose": intent,
+        "compelled_kwh": None,
+        "window_start": start.isoformat(),
+        "window_end": end.isoformat(),
+        "issued_at": now.isoformat(),
+        "stale_after": (now + timedelta(minutes=LP_STALE_MINUTES)).isoformat(),
+        "battery_target_kwh": round(energy, 3),
+        "grid_target_kwh": round(sum(r.grid_export_target_kwh for r in executable), 3),
+        "desired_grid_kw": round(first.desired_grid_kw, 3),
+        "average_power_kw": round(energy / hours, 3) if hours > 0 else 0.0,
+        "first_power_kw": round(first.battery_kwh / 0.25, 3),
+        "reserve_floor_kwh": max(0.0, reserve_floor_kwh),
+        "charge_source": None,
         "quarter_schedule": schedule,
         "plan_source": SOURCE_LP,
     }
