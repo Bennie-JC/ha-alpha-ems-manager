@@ -1157,6 +1157,18 @@ def _lp_plan_id(window_start: datetime) -> str:
     return digest[:16]
 
 
+def lp_campaign_id(window_start: datetime, intent: str = LP_INTENT) -> str:
+    """Return the deterministic campaign id of an LP charge campaign.
+
+    Derived from the first steered quarter and the intent only, so a re-plan that
+    keeps the steered window keeps the id and opens no second campaign.
+    """
+    digest = hashlib.sha256(
+        f"lp-campaign|{intent}|{window_start.isoformat()}".encode()
+    ).hexdigest()
+    return digest[:16]
+
+
 def lp_target(
     rows: Iterable[RowSpec],
     now: datetime,
@@ -1179,8 +1191,8 @@ def lp_target(
     first = executable[0]
     return {
         "plan_id": _lp_plan_id(start),
-        "campaign_id": None,
-        "campaign_end": None,
+        "campaign_id": lp_campaign_id(start),
+        "campaign_end": end.isoformat(),
         "intent": LP_INTENT,
         "purpose": LP_INTENT,
         "compelled_kwh": None,

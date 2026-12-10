@@ -460,6 +460,7 @@ from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
 from .ems_insight_inputs import capture_day_prices
 from .ems_ledger_store import LedgerStore
 from .ems_runner import (
+    SOURCE_LP,
     FallbackNotices,
     LiveSelector,
     RefreshView,
@@ -2389,6 +2390,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: allowed to move under a surviving instance and freezing it here would
         #: publish a stale word beside a live figure.
         self._campaign_classifications: dict[str, dict[str, Any]] = {}
+        #: LP charge campaigns' classification, layered over the legacy one.
+        self._lp_campaign_classifications: dict[str, dict[str, Any]] = {}
         #: The last public terminal, as published. Read by the result sensor, which
         #: therefore never re-derives it -- one derivation, one figure.
         self._last_campaign_result: dict[str, Any] | None = None
@@ -7149,7 +7152,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # instant: a campaign whose end moves is a different campaign.
             plan = self._plan
             self._campaign_planned_end_utc = (
-                None
+                self._published_campaign_end(current)
                 if plan is None or plan.campaign_id != current
                 else plan.campaign_end
             )
@@ -7197,6 +7200,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             plan = self._plan
             if plan is not None and plan.campaign_id == self._campaign_id:
                 self._campaign_planned_end_utc = plan.campaign_end
+            else:
+                self._campaign_planned_end_utc = self._published_campaign_end(
+                    self._campaign_id
+                )
 
         # **Read while it is still there.** The objective is re-read on every
         # refresh that still publishes this campaign, and only until the freeze --
@@ -8054,6 +8061,57 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._reset_quarter_progress(None)
         self._quarter_progress_unknown = False
         self._forward = None
+
+    @callback
+    def _published_campaign_end(self, campaign_id: str | None) -> datetime | None:
+        """Return the ``campaign_end`` a published target carries for this id.
+
+        The fallback for a campaign with no admitted legacy plan: an LP target names
+        its own campaign and planned end, and nothing else holds them.
+        """
+        if campaign_id is None:
+            return None
+        for target in self.execution_targets:
+            if target.get("campaign_id") == campaign_id:
+                closes = instant_of(target.get("campaign_end"))
+                if closes is not None:
+                    return closes
+        return None
+
+    @callback
+    def _apply_lp_campaign_classifications(self) -> None:
+        """Classify the LP's charge campaigns ``economic_buy``, after the legacy pass.
+
+        ``_classify_campaigns`` replaces ``_campaign_classifications`` from the
+        legacy Stage A outcome every refresh and knows nothing of an LP target, so
+        this runs after it on the LP publish path and adds the LP ids on top. LP rows
+        carry no safety or coverage marker, so every LP charge campaign is an
+        economic buy of its planned energy. The entry of the open campaign is kept
+        for as long as it is open, so its ``removed`` still reads ``economic_buy``
+        after the target is gone.
+        """
+        held = self._lp_campaign_classifications
+        live: set[str] = set()
+        for target in self.execution_targets:
+            campaign_id = target.get("campaign_id")
+            if target.get("plan_source") != SOURCE_LP or not isinstance(
+                campaign_id, str
+            ):
+                continue
+            live.add(campaign_id)
+            held[campaign_id] = {
+                "classification": LIFECYCLE_CLASS_ECONOMIC_BUY,
+                "safety_buy_kwh": 0.0,
+                "coverage_buy_kwh": 0.0,
+                "economic_buy_kwh": round(
+                    float(target.get("battery_target_kwh") or 0.0), 4
+                ),
+            }
+        for campaign_id in list(held):
+            if campaign_id not in live and campaign_id != self._campaign_id:
+                del held[campaign_id]
+        for campaign_id, entry in held.items():
+            self._campaign_classifications[campaign_id] = dict(entry)
 
     @callback
     def _campaign_still_published(self) -> bool:
@@ -9378,6 +9436,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.execution_targets = await self._async_live_targets(
             self.execution_targets, now, shadow_view, published_before
         )
+        self._apply_lp_campaign_classifications()
         # Remembered across a restart, so a reboot does not tell Stage B that
         # every target it has been tracking for hours is brand new.
         self._remember_execution_revisions()

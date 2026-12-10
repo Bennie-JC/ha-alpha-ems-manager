@@ -3672,6 +3672,13 @@ attribution, **never** from `activity.category_of()`. A safety buy is not a
 mechanism: it is what satisfying the reserve looks like, labelled by re-solving
 with the reserve relaxed and diffing.
 
+The event is emitted under every steering mode. Under `ems_lp`, `lp_target` gives its
+target a deterministic `campaign_id` (first steered quarter and intent, stable across
+re-plans of the same window) and a `campaign_end`, so the same lifecycle opens. The
+LP classification step runs after the legacy `_classify_campaigns` replacement each
+refresh and classifies LP charge campaigns `economic_buy` with `economic_buy_kwh` equal
+to the planned energy; the other buy fields are `0.0`.
+
 ### Realised accounting
 
 Every euro published carries a **basis** from a closed vocabulary — `measured`,
