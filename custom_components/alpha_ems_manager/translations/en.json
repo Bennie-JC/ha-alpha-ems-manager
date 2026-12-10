@@ -198,6 +198,11 @@
           "airco_planning_enabled": "Plan the airco (shadow)",
           "airco_outdoor_temperature_entity": "Airco outdoor temperature entity",
           "airco_indoor_temperature_entity": "Airco indoor temperature entity",
+          "schedule_enabled": "Report inverter time schedule as conflict",
+          "schedule_charge_start": "Schedule charge start entity",
+          "schedule_charge_stop": "Schedule charge stop entity",
+          "schedule_discharge_start": "Schedule discharge start entity",
+          "schedule_discharge_stop": "Schedule discharge stop entity",
           "airco_power_max_kw": "Airco maximum electrical power",
           "airco_heat_below_c": "Heat below outdoor temperature",
           "airco_cool_above_c": "Cool above outdoor temperature"
@@ -211,6 +216,11 @@
           "airco_planning_enabled": "Off by default. Adds the airco to the shadow plan only; nothing is ever sent to the airco. Needs a local outdoor temperature entity.",
           "airco_outdoor_temperature_entity": "A local sensor or weather entity with the outdoor temperature. Read locally, no external service. Default empty.",
           "airco_indoor_temperature_entity": "Optional indoor temperature sensor. Without it the plan starts from 22 °C.",
+          "schedule_enabled": "Off by default. When on, an active charge or discharge window of the inverter makes Alpha EMS stand down. Read only.",
+          "schedule_charge_start": "Time or input_datetime entity with the start of the inverter charge window.",
+          "schedule_charge_stop": "Time or input_datetime entity with the end of the inverter charge window.",
+          "schedule_discharge_start": "Time or input_datetime entity with the start of the inverter discharge window.",
+          "schedule_discharge_stop": "Time or input_datetime entity with the end of the inverter discharge window.",
           "airco_power_max_kw": "Maximum electrical power of the airco in kW (0.5 to 10, default 2.0).",
           "airco_heat_below_c": "The airco heats when the outdoor temperature is below this value (default 14 °C).",
           "airco_cool_above_c": "The airco cools when the outdoor temperature is above this value (default 18 °C). Must not be below the heating value; in between the airco is idle."

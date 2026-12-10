@@ -21,12 +21,14 @@ list naming anything outside what this release may write, whatever built it.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, time
 from typing import Any
 
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.util import dt as dt_util
 
 from .alphaess_device import (
     AUTOMATION_DISPATCH_RESET_FULL,
@@ -59,6 +61,11 @@ from .alphaess_device import (
     dispatch_refusal,
 )
 from .const import (
+    CONF_SCHEDULE_CHARGE_START,
+    CONF_SCHEDULE_CHARGE_STOP,
+    CONF_SCHEDULE_DISCHARGE_START,
+    CONF_SCHEDULE_DISCHARGE_STOP,
+    CONF_SCHEDULE_ENABLED,
     CONTROL_EXECUTABLE_ACTIONS,
     CONTROL_EXECUTABLE_DISPATCH_MODES,
     CONTROL_EXECUTION_AVAILABLE,
@@ -69,6 +76,7 @@ from .const import (
     MARKER_UNAVAILABLE,
     MAX_CONTROL_EVENTS_REPORTED,
 )
+from .ems.execution.schedule_window import schedule_window_active
 from .execution import instant_of
 from .normalization import parse_numeric
 from .own_context import OwnContextRegistry
@@ -367,6 +375,46 @@ def conflicting_families_active(hass: HomeAssistant) -> tuple[str, ...]:
     )
 
 
+def _scheduled_time(hass: HomeAssistant, entity_id: Any) -> time | None:
+    """Return the wall-clock time an entity holds, or ``None`` when unusable."""
+    if not entity_id:
+        return None
+    state = _state_of(hass, str(entity_id))
+    if state is None:
+        return None
+    return dt_util.parse_time(state)
+
+
+@callback
+def scheduled_conflicts_active(
+    hass: HomeAssistant, options: Mapping[str, Any] | None
+) -> tuple[str, ...]:
+    """Return ``scheduled_charge`` / ``scheduled_discharge`` for active windows.
+
+    Read only, and off unless ``schedule_enabled`` is set. A missing, unavailable
+    or unparsable entity gives no conflict.
+    """
+    if not options or not options.get(CONF_SCHEDULE_ENABLED):
+        return ()
+    now = dt_util.now()
+    found: list[str] = []
+    for name, start_key, stop_key in (
+        ("scheduled_charge", CONF_SCHEDULE_CHARGE_START, CONF_SCHEDULE_CHARGE_STOP),
+        (
+            "scheduled_discharge",
+            CONF_SCHEDULE_DISCHARGE_START,
+            CONF_SCHEDULE_DISCHARGE_STOP,
+        ),
+    ):
+        start = _scheduled_time(hass, options.get(start_key))
+        stop = _scheduled_time(hass, options.get(stop_key))
+        if start is None or stop is None:
+            continue
+        if schedule_window_active(True, [(start, stop)], now):
+            found.append(name)
+    return tuple(found)
+
+
 @callback
 def dispatch_mode_of(label: str | None) -> int | None:
     """Return the mode number a package label names, or ``None``.
@@ -486,8 +534,14 @@ def discover(hass: HomeAssistant) -> DeviceCapability:
 
 
 @callback
-def read_snapshot(hass: HomeAssistant) -> DeviceSnapshot:
-    """Read back what the inverter is currently doing."""
+def read_snapshot(
+    hass: HomeAssistant, options: Mapping[str, Any] | None = None
+) -> DeviceSnapshot:
+    """Read back what the inverter is currently doing.
+
+    With ``options`` carrying the inverter time-schedule settings, an active
+    window is appended to ``conflicting_active``. Without them nothing changes.
+    """
     start = _numeric_state(hass, SENSOR_DISPATCH_START)
     active_modes = tuple(
         family.activate
@@ -536,7 +590,8 @@ def read_snapshot(hass: HomeAssistant) -> DeviceSnapshot:
         dispatch_pv_enabled=_boolean_state(hass, DISPATCH_PV_SWITCH),
         dispatch_timer_active=dispatch_running,
         dispatch_timer_finishes_at=dispatch_finishes,
-        conflicting_active=conflicting_families_active(hass),
+        conflicting_active=conflicting_families_active(hass)
+        + scheduled_conflicts_active(hass, options),
     )
 
 

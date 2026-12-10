@@ -198,6 +198,11 @@
           "airco_planning_enabled": "Airco plannen (schaduw)",
           "airco_outdoor_temperature_entity": "Buitentemperatuur-entiteit airco",
           "airco_indoor_temperature_entity": "Binnentemperatuur-entiteit airco",
+          "schedule_enabled": "Omvormerschema als conflict melden",
+          "schedule_charge_start": "Entiteit start laadschema",
+          "schedule_charge_stop": "Entiteit einde laadschema",
+          "schedule_discharge_start": "Entiteit start ontlaadschema",
+          "schedule_discharge_stop": "Entiteit einde ontlaadschema",
           "airco_power_max_kw": "Maximaal elektrisch vermogen airco",
           "airco_heat_below_c": "Verwarmen onder buitentemperatuur",
           "airco_cool_above_c": "Koelen boven buitentemperatuur"
@@ -211,6 +216,11 @@
           "airco_planning_enabled": "Standaard uit. Voegt de airco alleen toe aan het schaduwplan; er wordt nooit iets naar de airco gestuurd. Vereist een lokale buitentemperatuur-entiteit.",
           "airco_outdoor_temperature_entity": "Een lokale sensor- of weer-entiteit met de buitentemperatuur. Lokaal gelezen, geen externe dienst. Standaard leeg.",
           "airco_indoor_temperature_entity": "Optionele binnentemperatuursensor. Zonder start het plan op 22 °C.",
+          "schedule_enabled": "Standaard uit. Indien aan, laat een actief laad- of ontlaadvenster van de omvormer Alpha EMS terugtreden. Alleen lezen.",
+          "schedule_charge_start": "Time- of input_datetime-entiteit met het begin van het laadvenster van de omvormer.",
+          "schedule_charge_stop": "Time- of input_datetime-entiteit met het einde van het laadvenster van de omvormer.",
+          "schedule_discharge_start": "Time- of input_datetime-entiteit met het begin van het ontlaadvenster van de omvormer.",
+          "schedule_discharge_stop": "Time- of input_datetime-entiteit met het einde van het ontlaadvenster van de omvormer.",
           "airco_power_max_kw": "Maximaal elektrisch vermogen van de airco in kW (0,5 tot 10, standaard 2,0).",
           "airco_heat_below_c": "De airco verwarmt als de buitentemperatuur onder deze waarde ligt (standaard 14 °C).",
           "airco_cool_above_c": "De airco koelt als de buitentemperatuur boven deze waarde ligt (standaard 18 °C). Mag niet onder de verwarmwaarde liggen; daartussen staat de airco uit."
