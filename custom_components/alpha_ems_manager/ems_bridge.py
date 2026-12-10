@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -40,6 +41,7 @@ from .ems.forecast.battery_learn import (
 )
 from .ems.forecast.types import ForecastSeries
 from .ems.optimizer.model import Problem
+from .ems.optimizer.terminal import TerminalValue, terminal_from_scenarios
 from .ems.planner.loop import PlannerInputs
 from .ems.tariffs.model import TariffRules, quarter_prices
 
@@ -89,6 +91,8 @@ class BridgeSnapshot:
     # Off/legacy defaults keep every existing construction unchanged.
     pv_curtail_supported: bool = False
     steering: str = DEFAULT_STEERING
+    # Terminal value of the stored energy from the trailing 24 h of the horizon.
+    terminal_enabled: bool = True
 
 
 @dataclass(frozen=True)
@@ -151,6 +155,33 @@ def _battery(snap: BridgeSnapshot) -> BatterySpec | None:
             max_discharge_kw=dis,
             bands=(EfficiencyBand(max(chg, dis), eta, eta),),
             standby_kw=standby_kw,
+        )
+    except ValueError:
+        return None
+
+
+def terminal_for_horizon(
+    imports: Sequence[float],
+    exports: Sequence[float],
+    load: Sequence[float],
+    pv: Sequence[float],
+    battery: BatterySpec,
+    step_h: float,
+) -> TerminalValue | None:
+    """Terminal value from the trailing 24 h window of the horizon itself.
+
+    The window is a crude stand-in for the "later period". Returns ``None``
+    (no terminal term) when any series is shorter than the window.
+    """
+    n = round(24 / step_h)
+    if n <= 0 or any(len(s) < n for s in (imports, exports, load, pv)):
+        return None
+    w_load, w_pv = load[-n:], pv[-n:]
+    expected_load = sum(max(0.0, d - p) for d, p in zip(w_load, w_pv, strict=True))
+    expected_surplus = sum(max(0.0, p - d) for d, p in zip(w_load, w_pv, strict=True))
+    try:
+        return terminal_from_scenarios(
+            imports[-n:], exports[-n:], expected_load, expected_surplus, battery
         )
     except ValueError:
         return None
@@ -237,6 +268,11 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
         inverter=InverterSpec(max_ac_kw=ac, curtail_supported=_curtail_allowed(snap)),
         soc0_kwh=soc,
         max_export_kw=snap.max_export_kw,
+        terminal=(
+            terminal_for_horizon(imports, exports, load, pv, battery, STEP_H)
+            if snap.terminal_enabled
+            else None
+        ),
     )
     digest = hashlib.sha256(
         repr((start.isoformat(), tuple(market), tuple(exports), snap.tariff)).encode()
