@@ -116,7 +116,8 @@
       "invalid_date": "Enter the date as YYYY-MM-DD, or leave it empty.",
       "invalid_tax": "Taxes must be finite numbers of zero or more.",
       "invalid_tax_table": "The energy tax table must be a JSON list of [date, value] rows with strictly ascending ISO dates and values of zero or more.",
-      "airco_cool_below_heat": "The cooling temperature cannot be lower than the heating temperature."
+      "airco_cool_below_heat": "The cooling temperature cannot be lower than the heating temperature.",
+      "boiler_t_min_above_t_max": "The minimum boiler temperature cannot be higher than the maximum."
     },
     "step": {
       "init": {
@@ -195,6 +196,7 @@
           "grid_charge_budget_kwh": "Grid energy budget per charge run",
           "control_execution_enabled": "Allow Alpha EMS to send commands",
           "steering": "Who steers",
+          "horizon_extended_enabled": "Extended planning horizon (96 h)",
           "pv_curtail_supported": "PV curtailment supported",
           "airco_planning_enabled": "Plan the airco (shadow)",
           "airco_outdoor_temperature_entity": "Airco outdoor temperature entity",
@@ -206,13 +208,24 @@
           "schedule_discharge_stop": "Schedule discharge stop entity",
           "airco_power_max_kw": "Airco maximum electrical power",
           "airco_heat_below_c": "Heat below outdoor temperature",
-          "airco_cool_above_c": "Cool above outdoor temperature"
+          "airco_cool_above_c": "Cool above outdoor temperature",
+          "airco_control_enabled": "Allow airco control",
+          "airco_device": "Airco device",
+          "weather_entity": "Weather entity (optional)",
+          "weather_fallback_entity": "Second weather entity (optional)",
+          "boiler_planning_enabled": "Plan the boiler (shadow)",
+          "boiler_power_max_kw": "Boiler maximum electrical power",
+          "boiler_volume_l": "Boiler volume",
+          "boiler_t_min_c": "Boiler minimum temperature",
+          "boiler_t_max_c": "Boiler maximum temperature",
+          "boiler_temperature_entity": "Boiler temperature entity"
         },
         "data_description": {
           "control_export_margin_percent": "How far below your current house load a discharge command must stay, in percent. A forced discharge sets the battery's rate, so anything the house cannot use goes out to the grid -- and the inverter's own feed-in limit does not apply to it. If a command would exceed this, the whole command is refused rather than made smaller.",
           "grid_charge_budget_kwh": "A commissioning limit on how much energy one charge run may buy from the grid, in kilowatt-hours. Leave it at zero to switch the limit off -- zero means no extra limit, not a ban on charging. The plan's own expected grid contribution is always the real ceiling; this can only ever stop a run earlier, which is what makes it useful for a first supervised run. Energy the sun puts into the battery does not count against it.",
           "control_execution_enabled": "Your consent for Alpha EMS to write to the inverter. It is one of two things that must both be true, and it is the only one you control: this release also holds the final step closed in its own code, so turning this on does not by itself make anything happen. Set the Control Mode entity to Shadow to watch what would have been sent.",
           "steering": "The planner that decides what the battery does. Legacy DP is the existing planner (default). EMS LP is the new shared optimizer. AlphaESS own mode leaves steering to the inverter's own mode. This is separate from the Control Mode entity, which only decides whether commands may be sent.",
+          "horizon_extended_enabled": "Plan up to four days ahead instead of two, using a coarse PV and load estimate for days 3 and 4. It only affects the shadow plan and makes solves longer; when a solve times out the planner falls back to the 48 h horizon. Default off.",
           "pv_curtail_supported": "Turn on if your inverter can curtail PV output. It only affects the shadow plan (the new optimizer's comparison run); the legacy planner never reads it. Default off.",
           "airco_planning_enabled": "Off by default. Adds the airco to the shadow plan only; nothing is ever sent to the airco. Needs a local outdoor temperature entity.",
           "airco_outdoor_temperature_entity": "A local sensor or weather entity with the outdoor temperature. Read locally, no external service. Default empty.",
@@ -224,7 +237,17 @@
           "schedule_discharge_stop": "Time or input_datetime entity with the end of the inverter discharge window.",
           "airco_power_max_kw": "Maximum electrical power of the airco in kW (0.5 to 10, default 2.0).",
           "airco_heat_below_c": "The airco heats when the outdoor temperature is below this value (default 14 °C).",
-          "airco_cool_above_c": "The airco cools when the outdoor temperature is above this value (default 18 °C). Must not be below the heating value; in between the airco is idle."
+          "airco_cool_above_c": "The airco cools when the outdoor temperature is above this value (default 18 °C). Must not be below the heating value; in between the airco is idle.",
+          "airco_control_enabled": "Off by default. When on, and only in the active control mode, the planned airco setpoint is sent to the airco device with one service call per changed value; without a fresh plan for an hour it falls back to the base setpoint. This release does not enable it.",
+          "airco_device": "The airco device (with a climate entity) that receives the setpoint. Optional; without it nothing is sent.",
+          "weather_entity": "Primary weather entity (weather domain) used as the forecast source. Not used yet.",
+          "weather_fallback_entity": "Optional second weather entity, used when the primary one has no usable forecast. Not used yet.",
+          "boiler_planning_enabled": "Off by default. Prepares the boiler input for the shadow plan only; nothing is ever sent to the boiler. The values below are rough estimates, not measured.",
+          "boiler_power_max_kw": "Maximum electrical power of the boiler element in kW (0.5 to 10, default 2.0; a rough estimate).",
+          "boiler_volume_l": "Tank volume in litres (50 to 1000, default 200; a rough estimate).",
+          "boiler_t_min_c": "Lowest acceptable tank temperature in °C (30 to 85, default 45; a rough estimate).",
+          "boiler_t_max_c": "Highest allowed tank temperature in °C (30 to 85, default 65; a rough estimate). Must be at least 60 °C and not below the minimum.",
+          "boiler_temperature_entity": "Optional local sensor with the tank temperature. Without a usable reading the plan starts from 55 °C. Default empty."
         }
       },
       "economics": {
@@ -233,6 +256,7 @@
         "data": {
           "minimum_trade_gain_eur": "Minimum gain per trade",
           "grid_charge_margin_eur_per_kwh": "Extra margin per grid-charged kWh",
+          "max_export_kw": "Site export limit (kW)",
           "battery_throughput_cost_eur_per_kwh": "Battery wear cost per kWh",
           "allow_grid_charging": "Allow buying from the grid",
           "allow_battery_export": "Allow selling from the battery",
@@ -243,11 +267,14 @@
           "tariff_rules_from": "Tariff rules from (date)",
           "energy_tax_eur_kwh": "Energy tax (EUR/kWh)",
           "export_tax_refund_eur_kwh": "Export tax refund (EUR/kWh)",
+          "export_floor_eur_kwh": "Export price floor (EUR/kWh)",
+          "feed_in_fee_eur_kwh": "Feed-in fee (EUR/kWh)",
           "energy_tax_table": "Energy tax table (dated, JSON)"
         },
         "data_description": {
           "minimum_trade_gain_eur": "How much a single charge or discharge has to earn before it is worth planning, in euros. Charged once per stretch of one action, not per kilowatt-hour, which is what stops a plan full of two-cent trades that wear the battery for nothing. Zero means take every trade the prices justify. This is not a wear model: it is your answer to \"how small is too small\". Charging to protect the reserve ignores it, because keeping the house supplied is not a trade -- and so does your own solar entering the battery, because nobody chose to do that.",
           "grid_charge_margin_eur_per_kwh": "An additional economic requirement, in euros per kilowatt-hour, on the energy a charge actually causes to be bought from the grid. Zero -- the default -- behaves exactly as before, so upgrading changes nothing until you set it. It exists because the minimum gain per trade is a fixed amount: once a trade clears it the volume behind it is unconstrained, so a fourteen-kilowatt-hour round trip can be planned while earning under four cents a kilowatt-hour. Set this and every bought kilowatt-hour has to earn its keep, not just the trade as a whole. Four things are outside it by construction: your own solar entering the battery, the solar share of a quarter that mixes sun and grid, discharging to supply the house, and charging to protect the reserve -- keeping the house supplied outranks every economic figure. It is not a wear model.",
+          "max_export_kw": "Optional maximum power in kW the site may export at the meter. Leave empty for no limit. The plan never exports more than this per quarter.",
           "battery_throughput_cost_eur_per_kwh": "A cost, in euros per kilowatt-hour, charged on every kilowatt-hour that moves through the battery in either direction. Zero -- the default -- behaves exactly as before, so upgrading changes nothing until you set it. It is the only one of the three economic terms whose basis is throughput: the minimum gain per trade is charged once per run, and the grid-charge margin only on energy a charge actually causes to be bought. Set this and a plan has to earn more than the cycling it asks for, which suppresses long shallow round trips that clear every other test on volume alone. Charged linearly, which under-prices deep cycling and over-prices shallow cycling: real degradation is convex in depth, and modelling that honestly would need throughput-so-far as a fourth solver dimension. So it is a lever, not a wear model, and it was reachable only by hand-editing storage before this release.",
           "allow_grid_charging": "Whether the plan may **buy** energy from the grid to put in the battery. Off by default, because a battery that only ever stores your own solar cannot lose money on a price forecast. Turning it on lets the plan buy in cheap hours -- and lets it plan a safety purchase when the reserve cannot be met from your panels. This is about buying only: your panels filling the battery is not grid charging, needs no permission, and shows as \"hold\" rather than \"charge\".",
           "allow_battery_export": "Whether the plan may sell stored energy back to the grid. Off by default. Turning it on lets the plan value your battery at the export price rather than only at the import price it avoids, which usually finds more to do in the evening peak. **Since beta.32 this is executed rather than only advised**: an inverter command exists, so a sale the plan announces is a sale it will attempt. Two things follow. The plan will now refuse a sale whose price does not beat what that energy is worth to your house before the next cheap window -- selling at 0.29 to buy the same energy back at 0.30 is a loss, however good the headline price looks -- and it publishes what that protection cost, so you can check it. And with this switched off the battery still feeds the house exactly as before; nothing about this setting has ever stopped ordinary self-consumption.",
@@ -258,6 +285,8 @@
           "tariff_rules_from": "Date (YYYY-MM-DD) from which the 2027 tariff rules apply; before it, netting is used. Leave empty to switch the tariff rules off.",
           "energy_tax_eur_kwh": "Energy tax per kWh, excl. VAT. Zero by default.",
           "export_tax_refund_eur_kwh": "Flat refund per exported kWh, applied on or after the date above. Zero by default.",
+          "export_floor_eur_kwh": "Optional. The lowest export price you expect to receive, after the feed-in fee. Leave empty for no floor. Only used when a date is set above.",
+          "feed_in_fee_eur_kwh": "Supplier fee per exported kWh. Zero by default. Only used when a date is set above.",
           "energy_tax_table": "Optional. Your own assumption, not an official figure: a JSON list of [valid-from date, EUR/kWh excl. VAT] rows in ascending date order, for example [[\"2026-01-01\", 0.0916], [\"2027-01-01\", 0.0880]] (invented values). Each quarter uses the row valid on its local date; before the first row the flat energy tax above applies. Leave empty for no table."
         }
       },
@@ -274,7 +303,8 @@
           "ev_control_enabled": "Allow EV charger control",
           "ev_charger_device": "Charger device",
           "ev_max_current_a": "Maximum charge current",
-          "boiler_forecast_enabled": "Include boiler forecast"
+          "boiler_control_enabled": "Allow boiler control",
+          "boiler_device": "Boiler device"
         },
         "data_description": {
           "ev_planning_enabled": "Off by default. When on, EV charging is included in planning.",
@@ -286,7 +316,8 @@
           "ev_control_enabled": "Off by default. When on, and only in active control mode, the planned EV limit is sent to the charger device with one service call per changed limit. This release does not enable it.",
           "ev_charger_device": "The Easee charger device that receives the circuit dynamic limit. Optional; without it nothing is sent.",
           "ev_max_current_a": "The ceiling, in A per phase, of any current sent to the charger.",
-          "boiler_forecast_enabled": "Off by default. Adds the boiler's forecast electricity use to the house load. Forecast only: the boiler is never steered."
+          "boiler_control_enabled": "Off by default. When on, and only in active control mode, a boiler setpoint could be sent. This release sends nothing.",
+          "boiler_device": "The boiler's water heater device. Optional; this release sends nothing."
         }
       },
       "energy": {
@@ -430,7 +461,10 @@
           "solver_failed": "Solver failed",
           "solver_timeout": "Solver timed out",
           "inputs_missing": "Inputs missing",
-          "not_configured": "Not configured"
+          "not_configured": "Not configured",
+          "stale_prices": "Stale prices",
+          "stale_pv_forecast": "Stale PV forecast",
+          "modelled_prices_only": "Only modelled prices"
         }
       }
     }

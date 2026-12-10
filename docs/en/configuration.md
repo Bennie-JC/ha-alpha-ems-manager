@@ -415,6 +415,13 @@ implies the other. See [Control and safety](control-and-safety.md).
 
 ⚠️ **Note:** only switch this on after watching what Alpha EMS would do in *Shadow*.
 
+### Weather entities (optional)
+
+**What is this?** Two optional `weather` entities (`weather_entity` and
+`weather_fallback_entity`): the primary and a second source for the weather
+forecast. **Default: empty.** Alpha EMS does not use them yet; they are stored
+for later weather features. Clear a field to remove it.
+
 ---
 
 ## Economics

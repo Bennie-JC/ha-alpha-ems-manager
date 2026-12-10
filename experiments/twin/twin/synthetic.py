@@ -136,3 +136,77 @@ def generate(
     )
     df.index.name = "ts"
     return validate_frame(df)
+
+
+
+SUN_WEEK_START = "2026-06-05"  # a Friday
+SUN_WEEK_DAYS = 7
+SUN_YIELD_KWH_PER_KWP = 5.0  # clear-sky day (invented, generic)
+SUN_DARK_FACTOR = 0.1  # last day: PV scaled to this share of a sunny day
+
+
+def generate_sun_week(seed: int = 42, kwp: float = 5.0) -> pd.DataFrame:
+    """Synthetic week: warm-up Friday, negative-price weekend, 3 sunny days, 1 dark day.
+
+    Every number is invented (ASSUMPTION, no calibration, no file is read). The
+    realised series use ``default_rng(seed)`` for small day-level variation only;
+    forecast noise is drawn later from the ``issue_z`` streams, so it is independent
+    of the realised data.
+    """
+    from .forecast import PV_SHAPE_MIX, pv_issue_forecast, smooth_pv
+
+    idx = pd.date_range(
+        SUN_WEEK_START, periods=SUN_WEEK_DAYS * 96, freq="15min", tz=DEFAULT_TZ
+    )
+    hour = idx.hour.to_numpy() + idx.minute.to_numpy() / 60
+    dow = idx.day_of_week.to_numpy()  # Friday 4 ... Thursday 3
+    weekend = dow >= 5
+    day = (
+        idx.tz_localize(None).normalize() - idx.tz_localize(None).normalize()[0]
+    ).days.to_numpy()
+    rng = np.random.default_rng(seed)
+
+    # PV: half-sine 06:00-21:00 at the clear-sky day yield; sunny days a bit brighter
+    shape = np.where((hour >= 6) & (hour < 21), np.sin(np.pi * (hour - 6) / 15), 0.0)
+    shape = np.clip(shape, 0.0, None)
+    shape *= SUN_YIELD_KWH_PER_KWP * kwp / (shape[:96].sum() * DT_H)
+    day_factor = 1.0 + np.clip(np.abs(rng.normal(0.0, 0.03, SUN_WEEK_DAYS)), 0.0, 0.1)
+    day_factor[-1] = SUN_DARK_FACTOR
+    pv = shape * day_factor[day]
+
+    # load: expected profile (the load forecast base) times a small day-level factor
+    evening = (hour >= 18) & (hour < 21)
+    load_base = (0.4 + 1.2 * evening) * np.where(weekend, 1.1, 1.0)
+    load = load_base * (1.0 + 0.05 * rng.standard_normal(SUN_WEEK_DAYS))[day]
+
+    # spot EUR/kWh before tariff: night 0.10, evening 0.22, midday 0.02 (weekend -0.08)
+    midday = (hour >= 11) & (hour < 16)
+    spot = np.where(evening, 0.22, 0.10)
+    spot = np.where(midday, np.where(weekend, -0.08, 0.02), spot)
+    spot = spot + rng.uniform(-0.005, 0.005, len(idx))
+
+    df = pd.DataFrame({"load_kw": load, "pv_kw": pv, "spot_eur_kwh": spot}, index=idx)
+    f, p10, p90 = pv_issue_forecast(
+        pv,
+        smooth_pv(pv),
+        np.zeros(len(df)),
+        np.full(len(df), 24.0),
+        kwp,
+        0.0,
+        0.0,
+        PV_SHAPE_MIX,
+    )
+    df["pv_forecast_kw"], df["pv_p10_kw"], df["pv_p90_kw"] = f, p10, p90
+    df["load_forecast_kw"] = load_base
+    # issue model: Info.forecasts draws the per-issue errors (causal, lead-growing)
+    df.attrs["pv_forecast"] = {
+        "seed": seed,
+        "kwp": kwp,
+        "bias": 0.0,
+        "scale": 1.0,
+        "shape_mix": PV_SHAPE_MIX,
+    }
+    df.attrs["load_forecast"] = {"seed": seed, "scale": 1.0}
+    df.attrs["calibration"] = "none"
+    df.index.name = "ts"
+    return validate_frame(df)

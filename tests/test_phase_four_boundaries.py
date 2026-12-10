@@ -226,8 +226,10 @@ def test_the_control_layer_does_not_publish_through_the_public_interface() -> No
 
 
 def test_only_two_named_modules_call_a_service() -> None:
-    """Two modules may call a service, and this is the whole list.
+    """Six modules may call a service, and this is the whole list.
 
+    The list is alphaess_adapter, solcast_source, easee_write, boiler_write,
+    airco_write (gated, default off) and weather_source (reads forecasts only).
     Widened from one deliberately in Phase 5, for a boundary that only ever
     reads. An exact set rather than a subset check, so a third caller appearing
     anywhere in the package fails here rather than being noticed later.
@@ -251,7 +253,14 @@ def test_only_two_named_modules_call_a_service() -> None:
         for path in sorted(COMPONENT_DIR.glob("*.py"))
         if "services.async_call" in path.read_text(encoding="utf-8")
     }
-    assert callers == {"alphaess_adapter", "solcast_source", "easee_write"}
+    assert callers == {
+        "alphaess_adapter",
+        "solcast_source",
+        "easee_write",
+        "boiler_write",
+        "airco_write",
+        "weather_source",
+    }
 
 
 def test_the_only_service_call_takes_its_domain_from_a_planned_step() -> None:
@@ -272,8 +281,9 @@ def test_the_only_service_call_takes_its_domain_from_a_planned_step() -> None:
         and isinstance(node.func, ast.Attribute)
         and node.func.attr == "async_call"
     ]
-    assert len(calls) == 1
-    assert "step.domain, step.service" in calls[0]
+    # One call with and one without the own-write context (two branches of one if).
+    assert len(calls) == 2
+    assert all("step.domain, step.service" in call for call in calls)
 
 
 def test_the_planner_can_only_construct_permitted_services() -> None:

@@ -365,3 +365,10 @@ def test_fingerprint_uses_clamped_exports():
     assert run(tuple(other)) == run(exp)
     other[off + 3] = 0.05  # unclamped step changes
     assert run(tuple(other)) != run(exp)
+
+
+def test_missing_inverter_ac_limit_keeps_the_charge_plus_discharge_fallback():
+    p = b.build_problem_inputs(_snap(inverter_max_ac_kw=None)).inputs.problem
+    assert p.inverter.max_ac_kw == 10.0  # 5 kW charge + 5 kW discharge
+    p = b.build_problem_inputs(_snap(inverter_max_ac_kw=6.0)).inputs.problem
+    assert p.inverter.max_ac_kw == 6.0
