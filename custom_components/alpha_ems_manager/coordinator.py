@@ -465,6 +465,7 @@ from .ems.forecast.load import (
 from .ems.forecast.state import LearnedState
 from .ems.insight.snapshot import build_snapshot
 from .ems.tariffs import options_from_config, priced_intervals
+from .ems_bridge import entry_options
 from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
 from .ems_insight_inputs import capture_day_prices
 from .ems_ledger_store import LedgerStore
@@ -475,6 +476,7 @@ from .ems_runner import (
     RefreshView,
     ShadowRunner,
     ev_options,
+    observed_outdoor_c,
 )
 from .ems_runtime import (
     EmsHooks,
@@ -484,6 +486,7 @@ from .ems_runtime import (
     learn_battery,
     live_targets,
     persist_learned,
+    record_outdoor,
     register_finalised_quarter,
     run_shadow,
     schedule_battery_learning,
@@ -8498,6 +8501,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _handle_quarter_boundary(self, now: datetime) -> None:
         """Close the finished quarter and refresh the derived values."""
         self._sample(dt_util.as_local(now))
+        record_outdoor(self, now, observed_outdoor_c(self, entry_options(self)))
         self.hass.async_create_task(self.async_request_refresh())
 
     @callback

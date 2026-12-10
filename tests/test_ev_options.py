@@ -12,7 +12,6 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.alpha_ems_manager.const import (
     CONF_BOILER_CONTROL_ENABLED,
     CONF_BOILER_DEVICE,
-    CONF_BOILER_FORECAST_ENABLED,
     CONF_EV_CHARGER_DEVICE,
     CONF_EV_CHARGER_ENTITY,
     CONF_EV_CONTROL_ENABLED,
@@ -28,7 +27,6 @@ from custom_components.alpha_ems_manager.const import (
 
 EV_KEYS = {
     CONF_EV_PLANNING_ENABLED,
-    CONF_BOILER_FORECAST_ENABLED,
     CONF_BOILER_CONTROL_ENABLED,
     CONF_BOILER_DEVICE,
     CONF_EV_CHARGER_ENTITY,
@@ -123,3 +121,36 @@ async def test_min_power_above_max_is_rejected(
     )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {CONF_EV_POWER_MIN_W: "ev_power_min_above_max"}
+
+
+async def test_options_form_has_no_boiler_forecast_field(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await open_ev(hass, setup_integration.entry_id)
+    keys = {str(k) for k in result["data_schema"].schema}
+    assert "boiler_forecast_enabled" not in keys
+
+
+async def test_stored_boiler_forecast_key_survives_options_save(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, "boiler_forecast_enabled": True},
+    )
+    await hass.async_block_till_done()
+    result = await open_ev(hass, setup_integration.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_EV_PLANNING_ENABLED: False,
+            CONF_EV_DEPARTURE_TIME: "07:00:00",
+            CONF_EV_REQUIRED_ENERGY_KWH: 10,
+            CONF_EV_POWER_MIN_W: 1400,
+            CONF_EV_POWER_MAX_W: 7400,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert setup_integration.options["boiler_forecast_enabled"] is True
