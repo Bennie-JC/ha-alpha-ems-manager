@@ -181,14 +181,12 @@ def test_heavy_concurrency_is_own_group_per_pr_and_shard():
     conc = _heavy()["concurrency"]
     assert conc["cancel-in-progress"] == CANCEL
     assert conc["group"] == (
-        "ems-ng-heavy-${{ " + PR_NUMBER + " }}"
-        "-${{ matrix.shard }}"
+        "ems-ng-heavy-${{ " + PR_NUMBER + " }}-${{ matrix.shard }}"
     )
     for name, job in _load()["jobs"].items():
         if name == "install":
             assert job["concurrency"]["group"] == (
-                "ems-ng-heavy-${{ " + PR_NUMBER + " }}"
-                "-install"
+                "ems-ng-heavy-${{ " + PR_NUMBER + " }}-install"
             )
         elif name != "heavy":
             assert job["concurrency"]["group"] != conc["group"]
@@ -197,7 +195,8 @@ def test_heavy_concurrency_is_own_group_per_pr_and_shard():
 
 def test_every_group_gives_a_base_check_push_its_own_group():
     jobs = _load()["jobs"]
-    assert len(jobs) == 8  # impact, lint, targeted, twin, hassfest, hacs, heavy, install
+    # impact, lint, targeted, twin, hassfest, hacs, heavy, install
+    assert len(jobs) == 8
     groups = set()
     for name, job in jobs.items():
         group = job["concurrency"]["group"]
