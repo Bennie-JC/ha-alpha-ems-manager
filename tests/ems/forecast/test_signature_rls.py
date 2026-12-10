@@ -48,8 +48,7 @@ def test_coefficients_clamped():
 
 
 def test_forgetting_adapts():
-    # A shorter memory than the default so 30 rows are enough to follow a shift.
-    model = SignatureRls(forgetting=0.9)
+    model = SignatureRls()
     for i in range(100):
         t = TEMPS[i % len(TEMPS)]
         model.update(t, _truth(t, 3.0, 0.7, 0.4))
@@ -57,6 +56,19 @@ def test_forgetting_adapts():
         t = TEMPS[i % len(TEMPS)]
         model.update(t, _truth(t, 5.0, 0.7, 0.4))
     assert model.predict(10.0) == pytest.approx(_truth(10.0, 5.0, 0.7, 0.4), abs=0.1)
+
+
+def test_noisy_steady_data_stays_close():
+    # Deterministic pseudo-noise: the shift detector must not destabilise a fit.
+    model = SignatureRls()
+    for i in range(300):
+        t = TEMPS[i % len(TEMPS)]
+        noise = 0.2 * (((i * 37) % 11) - 5) / 5.0
+        model.update(t, _truth(t, 3.0, 0.7, 0.4) + noise)
+    a, b, c = model.coefficients
+    assert a == pytest.approx(3.0, abs=0.5)
+    assert b == pytest.approx(0.7, abs=0.1)
+    assert c == pytest.approx(0.4, abs=0.1)
 
 
 def test_signature_module_is_pure():
