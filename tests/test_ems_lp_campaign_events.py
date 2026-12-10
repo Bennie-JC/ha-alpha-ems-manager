@@ -242,7 +242,8 @@ async def test_a_removed_lp_target_fires_removed_with_the_buy_energy(
     ]
     removed = events[-1]
     assert removed["classification"] == LIFECYCLE_CLASS_ECONOMIC_BUY
-    assert removed["economic_buy_kwh"] == pytest.approx(1.5)
+    assert removed["economic_buy_kwh"] == 0.0
+    assert removed["buy_basis"] == "realised"
     assert removed["safety_buy_kwh"] == 0.0
     assert removed["coverage_buy_kwh"] == 0.0
     # Once the campaign is closed the held entry is dropped.
@@ -405,3 +406,82 @@ async def test_existing_keys_unchanged(hass: HomeAssistant, config_data: dict) -
     assert created["purpose"] == created["intent"] == "grid_charge"
     assert started["frozen_target_kwh"] == pytest.approx(1.5)
     assert started["classification_at_start"] == LIFECYCLE_CLASS_ECONOMIC_BUY
+
+
+def _terminal(realised: float) -> dict[str, Any]:
+    return {
+        "objective_realized_kwh": realised,
+        "objective_tracking_error_kwh": 0.0,
+        "objective_measurable": True,
+        "success_tolerance_kwh": 0.1,
+    }
+
+
+async def _removed_with(
+    hass: HomeAssistant, config_data: dict, terminal, result: str = "partial"
+) -> dict[str, Any]:
+    coordinator, events = await _started_campaign(hass, config_data)
+    coordinator._lifecycle_removed(
+        START + timedelta(minutes=50),
+        result=result,
+        completion_reason=None,
+        terminal=terminal,
+    )
+    await hass.async_block_till_done()
+    return events[-1]
+
+
+async def test_removed_publishes_realised_buy(
+    hass: HomeAssistant, config_data: dict
+) -> None:
+    removed = await _removed_with(hass, config_data, _terminal(0.6))
+
+    assert removed["kind"] == LIFECYCLE_KIND_REMOVED
+    assert removed["economic_buy_kwh"] == pytest.approx(0.6)
+    assert removed["buy_basis"] == "realised"
+    assert removed["result"] == "partial"
+
+
+async def test_removed_realised_buy_is_capped(
+    hass: HomeAssistant, config_data: dict
+) -> None:
+    removed = await _removed_with(hass, config_data, _terminal(2.0))
+
+    assert removed["economic_buy_kwh"] == pytest.approx(1.5)
+    assert removed["buy_basis"] == "realised"
+
+
+async def test_removed_without_terminal_is_zero(
+    hass: HomeAssistant, config_data: dict
+) -> None:
+    removed = await _removed_with(hass, config_data, None)
+
+    assert removed["economic_buy_kwh"] == 0.0
+    assert removed["buy_basis"] == "realised"
+
+
+async def test_legacy_removed_keeps_planned_buy(
+    hass: HomeAssistant, config_data: dict
+) -> None:
+    config_data[CONF_STEERING] = STEERING_LEGACY_DP
+    coordinator, events = await _started_campaign(hass, config_data)
+    campaign_id = coordinator._campaign_id
+    coordinator._lp_campaign_classifications = {}
+    coordinator._campaign_classifications = {
+        campaign_id: {
+            "classification": LIFECYCLE_CLASS_ECONOMIC_BUY,
+            "safety_buy_kwh": 0.0,
+            "coverage_buy_kwh": 0.0,
+            "economic_buy_kwh": 1.5,
+        }
+    }
+    coordinator._lifecycle_removed(
+        START + timedelta(minutes=50),
+        result="partial",
+        completion_reason=None,
+        terminal=_terminal(0.6),
+    )
+    await hass.async_block_till_done()
+
+    assert events[-1]["economic_buy_kwh"] == pytest.approx(1.5)
+    assert events[-1]["buy_basis"] == "planned"
