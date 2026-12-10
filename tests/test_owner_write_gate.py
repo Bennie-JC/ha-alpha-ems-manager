@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 import itertools
+from unittest.mock import patch
 
 import pytest
 
@@ -16,7 +17,6 @@ from custom_components.alpha_ems_manager.const import (
     REFUSE_EXECUTION_UNAVAILABLE,
     REFUSE_OWNER_NOT_AUTOMATIC,
 )
-from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 from custom_components.alpha_ems_manager.safety import (
     ControlContext,
     SafetyVerdict,
@@ -24,6 +24,17 @@ from custom_components.alpha_ems_manager.safety import (
     authorize_reset,
     authorize_start,
 )
+
+from .test_beta24_live_charge import LiveSurface
+
+pytestmark = pytest.mark.usefixtures("control_surface")
+
+
+@pytest.fixture
+def live_surface(hass, control_surface) -> LiveSurface:
+    """A control surface that responds to writes (as in the beta.24 tests)."""
+    return LiveSurface(hass)
+
 
 SAFE = SafetyVerdict(True, None, ())
 
@@ -105,12 +116,75 @@ def test_reason_registered() -> None:
     assert REFUSE_OWNER_NOT_AUTOMATIC in CONTROL_REFUSAL_REASONS
 
 
-def test_coordinator_passes_owner_state() -> None:
-    # The coordinator's only production call hands the owner's state to the gate.
-    src = inspect.getsource(AlphaEmsCoordinator._build_control_report)
-    call = src[src.index("decision = authorize_start(") :]
-    call = call[: call.index("state = CONTROL_STATE_INHIBITED")]
-    assert "owner_state=" in call
-    assert "self.battery_owner.state" in call
-    assert coordinator_module.authorize_start is authorize_start
-    assert "owner_state" in inspect.signature(authorize_start).parameters
+async def _drive_live_refreshes(hass, config_data, frank, live_surface, owner_state):
+    """Run real Live refreshes (one campaign) with the owner in ``owner_state``.
+
+    Returns the per-refresh authorizations and the ``owner_state`` every call of
+    ``authorize_start`` received (a spy that still calls the real gate).
+    """
+    from custom_components.alpha_ems_manager.const import BATTERY_OWNER_AUTOMATIC
+
+    from .forecast_helpers import NORMAL, history_before, local, refresh_at, seed
+    from .frank_capture import synthetic_day
+    from .test_beta24_live_charge import charge_now_price, live_coordinator
+    from .test_economic_published import allow_trading
+
+    coordinator = await live_coordinator(hass, config_data)
+    seed(coordinator, history_before(NORMAL))
+    frank.publish(today=synthetic_day(NORMAL, price_at=charge_now_price), tomorrow=None)
+    allow_trading(coordinator, allow_grid_charging=True, allow_battery_export=True)
+    if owner_state != BATTERY_OWNER_AUTOMATIC:
+        coordinator.battery_owner.start_manual(coordinator.hass.loop.time(), 3600.0)
+
+    seen: list[str | None] = []
+    real = coordinator_module.authorize_start
+
+    def spy(*args, **kwargs):
+        seen.append(kwargs.get("owner_state"))
+        return real(*args, **kwargs)
+
+    # Lift the control layer's exception guard so a crash cannot pass as a refusal.
+    kind = type(coordinator)
+    guarded = kind._build_control_report_safely
+    kind._build_control_report_safely = kind._build_control_report
+    authorizations = []
+    try:
+        with patch.object(coordinator_module, "authorize_start", spy):
+            for quarter in range(8):
+                moment = local(NORMAL, 10 + quarter // 4, (quarter % 4) * 15)
+                live_surface.at(moment)
+                await refresh_at(coordinator, moment)
+                await hass.async_block_till_done()
+                report = coordinator.control_report or {}
+                authorizations.append(report.get("authorization") or {})
+                assert coordinator.battery_owner.state == owner_state
+    finally:
+        kind._build_control_report_safely = guarded
+    return authorizations, seen
+
+
+async def test_coordinator_passes_owner_state(
+    hass, config_data, source_entities, frank, live_surface
+) -> None:
+    """Real refreshes hand the owner's state to the gate and are refused for it."""
+    authorizations, seen = await _drive_live_refreshes(
+        hass, config_data, frank, live_surface, "manual"
+    )
+    assert seen and set(seen) == {"manual"}, seen
+    refusals = [a.get("refusal") for a in authorizations]
+    assert REFUSE_OWNER_NOT_AUTOMATIC in refusals, refusals
+    assert not any(a.get("authorized") for a in authorizations)
+    assert live_surface.calls == []
+
+
+async def test_coordinator_automatic_owner_still_runs(
+    hass, config_data, source_entities, frank, live_surface
+) -> None:
+    """Control: the same campaign with an automatic owner is authorized and writes."""
+    authorizations, seen = await _drive_live_refreshes(
+        hass, config_data, frank, live_surface, "automatic"
+    )
+    assert seen and set(seen) == {"automatic"}, seen
+    assert any(a.get("authorized") for a in authorizations), authorizations
+    assert REFUSE_OWNER_NOT_AUTOMATIC not in [a.get("refusal") for a in authorizations]
+    assert live_surface.calls
