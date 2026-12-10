@@ -20,8 +20,6 @@ STRATEGIES = {
     "ems_lp_pessimistic",
     "perfect_foresight_lp",
 }
-# Scenario C makes the perfect-foresight LP unbounded (see PRICE_SCENARIOS.md): its runs omit that strategy.
-NO_PF = {"C"}
 ENTITY_ID = re.compile(
     r"\b(?:sensor|binary_sensor|switch|number|select|climate|input_[a-z]+)\.[a-z0-9_]+\b"
 )
@@ -57,10 +55,7 @@ def test_run_directory_holds_exactly_the_three_files(scenario, wear):
 @pytest.mark.parametrize(("scenario", "wear"), CASES)
 def test_summary_content(scenario, wear):
     s = json.loads((_dir(scenario, wear) / "summary.json").read_text())
-    expected = (
-        STRATEGIES - {"perfect_foresight_lp"} if scenario in NO_PF else STRATEGIES
-    )
-    assert set(s["strategies"]) == expected
+    assert set(s["strategies"]) == STRATEGIES
     assert s["calibration"] == "none/example"
     assert s["external_files_sha256"] == "none"
     assert s["price_scenario"] == scenario
@@ -68,8 +63,7 @@ def test_summary_content(scenario, wear):
     for name, entry in s["strategies"].items():
         assert all(math.isfinite(x) for x in _numbers(entry)), name
     for name in ("ems_lp", "perfect_foresight_lp"):
-        if name in s["strategies"]:
-            assert s["strategies"][name]["bound_label"] == "near-upper-bound"
+        assert s["strategies"][name]["bound_label"] == "near-upper-bound"
 
 
 def test_same_period_in_all_runs():
