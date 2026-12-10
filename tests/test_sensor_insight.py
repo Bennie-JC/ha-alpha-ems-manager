@@ -146,8 +146,9 @@ def test_action_options_are_the_four_actions_and_economic_is_untouched() -> None
 
 
 def test_existing_sensors_have_no_last_reset() -> None:
+    with_reset = ("ng_net_return", "ng_throughput_today", "ng_equivalent_cycles")
     for d in SENSORS:
-        if not d.key.startswith("ng_net_return"):
+        if not d.key.startswith(with_reset):
             assert d.last_reset_fn is None
 
 
