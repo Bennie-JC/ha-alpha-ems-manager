@@ -289,4 +289,16 @@ def test_legacy_dp_never_reads_the_option():
         "config_flow.py",
         "ems_bridge.py",
         "ems_runner.py",
+        # Shadow-only insight replay (ems_runtime/missed.py), never the DP.
+        "missed.py",
     }
+
+
+def test_a_supplied_load_series_reaches_the_problem_unchanged():
+    # The bridge adds nothing to the load: a series with the flexible roles
+    # already added back (runner side) is what the LP gets.
+    load = _fc(400, 0.37)
+    r = b.build_problem_inputs(_snap(load_forecast=load))
+    assert r.inputs is not None
+    n = r.inputs.problem.steps
+    assert list(r.inputs.problem.load_kwh) == list(load.p50[:n])

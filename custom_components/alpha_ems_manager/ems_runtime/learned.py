@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+from collections.abc import Mapping
 from datetime import tzinfo
 from typing import Any
 
@@ -12,8 +13,17 @@ from homeassistant.util import dt as dt_util
 from ..battery_history import samples_from_records
 from ..const import EMS_STORE_DATA_KEY
 from ..ems.forecast.battery_learn import BatteryEstimate, estimate
+from ..ems.forecast.device_roles import resolve_device_roles
 from ..ems.forecast.load import BiasCorrectedLoadForecaster
-from ..ems_history import FixedSeriesForecaster, teach_pv_quarter
+from ..ems_bridge import entry_options
+from ..ems_history import (
+    FixedSeriesForecaster,
+    base_quarter_kwh,
+    ensure_load_basis,
+    flex_roles,
+    load_basis,
+    teach_pv_quarter,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -72,15 +82,24 @@ def teach_load(
     ev_kwh: float | None,
     ev_expected: bool,
     tz: tzinfo,
+    role_kwh: Mapping[str, float | None] | None = None,
 ) -> None:
-    """Teach the EMS-NG load learner one realised quarter; never raises."""
+    """Teach the EMS-NG load learner one realised quarter; never raises.
+
+    With classified flexible sub-meters the learner trains on base load (the
+    roles' energy is taken out); a changed basis first drops the learned bias.
+    """
     try:
+        flex = flex_roles(resolve_device_roles(entry_options(coord)))
+        coord.ems_learned = ensure_load_basis(coord.ems_learned, load_basis(flex))
         issued = coord._ems_issued_load.get(result.start_utc)
         if issued is None or result.energy_kwh is None:
             return
-        if ev_expected and ev_kwh is None:
+        actual = base_quarter_kwh(
+            result.energy_kwh, ev_kwh, ev_expected, role_kwh, flex
+        )
+        if actual is None:
             return
-        actual = max(result.energy_kwh - (ev_kwh or 0.0), 0.0)
         state = coord.ems_learned.load
         if state:
             learner = BiasCorrectedLoadForecaster.from_state(

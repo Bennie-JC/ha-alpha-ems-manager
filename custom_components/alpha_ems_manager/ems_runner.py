@@ -34,6 +34,7 @@ from .const import (
 from .ems.execution.ev import EvIntent, ev_intent
 from .ems.execution.steering import Steering, parse_steering
 from .ems.execution.translate import ACTION_CHARGE, RowSpec, plan_to_quarter_rows
+from .ems.forecast.device_roles import resolve_device_roles
 from .ems.forecast.price import PriceForecaster
 from .ems.forecast.types import ForecastSeries
 from .ems.insight.accounting import StepFlow, aggregate
@@ -71,7 +72,14 @@ from .ems_bridge import (
     build_problem_inputs,
     entry_options,
 )
-from .ems_history import corrected_pv_series, history_from_days, learned_load_series
+from .ems_history import (
+    add_back_flexible,
+    corrected_pv_series,
+    flex_roles,
+    history_from_days,
+    learned_load_series,
+    role_quarter_means,
+)
 from .storage import interval_start_utc
 
 _LOGGER = logging.getLogger(__name__)
@@ -381,20 +389,65 @@ def _edge_value(economic: Any) -> float:
     return float(value) if _finite(value) else 0.0
 
 
+def _modelled_roles(coordinator: Any, options: Mapping[str, Any]) -> frozenset[str]:
+    """Roles the Problem models as an asset (never added back to the load)."""
+    return (
+        frozenset({"airco"})
+        if airco_from_options(coordinator, options) is not None
+        else frozenset()
+    )
+
+
+def _add_back(
+    coordinator: Any, series: ForecastSeries, flex: frozenset[str], tz: Any
+) -> ForecastSeries:
+    """Add the 14-day mean of every classified flexible role that is not modelled."""
+    days = coordinator.store.learned_days()
+    modelled = _modelled_roles(coordinator, entry_options(coordinator))
+    steps = len(series.p50)
+    local = [
+        (series.start + timedelta(minutes=series.step_minutes * i)).astimezone(tz)
+        for i in range(steps)
+    ]
+    slots = [t.hour * 4 + t.minute // 15 for t in local]
+    role_means = {
+        role: [means[slot] for slot in slots]
+        for role in sorted(flex)
+        for means in (role_quarter_means(days, role),)
+    }
+    extra = add_back_flexible([0.0] * steps, role_means, modelled)
+    return replace(
+        series,
+        p10=tuple(v + e for v, e in zip(series.p10, extra, strict=True)),
+        p50=tuple(v + e for v, e in zip(series.p50, extra, strict=True)),
+        p90=tuple(v + e for v, e in zip(series.p90, extra, strict=True)),
+    )
+
+
 def _load_series(
     coordinator: Any, now: datetime, view: RefreshView, legacy: ForecastSeries | None
 ) -> tuple[ForecastSeries | None, str]:
-    """Pick the LP load series: the learned one when usable, else the legacy one."""
+    """Pick the LP load series: the learned one when usable, else the legacy one.
+
+    The learned series is a base-load series when flexible sub-meters are
+    classified; their mean is then added back unless the Problem models them.
+    """
     if legacy is None:
         return None, LOAD_SOURCE_LEGACY
     try:
         state = coordinator.ems_learned.load
         if not state:
             return legacy, LOAD_SOURCE_LEGACY
+        flex = flex_roles(resolve_device_roles(entry_options(coordinator)))
         history = history_from_days(
-            coordinator.store.learned_days(before=view.today), view.today, view.tz
+            coordinator.store.learned_days(before=view.today),
+            view.today,
+            view.tz,
+            flex,
         )
         learned = learned_load_series(state, legacy, history, now, view.tz)
+        if learned is not None and flex:
+            learned = _add_back(coordinator, learned, flex, view.tz)
     except Exception as err:
         _LOGGER.warning(
             "EMS learned load forecast failed, using legacy (%s: %s)",

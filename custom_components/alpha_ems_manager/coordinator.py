@@ -8810,7 +8810,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if result.start_utc == latest_start and soc_percent is not None:
                 self._observe_soc_coherence(record, index, soc_percent)
 
-            self._ems_teach_load(result, ev_kwh, ev_expected, tz)
+            self._ems_teach_load(
+                result,
+                ev_kwh,
+                ev_expected,
+                tz,
+                pair_role_quarter(role_results, result.start_utc),
+            )
             teach_pv(
                 self, result, None if pv_result is None else pv_result.energy_kwh, tz
             )
@@ -8846,9 +8852,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ev_kwh: float | None,
         ev_expected: bool,
         tz: tzinfo,
+        role_kwh: dict[str, float | None] | None = None,
     ) -> None:
         """Teach the EMS-NG load learner one realised quarter; never raises."""
-        teach_load(self, result, ev_kwh, ev_expected, tz)
+        teach_load(self, result, ev_kwh, ev_expected, tz, role_kwh)
 
     def _ems_persist(self) -> None:
         """Hand the learned state to its store (debounced); never raises."""
