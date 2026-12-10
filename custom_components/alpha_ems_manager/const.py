@@ -5307,3 +5307,18 @@ REFUSED_RUN_VALUE_BASIS: Final = "advantage_over_idle_counterfactual"
 #: decisions on the reference installation, and the full horizon remains available
 #: in ``execution_targets`` for anyone auditing rather than reading.
 MAX_UPCOMING_CAMPAIGNS_PUBLISHED: Final = 8
+
+#: Battery owner model (``battery_owner.py``). The owner state names are a public
+#: contract for later sensors and events; they are final.
+BATTERY_OWNER_AUTOMATIC: Final = "automatic"
+BATTERY_OWNER_MANUAL: Final = "manual"
+BATTERY_OWNER_EXTERNAL: Final = "external"
+BATTERY_OWNER_RETURNING: Final = "returning"
+
+#: Consecutive clear readings needed before ``external`` may leave to ``returning``.
+BATTERY_OWNER_CLEAR_READINGS: Final = 2
+#: Seconds between the first clear reading and leaving ``external``.
+BATTERY_OWNER_CLEAR_SECONDS: Final = 60.0
+#: Bounds (seconds) on a ``manual`` takeover duration.
+BATTERY_OWNER_MIN_TAKEOVER_SECONDS: Final = 60.0
+BATTERY_OWNER_MAX_TAKEOVER_SECONDS: Final = 86400.0
