@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import builtins
+import json
 import sys
 import types
 from pathlib import Path
@@ -75,3 +76,9 @@ def test_module_never_assigns_to_an_attribute():
         elif isinstance(node, (ast.AugAssign, ast.AnnAssign)):
             targets = [node.target]
         assert not any(isinstance(t, ast.Attribute) for t in targets)
+
+
+def test_manifest_declares_energy_as_after_dependency():
+    manifest = json.loads((SOURCE.parent / "manifest.json").read_text("utf-8"))
+    assert manifest["after_dependencies"] == ["energy"]
+    assert "dependencies" not in manifest
