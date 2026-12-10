@@ -462,6 +462,7 @@ from .ems.forecast.load import (
 )
 from .ems.forecast.state import LearnedState
 from .ems.insight.snapshot import build_snapshot
+from .ems.tariffs import options_from_config, priced_intervals
 from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
 from .ems_insight_inputs import capture_day_prices
 from .ems_ledger_store import LedgerStore
@@ -14051,10 +14052,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if forecast is not None:
             buy: list[float | None] = [None] * count
             sell: list[float | None] = [None] * count
-            for interval in forecast.intervals:
-                if 0 <= interval.index < count:
-                    buy[interval.index] = interval.import_price_eur_kwh
-                    sell[interval.index] = interval.export_price_eur_kwh
+            # Priced like the LP when tariff options are set; otherwise the
+            # forecast's own final prices (the adapter is the identity).
+            placed = [i for i in forecast.intervals if 0 <= i.index < count]
+            priced_buy, priced_sell = priced_intervals(
+                [i.market_price_eur_kwh for i in placed],
+                [i.start_utc for i in placed],
+                options_from_config(self.config),
+                dt_util.get_default_time_zone(),
+                [i.import_price_eur_kwh for i in placed],
+                [i.export_price_eur_kwh for i in placed],
+            )
+            for interval, b, s in zip(placed, priced_buy, priced_sell, strict=True):
+                buy[interval.index] = b
+                sell[interval.index] = s
             return buy, sell, PRICE_BASIS_LIVE_FORECAST
 
         snapshot = self.history.latest_price_snapshot(day)
@@ -14274,6 +14285,30 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return None, ACCOUNTING_UNAVAILABLE_NO_POSITION_VALUE, persisted, valued_at
         return current - float(persisted), None, persisted, valued_at
 
+    def _accounting_prices_at(self, now: datetime) -> tuple[float | None, float | None]:
+        """``current_prices(now)`` priced like the LP when options are set.
+
+        Falls back to the ``current_prices`` pair without options, without an
+        interval at ``now`` or when the interval has no market price.
+        """
+        buy, sell = self.current_prices(now)
+        options = options_from_config(self.config)
+        if options is None:
+            return buy, sell
+        for forecast in self.price_forecasts.values():
+            interval = forecast.interval_at(now)
+            if interval is not None:
+                priced_buy, priced_sell = priced_intervals(
+                    [interval.market_price_eur_kwh],
+                    [interval.start_utc],
+                    options,
+                    dt_util.get_default_time_zone(),
+                    [buy],
+                    [sell],
+                )
+                return priced_buy[0], priced_sell[0]
+        return buy, sell
+
     @callback
     def _open_quarter_value_eur(
         self, now: datetime
@@ -14299,7 +14334,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             or self._pv_accumulator is None
         ):
             return None, None
-        buy, sell = self.current_prices(now)
+        buy, sell = self._accounting_prices_at(now)
         house = self._accumulator.open_energy_kwh
         flexible = (
             0.0
@@ -14598,11 +14633,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         instant nobody priced yields an unknown rather than a neighbour's figure.
         """
         by_start: dict[datetime, IntervalPrice] = {}
+        options = options_from_config(self.config)
         for forecast in price_forecasts.values():
-            for interval in forecast.intervals:
+            intervals = list(forecast.intervals)
+            priced_buy, priced_sell = priced_intervals(
+                [i.market_price_eur_kwh for i in intervals],
+                [i.start_utc for i in intervals],
+                options,
+                tz,
+                [i.import_price_eur_kwh for i in intervals],
+                [i.export_price_eur_kwh for i in intervals],
+            )
+            for interval, b, s in zip(intervals, priced_buy, priced_sell, strict=True):
                 by_start[interval.start_utc] = IntervalPrice(
-                    import_eur_kwh=interval.import_price_eur_kwh,
-                    export_eur_kwh=interval.export_price_eur_kwh,
+                    import_eur_kwh=b, export_eur_kwh=s
                 )
 
         aligned: list[IntervalPrice] = []

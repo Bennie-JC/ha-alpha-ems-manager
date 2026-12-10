@@ -126,6 +126,23 @@ def options_from_mapping(opts: Mapping[str, Any]) -> TariffOptions | None:
     )
 
 
+def options_from_config(cfg: Any) -> TariffOptions | None:
+    """The tariff options of a config object, None when not configured.
+
+    Reads attributes with defaults, so a partial object works.
+    """
+    return options_from_mapping(
+        {
+            "tariff_rules_from": getattr(cfg, "tariff_rules_from", ""),
+            "energy_tax_eur_kwh": getattr(cfg, "energy_tax_eur_kwh", None),
+            "export_tax_refund_eur_kwh": getattr(
+                cfg, "export_tax_refund_eur_kwh", None
+            ),
+            "energy_tax_table": getattr(cfg, "energy_tax_table", ""),
+        }
+    )
+
+
 def prices_for_quarters(
     market: Sequence[float],
     starts: Sequence[datetime],
@@ -166,3 +183,37 @@ def prices_for_quarters(
         exports.extend(exp)
         i = j
     return imports, exports
+
+
+def priced_intervals(
+    market: Sequence[float | None],
+    starts: Sequence[datetime],
+    options: TariffOptions | None,
+    tz: tzinfo,
+    fallback_import: Sequence[float | None],
+    fallback_export: Sequence[float | None],
+) -> tuple[list[float | None], list[float | None]]:
+    """The one price adapter shared by the LP and the accounting.
+
+    Without options the fallback sequences come back unchanged. With options
+    every interval that has a market price is priced by ``prices_for_quarters``;
+    an interval without one keeps its fallback value (a hole stays a hole).
+    """
+    if not (len(market) == len(starts) == len(fallback_import) == len(fallback_export)):
+        raise ValueError("market, starts and fallbacks must have the same length")
+    if options is None:
+        return list(fallback_import), list(fallback_export)
+    known = [i for i, m in enumerate(market) if m is not None]
+    out_imp = list(fallback_import)
+    out_exp = list(fallback_export)
+    if not known:
+        return out_imp, out_exp
+    new_imp, new_exp = prices_for_quarters(
+        [market[i] for i in known],  # type: ignore[misc]
+        [starts[i] for i in known],
+        options,
+        tz,
+    )
+    for k, i in enumerate(known):
+        out_imp[i], out_exp[i] = new_imp[k], new_exp[k]
+    return out_imp, out_exp

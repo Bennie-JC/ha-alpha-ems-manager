@@ -2,8 +2,10 @@
 
 from .from_options import (
     TariffOptions,
+    options_from_config,
     options_from_mapping,
     parse_tax_table,
+    priced_intervals,
     prices_for_quarters,
 )
 from .model import TariffRules, breakeven_later_price, quarter_prices
@@ -12,8 +14,10 @@ __all__ = [
     "TariffOptions",
     "TariffRules",
     "breakeven_later_price",
+    "options_from_config",
     "options_from_mapping",
     "parse_tax_table",
+    "priced_intervals",
     "prices_for_quarters",
     "quarter_prices",
 ]

@@ -9,8 +9,10 @@ import pytest
 
 from custom_components.alpha_ems_manager.ems.tariffs import (
     TariffOptions,
+    options_from_config,
     options_from_mapping,
     parse_tax_table,
+    priced_intervals,
     prices_for_quarters,
 )
 from custom_components.alpha_ems_manager.ems.tariffs.model import (
@@ -254,3 +256,76 @@ def test_default_table_is_empty():
 
     assert const.DEFAULT_ENERGY_TAX_TABLE == ""
     assert TariffOptions().energy_tax_table == ()
+
+
+# -- the shared adapter -------------------------------------------------------
+
+
+def _adapter_opts(rules_from: date) -> TariffOptions:
+    return TariffOptions(rules_from=rules_from, energy_tax_eur_kwh=0.088)
+
+
+def test_adapter_without_options_is_identity():
+    s = _starts(datetime(2027, 1, 1, tzinfo=AMS), 3)
+    imp, exp = [0.1, None, 0.3], [0.01, 0.02, None]
+    out_imp, out_exp = priced_intervals([0.05, None, 0.05], s, None, AMS, imp, exp)
+    assert out_imp == imp
+    assert out_exp == exp
+
+
+def test_adapter_matches_lp_prices():
+    s = _starts(datetime(2027, 1, 1, tzinfo=AMS), 1)
+    imp, exp = priced_intervals([0.05], s, _adapter_opts(D), AMS, [9.0], [9.0])
+    assert imp[0] == pytest.approx(0.18513, abs=1e-9)
+    assert exp[0] == pytest.approx(0.0682, abs=1e-9)
+    lp = prices_for_quarters([0.05], s, _adapter_opts(D), AMS)
+    assert (imp, exp) == lp
+
+
+def test_adapter_nets_before_rules_from():
+    s = _starts(datetime(2026, 12, 31, 23, 45, tzinfo=AMS), 1)
+    imp, exp = priced_intervals([0.05], s, _adapter_opts(D), AMS, [9.0], [9.0])
+    assert imp[0] == pytest.approx(0.18513, abs=1e-9)
+    assert exp[0] == pytest.approx(0.18513, abs=1e-9)
+
+
+def test_adapter_keeps_fallback_for_holes():
+    s = _starts(datetime(2027, 1, 1, tzinfo=AMS), 3)
+    imp, exp = priced_intervals(
+        [0.05, None, 0.05],
+        s,
+        _adapter_opts(D),
+        AMS,
+        [1.0, 2.0, 3.0],
+        [4.0, None, 6.0],
+    )
+    assert imp[1] == 2.0
+    assert exp[1] is None
+    assert imp[0] == pytest.approx(0.18513, abs=1e-9)
+    assert exp[2] == pytest.approx(0.0682, abs=1e-9)
+
+
+def test_adapter_local_date_across_dst():
+    starts = [
+        datetime(2027, 3, 27, 22, 45, tzinfo=UTC),  # local 23:45 on the 27th
+        datetime(2027, 3, 27, 23, 0, tzinfo=UTC),  # local 00:00 on the 28th
+        datetime(2027, 3, 28, 1, 0, tzinfo=UTC),  # local 03:00, after the gap
+    ]
+    imp, exp = priced_intervals(
+        [0.05] * 3, starts, _adapter_opts(date(2027, 3, 28)), AMS, [0.0] * 3, [0.0] * 3
+    )
+    assert exp[0] == pytest.approx(imp[0])
+    assert exp[1] == pytest.approx(0.0682, abs=1e-9)
+    assert exp[2] == pytest.approx(0.0682, abs=1e-9)
+
+
+def test_options_from_config_bare_object():
+    from types import SimpleNamespace
+
+    assert options_from_config(SimpleNamespace()) is None
+    assert options_from_config(SimpleNamespace(tariff_rules_from="")) is None
+    opts = options_from_config(SimpleNamespace(tariff_rules_from="2027-01-01"))
+    assert opts is not None
+    assert opts.rules_from == D
+    assert opts.energy_tax_eur_kwh == 0.0
+    assert opts.energy_tax_table == ()
