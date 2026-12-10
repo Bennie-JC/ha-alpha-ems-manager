@@ -87,6 +87,7 @@ from .const import (
     CONF_GRID_POWER_ENTITY,
     CONF_GRID_POWER_SIGN,
     CONF_HAS_PV,
+    CONF_HORIZON_EXTENDED_ENABLED,
     CONF_HOUSE_LOAD_ENTITY,
     CONF_MINIMUM_TRADE_GAIN_EUR,
     CONF_NAME,
@@ -134,6 +135,7 @@ from .const import (
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     DEFAULT_GRID_POWER_SIGN,
+    DEFAULT_HORIZON_EXTENDED_ENABLED,
     DEFAULT_INSTANCE_NAME,
     DEFAULT_MINIMUM_TRADE_GAIN_EUR,
     DEFAULT_PV_CURTAIL_SUPPORTED,
@@ -343,6 +345,15 @@ def _control_schema(
                 CONF_STEERING,
                 default=current(CONF_STEERING, DEFAULT_STEERING),
             ): _sign_selector(STEERING_OPTIONS, "steering"),
+            vol.Required(
+                CONF_HORIZON_EXTENDED_ENABLED,
+                default=bool(
+                    current(
+                        CONF_HORIZON_EXTENDED_ENABLED,
+                        DEFAULT_HORIZON_EXTENDED_ENABLED,
+                    )
+                ),
+            ): selector.BooleanSelector(),
             vol.Required(
                 CONF_PV_CURTAIL_SUPPORTED,
                 default=bool(
