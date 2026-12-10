@@ -740,6 +740,13 @@ CONF_BOILER_FORECAST_ENABLED: Final = "boiler_forecast_enabled"
 CONF_BOILER_CONTROL_CONFIRMED: Final = "boiler_control_confirmed"
 DEFAULT_BOILER_FORECAST_ENABLED: Final = False
 DEFAULT_BOILER_CONTROL_CONFIRMED: Final = False
+#: Release gate of the boiler write path (``boiler_write.py``). Shipped False: no
+#: boiler command can be sent until a release flips it on purpose. A separate
+#: option from the reserved ``boiler_control_confirmed``, which nothing reads.
+BOILER_CONTROL_EXECUTION_AVAILABLE: Final = False
+CONF_BOILER_CONTROL_ENABLED: Final = "boiler_control_enabled"
+CONF_BOILER_DEVICE: Final = "boiler_device"
+DEFAULT_BOILER_CONTROL_ENABLED: Final = False
 
 CONF_HAS_PV: Final = "has_pv"
 CONF_PV_POWER_ENTITY: Final = "pv_power_entity"
