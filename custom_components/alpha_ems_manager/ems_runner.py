@@ -277,6 +277,7 @@ def _tariff_options(cfg: Any) -> TariffOptions | None:
             "export_tax_refund_eur_kwh": getattr(
                 cfg, "export_tax_refund_eur_kwh", None
             ),
+            "energy_tax_table": getattr(cfg, "energy_tax_table", ""),
         }
     )
 

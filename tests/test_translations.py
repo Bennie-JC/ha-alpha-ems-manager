@@ -166,6 +166,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "tariff_rules_from",
         "energy_tax_eur_kwh",
         "export_tax_refund_eur_kwh",
+        "energy_tax_table",
     ],
 }
 
@@ -183,6 +184,7 @@ OPTIONS_ERRORS = (
     *CONFIG_ERRORS[:-1],
     "pv_entity_required",
     "solcast_entry_required",
+    "invalid_tax_table",
 )
 
 ABORTS = ("frank_not_configured", "solcast_not_configured")
