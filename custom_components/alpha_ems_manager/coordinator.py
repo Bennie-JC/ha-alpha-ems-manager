@@ -156,6 +156,11 @@ from .const import (
     CONF_MINIMUM_TRADE_GAIN_EUR,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
     CONF_PV_POWER_ENTITY,
+    CONF_SCHEDULE_CHARGE_START,
+    CONF_SCHEDULE_CHARGE_STOP,
+    CONF_SCHEDULE_DISCHARGE_START,
+    CONF_SCHEDULE_DISCHARGE_STOP,
+    CONF_SCHEDULE_ENABLED,
     CONF_SELECTED_SOLCAST_SITE_IDS,
     CONF_SOLCAST_ENTRY_ID,
     CONF_TARIFF_RULES_FROM,
@@ -1920,6 +1925,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_interval=None,
         )
         self.entry = entry
+        #: The inverter time-schedule options. An options change reloads the entry,
+        #: so building them here covers setup and every options update.
+        self._schedule_options: dict[str, Any] = {
+            key: entry.options.get(key)
+            for key in (
+                CONF_SCHEDULE_ENABLED,
+                CONF_SCHEDULE_CHARGE_START,
+                CONF_SCHEDULE_CHARGE_STOP,
+                CONF_SCHEDULE_DISCHARGE_START,
+                CONF_SCHEDULE_DISCHARGE_STOP,
+            )
+        }
         #: Context ids of the integration's own battery and charger writes.
         self.own_contexts = OwnContextRegistry()
         self.config = SourceConfig.from_entry(entry)
@@ -3060,7 +3077,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         if self._arm_open is None:
             return
-        self._observe_arm(read_snapshot(self.hass), dt_util.now())
+        self._observe_arm(
+            read_snapshot(self.hass, options=self._schedule_options), dt_util.now()
+        )
 
     @callback
     def _handle_hass_started(self, _hass: HomeAssistant) -> None:
@@ -3181,7 +3200,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._accrue_quarter_progress(now)
         quarter = self._quarter
         run = self._carried
-        snapshot = read_snapshot(self.hass)
+        snapshot = read_snapshot(self.hass, options=self._schedule_options)
         self._record_dispatch_start_sample(snapshot, now, cadence=CADENCE_PHYSICAL_TICK)
         self._observe_arm(snapshot, now)
 
@@ -9915,7 +9934,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         not -- the common case, and every refresh after the first -- nothing is read
         further and nothing is written.
         """
-        snapshot = read_snapshot(self.hass)
+        snapshot = read_snapshot(self.hass, options=self._schedule_options)
         # **One construction of the evidence, shared by every reader.** A second
         # copy here would be a second place the signed readback could be
         # forgotten -- which is exactly how the degraded state became unreachable
@@ -11726,7 +11745,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if arm is None or arm.get("claim_id") != claim:
             self._arm_observe_left = 0
             return
-        self._observe_arm(read_snapshot(self.hass), dt_util.now())
+        self._observe_arm(
+            read_snapshot(self.hass, options=self._schedule_options), dt_util.now()
+        )
         if self._arm_open is None or self._arm_open.get("claim_id") != claim:
             self._arm_observe_left = 0
             return
@@ -15066,7 +15087,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return False, PV_ABSORPTION_STATE_UNREADABLE
         if capability.unavailable:
             return False, PV_ABSORPTION_STATE_UNREADABLE
-        if read_snapshot(self.hass).dispatch_active:
+        if read_snapshot(self.hass, options=self._schedule_options).dispatch_active:
             return False, PV_ABSORPTION_DISPATCH_ACTIVE
         if capability.missing or not capability.feature_flags_present:
             # No suppressing feature exists here, so ordinary self-consumption
@@ -15608,7 +15629,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         never. The register is still what ownership and the dead-man read; it is
         not what tells us our own write landed.
         """
-        snapshot = read_snapshot(self.hass)
+        snapshot = read_snapshot(self.hass, options=self._schedule_options)
         if verify == EXECUTION_VERIFY_MARKER_ON:
             return snapshot.owner_marker is True
         if verify == EXECUTION_VERIFY_NO_FAMILY_ACTIVE:
@@ -16043,7 +16064,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return self._off_report(now)
 
         capability = discover(self.hass)
-        snapshot = read_snapshot(self.hass)
+        snapshot = read_snapshot(self.hass, options=self._schedule_options)
         # One snapshot for the whole evaluation, so the gate cannot see a
         # different world halfway through deciding.
         flows_now = self.read_flows()

@@ -1023,6 +1023,15 @@ CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY: Final = "airco_indoor_temperature_entity"
 CONF_AIRCO_POWER_MAX_KW: Final = "airco_power_max_kw"
 CONF_AIRCO_HEAT_BELOW_C: Final = "airco_heat_below_c"
 CONF_AIRCO_COOL_ABOVE_C: Final = "airco_cool_above_c"
+
+#: The inverter's own charge/discharge time schedule, read-only. Off by default.
+#: The entity ids differ per installation, so the user names them (time or
+#: input_datetime entities). An active window is reported as a conflict.
+CONF_SCHEDULE_ENABLED: Final = "schedule_enabled"
+CONF_SCHEDULE_CHARGE_START: Final = "schedule_charge_start"
+CONF_SCHEDULE_CHARGE_STOP: Final = "schedule_charge_stop"
+CONF_SCHEDULE_DISCHARGE_START: Final = "schedule_discharge_start"
+CONF_SCHEDULE_DISCHARGE_STOP: Final = "schedule_discharge_stop"
 DEFAULT_AIRCO_PLANNING_ENABLED: Final = False
 DEFAULT_AIRCO_POWER_MAX_KW: Final = 2.0
 DEFAULT_AIRCO_HEAT_BELOW_C: Final = 14.0

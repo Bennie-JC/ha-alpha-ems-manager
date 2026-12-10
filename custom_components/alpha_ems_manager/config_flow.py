@@ -89,6 +89,11 @@ from .const import (
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
     CONF_PV_CURTAIL_SUPPORTED,
     CONF_PV_POWER_ENTITY,
+    CONF_SCHEDULE_CHARGE_START,
+    CONF_SCHEDULE_CHARGE_STOP,
+    CONF_SCHEDULE_DISCHARGE_START,
+    CONF_SCHEDULE_DISCHARGE_STOP,
+    CONF_SCHEDULE_ENABLED,
     CONF_SELECTED_SOLCAST_SITE_IDS,
     CONF_SOLCAST_ENTRY_ID,
     CONF_STEERING,
@@ -275,6 +280,11 @@ _EXPORT_MARGIN_SELECTOR = _number_selector(
 )
 
 
+_SCHEDULE_TIME_SELECTOR = selector.EntitySelector(
+    selector.EntitySelectorConfig(domain=["input_datetime", "time"])
+)
+
+
 def _control_schema(
     current: Callable[[str, Any], Any],
 ) -> vol.Schema:
@@ -357,6 +367,26 @@ def _control_schema(
                 selector.EntitySelectorConfig(domain=Platform.SENSOR)
             ),
             vol.Required(
+                CONF_SCHEDULE_ENABLED,
+                default=bool(current(CONF_SCHEDULE_ENABLED, False)),
+            ): selector.BooleanSelector(),
+            vol.Optional(
+                CONF_SCHEDULE_CHARGE_START,
+                description={"suggested_value": current(CONF_SCHEDULE_CHARGE_START)},
+            ): _SCHEDULE_TIME_SELECTOR,
+            vol.Optional(
+                CONF_SCHEDULE_CHARGE_STOP,
+                description={"suggested_value": current(CONF_SCHEDULE_CHARGE_STOP)},
+            ): _SCHEDULE_TIME_SELECTOR,
+            vol.Optional(
+                CONF_SCHEDULE_DISCHARGE_START,
+                description={"suggested_value": current(CONF_SCHEDULE_DISCHARGE_START)},
+            ): _SCHEDULE_TIME_SELECTOR,
+            vol.Optional(
+                CONF_SCHEDULE_DISCHARGE_STOP,
+                description={"suggested_value": current(CONF_SCHEDULE_DISCHARGE_STOP)},
+            ): _SCHEDULE_TIME_SELECTOR,
+            vol.Required(
                 CONF_AIRCO_POWER_MAX_KW,
                 default=current(CONF_AIRCO_POWER_MAX_KW, DEFAULT_AIRCO_POWER_MAX_KW),
             ): _number_selector(
@@ -380,6 +410,10 @@ def _control_schema(
 _AIRCO_OPTIONAL_ENTITY_KEYS = (
     CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY,
     CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY,
+    CONF_SCHEDULE_CHARGE_START,
+    CONF_SCHEDULE_CHARGE_STOP,
+    CONF_SCHEDULE_DISCHARGE_START,
+    CONF_SCHEDULE_DISCHARGE_STOP,
 )
 
 _TRADE_GAIN_SELECTOR = _number_selector(
