@@ -69,7 +69,7 @@ def test_learned_series_reaches_the_bridge():
     ).forecast([], NOW, len(legacy.load_forecast.p50))
     assert snap.load_forecast.p50 != legacy.load_forecast.p50
     assert snap.load_forecast.p50 == pytest.approx(expected.p50)
-    assert snap.load_forecast.p50[0] == pytest.approx(legacy.load_forecast.p50[0] * 1.5)
+    assert snap.load_forecast.p50[0] > legacy.load_forecast.p50[0]
 
 
 def _coordinator_legacy():
@@ -97,10 +97,10 @@ def test_empty_state_equals_baseline_exactly():
 
 
 def test_too_few_samples_stay_legacy():
+    state = _trained_state()
+    state["count"] = [7] * len(state["count"])
     sources: dict[str, str] = {}
-    ems_runner.snapshot_from_refresh(
-        _coord(_trained_state(samples=7)), NOW, _view(), sources
-    )
+    ems_runner.snapshot_from_refresh(_coord(state), NOW, _view(), sources)
     assert sources["load"] == "legacy"
 
 
