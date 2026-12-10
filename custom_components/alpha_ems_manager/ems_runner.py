@@ -19,12 +19,24 @@ from typing import Any
 from .const import (
     AIRCO_DEFAULT_START_TEMP_C,
     AIRCO_OUTDOOR_RANGE_C,
+    BOILER_AMBIENT_C,
+    BOILER_DAILY_DRAW_KWH_TH,
+    BOILER_DEFAULT_START_TEMP_C,
+    BOILER_LEGIONELLA_MIN_C,
+    BOILER_LOSS_PER_STEP,
+    BOILER_TEMP_RANGE_C,
     CONF_AIRCO_COOL_ABOVE_C,
     CONF_AIRCO_HEAT_BELOW_C,
     CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY,
     CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY,
     CONF_AIRCO_PLANNING_ENABLED,
     CONF_AIRCO_POWER_MAX_KW,
+    CONF_BOILER_PLANNING_ENABLED,
+    CONF_BOILER_POWER_MAX_KW,
+    CONF_BOILER_T_MAX_C,
+    CONF_BOILER_T_MIN_C,
+    CONF_BOILER_TEMPERATURE_ENTITY,
+    CONF_BOILER_VOLUME_L,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONF_PV_CURTAIL_SUPPORTED,
     CONF_STEERING,
@@ -33,9 +45,19 @@ from .const import (
     DEFAULT_AIRCO_HEAT_BELOW_C,
     DEFAULT_AIRCO_POWER_MAX_KW,
     DEFAULT_ALLOW_GRID_CHARGING,
+    DEFAULT_BOILER_POWER_MAX_KW,
+    DEFAULT_BOILER_T_MAX_C,
+    DEFAULT_BOILER_T_MIN_C,
+    DEFAULT_BOILER_VOLUME_L,
     EMS_MAX_PRICE_AGE_MINUTES,
     EMS_MAX_PV_FORECAST_AGE_MINUTES,
     EXECUTION_INTENT_NET_EXPORT,
+    MAX_BOILER_POWER_MAX_KW,
+    MAX_BOILER_TEMP_C,
+    MAX_BOILER_VOLUME_L,
+    MIN_BOILER_POWER_MAX_KW,
+    MIN_BOILER_TEMP_C,
+    MIN_BOILER_VOLUME_L,
 )
 from .easee_write import EvWriteState, async_write_ev_limit
 from .ems.execution.ev import EvIntent, ev_intent
@@ -89,6 +111,7 @@ from .ems_bridge import (
     MAX_STEPS_EXTENDED,
     OK,
     AircoInputs,
+    BoilerInputs,
     BridgeSnapshot,
     build_problem_inputs,
     entry_options,
@@ -106,6 +129,7 @@ from .storage import interval_start_utc
 _LOGGER = logging.getLogger(__name__)
 
 _airco_unreadable_logged = False
+_boiler_invalid_logged = False
 
 #: Local date of the last "tariff rules date missing" warning (one per day).
 _tariff_warned_on: date | None = None
@@ -127,7 +151,12 @@ def _warn_tariff_rules_missing(cfg: Any, now: datetime, tz: tzinfo) -> None:
     )
 
 
-def _temperature(coordinator: Any, entity_id: Any) -> float | None:
+def _temperature(
+    coordinator: Any,
+    entity_id: Any,
+    *,
+    bounds: tuple[float, float] = AIRCO_OUTDOOR_RANGE_C,
+) -> float | None:
     """A finite temperature from a local ``sensor`` or ``weather`` entity."""
     if not isinstance(entity_id, str) or not entity_id:
         return None
@@ -141,8 +170,79 @@ def _temperature(coordinator: Any, entity_id: Any) -> float | None:
         value = float(raw)
     except (AttributeError, TypeError, ValueError):
         return None
-    lo, hi = AIRCO_OUTDOOR_RANGE_C
+    lo, hi = bounds
     return value if math.isfinite(value) and lo <= value <= hi else None
+
+
+def _boiler_number(value: Any, lo: float, hi: float) -> float | None:
+    """A finite float in ``[lo, hi]``; ``bool`` and non-numbers are rejected."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) and lo <= number <= hi else None
+
+
+def boiler_from_options(
+    coordinator: Any, options: Mapping[str, Any], horizon_steps: int = MAX_STEPS
+) -> BoilerInputs | None:
+    """Boiler buffer inputs; ``None`` when off or any option value is invalid.
+
+    Never raises. An invalid value logs one INFO line per process (no entity
+    id). The temperature entity is optional: unreadable means the default
+    start temperature.
+    """
+    global _boiler_invalid_logged
+    if options.get(CONF_BOILER_PLANNING_ENABLED, False) is not True:
+        return None
+    power = _boiler_number(
+        options.get(CONF_BOILER_POWER_MAX_KW, DEFAULT_BOILER_POWER_MAX_KW),
+        MIN_BOILER_POWER_MAX_KW,
+        MAX_BOILER_POWER_MAX_KW,
+    )
+    volume = _boiler_number(
+        options.get(CONF_BOILER_VOLUME_L, DEFAULT_BOILER_VOLUME_L),
+        MIN_BOILER_VOLUME_L,
+        MAX_BOILER_VOLUME_L,
+    )
+    t_min = _boiler_number(
+        options.get(CONF_BOILER_T_MIN_C, DEFAULT_BOILER_T_MIN_C),
+        MIN_BOILER_TEMP_C,
+        MAX_BOILER_TEMP_C,
+    )
+    t_max = _boiler_number(
+        options.get(CONF_BOILER_T_MAX_C, DEFAULT_BOILER_T_MAX_C),
+        MIN_BOILER_TEMP_C,
+        MAX_BOILER_TEMP_C,
+    )
+    if (
+        power is None
+        or volume is None
+        or t_min is None
+        or t_max is None
+        or t_min > t_max
+        or t_max < BOILER_LEGIONELLA_MIN_C
+    ):
+        if not _boiler_invalid_logged:
+            _boiler_invalid_logged = True
+            _LOGGER.info("Boiler planning is on but its options are invalid")
+        return None
+    start = _temperature(
+        coordinator,
+        options.get(CONF_BOILER_TEMPERATURE_ENTITY),
+        bounds=BOILER_TEMP_RANGE_C,
+    )
+    return BoilerInputs(
+        power_max_kw=power,
+        volume_l=volume,
+        t_min_c=t_min,
+        t_max_c=t_max,
+        start_temp_c=BOILER_DEFAULT_START_TEMP_C if start is None else start,
+        loss_per_step=BOILER_LOSS_PER_STEP,
+        t_amb_c=(BOILER_AMBIENT_C,) * horizon_steps,
+        draw_kwh_th=(BOILER_DAILY_DRAW_KWH_TH / 96,) * horizon_steps,
+        legionella_min_c=BOILER_LEGIONELLA_MIN_C,
+        legionella_by_step=None,
+    )
 
 
 def observed_outdoor_c(coordinator: Any, options: Mapping[str, Any]) -> float | None:
@@ -665,6 +765,7 @@ def snapshot_from_refresh(
         pv_curtail_supported=options.get(CONF_PV_CURTAIL_SUPPORTED, False) is True,
         steering=str(parse_steering(options.get(CONF_STEERING))),
         airco=airco_from_options(coordinator, options, horizon_steps),
+        boiler=boiler_from_options(coordinator, options, horizon_steps),
         horizon_steps=horizon_steps,
         price_low_confidence=tuple(i >= supplier_steps for i in range(len(imports))),
         prices_updated_at=_source_updated_at(view.price_forecasts.values()),
