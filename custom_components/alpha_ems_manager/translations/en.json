@@ -116,7 +116,8 @@
       "invalid_date": "Enter the date as YYYY-MM-DD, or leave it empty.",
       "invalid_tax": "Taxes must be finite numbers of zero or more.",
       "invalid_tax_table": "The energy tax table must be a JSON list of [date, value] rows with strictly ascending ISO dates and values of zero or more.",
-      "airco_cool_below_heat": "The cooling temperature cannot be lower than the heating temperature."
+      "airco_cool_below_heat": "The cooling temperature cannot be lower than the heating temperature.",
+      "boiler_t_min_above_t_max": "The minimum boiler temperature cannot be higher than the maximum."
     },
     "step": {
       "init": {
@@ -209,7 +210,13 @@
           "airco_heat_below_c": "Heat below outdoor temperature",
           "airco_cool_above_c": "Cool above outdoor temperature",
           "weather_entity": "Weather entity (optional)",
-          "weather_fallback_entity": "Second weather entity (optional)"
+          "weather_fallback_entity": "Second weather entity (optional)",
+          "boiler_planning_enabled": "Plan the boiler (shadow)",
+          "boiler_power_max_kw": "Boiler maximum electrical power",
+          "boiler_volume_l": "Boiler volume",
+          "boiler_t_min_c": "Boiler minimum temperature",
+          "boiler_t_max_c": "Boiler maximum temperature",
+          "boiler_temperature_entity": "Boiler temperature entity"
         },
         "data_description": {
           "control_export_margin_percent": "How far below your current house load a discharge command must stay, in percent. A forced discharge sets the battery's rate, so anything the house cannot use goes out to the grid -- and the inverter's own feed-in limit does not apply to it. If a command would exceed this, the whole command is refused rather than made smaller.",
@@ -230,7 +237,13 @@
           "airco_heat_below_c": "The airco heats when the outdoor temperature is below this value (default 14 °C).",
           "airco_cool_above_c": "The airco cools when the outdoor temperature is above this value (default 18 °C). Must not be below the heating value; in between the airco is idle.",
           "weather_entity": "Primary weather entity (weather domain) used as the forecast source. Not used yet.",
-          "weather_fallback_entity": "Optional second weather entity, used when the primary one has no usable forecast. Not used yet."
+          "weather_fallback_entity": "Optional second weather entity, used when the primary one has no usable forecast. Not used yet.",
+          "boiler_planning_enabled": "Off by default. Prepares the boiler input for the shadow plan only; nothing is ever sent to the boiler. The values below are rough estimates, not measured.",
+          "boiler_power_max_kw": "Maximum electrical power of the boiler element in kW (0.5 to 10, default 2.0; a rough estimate).",
+          "boiler_volume_l": "Tank volume in litres (50 to 1000, default 200; a rough estimate).",
+          "boiler_t_min_c": "Lowest acceptable tank temperature in °C (30 to 85, default 45; a rough estimate).",
+          "boiler_t_max_c": "Highest allowed tank temperature in °C (30 to 85, default 65; a rough estimate). Must be at least 60 °C and not below the minimum.",
+          "boiler_temperature_entity": "Optional local sensor with the tank temperature. Without a usable reading the plan starts from 55 °C. Default empty."
         }
       },
       "economics": {
