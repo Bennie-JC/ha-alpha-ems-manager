@@ -367,6 +367,18 @@
   "exceptions": {
     "house_load_source_missing": {
       "message": "Alpha EMS Manager has no house-load source configured, so it cannot learn anything. Remove the integration and add it again to select an instantaneous house-load power sensor."
+    },
+    "takeover_duration_out_of_range": {
+      "message": "The take-over duration must be between {min} and {max} seconds."
+    },
+    "entry_not_found": {
+      "message": "No Alpha EMS Manager entry exists with this entry_id."
+    },
+    "entry_not_loaded": {
+      "message": "The Alpha EMS Manager entry is not loaded."
+    },
+    "entry_required": {
+      "message": "More than one Alpha EMS Manager entry is loaded; pass entry_id."
     }
   },
   "entity": {
@@ -473,6 +485,32 @@
     "ems_fallback": {
       "title": "EMS fallback: AlphaESS own mode",
       "description": "The EMS planner cannot steer (reason: {reason}). No new plans are admitted and the AlphaESS device returns to its own mode once any active run has ended. This notice clears after the LP has steered again for 3 cycles."
+    }
+  },
+  "services": {
+    "take_over": {
+      "name": "Take over battery",
+      "description": "Take manual ownership of the battery for a limited time. The EMS stops steering until it expires or is released.",
+      "fields": {
+        "duration": {
+          "name": "Duration",
+          "description": "Take-over length in seconds (60 to 86400)."
+        },
+        "entry_id": {
+          "name": "Entry ID",
+          "description": "Config entry to act on; optional when only one entry is loaded."
+        }
+      }
+    },
+    "release": {
+      "name": "Release battery",
+      "description": "End a manual take-over early and hand the battery back.",
+      "fields": {
+        "entry_id": {
+          "name": "Entry ID",
+          "description": "Config entry to act on; optional when only one entry is loaded."
+        }
+      }
     }
   }
 }

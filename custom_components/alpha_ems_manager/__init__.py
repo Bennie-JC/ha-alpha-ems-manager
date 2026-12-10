@@ -38,11 +38,13 @@ from .const import (
     LEDGER_STORE_DATA_KEY,
     LEGACY_CONF_MARKER,
     PLATFORMS,
+    SERVICE_TAKE_OVER,
 )
 from .coordinator import AlphaEmsCoordinator, SourceConfig
 from .ems_ledger_store import LedgerStore
 from .ems_store import EmsLearnedStore, EvWriteStore
 from .history_store import ForecastHistoryStore
+from .services import async_register_services, async_unregister_services
 from .storage import LearningStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -164,6 +166,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _flush_on_stop)
     )
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
+    if not hass.services.has_service(DOMAIN, SERVICE_TAKE_OVER):
+        async_register_services(hass)
     return True
 
 
@@ -185,6 +189,14 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
         ledger = hass.data.get(LEDGER_STORE_DATA_KEY, {}).pop(entry.entry_id, None)
         if ledger is not None:
             await ledger.async_flush()
+        # The services are shared by every entry: drop them only with the last.
+        others = [
+            e
+            for e in hass.config_entries.async_loaded_entries(DOMAIN)
+            if e.entry_id != entry.entry_id
+        ]
+        if not others:
+            async_unregister_services(hass)
     return unloaded
 
 
