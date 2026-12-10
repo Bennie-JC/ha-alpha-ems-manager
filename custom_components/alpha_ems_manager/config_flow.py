@@ -364,6 +364,11 @@ def _control_schema(
     )
 
 
+_AIRCO_OPTIONAL_ENTITY_KEYS = (
+    CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY,
+    CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY,
+)
+
 _TRADE_GAIN_SELECTOR = _number_selector(
     minimum=MIN_MINIMUM_TRADE_GAIN_EUR,
     maximum=MAX_MINIMUM_TRADE_GAIN_EUR,
@@ -1074,9 +1079,14 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             if cool < heat:
                 errors[CONF_AIRCO_COOL_ABOVE_C] = "airco_cool_below_heat"
             else:
-                return self.async_create_entry(
-                    title="", data={**entry.options, **user_input}
-                )
+                # An emptied optional entity selector is absent from the input:
+                # drop the stored value so the entity can be cleared.
+                kept = {
+                    k: v
+                    for k, v in entry.options.items()
+                    if k not in _AIRCO_OPTIONAL_ENTITY_KEYS or k in user_input
+                }
+                return self.async_create_entry(title="", data={**kept, **user_input})
 
         return self.async_show_form(
             step_id="control",

@@ -12,6 +12,7 @@ from custom_components.alpha_ems_manager import ems_bridge as b
 from custom_components.alpha_ems_manager import ems_runner as r
 from custom_components.alpha_ems_manager.ems.assets.airco import AircoLoad
 from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
+from custom_components.alpha_ems_manager.ems.optimizer.model import build_and_solve
 
 T0 = datetime(2027, 1, 5, 0, 0, tzinfo=UTC)
 
@@ -184,3 +185,27 @@ def test_runner_missing_entity_config(monkeypatch):
     monkeypatch.setattr(r, "_airco_unreadable_logged", True)
     c = _coord({})
     assert r.airco_from_options(c, {"airco_planning_enabled": True}) is None
+
+
+@pytest.mark.parametrize(("t_out", "gated_off"), [(10.0, "cool"), (30.0, "heat")])
+def test_lp_solves_with_the_airco_in_the_shared_problem(t_out, gated_off):
+    res = b.build_problem_inputs(_snap(airco=_inputs(t_out)))
+    problem = res.inputs.problem
+    (load,) = problem.loads
+    raw = build_and_solve(problem)
+    assert raw.status == "Optimal"
+    x = raw.load_values[load.name]
+    n = load.steps
+    heat, cool = x[:n], x[n : 2 * n]
+    off, on = (cool, heat) if gated_off == "cool" else (heat, cool)
+    assert all(abs(v) <= 1e-9 for v in off)
+    assert sum(on) > 0
+
+
+def test_lp_solves_with_the_airco_in_the_dead_band():
+    problem = b.build_problem_inputs(_snap(airco=_inputs(16.0))).inputs.problem
+    (load,) = problem.loads
+    raw = build_and_solve(problem)
+    assert raw.status == "Optimal"
+    x = raw.load_values[load.name]
+    assert all(abs(v) <= 1e-9 for v in x[: 2 * load.steps])

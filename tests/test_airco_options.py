@@ -12,6 +12,8 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.alpha_ems_manager.const import (
     CONF_AIRCO_COOL_ABOVE_C,
     CONF_AIRCO_HEAT_BELOW_C,
+    CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY,
+    CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY,
     CONF_AIRCO_PLANNING_ENABLED,
     CONF_AIRCO_POWER_MAX_KW,
     CONF_CONTROL_EXECUTION_ENABLED,
@@ -79,3 +81,26 @@ async def test_equal_thresholds_are_accepted_and_other_keys_survive(
     after = setup_integration.options
     assert after[CONF_AIRCO_COOL_ABOVE_C] == 16.0
     assert all(after[k] == v for k, v in before.items() if k in after)
+
+
+async def test_emptied_entity_selector_clears_the_stored_entity(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY: "sensor.out",
+            CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY: "sensor.in",
+        },
+    )
+    result = await _control(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {**_base(), CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY: "sensor.in"},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY not in setup_integration.options
+    assert (
+        setup_integration.options[CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY] == "sensor.in"
+    )
