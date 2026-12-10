@@ -1340,13 +1340,15 @@ class LiveSelector:
                 now,
                 reserve_floor_kwh,
             )
+            # The LP chose itself: a rest (no executable charge row) publishes
+            # nothing, the legacy DP targets must not charge against it.
+            self.source = SOURCE_LP
             if target is None:
-                return legacy
+                return ()
             if revision is not None:
                 target["revision"] = revision(
                     (previous or {}).get(target["plan_id"]), target
                 )
-            self.source = SOURCE_LP
             return (target,)
         except Exception:
             _LOGGER.debug("live selector failed; legacy targets stay", exc_info=True)
