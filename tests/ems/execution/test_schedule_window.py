@@ -22,12 +22,25 @@ NIGHT = [(time(22, 0), time(6, 0))]
 DAY = [(time(10, 0), time(12, 0))]
 
 
-@pytest.mark.parametrize("h,m,expected", [(23, 30, True), (5, 59, True), (22, 0, True), (0, 0, True), (6, 0, False), (21, 59, False)])
+@pytest.mark.parametrize(
+    ("h", "m", "expected"),
+    [
+        (23, 30, True),
+        (5, 59, True),
+        (22, 0, True),
+        (0, 0, True),
+        (6, 0, False),
+        (21, 59, False),
+    ],
+)
 def test_window_crossing_midnight(h, m, expected):
     assert schedule_window_active(True, NIGHT, _at(h, m)) is expected
 
 
-@pytest.mark.parametrize("h,m,expected", [(10, 0, True), (11, 59, True), (12, 0, False), (9, 59, False)])
+@pytest.mark.parametrize(
+    ("h", "m", "expected"),
+    [(10, 0, True), (11, 59, True), (12, 0, False), (9, 59, False)],
+)
 def test_same_day_window(h, m, expected):
     assert schedule_window_active(True, DAY, _at(h, m)) is expected
 
