@@ -87,7 +87,8 @@ def test_corrected_series_scales_p50_and_keeps_the_bands():
         assert mid == pytest.approx(base.p50[i] * _factor(i))
         assert lo <= mid <= hi
         assert lo >= 0.0
-    assert any(lo < mid < hi for lo, mid, hi in zip(pv.p10, pv.p50, pv.p90))
+    rows = list(zip(pv.p10, pv.p50, pv.p90, strict=True))
+    assert any(lo < mid < hi for lo, mid, hi in rows)
     # Solcast bands scaled by the same factor (single array: rho is irrelevant).
     midday = 12 * 4
     assert pv.p10[midday] == pytest.approx(0.2 * 1.2)
@@ -190,16 +191,14 @@ def test_teach_pv_quarter_closes_the_earlier_day_and_clamps():
     state = ems_history.teach_pv_quarter(state, day2, 0.1, 0.1)
     assert state["factors"]["total"]["midday"] == pytest.approx(0.7 + 0.3 * 1.2)
     # A huge ratio is clamped to the upper bound.
+    day3 = day2 + timedelta(days=1)
     state = ems_history.teach_pv_quarter(state, day2, 100.0, 1.0)
-    state = ems_history.teach_pv_quarter(state, day2 + timedelta(days=1), 0, 0)
+    state = ems_history.teach_pv_quarter(state, day3, 0.0, 0.0)
     for _ in range(10):
-        state = ems_history.teach_pv_quarter(
-            state, day2 + timedelta(days=2 + _), 50.0, 1.0
-        )
-        state = ems_history.teach_pv_quarter(
-            state, day2 + timedelta(days=3 + _), 0.0, 0.0
-        )
-    assert state["factors"]["total"]["midday"] <= FACTOR_MAX
+        state = ems_history.teach_pv_quarter(state, day3, 50.0, 1.0)
+        day3 += timedelta(days=1)
+        state = ems_history.teach_pv_quarter(state, day3, 0.0, 0.0)
+    assert state["factors"]["total"]["midday"] == pytest.approx(FACTOR_MAX)
     assert all(math.isfinite(v) for v in state["factors"]["total"].values())
 
 
@@ -214,7 +213,7 @@ async def test_ingest_feeds_the_pv_correction(
         datetime(2026, 6, 1, 10, 15, tzinfo=UTC),
         datetime(2026, 6, 2, 10, 0, tzinfo=UTC),
     ]
-    coordinator._ems_issued_pv = {start: 0.5 for start in starts}
+    coordinator._ems_issued_pv = dict.fromkeys(starts, 0.5)
 
     def quarter(start: datetime, kwh: float) -> QuarterResult:
         return QuarterResult(

@@ -8798,7 +8798,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._observe_soc_coherence(record, index, soc_percent)
 
             self._ems_teach_load(result, ev_kwh, ev_expected, tz)
-            teach_pv(self, result, None if pv_result is None else pv_result.energy_kwh, tz)
+            teach_pv(
+                self, result, None if pv_result is None else pv_result.energy_kwh, tz
+            )
 
             self.last_finalized_quarter = result.start_utc
             self.store.last_finalized = result.start_utc.isoformat()
