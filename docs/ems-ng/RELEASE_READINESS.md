@@ -10,6 +10,8 @@ default steering from the legacy DP to the EMS LP.
 - This document is generic. No live timings, ledger figures or installation
   specs are committed, here or anywhere else in the repository. For each gate
   record only pass or fail and the date.
+- Before installing the program build, take a backup; the steps and the way
+  back to beta.58 are in BACKUP_AND_ROLLBACK.md.
 - The evidence comes from the weekly shadow ledger and the solve-time
   statistics in the diagnostics download. The figures stay with the director.
 
