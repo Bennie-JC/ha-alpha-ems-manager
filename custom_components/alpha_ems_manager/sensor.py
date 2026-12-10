@@ -89,6 +89,8 @@ from .const import (
     BATTERY_ACTION_OPTIONS,
     BATTERY_KW_PRECISION,
     BATTERY_KWH_PRECISION,
+    BATTERY_OWNER_MANUAL,
+    BATTERY_OWNER_OPTIONS,
     BATTERY_SOC_PRECISION,
     CAMPAIGN_BOUNDARY_BATTERY,
     CAMPAIGN_BOUNDARY_METER,
@@ -129,6 +131,7 @@ from .const import (
     NG_STRATEGY_OPTIONS,
     OBJECTIVE_BOUNDARY_RULE,
     OWNERSHIP_OWNED,
+    SENSOR_BATTERY_OWNER,
     SENSOR_BATTERY_PLANNED_POWER,
     SENSOR_BATTERY_RECOMMENDATION,
     SENSOR_BATTERY_ROI,
@@ -548,6 +551,32 @@ _SHADOW_BASIS: str = (
 def _plan(coordinator: AlphaEmsCoordinator) -> BatteryPlan | None:
     """Return this refresh's battery plan, or ``None``."""
     return (coordinator.data or {}).get("battery_plan")
+
+
+def _battery_owner_value(coordinator: AlphaEmsCoordinator) -> str | None:
+    """Return who controls the battery, or ``None`` for an unknown owner state."""
+    state = getattr(getattr(coordinator, "battery_owner", None), "state", None)
+    return state if state in BATTERY_OWNER_OPTIONS else None
+
+
+def _battery_owner_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Return the active external sources and, while manual, when it expires.
+
+    ``manual_until`` is on the owner's monotonic timeline, so it is converted to
+    wall time through the loop clock; the two reads may drift by a few
+    microseconds, which is fine for display.
+    """
+    owner = getattr(coordinator, "battery_owner", None)
+    if owner is None:
+        return {}
+    attributes: dict[str, Any] = {"sources": sorted(owner.sources)}
+    manual_until = owner.manual_until
+    if owner.state == BATTERY_OWNER_MANUAL and manual_until is not None:
+        remaining = manual_until - coordinator.hass.loop.time()
+        attributes["takeover_expires_at"] = (
+            dt_util.utcnow() + timedelta(seconds=remaining)
+        ).isoformat()
+    return attributes
 
 
 def _recommendation_value(coordinator: AlphaEmsCoordinator) -> str | None:
@@ -2126,6 +2155,18 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=_forecast_error_window_value,
         attributes_fn=_forecast_error_window_attributes,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_BATTERY_OWNER,
+        name="Battery Owner",
+        icon="mdi:account-switch",
+        # Enum without a state class, like the recommendation. The English name
+        # decides the entity id; the translation carries states only.
+        device_class=SensorDeviceClass.ENUM,
+        options=list(BATTERY_OWNER_OPTIONS),
+        translation_key=SENSOR_BATTERY_OWNER,
+        value_fn=_battery_owner_value,
+        attributes_fn=_battery_owner_attributes,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_BATTERY_RECOMMENDATION,

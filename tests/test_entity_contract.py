@@ -79,6 +79,14 @@ CONTRACT: dict[str, dict[str, object]] = {
     },
     # Phase 3. The recommendation is an enum, so it carries a device class and
     # deliberately no state class; the other two are measurements of a plan.
+    "sensor.alpha_ems_battery_owner": {
+        "unique_id_suffix": "battery_owner",
+        "name": "Alpha EMS Battery Owner",
+        "unit": None,
+        "device_class": "enum",
+        "state_class": None,
+        "icon": "mdi:account-switch",
+    },
     "sensor.alpha_ems_battery_recommendation": {
         "unique_id_suffix": "battery_recommendation",
         "name": "Alpha EMS Battery Recommendation",
@@ -227,7 +235,7 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
         if entity.platform == DOMAIN
     }
     assert created == set(CONTRACT) | INSIGHT_ENTITIES
-    assert len(created) == len(CONTRACT) + len(INSIGHT_ENTITIES) == 30
+    assert len(created) == len(CONTRACT) + len(INSIGHT_ENTITIES) == 31
 
 
 #: The entity surface, phase by phase. Named rather than counted, so a new
@@ -298,6 +306,8 @@ PHASE_EIGHT_ENTITIES = {
     # next run" announced tomorrow evening's sale as though it were happening,
     # with a dateless ``HH:MM-HH:MM`` window as the only clue.
     "sensor.alpha_ems_next_planned_action",
+    # The battery owner (who controls the battery) is one enum sensor.
+    "sensor.alpha_ems_battery_owner",
     *BETA_THIRTY_SEVEN_ENTITIES,
 }
 
@@ -387,6 +397,7 @@ def test_the_earlier_phase_entities_are_untouched_by_phase_four(
         "sensor.alpha_ems_learning_days": (None, None, "measurement"),
         "sensor.alpha_ems_forecast_error_yesterday": ("kWh", None, "measurement"),
         "sensor.alpha_ems_forecast_error_7_days": ("%", None, "measurement"),
+        "sensor.alpha_ems_battery_owner": (None, "enum", None),
         "sensor.alpha_ems_battery_recommendation": (None, "enum", None),
         "sensor.alpha_ems_planned_battery_power": ("kW", None, "measurement"),
         "sensor.alpha_ems_usable_battery_energy": (
