@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from custom_components.alpha_ems_manager.ems.assets.airco import AircoPlan
 from custom_components.alpha_ems_manager.ems.assets.battery import BatterySpec
 from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
 from custom_components.alpha_ems_manager.ems.execution import executability
@@ -15,6 +16,7 @@ from custom_components.alpha_ems_manager.ems.execution.ev_quantise import (
     quantise_ev_plan,
 )
 from custom_components.alpha_ems_manager.ems.execution.executability import (
+    AircoLimits,
     BoilerLimits,
     BoilerPlan,
     EvLimits,
@@ -312,6 +314,74 @@ def test_check_plan_without_boiler_unchanged() -> None:
     assert check_plan(plan, LIMITS, [0.1] * 3, DT, boiler=bad) == base
     with pytest.raises(ValueError, match="boiler"):
         check_plan(plan, replace(LIMITS, boiler=BOILER), [0.1] * 3, DT)
+
+
+def _airco_plan(heat, cool, slack=None):
+    n = len(heat)
+    return AircoPlan(
+        tuple(h + c for h, c in zip(heat, cool, strict=True)),
+        (22.0,) * (n + 1),
+        tuple(slack) if slack is not None else (0.0,) * (n + 1),
+        (0.0,) * n,
+        False,
+        None,
+        tuple(heat),
+        tuple(cool),
+    )
+
+
+def _airco(plan, lim=None):
+    lim = lim or AircoLimits()
+    return check_plan(
+        _plan([_step(0), _step(1)]),
+        replace(LIMITS, airco=lim),
+        [0.1] * 2,
+        1.0,
+        airco=plan,
+    )
+
+
+def test_airco_heat_and_cool() -> None:
+    assert _airco(_airco_plan([1.0, 0.0], [0.0, 1.0])) == []
+    found = _airco(_airco_plan([1.0, 1.0], [0.0, 0.5]))
+    assert [(v.code, v.step) for v in found] == [(ViolationCode.AIRCO_HEAT_AND_COOL, 1)]
+
+
+def test_airco_mode_gated() -> None:
+    plan = _airco_plan([1.0, 0.0], [0.0, 1.0])
+    assert _airco(plan, AircoLimits(heat_allowed=(True, True))) == []
+    found = _airco(plan, AircoLimits(heat_allowed=(False, True)))
+    assert [(v.code, v.step) for v in found] == [(ViolationCode.AIRCO_MODE_GATED, 0)]
+    assert _airco(plan, AircoLimits(cool_allowed=(False, True))) == []
+    found = _airco(plan, AircoLimits(cool_allowed=(True, False)))
+    assert [(v.code, v.step) for v in found] == [(ViolationCode.AIRCO_MODE_GATED, 1)]
+
+
+def test_airco_band() -> None:
+    at_tol = _airco_plan([0.0, 0.0], [0.0, 0.0], (0.0, 1e-6, 0.0))
+    assert _airco(at_tol) == []
+    found = _airco(_airco_plan([0.0, 0.0], [0.0, 0.0], (0.0, 0.5, 0.2)))
+    assert [(v.code, v.step) for v in found] == [(ViolationCode.AIRCO_BAND, 1)]
+    assert "0.5" in found[0].detail and "2 step" in found[0].detail
+
+
+def test_airco_valid_plan() -> None:
+    assert _airco(_airco_plan([1.0, 0.0], [0.0, 0.0])) == []
+
+
+def test_airco_plan_without_split() -> None:
+    plan = replace(_airco_plan([1.0, 1.0], [1.0, 1.0]), heat_kw=(), cool_kw=())
+    lim = AircoLimits(heat_allowed=(False, False), cool_allowed=(False, False))
+    assert _airco(plan, lim) == []
+
+
+def test_check_plan_without_airco_unchanged() -> None:
+    plan = _plan([_step(0), _step(1, charge_ac_kwh=5.0), _step(2)])
+    base = check_plan(plan, LIMITS, [0.1] * 3, DT)
+    bad = _airco_plan([1.0], [1.0], (9.0, 9.0))
+    assert check_plan(plan, LIMITS, [0.1] * 3, DT, airco=bad) == base
+    with pytest.raises(ValueError, match="airco"):
+        check_plan(plan, replace(LIMITS, airco=AircoLimits()), [0.1] * 3, DT)
 
 
 def test_executability_module_is_pure() -> None:

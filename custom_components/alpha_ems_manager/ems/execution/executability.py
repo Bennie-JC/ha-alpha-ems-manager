@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Literal
 
+from ..assets.airco import SLACK_TOL, AircoPlan
 from ..assets.battery import BatterySpec
 from ..assets.pv import InverterSpec
 from ..optimizer.result import PlanResult
@@ -37,6 +38,9 @@ class ViolationCode(StrEnum):
     BOILER_TEMP_BAND = "boiler_temp_band"
     BOILER_LEGIONELLA = "boiler_legionella"
     BOILER_CHANGES_PER_DAY = "boiler_changes_per_day"
+    AIRCO_MODE_GATED = "airco_mode_gated"
+    AIRCO_HEAT_AND_COOL = "airco_heat_and_cool"
+    AIRCO_BAND = "airco_band"
 
 
 @dataclass(frozen=True)
@@ -97,6 +101,16 @@ class BoilerPlan:
 
 
 @dataclass(frozen=True)
+class AircoLimits:
+    """Airco gating as the ``AircoLoad`` was built with (None = allowed)."""
+
+    heat_allowed: tuple[bool, ...] | None = None
+    cool_allowed: tuple[bool, ...] | None = None
+    t_min_c: float = 20.0
+    t_max_c: float = 24.0
+
+
+@dataclass(frozen=True)
 class PlanLimits:
     max_charge_kw: float
     max_discharge_kw: float
@@ -106,6 +120,7 @@ class PlanLimits:
     max_export_kw: float | None
     ev: EvLimits | None = None
     boiler: BoilerLimits | None = None
+    airco: AircoLimits | None = None
 
     @classmethod
     def from_specs(
@@ -132,6 +147,7 @@ def check_plan(
     *,
     ev_kw: Sequence[float] | None = None,
     boiler: BoilerPlan | None = None,
+    airco: AircoPlan | None = None,
 ) -> list[Violation]:
     """Return the violations of ``plan``, ordered by step then code order.
 
@@ -139,12 +155,16 @@ def check_plan(
     ``limits.ev`` is set; then it must match the plan's step count or
     ``ValueError`` is raised. The EV violations follow the plan violations.
     ``boiler`` is read only when ``limits.boiler`` is set; then it is required
-    and ``ValueError`` is raised without it. Its violations come last.
+    and ``ValueError`` is raised without it. Its violations follow the EV ones.
+    ``airco`` is read only when ``limits.airco`` is set and required then;
+    its violations come last.
     """
     if limits.ev is not None and (ev_kw is None or len(ev_kw) != len(plan.steps)):
         raise ValueError("ev_kw needs one value per plan step when limits.ev is set")
     if limits.boiler is not None and boiler is None:
         raise ValueError("boiler plan needed when limits.boiler is set")
+    if limits.airco is not None and airco is None:
+        raise ValueError("airco plan needed when limits.airco is set")
     simultaneous = set(plan.simultaneous_steps)
     out: list[Violation] = []
     for s in plan.steps:
@@ -220,6 +240,8 @@ def check_plan(
         out.extend(check_ev(ev_kw, limits.ev, dt_h))
     if limits.boiler is not None and boiler is not None:
         out.extend(check_boiler(boiler, limits.boiler, dt_h))
+    if limits.airco is not None and airco is not None:
+        out.extend(check_airco(airco, limits.airco))
     return out
 
 
@@ -363,5 +385,55 @@ def check_boiler(
                         "error",
                     )
                 )
+    out.sort(key=lambda v: v.step)
+    return out
+
+
+def check_airco(plan: AircoPlan, limits: AircoLimits) -> list[Violation]:
+    """Return the airco violations of ``plan``, ordered by step.
+
+    The mode checks (gating, heat and cool together) need the electrical
+    split ``heat_kw``/``cool_kw``; a plan without it (older code) skips them.
+    The band check reports the slack of the plan.
+    """
+    out: list[Violation] = []
+    for t, (h, c) in enumerate(zip(plan.heat_kw, plan.cool_kw, strict=False)):
+        heat = h > _TOL_KW
+        cool = c > _TOL_KW
+        for on, allowed, mode in (
+            (heat, limits.heat_allowed, "heating"),
+            (cool, limits.cool_allowed, "cooling"),
+        ):
+            if on and allowed is not None and t < len(allowed) and not allowed[t]:
+                out.append(
+                    Violation(
+                        ViolationCode.AIRCO_MODE_GATED,
+                        t,
+                        f"airco {mode} planned while the mode is not allowed",
+                        "error",
+                    )
+                )
+        if heat and cool:
+            out.append(
+                Violation(
+                    ViolationCode.AIRCO_HEAT_AND_COOL,
+                    t,
+                    f"airco heats ({h:.3f} kW) and cools ({c:.3f} kW) in one step",
+                    "error",
+                )
+            )
+    bad = [i for i, s in enumerate(plan.slack_c) if s > SLACK_TOL]
+    if bad:
+        worst = max(plan.slack_c)
+        out.append(
+            Violation(
+                ViolationCode.AIRCO_BAND,
+                bad[0],
+                f"airco comfort band "
+                f"[{limits.t_min_c:.1f}, {limits.t_max_c:.1f}] C left by up to "
+                f"{worst:.3g} C in {len(bad)} step(s)",
+                "error",
+            )
+        )
     out.sort(key=lambda v: v.step)
     return out
