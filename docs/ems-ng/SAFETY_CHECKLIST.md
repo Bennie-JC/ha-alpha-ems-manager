@@ -87,6 +87,10 @@ only in `storage.py`, `history_store.py`, `ems_store.py` and `ems_ledger_store.p
   The owner confirms the service contract and the `hvac_mode` semantics of the
   unit before any live use.
 
+- The start gate `authorize_start` refuses beginning or continuing a battery run
+  (`owner_not_automatic`) while the battery owner is anything other than
+  `automatic`; stops, resets and marker releases stay allowed.
+
 ## 3. Shadow guarantees
 
 - Shadow mode performs zero actuator writes: the only `service` sites that can

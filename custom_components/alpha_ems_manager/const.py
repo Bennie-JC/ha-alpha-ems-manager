@@ -1513,6 +1513,11 @@ REFUSE_RESET_ACTION_UNKNOWN: Final = "reset_action_unknown"
 #: Releasing it there would assert an ownership conclusion nobody has, and leave a
 #: dispatch nothing can later prove or stop.
 REFUSE_MARKER_STILL_DISPATCHING: Final = "marker_still_dispatching"
+#: Someone else owns the battery (manual, external or returning).
+#:
+#: Refuses beginning *and* continuing a run; stops, resets and marker releases are
+#: never gated on it.
+REFUSE_OWNER_NOT_AUTOMATIC: Final = "owner_not_automatic"
 
 CONTROL_REFUSAL_REASONS: Final = (
     REFUSE_UNSAFE,
@@ -1521,6 +1526,7 @@ CONTROL_REFUSAL_REASONS: Final = (
     REFUSE_EXECUTION_UNAVAILABLE,
     REFUSE_COOLDOWN,
     REFUSE_NO_COMMANDS,
+    REFUSE_OWNER_NOT_AUTOMATIC,
 )
 
 # --- Consumed integration domains ---------------------------------------------
