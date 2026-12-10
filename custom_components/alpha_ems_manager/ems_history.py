@@ -6,10 +6,13 @@ tested without a running instance.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable
+from dataclasses import replace
 from datetime import date, datetime
 from typing import Any
 
+from .ems.forecast.load import BiasCorrectedLoadForecaster
 from .ems.forecast.types import ForecastSeries, History
 from .storage import DayRecord, interval_start_utc
 
@@ -64,3 +67,35 @@ def issued_base_by_quarter(view: Any, tz: Any) -> dict[datetime, float]:
     while len(issued) > ISSUED_CAP:
         del issued[min(issued)]
     return issued
+
+
+def learned_load_series(
+    state: dict[str, Any],
+    legacy: ForecastSeries,
+    history: History,
+    now: datetime,
+    tz: Any,
+    min_samples: int = 8,
+) -> ForecastSeries | None:
+    """Return the bias-corrected load series, or ``None`` to use the legacy one.
+
+    ``None`` when the learned state is empty, no bucket reached ``min_samples``,
+    or the result has the wrong length or a non-finite value. Exceptions of the
+    learner propagate; the caller decides how to log them.
+    """
+    if not state:
+        return None
+    counts = state.get("count") or []
+    if not counts or max(int(c) for c in counts) < min_samples:
+        return None
+    steps = len(legacy.p50)
+    # Buckets are keyed on local time: hand the learner a local-time start.
+    base = replace(legacy, start=legacy.start.astimezone(tz))
+    forecaster = BiasCorrectedLoadForecaster.from_state(
+        state, FixedSeriesForecaster(base), min_samples=min_samples
+    )
+    series = forecaster.forecast(history, now, steps)
+    for values in (series.p10, series.p50, series.p90):
+        if len(values) != steps or not all(math.isfinite(v) for v in values):
+            return None
+    return series
