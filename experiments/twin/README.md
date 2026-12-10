@@ -179,6 +179,14 @@ netting credit in 2026) subject to the energy balance, the SoC window and a term
   via the API) because the band curve is non-concave for the LP. The **simulator re-evaluates
   the schedule with the true bands**, so reported numbers are real-model outcomes; the LP plan
   drifts a little in SoC because of low-power losses (SoC is clipped by the simulator).
+* **`--pf-eff-mode {top,bands}`** (default `top`): `bands` lets the perfect-foresight MILP use the
+  power-dependent efficiency bands (implies binaries, MILP gap `--pf-bound-gap`, default 1e-9). The
+  `perfect_foresight_lp` entry carries `bound_label` and `bound_checks`; `upper-bound` is set only when
+  all hold: scenario is not 2026, one full-horizon solve (`--lp-window-days 0`), every solve status is
+  `Optimal`, gap <= 1e-9, `--same-physics` given (necessary, never sufficient), the bands result is not
+  worse than the `top` result (1e-6 tolerance; SoC-adjusted total, or total cost on equal terminal SoC),
+  and the bands LP objective, minus the 1e-7 tie-break terms over all charge/discharge/curtail columns, is
+  no better than that of `top`. A `top` run has no such comparison and is always `near-upper-bound`.
 * **2026 net-metering caveat**: the LP/MPC model netting per exported kWh (`nm_t ≤ exp_t`,
   `Σ nm ≤ Σ imp` per year) and so choose the most valuable exports to net, while the simulator
   nets proportionally. The optimisers' 2026 results are therefore **overestimated** (also because

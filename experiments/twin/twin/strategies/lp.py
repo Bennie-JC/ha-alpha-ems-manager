@@ -64,6 +64,9 @@ def _csc(rows, cols, vals, ncol):
     return start.astype(np.int32), rows[order].astype(np.int32), vals[order].astype(float)
 
 
+TIEBREAK_EUR = 1e-7  # objective weight per kW-step on charge, discharge and curtailment columns
+
+
 def solve_schedule(
     load,
     pv,
@@ -261,7 +264,9 @@ def solve_schedule(
     d = np.clip(sum(sol[cols] for cols, _ in dcols), 0, None)
     simult = int(np.sum((c > 1e-6) & (d > 1e-6)))
     cur = np.clip(sol[CUR], 0, None) if limit is not None else np.zeros(n)
-    return c, d, {"curtailed": cur, "status": status, "solve_time_s": elapsed, "objective": h.getInfo().objective_function_value, "simultaneous_steps": simult}
+    # the 1e-7 tie-breaks sit in the objective on every power column (all band columns sum to c / d)
+    tiebreak = TIEBREAK_EUR * float(c.sum() + d.sum() + cur.sum())
+    return c, d, {"curtailed": cur, "status": status, "tiebreak_eur": tiebreak, "solve_time_s": elapsed, "objective": h.getInfo().objective_function_value, "simultaneous_steps": simult}
 
 
 class PerfectForesightLP(Strategy):
@@ -279,6 +284,7 @@ class PerfectForesightLP(Strategy):
         binary: bool = False,
         eff_mode: str = "top",
         time_limit_s: float = 600.0,
+        mip_gap: float | None = None,
     ):
         self._load = frame["load_kw"].to_numpy(float)
         self._pv = frame["pv_kw"].to_numpy(float)
@@ -290,7 +296,8 @@ class PerfectForesightLP(Strategy):
         self._window = window_steps
         self._commit = commit_steps or window_steps
         self._binary, self._eff_mode, self._time_limit = binary, eff_mode, time_limit_s
-        self.diagnostics = {"solves": 0, "solve_time_s": 0.0, "simultaneous_steps": 0, "statuses": set(), "objective_eur": 0.0}
+        self._mip_gap = mip_gap
+        self.diagnostics = {"solves": 0, "solve_time_s": 0.0, "simultaneous_steps": 0, "statuses": set(), "objective_eur": 0.0, "tiebreak_eur": 0.0}
         self._plan = np.zeros(0)
         self._plan_start = 0
 
@@ -298,7 +305,7 @@ class PerfectForesightLP(Strategy):
         if ctx.n_steps != len(self._load):
             raise ValueError("PerfectForesightLP was built for a different frame length")
         self._plan, self._plan_start = np.zeros(0), 0
-        self.diagnostics.update(solves=0, solve_time_s=0.0, simultaneous_steps=0, statuses=set(), objective_eur=0.0)
+        self.diagnostics.update(solves=0, solve_time_s=0.0, simultaneous_steps=0, statuses=set(), objective_eur=0.0, tiebreak_eur=0.0)
 
     def decide(self, state: State, info: Info) -> float:
         i = state.step
@@ -314,7 +321,7 @@ class PerfectForesightLP(Strategy):
         c, d, info = solve_schedule(
             self._load[s], self._pv[s], self._p_imp[s], self._p_exp[s], self._years[s], soc,
             self._battery, self._tariff, eff_mode=self._eff_mode, binary=self._binary,
-            time_limit_s=self._time_limit,
+            time_limit_s=self._time_limit, **({} if self._mip_gap is None else {"mip_gap": self._mip_gap}),
         )
         self._plan, self._plan_start = (c - d)[:commit], i
         g = self.diagnostics
@@ -323,3 +330,4 @@ class PerfectForesightLP(Strategy):
         g["simultaneous_steps"] += info["simultaneous_steps"]
         g["statuses"].add(info["status"])
         g["objective_eur"] += info["objective"]
+        g["tiebreak_eur"] += info["tiebreak_eur"]

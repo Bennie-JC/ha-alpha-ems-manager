@@ -32,6 +32,47 @@ NEAR_UPPER_BOUND = "near-upper-bound"
 DEFAULT_STRATEGIES = STRATEGY_NAMES[:6]  # current_integration is opt-in (slow)
 
 
+def pf_binary(args) -> bool:
+    """Band efficiencies need the band binaries, so ``--pf-eff-mode bands`` implies the MILP."""
+    return bool(args.lp_binary or args.pf_eff_mode == "bands")
+
+
+BOUND_GAP_MAX = 1e-9  # a MILP gap above this cannot certify a bound
+BOUND_TOL = 1e-6  # EUR / kWh tolerance of the bands-vs-top comparisons (solver noise)
+
+
+def bound_label(
+    *, scenario, lp_window_days, statuses, mip_rel_gap, same_physics, bands_vs_top_ok=None, tiebreak_ok=None
+) -> tuple[str, dict]:
+    """Label of the perfect-foresight entry: ``upper-bound`` only when every checked condition holds.
+
+    ``mip_rel_gap`` is None for an exact LP. ``bands_vs_top_ok`` / ``tiebreak_ok`` are None when no
+    ``top`` comparison was made (a ``top`` run); None counts as not satisfied.
+    """
+    checks = {
+        "scenario_not_2026": str(scenario) != "2026",
+        "single_full_horizon_solve": lp_window_days == 0,
+        "all_solves_optimal": set(statuses) == {"Optimal"},
+        "mip_gap_at_most_1e-9": mip_rel_gap is None or mip_rel_gap <= BOUND_GAP_MAX,
+        "same_physics_declared": bool(same_physics),
+        "bands_not_worse_than_top": bands_vs_top_ok,
+        "tiebreak_corrected_objective_not_better_than_top": tiebreak_ok,
+    }
+    return ("upper-bound" if all(v is True for v in checks.values()) else NEAR_UPPER_BOUND), checks
+
+
+def bands_vs_top(bands: dict, top: dict, tol: float = BOUND_TOL) -> tuple[bool, bool]:
+    """(result check, objective check) of a bands run against the top run, from their summaries.
+
+    Result: equal terminal SoC (within tol kWh) compares the total cost, else the SoC-adjusted total;
+    bands must not be worse. Objective: tie-break-corrected LP objectives, bands no better than top.
+    """
+    key = "total_cost_eur" if abs(bands["end_soc_kwh"] - top["end_soc_kwh"]) <= tol else "soc_adjusted_total_eur"
+    result_ok = bands[key] <= top[key] + tol
+    corrected = lambda s: s["lp_objective_eur"] - s["lp_tiebreak_eur"]  # noqa: E731
+    return bool(result_ok), bool(corrected(bands) >= corrected(top) - tol)
+
+
 def build_strategy(name, frame, tariff, battery, args):
     if name == "no_battery":
         return NoBattery()
@@ -44,7 +85,11 @@ def build_strategy(name, frame, tariff, battery, args):
     if name == "perfect_foresight_lp":
         window = args.lp_window_days * 96 if args.lp_window_days else None
         commit = args.lp_commit_days * 96 if args.lp_commit_days else None
-        return PerfectForesightLP(frame, tariff, battery, window_steps=window, commit_steps=commit, binary=args.lp_binary)
+        bands = args.pf_eff_mode == "bands"
+        return PerfectForesightLP(
+            frame, tariff, battery, window_steps=window, commit_steps=commit, binary=pf_binary(args),
+            eff_mode=args.pf_eff_mode, mip_gap=args.pf_bound_gap if bands else None,
+        )
     if name == "ems_lp":
         from .strategies import EmsLP
 
@@ -127,7 +172,7 @@ def share_pv(frame, h0: int, h1: int) -> float:
     return round(100 * float(frame["pv_kw"][(h >= h0) & (h < h1)].sum()) / tot, 2) if tot > 0 else 0.0
 
 
-def main(argv=None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="python -m twin.run")
     ap.add_argument("--data", default="synthetic", choices=["synthetic", "nl-real", "ha-stats", "ha-history"])
     ap.add_argument("--file", help="HA CSV export (ha-stats / ha-history)")
@@ -160,11 +205,17 @@ def main(argv=None) -> int:
     ap.add_argument("--pessimistic-scale", type=float, default=1.5, help="error multiplier of the pessimistic ems_lp run reported next to the central one")
     ap.add_argument("--same-physics", action="store_true", help="declare that ems_lp is solved under the simulator's physics; without it the result is labelled near-upper-bound")
     ap.add_argument("--lp-binary", action="store_true", help="MILP: forbid simultaneous charge/discharge")
+    ap.add_argument("--pf-eff-mode", default="top", choices=["top", "bands"], help="perfect_foresight_lp efficiency model: constant top-band efficiency, or the power bands (MILP; implies binaries)")
+    ap.add_argument("--pf-bound-gap", type=float, default=1e-9, help="MILP relative gap of perfect_foresight_lp with --pf-eff-mode bands")
     ap.add_argument("--window", help="START:END dates (inclusive) to cut out of the frame, e.g. 2025-01-13:2025-01-19")
     from .strategies import current_dp
 
     current_dp.add_cli_args(ap)
-    args = ap.parse_args(argv)
+    return ap
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
 
     quality = None
     cal_path = args.calibration or os.environ.get("TWIN_CALIBRATION")
@@ -204,6 +255,7 @@ def main(argv=None) -> int:
     tariff = TariffParams.scenario(args.scenario)
 
     results, timings, daily = {}, {}, []
+    pf_raw = pf_diag = None
     runs = []  # (result key, strategy name, frame the run sees)
     for name in [s.strip() for s in args.strategies.split(",") if s.strip()]:
         runs.append((name, name, frame))
@@ -232,8 +284,36 @@ def main(argv=None) -> int:
         if hasattr(strat, "runtime_stats"):
             timings[key].update(strat.runtime_stats())
         results[key] = res
+        if key == "perfect_foresight_lp":
+            pf_raw = {**res.summary, "lp_tiebreak_eur": strat.diagnostics["tiebreak_eur"]}
+            pf_diag = strat.diagnostics
         daily.append(res.daily())
 
+    pf_bound = None
+    if pf_raw is not None:
+        bands_run = args.pf_eff_mode == "bands"
+        ok_result = ok_obj = top_raw = None
+        if bands_run:  # the top-efficiency run of the same plan is the reference of the bands checks
+            window = args.lp_window_days * 96 if args.lp_window_days else None
+            commit = args.lp_commit_days * 96 if args.lp_commit_days else None
+            top = PerfectForesightLP(frame, tariff, battery, window_steps=window, commit_steps=commit, binary=args.lp_binary)
+            top_res = simulate(frame, tariff, battery, top)
+            top_raw = {**top_res.summary, "lp_objective_eur": top.diagnostics["objective_eur"], "lp_tiebreak_eur": top.diagnostics["tiebreak_eur"]}
+            ok_result, ok_obj = bands_vs_top(pf_raw, top_raw)
+        label, checks = bound_label(
+            scenario=args.scenario, lp_window_days=args.lp_window_days, statuses=pf_diag["statuses"],
+            mip_rel_gap=args.pf_bound_gap if bands_run else None, same_physics=getattr(args, "same_physics", False),
+            bands_vs_top_ok=ok_result, tiebreak_ok=ok_obj,
+        )
+        pf_bound = {
+            "bound_label": label, "bound_checks": checks, "pf_eff_mode": args.pf_eff_mode,
+            "pf_mip_gap": args.pf_bound_gap if bands_run else None, "pf_statuses": sorted(pf_diag["statuses"]),
+            "lp_objective_tiebreak_corrected_eur": pf_raw["lp_objective_eur"] - pf_raw["lp_tiebreak_eur"],
+        }
+        if top_raw:
+            pf_bound["top_lp_objective_tiebreak_corrected_eur"] = top_raw["lp_objective_eur"] - top_raw["lp_tiebreak_eur"]
+            pf_bound["top_soc_adjusted_total_eur"] = top_raw["soc_adjusted_total_eur"]
+            pf_bound["top_end_soc_kwh"] = top_raw["end_soc_kwh"]
     base = results.get("no_battery")
     summary = {
         "calibration": cal.label if cal else NONE_LABEL,  # sha256 of the calibration file used
@@ -265,6 +345,8 @@ def main(argv=None) -> int:
         if name in ("ems_lp", PESSIMISTIC):  # lesson e00413a1: only same-physics results may be called a bound
             s["bound_label"] = "upper-bound" if getattr(args, "same_physics", False) else NEAR_UPPER_BOUND
             s["forecast_label"] = UPPER_ESTIMATE if name == "ems_lp" else f"pessimistic (errors x{args.pessimistic_scale})"
+        if name == "perfect_foresight_lp" and pf_bound:
+            s.update(pf_bound)
         summary["strategies"][name] = s
     pf = summary["strategies"].get("perfect_foresight_lp")
     for s in summary["strategies"].values():
