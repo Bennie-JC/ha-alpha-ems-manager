@@ -112,6 +112,12 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "airco_planning_enabled",
         "airco_outdoor_temperature_entity",
         "airco_indoor_temperature_entity",
+        # The inverter's own time schedule (read-only conflict report).
+        "schedule_enabled",
+        "schedule_charge_start",
+        "schedule_charge_stop",
+        "schedule_discharge_start",
+        "schedule_discharge_stop",
         "airco_power_max_kw",
         "airco_heat_below_c",
         "airco_cool_above_c",
@@ -131,6 +137,8 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "ev_charger_device",
         "ev_max_current_a",
         "boiler_forecast_enabled",
+        "boiler_control_enabled",
+        "boiler_device",
     ],
     "economics": [
         "minimum_trade_gain_eur",
