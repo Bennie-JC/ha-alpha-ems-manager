@@ -112,6 +112,23 @@ def generate_scenarios(
     return out
 
 
+def expected_load_surplus(
+    scenarios: Sequence[Scenario], tail_start: int
+) -> tuple[float, float]:
+    """Mean over the scenarios of the net load and the PV surplus from ``tail_start``.
+
+    Per quarter the net load is ``max(0, load - pv)`` and the surplus
+    ``max(0, pv - load)``; both are summed over the tail, then averaged.
+    """
+    load_sum = surplus_sum = 0.0
+    for s in scenarios:
+        for ld, p in zip(s.load_kwh[tail_start:], s.pv_kwh[tail_start:], strict=True):
+            load_sum += max(0.0, ld - p)
+            surplus_sum += max(0.0, p - ld)
+    m = len(scenarios)
+    return load_sum / m, surplus_sum / m
+
+
 def terminal_inputs(
     scenarios: Sequence[Scenario], tail_start: int, rules: TariffRules
 ) -> TerminalInputs:
@@ -124,7 +141,6 @@ def terminal_inputs(
     m = len(scenarios)
     imp = [0.0] * (length - tail_start)
     exp = [0.0] * (length - tail_start)
-    load_sum = surplus_sum = 0.0
     for s in scenarios:
         if len(s.market_price_eur_kwh) != length:
             raise ValueError("scenarios must have equal length")
@@ -132,14 +148,12 @@ def terminal_inputs(
         for k, (a, b) in enumerate(zip(i_p, e_p, strict=True)):
             imp[k] += a
             exp[k] += b
-        for ld, p in zip(s.load_kwh[tail_start:], s.pv_kwh[tail_start:], strict=True):
-            load_sum += max(0.0, ld - p)
-            surplus_sum += max(0.0, p - ld)
+    expected_load, expected_surplus = expected_load_surplus(scenarios, tail_start)
     return TerminalInputs(
         later_import_eur_kwh=tuple(v / m for v in imp),
         later_export_eur_kwh=tuple(v / m for v in exp),
-        expected_load_kwh=load_sum / m,
-        expected_surplus_kwh=surplus_sum / m,
+        expected_load_kwh=expected_load,
+        expected_surplus_kwh=expected_surplus,
     )
 
 

@@ -48,6 +48,7 @@ from .ems.forecast.battery_learn import (
 from .ems.forecast.types import ForecastSeries
 from .ems.optimizer.margins import effective_hurdle, wear_dc_from_ac_option
 from .ems.optimizer.model import Problem, clamp_exports
+from .ems.optimizer.scenarios import expected_load_surplus, generate_scenarios
 from .ems.optimizer.terminal import TerminalValue, terminal_from_scenarios
 from .ems.planner.loop import PlannerInputs
 from .ems.tariffs.model import TariffRules, quarter_prices
@@ -66,6 +67,9 @@ MAX_STEPS = 192
 MAX_STEPS_EXTENDED = 384
 STEP = timedelta(minutes=15)
 STEP_H = 0.25
+# Joint P10/P50/P90 scenarios behind the terminal value on the extended horizon.
+TERMINAL_SCENARIOS = 12
+TERMINAL_SEED = 0
 
 
 @dataclass(frozen=True)
@@ -187,6 +191,30 @@ def _slice(series: ForecastSeries, start: datetime, steps: int) -> list[float] |
     return [float(v) for v in series.p50[off : off + steps]]
 
 
+def _slice_series(
+    series: ForecastSeries, start: datetime, steps: int
+) -> ForecastSeries | None:
+    """The P10/P50/P90 bands of ``steps`` quarters from ``start``, or ``None``."""
+    s = _utc(series.start)
+    if s is None:
+        return None
+    off, rem = divmod(start - s, STEP)
+    if rem or off < 0 or off + steps > len(series.p50):
+        return None
+    sl = slice(off, off + steps)
+    try:
+        return ForecastSeries(
+            series.issued_at,
+            start,
+            series.step_minutes,
+            tuple(float(v) for v in series.p10[sl]),
+            tuple(float(v) for v in series.p50[sl]),
+            tuple(float(v) for v in series.p90[sl]),
+        )
+    except ValueError:
+        return None
+
+
 def _in_range(value: Any, lo: float, hi: float) -> bool:
     return _fin(value) and lo <= value <= hi
 
@@ -277,6 +305,48 @@ def terminal_for_horizon(
         return None
 
 
+def terminal_from_scenario_tail(
+    imports: Sequence[float],
+    exports: Sequence[float],
+    load_fc: ForecastSeries | None,
+    pv_fc: ForecastSeries | None,
+    battery: BatterySpec,
+    step_h: float,
+    steps: int,
+) -> TerminalValue | None:
+    """Terminal value from joint P10/P50/P90 scenarios over the last 24 h.
+
+    The load and PV bands cover the whole horizon (``steps`` quarters). The
+    expected net load and PV surplus of the tail come from the scenarios; the
+    prices are the final import and export prices of the tail. Returns
+    ``None`` (no terminal term) on short, non-finite or inconsistent input.
+    """
+    if load_fc is None or pv_fc is None or step_h <= 0:
+        return None
+    n = round(24 / step_h)
+    if n <= 0 or n > steps or any(len(s) != steps for s in (imports, exports)):
+        return None
+    try:
+        # Degenerate price series: no price randomness, only the input checks.
+        flat = tuple(float(v) for v in imports)
+        prices = ForecastSeries(
+            load_fc.issued_at, load_fc.start, load_fc.step_minutes, flat, flat, flat
+        )
+        scenarios = generate_scenarios(
+            load_fc, pv_fc, prices, n=TERMINAL_SCENARIOS, seed=TERMINAL_SEED
+        )
+        expected_load, expected_surplus = expected_load_surplus(scenarios, steps - n)
+        return terminal_from_scenarios(
+            imports[steps - n :],
+            exports[steps - n :],
+            expected_load,
+            expected_surplus,
+            battery,
+        )
+    except ValueError:
+        return None
+
+
 def build_problem_inputs(snapshot: BridgeSnapshot) -> BridgeResult:
     """Map a snapshot to planner inputs; never raises."""
     try:
@@ -351,8 +421,24 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
         battery.capacity_kwh * battery.max_soc_frac,
     )
     hurdle, battery = _hurdle_and_wear(snap, battery)
+    scenario_bands = None
+    if steps > MAX_STEPS:
+        scenario_bands = (
+            _slice_series(snap.load_forecast, start, steps),
+            _slice_series(snap.pv_forecast, start, steps),
+        )
     problem = _make_problem(
-        snap, steps, imports, exports, load, pv, battery, ac, soc, hurdle
+        snap,
+        steps,
+        imports,
+        exports,
+        load,
+        pv,
+        battery,
+        ac,
+        soc,
+        hurdle,
+        scenario_bands,
     )
     fallback = None
     if steps > MAX_STEPS:
@@ -400,7 +486,17 @@ def _make_problem(
     ac: float,
     soc: float,
     hurdle: float,
+    scenario_bands: tuple[ForecastSeries | None, ForecastSeries | None] | None = None,
 ) -> Problem:
+    """``scenario_bands`` (extended horizon) selects the scenario terminal value."""
+    terminal: TerminalValue | None = None
+    if snap.terminal_enabled:
+        if scenario_bands is None:
+            terminal = terminal_for_horizon(imports, exports, load, pv, battery, STEP_H)
+        else:
+            terminal = terminal_from_scenario_tail(
+                imports, exports, *scenario_bands, battery, STEP_H, steps
+            )
     airco = _airco_load(snap.airco, steps)
     return Problem(
         steps=steps,
@@ -416,11 +512,7 @@ def _make_problem(
         allow_grid_charging=snap.allow_grid_charging,
         max_export_kw=snap.max_export_kw,
         loads=(airco,) if airco is not None else (),
-        terminal=(
-            terminal_for_horizon(imports, exports, load, pv, battery, STEP_H)
-            if snap.terminal_enabled
-            else None
-        ),
+        terminal=terminal,
     )
 
 
