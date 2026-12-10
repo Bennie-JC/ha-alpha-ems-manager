@@ -1607,22 +1607,33 @@ class LiveSelector:
                 guard.modelled_starts if guard is not None else frozenset(),
             )
             self.skipped_modelled_quarters = skipped
-            target = lp_target(rows, now, reserve_floor_kwh)
-            if target is None and skipped:
+            targets = [
+                t
+                for t in (
+                    lp_target(rows, now, reserve_floor_kwh),
+                    lp_export_target(
+                        rows,
+                        now,
+                        reserve_floor_kwh,
+                        guard.modelled_starts if guard is not None else frozenset(),
+                    ),
+                )
+                if t is not None
+            ]
+            if not targets and skipped:
                 # Only modelled-price charge rows: no LP target, the fallback
                 # chain (legacy DP) takes over.
                 self.reason = "modelled_prices_only"
                 return legacy
-            # The LP chose itself: a rest (no executable charge row) publishes
-            # nothing, the legacy DP targets must not charge against it.
+            # The LP chose itself: a rest (no executable charge or export row)
+            # publishes nothing, the legacy DP targets must not charge against it.
             self.source = SOURCE_LP
-            if target is None:
-                return ()
             if revision is not None:
-                target["revision"] = revision(
-                    (previous or {}).get(target["plan_id"]), target
-                )
-            return (target,)
+                for target in targets:
+                    target["revision"] = revision(
+                        (previous or {}).get(target["plan_id"]), target
+                    )
+            return tuple(targets)
         except Exception:
             _LOGGER.debug("live selector failed; legacy targets stay", exc_info=True)
             self.source, self.reason = SOURCE_DP, "selector_error"
