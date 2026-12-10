@@ -16,12 +16,15 @@ import pytest
 from homeassistant.core import HomeAssistant, callback
 
 from custom_components.alpha_ems_manager.const import (
+    CONF_STEERING,
     EVENT_CAMPAIGN_LIFECYCLE,
     LIFECYCLE_CLASS_ECONOMIC_BUY,
     LIFECYCLE_CLASS_UNKNOWN,
     LIFECYCLE_KIND_CREATED,
     LIFECYCLE_KIND_REMOVED,
     LIFECYCLE_KIND_STARTED,
+    LIFECYCLE_KIND_STOPPED,
+    STEERING_LEGACY_DP,
 )
 from custom_components.alpha_ems_manager.ems.execution.translate import RowSpec
 from custom_components.alpha_ems_manager.ems_runner import (
@@ -245,3 +248,160 @@ async def test_a_removed_lp_target_fires_removed_with_the_buy_energy(
     # Once the campaign is closed the held entry is dropped.
     coordinator._apply_lp_campaign_classifications()
     assert coordinator._lp_campaign_classifications == {}
+
+
+# --- intent and the buy energy on the lifecycle payloads ----------------------
+
+_NEW_KEYS = {"intent", "economic_buy_kwh", "buy_basis"}
+
+
+async def _started_campaign(hass: HomeAssistant, config_data: dict):
+    """Drive one LP campaign to ``started``; return the coordinator and events."""
+    coordinator = await _coordinator(hass, config_data)
+    events = _capture(hass)
+    target = _target(3, 0.5)
+    coordinator.execution_targets = (target,)
+    coordinator._apply_lp_campaign_classifications()
+    coordinator._quarter = _quarter(target)
+    coordinator._note_campaign_progress(START, None)
+    coordinator._note_campaign_started(START)
+    await hass.async_block_till_done()
+    return coordinator, events
+
+
+async def test_created_has_intent_and_unknown_buy(
+    hass: HomeAssistant, config_data: dict
+) -> None:
+    _, events = await _started_campaign(hass, config_data)
+
+    created = events[0]
+    assert created["kind"] == LIFECYCLE_KIND_CREATED
+    assert created["intent"] == "grid_charge"
+    assert created["economic_buy_kwh"] is None
+    assert created["buy_basis"] is None
+
+
+async def test_started_carries_intent_and_planned_buy(
+    hass: HomeAssistant, config_data: dict
+) -> None:
+    _, events = await _started_campaign(hass, config_data)
+
+    started = events[1]
+    assert started["kind"] == LIFECYCLE_KIND_STARTED
+    assert started["intent"] == "grid_charge"
+    assert started["economic_buy_kwh"] == pytest.approx(1.5)
+    assert started["buy_basis"] == "planned"
+
+
+async def test_stopped_and_removed_read_the_mark(
+    hass: HomeAssistant, config_data: dict
+) -> None:
+    coordinator, events = await _started_campaign(hass, config_data)
+    # The attributes the started kind read are gone by the time of the later kinds.
+    coordinator._campaign_frozen_target_kwh = None
+    coordinator._campaign_classification_at_start = None
+
+    coordinator._lifecycle_stopped(START + timedelta(minutes=45), "window_ended")
+    await hass.async_block_till_done()
+
+    stopped = events[-1]
+    assert stopped["kind"] == LIFECYCLE_KIND_STOPPED
+    assert stopped["intent"] == "grid_charge"
+    assert stopped["economic_buy_kwh"] == pytest.approx(1.5)
+    assert stopped["buy_basis"] == "planned"
+
+    coordinator.execution_targets = ()
+    coordinator._quarter = None
+    coordinator._campaign_classifications = {}
+    coordinator._lp_campaign_classifications = {}
+    coordinator._note_campaign_progress(START + timedelta(minutes=50), None)
+    await hass.async_block_till_done()
+
+    removed = events[-1]
+    assert removed["kind"] == LIFECYCLE_KIND_REMOVED
+    assert removed["intent"] == "grid_charge"
+    assert removed["economic_buy_kwh"] == pytest.approx(1.5)
+    assert removed["buy_basis"] == "planned"
+
+
+async def _start_with(
+    hass: HomeAssistant, config_data: dict, classification, frozen
+) -> dict[str, Any]:
+    coordinator, events = await _started_campaign(hass, config_data)
+    mark = coordinator.store.campaign_lifecycle
+    mark["marks"].remove(LIFECYCLE_KIND_STARTED)
+    coordinator._campaign_classification_at_start = classification
+    coordinator._campaign_frozen_target_kwh = frozen
+    coordinator._lifecycle_started(START)
+    await hass.async_block_till_done()
+    return events[-1]
+
+
+async def test_unknown_target_gives_none(
+    hass: HomeAssistant, config_data: dict
+) -> None:
+    started = await _start_with(hass, config_data, LIFECYCLE_CLASS_ECONOMIC_BUY, None)
+
+    assert started["economic_buy_kwh"] is None
+    assert started["buy_basis"] is None
+
+
+async def test_other_classification_gives_zero(
+    hass: HomeAssistant, config_data: dict
+) -> None:
+    started = await _start_with(hass, config_data, "serve_load", 1.5)
+
+    assert started["economic_buy_kwh"] == 0.0
+    assert started["buy_basis"] is None
+
+
+async def test_legacy_started_payload(hass: HomeAssistant, config_data: dict) -> None:
+    config_data[CONF_STEERING] = STEERING_LEGACY_DP
+    started = await _start_with(hass, config_data, None, None)
+
+    assert started["intent"] == started["purpose"]
+    assert started["economic_buy_kwh"] == 0.0
+    assert started["buy_basis"] is None
+
+
+async def test_intent_mirrors_none_purpose(
+    hass: HomeAssistant, config_data: dict
+) -> None:
+    coordinator, _ = await _started_campaign(hass, config_data)
+    coordinator.store.campaign_lifecycle["purpose"] = None
+
+    common = coordinator._lifecycle_common()
+
+    assert common["purpose"] is None
+    assert common["intent"] is None
+
+
+async def test_existing_keys_unchanged(hass: HomeAssistant, config_data: dict) -> None:
+    coordinator, events = await _started_campaign(hass, config_data)
+    common_keys = {
+        "campaign_id",
+        "campaign_instance_id",
+        "purpose",
+        "classification",
+        "classification_at_creation",
+        "objective_boundary",
+        "planned_kwh",
+        "window_start",
+        "window_end",
+        "revision",
+    }
+    created, started = events
+    assert set(created) - _NEW_KEYS == {"kind"} | common_keys
+    assert (
+        set(started) - _NEW_KEYS
+        == {
+            "kind",
+            "started_at",
+            "frozen_target_kwh",
+            "classification_at_start",
+        }
+        | common_keys
+    )
+    assert created["purpose"] == created["intent"] == "grid_charge"
+    assert started["frozen_target_kwh"] == pytest.approx(1.5)
+    assert started["classification_at_start"] == LIFECYCLE_CLASS_ECONOMIC_BUY

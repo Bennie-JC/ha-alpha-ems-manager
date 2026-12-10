@@ -55,6 +55,20 @@ Three different quantities, and mixing them is the classic error:
   `shortfall_kwh` is `null` the denominator is unknown, and the line drops it rather
   than inventing one.
 
+## Intent and buy energy (`intent`, `economic_buy_kwh`, `buy_basis`)
+
+Three additive keys on `created`, `started`, `stopped` and `removed`. `planned` and
+`plan_closed` do **not** carry them.
+
+| kind | `intent` | `economic_buy_kwh` | `buy_basis` |
+|---|---|---|---|
+| `created` | mirrors `purpose` (`null` when `purpose` is `null`) | `null` (not yet known) | `null` |
+| `started` | same | the frozen target when the classification at start is `economic_buy` and the target is known; `null` when the target is unknown; `0.0` for any other classification, including legacy campaigns without an LP classification | `"planned"` when the target is used, otherwise `null` |
+| `stopped` | same | read from the persisted mark written at `started`; `null` when the mark lacks it | same |
+| `removed` | same | as `stopped`, but the classification breakdown wins when it supplies the value | `"planned"` when the breakdown supplies the value, otherwise as `stopped` |
+
+The value is the planned buy energy, not a realised one.
+
 ## Classification
 
 From `classification_at_start`, frozen when execution began so a line already written

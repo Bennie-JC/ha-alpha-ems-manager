@@ -12113,6 +12113,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "campaign_id": self._campaign_id,
             "campaign_instance_id": self._campaign_instance_id,
             "purpose": mark.get("purpose"),
+            # Additive mirror of ``purpose`` for bookkeeping filters, and the buy
+            # energy settled at first activation (``None`` until then, and for
+            # marks written before these keys existed).
+            "intent": mark.get("purpose"),
+            "economic_buy_kwh": mark.get("economic_buy_kwh"),
+            "buy_basis": mark.get("buy_basis"),
             "classification": live.get("classification", LIFECYCLE_CLASS_UNKNOWN),
             "classification_at_creation": mark.get("classification_at_creation"),
             "objective_boundary": self._campaign_boundary,
@@ -12481,6 +12487,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         mark["marks"].append(LIFECYCLE_KIND_STARTED)
         mark["started_at"] = now.isoformat()
+        # The planned buy energy at first activation, kept on the mark so the
+        # later kinds read it after the coordinator attributes were reset.
+        if self._campaign_classification_at_start == LIFECYCLE_CLASS_ECONOMIC_BUY:
+            frozen = self._campaign_frozen_target_kwh
+            mark["economic_buy_kwh"] = None if frozen is None else round(frozen, 3)
+            mark["buy_basis"] = None if frozen is None else "planned"
+        else:
+            mark["economic_buy_kwh"] = 0.0
+            mark["buy_basis"] = None
         self.store.schedule_save()
         self._fire_lifecycle(
             LIFECYCLE_KIND_STARTED,
@@ -12630,6 +12645,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ):
             if key in breakdown:
                 payload[key] = breakdown[key]
+        if "economic_buy_kwh" in breakdown:
+            payload["buy_basis"] = "planned"
         self.store.note_lifecycle_closed(instance_id)
         self.store.campaign_lifecycle = None
         self.store.schedule_save()
