@@ -97,4 +97,35 @@ def test_malformed_steering_is_legacy(raw):
 
 
 def test_unknown_status_does_not_raise():
-    assert choose("ems_lp", _lp("idle"), True, 3) == Choice("dp", R.LP_ERROR)
+    assert choose("ems_lp", _lp("weird"), True, 3) == Choice("dp", R.LP_ERROR)
+
+
+def test_choose_idle_follows_the_streak():
+    assert choose("ems_lp", _lp("idle"), True, 3) == Choice("lp", R.LP_OK)
+    assert choose("ems_lp", _lp("idle"), True, 0) == Choice("dp", R.LP_RECOVERING)
+
+
+def test_idle_keeps_lp_choice_and_streak():
+    chain = FallbackChain()
+    for _ in range(3):
+        chain.update("ems_lp", _lp("ok"), True)
+    assert chain.update("ems_lp", _lp("idle"), True) == Choice("lp", R.LP_OK)
+    assert chain.ok_streak == 3
+
+
+def test_error_after_idle_still_falls_back():
+    for status, reason in (
+        ("timeout", R.LP_TIMEOUT),
+        ("infeasible", R.LP_INFEASIBLE),
+        ("error", R.LP_ERROR),
+    ):
+        chain = FallbackChain()
+        chain.update("ems_lp", _lp("ok"), True)
+        chain.update("ems_lp", _lp("idle"), True)
+        assert chain.update("ems_lp", _lp(status), True) == Choice("dp", reason)
+        assert chain.ok_streak == 0
+
+
+def test_idle_without_prior_ok_is_lp_missing():
+    chain = FallbackChain()
+    assert chain.update("ems_lp", _lp("idle"), True) == Choice("dp", R.LP_MISSING)
