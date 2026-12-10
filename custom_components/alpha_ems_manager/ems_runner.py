@@ -1305,6 +1305,11 @@ def mark_modelled_rows(
     return tuple(out), skipped
 
 
+def _rows_from(now: datetime, rows: Iterable[RowSpec]) -> tuple[RowSpec, ...]:
+    """Drop the rows that already ended, so a reused plan keeps a stable window."""
+    return tuple(r for r in rows if r.end > now)
+
+
 def lp_target(
     rows: Iterable[RowSpec],
     now: datetime,
@@ -1408,6 +1413,23 @@ class LiveSelector:
         #: Charge rows of the last ``select`` left out of the steered target
         #: because their quarter is priced by the local forecast.
         self.skipped_modelled_quarters: int = 0
+        #: Last ``ok`` outcome with its solve time, reused on idle cycles.
+        self._last_ok: tuple[PlannerOutcome, datetime] | None = None
+
+    def _plan_source(
+        self, outcome: PlannerOutcome | None, now: datetime
+    ) -> tuple[PlannerOutcome | None, datetime]:
+        """Return the outcome to plan from and the time its step 0 is anchored to."""
+        status = getattr(outcome, "status", None)
+        if status == "ok" and outcome is not None and outcome.plan is not None:
+            self._last_ok = (outcome, now)
+            return outcome, now
+        if status == "idle" and self._last_ok is not None:
+            stored, solved_at = self._last_ok
+            if timedelta(0) <= now - solved_at <= timedelta(minutes=LP_STALE_MINUTES):
+                return stored, solved_at
+        self._last_ok = None
+        return outcome, now
 
     def select(
         self,
@@ -1443,14 +1465,19 @@ class LiveSelector:
             if mode is not Steering.EMS_LP:
                 return legacy
             self.reason = str(choice.reason)
-            if choice.source != SOURCE_LP or outcome is None or outcome.plan is None:
+            if choice.source != SOURCE_LP:
+                return legacy
+            outcome, anchor = self._plan_source(outcome, now)
+            if outcome is None or outcome.plan is None:
                 return legacy
             stale = stale_input_reason(guard, now)
             if stale is not None:
                 self.reason = stale
                 return legacy
             rows, skipped = mark_modelled_rows(
-                plan_to_quarter_rows(outcome.plan, now, allow_grid_charging),
+                _rows_from(
+                    now, plan_to_quarter_rows(outcome.plan, anchor, allow_grid_charging)
+                ),
                 guard.modelled_starts if guard is not None else frozenset(),
             )
             self.skipped_modelled_quarters = skipped
