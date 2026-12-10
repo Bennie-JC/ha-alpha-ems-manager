@@ -34,6 +34,7 @@ class NetReturn:
     wear_eur: float
     soc_adjust_eur: float
     total_eur: float
+    throughput_dc_kwh: float | None = None
 
 
 @dataclass(frozen=True)
@@ -74,7 +75,8 @@ def net_return(
         p[1] * (f.grid_export_kwh - b[1])
         for f, p, b in zip(flows, prices, bases, strict=True)
     )
-    wear = -wear_eur_per_dc_kwh * math.fsum(f.throughput_dc_kwh for f in flows)
+    throughput = math.fsum(f.throughput_dc_kwh for f in flows)
+    wear = -wear_eur_per_dc_kwh * throughput
     soc_end = flows[-1].soc_end_kwh if flows else soc_start_kwh
     soc_adjust = (soc_end - soc_start_kwh) * stored_value_eur_kwh
     total = import_saving + export_gain + wear + soc_adjust
@@ -91,7 +93,20 @@ def net_return(
         raise ValueError(
             f"sum-of-parts check failed: {total:.4f} vs independent {independent:.4f}"
         )
-    return NetReturn(import_saving, export_gain, wear, soc_adjust, total)
+    return NetReturn(import_saving, export_gain, wear, soc_adjust, total, throughput)
+
+
+def equivalent_cycles(
+    throughput_dc_kwh: float | None, usable_kwh: float | None
+) -> float | None:
+    """Equivalent full cycles: throughput over twice the usable capacity.
+
+    Charge and discharge both count in the throughput, so one full cycle is
+    ``2 * usable_kwh``. ``None`` when an input is missing or usable is not positive.
+    """
+    if throughput_dc_kwh is None or usable_kwh is None or usable_kwh <= 0:
+        return None
+    return throughput_dc_kwh / (2 * usable_kwh)
 
 
 def aggregate(

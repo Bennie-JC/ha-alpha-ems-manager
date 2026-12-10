@@ -55,6 +55,7 @@ from homeassistant.const import (
     CURRENCY_EURO,
     EVENT_LOGBOOK_ENTRY,
     PERCENTAGE,
+    EntityCategory,
     UnitOfEnergy,
     UnitOfPower,
     UnitOfTime,
@@ -142,6 +143,7 @@ from .const import (
     SENSOR_NEXT_PLANNED_ACTION,
     SENSOR_NG_ACTIVE_STRATEGY,
     SENSOR_NG_DECISION_REASON,
+    SENSOR_NG_EQUIVALENT_CYCLES_TODAY,
     SENSOR_NG_FALLBACK_REASON,
     SENSOR_NG_NET_RETURN_MONTH,
     SENSOR_NG_NET_RETURN_TODAY,
@@ -149,6 +151,7 @@ from .const import (
     SENSOR_NG_PLAN_HORIZON,
     SENSOR_NG_PLAN_NET_COST,
     SENSOR_NG_SOLVE_TIME,
+    SENSOR_NG_THROUGHPUT_TODAY,
 )
 from .coordinator import AlphaEmsCoordinator, grid_purchase_blocks
 from .economic import (
@@ -156,6 +159,7 @@ from .economic import (
     EconomicOutcome,
     objective_boundary_for,
 )
+from .ems.insight.accounting import equivalent_cycles
 from .ems.insight.explain import REASON_KEYS
 from .plan import BatteryPlan
 from .realized import _basis_map
@@ -245,6 +249,33 @@ def _ng_net_return_attributes(
         }
 
     return attributes
+
+
+def _ng_throughput_today(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Today's DC throughput in kWh, or ``None`` without a snapshot."""
+    snapshot = _insight(coordinator)
+    net = None if snapshot is None else getattr(snapshot, "net_today", None)
+    if net is None or net.throughput_dc_kwh is None:
+        return None
+    return round(net.throughput_dc_kwh, 3)
+
+
+def _ng_usable_kwh(coordinator: AlphaEmsCoordinator) -> float | None:
+    plan = getattr(coordinator, "battery_plan", None)
+    return None if plan is None else plan.usable_energy_kwh
+
+
+def _ng_equivalent_cycles_today(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Today's equivalent full cycles, or ``None`` without throughput or capacity."""
+    cycles = equivalent_cycles(
+        _ng_throughput_today(coordinator), _ng_usable_kwh(coordinator)
+    )
+    return None if cycles is None else round(cycles, 3)
+
+
+def _ng_cycles_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """State the divisor: cycles are a proxy, not a battery-health measure."""
+    return {"usable_capacity_kwh": _ng_usable_kwh(coordinator)}
 
 
 def _ng_last_reset(monthly: bool) -> Callable[[AlphaEmsCoordinator], datetime | None]:
@@ -2285,6 +2316,28 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         value_fn=_ng_field("net_month_eur"),
         attributes_fn=_ng_net_return_attributes("net_month"),
         last_reset_fn=_ng_last_reset(True),
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_NG_THROUGHPUT_TODAY,
+        name="Throughput today",
+        icon="mdi:battery-sync",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_ng_throughput_today,
+        last_reset_fn=_ng_last_reset(False),
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_NG_EQUIVALENT_CYCLES_TODAY,
+        name="Equivalent cycles today",
+        icon="mdi:battery-sync-outline",
+        native_unit_of_measurement="cycles",
+        state_class=SensorStateClass.TOTAL,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_ng_equivalent_cycles_today,
+        attributes_fn=_ng_cycles_attributes,
+        last_reset_fn=_ng_last_reset(False),
     ),
 )
 

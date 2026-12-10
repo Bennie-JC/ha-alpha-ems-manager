@@ -227,7 +227,7 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
         if entity.platform == DOMAIN
     }
     assert created == set(CONTRACT) | INSIGHT_ENTITIES
-    assert len(created) == len(CONTRACT) + len(INSIGHT_ENTITIES) == 27
+    assert len(created) == len(CONTRACT) + len(INSIGHT_ENTITIES) == 29
 
 
 #: The entity surface, phase by phase. Named rather than counted, so a new

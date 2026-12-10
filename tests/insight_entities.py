@@ -15,6 +15,8 @@ INSIGHT_ENTITIES = frozenset(
         "sensor.alpha_ems_fallback_reason",
         "sensor.alpha_ems_net_return_today",
         "sensor.alpha_ems_net_return_this_month",
+        "sensor.alpha_ems_throughput_today",
+        "sensor.alpha_ems_equivalent_cycles_today",
     }
 )
 LEGACY_ENTITY_COUNT = 18
