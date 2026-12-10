@@ -40,6 +40,7 @@ from custom_components.alpha_ems_manager.const import (
     CONTROL_REFUSE_DISPATCH_SIGN,
     DISPATCH_EXPORT_CLAMP_ORDER,
     DISPATCH_LIMIT_DYNAMIC_RESERVE,
+    DISPATCH_LIMIT_GRID_LIMIT,
     DISPATCH_LIMIT_MAX_DISCHARGE,
     DISPATCH_LIMIT_NONE,
     DISPATCH_LIMIT_REMAINING_DISCHARGE,
@@ -789,3 +790,34 @@ def test_lp_export_power_passes_authorize_export_only_with_headroom():
     refused = authorize_export(authorised(reserve_headroom_kwh=0.0, **common))
     assert not refused.safe
     assert refused.inhibit_reason == EXPORT_REFUSE_RESERVE_FLOOR
+
+
+def _limits(max_export_kw, intent=EXECUTION_INTENT_NET_EXPORT):
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    stand_in = SimpleNamespace(
+        config=SimpleNamespace(max_export_kw=max_export_kw), battery_plan=None
+    )
+    quarter = SimpleNamespace(intent=intent)
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    return AlphaEmsCoordinator._export_limits(stand_in, quarter, now)
+
+
+def test_export_limits_carry_the_configured_site_limit() -> None:
+    assert _limits(3.0)["grid_export_limit_kw"] == 3.0
+    assert _limits(None)["grid_export_limit_kw"] is None
+
+
+def test_export_limits_are_empty_for_a_charge() -> None:
+    assert _limits(3.0, EXECUTION_INTENT_GRID_CHARGE) == {}
+
+
+def test_the_site_export_limit_binds_in_the_dispatch_clamp() -> None:
+    decision = export(
+        house_kw=0.5, pv_kw=0.0, export_kwh=100.0, grid_export_limit_kw=1.0
+    )
+
+    assert decision.applied_kw == pytest.approx(1.5, abs=0.05)
+    assert decision.limited_by == DISPATCH_LIMIT_GRID_LIMIT
