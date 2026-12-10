@@ -59,7 +59,7 @@ def test_day_close_stores_a_quality_report_object() -> None:
     report = coord.insight_reports["quality"]
     assert isinstance(report, QualityReport)
     assert report.n == 96
-    assert report.bias == pytest.approx(-0.1)  # forecast 0.4 vs actual 0.5
+    assert report.bias == pytest.approx(-0.2)  # (0.4 - 0.5) / 0.5
     block = insight_report(None, None, report, None)["forecast_quality"]
     assert block == {
         "coverage": report.coverage,
@@ -115,7 +115,7 @@ def test_pv_report_only_with_a_pv_issued_buffer() -> None:
     coord._insight_day = day
     quality_mod.on_ingest(coord, day + timedelta(days=1), TZ)
     assert isinstance(coord.insight_reports["quality_pv"], QualityReport)
-    assert coord.insight_reports["quality_pv"].bias == pytest.approx(-0.1)
+    assert coord.insight_reports["quality_pv"].bias == pytest.approx(-0.5)
 
 
 def test_quality_day_close_across_dst_and_midnight() -> None:
