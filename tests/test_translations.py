@@ -131,6 +131,8 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "ev_charger_device",
         "ev_max_current_a",
         "boiler_forecast_enabled",
+        "boiler_control_enabled",
+        "boiler_device",
     ],
     "economics": [
         "minimum_trade_gain_eur",

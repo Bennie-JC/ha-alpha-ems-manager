@@ -274,7 +274,9 @@
           "ev_control_enabled": "Allow EV charger control",
           "ev_charger_device": "Charger device",
           "ev_max_current_a": "Maximum charge current",
-          "boiler_forecast_enabled": "Include boiler forecast"
+          "boiler_forecast_enabled": "Include boiler forecast",
+          "boiler_control_enabled": "Allow boiler control",
+          "boiler_device": "Boiler device"
         },
         "data_description": {
           "ev_planning_enabled": "Off by default. When on, EV charging is included in planning.",
@@ -286,7 +288,9 @@
           "ev_control_enabled": "Off by default. When on, and only in active control mode, the planned EV limit is sent to the charger device with one service call per changed limit. This release does not enable it.",
           "ev_charger_device": "The Easee charger device that receives the circuit dynamic limit. Optional; without it nothing is sent.",
           "ev_max_current_a": "The ceiling, in A per phase, of any current sent to the charger.",
-          "boiler_forecast_enabled": "Off by default. Adds the boiler's forecast electricity use to the house load. Forecast only: the boiler is never steered."
+          "boiler_forecast_enabled": "Off by default. Adds the boiler's forecast electricity use to the house load. Forecast only: the boiler is never steered.",
+          "boiler_control_enabled": "Off by default. When on, and only in active control mode, a boiler setpoint could be sent. This release sends nothing.",
+          "boiler_device": "The boiler's water heater device. Optional; this release sends nothing."
         }
       },
       "energy": {

@@ -57,6 +57,8 @@ from .const import (
     CONF_BATTERY_SOC_ENTITY,
     CONF_BATTERY_SUBSIDY_EUR,
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+    CONF_BOILER_CONTROL_ENABLED,
+    CONF_BOILER_DEVICE,
     CONF_BOILER_FORECAST_ENABLED,
     CONF_CONTROL_EXECUTION_ENABLED,
     CONF_CONTROL_EXPORT_MARGIN_PERCENT,
@@ -111,6 +113,7 @@ from .const import (
     DEFAULT_BATTERY_POWER_SIGN,
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+    DEFAULT_BOILER_CONTROL_ENABLED,
     DEFAULT_BOILER_FORECAST_ENABLED,
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
@@ -531,6 +534,20 @@ def _ev_schema(
                     CONF_BOILER_FORECAST_ENABLED, DEFAULT_BOILER_FORECAST_ENABLED
                 ),
             ): bool,
+            vol.Required(
+                CONF_BOILER_CONTROL_ENABLED,
+                default=current(
+                    CONF_BOILER_CONTROL_ENABLED, DEFAULT_BOILER_CONTROL_ENABLED
+                ),
+            ): selector.BooleanSelector(),
+            vol.Optional(
+                CONF_BOILER_DEVICE,
+                description={"suggested_value": current(CONF_BOILER_DEVICE, None)},
+            ): selector.DeviceSelector(
+                selector.DeviceSelectorConfig(
+                    entity=selector.EntityFilterSelectorConfig(domain="water_heater")
+                )
+            ),
         }
     )
 
