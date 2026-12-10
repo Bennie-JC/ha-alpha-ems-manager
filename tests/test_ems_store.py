@@ -89,6 +89,23 @@ async def test_newer_store_version_is_read_only(
     assert _snapshot(hass_storage) == before
 
 
+async def test_v2_file_loads_without_read_only(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    hass_storage[KEY] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": KEY,
+        "data": {"version": 2, "load": {"a": 1.0}, "battery": {"b": 2}},
+    }
+    store = EmsLearnedStore(hass, ENTRY_ID)
+    state = await store.async_load()
+    assert not store.read_only
+    assert state.version == 3
+    assert state.weather == {}
+    assert state.load == {"a": 1.0} and state.battery == {"b": 2}
+
+
 async def test_corrupt_json_file_is_read_only(
     hass: HomeAssistant, hass_storage: dict[str, Any]
 ) -> None:

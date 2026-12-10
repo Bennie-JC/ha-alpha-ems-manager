@@ -16,12 +16,13 @@ from custom_components.alpha_ems_manager.ems.forecast.state import (
 
 def test_round_trip_with_extra():
     raw = {
-        "version": 2,
+        "version": 3,
         "load": {"a": 1.5, "n": 3, "s": "x", "l": [1, 2.0]},
         "pv": {"k": {"z": 1}},
         "thermal": {"t": 2},
         "price": {},
         "battery": {"standby_w": 30.0},
+        "weather": {"obs": [1.0, 2.0]},
         "future_key": {"q": [1]},
     }
     state = LearnedState.from_dict(raw)
@@ -32,8 +33,10 @@ def test_round_trip_with_extra():
 
 def test_empty_dict_gives_empty_current_version():
     state = LearnedState.from_dict({})
-    assert state == LearnedState(version=2)
-    assert state.load == state.pv == state.thermal == state.price == state.extra == {}
+    assert state == LearnedState(version=LEARNED_STATE_VERSION)
+    assert state.version == 3
+    assert state.load == state.pv == state.thermal == state.price == {}
+    assert state.battery == state.weather == state.extra == {}
 
 
 def test_nan_resets_only_that_section():
@@ -69,13 +72,61 @@ def test_invalid_version_raises_value_error(bad):
 
 def test_missing_version_migrates_to_current():
     out = migrate({"load": {"a": 1}, "other": 5}, 0)
-    assert out == {"load": {"a": 1}, "other": 5, "battery": {}, "version": 2}
+    assert out == {
+        "load": {"a": 1},
+        "other": 5,
+        "battery": {},
+        "weather": {},
+        "version": 3,
+    }
     state = LearnedState.from_dict({"load": {"a": 1}, "other": 5})
-    assert state.version == 2 and state.extra == {"other": 5}
-    assert state.battery == {}
+    assert state.version == 3 and state.extra == {"other": 5}
+    assert state.battery == {} and state.weather == {}
 
 
-def test_version_one_migrates_to_two_keeping_sections():
+def test_version_two_migrates_to_three_keeping_sections():
+    raw = {
+        "version": 2,
+        "load": {"a": [1]},
+        "pv": {"b": 2},
+        "thermal": {},
+        "price": {},
+        "battery": {"standby_w": 30.0},
+        "z": {"q": 1},
+    }
+    snapshot = copy.deepcopy(raw)
+    state = LearnedState.from_dict(raw)
+    assert raw == snapshot
+    assert state.version == 3
+    assert state.weather == {}
+    assert state.load == {"a": [1]}
+    assert state.pv == {"b": 2}
+    assert state.battery == {"standby_w": 30.0}
+    assert state.extra == {"z": {"q": 1}}
+
+
+def test_weather_section_round_trips():
+    state = LearnedState(weather={"obs": [{"t": 1, "v": 2.5}], "step": None})
+    assert LearnedState.from_dict(state.to_dict()) == state
+    assert state.to_dict()["weather"] == state.weather
+
+
+def test_v3_unknown_keys_kept():
+    raw = {"version": 3, "weather": {"a": 1}, "future": {"x": 1}, "y": 2}
+    state = LearnedState.from_dict(raw)
+    assert state.extra == {"future": {"x": 1}, "y": 2}
+    assert state.weather == {"a": 1}
+
+
+def test_nan_weather_section_resets_only_itself():
+    state = LearnedState.from_dict(
+        {"version": 3, "load": {"a": 1.0}, "weather": {"o": [float("nan")]}}
+    )
+    assert state.weather == {}
+    assert state.load == {"a": 1.0}
+
+
+def test_version_one_migrates_to_three_keeping_sections():
     raw = {
         "version": 1,
         "load": {"a": [1]},
@@ -87,7 +138,8 @@ def test_version_one_migrates_to_two_keeping_sections():
     snapshot = copy.deepcopy(raw)
     state = LearnedState.from_dict(raw)
     assert raw == snapshot
-    assert state.version == 2 and state.battery == {}
+    assert state.version == 3 and state.battery == {}
+    assert state.weather == {}
     assert (state.load, state.pv, state.thermal, state.price, state.extra) == (
         {"a": [1]},
         {"b": 2},
@@ -101,7 +153,7 @@ def test_battery_section_round_trips():
     state = LearnedState(battery={"standby_w": 30.0, "round_trip": None})
     assert LearnedState.from_dict(state.to_dict()) == state
     with pytest.raises(UnsupportedVersion):
-        LearnedState.from_dict({"version": 3})
+        LearnedState.from_dict({"version": 4})
 
 
 def test_migrate_does_not_mutate_input():
@@ -119,6 +171,7 @@ def test_serialised_key_set_is_pinned():
         "thermal",
         "price",
         "battery",
+        "weather",
     }
     assert set(LearnedState(extra={"z": 1}).to_dict()) == {
         "version",
@@ -127,6 +180,7 @@ def test_serialised_key_set_is_pinned():
         "thermal",
         "price",
         "battery",
+        "weather",
         "z",
     }
 
@@ -139,6 +193,7 @@ def test_challenger_gate_in_extra_round_trips_without_version_change():
         "thermal": {},
         "price": {},
         "battery": {},
+        "weather": {},
         "challenger": {"streak": 5, "last_day": "2026-01-05", "switched": False},
         "future_key": {"q": 1},
     }
