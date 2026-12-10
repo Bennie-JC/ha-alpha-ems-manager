@@ -488,7 +488,7 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         pv_forecast=g("pv_forecast"),
         tariff=g("tariff_rules"),
         inverter_max_ac_kw=g("inverter_max_ac_kw"),
-        max_export_kw=g("max_export_kw"),
+        max_export_kw=c("max_export_kw"),
         pv_curtail_supported=options.get(CONF_PV_CURTAIL_SUPPORTED, False) is True,
         steering=str(parse_steering(options.get(CONF_STEERING))),
         allow_grid_charging=bool(c("allow_grid_charging", DEFAULT_ALLOW_GRID_CHARGING)),

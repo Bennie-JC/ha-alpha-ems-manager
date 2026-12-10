@@ -150,6 +150,7 @@ from .const import (
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
+    CONF_MAX_EXPORT_KW,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
     CONF_GRID_POWER_ENTITY,
     CONF_GRID_POWER_SIGN,
@@ -963,6 +964,8 @@ class SourceConfig:
     export_floor_eur_kwh: float | None = None
     feed_in_fee_eur_kwh: float | None = None
     energy_tax_table: str = ""
+    #: Site export limit in kW at the meter; ``None`` means no limit.
+    max_export_kw: float | None = None
 
     @classmethod
     def from_entry(cls, entry: ConfigEntry) -> SourceConfig:
@@ -974,6 +977,11 @@ class SourceConfig:
 
         def value(key: str, default: Any = None) -> Any:
             return entry.options.get(key, entry.data.get(key, default))
+
+        # A negative or non-numeric limit reads as "no limit".
+        export_limit = _optional_number(value(CONF_MAX_EXPORT_KW))
+        if export_limit is not None and export_limit < 0:
+            export_limit = None
 
         return cls(
             house_load_entity=value(CONF_HOUSE_LOAD_ENTITY, ""),
@@ -1063,6 +1071,7 @@ class SourceConfig:
             export_floor_eur_kwh=_optional_number(value(CONF_EXPORT_FLOOR_EUR_KWH)),
             feed_in_fee_eur_kwh=_optional_number(value(CONF_FEED_IN_FEE_EUR_KWH)),
             energy_tax_table=str(value(CONF_ENERGY_TAX_TABLE) or ""),
+            max_export_kw=export_limit,
         )
 
 
@@ -15041,6 +15050,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ):
             flags.append(PV_FLAG_SOURCE_CORRECTION_CHANGED)
         return tuple(flags)
+
+    @property
+    def inverter_max_ac_kw(self) -> float | None:
+        """The vendor inverter AC limit in kW, or ``None`` without the helper."""
+        return self._inverter_ac_limit_kw()
 
     @callback
     def _inverter_ac_limit_kw(self) -> float | None:
