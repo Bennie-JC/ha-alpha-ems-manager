@@ -129,3 +129,19 @@ def test_serialised_key_set_is_pinned():
         "battery",
         "z",
     }
+
+
+def test_challenger_gate_in_extra_round_trips_without_version_change():
+    raw = {
+        "version": LEARNED_STATE_VERSION,
+        "load": {},
+        "pv": {},
+        "thermal": {},
+        "price": {},
+        "battery": {},
+        "challenger": {"streak": 5, "last_day": "2026-01-05", "switched": False},
+        "future_key": {"q": 1},
+    }
+    state = LearnedState.from_dict(raw)
+    assert state.version == LEARNED_STATE_VERSION
+    assert state.to_dict() == raw
