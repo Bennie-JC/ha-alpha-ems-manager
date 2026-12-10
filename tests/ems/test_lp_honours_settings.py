@@ -25,6 +25,7 @@ from custom_components.alpha_ems_manager.ems.optimizer import (
     Problem,
     build_and_solve,
     effective_hurdle,
+    solve_plan,
 )
 from custom_components.alpha_ems_manager.ems.optimizer.margins import (
     wear_dc_from_ac_option,
@@ -108,6 +109,49 @@ def test_hurdle_above_the_spread_blocks_grid_charging_below_allows_it() -> None:
     low = build_and_solve(_problem(pv_kwh=pv0, hurdle_eur_kwh=0.20))
     assert high.charge_ac_kwh.sum() == pytest.approx(0.0, abs=1e-6)
     assert low.charge_ac_kwh.sum() > 1.0
+
+
+def _no_pv_export(**kw) -> Problem:
+    """No PV: the only export source is the battery, so wear alone can block it."""
+    base = {
+        "pv_kwh": [0.0] * 4,
+        "load_kwh": [0.0] * 4,
+        "import_price": [0.05, 0.05, 0.60, 0.60],
+        "export_price": [0.0, 0.0, 0.0, 0.50],
+        "soc0_kwh": 5.0,
+    }
+    base.update(kw)
+    return _problem(**base)
+
+
+def _exported(plan) -> float:
+    return sum(s.export_kwh for s in plan.steps)
+
+
+_T0 = datetime(2027, 1, 5, 0, 0, tzinfo=UTC)
+
+
+def test_export_when_the_margin_clears_wear() -> None:
+    plan = solve_plan(_no_pv_export(battery=_bat(0.0)))
+    assert _exported(plan) > 1.0
+    exporting = [s for s in plan.steps if s.export_kwh > 1e-6]
+    assert all(s.discharge_ac_kwh > 1e-6 for s in exporting)
+    rows = plan_to_quarter_rows(plan, _T0)
+    export_rows = [r for r in rows if r.action == "export"]
+    assert export_rows and all(r.not_executable is None for r in export_rows)
+
+
+def test_no_export_when_wear_exceeds_the_export_margin() -> None:
+    # the export margin is at most 0.50 per AC kWh; a wear of 1.0 per DC kWh dwarfs it
+    plan = solve_plan(_no_pv_export(battery=_bat(1.0)))
+    assert _exported(plan) == pytest.approx(0.0, abs=1e-6)
+    assert not [r for r in plan_to_quarter_rows(plan, _T0) if r.action == "export"]
+
+
+def test_no_export_at_negative_export_price() -> None:
+    plan = solve_plan(_no_pv_export(export_price=[-0.10] * 4, battery=_bat(0.0)))
+    assert all(s.export_kwh == pytest.approx(0.0, abs=1e-6) for s in plan.steps)
+    assert not [r for r in plan_to_quarter_rows(plan, _T0) if r.action == "export"]
 
 
 def _row_plan(*steps: StepPlan):
