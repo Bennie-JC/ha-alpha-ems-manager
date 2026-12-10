@@ -478,6 +478,7 @@ from .ems_runtime import (
 from .ems_runtime import (
     quality as insight_quality,
 )
+from .ems_runtime.prices import update_price_history
 from .ems_runtime.roles import (
     build_role_accumulators,
     pair_role_quarter,
@@ -2500,6 +2501,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: nothing in the decision layer -- which is what makes "prices change no
         #: decision" a structural property rather than a promise.
         self.price_forecasts: dict[date, PriceForecast] = {}
+        #: UTC quarter start -> market price, last 14 days, in memory only.
+        self.price_history: dict[datetime, float] = {}
         self.price_capability = FrankCapability()
         self.price_options = FrankOptions(readable=False)
 
@@ -9214,6 +9217,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # the structure guarantees rather than something a test checks.
         price_forecasts = self._price_forecasts_safely(now=now, today=today, tz=tz)
         self.price_forecasts = price_forecasts
+        update_price_history(self.price_history, price_forecasts, now)
         # **The one measurement the unknown-price policy needs and nobody has
         # taken.** The publication *time* is deliberately not modelled anywhere --
         # day-ahead can publish early or late -- so the instant tomorrow first
@@ -9322,6 +9326,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             pv_forecasts=pv_forecasts,
             price_forecasts=price_forecasts,
             economic=economic,
+            price_history=dict(self.price_history),
         )
         # The one live-steering hook: the same publication path, new content only
         # when steering is ``ems_lp`` and the fallback chain picks the LP.
