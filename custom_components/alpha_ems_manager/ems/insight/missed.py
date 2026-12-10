@@ -111,3 +111,44 @@ def missed_value(
         end_soc_perfect_kwh=plan.end_soc_kwh,
         bound_label="upper-bound" if same_physics else "near-upper-bound",
     )
+
+
+@dataclass(frozen=True)
+class CurtailValue:
+    """What the realised day would have earned with PV curtailment.
+
+    An insight number only: ``executable`` is always ``False`` and no command
+    is ever sent for it.
+    """
+
+    eur: float
+    kwh_curtailed: float
+    executable: Literal[False] = False
+
+
+def curtailment_value(
+    actuals: Sequence[StepActual],
+    soc_start_kwh: float,
+    min_end_soc_kwh: float,
+    make_problem: Callable[[Sequence[StepActual], float, float, bool], Problem],
+) -> CurtailValue:
+    """Shadow value of curtailment: the same replay solved without and with it.
+
+    ``make_problem(actuals, soc, min_end, allow_curtail)`` must enforce the end
+    SoC floor in both replays. The gain is the objective (a cost) difference,
+    clamped at 0; ``kwh_curtailed`` is the extra energy the second plan curtails.
+    """
+    if not actuals:
+        raise ValueError("actuals must not be empty")
+    plans: list[PlanResult] = []
+    for allow in (False, True):
+        plan = solve_plan(make_problem(actuals, soc_start_kwh, min_end_soc_kwh, allow))
+        if plan.end_soc_kwh < min_end_soc_kwh - _SOC_TOLERANCE_KWH:
+            raise ValueError("make_problem did not enforce min_end_soc_kwh")
+        plans.append(plan)
+    base, curtail = plans
+    return CurtailValue(
+        eur=max(0.0, base.objective_eur - curtail.objective_eur),
+        kwh_curtailed=max(0.0, curtail.curtailed_kwh - base.curtailed_kwh),
+        executable=False,
+    )

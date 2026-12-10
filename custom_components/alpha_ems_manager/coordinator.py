@@ -457,6 +457,7 @@ from .ems.forecast.load import (
 from .ems.forecast.state import LearnedState
 from .ems.insight.snapshot import build_snapshot
 from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
+from .ems_insight_inputs import capture_day_prices
 from .ems_ledger_store import LedgerStore
 from .ems_runner import (
     FallbackNotices,
@@ -479,6 +480,9 @@ from .ems_runtime import (
     sync_fallback_issues,
     teach_load,
     teach_pv,
+)
+from .ems_runtime import (
+    missed as insight_missed,
 )
 from .ems_runtime import (
     quality as insight_quality,
@@ -2526,6 +2530,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.price_forecasts: dict[date, PriceForecast] = {}
         #: UTC quarter start -> market price, last 14 days, in memory only.
         self.price_history: dict[datetime, float] = {}
+        #: Local day -> UTC quarter start -> (import, export) price, last 3 days,
+        #: in memory only; feeds the missed-value replay of a closed day.
+        self._day_prices: dict[date, dict[datetime, tuple[float, float]]] = {}
         self.price_capability = FrankCapability()
         self.price_options = FrankOptions(readable=False)
 
@@ -8821,7 +8828,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ev_problem = None
 
         if changed:
-            insight_quality.on_ingest(self, max(day for day, _ in stored_quarters), tz)
+            closed_day = insight_quality.on_ingest(
+                self, max(day for day, _ in stored_quarters), tz
+            )
+            if closed_day is not None:
+                insight_missed.on_day_close(self, closed_day, tz)
             self.store.schedule_save()
             self._ems_persist()
             self._schedule_battery_learning()
@@ -9244,6 +9255,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         price_forecasts = self._price_forecasts_safely(now=now, today=today, tz=tz)
         self.price_forecasts = price_forecasts
         update_price_history(self.price_history, price_forecasts, now)
+        capture_day_prices(self._day_prices, price_forecasts, tz)
         # **The one measurement the unknown-price policy needs and nobody has
         # taken.** The publication *time* is deliberately not modelled anywhere --
         # day-ahead can publish early or late -- so the instant tomorrow first

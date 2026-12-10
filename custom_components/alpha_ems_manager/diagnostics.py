@@ -622,6 +622,7 @@ def _insight_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         price_fill=getattr(
             getattr(coordinator, "ems_shadow", None), "price_fill", None
         ),
+        curtail=get("curtailment"),
     )
     block["weekly_ledger"] = _weekly_ledger(coordinator)
     return block
