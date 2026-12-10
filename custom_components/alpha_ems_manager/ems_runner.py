@@ -65,10 +65,12 @@ from .ems.planner.fallback import RECOVERY_CYCLES, FallbackChain, choose
 from .ems.planner.loop import PlannerLoop, PlannerOutcome
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
 from .ems.tariffs.from_options import (
+    TARIFF_RULES_WARN_FROM,
     TariffOptions,
     options_from_config,
     priced_intervals,
     prices_for_quarters,
+    tariff_rules_missing,
 )
 from .ems_bridge import (
     MAX_STEPS,
@@ -91,6 +93,25 @@ from .storage import interval_start_utc
 _LOGGER = logging.getLogger(__name__)
 
 _airco_unreadable_logged = False
+
+#: Local date of the last "tariff rules date missing" warning (one per day).
+_tariff_warned_on: date | None = None
+
+
+def _warn_tariff_rules_missing(cfg: Any, now: datetime, tz: tzinfo) -> None:
+    """Log one warning per local day while ``tariff_rules_from`` is empty."""
+    global _tariff_warned_on
+    today = now.astimezone(tz).date()
+    if _tariff_warned_on == today:
+        return
+    if not tariff_rules_missing(getattr(cfg, "tariff_rules_from", ""), today):
+        return
+    _tariff_warned_on = today
+    _LOGGER.warning(
+        "Tariff rules date is not set: prices keep the supplier values; set "
+        "'tariff_rules_from' before the 2027 rules start (warning since %s)",
+        TARIFF_RULES_WARN_FROM.isoformat(),
+    )
 
 
 def _temperature(coordinator: Any, entity_id: Any) -> float | None:
@@ -483,6 +504,7 @@ def snapshot_from_refresh(
     ``sources``, when given, receives the chosen ``"load"`` and ``"pv"`` sources.
     """
     cfg = coordinator.config
+    _warn_tariff_rules_missing(cfg, now, view.tz)
     options = entry_options(coordinator)
     midnight = interval_start_utc(view.today, 0, view.tz)
     state = getattr(view.plan, "state", None)
