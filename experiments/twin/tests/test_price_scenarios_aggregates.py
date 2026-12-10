@@ -13,10 +13,18 @@ ROOT = Path(__file__).resolve().parents[1] / "results" / "price-scenarios"
 SCENARIOS = ("A", "B", "C", "D", "E")
 WEARS = ("0.01", "0.07")
 FILES = {"summary.json", "summary.md", "timings.json"}
-STRATEGIES = {"no_battery", "self_consumption", "ems_lp", "ems_lp_pessimistic", "perfect_foresight_lp"}
+STRATEGIES = {
+    "no_battery",
+    "self_consumption",
+    "ems_lp",
+    "ems_lp_pessimistic",
+    "perfect_foresight_lp",
+}
 # Scenario C makes the perfect-foresight LP unbounded (see PRICE_SCENARIOS.md): its runs omit that strategy.
 NO_PF = {"C"}
-ENTITY_ID = re.compile(r"\b(?:sensor|binary_sensor|switch|number|select|climate|input_[a-z]+)\.[a-z0-9_]+\b")
+ENTITY_ID = re.compile(
+    r"\b(?:sensor|binary_sensor|switch|number|select|climate|input_[a-z]+)\.[a-z0-9_]+\b"
+)
 ABS_PATH = re.compile(r"(?<![\w.:])/(?:workspace|home|root|tmp|usr|var|opt|Users|mnt)/")
 CASES = [(s, w) for s in SCENARIOS for w in WEARS]
 
@@ -49,7 +57,9 @@ def test_run_directory_holds_exactly_the_three_files(scenario, wear):
 @pytest.mark.parametrize(("scenario", "wear"), CASES)
 def test_summary_content(scenario, wear):
     s = json.loads((_dir(scenario, wear) / "summary.json").read_text())
-    expected = STRATEGIES - {"perfect_foresight_lp"} if scenario in NO_PF else STRATEGIES
+    expected = (
+        STRATEGIES - {"perfect_foresight_lp"} if scenario in NO_PF else STRATEGIES
+    )
     assert set(s["strategies"]) == expected
     assert s["calibration"] == "none/example"
     assert s["external_files_sha256"] == "none"
@@ -63,8 +73,13 @@ def test_summary_content(scenario, wear):
 
 
 def test_same_period_in_all_runs():
-    periods = {tuple(json.loads((_dir(s, w) / "summary.json").read_text())["period"]) for s, w in CASES}
-    assert len(periods) == 1  # no --window was used: the full year, identical everywhere
+    periods = {
+        tuple(json.loads((_dir(s, w) / "summary.json").read_text())["period"])
+        for s, w in CASES
+    }
+    assert (
+        len(periods) == 1
+    )  # no --window was used: the full year, identical everywhere
 
 
 @pytest.mark.parametrize(("scenario", "wear"), CASES)
