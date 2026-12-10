@@ -438,7 +438,10 @@
           "solver_failed": "Oplosser mislukt",
           "solver_timeout": "Oplosser te traag",
           "inputs_missing": "Invoer ontbreekt",
-          "not_configured": "Niet ingesteld"
+          "not_configured": "Niet ingesteld",
+          "stale_prices": "Verouderde prijzen",
+          "stale_pv_forecast": "Verouderde PV-voorspelling",
+          "modelled_prices_only": "Alleen gemodelleerde prijzen"
         }
       }
     }

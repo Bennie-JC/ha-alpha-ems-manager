@@ -125,6 +125,11 @@ class BridgeSnapshot:
     minimum_trade_gain_eur: float = 0.0
     grid_charge_margin_eur_per_kwh: float = 0.0
     battery_throughput_cost_eur_per_kwh: float = 0.0
+    # When the supplier price source last wrote its state (UTC), and the oldest
+    # source update of the PV forecast; the PV age falls back to the series'
+    # ``issued_at``. None: unknown, which the age check does not refuse.
+    prices_updated_at: datetime | None = None
+    pv_updated_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -143,6 +148,10 @@ def _utc(t: datetime) -> datetime | None:
     if t.tzinfo is None or t.tzinfo.utcoffset(t) is None:
         return None
     return t.astimezone(UTC)
+
+
+def _aware_utc(t: Any) -> datetime | None:
+    return _utc(t) if isinstance(t, datetime) else None
 
 
 def _slice(series: ForecastSeries, start: datetime, steps: int) -> list[float] | None:
@@ -437,6 +446,7 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         ),
         market_prices=tuple(g("market_prices", ()) or ()),
         prices_start=g("prices_start"),
+        prices_updated_at=_aware_utc(g("prices_updated_at")),
         load_forecast=g("load_forecast"),
         pv_forecast=g("pv_forecast"),
         tariff=g("tariff_rules"),
