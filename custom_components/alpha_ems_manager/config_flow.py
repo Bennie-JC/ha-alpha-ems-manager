@@ -59,7 +59,6 @@ from .const import (
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_BOILER_CONTROL_ENABLED,
     CONF_BOILER_DEVICE,
-    CONF_BOILER_FORECAST_ENABLED,
     CONF_CONTROL_EXECUTION_ENABLED,
     CONF_CONTROL_EXPORT_MARGIN_PERCENT,
     CONF_DAILY_HOUSE_LOAD_ENTITY,
@@ -119,7 +118,6 @@ from .const import (
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     DEFAULT_BOILER_CONTROL_ENABLED,
-    DEFAULT_BOILER_FORECAST_ENABLED,
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
     DEFAULT_ENERGY_TAX_EUR_KWH,
@@ -559,12 +557,6 @@ def _ev_schema(
             ): _number_selector(
                 minimum=6.0, maximum=MAX_EV_CURRENT_A, step=1, unit="A"
             ),
-            vol.Required(
-                CONF_BOILER_FORECAST_ENABLED,
-                default=current(
-                    CONF_BOILER_FORECAST_ENABLED, DEFAULT_BOILER_FORECAST_ENABLED
-                ),
-            ): bool,
             vol.Required(
                 CONF_BOILER_CONTROL_ENABLED,
                 default=current(
