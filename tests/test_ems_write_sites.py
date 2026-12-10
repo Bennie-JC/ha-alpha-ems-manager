@@ -166,6 +166,7 @@ def test_only_the_adapter_solcast_and_easee_call_services():
         "solcast_source.py",
         "easee_write.py",
         "boiler_write.py",
+        "weather_source.py",
     }
 
 

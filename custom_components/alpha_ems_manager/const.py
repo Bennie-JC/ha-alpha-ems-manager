@@ -1710,6 +1710,10 @@ SOLCAST_PERMITTED_SERVICES: Final = (
     SOLCAST_SERVICE_DIAGNOSTIC,
 )
 
+#: The weather domain and its one response-only forecast action. Read-only.
+WEATHER_DOMAIN: Final = "weather"
+WEATHER_SERVICE_GET_FORECASTS: Final = "get_forecasts"
+
 #: Every mutating Solcast action, named here so a structural test can prove none
 #: of them appears anywhere in this package. The same technique as the
 #: flash-backed helper deny-list in Phase 4: naming the forbidden thing once, in
