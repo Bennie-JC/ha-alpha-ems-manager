@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import voluptuous as vol
-from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.service import async_register_admin_service
@@ -37,14 +37,15 @@ def _error(key: str, placeholders: dict[str, str] | None = None):
 
 def _resolve_coordinator(hass: HomeAssistant, entry_id: str | None):
     """Return the coordinator of the addressed, loaded entry."""
+    loaded = hass.config_entries.async_loaded_entries(DOMAIN)
     if entry_id is not None:
         entry: ConfigEntry | None = hass.config_entries.async_get_entry(entry_id)
         if entry is None or entry.domain != DOMAIN:
             raise _error("entry_not_found")
-        if entry.state is not ConfigEntryState.LOADED:
+        # Loaded-ness comes from the manager's own listing, not from a state probe.
+        if entry not in loaded:
             raise _error("entry_not_loaded")
         return entry.runtime_data
-    loaded = hass.config_entries.async_loaded_entries(DOMAIN)
     if not loaded:
         raise _error("entry_not_loaded")
     if len(loaded) > 1:
