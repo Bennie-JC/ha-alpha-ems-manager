@@ -1039,6 +1039,12 @@ CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY: Final = "airco_indoor_temperature_entity"
 CONF_AIRCO_POWER_MAX_KW: Final = "airco_power_max_kw"
 CONF_AIRCO_HEAT_BELOW_C: Final = "airco_heat_below_c"
 CONF_AIRCO_COOL_ABOVE_C: Final = "airco_cool_above_c"
+#: Release gate of the airco write path (`airco_write.py`). Shipped False: no
+#: airco command can be sent until a release flips it on purpose.
+AIRCO_CONTROL_EXECUTION_AVAILABLE: Final = False
+CONF_AIRCO_CONTROL_ENABLED: Final = "airco_control_enabled"
+CONF_AIRCO_DEVICE: Final = "airco_device"
+DEFAULT_AIRCO_CONTROL_ENABLED: Final = False
 
 #: Optional weather entities (``weather`` domain): the primary forecast source
 #: and a second one. Nothing reads them yet. The maximum forecast ages are fixed

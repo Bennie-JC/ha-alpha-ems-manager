@@ -26,6 +26,7 @@ __init__.py::async_remove_entry::async_remove storage runs only when the user re
 alphaess_adapter.py::async_execute::async_call service the only inverter write; capability check, executable-set check and dispatch value check refuse first
 easee_write.py::async_write_ev_limit::async_call service the only EV charger write, one literal call; needs release constant EV_CONTROL_EXECUTION_AVAILABLE (shipped false), option ev_control_enabled (default off) and control mode active; writes on change only
 boiler_write.py::async_write_boiler_setpoint::async_call service the only boiler write, one literal call to the water heater set-temperature service; needs release constant BOILER_CONTROL_EXECUTION_AVAILABLE (shipped false), option boiler_control_enabled (default off) and control mode active; writes on change only
+airco_write.py::async_write_airco_setpoint::async_call service the only airco write, one literal call to the climate set-temperature service; needs release constant AIRCO_CONTROL_EXECUTION_AVAILABLE (shipped false), option airco_control_enabled (default off) and control mode active; writes on change only; yields to an external change
 coordinator.py::AlphaEmsCoordinator._async_store_site_selection::async_update_entry config stores the chosen site in options; no actuator effect
 coordinator.py::AlphaEmsCoordinator._fire_lifecycle::async_fire event campaign lifecycle event on the bus; informational only
 ems_runtime/learned.py::persist_learned::async_save storage hands the learned state to our own learned-state store (delayed save); no actuator effect
@@ -72,6 +73,16 @@ only in `storage.py`, `history_store.py`, `ems_store.py` and `ems_ledger_store.p
   Without a fresh intent for one hour it falls back to the owner's base setpoint.
   Option: `boiler_device` (device id, no default, nothing is sent without it).
   The owner confirms the service contract before any live use.
+- The airco write path (`airco_write.py`) is off by default and has the same
+  three gates: the release constant `AIRCO_CONTROL_EXECUTION_AVAILABLE` (shipped
+  false), the option `airco_control_enabled` (default false) and control mode
+  `active`. It sends one literal service call, `climate.set_temperature`, with
+  the keys `device_id` and `temperature` (plus `hvac_mode` for a heat or cool
+  intent), only when the value changed, and yields to an external change.
+  Without a fresh intent for one hour it falls back to the base setpoint.
+  Option: `airco_device` (device id, no default, nothing is sent without it).
+  The owner confirms the service contract and the `hvac_mode` semantics of the
+  unit before any live use.
 
 ## 3. Shadow guarantees
 

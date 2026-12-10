@@ -37,7 +37,9 @@ from homeassistant.helpers import selector
 from .const import (
     BATTERY_MAX_SOC_PERCENT,
     BATTERY_SIGN_OPTIONS,
+    CONF_AIRCO_CONTROL_ENABLED,
     CONF_AIRCO_COOL_ABOVE_C,
+    CONF_AIRCO_DEVICE,
     CONF_AIRCO_HEAT_BELOW_C,
     CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY,
     CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY,
@@ -114,6 +116,7 @@ from .const import (
     CONF_WEATHER_FALLBACK_ENTITY,
     CONFIG_ENTRY_MINOR_VERSION,
     CONFIG_ENTRY_VERSION,
+    DEFAULT_AIRCO_CONTROL_ENABLED,
     DEFAULT_AIRCO_COOL_ABOVE_C,
     DEFAULT_AIRCO_HEAT_BELOW_C,
     DEFAULT_AIRCO_PLANNING_ENABLED,
@@ -439,6 +442,20 @@ def _control_schema(
                 CONF_AIRCO_COOL_ABOVE_C,
                 default=current(CONF_AIRCO_COOL_ABOVE_C, DEFAULT_AIRCO_COOL_ABOVE_C),
             ): _number_selector(minimum=-40.0, maximum=60.0, step=0.5, unit="°C"),
+            vol.Required(
+                CONF_AIRCO_CONTROL_ENABLED,
+                default=bool(
+                    current(CONF_AIRCO_CONTROL_ENABLED, DEFAULT_AIRCO_CONTROL_ENABLED)
+                ),
+            ): selector.BooleanSelector(),
+            vol.Optional(
+                CONF_AIRCO_DEVICE,
+                description={"suggested_value": current(CONF_AIRCO_DEVICE, None)},
+            ): selector.DeviceSelector(
+                selector.DeviceSelectorConfig(
+                    entity=selector.EntityFilterSelectorConfig(domain="climate")
+                )
+            ),
             vol.Required(
                 CONF_BOILER_PLANNING_ENABLED,
                 default=bool(

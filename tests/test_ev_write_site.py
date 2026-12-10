@@ -23,7 +23,14 @@ from custom_components.alpha_ems_manager.ems.execution.ev import EvIntent
 COMPONENT_DIR = Path("custom_components/alpha_ems_manager")
 NOW = datetime(2026, 1, 5, 8, 0, tzinfo=UTC)
 DEVICE = "synthetic-device-id"
-ALLOWED = {"alphaess_adapter", "solcast_source", "easee_write", "boiler_write"}
+ALLOWED = {
+    "alphaess_adapter",
+    "solcast_source",
+    "easee_write",
+    "boiler_write",
+    "airco_write",
+    "weather_source",
+}
 
 
 def _intent(amps: float, on: bool = True) -> EvIntent:
