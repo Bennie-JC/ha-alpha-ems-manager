@@ -108,6 +108,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "control_execution_enabled",
         # Who steers (planner choice), separate from the control mode.
         "steering",
+        "horizon_extended_enabled",
         "pv_curtail_supported",
         "airco_planning_enabled",
         "airco_outdoor_temperature_entity",

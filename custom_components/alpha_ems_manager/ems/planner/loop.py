@@ -38,6 +38,8 @@ class PlannerInputs:
     expected_soc_kwh: float | None
     price_set_id: str
     forecast_stamp: datetime
+    # Shorter problem solved once when ``problem`` times out (extended horizon).
+    fallback_problem: Problem | None = None
 
 
 @dataclass(frozen=True)
@@ -62,6 +64,8 @@ class PlannerOutcome:
     trigger: str | None
     # Exception type name for ``error``, else None.
     detail: str | None = None
+    # True when the plan comes from the fallback problem after a timeout.
+    horizon_fallback: bool = False
 
 
 def _quarter_index(t: datetime) -> int:
@@ -143,11 +147,23 @@ class PlannerLoop:
         t0 = self._clock()
         plan: PlanResult | None = None
         detail: str | None = None
+        horizon_fallback = False
         try:
             plan = self._solve_fn(inputs.problem, self._time_limit_s)
             status = "ok"
         except SolveTimeout:
             status = "timeout"
+            if inputs.fallback_problem is not None:
+                t0 = self._clock()
+                try:
+                    plan = self._solve_fn(inputs.fallback_problem, self._time_limit_s)
+                    status, horizon_fallback = "ok", True
+                except SolveTimeout:
+                    pass
+                except SolveError:
+                    status = "infeasible"
+                except Exception as exc:
+                    status, detail = "error", type(exc).__name__
         except SolveError:
             status = "infeasible"
         except Exception as exc:
@@ -166,5 +182,10 @@ class PlannerLoop:
                 now, self._last.price_set_id, self._last.forecast_stamp
             )
         return PlannerOutcome(
-            plan if status == "ok" else None, status, solve_ms, trigger, detail
+            plan if status == "ok" else None,
+            status,
+            solve_ms,
+            trigger,
+            detail,
+            horizon_fallback,
         )

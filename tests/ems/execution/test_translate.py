@@ -189,3 +189,70 @@ def test_rows_for_intent_marks_other_actions():
     assert grid[0] == rows[0] and grid[1].not_executable == t.OTHER_INTENT
     net = t.rows_for_intent(rows, "net_export")
     assert net[0].not_executable == t.OTHER_INTENT and net[1] == rows[1]
+
+
+def test_grid_authorised_kwh_with_house_load_does_not_raise_charge_power():
+    """Spike: does the whole-quarter ``grid_authorised_kwh`` loosen the power cap?
+
+    Code and docstring disagree. ``translate.plan_to_quarter_rows`` sets
+    ``grid_authorised_kwh`` to the quarter's *total* grid import, house load
+    included, while ``execution.QuarterRow`` describes it as the *marginal* import
+    the charge causes. With a 2.0 kWh house load per quarter and a charge of about
+    0.3 kWh the two differ by a factor of seven or so, so the question is whether
+    ``decide_for_intent`` can then command more than the row's battery energy.
+
+    Finding (observed): the row has ``battery_kwh`` 0.316 and ``grid_authorised_kwh``
+    2.316 (the whole quarter's import), yet ``decide_for_intent`` commands
+    ``applied_kw`` -1.2, i.e. 0.30 kWh over the quarter, below the battery energy.
+    The battery-side rate is the binding bound; the grid ceiling only covers what the
+    house load already imports. No over-charge, so no follow-up fix issue. The
+    docstring/code mismatch on the field remains, but is harmless for power.
+    """
+    from custom_components.alpha_ems_manager.dispatch import (
+        ChargeLimits,
+        QuarterProgress,
+        decide_for_intent,
+    )
+
+    rows = _solved_rows(
+        soc0_kwh=0.0,
+        import_price=[0.1] + [0.6] * (N - 1),
+        load_kwh=[2.0] * N,
+        battery=BatterySpec(
+            capacity_kwh=0.3,
+            min_soc_frac=0.0,
+            max_soc_frac=1.0,
+            bands=(EfficiencyBand(5.0, 0.95, 0.95),),
+            wear_eur_per_dc_kwh=0.02,
+        ),
+    )
+    d = b.rows_to_target_dict(rows, plan_id="p1", issued_at=NOW)
+    admitted = admit_plan(parse_target(d), run=None, now=NOW)
+    assert admitted is not None
+    row = admitted.rows[0]
+    # Not vacuous: a real, executable charge row above the minimum delivery.
+    assert rows[0].action == t.ACTION_CHARGE and row.executable
+    assert row.battery_kwh > t.MIN_DELIVERY_KWH
+    # The code sets the whole-quarter import, house load included.
+    assert row.grid_authorised_kwh > row.battery_kwh
+
+    # Progress at quarter start, as ``coordinator._quarter_progress`` derives it.
+    progress = QuarterProgress(
+        seconds_remaining=900.0,
+        battery_remaining_kwh=row.battery_kwh,
+        grid_remaining_kwh=row.grid_authorised_kwh,
+    )
+    decision = decide_for_intent(
+        intent="grid_charge",
+        progress=progress,
+        house_load_kw=2.0 / 0.25,
+        pv_kw=0.0,
+        limits=ChargeLimits(inverter_kw=5.0),
+        last_applied_kw=None,
+    )
+    assert decision is not None
+    energy_kwh = abs(decision.applied_kw) * 0.25
+    assert energy_kwh <= row.battery_kwh + 0.025, (
+        f"OBSERVED applied_kw={decision.applied_kw}, energy={energy_kwh:.3f} kWh, "
+        f"battery_kwh={row.battery_kwh}, grid_authorised_kwh={row.grid_authorised_kwh}"
+    )
