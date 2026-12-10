@@ -1,0 +1,211 @@
+"""Airco load in the bridge: default off, thresholds, local readings."""
+
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+import pytest
+
+from custom_components.alpha_ems_manager import ems_bridge as b
+from custom_components.alpha_ems_manager import ems_runner as r
+from custom_components.alpha_ems_manager.ems.assets.airco import AircoLoad
+from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
+from custom_components.alpha_ems_manager.ems.optimizer.model import build_and_solve
+
+T0 = datetime(2027, 1, 5, 0, 0, tzinfo=UTC)
+
+
+def _fc(n: int, v: float) -> ForecastSeries:
+    p = (v,) * n
+    return ForecastSeries(T0, T0, 15, p, p, p)
+
+
+def _snap(**kw) -> b.BridgeSnapshot:
+    base = {
+        "now": T0,
+        "soc_kwh": 5.0,
+        "battery_capacity_kwh": 10.0,
+        "battery_min_soc_percent": 10.0,
+        "battery_max_charge_kw": 5.0,
+        "battery_max_discharge_kw": 5.0,
+        "battery_round_trip_efficiency_percent": 90.0,
+        "prices_start": T0,
+        "import_prices": (0.3,) * 120,
+        "export_prices": (0.1,) * 120,
+        "market_prices": (0.1,) * 120,
+        "load_forecast": _fc(120, 0.2),
+        "pv_forecast": _fc(120, 0.1),
+    }
+    base.update(kw)
+    return b.BridgeSnapshot(**base)
+
+
+def _inputs(t: float, **kw) -> b.AircoInputs:
+    base = {
+        "t_out_c": (t,) * b.MAX_STEPS,
+        "start_temp_c": 22.0,
+        "power_max_kw": 2.0,
+        "heat_below_c": 14.0,
+        "cool_above_c": 18.0,
+    }
+    base.update(kw)
+    return b.AircoInputs(**base)
+
+
+def _airco(t: float, **kw) -> AircoLoad:
+    res = b.build_problem_inputs(_snap(airco=_inputs(t, **kw)))
+    assert res.reason == "ok"
+    (load,) = res.inputs.problem.loads
+    assert load.spec.steps == res.inputs.problem.steps
+    return load
+
+
+def _caps(load: AircoLoad):
+    n = load.steps
+    bounds = load.bounds(n)
+    return [u for _, u in bounds[:n]], [u for _, u in bounds[n : 2 * n]]
+
+
+def test_default_off_has_no_loads():
+    res = b.build_problem_inputs(_snap())
+    assert res.inputs.problem.loads == ()
+
+
+def test_heat_mode():
+    load = _airco(10.0)
+    heat, cool = _caps(load)
+    assert load.name == "airco" and load.spec.power_max_kw == 2.0
+    assert all(c == 0.0 for c in cool)
+    assert heat == pytest.approx([2.0 * c for c in load.cop_heat])
+
+
+def test_cool_mode():
+    load = _airco(30.0)
+    heat, cool = _caps(load)
+    assert all(h == 0.0 for h in heat)
+    assert cool == pytest.approx([2.0 * c for c in load.cop_cool])
+
+
+@pytest.mark.parametrize("t", [16.0, 14.0, 18.0])
+def test_dead_band_and_edges_are_idle(t):
+    heat, cool = _caps(_airco(t))
+    assert all(h == 0.0 for h in heat) and all(c == 0.0 for c in cool)
+
+
+def test_start_temp_passed_through():
+    assert _airco(10.0, start_temp_c=19.5).start_temp_c == 19.5
+
+
+def test_short_series_adds_no_airco_but_stays_ok():
+    res = b.build_problem_inputs(_snap(airco=_inputs(10.0, t_out_c=(10.0,) * 5)))
+    assert res.reason == "ok" and res.inputs.problem.loads == ()
+
+
+def test_airco_without_gates_unchanged():
+    load = AircoLoad(
+        steps=4,
+        t_out_c=(5.0,) * 4,
+        start_temp_c=22.0,
+        a=0.9,
+        b=0.5,
+        c=0.1,
+        power_max_kw=2.0,
+    )
+    heat, cool = _caps(load)
+    assert heat == pytest.approx([2.0 * c for c in load.cop_heat])
+    assert cool == pytest.approx([2.0 * c for c in load.cop_cool])
+
+
+def test_gate_length_validated():
+    with pytest.raises(ValueError, match="heat_allowed"):
+        AircoLoad(
+            steps=4,
+            t_out_c=(5.0,) * 4,
+            start_temp_c=22.0,
+            a=0.9,
+            b=0.5,
+            c=0.1,
+            power_max_kw=2.0,
+            heat_allowed=(True,),
+        )
+
+
+def _coord(states: dict[str, tuple[str, dict]]):
+    def get(eid):
+        if eid not in states:
+            return None
+        st, attrs = states[eid]
+        return SimpleNamespace(state=st, attributes=attrs)
+
+    return SimpleNamespace(hass=SimpleNamespace(states=SimpleNamespace(get=get)))
+
+
+OPTS = {
+    "airco_planning_enabled": True,
+    "airco_outdoor_temperature_entity": "sensor.out",
+}
+
+
+def test_runner_reads_sensor_and_indoor():
+    c = _coord({"sensor.out": ("10.0", {}), "sensor.in": ("21.5", {})})
+    a = r.airco_from_options(
+        c, {**OPTS, "airco_indoor_temperature_entity": "sensor.in"}
+    )
+    assert a.t_out_c[0] == 10.0 and a.start_temp_c == 21.5
+    assert (a.power_max_kw, a.heat_below_c, a.cool_above_c) == (2.0, 14.0, 18.0)
+
+
+def test_runner_reads_weather_attribute():
+    c = _coord({"weather.home": ("sunny", {"temperature": 31.0})})
+    o = {**OPTS, "airco_outdoor_temperature_entity": "weather.home"}
+    a = r.airco_from_options(c, o)
+    assert a.t_out_c[0] == 31.0 and a.start_temp_c == 22.0
+
+
+def test_runner_off_or_absent():
+    c = _coord({"sensor.out": ("10.0", {})})
+    assert r.airco_from_options(c, {}) is None
+    assert r.airco_from_options(c, {**OPTS, "airco_planning_enabled": False}) is None
+
+
+@pytest.mark.parametrize("state", ["unavailable", "unknown", "abc", "nan", "99", "-50"])
+def test_runner_unreadable_logs_once(state, caplog, monkeypatch):
+    monkeypatch.setattr(r, "_airco_unreadable_logged", False)
+    c = _coord({"sensor.out": (state, {})})
+    with caplog.at_level(logging.INFO, logger=r.__name__):
+        assert r.airco_from_options(c, OPTS) is None
+        assert r.airco_from_options(c, OPTS) is None
+    msgs = [m for m in caplog.records if m.levelno == logging.INFO]
+    assert len(msgs) == 1 and "sensor.out" not in msgs[0].getMessage()
+
+
+def test_runner_missing_entity_config(monkeypatch):
+    monkeypatch.setattr(r, "_airco_unreadable_logged", True)
+    c = _coord({})
+    assert r.airco_from_options(c, {"airco_planning_enabled": True}) is None
+
+
+@pytest.mark.parametrize(("t_out", "gated_off"), [(10.0, "cool"), (30.0, "heat")])
+def test_lp_solves_with_the_airco_in_the_shared_problem(t_out, gated_off):
+    res = b.build_problem_inputs(_snap(airco=_inputs(t_out)))
+    problem = res.inputs.problem
+    (load,) = problem.loads
+    raw = build_and_solve(problem)
+    assert raw.status == "Optimal"
+    x = raw.load_values[load.name]
+    n = load.steps
+    heat, cool = x[:n], x[n : 2 * n]
+    off, on = (cool, heat) if gated_off == "cool" else (heat, cool)
+    assert all(abs(v) <= 1e-9 for v in off)
+    assert sum(on) > 0
+
+
+def test_lp_solves_with_the_airco_in_the_dead_band():
+    problem = b.build_problem_inputs(_snap(airco=_inputs(16.0))).inputs.problem
+    (load,) = problem.loads
+    raw = build_and_solve(problem)
+    assert raw.status == "Optimal"
+    x = raw.load_values[load.name]
+    assert all(abs(v) <= 1e-9 for v in x[: 2 * load.steps])
