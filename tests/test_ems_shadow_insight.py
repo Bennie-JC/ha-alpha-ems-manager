@@ -42,11 +42,15 @@ def _run(coord):
     return asyncio.run(coord.ems_shadow.async_run(coord, NOW, _view()))
 
 
-def test_initial_snapshot_is_off_with_no_plan_fields(
+def test_initial_snapshot_has_no_plan_fields(
     setup_integration: MockConfigEntry,
 ):
+    # Setup runs one refresh. Since #240 the strategy then follows the live
+    # selector: the fixture has no legacy DP target, so it chose AlphaESS own
+    # mode, shown as "native". "off" is only the value before any refresh (see
+    # test_ems_runner_insight.py).
     snap = setup_integration.runtime_data.insight
-    assert snap.active_strategy == "off"
+    assert snap.active_strategy == "native"
     assert snap.plan_horizon_h is None and snap.plan_net_cost_eur is None
     assert snap.plan_terminal_value_eur is None
 

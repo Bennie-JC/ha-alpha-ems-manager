@@ -64,6 +64,9 @@ class Problem:
     # Effective trade hurdle (EUR per AC kWh charged from the grid, see
     # ``margins.effective_hurdle``); PV-sourced charging carries none.
     hurdle_eur_kwh: float = 0.0
+    # False: grid_charge is fixed at 0 and charge_ac <= pv_used, so the battery
+    # charges from PV only.
+    allow_grid_charging: bool = True
     # Flexible loads joined into the one shared LP (columns after the base
     # columns, a signed term in each step's energy balance). Empty means the
     # base problem, unchanged.
@@ -245,6 +248,8 @@ def build_and_solve(
     ub[idx["curtail"]] = pv if problem.inverter.curtail_supported else 0.0
     if problem.max_export_kw is not None:
         ub[idx["export"]] = problem.max_export_kw * dt
+    if not problem.allow_grid_charging:
+        ub[idx["grid_charge"]] = 0.0
     lb[idx["soc"]] = soc_lo
     ub[idx["soc"]] = soc_hi
     # v is only free when a terminal value is present; otherwise fixed at 0.
@@ -298,7 +303,7 @@ def build_and_solve(
                     cols.append(int(c))
                     vals.append(float(coef[j, t]))
         h.addRow(-load[t], -load[t], len(cols), cols, vals)
-        if problem.hurdle_eur_kwh > 0:
+        if problem.hurdle_eur_kwh > 0 or not problem.allow_grid_charging:
             # grid_charge >= charge_ac - pv_used (the part PV does not cover)
             cols = [int(idx["grid_charge"][t]), int(idx["pv_used"][t]), *ccols]
             h.addRow(0.0, inf, len(cols), cols, [1.0, 1.0] + [-1.0] * len(ccols))

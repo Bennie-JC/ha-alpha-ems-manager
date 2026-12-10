@@ -8,7 +8,13 @@ from typing import Any
 
 from homeassistant.helpers import issue_registry as ir
 
-from ..const import CONF_STEERING, DEFAULT_STEERING, DOMAIN, STEERING_EMS_LP
+from ..const import (
+    CONF_STEERING,
+    DEFAULT_ALLOW_GRID_CHARGING,
+    DEFAULT_STEERING,
+    DOMAIN,
+    STEERING_EMS_LP,
+)
 from ..economic import execution_revision
 from ..ems_runner import apply_strategy
 
@@ -69,6 +75,11 @@ async def live_targets(
             reserve_floor_kwh=floor,
             previous=previous,
             revision=execution_revision,
+            allow_grid_charging=bool(
+                getattr(
+                    coord.config, "allow_grid_charging", DEFAULT_ALLOW_GRID_CHARGING
+                )
+            ),
         )
         apply_strategy(coord)
         coord._sync_fallback_issues(steering)

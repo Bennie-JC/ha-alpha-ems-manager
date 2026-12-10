@@ -140,7 +140,9 @@ def _coord(steering, outcome):
     coord = AlphaEmsCoordinator.__new__(AlphaEmsCoordinator)
     coord.entry = SimpleNamespace(options={CONF_STEERING: steering})
     coord.config = SimpleNamespace(
-        battery_capacity_kwh=10.0, battery_min_soc_percent=10.0
+        battery_capacity_kwh=10.0,
+        battery_min_soc_percent=10.0,
+        allow_grid_charging=True,
     )
     coord.ems_live = ems_runner.LiveSelector()
     coord.ems_fallback_notices = ems_runner.FallbackNotices()

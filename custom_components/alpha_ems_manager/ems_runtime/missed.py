@@ -21,6 +21,7 @@ from ..const import (
 )
 from ..ems.assets.pv import InverterSpec
 from ..ems.insight.missed import curtailment_value, missed_value
+from ..ems.optimizer.margins import wear_dc_from_ac_option
 from ..ems_bridge import _battery, entry_options, snapshot_from_coordinator
 from ..ems_insight_inputs import (
     MISSED_STORED_VALUE_EUR_KWH,
@@ -75,7 +76,10 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
         if battery is None:
             _LOGGER.debug("Missed value for %s skipped: no battery model", day)
             return
-        wear = _wear(options)
+        band = battery.bands[0]
+        wear = wear_dc_from_ac_option(
+            _wear(options), band.eta_charge, band.eta_discharge
+        )
         battery = replace(battery, wear_eur_per_dc_kwh=wear)
         ac = snapshot.inverter_max_ac_kw
         if ac is None:

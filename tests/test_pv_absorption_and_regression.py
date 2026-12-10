@@ -444,6 +444,7 @@ async def test_the_entity_set_is_unchanged(
         "sensor.alpha_ems_dynamic_battery_reserve",
         "sensor.alpha_ems_economic_action",
         "sensor.alpha_ems_economic_value",
+        "sensor.alpha_ems_equivalent_cycles_today",  # #247
         "sensor.alpha_ems_expected_house_load_today",
         "sensor.alpha_ems_expected_house_load_tomorrow",
         "sensor.alpha_ems_fallback_reason",
@@ -460,6 +461,8 @@ async def test_the_entity_set_is_unchanged(
         "sensor.alpha_ems_plan_net_cost",
         "sensor.alpha_ems_planned_battery_power",
         "sensor.alpha_ems_solve_time",
+        "sensor.alpha_ems_start_advice",  # #249
+        "sensor.alpha_ems_throughput_today",  # #247
         "sensor.alpha_ems_usable_battery_energy",
     ]
 

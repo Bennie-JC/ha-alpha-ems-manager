@@ -61,6 +61,10 @@ SENSORS = (
     "sensor.alpha_ems_fallback_reason",
     "sensor.alpha_ems_net_return_today",
     "sensor.alpha_ems_net_return_this_month",
+    # Added later: start advice (#249), throughput and equivalent cycles (#247).
+    "sensor.alpha_ems_start_advice",
+    "sensor.alpha_ems_throughput_today",
+    "sensor.alpha_ems_equivalent_cycles_today",
     "select.alpha_ems_control_mode",
 )
 

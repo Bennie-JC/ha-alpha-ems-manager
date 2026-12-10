@@ -31,6 +31,7 @@ ACTION_HOLD = "hold"
 NOT_SUPPORTED = "lp_action_not_supported"
 BELOW_MINIMUM = "below_minimum_delivery"
 NO_CHARGE = "lp_no_charge"
+GRID_CHARGING_DISABLED = "grid_charging_disabled"
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,7 +70,7 @@ def _floor_quarter(now: datetime) -> datetime:
     return now.replace(minute=now.minute // 15 * 15, second=0, microsecond=0)
 
 
-def _row(step: StepPlan, start: datetime) -> RowSpec:
+def _row(step: StepPlan, start: datetime, allow_grid_charging: bool = True) -> RowSpec:
     charge = max(0.0, step.charge_ac_kwh)
     imp = max(0.0, step.import_kwh)
     exp = max(0.0, step.export_kwh)
@@ -88,6 +89,8 @@ def _row(step: StepPlan, start: datetime) -> RowSpec:
     elif charge > _TOL:
         action, battery = ACTION_CHARGE, charge
         reason = BELOW_MINIMUM if charge < MIN_DELIVERY_KWH else None
+        if not allow_grid_charging and imp > _TOL:
+            reason = GRID_CHARGING_DISABLED
     else:
         action, battery, reason = ACTION_HOLD, 0.0, NO_CHARGE
     return RowSpec(
@@ -103,7 +106,15 @@ def _row(step: StepPlan, start: datetime) -> RowSpec:
     )
 
 
-def plan_to_quarter_rows(plan: PlanResult, now: datetime) -> tuple[RowSpec, ...]:
-    """Return one row per plan step, step 0 starting on the quarter of ``now``."""
+def plan_to_quarter_rows(
+    plan: PlanResult, now: datetime, allow_grid_charging: bool = True
+) -> tuple[RowSpec, ...]:
+    """Return one row per plan step, step 0 starting on the quarter of ``now``.
+
+    With ``allow_grid_charging`` False a charge row that imports energy is
+    refused (``grid_charging_disabled``); the other rows are untouched.
+    """
     first = _floor_quarter(now)
-    return tuple(_row(s, first + s.step * STEP) for s in plan.steps)
+    return tuple(
+        _row(s, first + s.step * STEP, allow_grid_charging) for s in plan.steps
+    )
