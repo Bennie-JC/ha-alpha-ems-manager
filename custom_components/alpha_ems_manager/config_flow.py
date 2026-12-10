@@ -104,6 +104,8 @@ from .const import (
     CONF_STEERING,
     CONF_TARIFF_RULES_FROM,
     CONF_USE_PV_FORECAST,
+    CONF_WEATHER_ENTITY,
+    CONF_WEATHER_FALLBACK_ENTITY,
     CONFIG_ENTRY_MINOR_VERSION,
     CONFIG_ENTRY_VERSION,
     DEFAULT_AIRCO_COOL_ABOVE_C,
@@ -421,6 +423,18 @@ def _control_schema(
                 CONF_AIRCO_COOL_ABOVE_C,
                 default=current(CONF_AIRCO_COOL_ABOVE_C, DEFAULT_AIRCO_COOL_ABOVE_C),
             ): _number_selector(minimum=-40.0, maximum=60.0, step=0.5, unit="°C"),
+            vol.Optional(
+                CONF_WEATHER_ENTITY,
+                description={"suggested_value": current(CONF_WEATHER_ENTITY)},
+            ): selector.EntitySelector(
+                selector.EntitySelectorConfig(domain=Platform.WEATHER)
+            ),
+            vol.Optional(
+                CONF_WEATHER_FALLBACK_ENTITY,
+                description={"suggested_value": current(CONF_WEATHER_FALLBACK_ENTITY)},
+            ): selector.EntitySelector(
+                selector.EntitySelectorConfig(domain=Platform.WEATHER)
+            ),
         }
     )
 
@@ -432,6 +446,8 @@ _AIRCO_OPTIONAL_ENTITY_KEYS = (
     CONF_SCHEDULE_CHARGE_STOP,
     CONF_SCHEDULE_DISCHARGE_START,
     CONF_SCHEDULE_DISCHARGE_STOP,
+    CONF_WEATHER_ENTITY,
+    CONF_WEATHER_FALLBACK_ENTITY,
 )
 
 _TRADE_GAIN_SELECTOR = _number_selector(
