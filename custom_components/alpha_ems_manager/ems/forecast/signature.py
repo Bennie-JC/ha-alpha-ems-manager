@@ -30,7 +30,17 @@ MIN_CLEAN_DAYS = 21
 MIN_SPREAD_K = 6.0
 MIN_DISTANCE_K = 2.0
 STATE_VERSION = 1
-_KNOWN_KEYS = ("version", "t_heat", "t_cool", "rows", "extra")
+FEATURE_NAMES = ("cloud", "humidity")
+FEATURE_HOLDOUT_FRACTION = 0.2
+FEATURE_MIN_GAIN = 0.05
+"""Minimum relative holdout gain for an optional feature term.
+
+A term is enabled only if the holdout mean absolute error (MAE) of the
+predicted daily energy with the term is at most ``(1 - FEATURE_MIN_GAIN)``
+times the holdout MAE without it. Both models are fitted on the same
+earlier days; the holdout is the last 20 % of usable days in time order.
+"""
+_KNOWN_KEYS = ("version", "t_heat", "t_cool", "rows", "extra", "features")
 
 
 class SignatureRls:
@@ -121,6 +131,69 @@ def _is_clean(temp_c: Any, energy_kwh: Any) -> bool:
     return energy_kwh >= 0
 
 
+def _solve_ols(rows: list[list[float]], ys: list[float]) -> list[float]:
+    """Least squares by normal equations with a tiny ridge (plain Python)."""
+    n = len(rows[0])
+    a = [[0.0] * n + [0.0] for _ in range(n)]
+    for x, y in zip(rows, ys, strict=True):
+        for i in range(n):
+            for j in range(n):
+                a[i][j] += x[i] * x[j]
+            a[i][n] += x[i] * y
+    for i in range(n):
+        a[i][i] += 1e-9
+    for i in range(n):
+        piv = max(range(i, n), key=lambda r: abs(a[r][i]))
+        a[i], a[piv] = a[piv], a[i]
+        if abs(a[i][i]) < 1e-12:
+            continue
+        for r in range(n):
+            if r != i:
+                f = a[r][i] / a[i][i]
+                for c in range(i, n + 1):
+                    a[r][c] -= f * a[i][c]
+    return [a[i][n] / a[i][i] if abs(a[i][i]) >= 1e-12 else 0.0 for i in range(n)]
+
+
+def evaluate_feature(
+    days: list[tuple[float, float, float]], t_heat: float, t_cool: float
+) -> dict[str, Any]:
+    """Holdout test of one extra term on ``(temp, feature, energy)`` days.
+
+    ``days`` must be in time order. The last 20 % (at least one day) is the
+    holdout; both models are fitted on the earlier days only.
+    """
+    usable = len(days)
+    report: dict[str, Any] = {"status": "disabled_no_data", "usable_days": usable}
+    if usable < MIN_CLEAN_DAYS:
+        return report
+    hold = max(1, math.ceil(usable * FEATURE_HOLDOUT_FRACTION))
+    train, test = days[:-hold], days[-hold:]
+
+    def base(t: float) -> list[float]:
+        return [1.0, max(t_heat - t, 0.0), max(t - t_cool, 0.0)]
+
+    def mae(with_term: bool) -> float:
+        def row(d: tuple[float, float, float]) -> list[float]:
+            return base(d[0]) + ([d[1]] if with_term else [])
+
+        coef = _solve_ols([row(d) for d in train], [d[2] for d in train])
+        return sum(
+            abs(sum(c * x for c, x in zip(coef, row(d), strict=True)) - d[2])
+            for d in test
+        ) / len(test)
+
+    mae_base, mae_with = mae(False), mae(True)
+    report.update(
+        holdout_days=hold,
+        mae_without=round(mae_base, 6),
+        mae_with=round(mae_with, 6),
+    )
+    gain = mae_base > 0 and mae_with <= (1.0 - FEATURE_MIN_GAIN) * mae_base
+    report["status"] = "enabled" if gain else "disabled_no_gain"
+    return report
+
+
 class SignatureModel:
     """Evidence-gated energy signature with a bounded row history.
 
@@ -135,20 +208,54 @@ class SignatureModel:
         self.extra: dict[str, Any] = {}
         self._rows: dict[date, tuple[float, float]] = {}
         self._fit = SignatureRls(self.t_heat, self.t_cool)
+        self._feature_values: dict[date, dict[str, float]] = {}
+        self.features: dict[str, dict[str, Any]] = self._feature_report()
 
     @property
     def rows(self) -> list[tuple[date, float, float]]:
         """Stored rows sorted by day."""
         return [(d, t, e) for d, (t, e) in sorted(self._rows.items())]
 
-    def update(self, day: date, temp_c: float | None, energy_kwh: float | None) -> None:
-        """Store one clean day (replacing the same day); drop unclean input."""
+    def update(
+        self,
+        day: date,
+        temp_c: float | None,
+        energy_kwh: float | None,
+        *,
+        features: Mapping[str, float | None] | None = None,
+    ) -> None:
+        """Store one clean day (replacing the same day); drop unclean input.
+
+        ``features`` optionally carries that day's ``cloud`` and ``humidity``
+        values; a missing or non-finite value excludes the day for that term
+        only. The per-feature status is reported in ``features`` and in
+        ``to_dict``; it never changes ``predict``.
+        """
         if not _is_clean(temp_c, energy_kwh):
             return
         self._rows[day] = (float(temp_c), float(energy_kwh))  # type: ignore[arg-type]
+        clean: dict[str, float] = {}
+        for name in FEATURE_NAMES:
+            v = features.get(name) if features is not None else None
+            if _is_clean(v, 0.0):
+                clean[name] = float(v)  # type: ignore[arg-type]
+        self._feature_values[day] = clean
         for old in sorted(self._rows)[: max(len(self._rows) - MAX_ROWS, 0)]:
             del self._rows[old]
+            self._feature_values.pop(old, None)
         self._refit()
+        self.features = self._feature_report()
+
+    def _feature_report(self) -> dict[str, dict[str, Any]]:
+        out: dict[str, dict[str, Any]] = {}
+        for name in FEATURE_NAMES:
+            days = [
+                (t, self._feature_values[d][name], e)
+                for d, (t, e) in sorted(self._rows.items())
+                if name in self._feature_values.get(d, {})
+            ]
+            out[name] = evaluate_feature(days, self.t_heat, self.t_cool)
+        return out
 
     def _refit(self) -> None:
         fit = SignatureRls(self.t_heat, self.t_cool)
@@ -203,6 +310,7 @@ class SignatureModel:
                     [d.isoformat(), round(t, 6), round(e, 6)] for d, t, e in self.rows
                 ],
                 "extra": copy.deepcopy(self.extra),
+                "features": copy.deepcopy(self.features),
             }
         )
         return out
@@ -235,6 +343,13 @@ class SignatureModel:
                 raise ValueError("bad row")
             day = date.fromisoformat(row[0])
             model.update(day, row[1], row[2])
+        stored = state.get("features")
+        if isinstance(stored, Mapping):
+            model.features = {
+                n: copy.deepcopy(dict(stored[n]))
+                for n in FEATURE_NAMES
+                if isinstance(stored.get(n), Mapping)
+            } or model.features
         model.extra = {
             k: copy.deepcopy(v) for k, v in state.items() if k not in _KNOWN_KEYS
         }
