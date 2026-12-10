@@ -16,11 +16,14 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
+from .const import CONF_PV_CURTAIL_SUPPORTED, CONF_STEERING
 from .ems.execution.ev import EvIntent, ev_intent
 from .ems.execution.steering import Steering, parse_steering
 from .ems.execution.translate import ACTION_CHARGE, RowSpec, plan_to_quarter_rows
+from .ems.forecast.price import PriceForecaster
 from .ems.forecast.types import ForecastSeries
 from .ems.insight.comparison import Comparison
+from .ems.insight.snapshot import build_snapshot
 from .ems.optimizer.result import solve_plan
 from .ems.planner.committed import (
     CommittedInputs,
@@ -40,12 +43,27 @@ from .ems.planner.ev_inputs import EvState, ev_spec_from_state
 from .ems.planner.fallback import RECOVERY_CYCLES, FallbackChain, choose
 from .ems.planner.loop import PlannerLoop, PlannerOutcome
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
-from .ems.tariffs.from_options import options_from_mapping, prices_for_quarters
-from .ems_bridge import OK, BridgeSnapshot, build_problem_inputs
+from .ems.tariffs.from_options import (
+    TariffOptions,
+    options_from_mapping,
+    prices_for_quarters,
+)
+from .ems_bridge import (
+    MAX_STEPS,
+    OK,
+    BridgeSnapshot,
+    build_problem_inputs,
+    entry_options,
+)
+from .ems_history import history_from_days, learned_load_series
 from .storage import interval_start_utc
 
 _LOGGER = logging.getLogger(__name__)
 _STEP = timedelta(minutes=15)
+LOAD_SOURCE_LEARNED = "learned"
+LOAD_SOURCE_LEGACY = "legacy"
+PRICE_SOURCE_SUPPLIER = "supplier"
+PRICE_SOURCE_LOCAL = "local_forecast"
 #: Committed-step samples older than this (against the newest) are dropped.
 _SAMPLE_RETENTION = timedelta(days=3)
 
@@ -119,6 +137,8 @@ class RefreshView:
     pv_forecasts: Mapping[date, Any]
     price_forecasts: Mapping[date, Any]
     economic: Any = None
+    #: UTC quarter start -> market price (EUR/kWh) of the last 14 days.
+    price_history: Mapping[datetime, float] = field(default_factory=dict)
 
 
 def _series(
@@ -155,6 +175,70 @@ def _day_values(forecast: Any) -> list[float | None] | None:
     return values or None
 
 
+def _tariff_options(cfg: Any) -> TariffOptions | None:
+    """The tariff options of the config, ``None`` when not configured."""
+    return options_from_mapping(
+        {
+            "tariff_rules_from": getattr(cfg, "tariff_rules_from", ""),
+            "energy_tax_eur_kwh": getattr(cfg, "energy_tax_eur_kwh", None),
+            "export_tax_refund_eur_kwh": getattr(
+                cfg, "export_tax_refund_eur_kwh", None
+            ),
+        }
+    )
+
+
+def _extend_prices(
+    cfg: Any,
+    view: RefreshView,
+    now: datetime,
+    first: datetime,
+    by_start: dict[datetime, Any],
+    imports: list[float],
+    exports: list[float],
+) -> tuple[list[float], list[float]]:
+    """Append the local price forecast (P50) after the last supplier price.
+
+    Returns only the added import and export prices. Nothing is added without
+    tariff options, without history, when the supplier series already covers the
+    horizon or when a supplier price exists after the first gap (an interior
+    hole is never filled). Any failure adds nothing.
+    """
+    n = len(imports)
+    if not imports or n >= MAX_STEPS or not view.price_history:
+        return [], []
+    opts = _tariff_options(cfg)
+    if opts is None:
+        return [], []
+    gap = first + _STEP * n
+    if any(
+        t >= gap
+        and iv.import_price_eur_kwh is not None
+        and iv.export_price_eur_kwh is not None
+        for t, iv in by_start.items()
+    ):
+        return [], []
+    try:
+        forecast = PriceForecaster().extend(
+            known=view.price_history,
+            horizon_end=first + _STEP * MAX_STEPS,
+            as_of=now,
+            tz=view.tz,
+        )
+        series = forecast.series
+        starts = [first + _STEP * i for i in range(n, MAX_STEPS)]
+        offset = (first - series.start) // _STEP
+        market = [series.p50[offset + i] for i in range(n, MAX_STEPS)]
+        return prices_for_quarters(market, starts, opts, view.tz)
+    except Exception as err:
+        _LOGGER.warning(
+            "EMS price extension failed, keeping supplier prices (%s: %s)",
+            type(err).__name__,
+            err,
+        )
+        return [], []
+
+
 def _tariff_prices(
     cfg: Any,
     view: RefreshView,
@@ -168,15 +252,7 @@ def _tariff_prices(
     Opt-in: unset options return the finished prices untouched. An interval
     without a market price keeps its finished price.
     """
-    opts = options_from_mapping(
-        {
-            "tariff_rules_from": getattr(cfg, "tariff_rules_from", ""),
-            "energy_tax_eur_kwh": getattr(cfg, "energy_tax_eur_kwh", None),
-            "export_tax_refund_eur_kwh": getattr(
-                cfg, "export_tax_refund_eur_kwh", None
-            ),
-        }
-    )
+    opts = _tariff_options(cfg)
     if opts is None:
         return imports, exports
     starts = [first + _STEP * i for i in range(len(imports))]
@@ -225,11 +301,44 @@ def _edge_value(economic: Any) -> float:
     return float(value) if _finite(value) else 0.0
 
 
+def _load_series(
+    coordinator: Any, now: datetime, view: RefreshView, legacy: ForecastSeries | None
+) -> tuple[ForecastSeries | None, str]:
+    """Pick the LP load series: the learned one when usable, else the legacy one."""
+    if legacy is None:
+        return None, LOAD_SOURCE_LEGACY
+    try:
+        state = coordinator.ems_learned.load
+        if not state:
+            return legacy, LOAD_SOURCE_LEGACY
+        history = history_from_days(
+            coordinator.store.learned_days(before=view.today), view.today, view.tz
+        )
+        learned = learned_load_series(state, legacy, history, now, view.tz)
+    except Exception as err:
+        _LOGGER.warning(
+            "EMS learned load forecast failed, using legacy (%s: %s)",
+            type(err).__name__,
+            err,
+        )
+        return legacy, LOAD_SOURCE_LEGACY
+    if learned is None:
+        return legacy, LOAD_SOURCE_LEGACY
+    return learned, LOAD_SOURCE_LEARNED
+
+
 def snapshot_from_refresh(
-    coordinator: Any, now: datetime, view: RefreshView
+    coordinator: Any,
+    now: datetime,
+    view: RefreshView,
+    sources: dict[str, str] | None = None,
 ) -> BridgeSnapshot:
-    """Map the refresh's own results to a snapshot; reads only."""
+    """Map the refresh's own results to a snapshot; reads only.
+
+    ``sources``, when given, receives the chosen ``"load"`` source.
+    """
     cfg = coordinator.config
+    options = entry_options(coordinator)
     midnight = interval_start_utc(view.today, 0, view.tz)
     state = getattr(view.plan, "state", None)
     soc = getattr(state, "energy_kwh", None)
@@ -250,6 +359,9 @@ def snapshot_from_refresh(
             (tomorrow_count, view.forecast_tomorrow),
         ]
     )
+    load, load_source = _load_series(coordinator, now, view, load)
+    if sources is not None:
+        sources["load"] = load_source
     pv = horizon(
         [
             (view.today_interval_count, view.pv_forecasts.get(view.today)),
@@ -278,6 +390,9 @@ def snapshot_from_refresh(
         at += _STEP
     if imports:
         imports, exports = _tariff_prices(cfg, view, first, by_start, imports, exports)
+    supplier_steps = len(imports)
+    add_imp, add_exp = _extend_prices(cfg, view, now, first, by_start, imports, exports)
+    imports, exports = imports + add_imp, exports + add_exp
 
     return BridgeSnapshot(
         now=now,
@@ -294,6 +409,9 @@ def snapshot_from_refresh(
         pv_forecast=pv,
         import_prices=tuple(imports),
         export_prices=tuple(exports),
+        pv_curtail_supported=options.get(CONF_PV_CURTAIL_SUPPORTED, False) is True,
+        steering=str(parse_steering(options.get(CONF_STEERING))),
+        price_low_confidence=tuple(i >= supplier_steps for i in range(len(imports))),
     )
 
 
@@ -320,6 +438,11 @@ class ShadowRunner:
     ev_shadow: EvShadow | None = None
     #: Committed-step samples (dp, lp, baseline) of the last 3 days; in memory.
     committed_samples: list[SequencedSample] = field(default_factory=list)
+    #: ``"learned"`` or ``"legacy"``: where the last LP load series came from.
+    load_source: str | None = None
+    #: ``{filled_quarters, total_quarters, source}`` of the last run, ``source``
+    #: being ``supplier`` or ``local_forecast``; ``None`` before any run.
+    price_fill: dict[str, Any] | None = None
     _sequence: int = field(default=0, init=False)
     _ev_spec: Any = None
     _ev_cycles: int = 0
@@ -331,7 +454,19 @@ class ShadowRunner:
         self, coordinator: Any, now: datetime, view: RefreshView
     ) -> PlannerOutcome | None:
         """Plan once in shadow; returns the outcome, ``None`` without inputs."""
-        result = build_problem_inputs(snapshot_from_refresh(coordinator, now, view))
+        sources: dict[str, str] = {}
+        snapshot = snapshot_from_refresh(coordinator, now, view, sources)
+        source = sources.get("load")
+        if source != self.load_source:
+            _LOGGER.info("EMS shadow load series source: %s", source)
+        self.load_source = source
+        filled = sum(snapshot.price_low_confidence)
+        self.price_fill = {
+            "filled_quarters": filled,
+            "total_quarters": len(snapshot.price_low_confidence),
+            "source": PRICE_SOURCE_LOCAL if filled else PRICE_SOURCE_SUPPLIER,
+        }
+        result = build_problem_inputs(snapshot)
         self.last_reason = result.reason
         if result.reason != OK or result.inputs is None:
             self.ev_reason = None
@@ -342,6 +477,7 @@ class ShadowRunner:
             self.loop.step, now, inputs
         )
         self.last_outcome = outcome
+        self._set_insight(coordinator, now, result.inputs, outcome)
         if outcome.trigger is not None:
             self.last_trigger = outcome.trigger
         if outcome.status != "idle":
@@ -364,6 +500,33 @@ class ShadowRunner:
                 _LOGGER.debug("Committed-step samples failed", exc_info=True)
         self._record_ev_shadow(coordinator, now, outcome)
         return outcome
+
+    def _set_insight(
+        self, coordinator: Any, now: datetime, inputs: Any, outcome: Any
+    ) -> None:
+        """Set ``coordinator.insight`` from the LP plan; never raises.
+
+        ``active_strategy`` is ``dp``: the legacy DP still steers, the LP only
+        shadows. A run without a plan keeps the previous snapshot.
+        """
+        if outcome.plan is None:
+            return
+        try:
+            problem = inputs.problem
+            coordinator.insight = build_snapshot(
+                outcome.plan,
+                plan_start=_quarter_floor(now),
+                step_h=problem.step_h,
+                import_price_now=problem.import_price[0],
+                export_price_now=problem.export_price[0],
+                active_strategy="dp",
+                fallback_reason=None,
+                solve_time_ms=outcome.solve_ms,
+                net_today_eur=None,
+                net_month_eur=None,
+            )
+        except Exception:
+            _LOGGER.debug("Insight snapshot failed", exc_info=True)
 
     def _record_committed(
         self, inputs: Any, lp_plan: Any, now: datetime, view: RefreshView

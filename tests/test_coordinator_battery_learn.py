@@ -14,6 +14,7 @@ from custom_components.alpha_ems_manager.ems.forecast.battery_learn import (
     BatteryEstimate,
 )
 from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
+from custom_components.alpha_ems_manager.ems_runtime import learned as learned_mod
 
 Coordinator = coord.AlphaEmsCoordinator
 EST = BatteryEstimate(standby_w=30.0, round_trip=0.9, capacity_kwh=9.0)
@@ -58,7 +59,7 @@ async def test_hook_sets_estimate_and_keeps_other_sections():
     state = LearnedState(load={"a": 1}, pv={"b": 2}, thermal={"c": 3}, extra={"z": 4})
     store = FakeStore(state)
     me = _make(store, state=state)
-    with patch.object(coord, "estimate", return_value=EST):
+    with patch.object(learned_mod, "estimate", return_value=EST):
         await Coordinator.async_learn_battery(me)
     assert me.learned_battery == EST
     (saved,) = store.saved
@@ -72,7 +73,7 @@ async def test_failures_leave_the_value_unchanged(failing):
     me = _make(store, learned=EST)
     before = me.ems_learned
     if failing == "estimator":
-        with patch.object(coord, "estimate", side_effect=ValueError("x")):
+        with patch.object(learned_mod, "estimate", side_effect=ValueError("x")):
             await Coordinator.async_learn_battery(me)
     else:
         await Coordinator.async_learn_battery(me)

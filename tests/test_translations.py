@@ -107,6 +107,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "control_execution_enabled",
         # Who steers (planner choice), separate from the control mode.
         "steering",
+        "pv_curtail_supported",
     ],
     # Phase 8. Three fields, all with defaults. The two opt-ins *are* offered,
     # unlike the execution enable, and the difference is that they change the

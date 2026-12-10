@@ -12,7 +12,6 @@ registry, so this integration adds no API traffic of its own.
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import hashlib
 import logging
 import math
@@ -31,7 +30,7 @@ from homeassistant.const import (
     SUN_EVENT_SUNSET,
 )
 from homeassistant.core import Event, HomeAssistant, callback
-from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers import issue_registry as ir  # noqa: F401  (patched by tests)
 from homeassistant.helpers.event import (
     async_call_later,
     async_track_state_change_event,
@@ -77,7 +76,6 @@ from .alphaess_device import (
 )
 from .api import load_forecast_from
 from .battery import INTERVAL_HOURS, BatteryLimits, sanitize_soc_percent
-from .battery_history import samples_from_records
 from .confidence import ConfidenceBreakdown, compute_confidence
 from .const import (
     ACCOUNTING_OPENING_ENERGY_TOLERANCE_KWH,
@@ -159,7 +157,6 @@ from .const import (
     CONF_PV_POWER_ENTITY,
     CONF_SELECTED_SOLCAST_SITE_IDS,
     CONF_SOLCAST_ENTRY_ID,
-    CONF_STEERING,
     CONF_TARIFF_RULES_FROM,
     CONF_USE_PV_FORECAST,
     CONTROL_EXECUTABLE_ACTIONS,
@@ -195,10 +192,9 @@ from .const import (
     DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     DEFAULT_GRID_POWER_SIGN,
     DEFAULT_MINIMUM_TRADE_GAIN_EUR,
-    DEFAULT_STEERING,
     DISPATCH_LIMIT_NONE,
     DISPATCH_POWER_DEADBAND_KW,
-    DOMAIN,
+    DOMAIN,  # noqa: F401  (patched by tests)
     ECONOMIC_ACTION_CURTAIL,
     ECONOMIC_ACTION_EXPORT,
     ECONOMIC_ACTION_MIXED_BUY,
@@ -211,7 +207,6 @@ from .const import (
     ECONOMIC_BLOCKED_NO_PRIMITIVE_CURTAIL,
     ECONOMIC_BLOCKED_NONE,
     ECONOMIC_BLOCKED_NOT_ENABLED,
-    EMS_STORE_DATA_KEY,
     EV_ABSENCE_GRACE_REFRESHES,
     EVENT_CAMPAIGN_LIFECYCLE,
     EXECUTION_ABORT_STOP_REASONS,
@@ -395,7 +390,6 @@ from .const import (
     SHORTFALL_QUARTER_EXPIRED,
     SHORTFALL_SENSOR_INCOHERENCE,
     SHORTFALL_TARGET_REACHED,
-    STEERING_EMS_LP,
     STOP_SCOPE_ABORT,
     STOP_SCOPE_CAMPAIGN,
     STOP_SCOPE_ROW,
@@ -456,9 +450,42 @@ from .economic import (
     start_energy_at_index,
 )
 from .economic_evidence_store import async_record_economic_evidence
-from .ems.forecast.battery_learn import BatteryEstimate, estimate
+from .ems.forecast.battery_learn import BatteryEstimate
+from .ems.forecast.load import (
+    BiasCorrectedLoadForecaster,  # noqa: F401 (patched by tests)
+)
 from .ems.forecast.state import LearnedState
-from .ems_runner import FallbackNotices, LiveSelector, RefreshView, ShadowRunner
+from .ems.insight.snapshot import build_snapshot
+from .ems_history import issued_base_by_quarter
+from .ems_runner import (
+    FallbackNotices,
+    LiveSelector,
+    RefreshView,
+    ShadowRunner,
+    ev_options,
+)
+from .ems_runtime import (
+    EmsHooks,
+    fire_finalised_quarter,
+    fire_refresh,
+    learn_battery,
+    live_targets,
+    persist_learned,
+    run_shadow,
+    schedule_battery_learning,
+    sync_fallback_issues,
+    teach_load,
+)
+from .ems_runtime import (
+    quality as insight_quality,
+)
+from .ems_runtime.prices import update_price_history
+from .ems_runtime.roles import (
+    build_role_accumulators,
+    pair_role_quarter,
+    role_entities,
+    sample_roles,
+)
 from .ems_store import EmsLearnedStore
 from .energy_balance import (
     COHERENCE_UNKNOWN,
@@ -1898,6 +1925,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: reason about it again -- the same rule ``PowerFlows`` exists to enforce.
         self._grid_import_accumulator: QuarterAccumulator | None = None
         self._grid_export_accumulator: QuarterAccumulator | None = None
+        #: Sub-meter energy per classified device role (EMS-NG, additive evidence).
+        self._role_entities: dict[str, tuple[str, ...]] = {}
+        self._role_accumulators: dict[str, QuarterAccumulator] = {}
         #: Measured battery power, integrated so Stage B can read delivered energy
         #: *within* a quarter rather than waiting for one to close.
         #:
@@ -1921,13 +1951,35 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.execution_targets: tuple[dict[str, Any], ...] = ()
         #: Shadow LP runner (plans, never sends); see ``ems_runner``.
         self.ems_shadow = ShadowRunner()
+        #: Insight snapshot of the shadow LP plan; ``off`` before the first run.
+        self.insight = build_snapshot(
+            None,
+            plan_start=None,
+            step_h=0.25,
+            import_price_now=None,
+            export_price_now=None,
+            active_strategy="off",
+            fallback_reason=None,
+            solve_time_ms=None,
+            net_today_eur=None,
+            net_month_eur=None,
+        )
         #: Learned EMS-NG state and its store; both are assigned at setup.
         self.ems_store: EmsLearnedStore | None = None
         self.ems_learned: LearnedState = LearnedState()
+        # Legacy baseline P50 per quarter start (UTC) as issued; lets a closed
+        # quarter teach the EMS-NG load learner. Lost on restart, never guessed.
+        self._ems_issued_load: dict[datetime, float] = {}
+        #: Forecast quality per closed local day (``QualityReport`` objects),
+        #: read by diagnostics; ``_insight_day`` is the newest day seen so far.
+        self.insight_reports: dict[str, Any] = {}
+        self._insight_day: date | None = None
         #: Picks the LP's targets when steering is ``ems_lp``; data only.
         self.ems_live = LiveSelector()
         self.ems_fallback_notices = FallbackNotices()
         self._lp_ran_this_refresh = False
+        #: Listener registries for EMS-NG code; see ``ems_runtime.hooks``.
+        self.ems_hooks = EmsHooks()
         #: The same, as remembered across a restart. Only the fields
         #: ``execution_revision`` compares, so a reboot does not announce every
         #: target it has been tracking for hours as brand new.
@@ -2463,6 +2515,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: nothing in the decision layer -- which is what makes "prices change no
         #: decision" a structural property rather than a promise.
         self.price_forecasts: dict[date, PriceForecast] = {}
+        #: UTC quarter start -> market price, last 14 days, in memory only.
+        self.price_history: dict[datetime, float] = {}
         self.price_capability = FrankCapability()
         self.price_options = FrankOptions(readable=False)
 
@@ -2516,6 +2570,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if self.config.grid_power_entity
             else None
         )
+        self._role_entities = role_entities(ev_options(self))
+        self._role_accumulators = build_role_accumulators(self._role_entities, tz)
         # Charging only, and the load sanitiser for the same reason the grid pair
         # uses it: once the configured sign is resolved this is a plain
         # non-negative power with the same plausibility band.
@@ -8367,6 +8423,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 moment, None if flows is None else flows.grid_export_w
             )
 
+        role_results = sample_roles(
+            self.hass, self._role_accumulators, self._role_entities, moment
+        )
+
         if self._battery_charge_accumulator is not None:
             # Charging only: a charge target is measured against energy that went
             # *in*, and netting a discharge against it would report a pack that
@@ -8389,6 +8449,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             pv_results,
             grid_import_results,
             grid_export_results,
+            role_results,
         )
 
     @callback
@@ -8622,6 +8683,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         pv_results: list[QuarterResult] | None = None,
         grid_import_results: list[QuarterResult] | None = None,
         grid_export_results: list[QuarterResult] | None = None,
+        role_results: dict[str, list[QuarterResult]] | None = None,
     ) -> None:
         """Persist finalised intervals that carry enough coverage.
 
@@ -8671,6 +8733,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
 
         changed = False
+        stored_quarters: list[tuple[str, int]] = []
         for result in house_results:
             if not result.accepted:
                 self._record_rejected_quarter(result)
@@ -8718,6 +8781,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     if grid_export_result is None
                     else grid_export_result.energy_kwh
                 ),
+                role_kwh=pair_role_quarter(role_results, result.start_utc),
             ):
                 # The index fell outside the day. Unreachable under a stable
                 # timezone, so reaching it means the stored day's shape and the
@@ -8730,9 +8794,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if result.start_utc == latest_start and soc_percent is not None:
                 self._observe_soc_coherence(record, index, soc_percent)
 
+            self._ems_teach_load(result, ev_kwh, ev_expected, tz)
+
             self.last_finalized_quarter = result.start_utc
             self.store.last_finalized = result.start_utc.isoformat()
             changed = True
+            stored_quarters.append((result.day, index))
 
         # Attribution is per interval, so the problem window is reopened once
         # every interval in this batch has been accounted for. Clearing it any
@@ -8742,55 +8809,36 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ev_problem = None
 
         if changed:
+            insight_quality.on_ingest(self, max(day for day, _ in stored_quarters), tz)
             self.store.schedule_save()
             self._ems_persist()
             self._schedule_battery_learning()
+            fire_finalised_quarter(
+                getattr(self, "ems_hooks", None), self, tuple(stored_quarters)
+            )
+
+    def _ems_teach_load(
+        self,
+        result: QuarterResult,
+        ev_kwh: float | None,
+        ev_expected: bool,
+        tz: tzinfo,
+    ) -> None:
+        """Teach the EMS-NG load learner one realised quarter; never raises."""
+        teach_load(self, result, ev_kwh, ev_expected, tz)
 
     def _ems_persist(self) -> None:
         """Hand the learned state to its store (debounced); never raises."""
-        if self.ems_store is None:
-            return
-        try:
-            self.ems_store.async_save(self.ems_learned)
-        except Exception as err:
-            _LOGGER.warning(
-                "EMS learned state could not be saved (%s: %s)",
-                type(err).__name__,
-                err,
-            )
+        persist_learned(self)
 
     @callback
     def _schedule_battery_learning(self) -> None:
         """Start the daily battery learning job when the local date changed."""
-        today = dt_util.now().date()
-        if self._battery_learn_day == today:
-            return
-        self._battery_learn_day = today
-        self.hass.async_create_task(self.async_learn_battery())
+        schedule_battery_learning(self)
 
     async def async_learn_battery(self) -> None:
         """Estimate the battery model and persist it; never raises."""
-        try:
-            store = self.hass.data.get(EMS_STORE_DATA_KEY, {}).get(self.entry.entry_id)
-            capacity = getattr(self.config, "battery_capacity_kwh", None)
-            if store is None or not capacity or capacity <= 0:
-                return
-            records = list(self.store.days.values())
-
-            def _learn() -> BatteryEstimate:
-                return estimate(samples_from_records(records, capacity), capacity)
-
-            result = await self.hass.async_add_executor_job(_learn)
-            # ``ems_learned`` is the single in-memory state shared with the
-            # per-quarter save, so neither path can overwrite the other.
-            learned = dataclasses.replace(
-                self.ems_learned, battery=dataclasses.asdict(result)
-            )
-            store.async_save(learned)
-            self.ems_learned = learned
-            self.learned_battery = result
-        except Exception as err:
-            _LOGGER.debug("battery learning skipped: %s", err)
+        await learn_battery(self)
 
     @callback
     def _observe_soc_coherence(
@@ -9092,15 +9140,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # -- derived values --------------------------------------------------
 
     async def _async_run_shadow(self, now: datetime, view: RefreshView) -> Any:
-        """Run the shadow LP planner; a failure is logged and changes nothing.
-
-        Returns this run's outcome, ``None`` when there was none.
-        """
-        try:
-            return await self.ems_shadow.async_run(self, now, view)
-        except Exception:
-            _LOGGER.debug("shadow planner failed", exc_info=True)
-            return None
+        """Run the shadow LP planner; a failure is logged and changes nothing."""
+        return await run_shadow(self, now, view)
 
     async def _async_live_targets(
         self,
@@ -9109,69 +9150,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         view: RefreshView,
         published_before: tuple[dict[str, Any], ...] = (),
     ) -> tuple[dict[str, Any], ...]:
-        """Return the targets to publish: the LP's under ``ems_lp``, else legacy.
-
-        Only data: the result goes through ``parse_target``, ``admit_plan`` and
-        ``_async_dispatch`` like any legacy target. Any failure keeps ``legacy``.
-        """
-        self._lp_ran_this_refresh = False
-        try:
-            steering = self.entry.options.get(CONF_STEERING, DEFAULT_STEERING)
-            if steering != STEERING_EMS_LP:
-                targets = self.ems_live.select(steering, None, legacy, now)
-                self._sync_fallback_issues(steering)
-                return targets
-            # The LP must plan before the targets are published, so it runs here
-            # and the later shadow call is skipped for this refresh.
-            self._lp_ran_this_refresh = True
-            try:
-                outcome = await self.ems_shadow.async_run(self, now, view)
-            except Exception:
-                _LOGGER.debug("live LP planner failed", exc_info=True)
-                return legacy
-            previous = dict(self._execution_revisions)
-            previous.update({i.get("plan_id"): i for i in published_before})
-            floor = self.config.battery_capacity_kwh * (
-                self.config.battery_min_soc_percent / 100.0
-            )
-            targets = self.ems_live.select(
-                steering,
-                outcome,
-                legacy,
-                now,
-                reserve_floor_kwh=floor,
-                previous=previous,
-                revision=execution_revision,
-            )
-            self._sync_fallback_issues(steering)
-            return targets
-        except Exception:
-            _LOGGER.debug("live steering failed; legacy targets stay", exc_info=True)
-            return legacy
+        """Return the targets to publish: the LP's under ``ems_lp``, else legacy."""
+        return await live_targets(self, legacy, now, view, published_before)
 
     def _sync_fallback_issues(self, steering: str) -> None:
-        """Raise one repair issue per fallback reason; delete after 3 LP cycles.
-
-        Notification only: it writes nothing to the device, in any control mode.
-        """
-        live = self.ems_live
-        create, delete = self.ems_fallback_notices.update(
-            live.own_mode_active,
-            live.reason,
-            steering == STEERING_EMS_LP and live.source == "lp",
-        )
-        for reason in create:
-            ir.async_create_issue(
-                self.hass,
-                DOMAIN,
-                f"ems_fallback_{reason}",
-                is_fixable=False,
-                severity=ir.IssueSeverity.WARNING,
-                translation_key="ems_fallback",
-                translation_placeholders={"reason": reason},
-            )
-        for reason in delete:
-            ir.async_delete_issue(self.hass, DOMAIN, f"ems_fallback_{reason}")
+        """Raise one repair issue per fallback reason; delete after 3 LP cycles."""
+        sync_fallback_issues(self, steering)
 
     async def _async_update_data(self) -> dict[str, Any]:
         """Recompute forecasts and confidence from the learned history."""
@@ -9247,6 +9231,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # the structure guarantees rather than something a test checks.
         price_forecasts = self._price_forecasts_safely(now=now, today=today, tz=tz)
         self.price_forecasts = price_forecasts
+        update_price_history(self.price_history, price_forecasts, now)
         # **The one measurement the unknown-price policy needs and nobody has
         # taken.** The publication *time* is deliberately not modelled anywhere --
         # day-ahead can publish early or late -- so the instant tomorrow first
@@ -9355,6 +9340,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             pv_forecasts=pv_forecasts,
             price_forecasts=price_forecasts,
             economic=economic,
+            price_history=dict(self.price_history),
         )
         # The one live-steering hook: the same publication path, new content only
         # when steering is ``ems_lp`` and the fallback chain picks the LP.
@@ -9375,9 +9361,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Refuses on every path in this release. Called unconditionally so the
         # refusal is exercised rather than merely assumed.
         await self._async_dispatch(control, now)
+        try:
+            self._ems_issued_load = issued_base_by_quarter(shadow_view, tz)
+        except Exception as err:
+            _LOGGER.warning(
+                "EMS issued load buffer not refreshed (%s: %s)", type(err).__name__, err
+            )
         if not self._lp_ran_this_refresh:
             await self._async_run_shadow(now, shadow_view)
         self._lp_ran_this_refresh = False
+        fire_refresh(getattr(self, "ems_hooks", None), self, shadow_view)
         # **Publish-ordering, not control. beta.39.** Two blocks of the report above
         # describe facts the write boundary has only just settled; this re-renders
         # them into the same dict before it becomes ``self.data``.
