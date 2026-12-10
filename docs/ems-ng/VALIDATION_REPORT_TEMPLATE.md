@@ -4,7 +4,7 @@ The report is generated from the aggregated output (`ems_summary.json`) of the s
 written by hand. Generate it on the machine that holds the aggregate, with `--out` outside the repository:
 
     cd experiments/twin
-    python -m twin.validation_report --in <ems_summary.json> --out <report.md>
+    python -m twin.validation_report --in <ems_summary.json> --out <report.md> [--realized <realized.json>]
 
 The generator refuses anything that is not a valid aggregate (unknown or missing keys, a wrong `schema_version`,
 long lists, dates, epoch values, entity-like strings, more than 1500 values) and refuses an `--out` inside a git
@@ -22,8 +22,13 @@ reference total and is omitted when that total is zero.
 4. SoC-adjusted totals: `total_eur`, `soc_adjusted_total_eur`, `end_soc_kwh` per strategy, plus `lp_objective_eur` for the EMS LP.
 5. Monthly overview: `month_index`, `days` and `net_eur` per strategy (indices, no dates).
 6. Solve times and forecast quality: not part of the route output; taken from the shadow-mode diagnostics.
-7. Caveats.
-8. Sign-off: reviewer and owner, decision, signature.
+7. Twin vs. realized: optional `--realized <path>` (the ledger's realized monthly results: `schema_version` 1 and
+   `months` rows of `month_index`, `days`, `realized_eur`). Per month: `days`, deviation % (twin minus realized,
+   relative to the absolute realized value, omitted as n/a below 0.01 €) and whether it is within the inclusive 15 %
+   margin; then MAPE and bias as plain figures, with no verdict. Months are matched by `month_index`, months present
+   on one side only and months with fewer than 5 days are omitted. Without the option: a "not provided" line.
+8. Caveats.
+9. Sign-off: reviewer and owner, decision, signature.
 
 An input fingerprints list (the four recorded `input_sha256` values) closes the report.
 

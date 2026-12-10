@@ -1,10 +1,11 @@
 """Markdown validation report from the aggregated output of the shielded EmsLP route (``ems_summary.json``).
 
-    python -m twin.validation_report --in ems_summary.json --out report.md
+    python -m twin.validation_report --in ems_summary.json --out report.md [--realized realized.json]
 
 The input must be a valid aggregate: ``check_output`` and the exact ``ALLOWED_KEYS`` schema of
 ``twin.ems_private_run`` accept it, and its ``schema_version`` is the expected one. Otherwise the run ends non-zero
 and nothing is written. Messages never name a key or a value. ``--out`` must lie outside any git work tree.
+The optional realized file is validated by ``twin.realized_check`` (exact schema, size cap) and refused the same way.
 Only values read from the input, the derived ``delta_eur`` / ``delta_pct`` and the four input hashes are rendered.
 """
 
@@ -17,6 +18,7 @@ from pathlib import Path
 
 from .ems_private_run import ALLOWED_KEYS, check_schema
 from .private_run import check_output, inside_git_worktree
+from .realized_check import compare_monthly, pair_rows
 
 EXPECTED_SCHEMA_VERSION = 2  # the literal ems_private_run writes; bump together with its schema
 STRATEGY_ORDER = ("ems_lp", "current_dp", "self_consumption")
@@ -30,6 +32,7 @@ SECTIONS = (
     "SoC-adjusted totals",
     "Monthly overview",
     "Solve times and forecast quality",
+    "Twin vs. realized",
     "Caveats",
     "Sign-off",
 )
@@ -65,7 +68,7 @@ def _n(x, digits: int = 4) -> str:
     return f"{x + 0.0:.{digits}f}"  # +0.0 turns -0.0 into 0.0
 
 
-def numbers_of(summary: dict) -> dict:
+def numbers_of(summary: dict, realized: dict | None = None) -> dict:
     """Every number the report renders, as one structure (also run through ``check_output``)."""
     s = summary["strategies"]
     out = {"net_return": {}, "strategies": {k: dict(s[k]) for k in STRATEGY_ORDER}, "months": summary["months"]}
@@ -75,12 +78,34 @@ def numbers_of(summary: dict) -> dict:
         if pct is not None:
             entry["delta_pct"] = pct
         out["net_return"][ref] = entry
+    if realized is not None:
+        out["realized"] = compare_monthly(pair_rows(realized, summary["months"]["ems_lp"]))
     return out
 
 
-def render(summary: dict) -> str:
+def _realized_lines(r: dict | None) -> list:
+    if r is None:
+        return ["Not provided (no `--realized` input).", ""]
+    L = ["Deviation = (twin - realized) / |realized|; positive means the twin is above the realized net result. "
+         f"Margin per month: {_n(100 * r['margin'], 1)} % (inclusive). Months are indices, not dates; "
+         "months with too few days are hidden and months without a usable realized value show n/a.", "",
+         "| month_index | days | deviation % | within margin |", "|---:|---:|---:|---|"]
+    for m in r["months"]:
+        if "deviation_pct" in m:
+            L.append(f"| {m['month_index']} | {m['days']} | {_n(m['deviation_pct'], 2)} | {'yes' if m['within_margin'] else 'no'} |")
+        else:
+            L.append(f"| {m['month_index']} | {m['days']} | n/a | n/a |")
+    if "mape_pct" in r:
+        L += ["", f"MAPE: {_n(r['mape_pct'], 2)} %. Bias: {_n(r['bias_pct'], 2)} %. Reported only, not judged."]
+    else:
+        L += ["", "MAPE and bias: n/a (no comparable month)."]
+    L += [f"Hidden months: {r['hidden_months']}.", ""]
+    return L
+
+
+def render(summary: dict, realized: dict | None = None) -> str:
     validate(summary)
-    nums = numbers_of(summary)
+    nums = numbers_of(summary, realized)
     check_output(nums)
     s = summary["strategies"]
     L = [
@@ -117,11 +142,13 @@ def render(summary: dict) -> str:
         L.append(f"| {m} | {by_strategy['ems_lp'][m]['days']} | " + " | ".join(cells) + " |")
     L += ["", f"## {SECTIONS[5]}", "",
           "Not part of the backtest route output; taken from the shadow-mode diagnostics.", "",
-          f"## {SECTIONS[6]}", "",
+          f"## {SECTIONS[6]}", ""]
+    L += _realized_lines(nums.get("realized"))
+    L += [f"## {SECTIONS[7]}", "",
           "- The totals are backtest results on modelled PV and public price snapshots, not a forecast of future savings.",
           "- Months with too few included days are hidden; monthly rows need not add up to the totals.",
           "- Monthly values are not SoC-adjusted; the end SoC differs per strategy.", "",
-          f"## {SECTIONS[7]}", "",
+          f"## {SECTIONS[8]}", "",
           "| Role | Name | Decision | Signature |", "|---|---|---|---|", "| Reviewer | | | |", "| Owner | | | |", "",
           "## Input fingerprints", ""]
     L += [f"- `{k}`: `{summary['input_sha256'][k]}`" for k in INPUT_ORDER]
@@ -132,13 +159,15 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m twin.validation_report", description=__doc__.split("\n\n")[0])
     ap.add_argument("--in", dest="inp", required=True, help="ems_summary.json of the shielded route")
     ap.add_argument("--out", required=True, help="markdown file outside any git work tree")
+    ap.add_argument("--realized", help="realized monthly results (ledger output, JSON); optional")
     args = ap.parse_args(argv)
     out = Path(args.out)
     if inside_git_worktree(out):
         raise SystemExit("refusing to write the report inside a git work tree; use --out outside the repository")
     try:
         summary = json.loads(Path(args.inp).read_text())
-        text = render(summary)
+        realized = json.loads(Path(args.realized).read_text()) if args.realized else None
+        text = render(summary, realized)
         check_output(text)
     except json.JSONDecodeError:
         raise SystemExit("refused: input is not valid JSON") from None

@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "months": [
+    {"month_index": 1, "days": 29, "realized_eur": 30.0},
+    {"month_index": 2, "days": 30, "realized_eur": 36.0},
+    {"month_index": 3, "days": 3, "realized_eur": 28.0},
+    {"month_index": 4, "days": 29, "realized_eur": 0.0},
+    {"month_index": 5, "days": 30, "realized_eur": 35.25}
+  ]
+}
