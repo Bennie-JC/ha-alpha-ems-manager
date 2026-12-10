@@ -1,0 +1,382 @@
+"""The opt-in EV charger write path: gates, payload, no-repeat, and the AST site."""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+import math
+from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from custom_components.alpha_ems_manager import easee_write, ems_runner
+from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+from custom_components.alpha_ems_manager.easee_write import (
+    EvWriteState,
+    async_write_ev_limit,
+)
+from custom_components.alpha_ems_manager.ems.execution.ev import EvIntent
+
+COMPONENT_DIR = Path("custom_components/alpha_ems_manager")
+NOW = datetime(2026, 1, 5, 8, 0, tzinfo=UTC)
+DEVICE = "synthetic-device-id"
+ALLOWED = {"alphaess_adapter", "solcast_source", "easee_write"}
+
+
+def _intent(amps: float, on: bool = True) -> EvIntent:
+    return EvIntent(on, amps * 690.0, amps, NOW)
+
+
+def _hass() -> MagicMock:
+    hass = MagicMock()
+    hass.services.async_call = AsyncMock()
+    return hass
+
+
+def _options(**extra):
+    base = {"ev_control_enabled": True, "ev_charger_device": DEVICE}
+    base.update(extra)
+    return base
+
+
+@pytest.fixture
+def released(monkeypatch):
+    monkeypatch.setattr(easee_write, "EV_CONTROL_EXECUTION_AVAILABLE", True)
+
+
+def _write(hass, intent, options, mode="active", state=None):
+    state = state if state is not None else EvWriteState()
+    return asyncio.run(
+        async_write_ev_limit(hass, intent, options, control_mode=mode, state=state)
+    )
+
+
+# -- AST: the write site ------------------------------------------------------
+
+
+def _async_calls(tree: ast.AST) -> list[ast.Call]:
+    return [
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Attribute)
+        and n.func.attr == "async_call"
+    ]
+
+
+def _check_easee_source(source: str) -> None:
+    calls = _async_calls(ast.parse(source))
+    assert len(calls) == 1, "exactly one async_call"
+    args = calls[0].args
+    assert [a.value if isinstance(a, ast.Constant) else None for a in args[:2]] == [
+        "easee",
+        "set_circuit_dynamic_limit",
+    ]
+
+
+def _callers() -> set[str]:
+    return {
+        p.stem
+        for p in COMPONENT_DIR.glob("*.py")
+        if _async_calls(ast.parse(p.read_text(encoding="utf-8")))
+    }
+
+
+def test_async_call_only_in_the_three_reviewed_modules():
+    assert _callers() == ALLOWED
+
+
+def test_easee_write_has_one_literal_call():
+    _check_easee_source((COMPONENT_DIR / "easee_write.py").read_text("utf-8"))
+
+
+def test_coordinator_and_runner_have_no_async_call():
+    for name in ("coordinator.py", "ems_runner.py"):
+        tree = ast.parse((COMPONENT_DIR / name).read_text("utf-8"))
+        assert _async_calls(tree) == [], name
+
+
+GOOD = (
+    "async def f(hass, data):\n"
+    "    await hass.services.async_call('easee', 'set_circuit_dynamic_limit', data)\n"
+)
+
+
+@pytest.mark.parametrize(
+    "mutated",
+    [
+        GOOD + GOOD.split("\n", 1)[1],
+        GOOD.replace("set_circuit_dynamic_limit", "set_charger_dynamic_limit"),
+        GOOD.replace("'easee'", "pick()"),
+        GOOD.replace("'set_circuit_dynamic_limit'", "name"),
+        "x = 1\n",
+    ],
+    ids=["second_call", "other_service", "computed_domain", "computed_service", "none"],
+)
+def test_mutated_easee_source_fails_the_checker(mutated):
+    with pytest.raises(AssertionError):
+        _check_easee_source(mutated)
+
+
+def test_good_source_passes_and_coordinator_call_is_detected():
+    _check_easee_source(GOOD)
+    mutated = (COMPONENT_DIR / "coordinator.py").read_text("utf-8") + (
+        "\nasync def _x(hass):\n    await hass.services.async_call('a', 'b', {})\n"
+    )
+    assert _async_calls(ast.parse(mutated))
+
+
+# -- gates --------------------------------------------------------------------
+
+
+def test_release_constant_ships_false():
+    assert easee_write.EV_CONTROL_EXECUTION_AVAILABLE is False
+
+
+def test_defaults_96_cycles_zero_calls():
+    hass = _hass()
+    state = EvWriteState()
+    for i in range(96):
+        r = _write(hass, _intent(6.0 + i % 5), {}, state=state)
+        assert r.status == "skipped"
+    hass.services.async_call.assert_not_called()
+
+
+def test_option_on_but_release_constant_false_zero_calls():
+    hass = _hass()
+    for _ in range(8):
+        _write(hass, _intent(10.0), _options())
+    hass.services.async_call.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", ["off", "shadow", "bogus"])
+def test_everything_on_but_not_active_zero_calls(released, mode):
+    hass = _hass()
+    r = _write(hass, _intent(10.0), _options(), mode=mode)
+    assert r.status == "skipped"
+    hass.services.async_call.assert_not_called()
+
+
+def test_option_off_with_release_and_active_zero_calls(released):
+    hass = _hass()
+    _write(hass, _intent(10.0), {"ev_charger_device": DEVICE})
+    _write(hass, _intent(10.0), _options(ev_control_enabled=False))
+    hass.services.async_call.assert_not_called()
+
+
+# -- payload and no-repeat ----------------------------------------------------
+
+
+def test_active_writes_exact_call_and_payload(released):
+    hass = _hass()
+    r = _write(hass, _intent(10.0), _options())
+    assert r.status == "written"
+    hass.services.async_call.assert_awaited_once_with(
+        "easee",
+        "set_circuit_dynamic_limit",
+        {
+            "device_id": DEVICE,
+            "current_p1": 10.0,
+            "current_p2": 10.0,
+            "current_p3": 10.0,
+        },
+        blocking=True,
+    )
+
+
+def test_one_call_per_changed_limit_none_for_unchanged_over_8_cycles(released):
+    hass = _hass()
+    state = EvWriteState()
+    for amps in (10.0, 10.0, 10.0, 12.0, 12.0, 12.0, 8.0, 8.0):
+        _write(hass, _intent(amps), _options(), state=state)
+    sent = [c.args[2]["current_p1"] for c in hass.services.async_call.await_args_list]
+    assert sent == [10.0, 12.0, 8.0]
+    for c in hass.services.async_call.await_args_list:
+        assert set(c.args[2]) == {"device_id", "current_p1", "current_p2", "current_p3"}
+
+
+def test_currents_are_clamped_to_the_configured_maximum(released):
+    hass = _hass()
+    _write(hass, _intent(40.0), _options(ev_max_current_a=16.0))
+    assert hass.services.async_call.await_args.args[2]["current_p2"] == 16.0
+
+
+def test_default_ceiling_applies_without_option(released):
+    hass = _hass()
+    _write(hass, _intent(30.0), _options())
+    assert hass.services.async_call.await_args.args[2]["current_p3"] == 16.0
+
+
+def test_off_intent_after_a_write_sends_zero(released):
+    hass = _hass()
+    state = EvWriteState()
+    _write(hass, _intent(10.0), _options(), state=state)
+    r = _write(hass, _intent(0.0, on=False), _options(), state=state)
+    assert r.status == "written"
+    assert hass.services.async_call.await_args.args[2]["current_p1"] == 0.0
+
+
+def test_off_intent_never_written_leaves_charger_alone(released):
+    hass = _hass()
+    r = _write(hass, _intent(0.0, on=False), _options())
+    assert r.status == "unchanged"
+    hass.services.async_call.assert_not_called()
+
+
+# -- invalid input ------------------------------------------------------------
+
+
+@pytest.mark.parametrize("amps", [math.nan, -1.0, math.inf, None, "10"])
+def test_bad_current_is_invalid_and_sends_nothing(released, amps):
+    hass = _hass()
+    r = _write(hass, SimpleNamespace(on=True, limit_a=amps), _options())
+    assert r.status == "invalid"
+    hass.services.async_call.assert_not_called()
+
+
+@pytest.mark.parametrize("device", [None, "", "  ", 5])
+def test_missing_device_is_invalid(released, device):
+    hass = _hass()
+    r = _write(hass, _intent(10.0), _options(ev_charger_device=device))
+    assert r.status == "invalid"
+    hass.services.async_call.assert_not_called()
+
+
+def test_missing_intent_is_invalid(released):
+    hass = _hass()
+    assert _write(hass, None, _options()).status == "invalid"
+    hass.services.async_call.assert_not_called()
+
+
+@pytest.mark.parametrize("bad", [0, -3, "x", math.nan])
+def test_bad_max_current_option_is_invalid(released, bad):
+    hass = _hass()
+    r = _write(hass, _intent(10.0), _options(ev_max_current_a=bad))
+    assert r.status == "invalid"
+    hass.services.async_call.assert_not_called()
+
+
+# -- failures -----------------------------------------------------------------
+
+
+def test_raising_service_is_recorded_and_state_unchanged(released):
+    hass = _hass()
+    hass.services.async_call.side_effect = RuntimeError("boom")
+    state = EvWriteState()
+    r = _write(hass, _intent(10.0), _options(), state=state)
+    assert r.status == "failed"
+    assert state.last_written is None
+    assert state.last_result is r
+    # no retry loop: one attempt per call, and the next cycle may try again
+    assert hass.services.async_call.await_count == 1
+    hass.services.async_call.side_effect = None
+    assert _write(hass, _intent(10.0), _options(), state=state).status == "written"
+
+
+def test_timeout_is_recorded_and_state_unchanged(released, monkeypatch):
+    monkeypatch.setattr(easee_write, "WRITE_TIMEOUT_S", 0.01)
+    hass = _hass()
+
+    async def slow(*a, **k):
+        await asyncio.sleep(1)
+
+    hass.services.async_call.side_effect = slow
+    state = EvWriteState(last_written=(8.0, 8.0, 8.0))
+    r = _write(hass, _intent(10.0), _options(), state=state)
+    assert r.status == "timeout"
+    assert state.last_written == (8.0, 8.0, 8.0)
+
+
+# -- runner wiring ------------------------------------------------------------
+
+
+def _coordinator(options, mode):
+    coord = MagicMock(spec=AlphaEmsCoordinator)
+    coord.hass = _hass()
+    coord.entry = SimpleNamespace(data={}, options=options)
+    coord.control_mode = mode
+    return coord
+
+
+def _runner(intent):
+    runner = ems_runner.ShadowRunner()
+    runner.ev_shadow = ems_runner.EvShadow(intent, 2.0, 2000.0, None, 1)
+    return runner
+
+
+def test_runner_writes_through_the_gate_and_records_the_result(released):
+    coord = _coordinator(_options(), "active")
+    runner = _runner(_intent(10.0))
+    asyncio.run(runner._write_ev(coord))
+    asyncio.run(runner._write_ev(coord))
+    assert coord.hass.services.async_call.await_count == 1
+    assert runner.ev_write.last_written == (10.0, 10.0, 10.0)
+
+
+def test_runner_default_options_never_call(released):
+    coord = _coordinator({"ev_planning_enabled": True}, "active")
+    runner = _runner(_intent(10.0))
+    asyncio.run(runner._write_ev(coord))
+    coord.hass.services.async_call.assert_not_called()
+
+
+def test_runner_without_shadow_record_does_nothing(released):
+    coord = _coordinator(_options(), "active")
+    runner = ems_runner.ShadowRunner()
+    asyncio.run(runner._write_ev(coord))
+    coord.hass.services.async_call.assert_not_called()
+
+
+def test_runner_never_raises_when_the_write_path_does(released, monkeypatch):
+    monkeypatch.setattr(
+        ems_runner, "async_write_ev_limit", AsyncMock(side_effect=ValueError)
+    )
+    coord = _coordinator(_options(), "active")
+    asyncio.run(_runner(_intent(10.0))._write_ev(coord))
+
+
+# -- config: defaults and upgrade --------------------------------------------
+
+
+def test_existing_entry_without_the_option_stays_off_and_keeps_settings(released):
+    legacy = {
+        "ev_planning_enabled": True,
+        "ev_power_max_w": 7400.0,
+        "ev_charger_entity": "sensor.<charger>_status",
+    }
+    coord = _coordinator(legacy, "active")
+    merged = ems_runner.ev_options(coord)
+    assert merged == legacy  # nothing added or dropped by reading
+    runner = _runner(_intent(10.0))
+    asyncio.run(runner._write_ev(coord))
+    coord.hass.services.async_call.assert_not_called()
+
+
+def test_option_defaults_and_schema():
+    import voluptuous as vol
+
+    from custom_components.alpha_ems_manager import config_flow, const
+
+    assert const.DEFAULT_EV_CONTROL_ENABLED is False
+    assert const.DEFAULT_EV_MAX_CURRENT_A == 16.0
+    schema = config_flow._ev_schema(lambda key, default: default)
+    keys = {str(k): k for k in schema.schema}
+    assert keys["ev_control_enabled"].default() is False
+    assert keys["ev_max_current_a"].default() == 16.0
+    assert isinstance(keys["ev_charger_device"], vol.Optional)
+    assert keys["ev_charger_device"].default is vol.UNDEFINED
+    assert keys["ev_charger_device"].description == {"suggested_value": None}
+
+
+def test_translations_name_the_new_options():
+    import json
+
+    for lang in ("en", "nl"):
+        path = COMPONENT_DIR / "translations" / f"{lang}.json"
+        step = json.loads(path.read_text("utf-8"))["options"]["step"]["ev"]
+        for key in ("ev_control_enabled", "ev_charger_device", "ev_max_current_a"):
+            assert step["data"][key]
+            assert step["data_description"][key]

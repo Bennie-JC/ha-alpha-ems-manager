@@ -127,6 +127,9 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "ev_required_energy_kwh",
         "ev_power_min_w",
         "ev_power_max_w",
+        "ev_control_enabled",
+        "ev_charger_device",
+        "ev_max_current_a",
         "boiler_forecast_enabled",
     ],
     "economics": [

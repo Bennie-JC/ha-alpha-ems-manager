@@ -64,8 +64,11 @@ from .const import (
     CONF_DEVICE_ROLES,
     CONF_ENERGY_PREFILL_SOURCES,
     CONF_ENERGY_TAX_EUR_KWH,
+    CONF_EV_CHARGER_DEVICE,
     CONF_EV_CHARGER_ENTITY,
+    CONF_EV_CONTROL_ENABLED,
     CONF_EV_DEPARTURE_TIME,
+    CONF_EV_MAX_CURRENT_A,
     CONF_EV_PLANNING_ENABLED,
     CONF_EV_POWER_ENTITY,
     CONF_EV_POWER_MAX_W,
@@ -106,7 +109,9 @@ from .const import (
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
     DEFAULT_ENERGY_TAX_EUR_KWH,
+    DEFAULT_EV_CONTROL_ENABLED,
     DEFAULT_EV_DEPARTURE_TIME,
+    DEFAULT_EV_MAX_CURRENT_A,
     DEFAULT_EV_PLANNING_ENABLED,
     DEFAULT_EV_POWER_MAX_W,
     DEFAULT_EV_POWER_MIN_W,
@@ -132,6 +137,7 @@ from .const import (
     MAX_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     MAX_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     MAX_CONTROL_EXPORT_MARGIN_PERCENT,
+    MAX_EV_CURRENT_A,
     MAX_EV_POWER_W,
     MAX_EV_REQUIRED_ENERGY_KWH,
     MAX_GRID_CHARGE_BUDGET_KWH,
@@ -466,6 +472,22 @@ def _ev_schema(
                 CONF_EV_POWER_MAX_W,
                 default=current(CONF_EV_POWER_MAX_W, DEFAULT_EV_POWER_MAX_W),
             ): _number_selector(minimum=0.0, maximum=MAX_EV_POWER_W, step=50, unit="W"),
+            vol.Required(
+                CONF_EV_CONTROL_ENABLED,
+                default=current(CONF_EV_CONTROL_ENABLED, DEFAULT_EV_CONTROL_ENABLED),
+            ): selector.BooleanSelector(),
+            vol.Optional(
+                CONF_EV_CHARGER_DEVICE,
+                description={"suggested_value": current(CONF_EV_CHARGER_DEVICE, None)},
+            ): selector.DeviceSelector(
+                selector.DeviceSelectorConfig(integration="easee")
+            ),
+            vol.Required(
+                CONF_EV_MAX_CURRENT_A,
+                default=current(CONF_EV_MAX_CURRENT_A, DEFAULT_EV_MAX_CURRENT_A),
+            ): _number_selector(
+                minimum=6.0, maximum=MAX_EV_CURRENT_A, step=1, unit="A"
+            ),
             vol.Required(
                 CONF_BOILER_FORECAST_ENABLED,
                 default=current(

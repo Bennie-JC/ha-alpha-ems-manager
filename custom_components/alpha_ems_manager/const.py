@@ -694,6 +694,16 @@ CONF_EV_REQUIRED_ENERGY_KWH: Final = "ev_required_energy_kwh"
 CONF_EV_POWER_MIN_W: Final = "ev_power_min_w"
 CONF_EV_POWER_MAX_W: Final = "ev_power_max_w"
 DEFAULT_EV_PLANNING_ENABLED: Final = False
+#: Release gate of the EV charger write path (``easee_write.py``). Shipped False:
+#: no charger command can be sent until a release flips it on purpose.
+EV_CONTROL_EXECUTION_AVAILABLE: Final = False
+CONF_EV_CONTROL_ENABLED: Final = "ev_control_enabled"
+CONF_EV_CHARGER_DEVICE: Final = "ev_charger_device"
+CONF_EV_MAX_CURRENT_A: Final = "ev_max_current_a"
+DEFAULT_EV_CONTROL_ENABLED: Final = False
+#: Ceiling of each per-phase current written to the charger, in A.
+DEFAULT_EV_MAX_CURRENT_A: Final = 16.0
+MAX_EV_CURRENT_A: Final = 32.0
 DEFAULT_EV_DEPARTURE_TIME: Final = "07:00:00"
 DEFAULT_EV_REQUIRED_ENERGY_KWH: Final = 10.0
 DEFAULT_EV_POWER_MIN_W: Final = 1400.0

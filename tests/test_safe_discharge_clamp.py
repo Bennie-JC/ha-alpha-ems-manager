@@ -1209,7 +1209,7 @@ def test_the_clamp_reaches_no_activity_entry() -> None:
 
 
 def test_the_service_caller_set_did_not_grow() -> None:
-    """Two modules call a service, and neither of them is the clamp."""
+    """Three modules call a service, and none of them is the clamp."""
     import ast
     from pathlib import Path
 
@@ -1225,7 +1225,7 @@ def test_the_service_caller_set_did_not_grow() -> None:
             ):
                 callers.add(path.stem)
 
-    assert callers == {"alphaess_adapter", "solcast_source"}
+    assert callers == {"alphaess_adapter", "solcast_source", "easee_write"}
 
 
 # ===========================================================================

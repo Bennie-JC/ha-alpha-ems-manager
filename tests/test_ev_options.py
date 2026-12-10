@@ -11,8 +11,11 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.const import (
     CONF_BOILER_FORECAST_ENABLED,
+    CONF_EV_CHARGER_DEVICE,
     CONF_EV_CHARGER_ENTITY,
+    CONF_EV_CONTROL_ENABLED,
     CONF_EV_DEPARTURE_TIME,
+    CONF_EV_MAX_CURRENT_A,
     CONF_EV_PLANNING_ENABLED,
     CONF_EV_POWER_MAX_W,
     CONF_EV_POWER_MIN_W,
@@ -25,6 +28,9 @@ EV_KEYS = {
     CONF_EV_PLANNING_ENABLED,
     CONF_BOILER_FORECAST_ENABLED,
     CONF_EV_CHARGER_ENTITY,
+    CONF_EV_CHARGER_DEVICE,
+    CONF_EV_CONTROL_ENABLED,
+    CONF_EV_MAX_CURRENT_A,
     CONF_EV_DEPARTURE_TIME,
     CONF_EV_REQUIRED_ENERGY_KWH,
     CONF_EV_POWER_MIN_W,
@@ -58,6 +64,8 @@ async def test_the_form_shows_defaults_with_planning_off(
         str(k): k.default() for k in schema.schema if k.default is not vol.UNDEFINED
     }
     assert defaults[CONF_EV_PLANNING_ENABLED] is False
+    assert defaults[CONF_EV_CONTROL_ENABLED] is False
+    assert CONF_EV_CHARGER_DEVICE not in defaults
     assert CONF_EV_CHARGER_ENTITY not in defaults
 
 
@@ -89,6 +97,7 @@ async def test_saving_keeps_every_other_key(
     after = setup_integration.options
     assert {k: v for k, v in after.items() if k not in EV_KEYS} == before_options
     assert after[CONF_EV_PLANNING_ENABLED] is True
+    assert after[CONF_EV_CONTROL_ENABLED] is False
     assert after[CONF_EV_POWER_MAX_W] == 7400
     assert dict(setup_integration.data) == before_data
     assert setup_integration.version == 2

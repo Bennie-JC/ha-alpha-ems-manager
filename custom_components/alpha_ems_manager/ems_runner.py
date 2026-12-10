@@ -31,6 +31,7 @@ from .const import (
     DEFAULT_AIRCO_HEAT_BELOW_C,
     DEFAULT_AIRCO_POWER_MAX_KW,
 )
+from .easee_write import EvWriteState, async_write_ev_limit
 from .ems.execution.ev import EvIntent, ev_intent
 from .ems.execution.steering import Steering, parse_steering
 from .ems.execution.translate import ACTION_CHARGE, RowSpec, plan_to_quarter_rows
@@ -777,6 +778,8 @@ class ShadowRunner:
     # Weekly EV insight: one step per planned quarter, newest plan wins.
     ev_steps: deque[EvStep] = field(default_factory=lambda: deque(maxlen=672))
     ev_charger: Any = None
+    #: Last-written charger limit and the result of the last write attempt.
+    ev_write: EvWriteState = field(default_factory=EvWriteState)
     ev_plan_start: datetime | None = None
 
     async def async_run(
@@ -832,6 +835,7 @@ class ShadowRunner:
             except Exception:
                 _LOGGER.debug("Committed-step samples failed", exc_info=True)
         self._record_ev_shadow(coordinator, now, outcome)
+        await self._write_ev(coordinator)
         if outcome.status == STATUS_OK and outcome.plan is not None:
             self._record_ev_week(inputs, outcome.plan, snapshot.prices_start or now)
         return outcome
@@ -997,6 +1001,22 @@ class ShadowRunner:
         except Exception:
             _LOGGER.debug("EV shadow failed", exc_info=True)
             self.ev_shadow = None
+
+    async def _write_ev(self, coordinator: Any) -> None:
+        """Pass the cycle's EV intent to the gated write path; never raises."""
+        shadow = self.ev_shadow
+        if shadow is None:
+            return
+        try:
+            await async_write_ev_limit(
+                coordinator.hass,
+                shadow.intent,
+                ev_options(coordinator),
+                control_mode=coordinator.control_mode,
+                state=self.ev_write,
+            )
+        except Exception:
+            _LOGGER.debug("EV write failed", exc_info=True)
 
     def _ev_shadow(self, now: datetime, outcome: Any) -> EvShadow:
         spec = self._ev_spec

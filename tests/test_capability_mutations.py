@@ -292,7 +292,7 @@ def test_the_probe_still_calls_nothing() -> None:
 
 
 def test_the_service_caller_set_is_unchanged_by_the_fix() -> None:
-    """Still exactly two modules, and still the same two."""
+    """Exactly three modules call a service: the adapter, Solcast and Easee."""
     from pathlib import Path
 
     component = Path("custom_components/alpha_ems_manager")
@@ -302,7 +302,7 @@ def test_the_service_caller_set_is_unchanged_by_the_fix() -> None:
         if "services.async_call" in path.read_text(encoding="utf-8")
     }
 
-    assert callers == {"alphaess_adapter", "solcast_source"}
+    assert callers == {"alphaess_adapter", "solcast_source", "easee_write"}
 
 
 @pytest.mark.parametrize(
