@@ -13,6 +13,7 @@ FALLBACK_REASONS = frozenset(
     {"solver_failed", "solver_timeout", "inputs_missing", "not_configured"}
 )
 BOUND_LABELS = frozenset({"upper-bound", "near-upper-bound"})
+PRICE_SOURCES = frozenset({"supplier", "local_forecast"})
 
 
 def _num(value: Any) -> float | None:
@@ -49,8 +50,27 @@ def _comparison(comparison: Any) -> dict[str, float | None]:
     }
 
 
+def _count(value: Any) -> int | None:
+    ok = isinstance(value, int) and not isinstance(value, bool) and value >= 0
+    return value if ok else None
+
+
+def _price_fill(fill: Any) -> dict[str, Any]:
+    """Counts and a closed enum only: no entity ids, no free text."""
+    get = fill.get if isinstance(fill, dict) else (lambda _key: None)
+    return {
+        "filled_quarters": _count(get("filled_quarters")),
+        "total_quarters": _count(get("total_quarters")),
+        "source": _enum(get("source"), PRICE_SOURCES),
+    }
+
+
 def insight_report(
-    snapshot: Any, comparison: Any, quality: Any, missed: Any
+    snapshot: Any,
+    comparison: Any,
+    quality: Any,
+    missed: Any,
+    price_fill: Any = None,
 ) -> dict[str, Any]:
     """Return the JSON-serialisable insight block."""
 
@@ -79,4 +99,5 @@ def insight_report(
             "lost_eur": _num(getattr(missed, "lost_eur", None)),
             "bound_label": _enum(getattr(missed, "bound_label", None), BOUND_LABELS),
         },
+        "price_fill": _price_fill(price_fill),
     }

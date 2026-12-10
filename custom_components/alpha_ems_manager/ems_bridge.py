@@ -110,6 +110,9 @@ class BridgeSnapshot:
     terminal_enabled: bool = True
     # Shadow-only airco load; None (default) adds no load.
     airco: AircoInputs | None = None
+    # Aligned with ``import_prices``: True for a quarter filled from the local
+    # price forecast, False for a supplier quarter. Empty without prices.
+    price_low_confidence: tuple[bool, ...] = ()
 
 
 @dataclass(frozen=True)

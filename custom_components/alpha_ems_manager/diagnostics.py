@@ -619,6 +619,9 @@ def _insight_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         comparison,
         get("quality"),
         get("missed"),
+        price_fill=getattr(
+            getattr(coordinator, "ems_shadow", None), "price_fill", None
+        ),
     )
 
 

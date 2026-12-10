@@ -216,6 +216,7 @@ def strategy_args(args) -> Namespace:
     dp = argparse.ArgumentParser()
     current_dp.add_cli_args(dp)  # production defaults for the optional current_integration strategy
     return Namespace(rbc_quarters=16, terminal_frac=0.8, lp_window_days=0, lp_commit_days=0, lp_binary=False,
+                     pf_eff_mode="top", pf_bound_gap=1e-9,
                      **vars(dp.parse_args([])))
 
 

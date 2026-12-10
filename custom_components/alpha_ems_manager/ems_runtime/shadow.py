@@ -10,6 +10,7 @@ from homeassistant.helpers import issue_registry as ir
 
 from ..const import CONF_STEERING, DEFAULT_STEERING, DOMAIN, STEERING_EMS_LP
 from ..economic import execution_revision
+from ..ems_runner import apply_strategy
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,6 +44,7 @@ async def live_targets(
         steering = coord.entry.options.get(CONF_STEERING, DEFAULT_STEERING)
         if steering != STEERING_EMS_LP:
             targets = coord.ems_live.select(steering, None, legacy, now)
+            apply_strategy(coord)
             coord._sync_fallback_issues(steering)
             return targets
         # The LP must plan before the targets are published, so it runs here
@@ -52,6 +54,7 @@ async def live_targets(
             outcome = await coord.ems_shadow.async_run(coord, now, view)
         except Exception:
             _LOGGER.debug("live LP planner failed", exc_info=True)
+            apply_strategy(coord, "dp", "runner_error")
             return legacy
         previous = dict(coord._execution_revisions)
         previous.update({i.get("plan_id"): i for i in published_before})
@@ -67,6 +70,7 @@ async def live_targets(
             previous=previous,
             revision=execution_revision,
         )
+        apply_strategy(coord)
         coord._sync_fallback_issues(steering)
         return targets
     except Exception:
