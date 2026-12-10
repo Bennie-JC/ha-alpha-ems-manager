@@ -469,6 +469,9 @@ from .ems_runtime import (
     sync_fallback_issues,
     teach_load,
 )
+from .ems_runtime import (
+    quality as insight_quality,
+)
 from .ems_store import EmsLearnedStore
 from .energy_balance import (
     COHERENCE_UNKNOWN,
@@ -1937,6 +1940,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Legacy baseline P50 per quarter start (UTC) as issued; lets a closed
         # quarter teach the EMS-NG load learner. Lost on restart, never guessed.
         self._ems_issued_load: dict[datetime, float] = {}
+        #: Forecast quality per closed local day (``QualityReport`` objects),
+        #: read by diagnostics; ``_insight_day`` is the newest day seen so far.
+        self.insight_reports: dict[str, Any] = {}
+        self._insight_day: date | None = None
         #: Picks the LP's targets when steering is ``ems_lp``; data only.
         self.ems_live = LiveSelector()
         self.ems_fallback_notices = FallbackNotices()
@@ -8761,6 +8768,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ev_problem = None
 
         if changed:
+            insight_quality.on_ingest(self, max(day for day, _ in stored_quarters), tz)
             self.store.schedule_save()
             self._ems_persist()
             self._schedule_battery_learning()
