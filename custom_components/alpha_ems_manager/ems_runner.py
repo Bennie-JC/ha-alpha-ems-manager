@@ -16,6 +16,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
+from .const import CONF_PV_CURTAIL_SUPPORTED, CONF_STEERING
 from .ems.execution.ev import EvIntent, ev_intent
 from .ems.execution.steering import Steering, parse_steering
 from .ems.execution.translate import ACTION_CHARGE, RowSpec, plan_to_quarter_rows
@@ -41,7 +42,7 @@ from .ems.planner.fallback import RECOVERY_CYCLES, FallbackChain, choose
 from .ems.planner.loop import PlannerLoop, PlannerOutcome
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
 from .ems.tariffs.from_options import options_from_mapping, prices_for_quarters
-from .ems_bridge import OK, BridgeSnapshot, build_problem_inputs
+from .ems_bridge import OK, BridgeSnapshot, build_problem_inputs, entry_options
 from .ems_history import history_from_days, learned_load_series
 from .storage import interval_start_utc
 
@@ -265,6 +266,7 @@ def snapshot_from_refresh(
     ``sources``, when given, receives the chosen ``"load"`` source.
     """
     cfg = coordinator.config
+    options = entry_options(coordinator)
     midnight = interval_start_utc(view.today, 0, view.tz)
     state = getattr(view.plan, "state", None)
     soc = getattr(state, "energy_kwh", None)
@@ -332,6 +334,8 @@ def snapshot_from_refresh(
         pv_forecast=pv,
         import_prices=tuple(imports),
         export_prices=tuple(exports),
+        pv_curtail_supported=options.get(CONF_PV_CURTAIL_SUPPORTED, False) is True,
+        steering=str(parse_steering(options.get(CONF_STEERING))),
     )
 
 

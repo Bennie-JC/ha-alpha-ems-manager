@@ -983,6 +983,11 @@ STEERING_LEGACY_DP: Final = "legacy_dp"
 STEERING_EMS_LP: Final = "ems_lp"
 STEERING_ALPHAESS_OWN: Final = "alphaess_own"
 DEFAULT_STEERING: Final = STEERING_LEGACY_DP
+
+#: The inverter can curtail PV. Read by the shadow LP only (through the bridge),
+#: never by the legacy DP. An entry without the key means off.
+CONF_PV_CURTAIL_SUPPORTED: Final = "pv_curtail_supported"
+DEFAULT_PV_CURTAIL_SUPPORTED: Final = False
 STEERING_OPTIONS: Final = (
     STEERING_LEGACY_DP,
     STEERING_EMS_LP,
