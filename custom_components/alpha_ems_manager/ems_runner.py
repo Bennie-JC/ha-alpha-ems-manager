@@ -42,10 +42,13 @@ from .ems.planner.loop import PlannerLoop, PlannerOutcome
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
 from .ems.tariffs.from_options import options_from_mapping, prices_for_quarters
 from .ems_bridge import OK, BridgeSnapshot, build_problem_inputs
+from .ems_history import history_from_days, learned_load_series
 from .storage import interval_start_utc
 
 _LOGGER = logging.getLogger(__name__)
 _STEP = timedelta(minutes=15)
+LOAD_SOURCE_LEARNED = "learned"
+LOAD_SOURCE_LEGACY = "legacy"
 #: Committed-step samples older than this (against the newest) are dropped.
 _SAMPLE_RETENTION = timedelta(days=3)
 
@@ -225,10 +228,42 @@ def _edge_value(economic: Any) -> float:
     return float(value) if _finite(value) else 0.0
 
 
+def _load_series(
+    coordinator: Any, now: datetime, view: RefreshView, legacy: ForecastSeries | None
+) -> tuple[ForecastSeries | None, str]:
+    """Pick the LP load series: the learned one when usable, else the legacy one."""
+    if legacy is None:
+        return None, LOAD_SOURCE_LEGACY
+    try:
+        state = coordinator.ems_learned.load
+        if not state:
+            return legacy, LOAD_SOURCE_LEGACY
+        history = history_from_days(
+            coordinator.store.learned_days(before=view.today), view.today, view.tz
+        )
+        learned = learned_load_series(state, legacy, history, now, view.tz)
+    except Exception as err:
+        _LOGGER.warning(
+            "EMS learned load forecast failed, using legacy (%s: %s)",
+            type(err).__name__,
+            err,
+        )
+        return legacy, LOAD_SOURCE_LEGACY
+    if learned is None:
+        return legacy, LOAD_SOURCE_LEGACY
+    return learned, LOAD_SOURCE_LEARNED
+
+
 def snapshot_from_refresh(
-    coordinator: Any, now: datetime, view: RefreshView
+    coordinator: Any,
+    now: datetime,
+    view: RefreshView,
+    sources: dict[str, str] | None = None,
 ) -> BridgeSnapshot:
-    """Map the refresh's own results to a snapshot; reads only."""
+    """Map the refresh's own results to a snapshot; reads only.
+
+    ``sources``, when given, receives the chosen ``"load"`` source.
+    """
     cfg = coordinator.config
     midnight = interval_start_utc(view.today, 0, view.tz)
     state = getattr(view.plan, "state", None)
@@ -250,6 +285,9 @@ def snapshot_from_refresh(
             (tomorrow_count, view.forecast_tomorrow),
         ]
     )
+    load, load_source = _load_series(coordinator, now, view, load)
+    if sources is not None:
+        sources["load"] = load_source
     pv = horizon(
         [
             (view.today_interval_count, view.pv_forecasts.get(view.today)),
@@ -320,6 +358,8 @@ class ShadowRunner:
     ev_shadow: EvShadow | None = None
     #: Committed-step samples (dp, lp, baseline) of the last 3 days; in memory.
     committed_samples: list[SequencedSample] = field(default_factory=list)
+    #: ``"learned"`` or ``"legacy"``: where the last LP load series came from.
+    load_source: str | None = None
     _sequence: int = field(default=0, init=False)
     _ev_spec: Any = None
     _ev_cycles: int = 0
@@ -331,7 +371,13 @@ class ShadowRunner:
         self, coordinator: Any, now: datetime, view: RefreshView
     ) -> PlannerOutcome | None:
         """Plan once in shadow; returns the outcome, ``None`` without inputs."""
-        result = build_problem_inputs(snapshot_from_refresh(coordinator, now, view))
+        sources: dict[str, str] = {}
+        snapshot = snapshot_from_refresh(coordinator, now, view, sources)
+        source = sources.get("load")
+        if source != self.load_source:
+            _LOGGER.info("EMS shadow load series source: %s", source)
+        self.load_source = source
+        result = build_problem_inputs(snapshot)
         self.last_reason = result.reason
         if result.reason != OK or result.inputs is None:
             self.ev_reason = None
