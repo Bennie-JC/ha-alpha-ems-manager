@@ -535,3 +535,64 @@ def test_export_target_skips_modelled_price_quarters():
     rows = _solved_rows(1.0)
     export_starts = frozenset(r.start for r in rows if r.action == "export")
     assert ems_runner.lp_export_target(rows, NOW, 0.0, export_starts) is None
+
+
+# --- Charge and export targets of one plan (issue #322) -----------------------
+
+
+def _both_outcome(export_price: float = 1.0, soc0: float = 0.0) -> PlannerOutcome:
+    from custom_components.alpha_ems_manager.ems.optimizer.result import solve_plan
+
+    plan = solve_plan(_export_problem(export_price, 0.0, soc0))
+    return PlannerOutcome(plan=plan, status="ok", solve_ms=5.0, trigger="x")
+
+
+def _select_both(outcome, **kw):
+    selector = ems_runner.LiveSelector()
+    out = selector.select(STEERING_EMS_LP, outcome, LEGACY, NOW, **kw)
+    return selector, out
+
+
+def test_select_publishes_charge_and_export_targets_from_one_solved_plan():
+    selector, out = _select_both(_both_outcome())
+    assert selector.source == "lp"
+    assert [t["intent"] for t in out] == ["grid_charge", "net_export"]
+    assert out[0]["plan_id"] != out[1]["plan_id"]
+
+
+def test_no_quarter_is_executable_in_both_targets():
+    _, out = _select_both(_both_outcome())
+    assert len(out) == 2
+    executable = [
+        {q["start"] for q in t["quarter_schedule"] if not q.get("not_executable")}
+        for t in out
+    ]
+    assert all(executable)
+    assert not executable[0] & executable[1]
+
+
+def test_target_revisions_are_stable_across_identical_refreshes():
+    outcome = _both_outcome()
+    selector = ems_runner.LiveSelector()
+    previous: dict = {}
+    for _ in range(2):
+        out = selector.select(
+            STEERING_EMS_LP,
+            outcome,
+            LEGACY,
+            NOW,
+            revision=execution_revision,
+            previous=previous,
+        )
+        assert [t["revision"] for t in out] == [1, 1]
+        previous = {t["plan_id"]: t for t in out}
+
+
+def test_export_only_plan_gives_one_export_target():
+    _, out = _select_both(_both_outcome(soc0=5.0), allow_grid_charging=False)
+    assert [t["intent"] for t in out] == ["net_export"]
+
+
+def test_rest_plan_with_neither_target_gives_an_empty_tuple():
+    selector, out = _select_both(_both_outcome(0.0, 0.0), allow_grid_charging=False)
+    assert out == () and selector.source == "lp"
