@@ -15,6 +15,7 @@ from typing import Literal
 from ..optimizer.result import PlanResult
 from .accounting import NetReturn
 from .explain import Action, Explanation, _action, explain_step
+from .start_advice import StartAdvice
 
 Strategy = Literal["lp", "dp", "native", "off"]
 
@@ -35,6 +36,10 @@ class InsightSnapshot:
     #: Components behind the two totals, when the accounting provides them.
     net_today: NetReturn | None = None
     net_month: NetReturn | None = None
+    #: Advisory cheapest start window of one deferrable appliance; advice only.
+    start_advice: StartAdvice | None = None
+    #: Absolute start of that window (tz-aware); ``None`` without a plan start.
+    start_advice_at: datetime | None = None
 
 
 def build_snapshot(
@@ -49,6 +54,7 @@ def build_snapshot(
     solve_time_ms: float | None,
     net_today_eur: float | None,
     net_month_eur: float | None,
+    start_advice: StartAdvice | None = None,
 ) -> InsightSnapshot:
     """Build the snapshot; step 0 of ``result`` is the current quarter.
 
@@ -64,6 +70,13 @@ def build_snapshot(
         "net_today_eur": net_today_eur,
         "net_month_eur": net_month_eur,
     }
+    advice_at = (
+        None
+        if plan_start is None or start_advice is None
+        else plan_start + start_advice.start_step * timedelta(hours=step_h)
+    )
+    common["start_advice"] = start_advice
+    common["start_advice_at"] = advice_at
     if result is None or not result.steps:
         return InsightSnapshot(None, None, None, None, None, None, **common)
     horizon_h = len(result.steps) * step_h

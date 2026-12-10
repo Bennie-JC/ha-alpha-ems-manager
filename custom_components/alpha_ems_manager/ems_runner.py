@@ -36,11 +36,13 @@ from .ems.execution.steering import Steering, parse_steering
 from .ems.execution.translate import ACTION_CHARGE, RowSpec, plan_to_quarter_rows
 from .ems.forecast.device_roles import resolve_device_roles
 from .ems.forecast.price import PriceForecaster
+from .ems.forecast.run_profile import learn_run_profile
 from .ems.forecast.types import ForecastSeries
 from .ems.insight.accounting import StepFlow, aggregate
 from .ems.insight.comparison import Comparison
 from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metrics
 from .ems.insight.snapshot import build_snapshot
+from .ems.insight.start_advice import StartAdvice, best_start_window
 from .ems.optimizer.result import solve_plan
 from .ems.planner.committed import (
     CommittedInputs,
@@ -691,6 +693,49 @@ def _apply_totals(coordinator: Any, today: float | None, month: float | None) ->
         coordinator.insight = replace(current, net_today_eur=today, net_month_eur=month)
 
 
+#: A quarter of the deferrable sub-meter above this many kWh counts as running.
+START_ADVICE_THRESHOLD_KWH = 0.05
+#: The device role whose learned run profile the start advice is for.
+START_ADVICE_ROLE = "deferrable"
+
+
+def _deferrable_days(coordinator: Any, role: str) -> list[float | None]:
+    """One quarterly series of ``role`` from the stored days, oldest first.
+
+    A missing day breaks the series with a ``None`` so no run spans it.
+    """
+    days = coordinator.store.days
+    series: list[float | None] = []
+    previous: date | None = None
+    for day in sorted(days):
+        values = getattr(days[day], "role_kwh", {}).get(role)
+        if not values:
+            continue
+        if previous is not None and day - previous != timedelta(days=1):
+            series.append(None)
+        series.extend(values)
+        previous = day
+    return series
+
+
+def _start_advice(coordinator: Any, prices: Any) -> StartAdvice | None:
+    """Cheapest start window for the learned run profile; never raises.
+
+    Index 0 of ``prices`` is the current quarter, so ``now`` is 0.
+    """
+    try:
+        series = _deferrable_days(coordinator, START_ADVICE_ROLE)
+        profile = learn_run_profile(
+            series, start_threshold_kwh=START_ADVICE_THRESHOLD_KWH
+        )
+        if profile is None:
+            return None
+        return best_start_window(profile.shape_kwh, list(prices), range(len(prices)), 0)
+    except Exception:
+        _LOGGER.debug("Start advice failed", exc_info=True)
+        return None
+
+
 @dataclass
 class ShadowRunner:
     """Holds the planner loop, the last outcome and the solve timings."""
@@ -859,6 +904,7 @@ class ShadowRunner:
                 solve_time_ms=outcome.solve_ms,
                 net_today_eur=today,
                 net_month_eur=month,
+                start_advice=_start_advice(coordinator, problem.import_price),
             )
         except Exception:
             _LOGGER.debug("Insight snapshot failed", exc_info=True)

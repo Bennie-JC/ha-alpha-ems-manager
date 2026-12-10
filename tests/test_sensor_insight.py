@@ -59,13 +59,14 @@ def _sensor(key: str, insight, plan=None) -> AlphaEmsSensor:
     coordinator = SimpleNamespace(
         insight=insight,
         battery_plan=plan,
+        last_update_success=True,
         entry=SimpleNamespace(entry_id="e1", title="t"),
     )
     return AlphaEmsSensor(coordinator, NG[key])
 
 
-def test_eleven_unique_sensors() -> None:
-    assert len(NG) == 11
+def test_twelve_unique_sensors() -> None:
+    assert len(NG) == 12
     ids = {_sensor(k, None).unique_id for k in NG}
     assert ids == {f"e1_{k}" for k in NG}
 
@@ -190,6 +191,32 @@ def test_last_reset_is_local_midnight(ams_tz, now_utc, day, month) -> None:
     assert today == day and this_month == month
     assert today.utcoffset() == day.utcoffset()
     assert this_month.utcoffset() == month.utcoffset()
+
+
+def test_start_advice_sensor_state_attributes_and_availability() -> None:
+    from datetime import timedelta
+
+    from custom_components.alpha_ems_manager.ems.insight.start_advice import (
+        StartAdvice,
+    )
+
+    t0 = datetime(2026, 1, 1, 12, 0, tzinfo=AMS)
+    advice = StartAdvice(4, 6, 0.2, 0.4)
+    snap = _snapshot(start_advice=advice, start_advice_at=t0 + timedelta(minutes=60))
+    s = _sensor("ng_start_advice_time", snap)
+    assert s.native_value == t0 + timedelta(minutes=60)
+    attrs = s.extra_state_attributes
+    assert attrs["end"] == t0 + timedelta(minutes=90)
+    assert attrs["cost_eur"] == 0.2 and attrs["saving_eur"] == 0.4
+    assert s.available is True
+    assert s.entity_description.device_class == SensorDeviceClass.TIMESTAMP
+    assert s.entity_description.entity_category == EntityCategory.DIAGNOSTIC
+    assert s.unique_id == "e1_ng_start_advice_time"
+    for snap in (None, _snapshot()):
+        gone = _sensor("ng_start_advice_time", snap)
+        assert gone.available is False
+        assert gone.native_value is None
+        assert gone.extra_state_attributes == {}
 
 
 def _wear_snapshot(throughput):

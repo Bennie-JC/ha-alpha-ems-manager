@@ -151,6 +151,7 @@ from .const import (
     SENSOR_NG_PLAN_HORIZON,
     SENSOR_NG_PLAN_NET_COST,
     SENSOR_NG_SOLVE_TIME,
+    SENSOR_NG_START_ADVICE_TIME,
     SENSOR_NG_THROUGHPUT_TODAY,
 )
 from .coordinator import AlphaEmsCoordinator, grid_purchase_blocks
@@ -173,7 +174,7 @@ _LOGGER = logging.getLogger(__name__)
 class AlphaEmsSensorDescription(SensorEntityDescription):
     """Describes one Alpha EMS sensor and how to derive it."""
 
-    value_fn: Callable[[AlphaEmsCoordinator], float | int | str | None]
+    value_fn: Callable[[AlphaEmsCoordinator], float | int | str | datetime | None]
     attributes_fn: Callable[[AlphaEmsCoordinator], dict[str, Any]] | None = None
     #: Optional, and set on exactly one sensor. Given the previous entry, returns
     #: the Activity line this refresh deserves -- or ``None``, which is the
@@ -186,6 +187,8 @@ class AlphaEmsSensorDescription(SensorEntityDescription):
     #: Optional. Home Assistant reads ``last_reset`` from the entity, so the
     #: description carries the hook; only the insight net-return sensors set it.
     last_reset_fn: Callable[[AlphaEmsCoordinator], datetime | None] | None = None
+    #: Optional. When set and false, the entity is unavailable (not just unknown).
+    available_fn: Callable[[AlphaEmsCoordinator], bool] | None = None
 
 
 def _insight(coordinator: AlphaEmsCoordinator) -> Any:
@@ -249,6 +252,29 @@ def _ng_net_return_attributes(
         }
 
     return attributes
+
+
+def _ng_start_advice_available(coordinator: AlphaEmsCoordinator) -> bool:
+    snapshot = _insight(coordinator)
+    return (
+        snapshot is not None
+        and snapshot.start_advice is not None
+        and snapshot.start_advice_at is not None
+    )
+
+
+def _ng_start_advice_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    snapshot = _insight(coordinator)
+    advice = None if snapshot is None else snapshot.start_advice
+    start = None if snapshot is None else snapshot.start_advice_at
+    if advice is None or start is None:
+        return {}
+    length = advice.end_step - advice.start_step
+    return {
+        "end": start + length * timedelta(minutes=15),
+        "cost_eur": advice.cost_eur,
+        "saving_eur": advice.saving_eur,
+    }
 
 
 def _ng_throughput_today(coordinator: AlphaEmsCoordinator) -> float | None:
@@ -2318,6 +2344,16 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         last_reset_fn=_ng_last_reset(True),
     ),
     AlphaEmsSensorDescription(
+        key=SENSOR_NG_START_ADVICE_TIME,
+        name="Start advice",
+        icon="mdi:clock-start",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_ng_field("start_advice_at"),
+        attributes_fn=_ng_start_advice_attributes,
+        available_fn=_ng_start_advice_available,
+    ),
+    AlphaEmsSensorDescription(
         key=SENSOR_NG_THROUGHPUT_TODAY,
         name="Throughput today",
         icon="mdi:battery-sync",
@@ -2384,7 +2420,13 @@ class AlphaEmsSensor(CoordinatorEntity[AlphaEmsCoordinator], SensorEntity):
         )
 
     @property
-    def native_value(self) -> float | int | str | None:
+    def available(self) -> bool:
+        """Return whether the sensor has a value to show."""
+        fn = self.entity_description.available_fn
+        return super().available and (fn is None or fn(self.coordinator))
+
+    @property
+    def native_value(self) -> float | int | str | datetime | None:
         """Return the current sensor value."""
         return self.entity_description.value_fn(self.coordinator)
 
