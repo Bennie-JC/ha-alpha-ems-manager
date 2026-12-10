@@ -295,3 +295,19 @@ async def test_the_download_survives_a_day_with_no_forecast_built(
 
     assert price["tomorrow"]["available"] is False
     assert price["tomorrow"]["unavailable_reason"] == REASON_NOT_BUILT
+
+
+async def test_price_block_reports_tariff_rules(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
+) -> None:
+    """The tariff rules flag sits nested in the price block."""
+    coordinator = setup_integration.runtime_data
+    await drive(coordinator, hour=9)
+
+    price = await download(hass, setup_integration)
+
+    rules = price["tariff_rules"]
+    assert set(rules) == {"rules_from_set", "missing", "warn_from"}
+    assert rules["warn_from"] == "2026-12-01"
+    assert isinstance(rules["missing"], bool)
+    assert rules["rules_from_set"] is False

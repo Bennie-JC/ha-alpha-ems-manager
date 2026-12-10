@@ -64,6 +64,7 @@ from .const import (
     CONF_DEVICE_ROLES,
     CONF_ENERGY_PREFILL_SOURCES,
     CONF_ENERGY_TAX_EUR_KWH,
+    CONF_ENERGY_TAX_TABLE,
     CONF_EV_CHARGER_DEVICE,
     CONF_EV_CHARGER_ENTITY,
     CONF_EV_CONTROL_ENABLED,
@@ -88,6 +89,11 @@ from .const import (
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
     CONF_PV_CURTAIL_SUPPORTED,
     CONF_PV_POWER_ENTITY,
+    CONF_SCHEDULE_CHARGE_START,
+    CONF_SCHEDULE_CHARGE_STOP,
+    CONF_SCHEDULE_DISCHARGE_START,
+    CONF_SCHEDULE_DISCHARGE_STOP,
+    CONF_SCHEDULE_ENABLED,
     CONF_SELECTED_SOLCAST_SITE_IDS,
     CONF_SOLCAST_ENTRY_ID,
     CONF_STEERING,
@@ -109,6 +115,7 @@ from .const import (
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
     DEFAULT_ENERGY_TAX_EUR_KWH,
+    DEFAULT_ENERGY_TAX_TABLE,
     DEFAULT_EV_CONTROL_ENABLED,
     DEFAULT_EV_DEPARTURE_TIME,
     DEFAULT_EV_MAX_CURRENT_A,
@@ -154,6 +161,7 @@ from .const import (
     MIN_MINIMUM_TRADE_GAIN_EUR,
     STEERING_OPTIONS,
 )
+from .ems.tariffs import parse_tax_table
 from .ems.tariffs.from_options import options_from_mapping
 from .energy_adapter import async_read_energy_prefs
 from .solcast_source import discover as discover_solcast
@@ -272,6 +280,11 @@ _EXPORT_MARGIN_SELECTOR = _number_selector(
 )
 
 
+_SCHEDULE_TIME_SELECTOR = selector.EntitySelector(
+    selector.EntitySelectorConfig(domain=["input_datetime", "time"])
+)
+
+
 def _control_schema(
     current: Callable[[str, Any], Any],
 ) -> vol.Schema:
@@ -354,6 +367,26 @@ def _control_schema(
                 selector.EntitySelectorConfig(domain=Platform.SENSOR)
             ),
             vol.Required(
+                CONF_SCHEDULE_ENABLED,
+                default=bool(current(CONF_SCHEDULE_ENABLED, False)),
+            ): selector.BooleanSelector(),
+            vol.Optional(
+                CONF_SCHEDULE_CHARGE_START,
+                description={"suggested_value": current(CONF_SCHEDULE_CHARGE_START)},
+            ): _SCHEDULE_TIME_SELECTOR,
+            vol.Optional(
+                CONF_SCHEDULE_CHARGE_STOP,
+                description={"suggested_value": current(CONF_SCHEDULE_CHARGE_STOP)},
+            ): _SCHEDULE_TIME_SELECTOR,
+            vol.Optional(
+                CONF_SCHEDULE_DISCHARGE_START,
+                description={"suggested_value": current(CONF_SCHEDULE_DISCHARGE_START)},
+            ): _SCHEDULE_TIME_SELECTOR,
+            vol.Optional(
+                CONF_SCHEDULE_DISCHARGE_STOP,
+                description={"suggested_value": current(CONF_SCHEDULE_DISCHARGE_STOP)},
+            ): _SCHEDULE_TIME_SELECTOR,
+            vol.Required(
                 CONF_AIRCO_POWER_MAX_KW,
                 default=current(CONF_AIRCO_POWER_MAX_KW, DEFAULT_AIRCO_POWER_MAX_KW),
             ): _number_selector(
@@ -377,6 +410,10 @@ def _control_schema(
 _AIRCO_OPTIONAL_ENTITY_KEYS = (
     CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY,
     CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY,
+    CONF_SCHEDULE_CHARGE_START,
+    CONF_SCHEDULE_CHARGE_STOP,
+    CONF_SCHEDULE_DISCHARGE_START,
+    CONF_SCHEDULE_DISCHARGE_STOP,
 )
 
 _TRADE_GAIN_SELECTOR = _number_selector(
@@ -606,6 +643,10 @@ def _economics_schema(
                     CONF_EXPORT_TAX_REFUND_EUR_KWH, DEFAULT_EXPORT_TAX_REFUND_EUR_KWH
                 ),
             ): _TARIFF_PRICE_SELECTOR,
+            vol.Optional(
+                CONF_ENERGY_TAX_TABLE,
+                default=current(CONF_ENERGY_TAX_TABLE, DEFAULT_ENERGY_TAX_TABLE),
+            ): selector.TextSelector(selector.TextSelectorConfig(multiline=True)),
         }
     )
 
@@ -618,6 +659,10 @@ def _validate_tariff(user_input: dict[str, Any]) -> dict[str, str]:
             date.fromisoformat(raw_date)
         except ValueError:
             return {"base": "invalid_date"}
+    try:
+        parse_tax_table(user_input.get(CONF_ENERGY_TAX_TABLE))
+    except ValueError:
+        return {"base": "invalid_tax_table"}
     try:
         # A probe date makes the parser validate the numbers even when the
         # feature is off (empty date), so a bad tax is never stored.

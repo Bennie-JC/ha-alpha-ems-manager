@@ -5,6 +5,7 @@ Pure Python, no Home Assistant imports.
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -12,6 +13,21 @@ from datetime import date, datetime, tzinfo
 from typing import Any
 
 from .model import TariffRules, quarter_prices
+
+#: From this local date an empty ``tariff_rules_from`` is worth a warning: the
+#: 2027 rules start soon and without the option the supplier prices stay as is.
+TARIFF_RULES_WARN_FROM = date(2026, 12, 1)
+
+
+def tariff_rules_missing(raw_rules_from: Any, now_local_date: date) -> bool:
+    """True when the option is unset and ``now_local_date`` is on/after the warn date.
+
+    A set option is never missing, even when malformed: the form validates it.
+    The caller passes the local date; there is no clock in here.
+    """
+    if raw_rules_from is not None and str(raw_rules_from).strip():
+        return False
+    return now_local_date >= TARIFF_RULES_WARN_FROM
 
 
 @dataclass(frozen=True)
@@ -27,6 +43,60 @@ class TariffOptions:
     rules_from: date | None = None
     energy_tax_eur_kwh: float = 0.0
     export_tax_refund_eur_kwh: float = 0.0
+    energy_tax_table: tuple[tuple[date, float], ...] = ()
+
+
+def parse_tax_table(raw: Any) -> tuple[tuple[date, float], ...]:
+    """Parse a dated energy tax table: ``[["2026-01-01", 0.0916], ...]``.
+
+    ``raw`` is a JSON text (or an already decoded list). None or an empty string
+    gives no table. Rows must be strictly ascending by date; values finite and
+    >= 0. Raises ValueError on anything else, never sorts silently.
+    """
+    if raw is None:
+        return ()
+    if isinstance(raw, str):
+        if not raw.strip():
+            return ()
+        try:
+            raw = json.loads(raw)
+        except ValueError as err:
+            raise ValueError(f"energy_tax_table must be valid JSON: {err}") from err
+    if not isinstance(raw, (list, tuple)):
+        raise ValueError("energy_tax_table must be a list of [date, value] rows")
+    rows: list[tuple[date, float]] = []
+    for row in raw:
+        if not isinstance(row, (list, tuple)) or len(row) != 2:
+            raise ValueError(f"energy_tax_table row must be [date, value], got {row!r}")
+        raw_day, raw_value = row
+        if not isinstance(raw_day, str):
+            raise ValueError(f"energy_tax_table date must be a string, got {raw_day!r}")
+        try:
+            day = date.fromisoformat(raw_day)
+        except ValueError as err:
+            raise ValueError(
+                f"energy_tax_table date must be an ISO date, got {raw_day!r}"
+            ) from err
+        if raw_value is None or raw_value == "":
+            raise ValueError(f"energy_tax_table value is missing in {row!r}")
+        value = _non_negative({"energy_tax_table": raw_value}, "energy_tax_table")
+        if rows and day <= rows[-1][0]:
+            raise ValueError(
+                f"energy_tax_table dates must be strictly ascending, got {raw_day!r}"
+            )
+        rows.append((day, value))
+    return tuple(rows)
+
+
+def tax_at(options: TariffOptions, local_date: date) -> float:
+    """Energy tax valid on ``local_date``: last row on or before it, else flat."""
+    tax = options.energy_tax_eur_kwh
+    for valid_from, value in options.energy_tax_table:
+        if valid_from <= local_date:
+            tax = value
+        else:
+            break
+    return tax
 
 
 def _non_negative(opts: Mapping[str, Any], key: str) -> float:
@@ -67,6 +137,24 @@ def options_from_mapping(opts: Mapping[str, Any]) -> TariffOptions | None:
         rules_from=rules_from,
         energy_tax_eur_kwh=_non_negative(opts, "energy_tax_eur_kwh"),
         export_tax_refund_eur_kwh=_non_negative(opts, "export_tax_refund_eur_kwh"),
+        energy_tax_table=parse_tax_table(opts.get("energy_tax_table")),
+    )
+
+
+def options_from_config(cfg: Any) -> TariffOptions | None:
+    """The tariff options of a config object, None when not configured.
+
+    Reads attributes with defaults, so a partial object works.
+    """
+    return options_from_mapping(
+        {
+            "tariff_rules_from": getattr(cfg, "tariff_rules_from", ""),
+            "energy_tax_eur_kwh": getattr(cfg, "energy_tax_eur_kwh", None),
+            "export_tax_refund_eur_kwh": getattr(
+                cfg, "export_tax_refund_eur_kwh", None
+            ),
+            "energy_tax_table": getattr(cfg, "energy_tax_table", ""),
+        }
     )
 
 
@@ -81,25 +169,66 @@ def prices_for_quarters(
         raise ValueError("market and starts must have the same length")
     if options.rules_from is None:
         raise ValueError("options.rules_from must be set")
-    pre = TariffRules(energy_tax=options.energy_tax_eur_kwh, netting=True)
-    post = TariffRules(
-        energy_tax=options.energy_tax_eur_kwh,
-        netting=False,
-        export_tax_refund=options.export_tax_refund_eur_kwh,
-    )
+    rules_from = options.rules_from
     imports: list[float] = []
     exports: list[float] = []
+
+    def segment(k: int) -> tuple[bool, float]:
+        local = starts[k].astimezone(tz).date()
+        return local >= rules_from, tax_at(options, local)
+
     i = 0
     n = len(market)
     while i < n:
-        is_post = starts[i].astimezone(tz).date() >= options.rules_from
-        j = i
-        while (
-            j < n and (starts[j].astimezone(tz).date() >= options.rules_from) == is_post
-        ):
+        key = segment(i)
+        j = i + 1
+        while j < n and segment(j) == key:
             j += 1
-        imp, exp = quarter_prices(market[i:j], post if is_post else pre)
+        is_post, tax = key
+        if is_post:
+            rules = TariffRules(
+                energy_tax=tax,
+                netting=False,
+                export_tax_refund=options.export_tax_refund_eur_kwh,
+            )
+        else:
+            rules = TariffRules(energy_tax=tax, netting=True)
+        imp, exp = quarter_prices(market[i:j], rules)
         imports.extend(imp)
         exports.extend(exp)
         i = j
     return imports, exports
+
+
+def priced_intervals(
+    market: Sequence[float | None],
+    starts: Sequence[datetime],
+    options: TariffOptions | None,
+    tz: tzinfo,
+    fallback_import: Sequence[float | None],
+    fallback_export: Sequence[float | None],
+) -> tuple[list[float | None], list[float | None]]:
+    """The one price adapter shared by the LP and the accounting.
+
+    Without options the fallback sequences come back unchanged. With options
+    every interval that has a market price is priced by ``prices_for_quarters``;
+    an interval without one keeps its fallback value (a hole stays a hole).
+    """
+    if not (len(market) == len(starts) == len(fallback_import) == len(fallback_export)):
+        raise ValueError("market, starts and fallbacks must have the same length")
+    if options is None:
+        return list(fallback_import), list(fallback_export)
+    known = [i for i, m in enumerate(market) if m is not None]
+    out_imp = list(fallback_import)
+    out_exp = list(fallback_export)
+    if not known:
+        return out_imp, out_exp
+    new_imp, new_exp = prices_for_quarters(
+        [market[i] for i in known],  # type: ignore[misc]
+        [starts[i] for i in known],
+        options,
+        tz,
+    )
+    for k, i in enumerate(known):
+        out_imp[i], out_exp[i] = new_imp[k], new_exp[k]
+    return out_imp, out_exp

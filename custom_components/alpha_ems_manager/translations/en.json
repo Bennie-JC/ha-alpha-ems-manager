@@ -115,6 +115,7 @@
       "ev_power_min_above_max": "The minimum charge power cannot be higher than the maximum.",
       "invalid_date": "Enter the date as YYYY-MM-DD, or leave it empty.",
       "invalid_tax": "Taxes must be finite numbers of zero or more.",
+      "invalid_tax_table": "The energy tax table must be a JSON list of [date, value] rows with strictly ascending ISO dates and values of zero or more.",
       "airco_cool_below_heat": "The cooling temperature cannot be lower than the heating temperature."
     },
     "step": {
@@ -198,6 +199,11 @@
           "airco_planning_enabled": "Plan the airco (shadow)",
           "airco_outdoor_temperature_entity": "Airco outdoor temperature entity",
           "airco_indoor_temperature_entity": "Airco indoor temperature entity",
+          "schedule_enabled": "Report inverter time schedule as conflict",
+          "schedule_charge_start": "Schedule charge start entity",
+          "schedule_charge_stop": "Schedule charge stop entity",
+          "schedule_discharge_start": "Schedule discharge start entity",
+          "schedule_discharge_stop": "Schedule discharge stop entity",
           "airco_power_max_kw": "Airco maximum electrical power",
           "airco_heat_below_c": "Heat below outdoor temperature",
           "airco_cool_above_c": "Cool above outdoor temperature"
@@ -211,6 +217,11 @@
           "airco_planning_enabled": "Off by default. Adds the airco to the shadow plan only; nothing is ever sent to the airco. Needs a local outdoor temperature entity.",
           "airco_outdoor_temperature_entity": "A local sensor or weather entity with the outdoor temperature. Read locally, no external service. Default empty.",
           "airco_indoor_temperature_entity": "Optional indoor temperature sensor. Without it the plan starts from 22 °C.",
+          "schedule_enabled": "Off by default. When on, an active charge or discharge window of the inverter makes Alpha EMS stand down. Read only.",
+          "schedule_charge_start": "Time or input_datetime entity with the start of the inverter charge window.",
+          "schedule_charge_stop": "Time or input_datetime entity with the end of the inverter charge window.",
+          "schedule_discharge_start": "Time or input_datetime entity with the start of the inverter discharge window.",
+          "schedule_discharge_stop": "Time or input_datetime entity with the end of the inverter discharge window.",
           "airco_power_max_kw": "Maximum electrical power of the airco in kW (0.5 to 10, default 2.0).",
           "airco_heat_below_c": "The airco heats when the outdoor temperature is below this value (default 14 °C).",
           "airco_cool_above_c": "The airco cools when the outdoor temperature is above this value (default 18 °C). Must not be below the heating value; in between the airco is idle."
@@ -231,7 +242,8 @@
           "battery_investment_date": "Purchase date",
           "tariff_rules_from": "Tariff rules from (date)",
           "energy_tax_eur_kwh": "Energy tax (EUR/kWh)",
-          "export_tax_refund_eur_kwh": "Export tax refund (EUR/kWh)"
+          "export_tax_refund_eur_kwh": "Export tax refund (EUR/kWh)",
+          "energy_tax_table": "Energy tax table (dated, JSON)"
         },
         "data_description": {
           "minimum_trade_gain_eur": "How much a single charge or discharge has to earn before it is worth planning, in euros. Charged once per stretch of one action, not per kilowatt-hour, which is what stops a plan full of two-cent trades that wear the battery for nothing. Zero means take every trade the prices justify. This is not a wear model: it is your answer to \"how small is too small\". Charging to protect the reserve ignores it, because keeping the house supplied is not a trade -- and so does your own solar entering the battery, because nobody chose to do that.",
@@ -245,7 +257,8 @@
           "battery_investment_date": "When the battery was bought. Used only to say what period the cumulative figure covers: if it predates the first day this integration has authoritative accounting for, the total is still published -- it is a true measurement of the days it does cover -- and the sensor reports that the lifetime history is incomplete rather than implying benefit was measured before it was. The gap is never estimated.",
           "tariff_rules_from": "Date (YYYY-MM-DD) from which the 2027 tariff rules apply; before it, netting is used. Leave empty to switch the tariff rules off.",
           "energy_tax_eur_kwh": "Energy tax per kWh, excl. VAT. Zero by default.",
-          "export_tax_refund_eur_kwh": "Flat refund per exported kWh, applied on or after the date above. Zero by default."
+          "export_tax_refund_eur_kwh": "Flat refund per exported kWh, applied on or after the date above. Zero by default.",
+          "energy_tax_table": "Optional. Your own assumption, not an official figure: a JSON list of [valid-from date, EUR/kWh excl. VAT] rows in ascending date order, for example [[\"2026-01-01\", 0.0916], [\"2027-01-01\", 0.0880]] (invented values). Each quarter uses the row valid on its local date; before the first row the flat energy tax above applies. Leave empty for no table."
         }
       },
       "ev": {

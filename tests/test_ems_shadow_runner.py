@@ -11,6 +11,8 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from custom_components.alpha_ems_manager import ems_runner
 from custom_components.alpha_ems_manager.coordinator import (
     AlphaEmsCoordinator,
@@ -182,6 +184,26 @@ def test_tariff_options_set_rebuild_prices_from_the_market_price():
     assert snap.import_prices != base.import_prices
 
 
+def test_tariff_options_passes_the_table():
+    table = '[["2027-01-01", 0.2]]'
+    opts = ems_runner._tariff_options(
+        SimpleNamespace(
+            **{**CONFIG_FIELDS, "tariff_rules_from": "2026-01-01"},
+            energy_tax_table=table,
+        )
+    )
+    assert opts is not None
+    assert [v for _, v in opts.energy_tax_table] == [0.2]
+
+
+def test_tariff_options_without_table_attribute():
+    opts = ems_runner._tariff_options(
+        SimpleNamespace(**{**CONFIG_FIELDS, "tariff_rules_from": "2026-01-01"})
+    )
+    assert opts is not None
+    assert opts.energy_tax_table == ()
+
+
 def test_tariff_options_keep_finished_price_without_market_price():
     view = _view()
     day = view.price_forecasts[TODAY]
@@ -317,3 +339,40 @@ def test_default_runner_solves_the_refresh_view_with_the_real_lp():
     out = asyncio.run(coord.ems_shadow.async_run(coord, NOW, _view()))
     assert out is not None and out.status == "ok"
     assert out.plan is not None
+
+
+def test_tariff_prices_uses_the_adapter():
+    from custom_components.alpha_ems_manager.ems.tariffs import (
+        options_from_config,
+        priced_intervals,
+    )
+
+    cfg = SimpleNamespace(
+        **{
+            **CONFIG_FIELDS,
+            "tariff_rules_from": "2027-01-01",
+            "energy_tax_eur_kwh": 0.088,
+        }
+    )
+    first = datetime(2027, 1, 1, tzinfo=TZ).astimezone(ems_runner.UTC)
+    starts = [first + timedelta(minutes=15 * i) for i in range(3)]
+    market = [0.05, None, 0.05]
+    by_start = {
+        at: SimpleNamespace(market_price_eur_kwh=m)
+        for at, m in zip(starts, market, strict=True)
+    }
+    finished_imp, finished_exp = [0.3, 0.4, 0.5], [0.1, 0.2, 0.3]
+    imp, exp = ems_runner._tariff_prices(
+        cfg,
+        SimpleNamespace(tz=TZ),
+        first,
+        by_start,
+        finished_imp,
+        finished_exp,
+    )
+    assert imp[0] == pytest.approx(0.18513, abs=1e-9)
+    assert exp[0] == pytest.approx(0.0682, abs=1e-9)
+    assert (imp[1], exp[1]) == (0.4, 0.2)
+    assert (imp, exp) == priced_intervals(
+        market, starts, options_from_config(cfg), TZ, finished_imp, finished_exp
+    )

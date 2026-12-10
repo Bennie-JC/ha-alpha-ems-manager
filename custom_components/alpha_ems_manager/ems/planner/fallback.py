@@ -70,15 +70,15 @@ def choose(
         streak = int(ok_streak)
     except (TypeError, ValueError):
         streak = 0
-    if status == "ok" and streak >= RECOVERY_CYCLES:
+    if status in ("ok", "idle") and streak >= RECOVERY_CYCLES:
         return Choice("lp", FallbackReason.LP_OK)
     if not dp_available:
         return Choice("alphaess_own", FallbackReason.DP_UNAVAILABLE)
-    if status == "ok":
+    if status in ("ok", "idle"):
         return Choice("dp", FallbackReason.LP_RECOVERING)
     if lp is None:
         return Choice("dp", FallbackReason.LP_MISSING)
-    # Unknown or idle statuses count as an LP error: the DP steers.
+    # Unknown statuses count as an LP error: the DP steers.
     return Choice("dp", _FAILURE_REASONS.get(str(status), FallbackReason.LP_ERROR))
 
 
@@ -88,6 +88,7 @@ class FallbackChain:
     def __init__(self) -> None:
         # Starts healthy so a working LP steers from the first cycle.
         self.ok_streak = RECOVERY_CYCLES
+        self._seen_ok = False
 
     def update(
         self,
@@ -95,8 +96,15 @@ class FallbackChain:
         lp: PlannerOutcome | None,
         dp_available: bool,
     ) -> Choice:
-        if _lp_status(lp) == "ok":
+        status = _lp_status(lp)
+        if status == "ok":
+            self._seen_ok = True
             self.ok_streak = min(self.ok_streak + 1, RECOVERY_CYCLES)
+        elif status == "idle":
+            # Neutral: no solve happened, keep the streak. Without a prior ok
+            # there is nothing to stay neutral about, so treat it as missing.
+            if not self._seen_ok:
+                lp = None
         else:
             self.ok_streak = 0
         return choose(steering, lp, dp_available, self.ok_streak)

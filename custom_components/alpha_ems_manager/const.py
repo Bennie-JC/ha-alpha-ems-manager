@@ -718,6 +718,10 @@ MAX_EV_POWER_W: Final = 22000.0
 CONF_TARIFF_RULES_FROM: Final = "tariff_rules_from"
 CONF_ENERGY_TAX_EUR_KWH: Final = "energy_tax_eur_kwh"
 CONF_EXPORT_TAX_REFUND_EUR_KWH: Final = "export_tax_refund_eur_kwh"
+#: Optional dated energy tax table (JSON text, ``[["2026-01-01", 0.0916]]``),
+#: EUR/kWh excl. VAT; empty means none. The user's own assumption, no built-in.
+CONF_ENERGY_TAX_TABLE: Final = "energy_tax_table"
+DEFAULT_ENERGY_TAX_TABLE: Final = ""
 DEFAULT_TARIFF_RULES_FROM: Final = ""
 DEFAULT_ENERGY_TAX_EUR_KWH: Final = 0.0
 DEFAULT_EXPORT_TAX_REFUND_EUR_KWH: Final = 0.0
@@ -1019,6 +1023,15 @@ CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY: Final = "airco_indoor_temperature_entity"
 CONF_AIRCO_POWER_MAX_KW: Final = "airco_power_max_kw"
 CONF_AIRCO_HEAT_BELOW_C: Final = "airco_heat_below_c"
 CONF_AIRCO_COOL_ABOVE_C: Final = "airco_cool_above_c"
+
+#: The inverter's own charge/discharge time schedule, read-only. Off by default.
+#: The entity ids differ per installation, so the user names them (time or
+#: input_datetime entities). An active window is reported as a conflict.
+CONF_SCHEDULE_ENABLED: Final = "schedule_enabled"
+CONF_SCHEDULE_CHARGE_START: Final = "schedule_charge_start"
+CONF_SCHEDULE_CHARGE_STOP: Final = "schedule_charge_stop"
+CONF_SCHEDULE_DISCHARGE_START: Final = "schedule_discharge_start"
+CONF_SCHEDULE_DISCHARGE_STOP: Final = "schedule_discharge_stop"
 DEFAULT_AIRCO_PLANNING_ENABLED: Final = False
 DEFAULT_AIRCO_POWER_MAX_KW: Final = 2.0
 DEFAULT_AIRCO_HEAT_BELOW_C: Final = 14.0
@@ -5334,3 +5347,7 @@ BATTERY_OWNER_CLEAR_SECONDS: Final = 60.0
 #: Bounds (seconds) on a ``manual`` takeover duration.
 BATTERY_OWNER_MIN_TAKEOVER_SECONDS: Final = 60.0
 BATTERY_OWNER_MAX_TAKEOVER_SECONDS: Final = 86400.0
+
+#: Range (°C) for the owner's boiler setpoint pair (``ems/execution/boiler.py``).
+BOILER_SETPOINT_MIN_C: Final = 35.0
+BOILER_SETPOINT_MAX_C: Final = 60.0

@@ -142,6 +142,7 @@ from .const import (
     CONF_CONTROL_EXPORT_MARGIN_PERCENT,
     CONF_DAILY_HOUSE_LOAD_ENTITY,
     CONF_ENERGY_TAX_EUR_KWH,
+    CONF_ENERGY_TAX_TABLE,
     CONF_EV_POWER_ENTITY,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
     CONF_FRANK_ENTRY_ID,
@@ -155,6 +156,11 @@ from .const import (
     CONF_MINIMUM_TRADE_GAIN_EUR,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
     CONF_PV_POWER_ENTITY,
+    CONF_SCHEDULE_CHARGE_START,
+    CONF_SCHEDULE_CHARGE_STOP,
+    CONF_SCHEDULE_DISCHARGE_START,
+    CONF_SCHEDULE_DISCHARGE_STOP,
+    CONF_SCHEDULE_ENABLED,
     CONF_SELECTED_SOLCAST_SITE_IDS,
     CONF_SOLCAST_ENTRY_ID,
     CONF_TARIFF_RULES_FROM,
@@ -456,6 +462,7 @@ from .ems.forecast.load import (
 )
 from .ems.forecast.state import LearnedState
 from .ems.insight.snapshot import build_snapshot
+from .ems.tariffs import options_from_config, priced_intervals
 from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
 from .ems_insight_inputs import capture_day_prices
 from .ems_ledger_store import LedgerStore
@@ -563,6 +570,7 @@ from .normalization import (
     split_battery_power,
     split_grid_power,
 )
+from .own_context import OwnContextRegistry
 from .plan import BatteryPlan, build_plan
 from .price_forecast import (
     PriceForecast,
@@ -947,6 +955,7 @@ class SourceConfig:
     tariff_rules_from: str = ""
     energy_tax_eur_kwh: float | None = None
     export_tax_refund_eur_kwh: float | None = None
+    energy_tax_table: str = ""
 
     @classmethod
     def from_entry(cls, entry: ConfigEntry) -> SourceConfig:
@@ -1044,6 +1053,7 @@ class SourceConfig:
             export_tax_refund_eur_kwh=_optional_number(
                 value(CONF_EXPORT_TAX_REFUND_EUR_KWH)
             ),
+            energy_tax_table=str(value(CONF_ENERGY_TAX_TABLE) or ""),
         )
 
 
@@ -1900,6 +1910,10 @@ class _ThrottledLogger:
 class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Learns household load and publishes derived forecasts."""
 
+    #: Declared on the class so instances built without ``__init__`` (and spec
+    #: mocks) see it; ``__init__`` assigns the real registry.
+    own_contexts: OwnContextRegistry | None = None
+
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Initialise the coordinator for ``entry``."""
         super().__init__(
@@ -1912,6 +1926,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_interval=None,
         )
         self.entry = entry
+        #: The inverter time-schedule options. An options change reloads the entry,
+        #: so building them here covers setup and every options update.
+        self._schedule_options: dict[str, Any] = {
+            key: entry.options.get(key)
+            for key in (
+                CONF_SCHEDULE_ENABLED,
+                CONF_SCHEDULE_CHARGE_START,
+                CONF_SCHEDULE_CHARGE_STOP,
+                CONF_SCHEDULE_DISCHARGE_START,
+                CONF_SCHEDULE_DISCHARGE_STOP,
+            )
+        }
+        #: Context ids of the integration's own battery and charger writes.
+        self.own_contexts = OwnContextRegistry()
         self.config = SourceConfig.from_entry(entry)
         self.store = LearningStore(hass, entry.entry_id)
         #: Phase-2 forecast evidence. Deliberately a separate document set from
@@ -3050,7 +3078,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         if self._arm_open is None:
             return
-        self._observe_arm(read_snapshot(self.hass), dt_util.now())
+        self._observe_arm(
+            read_snapshot(self.hass, options=self._schedule_options), dt_util.now()
+        )
 
     @callback
     def _handle_hass_started(self, _hass: HomeAssistant) -> None:
@@ -3171,7 +3201,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._accrue_quarter_progress(now)
         quarter = self._quarter
         run = self._carried
-        snapshot = read_snapshot(self.hass)
+        snapshot = read_snapshot(self.hass, options=self._schedule_options)
         self._record_dispatch_start_sample(snapshot, now, cadence=CADENCE_PHYSICAL_TICK)
         self._observe_arm(snapshot, now)
 
@@ -7959,7 +7989,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not steps:
             return True
         try:
-            await async_execute(self.hass, steps, intent=self._executing_intent())
+            await async_execute(
+                self.hass,
+                steps,
+                intent=self._executing_intent(),
+                context_registry=self.own_contexts,
+            )
         except (ControlExecutionUnavailable, ControlActionNotPermitted):
             _LOGGER.warning("A Dispatch write was refused at the send site")
             return False
@@ -9900,7 +9935,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         not -- the common case, and every refresh after the first -- nothing is read
         further and nothing is written.
         """
-        snapshot = read_snapshot(self.hass)
+        snapshot = read_snapshot(self.hass, options=self._schedule_options)
         # **One construction of the evidence, shared by every reader.** A second
         # copy here would be a second place the signed readback could be
         # forgotten -- which is exactly how the degraded state became unreachable
@@ -11711,7 +11746,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if arm is None or arm.get("claim_id") != claim:
             self._arm_observe_left = 0
             return
-        self._observe_arm(read_snapshot(self.hass), dt_util.now())
+        self._observe_arm(
+            read_snapshot(self.hass, options=self._schedule_options), dt_util.now()
+        )
         if self._arm_open is None or self._arm_open.get("claim_id") != claim:
             self._arm_observe_left = 0
             return
@@ -14015,10 +14052,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if forecast is not None:
             buy: list[float | None] = [None] * count
             sell: list[float | None] = [None] * count
-            for interval in forecast.intervals:
-                if 0 <= interval.index < count:
-                    buy[interval.index] = interval.import_price_eur_kwh
-                    sell[interval.index] = interval.export_price_eur_kwh
+            # Priced like the LP when tariff options are set; otherwise the
+            # forecast's own final prices (the adapter is the identity).
+            placed = [i for i in forecast.intervals if 0 <= i.index < count]
+            priced_buy, priced_sell = priced_intervals(
+                [i.market_price_eur_kwh for i in placed],
+                [i.start_utc for i in placed],
+                options_from_config(self.config),
+                dt_util.get_default_time_zone(),
+                [i.import_price_eur_kwh for i in placed],
+                [i.export_price_eur_kwh for i in placed],
+            )
+            for interval, b, s in zip(placed, priced_buy, priced_sell, strict=True):
+                buy[interval.index] = b
+                sell[interval.index] = s
             return buy, sell, PRICE_BASIS_LIVE_FORECAST
 
         snapshot = self.history.latest_price_snapshot(day)
@@ -14238,6 +14285,30 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return None, ACCOUNTING_UNAVAILABLE_NO_POSITION_VALUE, persisted, valued_at
         return current - float(persisted), None, persisted, valued_at
 
+    def _accounting_prices_at(self, now: datetime) -> tuple[float | None, float | None]:
+        """``current_prices(now)`` priced like the LP when options are set.
+
+        Falls back to the ``current_prices`` pair without options, without an
+        interval at ``now`` or when the interval has no market price.
+        """
+        buy, sell = self.current_prices(now)
+        options = options_from_config(self.config)
+        if options is None:
+            return buy, sell
+        for forecast in self.price_forecasts.values():
+            interval = forecast.interval_at(now)
+            if interval is not None:
+                priced_buy, priced_sell = priced_intervals(
+                    [interval.market_price_eur_kwh],
+                    [interval.start_utc],
+                    options,
+                    dt_util.get_default_time_zone(),
+                    [buy],
+                    [sell],
+                )
+                return priced_buy[0], priced_sell[0]
+        return buy, sell
+
     @callback
     def _open_quarter_value_eur(
         self, now: datetime
@@ -14263,7 +14334,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             or self._pv_accumulator is None
         ):
             return None, None
-        buy, sell = self.current_prices(now)
+        buy, sell = self._accounting_prices_at(now)
         house = self._accumulator.open_energy_kwh
         flexible = (
             0.0
@@ -14562,11 +14633,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         instant nobody priced yields an unknown rather than a neighbour's figure.
         """
         by_start: dict[datetime, IntervalPrice] = {}
+        options = options_from_config(self.config)
         for forecast in price_forecasts.values():
-            for interval in forecast.intervals:
+            intervals = list(forecast.intervals)
+            priced_buy, priced_sell = priced_intervals(
+                [i.market_price_eur_kwh for i in intervals],
+                [i.start_utc for i in intervals],
+                options,
+                tz,
+                [i.import_price_eur_kwh for i in intervals],
+                [i.export_price_eur_kwh for i in intervals],
+            )
+            for interval, b, s in zip(intervals, priced_buy, priced_sell, strict=True):
                 by_start[interval.start_utc] = IntervalPrice(
-                    import_eur_kwh=interval.import_price_eur_kwh,
-                    export_eur_kwh=interval.export_price_eur_kwh,
+                    import_eur_kwh=b, export_eur_kwh=s
                 )
 
         aligned: list[IntervalPrice] = []
@@ -15051,7 +15131,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return False, PV_ABSORPTION_STATE_UNREADABLE
         if capability.unavailable:
             return False, PV_ABSORPTION_STATE_UNREADABLE
-        if read_snapshot(self.hass).dispatch_active:
+        if read_snapshot(self.hass, options=self._schedule_options).dispatch_active:
             return False, PV_ABSORPTION_DISPATCH_ACTIVE
         if capability.missing or not capability.feature_flags_present:
             # No suppressing feature exists here, so ordinary self-consumption
@@ -15593,7 +15673,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         never. The register is still what ownership and the dead-man read; it is
         not what tells us our own write landed.
         """
-        snapshot = read_snapshot(self.hass)
+        snapshot = read_snapshot(self.hass, options=self._schedule_options)
         if verify == EXECUTION_VERIFY_MARKER_ON:
             return snapshot.owner_marker is True
         if verify == EXECUTION_VERIFY_NO_FAMILY_ACTIVE:
@@ -15756,10 +15836,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 write_started = dt_util.now()
                 sent: tuple[Any, ...] = ()
                 if stage_one:
-                    await async_execute(self.hass, stage_one, intent=intent)
+                    await async_execute(
+                        self.hass,
+                        stage_one,
+                        intent=intent,
+                        context_registry=self.own_contexts,
+                    )
                     landed = verify is None or self._staged_write_landed(verify)
                 if landed and stage_two:
-                    await async_execute(self.hass, stage_two, intent=intent)
+                    await async_execute(
+                        self.hass,
+                        stage_two,
+                        intent=intent,
+                        context_registry=self.own_contexts,
+                    )
                     sent = tuple(stage_two)
                 self._note_write_timing(write_started, dt_util.now(), sent)
         except ControlExecutionUnavailable:
@@ -16018,7 +16108,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return self._off_report(now)
 
         capability = discover(self.hass)
-        snapshot = read_snapshot(self.hass)
+        snapshot = read_snapshot(self.hass, options=self._schedule_options)
         # One snapshot for the whole evaluation, so the gate cannot see a
         # different world halfway through deciding.
         flows_now = self.read_flows()

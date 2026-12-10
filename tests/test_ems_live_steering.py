@@ -112,21 +112,68 @@ def test_ok_lp_is_admitted_from_the_lp_rows():
     assert plan.rows[0].start == NOW.replace(minute=0, second=0, microsecond=0)
 
 
-def test_dp_choice_empty_translation_and_errors_keep_the_legacy_targets():
+def test_dp_choice_and_errors_keep_the_legacy_targets():
     failed = _outcome([_step(0, 0.5)], status="timeout")
-    for outcome in (failed, None, _outcome([_step(0), _step(1)])):
+    for outcome in (failed, None):
         selector, out = _select(STEERING_EMS_LP, outcome)
         assert out is LEGACY and selector.source == "dp"
-    # Only discharge: translated rows are all not executable.
-    selector, out = _select(STEERING_EMS_LP, _outcome([_step(0, discharge=0.5)]))
-    assert out is LEGACY and selector.source == "dp"
-    # Sub-resolution charge is not executable either.
-    selector, out = _select(STEERING_EMS_LP, _outcome([_step(0, 0.01)]))
-    assert out is LEGACY and selector.source == "dp"
     with patch.object(ems_runner, "plan_to_quarter_rows", side_effect=ValueError):
         selector, out = _select(STEERING_EMS_LP, CHARGING)
     assert out is LEGACY and selector.source == "dp"
     assert selector.reason == "selector_error"
+
+
+def test_rest_plan_without_any_row_publishes_no_dp_target():
+    selector, out = _select(STEERING_EMS_LP, _outcome([_step(0), _step(1)]))
+    assert out == () and selector.source == "lp" and selector.chosen == "lp"
+
+
+def test_discharge_only_plan_publishes_no_dp_target():
+    selector, out = _select(STEERING_EMS_LP, _outcome([_step(0, discharge=0.5)]))
+    assert out == () and selector.source == "lp"
+
+
+def test_sub_minimum_charge_row_publishes_no_dp_target():
+    selector, out = _select(STEERING_EMS_LP, _outcome([_step(0, 0.01)]))
+    assert out == () and selector.source == "lp"
+
+
+def test_solver_rest_plan_publishes_no_dp_target():
+    from custom_components.alpha_ems_manager.ems.assets.battery import (
+        BatterySpec,
+        EfficiencyBand,
+    )
+    from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
+    from custom_components.alpha_ems_manager.ems.execution.translate import (
+        ACTION_CHARGE,
+        plan_to_quarter_rows,
+    )
+    from custom_components.alpha_ems_manager.ems.optimizer import Problem
+    from custom_components.alpha_ems_manager.ems.optimizer.result import solve_plan
+
+    problem = Problem(
+        steps=4,
+        step_h=1.0,
+        import_price=[0.20] * 4,
+        export_price=[0.0] * 4,
+        load_kwh=[0.0] * 4,
+        pv_kwh=[0.0] * 4,
+        battery=BatterySpec(
+            capacity_kwh=10.0,
+            min_soc_frac=0.0,
+            max_soc_frac=1.0,
+            bands=(EfficiencyBand(5.0, 0.9, 0.9),),
+            wear_eur_per_dc_kwh=0.0,
+        ),
+        inverter=InverterSpec(max_ac_kw=10.0, curtail_supported=False),
+        soc0_kwh=0.0,
+    )
+    plan = solve_plan(problem)
+    rows = plan_to_quarter_rows(plan, NOW, True)
+    assert not [r for r in rows if r.action == ACTION_CHARGE]
+    outcome = PlannerOutcome(plan=plan, status="ok", solve_ms=5.0, trigger="x")
+    selector, out = _select(STEERING_EMS_LP, outcome)
+    assert out == () and selector.source == "lp"
 
 
 def test_no_legacy_plan_and_a_bad_lp_means_no_lp_steering():

@@ -67,9 +67,12 @@ from .ems.planner.fallback import RECOVERY_CYCLES, FallbackChain, choose
 from .ems.planner.loop import PlannerLoop, PlannerOutcome
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
 from .ems.tariffs.from_options import (
+    TARIFF_RULES_WARN_FROM,
     TariffOptions,
-    options_from_mapping,
+    options_from_config,
+    priced_intervals,
     prices_for_quarters,
+    tariff_rules_missing,
 )
 from .ems_bridge import (
     MAX_STEPS,
@@ -92,6 +95,25 @@ from .storage import interval_start_utc
 _LOGGER = logging.getLogger(__name__)
 
 _airco_unreadable_logged = False
+
+#: Local date of the last "tariff rules date missing" warning (one per day).
+_tariff_warned_on: date | None = None
+
+
+def _warn_tariff_rules_missing(cfg: Any, now: datetime, tz: tzinfo) -> None:
+    """Log one warning per local day while ``tariff_rules_from`` is empty."""
+    global _tariff_warned_on
+    today = now.astimezone(tz).date()
+    if _tariff_warned_on == today:
+        return
+    if not tariff_rules_missing(getattr(cfg, "tariff_rules_from", ""), today):
+        return
+    _tariff_warned_on = today
+    _LOGGER.warning(
+        "Tariff rules date is not set: prices keep the supplier values; set "
+        "'tariff_rules_from' before the 2027 rules start (warning since %s)",
+        TARIFF_RULES_WARN_FROM.isoformat(),
+    )
 
 
 def _temperature(coordinator: Any, entity_id: Any) -> float | None:
@@ -272,15 +294,7 @@ def _day_values(forecast: Any) -> list[float | None] | None:
 
 def _tariff_options(cfg: Any) -> TariffOptions | None:
     """The tariff options of the config, ``None`` when not configured."""
-    return options_from_mapping(
-        {
-            "tariff_rules_from": getattr(cfg, "tariff_rules_from", ""),
-            "energy_tax_eur_kwh": getattr(cfg, "energy_tax_eur_kwh", None),
-            "export_tax_refund_eur_kwh": getattr(
-                cfg, "export_tax_refund_eur_kwh", None
-            ),
-        }
-    )
+    return options_from_config(cfg)
 
 
 def _extend_prices(
@@ -352,16 +366,7 @@ def _tariff_prices(
         return imports, exports
     starts = [first + _STEP * i for i in range(len(imports))]
     market = [by_start[at].market_price_eur_kwh for at in starts]
-    known = [i for i, m in enumerate(market) if m is not None]
-    if not known:
-        return imports, exports
-    new_imp, new_exp = prices_for_quarters(
-        [market[i] for i in known], [starts[i] for i in known], opts, view.tz
-    )
-    out_imp, out_exp = list(imports), list(exports)
-    for k, i in enumerate(known):
-        out_imp[i], out_exp[i] = new_imp[k], new_exp[k]
-    return out_imp, out_exp
+    return priced_intervals(market, starts, opts, view.tz, imports, exports)
 
 
 def _quarter_floor(now: datetime) -> datetime:
@@ -518,6 +523,7 @@ def snapshot_from_refresh(
     ``sources``, when given, receives the chosen ``"load"`` and ``"pv"`` sources.
     """
     cfg = coordinator.config
+    _warn_tariff_rules_missing(cfg, now, view.tz)
     options = entry_options(coordinator)
     midnight = interval_start_utc(view.today, 0, view.tz)
     state = getattr(view.plan, "state", None)
@@ -1071,6 +1077,7 @@ class ShadowRunner:
                 ev_options(coordinator),
                 control_mode=coordinator.control_mode,
                 state=self.ev_write,
+                context_registry=coordinator.own_contexts,
             )
         except Exception:
             _LOGGER.debug("EV write failed", exc_info=True)
@@ -1441,15 +1448,20 @@ class LiveSelector:
             )
             self.skipped_modelled_quarters = skipped
             target = lp_target(rows, now, reserve_floor_kwh)
-            if target is None:
-                if skipped:
-                    self.reason = "modelled_prices_only"
+            if target is None and skipped:
+                # Only modelled-price charge rows: no LP target, the fallback
+                # chain (legacy DP) takes over.
+                self.reason = "modelled_prices_only"
                 return legacy
+            # The LP chose itself: a rest (no executable charge row) publishes
+            # nothing, the legacy DP targets must not charge against it.
+            self.source = SOURCE_LP
+            if target is None:
+                return ()
             if revision is not None:
                 target["revision"] = revision(
                     (previous or {}).get(target["plan_id"]), target
                 )
-            self.source = SOURCE_LP
             return (target,)
         except Exception:
             _LOGGER.debug("live selector failed; legacy targets stay", exc_info=True)

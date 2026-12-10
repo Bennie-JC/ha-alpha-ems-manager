@@ -282,3 +282,29 @@ def test_unknown_soc_gives_unknown_totals():
     acc = ems_runner.NetReturnAccumulator()
     t = datetime(2027, 1, 5, 10, 0, tzinfo=TZ)
     assert acc.add(t, _flows(), None, (0.3, 0.05), TZ, 0.0) == (None, None)
+
+
+def _tariff_cfg(rules_from: str):
+    return SimpleNamespace(tariff_rules_from=rules_from)
+
+
+def test_missing_rules_warning_is_throttled_per_day(caplog, monkeypatch):
+    monkeypatch.setattr(ems_runner, "_tariff_warned_on", None)
+    day1 = datetime(2026, 12, 15, 10, 0, tzinfo=TZ)
+    with caplog.at_level("WARNING", logger=ems_runner.__name__):
+        ems_runner._warn_tariff_rules_missing(_tariff_cfg(""), day1, TZ)
+        ems_runner._warn_tariff_rules_missing(_tariff_cfg(""), day1, TZ)
+        assert len(caplog.records) == 1
+        ems_runner._warn_tariff_rules_missing(
+            _tariff_cfg(""), day1 + timedelta(days=1), TZ
+        )
+    assert len(caplog.records) == 2
+
+
+def test_no_warning_when_rules_from_is_set(caplog, monkeypatch):
+    monkeypatch.setattr(ems_runner, "_tariff_warned_on", None)
+    with caplog.at_level("WARNING", logger=ems_runner.__name__):
+        ems_runner._warn_tariff_rules_missing(
+            _tariff_cfg("2027-01-01"), datetime(2026, 12, 15, tzinfo=TZ), TZ
+        )
+    assert not caplog.records
