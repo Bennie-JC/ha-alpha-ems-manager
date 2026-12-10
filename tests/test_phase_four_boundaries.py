@@ -277,8 +277,9 @@ def test_the_only_service_call_takes_its_domain_from_a_planned_step() -> None:
         and isinstance(node.func, ast.Attribute)
         and node.func.attr == "async_call"
     ]
-    assert len(calls) == 1
-    assert "step.domain, step.service" in calls[0]
+    # One call with and one without the own-write context (two branches of one if).
+    assert len(calls) == 2
+    assert all("step.domain, step.service" in call for call in calls)
 
 
 def test_the_planner_can_only_construct_permitted_services() -> None:
