@@ -338,7 +338,6 @@
     },
     "sensor": {
       "ng_decision_reason": {
-        "name": "Decision reason",
         "state": {
           "charge_cheap_vs_future": "Charging: the price is low compared to the expected future value",
           "charge_pv_surplus": "Charging from surplus solar power",
@@ -398,7 +397,6 @@
         }
       },
       "ng_next_action": {
-        "name": "Next action",
         "state": {
           "charge": "Charge",
           "discharge": "Discharge",
@@ -406,17 +404,7 @@
           "curtail": "Curtail"
         }
       },
-      "ng_plan_horizon": {
-        "name": "Plan horizon"
-      },
-      "ng_plan_net_cost": {
-        "name": "Plan net cost"
-      },
-      "ng_solve_time": {
-        "name": "Solve time"
-      },
       "ng_active_strategy": {
-        "name": "Active strategy",
         "state": {
           "lp": "LP optimizer",
           "dp": "Legacy DP planner",
@@ -425,19 +413,12 @@
         }
       },
       "ng_fallback_reason": {
-        "name": "Fallback reason",
         "state": {
           "solver_failed": "Solver failed",
           "solver_timeout": "Solver timed out",
           "inputs_missing": "Inputs missing",
           "not_configured": "Not configured"
         }
-      },
-      "ng_net_return_today": {
-        "name": "Net return today"
-      },
-      "ng_net_return_month": {
-        "name": "Net return this month"
       }
     }
   },

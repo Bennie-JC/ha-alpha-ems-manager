@@ -338,7 +338,6 @@
     },
     "sensor": {
       "ng_decision_reason": {
-        "name": "Beslisreden",
         "state": {
           "charge_cheap_vs_future": "Laden: de prijs is laag ten opzichte van de verwachte toekomstige waarde",
           "charge_pv_surplus": "Laden met overtollige zonnestroom",
@@ -398,7 +397,6 @@
         }
       },
       "ng_next_action": {
-        "name": "Volgende actie",
         "state": {
           "charge": "Laden",
           "discharge": "Ontladen",
@@ -406,17 +404,7 @@
           "curtail": "Begrenzen"
         }
       },
-      "ng_plan_horizon": {
-        "name": "Planhorizon"
-      },
-      "ng_plan_net_cost": {
-        "name": "Netto plankosten"
-      },
-      "ng_solve_time": {
-        "name": "Rekentijd"
-      },
       "ng_active_strategy": {
-        "name": "Actieve strategie",
         "state": {
           "lp": "LP-optimalisatie",
           "dp": "Klassieke DP-planner",
@@ -425,19 +413,12 @@
         }
       },
       "ng_fallback_reason": {
-        "name": "Reden terugval",
         "state": {
           "solver_failed": "Oplosser mislukt",
           "solver_timeout": "Oplosser te traag",
           "inputs_missing": "Invoer ontbreekt",
           "not_configured": "Niet ingesteld"
         }
-      },
-      "ng_net_return_today": {
-        "name": "Netto rendement vandaag"
-      },
-      "ng_net_return_month": {
-        "name": "Netto rendement deze maand"
       }
     }
   },

@@ -35,6 +35,11 @@ from the *translated* name, so a translation key would hand a Dutch user
 ``sensor.alpha_ems_verwachte_huisbelasting_vandaag``. Stable ids that automations
 can rely on are worth more here than a translated default name the user can
 override in the UI anyway.
+
+The four EMS-NG enum sensors (next action, decision reason, active strategy and
+fallback reason) are the one exception: they keep a ``translation_key`` only so
+their *states* are translated. Their translation blocks deliberately carry no
+``name``, so the English description name still decides the entity id.
 """
 
 from __future__ import annotations
