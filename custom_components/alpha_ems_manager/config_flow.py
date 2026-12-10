@@ -94,6 +94,7 @@ from .const import (
     CONF_HAS_PV,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONF_HOUSE_LOAD_ENTITY,
+    CONF_MAX_EXPORT_KW,
     CONF_MINIMUM_TRADE_GAIN_EUR,
     CONF_NAME,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
@@ -534,6 +535,9 @@ _GRID_CHARGE_MARGIN_SELECTOR = _number_selector(
 #: It was fully wired into every solve pass, the diagnostics and the settings
 #: fingerprint, and reachable only by hand-editing ``.storage`` -- so its declared
 #: bounds went unenforced too (CFG-005). Both are used here.
+#: Optional site export limit at the meter, in kW. Empty means no limit.
+_MAX_EXPORT_SELECTOR = _number_selector(minimum=0, maximum=50, step=0.1, unit="kW")
+
 _THROUGHPUT_COST_SELECTOR = _number_selector(
     minimum=MIN_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     maximum=MAX_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
@@ -676,6 +680,10 @@ def _economics_schema(
                     DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
                 ),
             ): _GRID_CHARGE_MARGIN_SELECTOR,
+            vol.Optional(
+                CONF_MAX_EXPORT_KW,
+                description={"suggested_value": current(CONF_MAX_EXPORT_KW, None)},
+            ): _MAX_EXPORT_SELECTOR,
             vol.Required(
                 CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
                 default=current(
@@ -1414,6 +1422,9 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 data = {**entry.options, **user_input}
                 if CONF_EXPORT_FLOOR_EUR_KWH not in user_input:
                     data[CONF_EXPORT_FLOOR_EUR_KWH] = DEFAULT_EXPORT_FLOOR_EUR_KWH
+                if CONF_MAX_EXPORT_KW not in user_input:
+                    # Cleared field: no export limit.
+                    data.pop(CONF_MAX_EXPORT_KW, None)
                 data[CONF_TARIFF_RULES_FROM] = str(
                     data.get(CONF_TARIFF_RULES_FROM) or ""
                 ).strip()

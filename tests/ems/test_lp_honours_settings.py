@@ -263,3 +263,63 @@ def test_live_snapshot_carries_the_settings_into_the_lp() -> None:
     assert snap.minimum_trade_gain_eur == 0.5
     assert snap.grid_charge_margin_eur_per_kwh == 0.03
     assert snap.battery_throughput_cost_eur_per_kwh == 0.02
+
+
+def test_solver_respects_max_export_kw() -> None:
+    t0 = datetime(2027, 1, 5, 0, 0, tzinfo=UTC)
+    pv = ForecastSeries(t0, t0, 15, (1.5,) * 400, (1.5,) * 400, (1.5,) * 400)
+    load = ForecastSeries(t0, t0, 15, (0.0,) * 400, (0.0,) * 400, (0.0,) * 400)
+
+    def plan(**kw):
+        snap = _snap(
+            soc_kwh=9.0,
+            market_prices=(0.30,) * 400,
+            load_forecast=load,
+            pv_forecast=pv,
+            tariff=TariffRules(energy_tax=0.0),
+            **kw,
+        )
+        return solve_plan(bridge.build_problem_inputs(snap).inputs.problem)
+
+    free = plan()
+    capped = plan(max_export_kw=1.0)
+    assert max(s.export_kwh for s in free.steps) > 0.25 + 1e-6
+    assert all(s.export_kwh <= 0.25 + 1e-6 for s in capped.steps)
+    assert _exported(capped) > 0.0
+
+
+def test_snapshot_reads_max_export_kw_and_defaults_to_none() -> None:
+    def snap_for(**cfg):
+        coord = SimpleNamespace(
+            config=SimpleNamespace(**cfg), entry=SimpleNamespace(data={}, options={})
+        )
+        return bridge.snapshot_from_coordinator(coord, datetime(2027, 1, 5, tzinfo=UTC))
+
+    assert snap_for(max_export_kw=2.5).max_export_kw == 2.5
+    assert snap_for().max_export_kw is None
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [(-1, None), (0, 0.0), ("abc", None), (None, None), ("2.5", 2.5)],
+)
+def test_negative_max_export_kw_reads_as_none(raw, expected) -> None:
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    entry = SimpleNamespace(data={}, options={"max_export_kw": raw})
+    assert SourceConfig.from_entry(entry).max_export_kw == expected
+
+
+def test_live_snapshot_carries_the_export_and_ac_limits() -> None:
+    from custom_components.alpha_ems_manager import ems_runner
+    from tests.test_ems_shadow_runner import CONFIG_FIELDS, NOW, _view
+
+    cfg = SimpleNamespace(**{**CONFIG_FIELDS, "max_export_kw": 3.0})
+    coord = SimpleNamespace(config=cfg, inverter_max_ac_kw=6.0)
+    snap = ems_runner.snapshot_from_refresh(coord, NOW, _view())
+    assert snap.max_export_kw == 3.0
+    assert snap.inverter_max_ac_kw == 6.0
+    bare = ems_runner.snapshot_from_refresh(
+        SimpleNamespace(config=SimpleNamespace(**CONFIG_FIELDS)), NOW, _view()
+    )
+    assert bare.max_export_kw is None and bare.inverter_max_ac_kw is None

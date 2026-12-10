@@ -778,10 +778,21 @@ def snapshot_from_refresh(
         grid_charge_margin_eur_per_kwh=getattr(
             cfg, "grid_charge_margin_eur_per_kwh", 0.0
         ),
+        max_export_kw=getattr(cfg, "max_export_kw", None),
+        inverter_max_ac_kw=_plain_number(
+            getattr(coordinator, "inverter_max_ac_kw", None)
+        ),
         battery_throughput_cost_eur_per_kwh=getattr(
             cfg, "battery_throughput_cost_eur_per_kwh", 0.0
         ),
     )
+
+
+def _plain_number(raw: Any) -> float | None:
+    """Return ``raw`` when it is a real number, else ``None`` (never a mock)."""
+    if isinstance(raw, bool) or not isinstance(raw, int | float):
+        return None
+    return float(raw)
 
 
 #: Longest gap between two refreshes that is still integrated into the totals.
