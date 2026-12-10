@@ -10,6 +10,20 @@ already charges per charged kWh equals ``max(margin, wear)``, never a sum.
 from __future__ import annotations
 
 
+def wear_dc_from_ac_option(
+    option_eur_per_ac_kwh: float, eta_charge: float, eta_discharge: float
+) -> float:
+    """Convert the legacy wear option into the LP's DC-discharge-side wear.
+
+    Legacy charges ``option * (charge_ac + discharge_ac)``. Per DC kWh cycled
+    that is ``option * (1 / eta_charge + eta_discharge)``, applied once on the
+    discharge side, which is where the LP counts wear.
+    """
+    if not (0 < eta_charge <= 1 and 0 < eta_discharge <= 1):
+        raise ValueError("efficiencies must lie in (0, 1]")
+    return max(0.0, option_eur_per_ac_kwh) * (eta_discharge + 1.0 / eta_charge)
+
+
 def _per_kwh_trade(min_trade_gain_eur: float, cycle_kwh: float) -> float:
     # Deliberate approximation: the fixed per-run gain spread over one full
     # usable cycle (``cycle_kwh`` = ``BatterySpec.usable_kwh``).
