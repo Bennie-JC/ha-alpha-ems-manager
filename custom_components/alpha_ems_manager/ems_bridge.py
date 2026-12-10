@@ -59,6 +59,8 @@ INVALID_CONFIG = "invalid_config"
 
 MIN_STEPS = 96
 MAX_STEPS = 192
+# Extended horizon (flag-gated): up to four days, day +2 and +3 coarse.
+MAX_STEPS_EXTENDED = 384
 STEP = timedelta(minutes=15)
 STEP_H = 0.25
 
@@ -122,6 +124,9 @@ class BridgeSnapshot:
     minimum_trade_gain_eur: float = 0.0
     grid_charge_margin_eur_per_kwh: float = 0.0
     battery_throughput_cost_eur_per_kwh: float = 0.0
+    # Longest horizon to plan (quarters); above MAX_STEPS a 192-step fallback
+    # problem is built as well.
+    horizon_steps: int = MAX_STEPS
 
 
 @dataclass(frozen=True)
@@ -274,7 +279,7 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
     off, rem = divmod(start - ps, STEP)
     if rem or off < 0:
         return BridgeResult(None, NO_PRICES)
-    market = series[off : off + MAX_STEPS]
+    market = series[off : off + snap.horizon_steps]
     if len(market) < MIN_STEPS or not all(_fin(m) for m in market):
         return BridgeResult(None, NO_PRICES)
     steps = len(market)
@@ -310,9 +315,58 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
         max(snap.soc_kwh, battery.capacity_kwh * battery.min_soc_frac),
         battery.capacity_kwh * battery.max_soc_frac,
     )
-    airco = _airco_load(snap.airco, steps)
     hurdle, battery = _hurdle_and_wear(snap, battery)
-    problem = Problem(
+    problem = _make_problem(
+        snap, steps, imports, exports, load, pv, battery, ac, soc, hurdle
+    )
+    fallback = None
+    if steps > MAX_STEPS:
+        fallback = _make_problem(
+            snap,
+            MAX_STEPS,
+            imports[:MAX_STEPS],
+            exports[:MAX_STEPS],
+            load[:MAX_STEPS],
+            pv[:MAX_STEPS],
+            battery,
+            ac,
+            soc,
+            hurdle,
+        )
+    digest = hashlib.sha256(
+        repr((start.isoformat(), tuple(market), tuple(exports), snap.tariff)).encode()
+    ).hexdigest()[:16]
+    stamp = max(
+        _utc(snap.load_forecast.issued_at) or now,
+        _utc(snap.pv_forecast.issued_at) or now,
+    )
+    return BridgeResult(
+        PlannerInputs(
+            problem=problem,
+            soc_kwh=soc,
+            expected_soc_kwh=None,
+            price_set_id=digest,
+            forecast_stamp=stamp,
+            fallback_problem=fallback,
+        ),
+        OK,
+    )
+
+
+def _make_problem(
+    snap: BridgeSnapshot,
+    steps: int,
+    imports: list[float],
+    exports: list[float],
+    load: list[float],
+    pv: list[float],
+    battery: Any,
+    ac: float,
+    soc: float,
+    hurdle: float,
+) -> Problem:
+    airco = _airco_load(snap.airco, steps)
+    return Problem(
         steps=steps,
         step_h=STEP_H,
         import_price=imports,
@@ -331,23 +385,6 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
             if snap.terminal_enabled
             else None
         ),
-    )
-    digest = hashlib.sha256(
-        repr((start.isoformat(), tuple(market), tuple(exports), snap.tariff)).encode()
-    ).hexdigest()[:16]
-    stamp = max(
-        _utc(snap.load_forecast.issued_at) or now,
-        _utc(snap.pv_forecast.issued_at) or now,
-    )
-    return BridgeResult(
-        PlannerInputs(
-            problem=problem,
-            soc_kwh=soc,
-            expected_soc_kwh=None,
-            price_set_id=digest,
-            forecast_stamp=stamp,
-        ),
-        OK,
     )
 
 

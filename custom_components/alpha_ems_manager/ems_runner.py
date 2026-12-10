@@ -25,6 +25,7 @@ from .const import (
     CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY,
     CONF_AIRCO_PLANNING_ENABLED,
     CONF_AIRCO_POWER_MAX_KW,
+    CONF_HORIZON_EXTENDED_ENABLED,
     CONF_PV_CURTAIL_SUPPORTED,
     CONF_STEERING,
     DEFAULT_AIRCO_COOL_ABOVE_C,
@@ -37,6 +38,7 @@ from .ems.execution.ev import EvIntent, ev_intent
 from .ems.execution.steering import Steering, parse_steering
 from .ems.execution.translate import ACTION_CHARGE, RowSpec, plan_to_quarter_rows
 from .ems.forecast.device_roles import resolve_device_roles
+from .ems.forecast.multiday import extend_days
 from .ems.forecast.price import PriceForecaster
 from .ems.forecast.run_profile import learn_run_profile
 from .ems.forecast.types import ForecastSeries
@@ -71,6 +73,7 @@ from .ems.tariffs.from_options import (
 )
 from .ems_bridge import (
     MAX_STEPS,
+    MAX_STEPS_EXTENDED,
     OK,
     AircoInputs,
     BridgeSnapshot,
@@ -111,7 +114,7 @@ def _temperature(coordinator: Any, entity_id: Any) -> float | None:
 
 
 def airco_from_options(
-    coordinator: Any, options: Mapping[str, Any]
+    coordinator: Any, options: Mapping[str, Any], horizon_steps: int = MAX_STEPS
 ) -> AircoInputs | None:
     """Local airco inputs; ``None`` when off or the outdoor reading is unusable.
 
@@ -136,7 +139,7 @@ def airco_from_options(
         coordinator, options.get(CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY)
     )
     return AircoInputs(
-        t_out_c=(outdoor,) * MAX_STEPS,
+        t_out_c=(outdoor,) * horizon_steps,
         start_temp_c=AIRCO_DEFAULT_START_TEMP_C if indoor is None else indoor,
         power_max_kw=float(
             options.get(CONF_AIRCO_POWER_MAX_KW, DEFAULT_AIRCO_POWER_MAX_KW)
@@ -290,6 +293,7 @@ def _extend_prices(
     by_start: dict[datetime, Any],
     imports: list[float],
     exports: list[float],
+    horizon_steps: int = MAX_STEPS,
 ) -> tuple[list[float], list[float]]:
     """Append the local price forecast (P50) after the last supplier price.
 
@@ -299,7 +303,7 @@ def _extend_prices(
     hole is never filled). Any failure adds nothing.
     """
     n = len(imports)
-    if not imports or n >= MAX_STEPS or not view.price_history:
+    if not imports or n >= horizon_steps or not view.price_history:
         return [], []
     opts = _tariff_options(cfg)
     if opts is None:
@@ -315,14 +319,14 @@ def _extend_prices(
     try:
         forecast = PriceForecaster().extend(
             known=view.price_history,
-            horizon_end=first + _STEP * MAX_STEPS,
+            horizon_end=first + _STEP * horizon_steps,
             as_of=now,
             tz=view.tz,
         )
         series = forecast.series
-        starts = [first + _STEP * i for i in range(n, MAX_STEPS)]
+        starts = [first + _STEP * i for i in range(n, horizon_steps)]
         offset = (first - series.start) // _STEP
-        market = [series.p50[offset + i] for i in range(n, MAX_STEPS)]
+        market = [series.p50[offset + i] for i in range(n, horizon_steps)]
         return prices_for_quarters(market, starts, opts, view.tz)
     except Exception as err:
         _LOGGER.warning(
@@ -489,6 +493,42 @@ def _pv_series(
     return corrected, PV_SOURCE_CORRECTED
 
 
+def _extended_load(
+    load: ForecastSeries | None, count: int, now: datetime
+) -> ForecastSeries | None:
+    """Day +2 and +3 repeat tomorrow's last 96 quarters (crude; DST misaligns)."""
+    if load is None or len(load.p50) != count or count < 96:
+        return load
+    tail = load.p50[-96:]
+    return _make(load.start, now, [*load.p50, *tail, *tail])
+
+
+def _extended_pv(
+    pv: ForecastSeries | None, view: RefreshView, now: datetime
+) -> ForecastSeries | None:
+    """Append coarse PV for day +2 and +3 from the daily totals, when present."""
+    if pv is None:
+        return None
+    totals: list[float] = []
+    for offset in (2, 3):
+        forecast = view.pv_forecasts.get(view.today + timedelta(days=offset))
+        values = _day_values(forecast)
+        if values is None or any(v is None for v in values):
+            break
+        totals.append(float(sum(values)))
+    if not totals:
+        return pv
+    try:
+        coarse = extend_days(
+            view.tz, now, view.today + timedelta(days=2), len(totals), totals
+        ).series
+    except ValueError:
+        return pv
+    if pv.start + len(pv.p50) * _STEP != coarse.start:
+        return pv
+    return _make(pv.start, now, [*pv.p50, *coarse.p50])
+
+
 def snapshot_from_refresh(
     coordinator: Any,
     now: datetime,
@@ -533,6 +573,12 @@ def snapshot_from_refresh(
     pv, pv_source = _pv_series(coordinator, now, view, pv)
     if sources is not None:
         sources["pv"] = pv_source
+    extended = options.get(CONF_HORIZON_EXTENDED_ENABLED, False) is True
+    horizon_steps = MAX_STEPS_EXTENDED if extended else MAX_STEPS
+    if extended:
+        count = view.today_interval_count + tomorrow_count
+        load = _extended_load(load, count, now)
+        pv = _extended_pv(pv, view, now) if pv is not None else None
 
     by_start: dict[datetime, Any] = {}
     for forecast in view.price_forecasts.values():
@@ -556,7 +602,9 @@ def snapshot_from_refresh(
     if imports:
         imports, exports = _tariff_prices(cfg, view, first, by_start, imports, exports)
     supplier_steps = len(imports)
-    add_imp, add_exp = _extend_prices(cfg, view, now, first, by_start, imports, exports)
+    add_imp, add_exp = _extend_prices(
+        cfg, view, now, first, by_start, imports, exports, horizon_steps
+    )
     imports, exports = imports + add_imp, exports + add_exp
 
     return BridgeSnapshot(
@@ -576,7 +624,8 @@ def snapshot_from_refresh(
         export_prices=tuple(exports),
         pv_curtail_supported=options.get(CONF_PV_CURTAIL_SUPPORTED, False) is True,
         steering=str(parse_steering(options.get(CONF_STEERING))),
-        airco=airco_from_options(coordinator, options),
+        airco=airco_from_options(coordinator, options, horizon_steps),
+        horizon_steps=horizon_steps,
         price_low_confidence=tuple(i >= supplier_steps for i in range(len(imports))),
         allow_grid_charging=bool(
             getattr(cfg, "allow_grid_charging", DEFAULT_ALLOW_GRID_CHARGING)
@@ -838,6 +887,10 @@ class ShadowRunner:
             self.loop.step, now, inputs
         )
         self.last_outcome = outcome
+        if outcome.horizon_fallback:
+            _LOGGER.info(
+                "EMS extended horizon timed out, planned the 48 h fallback instead"
+            )
         self._set_insight(coordinator, now, result.inputs, outcome, view)
         if outcome.trigger is not None:
             self.last_trigger = outcome.trigger
@@ -1107,7 +1160,29 @@ class ShadowRunner:
         if ev.spec is None:
             return inputs
         loads = (*problem.loads, ev.spec)
-        return replace(inputs, problem=replace(problem, loads=loads))
+        fallback = inputs.fallback_problem
+        if fallback is not None:
+            try:
+                short = ev_spec_from_state(
+                    options,
+                    state,
+                    now,
+                    steps=fallback.steps,
+                    step_hours=fallback.step_h,
+                ).spec
+            except Exception:
+                short = None
+            # Without a matching EV spec the fallback would plan another problem.
+            fallback = (
+                replace(fallback, loads=(*fallback.loads, short))
+                if short is not None
+                else None
+            )
+        return replace(
+            inputs,
+            problem=replace(problem, loads=loads),
+            fallback_problem=fallback,
+        )
 
     def _compare(
         self, inputs: Any, lp_plan: Any, now: datetime, view: RefreshView

@@ -1012,6 +1012,8 @@ DEFAULT_STEERING: Final = STEERING_LEGACY_DP
 #: never by the legacy DP. An entry without the key means off.
 CONF_PV_CURTAIL_SUPPORTED: Final = "pv_curtail_supported"
 DEFAULT_PV_CURTAIL_SUPPORTED: Final = False
+CONF_HORIZON_EXTENDED_ENABLED: Final = "horizon_extended_enabled"
+DEFAULT_HORIZON_EXTENDED_ENABLED: Final = False
 
 #: Airco planning (shadow LP only, never translated into commands). Default off.
 #: The outdoor temperature is read from a local entity: no external fetch. The
