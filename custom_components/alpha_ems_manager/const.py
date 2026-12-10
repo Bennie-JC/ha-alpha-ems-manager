@@ -732,8 +732,9 @@ DEFAULT_TARIFF_RULES_FROM: Final = ""
 DEFAULT_ENERGY_TAX_EUR_KWH: Final = 0.0
 DEFAULT_EXPORT_TAX_REFUND_EUR_KWH: Final = 0.0
 
-#: Boiler as a forecast-only load. ``boiler_forecast_enabled`` (default off) adds
-#: the boiler's electrical forecast to the house load. ``boiler_control_confirmed``
+#: Boiler as a forecast-only load. ``boiler_forecast_enabled`` (default off) is
+#: kept for stored options but has no effect and is not offered in the options
+#: form; nothing reads it. ``boiler_control_confirmed``
 #: is RESERVED: it defaults to false, nothing reads it and it has no effect; the
 #: boiler is never steered until its control path is confirmed.
 CONF_BOILER_FORECAST_ENABLED: Final = "boiler_forecast_enabled"
