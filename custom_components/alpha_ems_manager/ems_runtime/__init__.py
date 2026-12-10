@@ -12,6 +12,7 @@ from .learned import (
     persist_learned,
     schedule_battery_learning,
     teach_load,
+    teach_pv,
 )
 from .shadow import live_targets, run_shadow, sync_fallback_issues
 
@@ -28,4 +29,5 @@ __all__ = [
     "schedule_battery_learning",
     "sync_fallback_issues",
     "teach_load",
+    "teach_pv",
 ]

@@ -13,7 +13,7 @@ from ..battery_history import samples_from_records
 from ..const import EMS_STORE_DATA_KEY
 from ..ems.forecast.battery_learn import BatteryEstimate, estimate
 from ..ems.forecast.load import BiasCorrectedLoadForecaster
-from ..ems_history import FixedSeriesForecaster
+from ..ems_history import FixedSeriesForecaster, teach_pv_quarter
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -95,4 +95,20 @@ def teach_load(
     except Exception as err:
         _LOGGER.warning(
             "EMS load learner update failed (%s: %s)", type(err).__name__, err
+        )
+
+
+def teach_pv(coord: Any, result: Any, pv_kwh: float | None, tz: tzinfo) -> None:
+    """Teach the EMS-NG PV correction one realised quarter; never raises."""
+    try:
+        issued = coord._ems_issued_pv.get(result.start_utc)
+        if issued is None or pv_kwh is None:
+            return
+        state = teach_pv_quarter(
+            coord.ems_learned.pv, result.start_utc.astimezone(tz), pv_kwh, issued
+        )
+        coord.ems_learned = dataclasses.replace(coord.ems_learned, pv=state)
+    except Exception as err:
+        _LOGGER.warning(
+            "EMS PV correction update failed (%s: %s)", type(err).__name__, err
         )

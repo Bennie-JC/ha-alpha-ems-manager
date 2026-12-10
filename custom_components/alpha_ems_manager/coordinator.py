@@ -456,7 +456,7 @@ from .ems.forecast.load import (
 )
 from .ems.forecast.state import LearnedState
 from .ems.insight.snapshot import build_snapshot
-from .ems_history import issued_base_by_quarter
+from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
 from .ems_runner import (
     FallbackNotices,
     LiveSelector,
@@ -475,6 +475,7 @@ from .ems_runtime import (
     schedule_battery_learning,
     sync_fallback_issues,
     teach_load,
+    teach_pv,
 )
 from .ems_runtime import (
     quality as insight_quality,
@@ -1970,6 +1971,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Legacy baseline P50 per quarter start (UTC) as issued; lets a closed
         # quarter teach the EMS-NG load learner. Lost on restart, never guessed.
         self._ems_issued_load: dict[datetime, float] = {}
+        # The same for the legacy PV P50, teaching the PV correction.
+        self._ems_issued_pv: dict[datetime, float] = {}
         #: Forecast quality per closed local day (``QualityReport`` objects),
         #: read by diagnostics; ``_insight_day`` is the newest day seen so far.
         self.insight_reports: dict[str, Any] = {}
@@ -8795,6 +8798,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._observe_soc_coherence(record, index, soc_percent)
 
             self._ems_teach_load(result, ev_kwh, ev_expected, tz)
+            teach_pv(self, result, None if pv_result is None else pv_result.energy_kwh, tz)
 
             self.last_finalized_quarter = result.start_utc
             self.store.last_finalized = result.start_utc.isoformat()
@@ -9366,6 +9370,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except Exception as err:
             _LOGGER.warning(
                 "EMS issued load buffer not refreshed (%s: %s)", type(err).__name__, err
+            )
+        try:
+            self._ems_issued_pv = issued_pv_by_quarter(shadow_view, tz)
+        except Exception as err:
+            _LOGGER.warning(
+                "EMS issued PV buffer not refreshed (%s: %s)", type(err).__name__, err
             )
         if not self._lp_ran_this_refresh:
             await self._async_run_shadow(now, shadow_view)
