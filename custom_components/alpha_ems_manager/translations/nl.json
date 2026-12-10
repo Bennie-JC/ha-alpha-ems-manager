@@ -243,6 +243,8 @@
           "tariff_rules_from": "Tariefregels vanaf (datum)",
           "energy_tax_eur_kwh": "Energiebelasting (EUR/kWh)",
           "export_tax_refund_eur_kwh": "Teruggave belasting op teruglevering (EUR/kWh)",
+          "export_floor_eur_kwh": "Ondergrens terugleverprijs (EUR/kWh)",
+          "feed_in_fee_eur_kwh": "Terugleverkosten (EUR/kWh)",
           "energy_tax_table": "Energiebelasting-tabel (met datums, JSON)"
         },
         "data_description": {
@@ -258,6 +260,8 @@
           "tariff_rules_from": "Datum (JJJJ-MM-DD) vanaf wanneer de tariefregels van 2027 gelden; ervoor wordt gesaldeerd. Laat leeg om de tariefregels uit te zetten.",
           "energy_tax_eur_kwh": "Energiebelasting per kWh, excl. btw. Standaard nul.",
           "export_tax_refund_eur_kwh": "Vast bedrag teruggave per teruggeleverde kWh, vanaf de datum hierboven. Standaard nul.",
+          "export_floor_eur_kwh": "Optioneel. De laagste terugleverprijs die je verwacht te ontvangen, na de terugleverkosten. Leeg laten voor geen ondergrens. Wordt alleen gebruikt als hierboven een datum is ingevuld.",
+          "feed_in_fee_eur_kwh": "Vergoeding aan de leverancier per teruggeleverde kWh. Standaard nul. Wordt alleen gebruikt als hierboven een datum is ingevuld.",
           "energy_tax_table": "Optioneel. Je eigen aanname, geen officieel cijfer: een JSON-lijst met rijen [geldig vanaf datum, EUR/kWh excl. btw] in oplopende datumvolgorde, bijvoorbeeld [[\"2026-01-01\", 0.0916], [\"2027-01-01\", 0.0880]] (verzonnen waarden). Elk kwartier gebruikt de rij die op zijn lokale datum geldt; vóór de eerste rij geldt de vaste energiebelasting hierboven. Laat leeg voor geen tabel."
         }
       },

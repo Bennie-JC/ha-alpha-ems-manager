@@ -144,7 +144,9 @@ from .const import (
     CONF_ENERGY_TAX_EUR_KWH,
     CONF_ENERGY_TAX_TABLE,
     CONF_EV_POWER_ENTITY,
+    CONF_EXPORT_FLOOR_EUR_KWH,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
+    CONF_FEED_IN_FEE_EUR_KWH,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
@@ -955,6 +957,8 @@ class SourceConfig:
     tariff_rules_from: str = ""
     energy_tax_eur_kwh: float | None = None
     export_tax_refund_eur_kwh: float | None = None
+    export_floor_eur_kwh: float | None = None
+    feed_in_fee_eur_kwh: float | None = None
     energy_tax_table: str = ""
 
     @classmethod
@@ -1053,6 +1057,8 @@ class SourceConfig:
             export_tax_refund_eur_kwh=_optional_number(
                 value(CONF_EXPORT_TAX_REFUND_EUR_KWH)
             ),
+            export_floor_eur_kwh=_optional_number(value(CONF_EXPORT_FLOOR_EUR_KWH)),
+            feed_in_fee_eur_kwh=_optional_number(value(CONF_FEED_IN_FEE_EUR_KWH)),
             energy_tax_table=str(value(CONF_ENERGY_TAX_TABLE) or ""),
         )
 

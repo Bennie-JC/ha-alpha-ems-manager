@@ -166,6 +166,8 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "tariff_rules_from",
         "energy_tax_eur_kwh",
         "export_tax_refund_eur_kwh",
+        "export_floor_eur_kwh",
+        "feed_in_fee_eur_kwh",
         "energy_tax_table",
     ],
 }
