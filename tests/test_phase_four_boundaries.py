@@ -226,8 +226,10 @@ def test_the_control_layer_does_not_publish_through_the_public_interface() -> No
 
 
 def test_only_two_named_modules_call_a_service() -> None:
-    """Two modules may call a service, and this is the whole list.
+    """Six modules may call a service, and this is the whole list.
 
+    The list is alphaess_adapter, solcast_source, easee_write, boiler_write,
+    airco_write (gated, default off) and weather_source (reads forecasts only).
     Widened from one deliberately in Phase 5, for a boundary that only ever
     reads. An exact set rather than a subset check, so a third caller appearing
     anywhere in the package fails here rather than being noticed later.
@@ -256,6 +258,8 @@ def test_only_two_named_modules_call_a_service() -> None:
         "solcast_source",
         "easee_write",
         "boiler_write",
+        "airco_write",
+        "weather_source",
     }
 
 
