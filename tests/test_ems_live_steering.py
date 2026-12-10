@@ -596,3 +596,69 @@ def test_export_only_plan_gives_one_export_target():
 def test_rest_plan_with_neither_target_gives_an_empty_tuple():
     selector, out = _select_both(_both_outcome(0.0, 0.0), allow_grid_charging=False)
     assert out == () and selector.source == "lp"
+
+
+def _info_records(caplog):
+    return [
+        r
+        for r in caplog.records
+        if r.name == ems_runner.__name__ and r.levelname == "INFO"
+    ]
+
+
+def _timeout():
+    return _outcome([_step(0, 0.5)], status="timeout")
+
+
+def test_source_change_logs_one_info_line_with_reason(caplog):
+    from custom_components.alpha_ems_manager.ems.planner.fallback import (
+        FallbackReason,
+    )
+
+    selector, _ = _select(STEERING_EMS_LP, CHARGING)
+    assert selector.chosen == "lp"
+    with caplog.at_level("INFO", logger=ems_runner.__name__):
+        _select(STEERING_EMS_LP, _timeout(), selector=selector)
+    records = _info_records(caplog)
+    assert len(records) == 1
+    message = records[0].getMessage()
+    assert "lp -> dp" in message
+    assert f"reason={FallbackReason.LP_TIMEOUT.value}" in message
+    assert "ok_streak=" in message
+
+
+def test_no_log_when_source_is_unchanged(caplog):
+    selector = ems_runner.LiveSelector()
+    with caplog.at_level("INFO", logger=ems_runner.__name__):
+        for _ in range(3):
+            _select(STEERING_EMS_LP, CHARGING, selector=selector)
+    assert _info_records(caplog) == []
+
+
+def test_first_select_does_not_log(caplog):
+    with caplog.at_level("INFO", logger=ems_runner.__name__):
+        _select(STEERING_EMS_LP, _timeout())
+    assert _info_records(caplog) == []
+
+
+def test_flip_on_exception_and_early_return_logs_once(caplog):
+    # Exception path: lp -> dp through the selector_error fallback.
+    selector, _ = _select(STEERING_EMS_LP, CHARGING)
+    with (
+        caplog.at_level("INFO", logger=ems_runner.__name__),
+        patch.object(ems_runner, "plan_to_quarter_rows", side_effect=ValueError),
+    ):
+        _select(STEERING_EMS_LP, CHARGING, selector=selector)
+    records = _info_records(caplog)
+    assert len(records) == 1
+    assert "lp -> dp" in records[0].getMessage()
+    assert "reason=selector_error" in records[0].getMessage()
+    # Early return path: a steering switch to the AlphaESS own mode.
+    caplog.clear()
+    selector, _ = _select(STEERING_EMS_LP, CHARGING)
+    with caplog.at_level("INFO", logger=ems_runner.__name__):
+        _select(STEERING_ALPHAESS_OWN, CHARGING, selector=selector)
+        _select(STEERING_ALPHAESS_OWN, CHARGING, selector=selector)
+    records = _info_records(caplog)
+    assert len(records) == 1
+    assert "lp -> alphaess_own" in records[0].getMessage()

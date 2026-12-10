@@ -84,7 +84,9 @@ no type segment at all** -- never the word "unknown".
 first steered quarter, so a re-plan of the same window opens no second campaign) and
 a planned end. LP charge campaigns are always classified `economic_buy`: LP rows carry
 no safety or coverage marker. Its `economic_buy_kwh` is the planned energy of the LP
-target and the other buy fields are `0.0`.
+target and the other buy fields are `0.0`. An LP `net_export` campaign is classified
+`economic_export` instead, with `grid_export_kwh` equal to the planned meter energy;
+a target with any other intent is left unclassified.
 
 ## Outcome mapping
 

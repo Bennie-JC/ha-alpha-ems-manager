@@ -155,6 +155,7 @@ from .const import (
     CONF_GRID_POWER_SIGN,
     CONF_HAS_PV,
     CONF_HOUSE_LOAD_ENTITY,
+    CONF_MAX_EXPORT_KW,
     CONF_MINIMUM_TRADE_GAIN_EUR,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
     CONF_PV_POWER_ENTITY,
@@ -682,6 +683,11 @@ class _PlanAuthority:
 #: same series the decision saw. Bounded because these records are written every
 #: refresh and kept for a year.
 _RECORD_HEAD_INTERVALS = 8
+# LP target intent -> lifecycle class; any other intent stays unclassified.
+_LP_CLASSIFICATION_BY_INTENT: dict[str, str] = {
+    EXECUTION_INTENT_GRID_CHARGE: LIFECYCLE_CLASS_ECONOMIC_BUY,
+    EXECUTION_INTENT_NET_EXPORT: LIFECYCLE_CLASS_ECONOMIC_EXPORT,
+}
 
 
 def _price_text(value: float | None) -> str:
@@ -963,6 +969,8 @@ class SourceConfig:
     export_floor_eur_kwh: float | None = None
     feed_in_fee_eur_kwh: float | None = None
     energy_tax_table: str = ""
+    #: Site export limit in kW at the meter; ``None`` means no limit.
+    max_export_kw: float | None = None
 
     @classmethod
     def from_entry(cls, entry: ConfigEntry) -> SourceConfig:
@@ -974,6 +982,11 @@ class SourceConfig:
 
         def value(key: str, default: Any = None) -> Any:
             return entry.options.get(key, entry.data.get(key, default))
+
+        # A negative or non-numeric limit reads as "no limit".
+        export_limit = _optional_number(value(CONF_MAX_EXPORT_KW))
+        if export_limit is not None and export_limit < 0:
+            export_limit = None
 
         return cls(
             house_load_entity=value(CONF_HOUSE_LOAD_ENTITY, ""),
@@ -1063,6 +1076,7 @@ class SourceConfig:
             export_floor_eur_kwh=_optional_number(value(CONF_EXPORT_FLOOR_EUR_KWH)),
             feed_in_fee_eur_kwh=_optional_number(value(CONF_FEED_IN_FEE_EUR_KWH)),
             energy_tax_table=str(value(CONF_ENERGY_TAX_TABLE) or ""),
+            max_export_kw=export_limit,
         )
 
 
@@ -8124,13 +8138,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     @callback
     def _apply_lp_campaign_classifications(self) -> None:
-        """Classify the LP's charge campaigns ``economic_buy``, after the legacy pass.
+        """Classify the LP's campaigns by intent, after the legacy pass.
 
         ``_classify_campaigns`` replaces ``_campaign_classifications`` from the
         legacy Stage A outcome every refresh and knows nothing of an LP target, so
         this runs after it on the LP publish path and adds the LP ids on top. LP rows
-        carry no safety or coverage marker, so every LP charge campaign is an
-        economic buy of its planned energy. The entry of the open campaign is kept
+        carry no safety or coverage marker, so a ``grid_charge`` campaign is an
+        economic buy of its planned energy and a ``net_export`` campaign is an
+        economic export of its planned meter energy; any other intent is left
+        unclassified. The entry of the open campaign is kept
         for as long as it is open, so its ``removed`` still reads ``economic_buy``
         after the target is gone.
         """
@@ -8142,9 +8158,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 campaign_id, str
             ):
                 continue
+            classification = _LP_CLASSIFICATION_BY_INTENT.get(target.get("intent"))
+            if classification is None:
+                continue
             live.add(campaign_id)
+            if classification == LIFECYCLE_CLASS_ECONOMIC_EXPORT:
+                held[campaign_id] = {
+                    "classification": classification,
+                    "grid_export_kwh": round(
+                        float(target.get("grid_target_kwh") or 0.0), 4
+                    ),
+                }
+                continue
             held[campaign_id] = {
-                "classification": LIFECYCLE_CLASS_ECONOMIC_BUY,
+                "classification": classification,
                 "safety_buy_kwh": 0.0,
                 "coverage_buy_kwh": 0.0,
                 "economic_buy_kwh": round(
@@ -15041,6 +15068,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ):
             flags.append(PV_FLAG_SOURCE_CORRECTION_CHANGED)
         return tuple(flags)
+
+    @property
+    def inverter_max_ac_kw(self) -> float | None:
+        """The vendor inverter AC limit in kW, or ``None`` without the helper."""
+        return self._inverter_ac_limit_kw()
 
     @callback
     def _inverter_ac_limit_kw(self) -> float | None:

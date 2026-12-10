@@ -1072,6 +1072,36 @@ AIRCO_THERMAL_B: Final = 0.5
 AIRCO_THERMAL_C: Final = 0.1
 #: Plausible outdoor temperature range (deg C) accepted from the entity.
 AIRCO_OUTDOOR_RANGE_C: Final = (-40.0, 60.0)
+
+#: Boiler planning (shadow input only; nothing is ever sent to the boiler).
+#: Default off. All defaults below are rough synthetic estimates, not site data.
+CONF_BOILER_PLANNING_ENABLED: Final = "boiler_planning_enabled"
+CONF_BOILER_POWER_MAX_KW: Final = "boiler_power_max_kw"
+CONF_BOILER_VOLUME_L: Final = "boiler_volume_l"
+CONF_BOILER_T_MIN_C: Final = "boiler_t_min_c"
+CONF_BOILER_T_MAX_C: Final = "boiler_t_max_c"
+CONF_BOILER_TEMPERATURE_ENTITY: Final = "boiler_temperature_entity"
+DEFAULT_BOILER_PLANNING_ENABLED: Final = False
+DEFAULT_BOILER_POWER_MAX_KW: Final = 2.0
+DEFAULT_BOILER_VOLUME_L: Final = 200
+DEFAULT_BOILER_T_MIN_C: Final = 45
+DEFAULT_BOILER_T_MAX_C: Final = 65
+MIN_BOILER_POWER_MAX_KW: Final = 0.5
+MAX_BOILER_POWER_MAX_KW: Final = 10.0
+MIN_BOILER_VOLUME_L: Final = 50
+MAX_BOILER_VOLUME_L: Final = 1000
+MIN_BOILER_TEMP_C: Final = 30
+MAX_BOILER_TEMP_C: Final = 85
+#: Constants of the boiler input (not options). The bridge plans no legionella
+#: deadline, so ``legionella_by_step`` stays ``None``.
+BOILER_LEGIONELLA_MIN_C: Final = 60.0
+BOILER_LOSS_PER_STEP: Final = 0.002
+BOILER_AMBIENT_C: Final = 15.0
+#: Thermal energy drawn per day, spread evenly over the 96 quarters of a day.
+BOILER_DAILY_DRAW_KWH_TH: Final = 4.0
+BOILER_DEFAULT_START_TEMP_C: Final = 55.0
+#: Accepted range of a boiler temperature entity reading.
+BOILER_TEMP_RANGE_C: Final = (0.0, 100.0)
 STEERING_OPTIONS: Final = (
     STEERING_LEGACY_DP,
     STEERING_EMS_LP,
@@ -2539,6 +2569,8 @@ ROI_UNAVAILABLE_REASONS: Final = (
 #: zero and forbids all charging. Absent means unconstrained, never zero -- the
 #: same rule the headroom constraint and the charge cutoff both obey.
 CONF_GRID_CHARGE_BUDGET_KWH: Final = "grid_charge_budget_kwh"
+#: Optional site export limit, in kW at the meter. Empty means no limit.
+CONF_MAX_EXPORT_KW: Final = "max_export_kw"
 DEFAULT_GRID_CHARGE_BUDGET_KWH: Final = 0.0
 MIN_GRID_CHARGE_BUDGET_KWH: Final = 0.0
 MAX_GRID_CHARGE_BUDGET_KWH: Final = 50.0

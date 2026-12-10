@@ -59,6 +59,12 @@ from .const import (
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_BOILER_CONTROL_ENABLED,
     CONF_BOILER_DEVICE,
+    CONF_BOILER_PLANNING_ENABLED,
+    CONF_BOILER_POWER_MAX_KW,
+    CONF_BOILER_T_MAX_C,
+    CONF_BOILER_T_MIN_C,
+    CONF_BOILER_TEMPERATURE_ENTITY,
+    CONF_BOILER_VOLUME_L,
     CONF_CONTROL_EXECUTION_ENABLED,
     CONF_CONTROL_EXPORT_MARGIN_PERCENT,
     CONF_DAILY_HOUSE_LOAD_ENTITY,
@@ -88,6 +94,7 @@ from .const import (
     CONF_HAS_PV,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONF_HOUSE_LOAD_ENTITY,
+    CONF_MAX_EXPORT_KW,
     CONF_MINIMUM_TRADE_GAIN_EUR,
     CONF_NAME,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
@@ -118,6 +125,11 @@ from .const import (
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     DEFAULT_BOILER_CONTROL_ENABLED,
+    DEFAULT_BOILER_PLANNING_ENABLED,
+    DEFAULT_BOILER_POWER_MAX_KW,
+    DEFAULT_BOILER_T_MAX_C,
+    DEFAULT_BOILER_T_MIN_C,
+    DEFAULT_BOILER_VOLUME_L,
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
     DEFAULT_ENERGY_TAX_EUR_KWH,
@@ -152,6 +164,9 @@ from .const import (
     MAX_BATTERY_POWER_KW,
     MAX_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     MAX_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+    MAX_BOILER_POWER_MAX_KW,
+    MAX_BOILER_TEMP_C,
+    MAX_BOILER_VOLUME_L,
     MAX_CONTROL_EXPORT_MARGIN_PERCENT,
     MAX_EV_CURRENT_A,
     MAX_EV_POWER_W,
@@ -164,6 +179,9 @@ from .const import (
     MIN_BATTERY_POWER_KW,
     MIN_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     MIN_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+    MIN_BOILER_POWER_MAX_KW,
+    MIN_BOILER_TEMP_C,
+    MIN_BOILER_VOLUME_L,
     MIN_CONTROL_EXPORT_MARGIN_PERCENT,
     MIN_GRID_CHARGE_BUDGET_KWH,
     MIN_GRID_CHARGE_MARGIN_EUR_PER_KWH,
@@ -421,6 +439,52 @@ def _control_schema(
                 CONF_AIRCO_COOL_ABOVE_C,
                 default=current(CONF_AIRCO_COOL_ABOVE_C, DEFAULT_AIRCO_COOL_ABOVE_C),
             ): _number_selector(minimum=-40.0, maximum=60.0, step=0.5, unit="°C"),
+            vol.Required(
+                CONF_BOILER_PLANNING_ENABLED,
+                default=bool(
+                    current(
+                        CONF_BOILER_PLANNING_ENABLED, DEFAULT_BOILER_PLANNING_ENABLED
+                    )
+                ),
+            ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_BOILER_POWER_MAX_KW,
+                default=current(CONF_BOILER_POWER_MAX_KW, DEFAULT_BOILER_POWER_MAX_KW),
+            ): _number_selector(
+                minimum=MIN_BOILER_POWER_MAX_KW,
+                maximum=MAX_BOILER_POWER_MAX_KW,
+                step=0.1,
+                unit="kW",
+            ),
+            vol.Required(
+                CONF_BOILER_VOLUME_L,
+                default=current(CONF_BOILER_VOLUME_L, DEFAULT_BOILER_VOLUME_L),
+            ): _number_selector(
+                minimum=MIN_BOILER_VOLUME_L,
+                maximum=MAX_BOILER_VOLUME_L,
+                step=10,
+                unit="L",
+            ),
+            vol.Required(
+                CONF_BOILER_T_MIN_C,
+                default=current(CONF_BOILER_T_MIN_C, DEFAULT_BOILER_T_MIN_C),
+            ): _number_selector(
+                minimum=MIN_BOILER_TEMP_C, maximum=MAX_BOILER_TEMP_C, step=1, unit="°C"
+            ),
+            vol.Required(
+                CONF_BOILER_T_MAX_C,
+                default=current(CONF_BOILER_T_MAX_C, DEFAULT_BOILER_T_MAX_C),
+            ): _number_selector(
+                minimum=MIN_BOILER_TEMP_C, maximum=MAX_BOILER_TEMP_C, step=1, unit="°C"
+            ),
+            vol.Optional(
+                CONF_BOILER_TEMPERATURE_ENTITY,
+                description={
+                    "suggested_value": current(CONF_BOILER_TEMPERATURE_ENTITY)
+                },
+            ): selector.EntitySelector(
+                selector.EntitySelectorConfig(domain=Platform.SENSOR)
+            ),
             vol.Optional(
                 CONF_WEATHER_ENTITY,
                 description={"suggested_value": current(CONF_WEATHER_ENTITY)},
@@ -440,6 +504,7 @@ def _control_schema(
 _AIRCO_OPTIONAL_ENTITY_KEYS = (
     CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY,
     CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY,
+    CONF_BOILER_TEMPERATURE_ENTITY,
     CONF_SCHEDULE_CHARGE_START,
     CONF_SCHEDULE_CHARGE_STOP,
     CONF_SCHEDULE_DISCHARGE_START,
@@ -470,6 +535,9 @@ _GRID_CHARGE_MARGIN_SELECTOR = _number_selector(
 #: It was fully wired into every solve pass, the diagnostics and the settings
 #: fingerprint, and reachable only by hand-editing ``.storage`` -- so its declared
 #: bounds went unenforced too (CFG-005). Both are used here.
+#: Optional site export limit at the meter, in kW. Empty means no limit.
+_MAX_EXPORT_SELECTOR = _number_selector(minimum=0, maximum=50, step=0.1, unit="kW")
+
 _THROUGHPUT_COST_SELECTOR = _number_selector(
     minimum=MIN_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     maximum=MAX_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
@@ -612,6 +680,10 @@ def _economics_schema(
                     DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
                 ),
             ): _GRID_CHARGE_MARGIN_SELECTOR,
+            vol.Optional(
+                CONF_MAX_EXPORT_KW,
+                description={"suggested_value": current(CONF_MAX_EXPORT_KW, None)},
+            ): _MAX_EXPORT_SELECTOR,
             vol.Required(
                 CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
                 default=current(
@@ -1201,8 +1273,12 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         if user_input is not None:
             heat = user_input.get(CONF_AIRCO_HEAT_BELOW_C, DEFAULT_AIRCO_HEAT_BELOW_C)
             cool = user_input.get(CONF_AIRCO_COOL_ABOVE_C, DEFAULT_AIRCO_COOL_ABOVE_C)
+            b_min = user_input.get(CONF_BOILER_T_MIN_C, DEFAULT_BOILER_T_MIN_C)
+            b_max = user_input.get(CONF_BOILER_T_MAX_C, DEFAULT_BOILER_T_MAX_C)
             if cool < heat:
                 errors[CONF_AIRCO_COOL_ABOVE_C] = "airco_cool_below_heat"
+            elif b_min > b_max:
+                errors[CONF_BOILER_T_MIN_C] = "boiler_t_min_above_t_max"
             else:
                 # An emptied optional entity selector is absent from the input:
                 # drop the stored value so the entity can be cleared.
@@ -1346,6 +1422,9 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 data = {**entry.options, **user_input}
                 if CONF_EXPORT_FLOOR_EUR_KWH not in user_input:
                     data[CONF_EXPORT_FLOOR_EUR_KWH] = DEFAULT_EXPORT_FLOOR_EUR_KWH
+                if CONF_MAX_EXPORT_KW not in user_input:
+                    # Cleared field: no export limit.
+                    data.pop(CONF_MAX_EXPORT_KW, None)
                 data[CONF_TARIFF_RULES_FROM] = str(
                     data.get(CONF_TARIFF_RULES_FROM) or ""
                 ).strip()
