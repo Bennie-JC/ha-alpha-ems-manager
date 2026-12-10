@@ -2569,6 +2569,8 @@ ROI_UNAVAILABLE_REASONS: Final = (
 #: zero and forbids all charging. Absent means unconstrained, never zero -- the
 #: same rule the headroom constraint and the charge cutoff both obey.
 CONF_GRID_CHARGE_BUDGET_KWH: Final = "grid_charge_budget_kwh"
+#: Optional site export limit, in kW at the meter. Empty means no limit.
+CONF_MAX_EXPORT_KW: Final = "max_export_kw"
 DEFAULT_GRID_CHARGE_BUDGET_KWH: Final = 0.0
 MIN_GRID_CHARGE_BUDGET_KWH: Final = 0.0
 MAX_GRID_CHARGE_BUDGET_KWH: Final = 50.0
