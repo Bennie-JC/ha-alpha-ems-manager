@@ -22,6 +22,7 @@ from .ems.execution.steering import Steering, parse_steering
 from .ems.execution.translate import ACTION_CHARGE, RowSpec, plan_to_quarter_rows
 from .ems.forecast.price import PriceForecaster
 from .ems.forecast.types import ForecastSeries
+from .ems.insight.accounting import StepFlow, aggregate
 from .ems.insight.comparison import Comparison
 from .ems.insight.snapshot import build_snapshot
 from .ems.optimizer.result import solve_plan
@@ -415,6 +416,121 @@ def snapshot_from_refresh(
     )
 
 
+#: Longest gap between two refreshes that is still integrated into the totals.
+_MAX_FLOW_GAP_H = 0.5
+_SOURCE_TO_STRATEGY = {"lp": "lp", "dp": "dp", "alphaess_own": "native"}
+
+
+class NetReturnAccumulator:
+    """In-memory net-return totals from metered flows; lost on restart.
+
+    One ``StepFlow`` per refresh is appended (power at the refresh times the
+    time since the previous one) and the totals are aggregated by the
+    accounting module. Only the current local month is kept, so the day total
+    resets at local midnight and the month total on the first of the month.
+    """
+
+    def __init__(self) -> None:
+        self._flows: list[StepFlow] = []
+        self._prices: list[tuple[float, float]] = []
+        self._soc_start: float | None = None
+        self._last_at: datetime | None = None
+
+    def add(
+        self,
+        now: datetime,
+        flows: Any,
+        soc_kwh: float | None,
+        price: tuple[float, float],
+        tz: tzinfo,
+        wear_eur_per_dc_kwh: float,
+    ) -> tuple[float | None, float | None]:
+        """Record one refresh and return ``(today_eur, month_eur)``."""
+        previous, self._last_at = self._last_at, now
+        if soc_kwh is not None and self._soc_start is None:
+            self._soc_start = soc_kwh
+        if previous is not None and soc_kwh is not None:
+            dt_h = (now - previous).total_seconds() / 3600.0
+            values = [
+                getattr(flows, name, None)
+                for name in (
+                    "house_load_w",
+                    "pv_w",
+                    "grid_import_w",
+                    "grid_export_w",
+                    "battery_charge_w",
+                    "battery_discharge_w",
+                )
+            ]
+            if 0 < dt_h <= _MAX_FLOW_GAP_H and all(_finite(v) for v in values):
+                load, pv, imp, exp, chg, dis = (v / 1000.0 * dt_h for v in values)
+                self._flows.append(
+                    StepFlow(previous, dt_h, load, pv, imp, exp, chg + dis, soc_kwh)
+                )
+                self._prices.append(price)
+        self._drop_old_months(now, tz)
+        return self._totals(now, tz, wear_eur_per_dc_kwh, price)
+
+    def _drop_old_months(self, now: datetime, tz: tzinfo) -> None:
+        month = now.astimezone(tz).strftime("%Y-%m")
+        keep = len(self._flows)
+        for i, flow in enumerate(self._flows):
+            if flow.start.astimezone(tz).strftime("%Y-%m") == month:
+                keep = i
+                break
+        if keep:
+            self._soc_start = self._flows[keep - 1].soc_end_kwh
+            del self._flows[:keep], self._prices[:keep]
+
+    def _totals(
+        self,
+        now: datetime,
+        tz: tzinfo,
+        wear: float,
+        price: tuple[float, float],
+    ) -> tuple[float | None, float | None]:
+        if self._soc_start is None:
+            return None, None
+        local = now.astimezone(tz)
+        # Stored energy is valued at the export price, never below zero.
+        args = (self._prices, wear, self._soc_start, max(0.0, price[1]), tz)
+        day = aggregate(self._flows, *args, "day").get(local.strftime("%Y-%m-%d"))
+        month = aggregate(self._flows, *args, "month").get(local.strftime("%Y-%m"))
+        return (
+            0.0 if day is None else day.net.total_eur,
+            0.0 if month is None else month.net.total_eur,
+        )
+
+
+def strategy_fields(live: Any) -> tuple[str, str | None]:
+    """``(active_strategy, fallback_reason)`` from the live selector's choice."""
+    source = getattr(live, "chosen", None)
+    reason = getattr(live, "reason", None)
+    return _SOURCE_TO_STRATEGY.get(source, "dp"), reason
+
+
+def apply_strategy(
+    coordinator: Any, strategy: str | None = None, reason: str | None = None
+) -> None:
+    """Update the strategy fields of ``coordinator.insight``; never raises."""
+    try:
+        if strategy is None:
+            strategy, reason = strategy_fields(getattr(coordinator, "ems_live", None))
+        current = getattr(coordinator, "insight", None)
+        if current is not None:
+            coordinator.insight = replace(
+                current, active_strategy=strategy, fallback_reason=reason
+            )
+    except Exception:
+        _LOGGER.debug("Insight strategy update failed", exc_info=True)
+
+
+def _apply_totals(coordinator: Any, today: float | None, month: float | None) -> None:
+    current = getattr(coordinator, "insight", None)
+    if current is not None:
+        coordinator.insight = replace(current, net_today_eur=today, net_month_eur=month)
+
+
 @dataclass
 class ShadowRunner:
     """Holds the planner loop, the last outcome and the solve timings."""
@@ -443,6 +559,8 @@ class ShadowRunner:
     #: ``{filled_quarters, total_quarters, source}`` of the last run, ``source``
     #: being ``supplier`` or ``local_forecast``; ``None`` before any run.
     price_fill: dict[str, Any] | None = None
+    #: Running net-return totals for the insight snapshot; in memory only.
+    net_return: NetReturnAccumulator = field(default_factory=NetReturnAccumulator)
     _sequence: int = field(default=0, init=False)
     _ev_spec: Any = None
     _ev_cycles: int = 0
@@ -477,7 +595,7 @@ class ShadowRunner:
             self.loop.step, now, inputs
         )
         self.last_outcome = outcome
-        self._set_insight(coordinator, now, result.inputs, outcome)
+        self._set_insight(coordinator, now, result.inputs, outcome, view)
         if outcome.trigger is not None:
             self.last_trigger = outcome.trigger
         if outcome.status != "idle":
@@ -502,31 +620,59 @@ class ShadowRunner:
         return outcome
 
     def _set_insight(
-        self, coordinator: Any, now: datetime, inputs: Any, outcome: Any
+        self,
+        coordinator: Any,
+        now: datetime,
+        inputs: Any,
+        outcome: Any,
+        view: RefreshView,
     ) -> None:
         """Set ``coordinator.insight`` from the LP plan; never raises.
 
-        ``active_strategy`` is ``dp``: the legacy DP still steers, the LP only
-        shadows. A run without a plan keeps the previous snapshot.
+        The strategy fields follow the live selector's last choice (``dp``
+        until it chose otherwise). A run without a plan keeps the previous
+        plan fields and only refreshes the totals.
         """
-        if outcome.plan is None:
-            return
         try:
             problem = inputs.problem
+            price = (problem.import_price[0], problem.export_price[0])
+            today, month = self._net_totals(coordinator, now, price, view)
+            if outcome.plan is None:
+                _apply_totals(coordinator, today, month)
+                return
+            strategy, reason = strategy_fields(getattr(coordinator, "ems_live", None))
             coordinator.insight = build_snapshot(
                 outcome.plan,
                 plan_start=_quarter_floor(now),
                 step_h=problem.step_h,
                 import_price_now=problem.import_price[0],
                 export_price_now=problem.export_price[0],
-                active_strategy="dp",
-                fallback_reason=None,
+                active_strategy=strategy,
+                fallback_reason=reason,
                 solve_time_ms=outcome.solve_ms,
-                net_today_eur=None,
-                net_month_eur=None,
+                net_today_eur=today,
+                net_month_eur=month,
             )
         except Exception:
             _LOGGER.debug("Insight snapshot failed", exc_info=True)
+
+    def _net_totals(
+        self, coordinator: Any, now: datetime, price: tuple[float, float], view: Any
+    ) -> tuple[float | None, float | None]:
+        """Add this refresh's metered flows; ``(None, None)`` when unreadable."""
+        try:
+            wear = coordinator.config.battery_throughput_cost_eur_per_kwh
+            return self.net_return.add(
+                now,
+                coordinator.read_flows(),
+                getattr(coordinator, "soc_kwh", None),
+                price,
+                view.tz,
+                wear if _finite(wear) else 0.0,
+            )
+        except Exception:
+            _LOGGER.debug("Net-return accounting failed", exc_info=True)
+            return None, None
 
     def _record_committed(
         self, inputs: Any, lp_plan: Any, now: datetime, view: RefreshView
@@ -829,6 +975,10 @@ class LiveSelector:
         self.chain = FallbackChain()
         self.source: str = SOURCE_DP
         self.reason: str | None = None
+        #: The chain's own choice (``lp``, ``dp`` or ``alphaess_own``) of the last
+        #: ``select``, also when the LP chose itself but had no charge row to
+        #: publish (``source`` is then ``dp``). Read by the insight snapshot.
+        self.chosen: str = SOURCE_DP
         #: Read-only for the publish site: True while the chosen strategy is
         #: ``alphaess_own``, when no new plan or target may be admitted.
         self.own_mode_active: bool = False
@@ -845,6 +995,7 @@ class LiveSelector:
     ) -> tuple[dict[str, Any], ...]:
         """Return the targets to publish; the legacy ones on any doubt."""
         self.source, self.reason = SOURCE_DP, None
+        self.chosen = SOURCE_DP
         self.own_mode_active = False
         try:
             mode = parse_steering(steering)
@@ -853,6 +1004,7 @@ class LiveSelector:
             else:
                 # The chain's LP hysteresis is untouched outside ``ems_lp``.
                 choice = choose(mode, None, bool(legacy), RECOVERY_CYCLES)
+            self.chosen = choice.source
             if choice.source == SOURCE_OWN:
                 # Own mode: nothing new is admitted. A run in progress ends
                 # through the existing executor and ownership logic.
@@ -878,5 +1030,6 @@ class LiveSelector:
         except Exception:
             _LOGGER.debug("live selector failed; legacy targets stay", exc_info=True)
             self.source, self.reason = SOURCE_DP, "selector_error"
+            self.chosen = SOURCE_DP
             self.own_mode_active = False
             return legacy
