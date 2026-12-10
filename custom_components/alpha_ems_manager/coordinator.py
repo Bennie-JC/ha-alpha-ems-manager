@@ -455,8 +455,15 @@ from .ems.forecast.load import (
     BiasCorrectedLoadForecaster,  # noqa: F401 (patched by tests)
 )
 from .ems.forecast.state import LearnedState
+from .ems.insight.snapshot import build_snapshot
 from .ems_history import issued_base_by_quarter
-from .ems_runner import FallbackNotices, LiveSelector, RefreshView, ShadowRunner
+from .ems_runner import (
+    FallbackNotices,
+    LiveSelector,
+    RefreshView,
+    ShadowRunner,
+    ev_options,
+)
 from .ems_runtime import (
     EmsHooks,
     fire_finalised_quarter,
@@ -471,6 +478,13 @@ from .ems_runtime import (
 )
 from .ems_runtime import (
     quality as insight_quality,
+)
+from .ems_runtime.prices import update_price_history
+from .ems_runtime.roles import (
+    build_role_accumulators,
+    pair_role_quarter,
+    role_entities,
+    sample_roles,
 )
 from .ems_store import EmsLearnedStore
 from .energy_balance import (
@@ -1911,6 +1925,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: reason about it again -- the same rule ``PowerFlows`` exists to enforce.
         self._grid_import_accumulator: QuarterAccumulator | None = None
         self._grid_export_accumulator: QuarterAccumulator | None = None
+        #: Sub-meter energy per classified device role (EMS-NG, additive evidence).
+        self._role_entities: dict[str, tuple[str, ...]] = {}
+        self._role_accumulators: dict[str, QuarterAccumulator] = {}
         #: Measured battery power, integrated so Stage B can read delivered energy
         #: *within* a quarter rather than waiting for one to close.
         #:
@@ -1934,6 +1951,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.execution_targets: tuple[dict[str, Any], ...] = ()
         #: Shadow LP runner (plans, never sends); see ``ems_runner``.
         self.ems_shadow = ShadowRunner()
+        #: Insight snapshot of the shadow LP plan; ``off`` before the first run.
+        self.insight = build_snapshot(
+            None,
+            plan_start=None,
+            step_h=0.25,
+            import_price_now=None,
+            export_price_now=None,
+            active_strategy="off",
+            fallback_reason=None,
+            solve_time_ms=None,
+            net_today_eur=None,
+            net_month_eur=None,
+        )
         #: Learned EMS-NG state and its store; both are assigned at setup.
         self.ems_store: EmsLearnedStore | None = None
         self.ems_learned: LearnedState = LearnedState()
@@ -2485,6 +2515,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: nothing in the decision layer -- which is what makes "prices change no
         #: decision" a structural property rather than a promise.
         self.price_forecasts: dict[date, PriceForecast] = {}
+        #: UTC quarter start -> market price, last 14 days, in memory only.
+        self.price_history: dict[datetime, float] = {}
         self.price_capability = FrankCapability()
         self.price_options = FrankOptions(readable=False)
 
@@ -2538,6 +2570,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if self.config.grid_power_entity
             else None
         )
+        self._role_entities = role_entities(ev_options(self))
+        self._role_accumulators = build_role_accumulators(self._role_entities, tz)
         # Charging only, and the load sanitiser for the same reason the grid pair
         # uses it: once the configured sign is resolved this is a plain
         # non-negative power with the same plausibility band.
@@ -8389,6 +8423,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 moment, None if flows is None else flows.grid_export_w
             )
 
+        role_results = sample_roles(
+            self.hass, self._role_accumulators, self._role_entities, moment
+        )
+
         if self._battery_charge_accumulator is not None:
             # Charging only: a charge target is measured against energy that went
             # *in*, and netting a discharge against it would report a pack that
@@ -8411,6 +8449,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             pv_results,
             grid_import_results,
             grid_export_results,
+            role_results,
         )
 
     @callback
@@ -8644,6 +8683,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         pv_results: list[QuarterResult] | None = None,
         grid_import_results: list[QuarterResult] | None = None,
         grid_export_results: list[QuarterResult] | None = None,
+        role_results: dict[str, list[QuarterResult]] | None = None,
     ) -> None:
         """Persist finalised intervals that carry enough coverage.
 
@@ -8741,6 +8781,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     if grid_export_result is None
                     else grid_export_result.energy_kwh
                 ),
+                role_kwh=pair_role_quarter(role_results, result.start_utc),
             ):
                 # The index fell outside the day. Unreachable under a stable
                 # timezone, so reaching it means the stored day's shape and the
@@ -9190,6 +9231,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # the structure guarantees rather than something a test checks.
         price_forecasts = self._price_forecasts_safely(now=now, today=today, tz=tz)
         self.price_forecasts = price_forecasts
+        update_price_history(self.price_history, price_forecasts, now)
         # **The one measurement the unknown-price policy needs and nobody has
         # taken.** The publication *time* is deliberately not modelled anywhere --
         # day-ahead can publish early or late -- so the instant tomorrow first
@@ -9298,6 +9340,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             pv_forecasts=pv_forecasts,
             price_forecasts=price_forecasts,
             economic=economic,
+            price_history=dict(self.price_history),
         )
         # The one live-steering hook: the same publication path, new content only
         # when steering is ``ems_lp`` and the fallback chain picks the LP.

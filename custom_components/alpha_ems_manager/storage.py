@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -79,6 +80,8 @@ _LOGGER = logging.getLogger(__name__)
 #: Rounding applied to stored energies. Four decimals of a kWh is 0.1 Wh, well
 #: below the noise floor of any household power sensor.
 _KWH_PRECISION = 4
+#: Device role -> compact storage key of its per-quarter sub-meter series.
+ROLE_KEYS: dict[str, str] = {"airco": "ra", "boiler": "rb", "deferrable": "rd"}
 #: Decimal places for a stored state of charge. The source reports whole
 #: percent, so one decimal is already generous; four would advertise a precision
 #: the sensor does not have.
@@ -240,6 +243,11 @@ class DayRecord:
     #: and are subject to the same coverage threshold.
     grid_import: list[float | None] = field(default_factory=list)
     grid_export: list[float | None] = field(default_factory=list)
+    #: Measured sub-meter energy per classified device role (``airco``, ``boiler``,
+    #: ``deferrable``), one list per role, ``None`` where the reading did not reach
+    #: the coverage threshold. A role is present only once it has a series; absent
+    #: roles are not serialised, so a record without roles is unchanged.
+    role_kwh: dict[str, list[float | None]] = field(default_factory=dict)
     #: What the energy this civil day opened with was worth, **on the value curve
     #: that existed then**. Written once per day and never revised. beta.39.
     #:
@@ -316,6 +324,10 @@ class DayRecord:
             if len(values) < count:
                 values.extend([filler] * (count - len(values)))
             setattr(self, name, values[:count])
+        for role, series in list(self.role_kwh.items()):
+            if len(series) < count:
+                series = series + [None] * (count - len(series))
+            self.role_kwh[role] = series[:count]
 
     # -- derived values --------------------------------------------------
 
@@ -482,6 +494,7 @@ class DayRecord:
         pv_kwh: float | None = None,
         grid_import_kwh: float | None = None,
         grid_export_kwh: float | None = None,
+        role_kwh: Mapping[str, float | None] | None = None,
     ) -> bool:
         """Store one finalised interval by chronological index.
 
@@ -508,6 +521,11 @@ class DayRecord:
             self.grid_import[index] = round(grid_import_kwh, _KWH_PRECISION)
         if grid_export_kwh is not None:
             self.grid_export[index] = round(grid_export_kwh, _KWH_PRECISION)
+        for role, kwh in (role_kwh or {}).items():
+            if role not in ROLE_KEYS or kwh is None:
+                continue
+            series = self.role_kwh.setdefault(role, [None] * self.interval_count)
+            series[index] = round(kwh, _KWH_PRECISION)
         return True
 
     def note_opening_valuation(
@@ -624,6 +642,12 @@ class DayRecord:
             payload["gi"] = self.grid_import
         if any(value is not None for value in self.grid_export):
             payload["gx"] = self.grid_export
+        for role, key in ROLE_KEYS.items():
+            series = self.role_kwh.get(role)
+            if series is not None and any(value is not None for value in series):
+                # Omitted entirely without a usable reading, like the arrays
+                # above: a record without roles serialises as before.
+                payload[key] = series
         if self.open_value is not None:
             # Omitted while absent, exactly as the five arrays above are, so a
             # document from a day that never had a usable opening reading is
@@ -693,6 +717,10 @@ class DayRecord:
         # dataset a later phase will price.
         record.grid_import = _numeric_list(raw.get("gi"), count)
         record.grid_export = _numeric_list(raw.get("gx"), count)
+        # Absent on every document written before the per-role series existed.
+        for role, key in ROLE_KEYS.items():
+            if key in raw:
+                record.role_kwh[role] = _numeric_list(raw.get(key), count)
         # Absent on every document written before beta.39. **Validated rather than
         # trusted**: it is read back as a divisor and a subtrahend inside a
         # published accounting identity, so a partial or non-numeric entry has to
