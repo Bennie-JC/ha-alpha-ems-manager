@@ -257,7 +257,7 @@ def _boiler(temp, setpoint=None, lim=BOILER):
 def test_boiler_setpoint_range() -> None:
     ok = [40.0, 60.0, 60.0, 35.0]
     assert _boiler([61.0] * 4, ok) == []
-    found = _boiler([61.0] * 4, [40.0, 65.0, 34.0, 50.0])
+    found = _boiler([61.0] * 4, [40.0, 65.0, 34.0, 34.0])
     assert _codes(found) == [
         (ViolationCode.BOILER_SETPOINT_RANGE, 1),
         (ViolationCode.BOILER_SETPOINT_RANGE, 2),
