@@ -95,3 +95,18 @@ read at runtime from a file outside the repository.
 Contributors run targeted tests only: the test files that cover the change,
 plus `ruff check` and `ruff format --check` on the changed files. The full
 suite (about 4,000 tests, about 2 hours) runs in CI.
+
+## 8. Licence and provenance
+
+EMS-NG draws ideas from other energy-management projects. This section says
+what may be taken over. It is guidance, not legal advice; re-check the licence
+terms of a project before proposing any reuse.
+
+- Code under the MIT or Apache-2.0 licence may be taken over, but only with
+  attribution: the source project, its licence and the original file or link
+  go in the header of the file and in the documentation.
+- OpenEMS is licensed under the AGPL. Take ideas and published concepts only.
+  Never copy its code, and never make a translated copy of it.
+- Predbat is licensed for personal use only. Take ideas only, never code.
+- Code under any other licence needs the written approval of the repository
+  owner before it is used.
