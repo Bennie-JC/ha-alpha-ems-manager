@@ -523,11 +523,12 @@ def _edge_value(economic: Any) -> float:
 
 def _modelled_roles(coordinator: Any, options: Mapping[str, Any]) -> frozenset[str]:
     """Roles the Problem models as an asset (never added back to the load)."""
-    return (
-        frozenset({"airco"})
-        if airco_from_options(coordinator, options) is not None
-        else frozenset()
-    )
+    roles: set[str] = set()
+    if airco_from_options(coordinator, options) is not None:
+        roles.add("airco")
+    if boiler_from_options(coordinator, options) is not None:
+        roles.add("boiler")
+    return frozenset(roles)
 
 
 def _add_back(

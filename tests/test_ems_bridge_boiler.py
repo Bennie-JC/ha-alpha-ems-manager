@@ -22,6 +22,8 @@ from custom_components.alpha_ems_manager.ems.assets.boiler_buffer import (
     BoilerBufferLoad,
 )
 from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
+from custom_components.alpha_ems_manager.ems.optimizer.model import build_and_solve
+from custom_components.alpha_ems_manager.ems.optimizer.result import solve_plan
 
 T0 = datetime(2027, 1, 5, 0, 0, tzinfo=UTC)
 ON = {CONF_BOILER_PLANNING_ENABLED: True}
@@ -147,3 +149,123 @@ def test_bridge_builds_a_problem_without_a_boiler() -> None:
     )
     assert snap.boiler is None
     assert b.build_problem_inputs(snap).reason == "ok"
+
+
+# --- Problem.loads wiring (shadow) ---
+
+
+def _fc(n: int, v: float) -> ForecastSeries:
+    p = (v,) * n
+    return ForecastSeries(T0, T0, 15, p, p, p)
+
+
+def _snap(**kw) -> b.BridgeSnapshot:
+    base = {
+        "now": T0,
+        "soc_kwh": 5.0,
+        "battery_capacity_kwh": 10.0,
+        "battery_min_soc_percent": 10.0,
+        "battery_max_charge_kw": 5.0,
+        "battery_max_discharge_kw": 5.0,
+        "battery_round_trip_efficiency_percent": 90.0,
+        "prices_start": T0,
+        "import_prices": (0.3,) * 192,
+        "export_prices": (0.1,) * 192,
+        "market_prices": (0.1,) * 192,
+        "load_forecast": _fc(192, 0.2),
+        "pv_forecast": _fc(192, 0.1),
+    }
+    base.update(kw)
+    return b.BridgeSnapshot(**base)
+
+
+def _boiler(**kw) -> b.BoilerInputs:
+    base = {
+        "power_max_kw": 2.0,
+        "volume_l": 200.0,
+        "t_min_c": 45.0,
+        "t_max_c": 65.0,
+        "start_temp_c": 55.0,
+        "loss_per_step": 0.002,
+        "t_amb_c": (18.0,) * 192,
+        "draw_kwh_th": (0.0,) * 8 + (0.5,) + (0.0,) * 183,
+        "legionella_min_c": 60.0,
+        "legionella_by_step": None,
+    }
+    base.update(kw)
+    return b.BoilerInputs(**base)
+
+
+def _airco() -> b.AircoInputs:
+    return b.AircoInputs(
+        t_out_c=(10.0,) * 192,
+        start_temp_c=20.0,
+        power_max_kw=2.0,
+        heat_below_c=14.0,
+        cool_above_c=18.0,
+    )
+
+
+def _loads(snap: b.BridgeSnapshot):
+    res = b.build_problem_inputs(snap)
+    assert res.reason == "ok"
+    return res.inputs.problem
+
+
+def test_no_boiler_means_the_same_loads() -> None:
+    assert _loads(_snap()).loads == ()
+    with_airco = _loads(_snap(airco=_airco())).loads
+    assert len(with_airco) == 1
+    assert not isinstance(with_airco[0], BoilerBufferLoad)
+
+
+def test_boiler_load_is_added() -> None:
+    problem = _loads(_snap(boiler=_boiler()))
+    assert problem.steps == 192
+    (load,) = problem.loads
+    assert isinstance(load, BoilerBufferLoad)
+    assert load.name == "boiler_buffer"
+
+
+def test_airco_and_boiler_together() -> None:
+    problem = _loads(_snap(airco=_airco(), boiler=_boiler()))
+    airco, boiler = problem.loads
+    assert not isinstance(airco, BoilerBufferLoad)
+    assert isinstance(boiler, BoilerBufferLoad)
+    assert build_and_solve(problem).status == "Optimal"
+
+
+def test_boiler_load_returns_none_on_missing_or_invalid_inputs() -> None:
+    assert b._boiler_load(None, 192) is None
+    assert b._boiler_load(_boiler(t_amb_c=(18.0,) * 100), 192) is None
+    assert b._boiler_load(_boiler(draw_kwh_th=(0.0,) * 100), 192) is None
+    # Unreachable legionella target at step 1 makes the constructor raise.
+    bad = _boiler(legionella_by_step=1, legionella_min_c=65.0, start_temp_c=45.0)
+    assert b._boiler_load(bad, 192) is None
+    assert b._boiler_load(_boiler(), 192) is not None
+
+
+def test_lp_solves_and_reports_the_boiler_plan() -> None:
+    problem = _loads(_snap(boiler=_boiler()))
+    plan = solve_plan(problem)
+    kw = plan.loads["boiler_buffer"]
+    assert len(kw) == problem.steps
+    assert all(-1e-9 <= v <= 2.0 + 1e-9 for v in kw)
+
+
+def test_comfort_band_is_met() -> None:
+    problem = _loads(_snap(boiler=_boiler()))
+    (load,) = problem.loads
+    raw = build_and_solve(problem)
+    assert raw.status == "Optimal"
+    x = raw.load_values[load.name]
+    n = load.steps
+    temps = x[n : 2 * n + 1]
+    assert len(temps) == n + 1
+    assert all(45.0 - 1e-6 <= t <= 65.0 + 1e-6 for t in temps)
+
+
+def test_boiler_role_is_modelled_only_when_valid() -> None:
+    assert r._modelled_roles(_coord({}), ON) == {"boiler"}
+    assert r._modelled_roles(_coord({}), {}) == frozenset()
+    assert r._modelled_roles(_coord({}), {**ON, CONF_BOILER_VOLUME_L: 0}) == set()
