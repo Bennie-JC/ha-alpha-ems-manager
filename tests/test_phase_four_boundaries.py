@@ -251,7 +251,12 @@ def test_only_two_named_modules_call_a_service() -> None:
         for path in sorted(COMPONENT_DIR.glob("*.py"))
         if "services.async_call" in path.read_text(encoding="utf-8")
     }
-    assert callers == {"alphaess_adapter", "solcast_source", "easee_write"}
+    assert callers == {
+        "alphaess_adapter",
+        "solcast_source",
+        "easee_write",
+        "boiler_write",
+    }
 
 
 def test_the_only_service_call_takes_its_domain_from_a_planned_step() -> None:

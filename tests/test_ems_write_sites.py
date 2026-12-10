@@ -161,7 +161,12 @@ def test_ems_and_runner_have_no_service_sites():
 def test_only_the_adapter_solcast_and_easee_call_services():
     sites, _ = scan(PACKAGE)
     modules = {i.split("::")[0] for i, c in sites if c == "service"}
-    assert modules == {"alphaess_adapter.py", "solcast_source.py", "easee_write.py"}
+    assert modules == {
+        "alphaess_adapter.py",
+        "solcast_source.py",
+        "easee_write.py",
+        "boiler_write.py",
+    }
 
 
 def test_store_is_imported_only_by_the_store_modules():
