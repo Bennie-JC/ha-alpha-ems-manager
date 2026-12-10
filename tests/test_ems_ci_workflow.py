@@ -302,7 +302,7 @@ def test_smoke_legs_run_in_musl_containers_and_upload_always():
     expected = {
         "smoke-py313": ("python:3.13-alpine", "highspy-smoke-3.13"),
         "smoke-py314": ("python:3.14-alpine", "highspy-smoke-3.14"),
-        "smoke-ha-core": ("home-assistant:2026.11.", "highspy-smoke-ha-core"),
+        "smoke-ha-core": ('"$HA_IMAGE"', "highspy-smoke-ha-core"),
     }
     for leg, (image, artifact) in expected.items():
         steps = jobs[leg]["steps"]
@@ -322,10 +322,32 @@ def test_smoke_legs_run_in_musl_containers_and_upload_always():
 def test_smoke_ha_core_leg_pins_image_and_bypasses_entrypoint():
     steps = _smoke_wf()["jobs"]["smoke-ha-core"]["steps"]
     run = "\n".join(s["run"] for s in steps if "run" in s)
-    assert re.search(HA_IMAGE_RE, run)
+    job = _smoke_wf()["jobs"]["smoke-ha-core"]
+    assert re.fullmatch(HA_IMAGE_RE, job["env"]["HA_IMAGE"])
     assert "home-assistant:latest" not in run
-    assert "--entrypoint sh" in run
+    assert run.count("--entrypoint sh") == 2
+    assert "python3 -I" not in run
     assert "bumped together with the Home Assistant version" in run
+
+
+def test_smoke_ha_core_job_uses_one_image_variable():
+    job = _smoke_wf()["jobs"]["smoke-ha-core"]
+    assert re.fullmatch(HA_IMAGE_RE, job["env"]["HA_IMAGE"])
+    docker_runs = [s["run"] for s in job["steps"] if "docker run" in s.get("run", "")]
+    assert len(docker_runs) == 2
+    assert all('"$HA_IMAGE"' in r for r in docker_runs)
+    assert len(re.findall(r"home-assistant:2026\.11\.", SMOKE.read_text())) == 1
+
+
+def test_smoke_ha_core_runtime_check_step_and_artifact():
+    steps = _smoke_wf()["jobs"]["smoke-ha-core"]["steps"]
+    assert any("scripts/ha_runtime_install_check.py" in s.get("run", "") for s in steps)
+    upload = next(
+        s for s in steps if s.get("with", {}).get("name") == "ha-runtime-install-check"
+    )
+    assert upload["if"] == "always()"
+    assert upload["with"]["path"] == "ha-runtime-install.json"
+    assert steps[-1]["with"]["name"] == "highspy-smoke-ha-core"
 
 
 def test_smoke_gate_job():
@@ -410,6 +432,7 @@ def test_smoke_impact_job_checks_relevant_paths():
         r"custom_components/alpha_ems_manager/manifest\.json",
         r"requirements[^/]*\.txt",
         r"scripts/highspy_smoke\.py",
+        r"scripts/ha_runtime_install_check\.py",
         "custom_components/alpha_ems_manager/ems/optimizer/",
         r"\.github/workflows/ems-ng-highspy-smoke\.yml",
     ):
