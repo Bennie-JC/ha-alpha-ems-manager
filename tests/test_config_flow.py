@@ -747,3 +747,35 @@ async def test_control_step_offers_the_schedule_fields_and_keeps_other_options(
     assert options[CONF_SCHEDULE_CHARGE_START] == "input_datetime.test_charge_start"
     for key, old in before.items():
         assert options[key] == old
+
+
+async def test_options_flow_max_export_kw_is_optional(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The export limit is offered without a default, saved, and clearable."""
+    from custom_components.alpha_ems_manager.const import CONF_MAX_EXPORT_KW
+
+    result = await open_options(hass, setup_integration.entry_id, "economics")
+    markers = {str(m): m for m in result["data_schema"].schema}
+    assert isinstance(markers[CONF_MAX_EXPORT_KW], vol.Optional)
+    assert markers[CONF_MAX_EXPORT_KW].default is vol.UNDEFINED
+
+    defaults = {
+        str(m): m.default()
+        for m in result["data_schema"].schema
+        if m.default is not vol.UNDEFINED
+    }
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {**defaults, CONF_MAX_EXPORT_KW: 4.5}
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options[CONF_MAX_EXPORT_KW] == 4.5
+
+    result = await open_options(hass, setup_integration.entry_id, "economics")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], dict(defaults)
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert CONF_MAX_EXPORT_KW not in setup_integration.options

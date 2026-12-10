@@ -156,6 +156,8 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         # charging. Listed beside the fixed per-run gain deliberately -- the two
         # are different quantities and the form has to show both.
         "grid_charge_margin_eur_per_kwh",
+        # Optional site export limit at the meter; empty means no limit.
+        "max_export_kw",
         # CFG-004, beta.33: the throughput cost was implemented, solved on and
         # published from beta.18 and had no field at all -- reachable only by
         # hand-editing ``.storage``. Listed third because its basis is the third
