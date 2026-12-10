@@ -9,6 +9,7 @@ fact on the result, never an exception.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import datetime
@@ -21,7 +22,10 @@ from .ems.forecast.weather import WeatherPoint, parse_forecast_items
 
 _LOGGER = logging.getLogger(__name__)
 
-_FORECAST_TYPES = ("hourly", "daily")
+FETCH_TIMEOUT_S: float = 20.0
+
+# WeatherEntityFeature.FORECAST_DAILY = 1, FORECAST_HOURLY = 2; hourly first.
+_FORECAST_FEATURES = (("hourly", 2), ("daily", 1))
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,27 +54,52 @@ async def _get_forecasts(
 async def async_fetch_weather(
     hass: HomeAssistant, entity_id: str, now: datetime
 ) -> WeatherFetch:
-    """Fetch the forecast of one weather entity; hourly, else daily."""
+    """Fetch the forecast of one weather entity; hourly, else daily.
+
+    Series the entity does not advertise (``supported_features``) are skipped;
+    skipping one is not an error, skipping both gives ``no_forecast_features``
+    without a service call. One ``FETCH_TIMEOUT_S`` bounds all calls together.
+    On expiry the result has ``error="timeout"`` and keeps the points already
+    collected, so a caller must read ``points`` even when ``error`` is set.
+    """
+    state = hass.states.get(entity_id)
+    if state is None:
+        return WeatherFetch(entity_id, None, now, (), "unavailable")
+    features = state.attributes.get("supported_features", 0)
+    features = features if isinstance(features, int) else 0
+    types = [t for t, bit in _FORECAST_FEATURES if features & bit]
+    if not types:
+        return WeatherFetch(entity_id, None, now, (), "no_forecast_features")
+
     error: str | None = None
-    for forecast_type in _FORECAST_TYPES:
-        try:
-            response = await _get_forecasts(hass, entity_id, forecast_type)
-            items = response[entity_id]["forecast"]
-            state = hass.states.get(entity_id)
-            unit = state.attributes.get("temperature_unit") if state else None
-            points = parse_forecast_items(
-                items, forecast_type, now, unit if isinstance(unit, str) else "°C"
-            )
-        except Exception as exc:
-            _LOGGER.debug(
-                "Weather %s forecast of %s unavailable",
-                forecast_type,
-                entity_id,
-                exc_info=True,
-            )
-            error = type(exc).__name__
-            continue
-        if points:
-            return WeatherFetch(entity_id, forecast_type, now, points, None)
-        error = "NoUsablePoints"
-    return WeatherFetch(entity_id, None, now, (), error)
+    collected: tuple[WeatherPoint, ...] = ()
+    collected_type: str | None = None
+    try:
+        async with asyncio.timeout(FETCH_TIMEOUT_S):
+            for forecast_type in types:
+                try:
+                    response = await _get_forecasts(hass, entity_id, forecast_type)
+                    items = response[entity_id]["forecast"]
+                    unit = state.attributes.get("temperature_unit")
+                    points = parse_forecast_items(
+                        items,
+                        forecast_type,
+                        now,
+                        unit if isinstance(unit, str) else "°C",
+                    )
+                except Exception as exc:
+                    _LOGGER.debug(
+                        "Weather %s forecast of %s unavailable",
+                        forecast_type,
+                        entity_id,
+                        exc_info=True,
+                    )
+                    error = type(exc).__name__
+                    continue
+                if points:
+                    collected, collected_type, error = points, forecast_type, None
+                    break
+                error = "NoUsablePoints"
+    except TimeoutError:
+        return WeatherFetch(entity_id, collected_type, now, collected, "timeout")
+    return WeatherFetch(entity_id, collected_type, now, collected, error)
