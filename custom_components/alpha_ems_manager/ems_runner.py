@@ -37,7 +37,12 @@ from .const import (
 from .easee_write import EvWriteState, async_write_ev_limit
 from .ems.execution.ev import EvIntent, ev_intent
 from .ems.execution.steering import Steering, parse_steering
-from .ems.execution.translate import ACTION_CHARGE, RowSpec, plan_to_quarter_rows
+from .ems.execution.translate import (
+    ACTION_CHARGE,
+    RowSpec,
+    plan_to_quarter_rows,
+    rows_for_intent,
+)
 from .ems.forecast.device_roles import resolve_device_roles
 from .ems.forecast.price import PriceForecaster
 from .ems.forecast.run_profile import learn_run_profile
@@ -1316,7 +1321,9 @@ def lp_target(
     if not executable:
         return None
     start, end = executable[0].start, executable[-1].end
-    schedule = [r.as_dict() for r in rows if start <= r.start < end]
+    schedule = [
+        r.as_dict() for r in rows_for_intent(rows, LP_INTENT) if start <= r.start < end
+    ]
     energy = sum(r.battery_kwh for r in executable)
     hours = (end - start).total_seconds() / 3600.0
     first = executable[0]
