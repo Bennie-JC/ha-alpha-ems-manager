@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from itertools import pairwise
 from datetime import UTC, datetime
 
 import pytest
@@ -125,3 +126,148 @@ def test_non_finite_price_window_does_not_raise():
     # NaN prices are rejected earlier; the bridge never raises either way.
     r = b.build_problem_inputs(replace(_snap(), import_prices=(float("nan"),) * 192))
     assert r.inputs is None
+
+
+# --- scenario terminal on the extended horizon ---------------------------------
+
+
+def _band(vals, spread: float = 0.0) -> ForecastSeries:
+    v = tuple(vals)
+    lo = tuple(max(0.0, x * (1 - spread)) for x in v)
+    hi = tuple(x * (1 + spread) for x in v)
+    return ForecastSeries(T0, T0, 15, lo, v, hi)
+
+
+def _scn(
+    steps: int = 288,
+    sun=(),
+    step_h: float = 0.25,
+    battery=None,
+    imp=0.30,
+    exp=0.10,
+    spread: float = 0.3,
+    load_kw: float = 0.02,
+    exports=None,
+):
+    """Terminal from a flat load with PV ``sun`` quarters (indices) at 1 kW."""
+    load = _band([load_kw] * steps, spread)
+    pv = _band([0.6 if i in set(sun) else 0.0 for i in range(steps)], spread)
+    return b.terminal_from_scenario_tail(
+        [imp] * steps,
+        exports if exports is not None else [exp] * steps,
+        load,
+        pv,
+        battery or _battery(),
+        step_h,
+        steps,
+    )
+
+
+def test_sun_at_the_end_lowers_the_top_value():
+    # Export prices vary over the tail, so s_mid (mean) differs from s_low (min).
+    exports = [0.10, 0.06] * 144
+    dark = _scn(exports=exports)
+    sunny = _scn(sun=range(288 - 60, 288 - 52), exports=exports)
+    assert dark is not None and sunny is not None
+    u = dark.usable_kwh
+    assert sunny.value(u) < dark.value(u)
+    # b2 sits below the full battery with sun, and at u (no breakpoint) without.
+    b2 = sunny.breakpoints_kwh[-1]
+    assert b2 < u
+    assert dark.breakpoints_kwh[-1] < u and len(dark.slopes_eur_kwh) == 2
+    # The slope above b2 is s_low, the lowest one.
+    assert sunny.slopes_eur_kwh[-1] == pytest.approx(0.06 * 0.9)
+    assert sunny.slopes_eur_kwh[-1] == min(sunny.slopes_eur_kwh)
+    assert sunny.value(u) - sunny.value(b2) == pytest.approx(
+        (u - b2) * sunny.slopes_eur_kwh[-1]
+    )
+
+
+def test_three_sunny_days_then_dark_stays_concave():
+    steps = 384
+    sun = [i for i in range(steps - 96) if (i % 96) in range(36, 60)]
+    t = _scn(steps=steps, sun=sun)
+    assert t is not None
+    assert t.value(0.0) <= t.value(t.usable_kwh / 2) <= t.value(t.usable_kwh)
+    s = t.slopes_eur_kwh
+    assert all(a >= c for a, c in pairwise(s))
+    assert all(x >= 0 for x in s)
+
+
+def test_wear_lowers_the_top_slope_on_the_scenario_path():
+    sun = range(200, 250)
+    base = _scn(sun=sun)
+    worn = _scn(sun=sun, battery=_battery(0.02))
+    assert worn.slopes_eur_kwh[-1] == pytest.approx(base.slopes_eur_kwh[-1] - 0.02)
+    assert worn.slopes_eur_kwh[0] == pytest.approx(base.slopes_eur_kwh[0] - 0.02)
+
+
+def test_scenario_terminal_is_deterministic():
+    sun = range(200, 250)
+    assert _scn(sun=sun) == _scn(sun=sun)
+
+
+def test_scenario_terminal_failures_give_none():
+    bat = _battery()
+    ok = _band([0.1] * 288, 0.2)
+    imp, exp = [0.3] * 288, [0.1] * 288
+    call = b.terminal_from_scenario_tail
+    assert call(imp, exp, ok, ok, bat, 0.25, 288) is not None
+    # Missing or short series.
+    assert call(imp, exp, None, ok, bat, 0.25, 288) is None
+    assert call(imp, exp, ok, None, bat, 0.25, 288) is None
+    short = _band([0.1] * 95)
+    assert call(imp[:95], exp[:95], short, short, bat, 0.25, 95) is None
+    assert call([], [], _band([]), _band([]), bat, 0.25, 0) is None
+    assert call(imp[:-1], exp, ok, ok, bat, 0.25, 288) is None
+    assert call(imp, exp, _band([0.1] * 287), ok, bat, 0.25, 288) is None
+    # NaN price.
+    assert call([float("nan")] * 288, exp, ok, ok, bat, 0.25, 288) is None
+    # A bad band (p10 > p50) cannot be built as a series; one built around the
+    # constructor is still rejected by the scenario input checks.
+    bad = object.__new__(ForecastSeries)
+    for k, v in (
+        ("issued_at", T0),
+        ("start", T0),
+        ("step_minutes", 15),
+        ("p10", (0.5,) * 288),
+        ("p50", (0.1,) * 288),
+        ("p90", (0.2,) * 288),
+    ):
+        object.__setattr__(bad, k, v)
+    assert call(imp, exp, bad, ok, bat, 0.25, 288) is None
+    # Non-uniform step.
+    odd = object.__new__(ForecastSeries)
+    for k in ("issued_at", "start", "p10", "p50", "p90"):
+        object.__setattr__(odd, k, getattr(ok, k))
+    object.__setattr__(odd, "step_minutes", 30)
+    assert call(imp, exp, ok, odd, bat, 0.25, 288) is None
+    # No usable step length.
+    assert call(imp, exp, ok, ok, bat, 0.0, 288) is None
+
+
+def test_tail_is_24_hours_for_any_step():
+    # Sun only in the quarters before the last 48: a 30-minute step (tail 48)
+    # ignores it, a 15-minute step (tail 96) sees it.
+    steps = 288
+    sun = range(steps - 96, steps - 48)
+    dark = _scn(step_h=0.5)
+    assert _scn(step_h=0.5, sun=sun) == dark
+    assert _scn(step_h=0.25, sun=sun) != _scn(step_h=0.25)
+    # Tail longer than the horizon: no terminal.
+    assert _scn(steps=40, step_h=0.5) is None
+
+
+def test_extended_horizon_build_uses_scenario_terminal():
+    n = 288
+    sun = [0.6 if i >= n - 60 else 0.0 for i in range(n)]
+    kw = {"horizon_steps": n, "load_forecast": _band([0.02] * n, 0.3)}
+    sunny = _problem(_snap(n=n, pv_forecast=_band(sun, 0.3), **kw)).terminal
+    dark = _problem(_snap(n=n, pv_forecast=_band([0.0] * n, 0.3), **kw)).terminal
+    assert sunny is not None and dark is not None
+    assert sunny.value(sunny.usable_kwh) < dark.value(dark.usable_kwh)
+    # Disabled stays disabled on the extended horizon.
+    off = _problem(
+        _snap(n=n, pv_forecast=_band(sun, 0.3), terminal_enabled=False, **kw)
+    )
+    assert off.terminal is None
