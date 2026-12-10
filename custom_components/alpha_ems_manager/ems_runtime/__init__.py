@@ -12,11 +12,14 @@ from .learned import (
     persist_learned,
     schedule_battery_learning,
     teach_load,
+    teach_pv,
 )
+from .ledger import feed_weekly_ledger
 from .shadow import live_targets, run_shadow, sync_fallback_issues
 
 __all__ = [
     "EmsHooks",
+    "feed_weekly_ledger",
     "fire_finalised_quarter",
     "fire_refresh",
     "learn_battery",
@@ -28,4 +31,5 @@ __all__ = [
     "schedule_battery_learning",
     "sync_fallback_issues",
     "teach_load",
+    "teach_pv",
 ]

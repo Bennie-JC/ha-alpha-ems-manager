@@ -71,7 +71,7 @@ from .ems_bridge import (
     build_problem_inputs,
     entry_options,
 )
-from .ems_history import history_from_days, learned_load_series
+from .ems_history import corrected_pv_series, history_from_days, learned_load_series
 from .storage import interval_start_utc
 
 _LOGGER = logging.getLogger(__name__)
@@ -140,6 +140,8 @@ def airco_from_options(
 _STEP = timedelta(minutes=15)
 LOAD_SOURCE_LEARNED = "learned"
 LOAD_SOURCE_LEGACY = "legacy"
+PV_SOURCE_CORRECTED = "corrected"
+PV_SOURCE_LEGACY = "legacy"
 PRICE_SOURCE_SUPPLIER = "supplier"
 PRICE_SOURCE_LOCAL = "local_forecast"
 #: Committed-step samples older than this (against the newest) are dropped.
@@ -405,6 +407,29 @@ def _load_series(
     return learned, LOAD_SOURCE_LEARNED
 
 
+def _pv_series(
+    coordinator: Any, now: datetime, view: RefreshView, legacy: ForecastSeries | None
+) -> tuple[ForecastSeries | None, str]:
+    """Pick the LP PV series: the learned-corrected one when usable, else legacy."""
+    if legacy is None:
+        return None, PV_SOURCE_LEGACY
+    try:
+        learned = getattr(coordinator, "ems_learned", None)
+        corrected = corrected_pv_series(
+            getattr(learned, "pv", None) or {}, legacy, view, now, view.tz
+        )
+    except Exception as err:
+        _LOGGER.warning(
+            "EMS corrected PV forecast failed, using legacy (%s: %s)",
+            type(err).__name__,
+            err,
+        )
+        return legacy, PV_SOURCE_LEGACY
+    if corrected is None:
+        return legacy, PV_SOURCE_LEGACY
+    return corrected, PV_SOURCE_CORRECTED
+
+
 def snapshot_from_refresh(
     coordinator: Any,
     now: datetime,
@@ -413,7 +438,7 @@ def snapshot_from_refresh(
 ) -> BridgeSnapshot:
     """Map the refresh's own results to a snapshot; reads only.
 
-    ``sources``, when given, receives the chosen ``"load"`` source.
+    ``sources``, when given, receives the chosen ``"load"`` and ``"pv"`` sources.
     """
     cfg = coordinator.config
     options = entry_options(coordinator)
@@ -446,6 +471,9 @@ def snapshot_from_refresh(
             (tomorrow_count, view.pv_forecasts.get(view.tomorrow)),
         ]
     )
+    pv, pv_source = _pv_series(coordinator, now, view, pv)
+    if sources is not None:
+        sources["pv"] = pv_source
 
     by_start: dict[datetime, Any] = {}
     for forecast in view.price_forecasts.values():
@@ -634,6 +662,8 @@ class ShadowRunner:
     committed_samples: list[SequencedSample] = field(default_factory=list)
     #: ``"learned"`` or ``"legacy"``: where the last LP load series came from.
     load_source: str | None = None
+    #: ``"corrected"`` or ``"legacy"``: where the last LP PV series came from.
+    pv_source: str | None = None
     #: ``{filled_quarters, total_quarters, source}`` of the last run, ``source``
     #: being ``supplier`` or ``local_forecast``; ``None`` before any run.
     price_fill: dict[str, Any] | None = None
@@ -656,6 +686,10 @@ class ShadowRunner:
         if source != self.load_source:
             _LOGGER.info("EMS shadow load series source: %s", source)
         self.load_source = source
+        pv_source = sources.get("pv")
+        if pv_source != self.pv_source:
+            _LOGGER.info("EMS shadow PV series source: %s", pv_source)
+        self.pv_source = pv_source
         filled = sum(snapshot.price_low_confidence)
         self.price_fill = {
             "filled_quarters": filled,

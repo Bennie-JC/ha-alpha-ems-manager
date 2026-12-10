@@ -614,7 +614,7 @@ def _insight_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         comparison = None
     reports = getattr(coordinator, "insight_reports", None)
     get = reports.get if isinstance(reports, dict) else (lambda _key: None)
-    return insight_report(
+    block = insight_report(
         getattr(coordinator, "insight", None),
         comparison,
         get("quality"),
@@ -623,6 +623,19 @@ def _insight_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
             getattr(coordinator, "ems_shadow", None), "price_fill", None
         ),
     )
+    block["weekly_ledger"] = _weekly_ledger(coordinator)
+    return block
+
+
+def _weekly_ledger(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
+    """Return the last 30 weekly totals per plan source, or ``None``."""
+    ledger = getattr(coordinator, "ledger", None)
+    if ledger is None:
+        return None
+    try:
+        return ledger.diagnostics()
+    except Exception:
+        return None
 
 
 def _economic_report(coordinator: AlphaEmsCoordinator, tz: Any) -> dict[str, Any]:

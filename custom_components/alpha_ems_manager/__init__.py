@@ -34,10 +34,12 @@ from .const import (
     DEFAULT_STEERING,
     DOMAIN,
     EMS_STORE_DATA_KEY,
+    LEDGER_STORE_DATA_KEY,
     LEGACY_CONF_MARKER,
     PLATFORMS,
 )
 from .coordinator import AlphaEmsCoordinator, SourceConfig
+from .ems_ledger_store import LedgerStore
 from .ems_store import EmsLearnedStore
 from .history_store import ForecastHistoryStore
 from .storage import LearningStore
@@ -128,6 +130,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     coordinator.ems_store = ems_store
     hass.data.setdefault(EMS_STORE_DATA_KEY, {})[entry.entry_id] = ems_store
 
+    # The weekly shadow ledger has its own file; a missing or unreadable file
+    # starts an empty ledger.
+    ledger = LedgerStore(hass, entry.entry_id)
+    await ledger.async_load()
+    coordinator.ledger = ledger
+    hass.data.setdefault(LEDGER_STORE_DATA_KEY, {})[entry.entry_id] = ledger
+
     await coordinator.async_config_entry_first_refresh()
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -164,6 +173,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
         ems_store = hass.data.get(EMS_STORE_DATA_KEY, {}).pop(entry.entry_id, None)
         if ems_store is not None:
             await ems_store.async_flush()
+        ledger = hass.data.get(LEDGER_STORE_DATA_KEY, {}).pop(entry.entry_id, None)
+        if ledger is not None:
+            await ledger.async_flush()
     return unloaded
 
 
@@ -182,6 +194,8 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     """
     await LearningStore(hass, entry.entry_id).async_remove()
     await EmsLearnedStore(hass, entry.entry_id).async_remove()
+    # A fresh instance: unload already popped the live one from ``hass.data``.
+    await LedgerStore(hass, entry.entry_id).async_remove()
 
     history = ForecastHistoryStore(hass, entry.entry_id)
     await history.async_load()
