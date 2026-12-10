@@ -451,6 +451,9 @@ from .economic import (
 )
 from .economic_evidence_store import async_record_economic_evidence
 from .ems.forecast.battery_learn import BatteryEstimate
+from .ems.forecast.load import (
+    BiasCorrectedLoadForecaster,  # noqa: F401 (patched by tests)
+)
 from .ems.forecast.state import LearnedState
 from .ems_history import issued_base_by_quarter
 from .ems_runner import FallbackNotices, LiveSelector, RefreshView, ShadowRunner
