@@ -12,6 +12,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.const import (
     CONF_ENERGY_TAX_EUR_KWH,
+    CONF_ENERGY_TAX_TABLE,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
     CONF_TARIFF_RULES_FROM,
     CONFIG_ENTRY_VERSION,
@@ -21,6 +22,7 @@ TARIFF_KEYS = {
     CONF_TARIFF_RULES_FROM,
     CONF_ENERGY_TAX_EUR_KWH,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
+    CONF_ENERGY_TAX_TABLE,
 }
 
 
@@ -48,6 +50,7 @@ async def test_form_shows_the_three_fields_with_defaults(
     assert defaults[CONF_TARIFF_RULES_FROM] == ""
     assert defaults[CONF_ENERGY_TAX_EUR_KWH] == 0.0
     assert defaults[CONF_EXPORT_TAX_REFUND_EUR_KWH] == 0.0
+    assert defaults[CONF_ENERGY_TAX_TABLE] == ""
 
 
 async def test_saving_untouched_stores_the_defaults(
@@ -59,6 +62,7 @@ async def test_saving_untouched_stores_the_defaults(
     assert options[CONF_TARIFF_RULES_FROM] == ""
     assert options[CONF_ENERGY_TAX_EUR_KWH] == 0.0
     assert options[CONF_EXPORT_TAX_REFUND_EUR_KWH] == 0.0
+    assert options[CONF_ENERGY_TAX_TABLE] == ""
     assert setup_integration.version == CONFIG_ENTRY_VERSION
 
 
@@ -75,6 +79,45 @@ async def test_valid_values_are_stored(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert setup_integration.options[CONF_TARIFF_RULES_FROM] == "2027-01-01"
     assert setup_integration.options[CONF_ENERGY_TAX_EUR_KWH] == 0.1228
+
+
+TABLE = '[["2026-01-01", 0.0916], ["2027-01-01", 0.0880]]'
+
+
+async def test_valid_table_is_stored(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await submit(
+        hass,
+        setup_integration.entry_id,
+        tariff_rules_from="2026-01-01",
+        **{CONF_ENERGY_TAX_TABLE: TABLE},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options[CONF_ENERGY_TAX_TABLE] == TABLE
+
+
+@pytest.mark.parametrize("date_value", ["", "2027-01-01"])
+@pytest.mark.parametrize(
+    "bad",
+    ["not json", '[["2027-01-01", 1], ["2026-01-01", 1]]', '[["2027-01-01", -1]]'],
+)
+async def test_invalid_table_is_rejected(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    bad: str,
+    date_value: str,
+) -> None:
+    before = dict(setup_integration.options)
+    result = await submit(
+        hass,
+        setup_integration.entry_id,
+        tariff_rules_from=date_value,
+        **{CONF_ENERGY_TAX_TABLE: bad},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"]["base"] == "invalid_tax_table"
+    assert dict(setup_integration.options) == before
 
 
 @pytest.mark.parametrize("bad", ["2027-13-01", "tomorrow", "01-01-2027"])

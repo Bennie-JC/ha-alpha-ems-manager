@@ -1,6 +1,11 @@
 """EMS-NG tariffs subpackage."""
 
-from .from_options import TariffOptions, options_from_mapping, prices_for_quarters
+from .from_options import (
+    TariffOptions,
+    options_from_mapping,
+    parse_tax_table,
+    prices_for_quarters,
+)
 from .model import TariffRules, breakeven_later_price, quarter_prices
 
 __all__ = [
@@ -8,6 +13,7 @@ __all__ = [
     "TariffRules",
     "breakeven_later_price",
     "options_from_mapping",
+    "parse_tax_table",
     "prices_for_quarters",
     "quarter_prices",
 ]

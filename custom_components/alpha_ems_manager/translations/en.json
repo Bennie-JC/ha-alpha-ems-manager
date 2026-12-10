@@ -115,6 +115,7 @@
       "ev_power_min_above_max": "The minimum charge power cannot be higher than the maximum.",
       "invalid_date": "Enter the date as YYYY-MM-DD, or leave it empty.",
       "invalid_tax": "Taxes must be finite numbers of zero or more.",
+      "invalid_tax_table": "The energy tax table must be a JSON list of [date, value] rows with strictly ascending ISO dates and values of zero or more.",
       "airco_cool_below_heat": "The cooling temperature cannot be lower than the heating temperature."
     },
     "step": {
@@ -231,7 +232,8 @@
           "battery_investment_date": "Purchase date",
           "tariff_rules_from": "Tariff rules from (date)",
           "energy_tax_eur_kwh": "Energy tax (EUR/kWh)",
-          "export_tax_refund_eur_kwh": "Export tax refund (EUR/kWh)"
+          "export_tax_refund_eur_kwh": "Export tax refund (EUR/kWh)",
+          "energy_tax_table": "Energy tax table (dated, JSON)"
         },
         "data_description": {
           "minimum_trade_gain_eur": "How much a single charge or discharge has to earn before it is worth planning, in euros. Charged once per stretch of one action, not per kilowatt-hour, which is what stops a plan full of two-cent trades that wear the battery for nothing. Zero means take every trade the prices justify. This is not a wear model: it is your answer to \"how small is too small\". Charging to protect the reserve ignores it, because keeping the house supplied is not a trade -- and so does your own solar entering the battery, because nobody chose to do that.",
@@ -245,7 +247,8 @@
           "battery_investment_date": "When the battery was bought. Used only to say what period the cumulative figure covers: if it predates the first day this integration has authoritative accounting for, the total is still published -- it is a true measurement of the days it does cover -- and the sensor reports that the lifetime history is incomplete rather than implying benefit was measured before it was. The gap is never estimated.",
           "tariff_rules_from": "Date (YYYY-MM-DD) from which the 2027 tariff rules apply; before it, netting is used. Leave empty to switch the tariff rules off.",
           "energy_tax_eur_kwh": "Energy tax per kWh, excl. VAT. Zero by default.",
-          "export_tax_refund_eur_kwh": "Flat refund per exported kWh, applied on or after the date above. Zero by default."
+          "export_tax_refund_eur_kwh": "Flat refund per exported kWh, applied on or after the date above. Zero by default.",
+          "energy_tax_table": "Optional. Your own assumption, not an official figure: a JSON list of [valid-from date, EUR/kWh excl. VAT] rows in ascending date order, for example [[\"2026-01-01\", 0.0916], [\"2027-01-01\", 0.0880]] (invented values). Each quarter uses the row valid on its local date; before the first row the flat energy tax above applies. Leave empty for no table."
         }
       },
       "ev": {

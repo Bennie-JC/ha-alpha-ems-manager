@@ -718,6 +718,10 @@ MAX_EV_POWER_W: Final = 22000.0
 CONF_TARIFF_RULES_FROM: Final = "tariff_rules_from"
 CONF_ENERGY_TAX_EUR_KWH: Final = "energy_tax_eur_kwh"
 CONF_EXPORT_TAX_REFUND_EUR_KWH: Final = "export_tax_refund_eur_kwh"
+#: Optional dated energy tax table (JSON text, ``[["2026-01-01", 0.0916]]``),
+#: EUR/kWh excl. VAT; empty means none. The user's own assumption, no built-in.
+CONF_ENERGY_TAX_TABLE: Final = "energy_tax_table"
+DEFAULT_ENERGY_TAX_TABLE: Final = ""
 DEFAULT_TARIFF_RULES_FROM: Final = ""
 DEFAULT_ENERGY_TAX_EUR_KWH: Final = 0.0
 DEFAULT_EXPORT_TAX_REFUND_EUR_KWH: Final = 0.0

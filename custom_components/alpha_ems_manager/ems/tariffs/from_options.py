@@ -5,6 +5,7 @@ Pure Python, no Home Assistant imports.
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -27,6 +28,60 @@ class TariffOptions:
     rules_from: date | None = None
     energy_tax_eur_kwh: float = 0.0
     export_tax_refund_eur_kwh: float = 0.0
+    energy_tax_table: tuple[tuple[date, float], ...] = ()
+
+
+def parse_tax_table(raw: Any) -> tuple[tuple[date, float], ...]:
+    """Parse a dated energy tax table: ``[["2026-01-01", 0.0916], ...]``.
+
+    ``raw`` is a JSON text (or an already decoded list). None or an empty string
+    gives no table. Rows must be strictly ascending by date; values finite and
+    >= 0. Raises ValueError on anything else, never sorts silently.
+    """
+    if raw is None:
+        return ()
+    if isinstance(raw, str):
+        if not raw.strip():
+            return ()
+        try:
+            raw = json.loads(raw)
+        except ValueError as err:
+            raise ValueError(f"energy_tax_table must be valid JSON: {err}") from err
+    if not isinstance(raw, (list, tuple)):
+        raise ValueError("energy_tax_table must be a list of [date, value] rows")
+    rows: list[tuple[date, float]] = []
+    for row in raw:
+        if not isinstance(row, (list, tuple)) or len(row) != 2:
+            raise ValueError(f"energy_tax_table row must be [date, value], got {row!r}")
+        raw_day, raw_value = row
+        if not isinstance(raw_day, str):
+            raise ValueError(f"energy_tax_table date must be a string, got {raw_day!r}")
+        try:
+            day = date.fromisoformat(raw_day)
+        except ValueError as err:
+            raise ValueError(
+                f"energy_tax_table date must be an ISO date, got {raw_day!r}"
+            ) from err
+        if raw_value is None or raw_value == "":
+            raise ValueError(f"energy_tax_table value is missing in {row!r}")
+        value = _non_negative({"energy_tax_table": raw_value}, "energy_tax_table")
+        if rows and day <= rows[-1][0]:
+            raise ValueError(
+                f"energy_tax_table dates must be strictly ascending, got {raw_day!r}"
+            )
+        rows.append((day, value))
+    return tuple(rows)
+
+
+def tax_at(options: TariffOptions, local_date: date) -> float:
+    """Energy tax valid on ``local_date``: last row on or before it, else flat."""
+    tax = options.energy_tax_eur_kwh
+    for valid_from, value in options.energy_tax_table:
+        if valid_from <= local_date:
+            tax = value
+        else:
+            break
+    return tax
 
 
 def _non_negative(opts: Mapping[str, Any], key: str) -> float:
@@ -67,6 +122,7 @@ def options_from_mapping(opts: Mapping[str, Any]) -> TariffOptions | None:
         rules_from=rules_from,
         energy_tax_eur_kwh=_non_negative(opts, "energy_tax_eur_kwh"),
         export_tax_refund_eur_kwh=_non_negative(opts, "export_tax_refund_eur_kwh"),
+        energy_tax_table=parse_tax_table(opts.get("energy_tax_table")),
     )
 
 
@@ -81,24 +137,31 @@ def prices_for_quarters(
         raise ValueError("market and starts must have the same length")
     if options.rules_from is None:
         raise ValueError("options.rules_from must be set")
-    pre = TariffRules(energy_tax=options.energy_tax_eur_kwh, netting=True)
-    post = TariffRules(
-        energy_tax=options.energy_tax_eur_kwh,
-        netting=False,
-        export_tax_refund=options.export_tax_refund_eur_kwh,
-    )
+    rules_from = options.rules_from
     imports: list[float] = []
     exports: list[float] = []
+
+    def segment(k: int) -> tuple[bool, float]:
+        local = starts[k].astimezone(tz).date()
+        return local >= rules_from, tax_at(options, local)
+
     i = 0
     n = len(market)
     while i < n:
-        is_post = starts[i].astimezone(tz).date() >= options.rules_from
-        j = i
-        while (
-            j < n and (starts[j].astimezone(tz).date() >= options.rules_from) == is_post
-        ):
+        key = segment(i)
+        j = i + 1
+        while j < n and segment(j) == key:
             j += 1
-        imp, exp = quarter_prices(market[i:j], post if is_post else pre)
+        is_post, tax = key
+        if is_post:
+            rules = TariffRules(
+                energy_tax=tax,
+                netting=False,
+                export_tax_refund=options.export_tax_refund_eur_kwh,
+            )
+        else:
+            rules = TariffRules(energy_tax=tax, netting=True)
+        imp, exp = quarter_prices(market[i:j], rules)
         imports.extend(imp)
         exports.extend(exp)
         i = j

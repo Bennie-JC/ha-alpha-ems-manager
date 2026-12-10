@@ -142,6 +142,7 @@ from .const import (
     CONF_CONTROL_EXPORT_MARGIN_PERCENT,
     CONF_DAILY_HOUSE_LOAD_ENTITY,
     CONF_ENERGY_TAX_EUR_KWH,
+    CONF_ENERGY_TAX_TABLE,
     CONF_EV_POWER_ENTITY,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
     CONF_FRANK_ENTRY_ID,
@@ -948,6 +949,7 @@ class SourceConfig:
     tariff_rules_from: str = ""
     energy_tax_eur_kwh: float | None = None
     export_tax_refund_eur_kwh: float | None = None
+    energy_tax_table: str = ""
 
     @classmethod
     def from_entry(cls, entry: ConfigEntry) -> SourceConfig:
@@ -1045,6 +1047,7 @@ class SourceConfig:
             export_tax_refund_eur_kwh=_optional_number(
                 value(CONF_EXPORT_TAX_REFUND_EUR_KWH)
             ),
+            energy_tax_table=str(value(CONF_ENERGY_TAX_TABLE) or ""),
         )
 
 

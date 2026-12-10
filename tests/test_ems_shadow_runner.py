@@ -182,6 +182,26 @@ def test_tariff_options_set_rebuild_prices_from_the_market_price():
     assert snap.import_prices != base.import_prices
 
 
+def test_tariff_options_passes_the_table():
+    table = '[["2027-01-01", 0.2]]'
+    opts = ems_runner._tariff_options(
+        SimpleNamespace(
+            **{**CONFIG_FIELDS, "tariff_rules_from": "2026-01-01"},
+            energy_tax_table=table,
+        )
+    )
+    assert opts is not None
+    assert [v for _, v in opts.energy_tax_table] == [0.2]
+
+
+def test_tariff_options_without_table_attribute():
+    opts = ems_runner._tariff_options(
+        SimpleNamespace(**{**CONFIG_FIELDS, "tariff_rules_from": "2026-01-01"})
+    )
+    assert opts is not None
+    assert opts.energy_tax_table == ()
+
+
 def test_tariff_options_keep_finished_price_without_market_price():
     view = _view()
     day = view.price_forecasts[TODAY]
