@@ -62,6 +62,7 @@ async def test_menu_still_has_the_same_four_options(
         "control",
         "economics",
         "ev",
+        "energy",  # added by #242 (energy dashboard options page)
     ]
 
 

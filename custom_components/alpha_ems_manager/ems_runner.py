@@ -701,8 +701,11 @@ def apply_strategy(
 
 def _apply_totals(coordinator: Any, today: float | None, month: float | None) -> None:
     current = getattr(coordinator, "insight", None)
-    if current is not None:
-        coordinator.insight = replace(current, net_today_eur=today, net_month_eur=month)
+    if current is None:
+        return
+    if current.net_today_eur == today and current.net_month_eur == month:
+        return  # nothing changed: keep the same snapshot object
+    coordinator.insight = replace(current, net_today_eur=today, net_month_eur=month)
 
 
 #: A quarter of the deferrable sub-meter above this many kWh counts as running.
