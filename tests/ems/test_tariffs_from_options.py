@@ -10,7 +10,12 @@ import pytest
 from custom_components.alpha_ems_manager.ems.tariffs import (
     TariffOptions,
     options_from_mapping,
+    parse_tax_table,
     prices_for_quarters,
+)
+from custom_components.alpha_ems_manager.ems.tariffs.model import (
+    TariffRules,
+    quarter_prices,
 )
 
 AMS = ZoneInfo("Europe/Amsterdam")
@@ -114,3 +119,138 @@ def test_mapping_invalid(opts):
 def test_length_mismatch_raises():
     with pytest.raises(ValueError, match="must"):
         prices_for_quarters([0.1], [], _opts(), AMS)
+
+
+TABLE = ((date(2026, 1, 1), 0.0916), (date(2027, 1, 1), 0.0880))
+
+
+def _tab(rules_from=date(2026, 1, 1), flat=0.05, refund=0.02) -> TariffOptions:
+    return TariffOptions(
+        rules_from=rules_from,
+        energy_tax_eur_kwh=flat,
+        export_tax_refund_eur_kwh=refund,
+        energy_tax_table=TABLE,
+    )
+
+
+def _expected(market, starts, opts, tz=AMS):
+    imp, exp = [], []
+    for m, s in zip(market, starts, strict=True):
+        local = s.astimezone(tz).date()
+        tax = 0.05
+        for d, v in TABLE:
+            if d <= local:
+                tax = v
+        rules = (
+            TariffRules(
+                energy_tax=tax,
+                netting=False,
+                export_tax_refund=opts.export_tax_refund_eur_kwh,
+            )
+            if local >= opts.rules_from
+            else TariffRules(energy_tax=tax, netting=True)
+        )
+        i, e = quarter_prices([m], rules)
+        imp += i
+        exp += e
+    return imp, exp
+
+
+def test_tax_table_switches_at_local_midnight():
+    s = _starts(datetime(2026, 12, 31, 23, 45, tzinfo=AMS), 2)
+    imp, _ = prices_for_quarters([0.1, 0.1], s, _tab(), AMS)
+    a, _ = quarter_prices([0.1], TariffRules(energy_tax=0.0916, netting=False))
+    b, _ = quarter_prices([0.1], TariffRules(energy_tax=0.0880, netting=False))
+    assert imp[0] == pytest.approx(a[0])
+    assert imp[1] == pytest.approx(b[0])
+    assert imp[0] != imp[1]
+
+
+def test_tax_table_and_rules_from_switch_together():
+    opts = _tab(rules_from=date(2026, 6, 1))
+    first = datetime(2025, 12, 31, 23, 0, tzinfo=AMS)
+    starts = [first + timedelta(days=d) for d in (0, 1, 150, 152, 366, 367)]
+    market = [0.1, 0.12, 0.08, 0.09, 0.11, 0.07]
+    assert prices_for_quarters(market, starts, opts, AMS) == _expected(
+        market, starts, opts
+    )
+
+
+def test_tax_table_uses_local_date_not_utc():
+    local = _starts(datetime(2026, 12, 31, 23, 45, tzinfo=AMS), 3)
+    utc = [x.astimezone(UTC) for x in local]
+    m = [0.1] * 3
+    assert prices_for_quarters(m, utc, _tab(), AMS) == prices_for_quarters(
+        m, local, _tab(), AMS
+    )
+
+
+def test_tax_before_first_row_uses_flat_value():
+    s = _starts(datetime(2025, 12, 31, 12, 0, tzinfo=AMS), 1)
+    imp, _ = prices_for_quarters([0.1], s, _tab(rules_from=date(2025, 1, 1)), AMS)
+    want, _ = quarter_prices([0.1], TariffRules(energy_tax=0.05, netting=False))
+    assert imp == want
+
+
+def test_empty_table_is_identical_to_flat_tax():
+    s = _starts(datetime(2026, 12, 31, 20, 0, tzinfo=AMS), 40)
+    m = [0.1 + 0.001 * i for i in range(40)]
+    assert prices_for_quarters(m, s, _opts(), AMS) == prices_for_quarters(
+        m, s, _opts(energy_tax_table=()), AMS
+    )
+    assert _opts().energy_tax_table == ()
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '[["2027-01-01", 0.1], ["2026-01-01", 0.1]]',
+        '[["2026-01-01", 0.1], ["2026-01-01", 0.2]]',
+        '[["2026-01-01", -0.1]]',
+        '[["2026-01-01", NaN]]',
+        '[["2026-01-01", Infinity]]',
+        '[["2026-13-01", 0.1]]',
+        '[["2026-01-01"]]',
+        '["2026-01-01"]',
+        '{"2026-01-01": 0.1}',
+        '[["2026-01-01", null]]',
+        '[["2026-01-01", true]]',
+        "not json",
+    ],
+)
+def test_tax_table_invalid_rows_raise(raw):
+    with pytest.raises(ValueError, match="energy_tax_table"):
+        parse_tax_table(raw)
+
+
+@pytest.mark.parametrize("raw", [None, "", "  ", []])
+def test_tax_table_empty_is_no_table(raw):
+    assert parse_tax_table(raw) == ()
+
+
+def test_tax_table_through_options_mapping():
+    opts = options_from_mapping(
+        {
+            "tariff_rules_from": "2026-01-01",
+            "energy_tax_table": '[["2026-01-01", 0.0916]]',
+        }
+    )
+    assert opts is not None
+    assert opts.energy_tax_table == ((date(2026, 1, 1), 0.0916),)
+    with pytest.raises(ValueError, match="energy_tax_table"):
+        options_from_mapping(
+            {"tariff_rules_from": "2026-01-01", "energy_tax_table": "x"}
+        )
+
+
+def test_parse_tax_table_is_exported():
+    from custom_components.alpha_ems_manager.ems import tariffs
+
+    assert "parse_tax_table" in tariffs.__all__
+
+
+def test_default_table_is_empty():
+    from custom_components.alpha_ems_manager import const
+
+    assert const.DEFAULT_ENERGY_TAX_TABLE == ""
+    assert TariffOptions().energy_tax_table == ()
