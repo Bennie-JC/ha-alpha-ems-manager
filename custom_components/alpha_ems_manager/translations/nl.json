@@ -258,6 +258,9 @@
           "ev_required_energy_kwh": "Benodigde energie",
           "ev_power_min_w": "Minimaal laadvermogen",
           "ev_power_max_w": "Maximaal laadvermogen",
+          "ev_control_enabled": "EV-lader aansturen toestaan",
+          "ev_charger_device": "Laderapparaat",
+          "ev_max_current_a": "Maximale laadstroom",
           "boiler_forecast_enabled": "Boilerprognose meenemen"
         },
         "data_description": {
@@ -267,6 +270,9 @@
           "ev_required_energy_kwh": "De energie in kWh die de auto nodig heeft op het vertrekmoment.",
           "ev_power_min_w": "Het laagste vermogen in W waarmee de lader kan laden.",
           "ev_power_max_w": "Het hoogste vermogen in W dat de lader kan leveren.",
+          "ev_control_enabled": "Standaard uit. Indien aan, en alleen in de actieve regelmodus, wordt de geplande EV-limiet met één serviceaanroep per gewijzigde limiet naar het laderapparaat gestuurd. Deze release schakelt dit niet in.",
+          "ev_charger_device": "Het Easee-laderapparaat dat de dynamische circuitlimiet ontvangt. Optioneel; zonder wordt niets verstuurd.",
+          "ev_max_current_a": "Het maximum in A per fase van elke stroom die naar de lader wordt gestuurd.",
           "boiler_forecast_enabled": "Standaard uit. Voegt het voorspelde stroomverbruik van de boiler toe aan het huisverbruik. Alleen prognose: de boiler wordt nooit aangestuurd."
         }
       },

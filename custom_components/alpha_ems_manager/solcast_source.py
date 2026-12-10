@@ -16,7 +16,8 @@ reading a forecast cost quota, the per-site path would be unusable.
 Four guards keep this a read-only boundary rather than a general-purpose way to
 call services, and each one is asserted structurally:
 
-* Only two modules in the package contain ``async_call`` at all.
+* Only three modules in the package contain ``async_call`` at all (this one,
+  the inverter adapter and ``easee_write``).
 * Every call site here passes **string literals** for the domain and the action.
   This is the mirror image of the Phase-4 adapter, whose single call site passes
   variables from a planned command; between them, neither module can reach an

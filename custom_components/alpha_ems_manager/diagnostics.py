@@ -55,6 +55,7 @@ from .const import (
     STORAGE_VERSION,
 )
 from .coordinator import AlphaEmsCoordinator
+from .easee_write import EvWriteState
 from .economic import (
     ECONOMIC_DECIDES_NOTHING,
     EconomicOutcome,
@@ -1727,4 +1728,8 @@ async def async_get_config_entry_diagnostics(
     ev_shadow = getattr(ems_shadow, "ev_shadow", None)
     if ev_shadow is not None:
         report["ev_shadow"] = ev_shadow.diagnostics()
+    ev_write = getattr(ems_shadow, "ev_write", None)
+    last = ev_write.last_result if isinstance(ev_write, EvWriteState) else None
+    if last is not None:
+        report["ev_write"] = {"status": last.status, "detail": last.detail}
     return report
