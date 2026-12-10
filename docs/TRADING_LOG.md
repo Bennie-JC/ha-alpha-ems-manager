@@ -69,6 +69,8 @@ Three additive keys on `created`, `started`, `stopped` and `removed`. `planned` 
 
 The value is the planned buy energy, not a realised one.
 
+Exception: `removed` of an LP-steered `economic_buy` campaign publishes `buy_basis` `"realised"`: the battery energy realised against the objective (not metered grid import), capped at the plan, and `0.0` when no terminal exists. Legacy campaigns keep `"planned"`.
+
 ## Classification
 
 From `classification_at_start`, frozen when execution began so a line already written

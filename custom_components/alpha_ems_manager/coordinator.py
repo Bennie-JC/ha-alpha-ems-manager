@@ -12647,6 +12647,21 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 payload[key] = breakdown[key]
         if "economic_buy_kwh" in breakdown:
             payload["buy_basis"] = "planned"
+        held = self._lp_campaign_classifications.get(common["campaign_id"])
+        if (
+            held is not None
+            and held.get("classification") == LIFECYCLE_CLASS_ECONOMIC_BUY
+            and "economic_buy_kwh" in breakdown
+        ):
+            # LP-steered: publish the battery energy realised, capped at the plan.
+            planned = float(breakdown["economic_buy_kwh"] or 0.0)
+            payload["economic_buy_kwh"] = round(
+                0.0
+                if terminal is None
+                else min(float(terminal.get("objective_realized_kwh") or 0.0), planned),
+                4,
+            )
+            payload["buy_basis"] = "realised"
         self.store.note_lifecycle_closed(instance_id)
         self.store.campaign_lifecycle = None
         self.store.schedule_save()
