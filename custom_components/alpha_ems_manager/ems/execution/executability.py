@@ -33,6 +33,10 @@ class ViolationCode(StrEnum):
     EV_OVER_AMPS = "ev_over_amps"
     EV_TARGET_MISSED = "ev_target_missed"
     EV_DWELL = "ev_dwell"
+    BOILER_SETPOINT_RANGE = "boiler_setpoint_range"
+    BOILER_TEMP_BAND = "boiler_temp_band"
+    BOILER_LEGIONELLA = "boiler_legionella"
+    BOILER_CHANGES_PER_DAY = "boiler_changes_per_day"
 
 
 @dataclass(frozen=True)
@@ -64,6 +68,35 @@ class EvLimits:
 
 
 @dataclass(frozen=True)
+class BoilerLimits:
+    """Boiler device range, given explicitly (no built-in constants).
+
+    ``legionella_by_step`` indexes the temperature trajectory (one value per
+    step boundary), like ``legionella_by_step`` of the buffer model.
+    """
+
+    setpoint_min_c: float
+    setpoint_max_c: float
+    max_changes_per_day: int
+    t_min_c: float
+    t_max_c: float
+    legionella_min_c: float = 60.0
+    legionella_by_step: int | None = None
+
+
+@dataclass(frozen=True)
+class BoilerPlan:
+    """Planned boiler trajectory.
+
+    ``temp_c`` has one value per step boundary (``n + 1`` entries);
+    ``setpoint_c`` is optional and has one value per step.
+    """
+
+    temp_c: tuple[float, ...]
+    setpoint_c: tuple[float, ...] | None = None
+
+
+@dataclass(frozen=True)
 class PlanLimits:
     max_charge_kw: float
     max_discharge_kw: float
@@ -72,6 +105,7 @@ class PlanLimits:
     max_ac_kw: float
     max_export_kw: float | None
     ev: EvLimits | None = None
+    boiler: BoilerLimits | None = None
 
     @classmethod
     def from_specs(
@@ -97,15 +131,20 @@ def check_plan(
     dt_h: float,
     *,
     ev_kw: Sequence[float] | None = None,
+    boiler: BoilerPlan | None = None,
 ) -> list[Violation]:
     """Return the violations of ``plan``, ordered by step then code order.
 
     ``ev_kw`` (kW per step, grid side, same grid as the plan) is read only when
     ``limits.ev`` is set; then it must match the plan's step count or
     ``ValueError`` is raised. The EV violations follow the plan violations.
+    ``boiler`` is read only when ``limits.boiler`` is set; then it is required
+    and ``ValueError`` is raised without it. Its violations come last.
     """
     if limits.ev is not None and (ev_kw is None or len(ev_kw) != len(plan.steps)):
         raise ValueError("ev_kw needs one value per plan step when limits.ev is set")
+    if limits.boiler is not None and boiler is None:
+        raise ValueError("boiler plan needed when limits.boiler is set")
     simultaneous = set(plan.simultaneous_steps)
     out: list[Violation] = []
     for s in plan.steps:
@@ -179,6 +218,8 @@ def check_plan(
             )
     if limits.ev is not None and ev_kw is not None:
         out.extend(check_ev(ev_kw, limits.ev, dt_h))
+    if limits.boiler is not None and boiler is not None:
+        out.extend(check_boiler(boiler, limits.boiler, dt_h))
     return out
 
 
@@ -246,5 +287,81 @@ def check_ev(ev_kw: Sequence[float], limits: EvLimits, dt_h: float) -> list[Viol
                     "note",
                 )
             )
+    out.sort(key=lambda v: v.step)
+    return out
+
+
+_SETPOINT_CHANGE_C = 0.5
+_TOL_TEMP_C = 1e-6
+_TOL_LEGIONELLA_C = 1e-9
+
+
+def check_boiler(
+    plan: BoilerPlan, limits: BoilerLimits, dt_h: float
+) -> list[Violation]:
+    """Return the boiler violations of ``plan``, ordered by step.
+
+    The band and legionella checks use ``temp_c``. The range and change-count
+    checks run only when ``setpoint_c`` is given. Changes are counted in
+    windows of ``round(24 / dt_h)`` steps from the plan start, not calendar
+    days, so a real day's changes can be split over two windows.
+    """
+    out: list[Violation] = []
+    for i, t in enumerate(plan.temp_c):
+        if t < limits.t_min_c - _TOL_TEMP_C or t > limits.t_max_c + _TOL_TEMP_C:
+            out.append(
+                Violation(
+                    ViolationCode.BOILER_TEMP_BAND,
+                    i,
+                    f"boiler {t:.2f} C outside "
+                    f"[{limits.t_min_c:.2f}, {limits.t_max_c:.2f}] C",
+                    "error",
+                )
+            )
+    k = limits.legionella_by_step
+    if (
+        k is not None
+        and 0 <= k < len(plan.temp_c)
+        and plan.temp_c[k] < limits.legionella_min_c - _TOL_LEGIONELLA_C
+    ):
+        out.append(
+            Violation(
+                ViolationCode.BOILER_LEGIONELLA,
+                k,
+                f"boiler {plan.temp_c[k]:.2f} C below legionella minimum "
+                f"{limits.legionella_min_c:.2f} C",
+                "error",
+            )
+        )
+    sp = plan.setpoint_c
+    if sp is not None:
+        for i, v in enumerate(sp):
+            if v < limits.setpoint_min_c or v > limits.setpoint_max_c:
+                out.append(
+                    Violation(
+                        ViolationCode.BOILER_SETPOINT_RANGE,
+                        i,
+                        f"boiler setpoint {v:.2f} C outside "
+                        f"[{limits.setpoint_min_c:.2f}, "
+                        f"{limits.setpoint_max_c:.2f}] C",
+                        "error",
+                    )
+                )
+        window = max(1, round(24.0 / dt_h))
+        changes: dict[int, list[int]] = {}
+        for t in range(1, len(sp)):
+            if abs(sp[t] - sp[t - 1]) > _SETPOINT_CHANGE_C:
+                changes.setdefault(t // window, []).append(t)
+        for steps in changes.values():
+            if len(steps) > limits.max_changes_per_day:
+                out.append(
+                    Violation(
+                        ViolationCode.BOILER_CHANGES_PER_DAY,
+                        steps[limits.max_changes_per_day],
+                        f"{len(steps)} boiler setpoint changes in one 24 h "
+                        f"window, maximum {limits.max_changes_per_day}",
+                        "error",
+                    )
+                )
     out.sort(key=lambda v: v.step)
     return out

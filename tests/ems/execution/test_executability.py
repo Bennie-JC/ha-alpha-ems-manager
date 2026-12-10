@@ -15,6 +15,8 @@ from custom_components.alpha_ems_manager.ems.execution.ev_quantise import (
     quantise_ev_plan,
 )
 from custom_components.alpha_ems_manager.ems.execution.executability import (
+    BoilerLimits,
+    BoilerPlan,
     EvLimits,
     PlanLimits,
     ViolationCode,
@@ -236,6 +238,80 @@ def test_check_plan_without_ev_unchanged() -> None:
     base = check_plan(plan, LIMITS, [0.1] * 3, DT)
     assert check_plan(plan, LIMITS, [0.1] * 3, DT, ev_kw=[0.5, 99.0, 1.0]) == base
     assert check_plan(plan, LIMITS, [0.1] * 3, DT, ev_kw=[0.5]) == base
+
+
+BOILER = BoilerLimits(35.0, 60.0, 2, 30.0, 65.0, legionella_by_step=3)
+
+
+def _boiler(temp, setpoint=None, lim=BOILER):
+    plan = _plan([_step(0), _step(1)])
+    return check_plan(
+        plan,
+        replace(LIMITS, boiler=lim),
+        [0.1] * 2,
+        1.0,
+        boiler=BoilerPlan(tuple(temp), None if setpoint is None else tuple(setpoint)),
+    )
+
+
+def test_boiler_setpoint_range() -> None:
+    ok = [40.0, 60.0, 60.0, 35.0]
+    assert _boiler([61.0] * 4, ok) == []
+    found = _boiler([61.0] * 4, [40.0, 65.0, 34.0, 50.0])
+    assert _codes(found) == [
+        (ViolationCode.BOILER_SETPOINT_RANGE, 1),
+        (ViolationCode.BOILER_SETPOINT_RANGE, 2),
+    ]
+    assert {v.severity for v in found} == {"error"}
+
+
+def test_boiler_temp_band() -> None:
+    assert _boiler([30.0, 50.0, 65.0, 61.0]) == []
+    found = _boiler([29.0, 50.0, 66.0, 61.0])
+    assert _codes(found) == [
+        (ViolationCode.BOILER_TEMP_BAND, 0),
+        (ViolationCode.BOILER_TEMP_BAND, 2),
+    ]
+
+
+def test_boiler_legionella() -> None:
+    found = _boiler([50.0, 55.0, 58.0, 59.0])
+    assert _codes(found) == [(ViolationCode.BOILER_LEGIONELLA, 3)]
+    assert _boiler([50.0, 55.0, 58.0, 60.0]) == []
+    none_lim = replace(BOILER, legionella_by_step=None)
+    assert _boiler([50.0] * 4, lim=none_lim) == []
+    far = replace(BOILER, legionella_by_step=9)
+    assert _boiler([50.0] * 4, lim=far) == []
+
+
+def test_boiler_changes_per_day() -> None:
+    lim = replace(BOILER, legionella_by_step=None)
+    two = [40.0, 50.0, 40.0, 40.0]
+    assert _boiler([50.0] * 4, two, lim) == []
+    three = [40.0, 50.0, 40.0, 50.0]
+    found = _boiler([50.0] * 4, three, lim)
+    assert _codes(found) == [(ViolationCode.BOILER_CHANGES_PER_DAY, 3)]
+    # Small drifts (<= 0.5 C) are not changes.
+    assert _boiler([50.0] * 4, [40.0, 40.5, 40.0, 40.5], lim) == []
+    # Changes in different 24 h windows are counted separately.
+    sp = [40.0] * 48
+    for t in (1, 2, 25, 26):
+        sp[t] = 50.0 if sp[t - 1] == 40.0 else 40.0
+    assert _boiler([50.0] * 4, sp, lim) == []
+
+
+def test_boiler_plan_without_setpoints() -> None:
+    lim = replace(BOILER, legionella_by_step=None)
+    assert _boiler([50.0] * 4, None, lim) == []
+
+
+def test_check_plan_without_boiler_unchanged() -> None:
+    plan = _plan([_step(0), _step(1, charge_ac_kwh=5.0), _step(2)])
+    base = check_plan(plan, LIMITS, [0.1] * 3, DT)
+    bad = BoilerPlan((0.0,), (99.0,))
+    assert check_plan(plan, LIMITS, [0.1] * 3, DT, boiler=bad) == base
+    with pytest.raises(ValueError, match="boiler"):
+        check_plan(plan, replace(LIMITS, boiler=BOILER), [0.1] * 3, DT)
 
 
 def test_executability_module_is_pure() -> None:
