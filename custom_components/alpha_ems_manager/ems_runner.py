@@ -30,6 +30,7 @@ from .const import (
     DEFAULT_AIRCO_COOL_ABOVE_C,
     DEFAULT_AIRCO_HEAT_BELOW_C,
     DEFAULT_AIRCO_POWER_MAX_KW,
+    DEFAULT_ALLOW_GRID_CHARGING,
 )
 from .easee_write import EvWriteState, async_write_ev_limit
 from .ems.execution.ev import EvIntent, ev_intent
@@ -576,6 +577,16 @@ def snapshot_from_refresh(
         steering=str(parse_steering(options.get(CONF_STEERING))),
         airco=airco_from_options(coordinator, options),
         price_low_confidence=tuple(i >= supplier_steps for i in range(len(imports))),
+        allow_grid_charging=bool(
+            getattr(cfg, "allow_grid_charging", DEFAULT_ALLOW_GRID_CHARGING)
+        ),
+        minimum_trade_gain_eur=getattr(cfg, "minimum_trade_gain_eur", 0.0),
+        grid_charge_margin_eur_per_kwh=getattr(
+            cfg, "grid_charge_margin_eur_per_kwh", 0.0
+        ),
+        battery_throughput_cost_eur_per_kwh=getattr(
+            cfg, "battery_throughput_cost_eur_per_kwh", 0.0
+        ),
     )
 
 
@@ -1277,6 +1288,7 @@ class LiveSelector:
         reserve_floor_kwh: float = 0.0,
         previous: Mapping[Any, dict[str, Any]] | None = None,
         revision: Any = None,
+        allow_grid_charging: bool = True,
     ) -> tuple[dict[str, Any], ...]:
         """Return the targets to publish; the legacy ones on any doubt."""
         self.source, self.reason = SOURCE_DP, None
@@ -1302,7 +1314,9 @@ class LiveSelector:
             if choice.source != SOURCE_LP or outcome is None or outcome.plan is None:
                 return legacy
             target = lp_target(
-                plan_to_quarter_rows(outcome.plan, now), now, reserve_floor_kwh
+                plan_to_quarter_rows(outcome.plan, now, allow_grid_charging),
+                now,
+                reserve_floor_kwh,
             )
             if target is None:
                 return legacy

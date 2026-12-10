@@ -19,7 +19,7 @@ from __future__ import annotations
 import hashlib
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -30,6 +30,7 @@ from .const import (
     BATTERY_MAX_SOC_PERCENT,
     CONF_PV_CURTAIL_SUPPORTED,
     CONF_STEERING,
+    DEFAULT_ALLOW_GRID_CHARGING,
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     DEFAULT_STEERING,
 )
@@ -44,6 +45,7 @@ from .ems.forecast.battery_learn import (
     STANDBY_W_RANGE,
 )
 from .ems.forecast.types import ForecastSeries
+from .ems.optimizer.margins import effective_hurdle, wear_dc_from_ac_option
 from .ems.optimizer.model import Problem
 from .ems.optimizer.terminal import TerminalValue, terminal_from_scenarios
 from .ems.planner.loop import PlannerInputs
@@ -113,6 +115,13 @@ class BridgeSnapshot:
     # Aligned with ``import_prices``: True for a quarter filled from the local
     # price forecast, False for a supplier quarter. Empty without prices.
     price_low_confidence: tuple[bool, ...] = ()
+    # Legacy settings the LP honours: grid-charge switch, per-run minimum gain
+    # (EUR), grid-charge margin (EUR/kWh) and the wear option (EUR per AC kWh
+    # charged plus discharged). Neutral defaults change no existing construction.
+    allow_grid_charging: bool = True
+    minimum_trade_gain_eur: float = 0.0
+    grid_charge_margin_eur_per_kwh: float = 0.0
+    battery_throughput_cost_eur_per_kwh: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -178,6 +187,30 @@ def _battery(snap: BridgeSnapshot) -> BatterySpec | None:
         )
     except ValueError:
         return None
+
+
+def _non_negative(value: Any) -> float:
+    return max(0.0, float(value)) if _fin(value) else 0.0
+
+
+def _hurdle_and_wear(
+    snap: BridgeSnapshot, battery: BatterySpec
+) -> tuple[float, BatterySpec]:
+    """The effective hurdle and the battery with the converted wear."""
+    band = battery.bands[0]
+    wear = wear_dc_from_ac_option(
+        _non_negative(snap.battery_throughput_cost_eur_per_kwh),
+        band.eta_charge,
+        band.eta_discharge,
+    )
+    hurdle = effective_hurdle(
+        _non_negative(snap.minimum_trade_gain_eur),
+        battery.usable_kwh,
+        _non_negative(snap.grid_charge_margin_eur_per_kwh),
+        wear,
+        band.eta_charge,
+    )
+    return hurdle, replace(battery, wear_eur_per_dc_kwh=wear)
 
 
 def terminal_for_horizon(
@@ -278,6 +311,7 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
         battery.capacity_kwh * battery.max_soc_frac,
     )
     airco = _airco_load(snap.airco, steps)
+    hurdle, battery = _hurdle_and_wear(snap, battery)
     problem = Problem(
         steps=steps,
         step_h=STEP_H,
@@ -288,6 +322,8 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
         battery=battery,
         inverter=InverterSpec(max_ac_kw=ac, curtail_supported=_curtail_allowed(snap)),
         soc0_kwh=soc,
+        hurdle_eur_kwh=hurdle,
+        allow_grid_charging=snap.allow_grid_charging,
         max_export_kw=snap.max_export_kw,
         loads=(airco,) if airco is not None else (),
         terminal=(
@@ -399,6 +435,12 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         max_export_kw=g("max_export_kw"),
         pv_curtail_supported=options.get(CONF_PV_CURTAIL_SUPPORTED, False) is True,
         steering=str(parse_steering(options.get(CONF_STEERING))),
+        allow_grid_charging=bool(c("allow_grid_charging", DEFAULT_ALLOW_GRID_CHARGING)),
+        minimum_trade_gain_eur=c("minimum_trade_gain_eur", 0.0),
+        grid_charge_margin_eur_per_kwh=c("grid_charge_margin_eur_per_kwh", 0.0),
+        battery_throughput_cost_eur_per_kwh=c(
+            "battery_throughput_cost_eur_per_kwh", 0.0
+        ),
     )
 
 
