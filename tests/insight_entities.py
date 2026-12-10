@@ -1,4 +1,4 @@
-"""The nine insight sensors of the EMS next generation, named once.
+"""The ten insight sensors of the EMS next generation, named once.
 
 Tests that pin the integration's whole entity set use this so a count and the
 ids behind it cannot drift apart.
@@ -15,6 +15,7 @@ INSIGHT_ENTITIES = frozenset(
         "sensor.alpha_ems_fallback_reason",
         "sensor.alpha_ems_net_return_today",
         "sensor.alpha_ems_net_return_this_month",
+        "sensor.alpha_ems_start_advice",
     }
 )
 LEGACY_ENTITY_COUNT = 18

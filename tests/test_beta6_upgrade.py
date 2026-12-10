@@ -294,7 +294,7 @@ async def test_every_entity_id_and_unique_id_survives(
         assert ours[entity_id].startswith(f"{upgraded.entry_id}_")
     for entity_id in BATTERY_ENTITIES:
         assert entity_id in ours, entity_id
-    # The nine insight sensors are additive; named, so a swap fails as loudly.
+    # The ten insight sensors are additive; named, so a swap fails as loudly.
     assert set(ours) >= INSIGHT_ENTITIES
     assert len(ours) == LEGACY_ENTITY_COUNT + len(INSIGHT_ENTITIES)
     assert not any("_2" in entity_id for entity_id in ours)

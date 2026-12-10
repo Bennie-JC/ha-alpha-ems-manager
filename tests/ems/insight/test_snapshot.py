@@ -95,3 +95,23 @@ def test_frozen_and_hashable():
 
 def test_no_homeassistant_import():
     assert "homeassistant" not in Path(snap_mod.__file__).read_text()
+
+
+def test_start_advice_at_is_plan_start_plus_steps():
+    from datetime import timedelta
+
+    from custom_components.alpha_ems_manager.ems.insight.start_advice import (
+        StartAdvice,
+    )
+
+    advice = StartAdvice(4, 6, 0.2, 0.4)
+    s = build(plan(), start_advice=advice)
+    assert s.start_advice == advice
+    assert s.start_advice_at == START + timedelta(minutes=60)
+    assert s.start_advice_at.tzinfo is not None
+    assert build(plan(), start_advice=advice, plan_start=None).start_advice_at is None
+    assert build(None, start_advice=advice).start_advice_at == START + timedelta(
+        minutes=60
+    )
+    assert build(plan()).start_advice is None
+    assert build(plan()).start_advice_at is None
