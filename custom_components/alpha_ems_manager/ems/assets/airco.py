@@ -6,7 +6,9 @@ two non-negative thermal decision variables, ``q_heat`` and ``q_cool`` (kW
 thermal), a temperature state ``T`` and a comfort slack ``s`` (degrees):
 
 * dynamics (equality rows): ``T[t+1] = a*T[t] + b*(q_heat[t] - q_cool[t])
-  + c*T_out[t]``, with ``T[0]`` fixed to the measured start temperature;
+  + c*T_out[t] + gain[t]``, with ``T[0]`` fixed to the measured start
+  temperature (``gain`` is the optional ``gain_c``, e.g. solar gain, in
+  degrees per step; absent means 0);
 * band (ranged rows): ``t_min <= T[t] + s[t]`` and ``T[t] - s[t] <= t_max``;
 * electrical power: ``q_heat / COP_heat(T_out) + q_cool / COP_cool(T_out)``.
 
@@ -89,6 +91,8 @@ class AircoLoad:
     # Optional per-step mode gating; None keeps both modes allowed everywhere.
     heat_allowed: tuple[bool, ...] | None = None
     cool_allowed: tuple[bool, ...] | None = None
+    # Optional per-step additive gain (degrees C per step), e.g. solar gain.
+    gain_c: tuple[float, ...] | None = None
     spec: LoadSpec = field(init=False)
     cop_heat: tuple[float, ...] = field(init=False)
     cop_cool: tuple[float, ...] = field(init=False)
@@ -117,6 +121,15 @@ class AircoLoad:
                         f"{nm} must have {self.steps} entries, got {len(gate)}"
                     )
                 object.__setattr__(self, nm, tuple(bool(v) for v in gate))
+        if self.gain_c is not None:
+            gain = tuple(self.gain_c)
+            if len(gain) != self.steps:
+                raise ValueError(
+                    f"gain_c must have {self.steps} entries, got {len(gain)}"
+                )
+            for i, v in enumerate(gain):
+                _finite(f"gain_c[{i}]", v)
+            object.__setattr__(self, "gain_c", gain)
         for nm in ("start_temp_c", "a", "b", "c", "t_min_c", "t_max_c"):
             _finite(nm, getattr(self, nm))
         _finite("slack_penalty_eur_per_c", self.slack_penalty_eur_per_c)
@@ -186,6 +199,8 @@ class AircoLoad:
         for t in range(n):
             # T[t+1] - a*T[t] - b*qh + b*qc = c*T_out[t]
             rhs = self.c * self.t_out_c[t]
+            if self.gain_c is not None:
+                rhs += self.gain_c[t]
             rows.append(
                 LoadRow(
                     (

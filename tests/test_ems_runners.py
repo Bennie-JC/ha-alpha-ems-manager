@@ -421,3 +421,18 @@ def test_pip_cache_path_is_the_same_for_pip_and_actions_cache():
             pip_dir = job["env"]["PIP_CACHE_DIR"]
             assert pip_dir.startswith("/") and "~" not in pip_dir
             assert caches[0]["with"]["path"] == pip_dir, f"{path.name}:{name}"
+
+
+def test_boiler_role_not_double_counted():
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager import ems_runner as r
+
+    coord = SimpleNamespace(
+        hass=SimpleNamespace(states=SimpleNamespace(get=lambda _eid: None))
+    )
+    assert "boiler" in r._modelled_roles(coord, {"boiler_planning_enabled": True})
+    assert "boiler" not in r._modelled_roles(coord, {})
+    assert "boiler" not in r._modelled_roles(
+        coord, {"boiler_planning_enabled": True, "boiler_volume_l": 0}
+    )

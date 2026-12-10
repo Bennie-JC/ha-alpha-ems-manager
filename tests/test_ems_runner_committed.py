@@ -103,7 +103,12 @@ def test_edge_value_from_terminal_value(monkeypatch):
 def _outcome_coord(status, plan):
     coord = _coordinator(_lp_solver)
     outcome = SimpleNamespace(
-        status=status, plan=plan, trigger=None, solve_ms=1.0, reason=None
+        status=status,
+        plan=plan,
+        trigger=None,
+        solve_ms=1.0,
+        reason=None,
+        horizon_fallback=False,
     )
     coord.ems_shadow.loop = SimpleNamespace(step=lambda now, inputs: outcome)
     return coord

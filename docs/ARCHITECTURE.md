@@ -3677,7 +3677,9 @@ target a deterministic `campaign_id` (first steered quarter and intent, stable a
 re-plans of the same window) and a `campaign_end`, so the same lifecycle opens. The
 LP classification step runs after the legacy `_classify_campaigns` replacement each
 refresh and classifies LP charge campaigns `economic_buy` with `economic_buy_kwh` equal
-to the planned energy; the other buy fields are `0.0`.
+to the planned energy; the other buy fields are `0.0`. LP `net_export` campaigns are
+classified `economic_export` with `grid_export_kwh` from the target's `grid_target_kwh`;
+any other intent stays unclassified.
 
 ### Realised accounting
 

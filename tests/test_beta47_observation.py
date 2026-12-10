@@ -90,6 +90,7 @@ class _Rig:
         self.c._arm_saw_dispatch = False
         self.c._coherence = coherence()
         self.c._write_timing = None
+        self.c._schedule_options = {}
         self.c._arm_observe_unsub = None
         self.c._arm_observe_left = 0
         self.c._plan = AdmittedPlan(
@@ -457,7 +458,7 @@ def test_the_sweep_is_bounded_and_stops_on_delivery(monkeypatch) -> None:
 
     monkeypatch.setattr(module, "async_call_later", fake_later)
     monkeypatch.setattr(
-        module, "read_snapshot", lambda hass: SimpleNamespace(dispatch_active=True)
+        module, "read_snapshot", lambda hass, **_: SimpleNamespace(dispatch_active=True)
     )
 
     rig.tick(at_s=LIVE_REGISTER_S + 0.2)
@@ -494,7 +495,7 @@ def test_the_sweep_exhausts_its_bound_and_then_stops(monkeypatch) -> None:
         lambda hass, delay, action: scheduled.append(delay) or (lambda: None),
     )
     monkeypatch.setattr(
-        module, "read_snapshot", lambda hass: SimpleNamespace(dispatch_active=True)
+        module, "read_snapshot", lambda hass, **_: SimpleNamespace(dispatch_active=True)
     )
     rig.tick(at_s=LIVE_REGISTER_S + 0.2)
     rig.c._arm_observe_left = POST_ARM_OBSERVE_MAX_PASSES
@@ -552,7 +553,9 @@ def test_the_register_subscription_does_nothing_with_no_arm_open(
     reads: list[bool] = []
     observed: list[bool] = []
     monkeypatch.setattr(
-        module, "read_snapshot", lambda hass: reads.append(True) or SimpleNamespace()
+        module,
+        "read_snapshot",
+        lambda hass, **_: reads.append(True) or SimpleNamespace(),
     )
     rig.c._observe_arm = lambda snapshot, now: observed.append(True)
 

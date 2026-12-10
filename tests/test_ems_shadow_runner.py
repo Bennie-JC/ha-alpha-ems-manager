@@ -376,3 +376,16 @@ def test_tariff_prices_uses_the_adapter():
     assert (imp, exp) == priced_intervals(
         market, starts, options_from_config(cfg), TZ, finished_imp, finished_exp
     )
+
+
+def test_tariff_options_passes_floor_and_fee():
+    opts = ems_runner._tariff_options(
+        SimpleNamespace(
+            **{**CONFIG_FIELDS, "tariff_rules_from": "2026-01-01"},
+            export_floor_eur_kwh=0.03,
+            feed_in_fee_eur_kwh=0.01,
+        )
+    )
+    assert opts is not None
+    assert opts.export_floor_eur_kwh == 0.03
+    assert opts.feed_in_fee_eur_kwh == 0.01

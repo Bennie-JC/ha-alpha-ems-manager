@@ -19,24 +19,58 @@ from typing import Any
 from .const import (
     AIRCO_DEFAULT_START_TEMP_C,
     AIRCO_OUTDOOR_RANGE_C,
+    BOILER_AMBIENT_C,
+    BOILER_DAILY_DRAW_KWH_TH,
+    BOILER_DEFAULT_START_TEMP_C,
+    BOILER_LEGIONELLA_MIN_C,
+    BOILER_LOSS_PER_STEP,
+    BOILER_TEMP_RANGE_C,
     CONF_AIRCO_COOL_ABOVE_C,
     CONF_AIRCO_HEAT_BELOW_C,
     CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY,
     CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY,
     CONF_AIRCO_PLANNING_ENABLED,
     CONF_AIRCO_POWER_MAX_KW,
+    CONF_BOILER_PLANNING_ENABLED,
+    CONF_BOILER_POWER_MAX_KW,
+    CONF_BOILER_T_MAX_C,
+    CONF_BOILER_T_MIN_C,
+    CONF_BOILER_TEMPERATURE_ENTITY,
+    CONF_BOILER_VOLUME_L,
+    CONF_HORIZON_EXTENDED_ENABLED,
     CONF_PV_CURTAIL_SUPPORTED,
     CONF_STEERING,
+    CONF_WEATHER_ENTITY,
     DEFAULT_AIRCO_COOL_ABOVE_C,
     DEFAULT_AIRCO_HEAT_BELOW_C,
     DEFAULT_AIRCO_POWER_MAX_KW,
     DEFAULT_ALLOW_GRID_CHARGING,
+    DEFAULT_BOILER_POWER_MAX_KW,
+    DEFAULT_BOILER_T_MAX_C,
+    DEFAULT_BOILER_T_MIN_C,
+    DEFAULT_BOILER_VOLUME_L,
+    EMS_MAX_PRICE_AGE_MINUTES,
+    EMS_MAX_PV_FORECAST_AGE_MINUTES,
+    EXECUTION_INTENT_NET_EXPORT,
+    MAX_BOILER_POWER_MAX_KW,
+    MAX_BOILER_TEMP_C,
+    MAX_BOILER_VOLUME_L,
+    MIN_BOILER_POWER_MAX_KW,
+    MIN_BOILER_TEMP_C,
+    MIN_BOILER_VOLUME_L,
 )
 from .easee_write import EvWriteState, async_write_ev_limit
 from .ems.execution.ev import EvIntent, ev_intent
 from .ems.execution.steering import Steering, parse_steering
-from .ems.execution.translate import ACTION_CHARGE, RowSpec, plan_to_quarter_rows
+from .ems.execution.translate import (
+    ACTION_CHARGE,
+    ACTION_EXPORT,
+    RowSpec,
+    plan_to_quarter_rows,
+    rows_for_intent,
+)
 from .ems.forecast.device_roles import resolve_device_roles
+from .ems.forecast.multiday import extend_days
 from .ems.forecast.price import PriceForecaster
 from .ems.forecast.run_profile import learn_run_profile
 from .ems.forecast.types import ForecastSeries
@@ -74,8 +108,10 @@ from .ems.tariffs.from_options import (
 )
 from .ems_bridge import (
     MAX_STEPS,
+    MAX_STEPS_EXTENDED,
     OK,
     AircoInputs,
+    BoilerInputs,
     BridgeSnapshot,
     build_problem_inputs,
     entry_options,
@@ -93,6 +129,7 @@ from .storage import interval_start_utc
 _LOGGER = logging.getLogger(__name__)
 
 _airco_unreadable_logged = False
+_boiler_invalid_logged = False
 
 #: Local date of the last "tariff rules date missing" warning (one per day).
 _tariff_warned_on: date | None = None
@@ -114,7 +151,12 @@ def _warn_tariff_rules_missing(cfg: Any, now: datetime, tz: tzinfo) -> None:
     )
 
 
-def _temperature(coordinator: Any, entity_id: Any) -> float | None:
+def _temperature(
+    coordinator: Any,
+    entity_id: Any,
+    *,
+    bounds: tuple[float, float] = AIRCO_OUTDOOR_RANGE_C,
+) -> float | None:
     """A finite temperature from a local ``sensor`` or ``weather`` entity."""
     if not isinstance(entity_id, str) or not entity_id:
         return None
@@ -128,12 +170,91 @@ def _temperature(coordinator: Any, entity_id: Any) -> float | None:
         value = float(raw)
     except (AttributeError, TypeError, ValueError):
         return None
-    lo, hi = AIRCO_OUTDOOR_RANGE_C
+    lo, hi = bounds
     return value if math.isfinite(value) and lo <= value <= hi else None
 
 
+def _boiler_number(value: Any, lo: float, hi: float) -> float | None:
+    """A finite float in ``[lo, hi]``; ``bool`` and non-numbers are rejected."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) and lo <= number <= hi else None
+
+
+def boiler_from_options(
+    coordinator: Any, options: Mapping[str, Any], horizon_steps: int = MAX_STEPS
+) -> BoilerInputs | None:
+    """Boiler buffer inputs; ``None`` when off or any option value is invalid.
+
+    Never raises. An invalid value logs one INFO line per process (no entity
+    id). The temperature entity is optional: unreadable means the default
+    start temperature.
+    """
+    global _boiler_invalid_logged
+    if options.get(CONF_BOILER_PLANNING_ENABLED, False) is not True:
+        return None
+    power = _boiler_number(
+        options.get(CONF_BOILER_POWER_MAX_KW, DEFAULT_BOILER_POWER_MAX_KW),
+        MIN_BOILER_POWER_MAX_KW,
+        MAX_BOILER_POWER_MAX_KW,
+    )
+    volume = _boiler_number(
+        options.get(CONF_BOILER_VOLUME_L, DEFAULT_BOILER_VOLUME_L),
+        MIN_BOILER_VOLUME_L,
+        MAX_BOILER_VOLUME_L,
+    )
+    t_min = _boiler_number(
+        options.get(CONF_BOILER_T_MIN_C, DEFAULT_BOILER_T_MIN_C),
+        MIN_BOILER_TEMP_C,
+        MAX_BOILER_TEMP_C,
+    )
+    t_max = _boiler_number(
+        options.get(CONF_BOILER_T_MAX_C, DEFAULT_BOILER_T_MAX_C),
+        MIN_BOILER_TEMP_C,
+        MAX_BOILER_TEMP_C,
+    )
+    if (
+        power is None
+        or volume is None
+        or t_min is None
+        or t_max is None
+        or t_min > t_max
+        or t_max < BOILER_LEGIONELLA_MIN_C
+    ):
+        if not _boiler_invalid_logged:
+            _boiler_invalid_logged = True
+            _LOGGER.info("Boiler planning is on but its options are invalid")
+        return None
+    start = _temperature(
+        coordinator,
+        options.get(CONF_BOILER_TEMPERATURE_ENTITY),
+        bounds=BOILER_TEMP_RANGE_C,
+    )
+    return BoilerInputs(
+        power_max_kw=power,
+        volume_l=volume,
+        t_min_c=t_min,
+        t_max_c=t_max,
+        start_temp_c=BOILER_DEFAULT_START_TEMP_C if start is None else start,
+        loss_per_step=BOILER_LOSS_PER_STEP,
+        t_amb_c=(BOILER_AMBIENT_C,) * horizon_steps,
+        draw_kwh_th=(BOILER_DAILY_DRAW_KWH_TH / 96,) * horizon_steps,
+        legionella_min_c=BOILER_LEGIONELLA_MIN_C,
+        legionella_by_step=None,
+    )
+
+
+def observed_outdoor_c(coordinator: Any, options: Mapping[str, Any]) -> float | None:
+    """Observed outdoor temperature: airco outdoor entity, else the weather entity."""
+    entity = options.get(CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY) or options.get(
+        CONF_WEATHER_ENTITY
+    )
+    return _temperature(coordinator, entity)
+
+
 def airco_from_options(
-    coordinator: Any, options: Mapping[str, Any]
+    coordinator: Any, options: Mapping[str, Any], horizon_steps: int = MAX_STEPS
 ) -> AircoInputs | None:
     """Local airco inputs; ``None`` when off or the outdoor reading is unusable.
 
@@ -158,7 +279,7 @@ def airco_from_options(
         coordinator, options.get(CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY)
     )
     return AircoInputs(
-        t_out_c=(outdoor,) * MAX_STEPS,
+        t_out_c=(outdoor,) * horizon_steps,
         start_temp_c=AIRCO_DEFAULT_START_TEMP_C if indoor is None else indoor,
         power_max_kw=float(
             options.get(CONF_AIRCO_POWER_MAX_KW, DEFAULT_AIRCO_POWER_MAX_KW)
@@ -303,6 +424,7 @@ def _extend_prices(
     by_start: dict[datetime, Any],
     imports: list[float],
     exports: list[float],
+    horizon_steps: int = MAX_STEPS,
 ) -> tuple[list[float], list[float]]:
     """Append the local price forecast (P50) after the last supplier price.
 
@@ -312,7 +434,7 @@ def _extend_prices(
     hole is never filled). Any failure adds nothing.
     """
     n = len(imports)
-    if not imports or n >= MAX_STEPS or not view.price_history:
+    if not imports or n >= horizon_steps or not view.price_history:
         return [], []
     opts = _tariff_options(cfg)
     if opts is None:
@@ -328,14 +450,14 @@ def _extend_prices(
     try:
         forecast = PriceForecaster().extend(
             known=view.price_history,
-            horizon_end=first + _STEP * MAX_STEPS,
+            horizon_end=first + _STEP * horizon_steps,
             as_of=now,
             tz=view.tz,
         )
         series = forecast.series
-        starts = [first + _STEP * i for i in range(n, MAX_STEPS)]
+        starts = [first + _STEP * i for i in range(n, horizon_steps)]
         offset = (first - series.start) // _STEP
-        market = [series.p50[offset + i] for i in range(n, MAX_STEPS)]
+        market = [series.p50[offset + i] for i in range(n, horizon_steps)]
         return prices_for_quarters(market, starts, opts, view.tz)
     except Exception as err:
         _LOGGER.warning(
@@ -401,11 +523,12 @@ def _edge_value(economic: Any) -> float:
 
 def _modelled_roles(coordinator: Any, options: Mapping[str, Any]) -> frozenset[str]:
     """Roles the Problem models as an asset (never added back to the load)."""
-    return (
-        frozenset({"airco"})
-        if airco_from_options(coordinator, options) is not None
-        else frozenset()
-    )
+    roles: set[str] = set()
+    if airco_from_options(coordinator, options) is not None:
+        roles.add("airco")
+    if boiler_from_options(coordinator, options) is not None:
+        roles.add("boiler")
+    return frozenset(roles)
 
 
 def _add_back(
@@ -493,6 +616,59 @@ def _pv_series(
     return corrected, PV_SOURCE_CORRECTED
 
 
+def _extended_load(
+    load: ForecastSeries | None, count: int, now: datetime
+) -> ForecastSeries | None:
+    """Day +2 and +3 repeat tomorrow's last 96 quarters (crude; DST misaligns)."""
+    if load is None or len(load.p50) != count or count < 96:
+        return load
+    tail = load.p50[-96:]
+    return _make(load.start, now, [*load.p50, *tail, *tail])
+
+
+def _extended_pv(
+    pv: ForecastSeries | None, view: RefreshView, now: datetime
+) -> ForecastSeries | None:
+    """Append coarse PV for day +2 and +3 from the daily totals, when present."""
+    if pv is None:
+        return None
+    totals: list[float] = []
+    for offset in (2, 3):
+        forecast = view.pv_forecasts.get(view.today + timedelta(days=offset))
+        values = _day_values(forecast)
+        if values is None or any(v is None for v in values):
+            break
+        totals.append(float(sum(values)))
+    if not totals:
+        return pv
+    try:
+        coarse = extend_days(
+            view.tz, now, view.today + timedelta(days=2), len(totals), totals
+        ).series
+    except ValueError:
+        return pv
+    if pv.start + len(pv.p50) * _STEP != coarse.start:
+        return pv
+    return _make(pv.start, now, [*pv.p50, *coarse.p50])
+
+
+def _source_updated_at(forecasts: Iterable[Any]) -> datetime | None:
+    """Oldest known ``provenance.source_updated_at`` (UTC) of the forecasts.
+
+    ``None`` when no forecast knows it: the age is then unknown, not too old.
+    """
+    stamps = [
+        t
+        for f in forecasts
+        if isinstance(
+            t := getattr(getattr(f, "provenance", None), "source_updated_at", None),
+            datetime,
+        )
+        and t.tzinfo is not None
+    ]
+    return min(stamps).astimezone(UTC) if stamps else None
+
+
 def snapshot_from_refresh(
     coordinator: Any,
     now: datetime,
@@ -538,6 +714,12 @@ def snapshot_from_refresh(
     pv, pv_source = _pv_series(coordinator, now, view, pv)
     if sources is not None:
         sources["pv"] = pv_source
+    extended = options.get(CONF_HORIZON_EXTENDED_ENABLED, False) is True
+    horizon_steps = MAX_STEPS_EXTENDED if extended else MAX_STEPS
+    if extended:
+        count = view.today_interval_count + tomorrow_count
+        load = _extended_load(load, count, now)
+        pv = _extended_pv(pv, view, now) if pv is not None else None
 
     by_start: dict[datetime, Any] = {}
     for forecast in view.price_forecasts.values():
@@ -561,7 +743,9 @@ def snapshot_from_refresh(
     if imports:
         imports, exports = _tariff_prices(cfg, view, first, by_start, imports, exports)
     supplier_steps = len(imports)
-    add_imp, add_exp = _extend_prices(cfg, view, now, first, by_start, imports, exports)
+    add_imp, add_exp = _extend_prices(
+        cfg, view, now, first, by_start, imports, exports, horizon_steps
+    )
     imports, exports = imports + add_imp, exports + add_exp
 
     return BridgeSnapshot(
@@ -581,8 +765,12 @@ def snapshot_from_refresh(
         export_prices=tuple(exports),
         pv_curtail_supported=options.get(CONF_PV_CURTAIL_SUPPORTED, False) is True,
         steering=str(parse_steering(options.get(CONF_STEERING))),
-        airco=airco_from_options(coordinator, options),
+        airco=airco_from_options(coordinator, options, horizon_steps),
+        boiler=boiler_from_options(coordinator, options, horizon_steps),
+        horizon_steps=horizon_steps,
         price_low_confidence=tuple(i >= supplier_steps for i in range(len(imports))),
+        prices_updated_at=_source_updated_at(view.price_forecasts.values()),
+        pv_updated_at=_source_updated_at(view.pv_forecasts.values()),
         allow_grid_charging=bool(
             getattr(cfg, "allow_grid_charging", DEFAULT_ALLOW_GRID_CHARGING)
         ),
@@ -590,10 +778,21 @@ def snapshot_from_refresh(
         grid_charge_margin_eur_per_kwh=getattr(
             cfg, "grid_charge_margin_eur_per_kwh", 0.0
         ),
+        max_export_kw=getattr(cfg, "max_export_kw", None),
+        inverter_max_ac_kw=_plain_number(
+            getattr(coordinator, "inverter_max_ac_kw", None)
+        ),
         battery_throughput_cost_eur_per_kwh=getattr(
             cfg, "battery_throughput_cost_eur_per_kwh", 0.0
         ),
     )
+
+
+def _plain_number(raw: Any) -> float | None:
+    """Return ``raw`` when it is a real number, else ``None`` (never a mock)."""
+    if isinstance(raw, bool) or not isinstance(raw, int | float):
+        return None
+    return float(raw)
 
 
 #: Longest gap between two refreshes that is still integrated into the totals.
@@ -797,6 +996,8 @@ class ShadowRunner:
     #: ``{filled_quarters, total_quarters, source}`` of the last run, ``source``
     #: being ``supplier`` or ``local_forecast``; ``None`` before any run.
     price_fill: dict[str, Any] | None = None
+    #: Input ages and modelled quarters of the last run, read by ``LiveSelector``.
+    input_guard: InputGuard | None = None
     #: Running net-return totals for the insight snapshot; in memory only.
     net_return: NetReturnAccumulator = field(default_factory=NetReturnAccumulator)
     _sequence: int = field(default=0, init=False)
@@ -832,6 +1033,7 @@ class ShadowRunner:
             "total_quarters": len(snapshot.price_low_confidence),
             "source": PRICE_SOURCE_LOCAL if filled else PRICE_SOURCE_SUPPLIER,
         }
+        self.input_guard = input_guard(snapshot)
         result = build_problem_inputs(snapshot)
         self.last_reason = result.reason
         if result.reason != OK or result.inputs is None:
@@ -843,6 +1045,10 @@ class ShadowRunner:
             self.loop.step, now, inputs
         )
         self.last_outcome = outcome
+        if outcome.horizon_fallback:
+            _LOGGER.info(
+                "EMS extended horizon timed out, planned the 48 h fallback instead"
+            )
         self._set_insight(coordinator, now, result.inputs, outcome, view)
         if outcome.trigger is not None:
             self.last_trigger = outcome.trigger
@@ -1046,6 +1252,7 @@ class ShadowRunner:
         shadow = self.ev_shadow
         if shadow is None:
             return
+        before = (self.ev_write.last_written, self.ev_write.written_at)
         try:
             await async_write_ev_limit(
                 coordinator.hass,
@@ -1057,6 +1264,18 @@ class ShadowRunner:
             )
         except Exception:
             _LOGGER.debug("EV write failed", exc_info=True)
+        if before != (self.ev_write.last_written, self.ev_write.written_at):
+            await self._persist_ev_write(coordinator)
+
+    async def _persist_ev_write(self, coordinator: Any) -> None:
+        """Store the last written limit so a restart can still clear it."""
+        store = getattr(coordinator, "ev_write_store", None)
+        if store is None:
+            return
+        try:
+            await store.async_save(self.ev_write.snapshot())
+        except Exception:
+            _LOGGER.debug("EV write state not persisted", exc_info=True)
 
     def _ev_shadow(self, now: datetime, outcome: Any) -> EvShadow:
         spec = self._ev_spec
@@ -1112,7 +1331,29 @@ class ShadowRunner:
         if ev.spec is None:
             return inputs
         loads = (*problem.loads, ev.spec)
-        return replace(inputs, problem=replace(problem, loads=loads))
+        fallback = inputs.fallback_problem
+        if fallback is not None:
+            try:
+                short = ev_spec_from_state(
+                    options,
+                    state,
+                    now,
+                    steps=fallback.steps,
+                    step_hours=fallback.step_h,
+                ).spec
+            except Exception:
+                short = None
+            # Without a matching EV spec the fallback would plan another problem.
+            fallback = (
+                replace(fallback, loads=(*fallback.loads, short))
+                if short is not None
+                else None
+            )
+        return replace(
+            inputs,
+            problem=replace(problem, loads=loads),
+            fallback_problem=fallback,
+        )
 
     def _compare(
         self, inputs: Any, lp_plan: Any, now: datetime, view: RefreshView
@@ -1192,8 +1433,12 @@ LP_INTENT = "grid_charge"
 LP_STALE_MINUTES = 30
 
 
-def _lp_plan_id(window_start: datetime) -> str:
-    digest = hashlib.sha256(f"lp|{window_start.isoformat()}".encode()).hexdigest()
+def _lp_plan_id(window_start: datetime, intent: str = LP_INTENT) -> str:
+    """Plan id of a window; the grid-charge digest input stays ``lp|<start>``."""
+    key = f"lp|{window_start.isoformat()}"
+    if intent != LP_INTENT:
+        key = f"lp|{intent}|{window_start.isoformat()}"
+    digest = hashlib.sha256(key.encode()).hexdigest()
     return digest[:16]
 
 
@@ -1207,6 +1452,76 @@ def lp_campaign_id(window_start: datetime, intent: str = LP_INTENT) -> str:
         f"lp-campaign|{intent}|{window_start.isoformat()}".encode()
     ).hexdigest()
     return digest[:16]
+
+
+@dataclass(frozen=True)
+class InputGuard:
+    """What the live selector needs to judge the inputs of the last LP plan."""
+
+    prices_updated_at: datetime | None = None
+    pv_updated_at: datetime | None = None
+    #: UTC starts of the quarters priced by the local forecast, not the supplier.
+    modelled_starts: frozenset[datetime] = frozenset()
+
+
+def input_guard(snapshot: BridgeSnapshot) -> InputGuard:
+    """The guard for ``snapshot``; the quarter of price ``i`` starts at start + i."""
+    start = snapshot.prices_start
+    modelled = (
+        frozenset(
+            start + i * _STEP
+            for i, low in enumerate(snapshot.price_low_confidence)
+            if low
+        )
+        if start is not None
+        else frozenset()
+    )
+    pv_stamp = snapshot.pv_updated_at
+    if pv_stamp is None and snapshot.pv_forecast is not None:
+        issued = snapshot.pv_forecast.issued_at
+        pv_stamp = issued if issued.tzinfo is not None else None
+    return InputGuard(snapshot.prices_updated_at, pv_stamp, modelled)
+
+
+def stale_input_reason(guard: InputGuard | None, now: datetime) -> str | None:
+    """``stale_prices`` / ``stale_pv_forecast`` when an input is too old, else ``None``.
+
+    An unknown timestamp is not refused: only a known old one is.
+    """
+    if guard is None:
+        return None
+    for stamp, limit, reason in (
+        (guard.prices_updated_at, EMS_MAX_PRICE_AGE_MINUTES, "stale_prices"),
+        (guard.pv_updated_at, EMS_MAX_PV_FORECAST_AGE_MINUTES, "stale_pv_forecast"),
+    ):
+        if stamp is not None and now - stamp > timedelta(minutes=limit):
+            return reason
+    return None
+
+
+def mark_modelled_rows(
+    rows: Iterable[RowSpec],
+    modelled_starts: frozenset[datetime],
+    action: str = ACTION_CHARGE,
+) -> tuple[tuple[RowSpec, ...], int]:
+    """Mark executable ``action`` rows in modelled-price quarters as not executable.
+
+    Returns the rows and how many were marked. The plan itself is untouched: the
+    rows stay in the schedule, they only never become commands.
+    """
+    out: list[RowSpec] = []
+    skipped = 0
+    for r in rows:
+        if r.action == action and not r.not_executable and r.start in modelled_starts:
+            r = replace(r, not_executable="modelled_price")
+            skipped += 1
+        out.append(r)
+    return tuple(out), skipped
+
+
+def _rows_from(now: datetime, rows: Iterable[RowSpec]) -> tuple[RowSpec, ...]:
+    """Drop the rows that already ended, so a reused plan keeps a stable window."""
+    return tuple(r for r in rows if r.end > now)
 
 
 def lp_target(
@@ -1225,7 +1540,9 @@ def lp_target(
     if not executable:
         return None
     start, end = executable[0].start, executable[-1].end
-    schedule = [r.as_dict() for r in rows if start <= r.start < end]
+    schedule = [
+        r.as_dict() for r in rows_for_intent(rows, LP_INTENT) if start <= r.start < end
+    ]
     energy = sum(r.battery_kwh for r in executable)
     hours = (end - start).total_seconds() / 3600.0
     first = executable[0]
@@ -1247,6 +1564,53 @@ def lp_target(
         "first_power_kw": round(first.battery_kwh / 0.25, 3),
         "reserve_floor_kwh": max(0.0, reserve_floor_kwh),
         "charge_source": "grid",
+        "quarter_schedule": schedule,
+        "plan_source": SOURCE_LP,
+    }
+
+
+def lp_export_target(
+    rows: Iterable[RowSpec],
+    now: datetime,
+    reserve_floor_kwh: float,
+    modelled_starts: frozenset[datetime] = frozenset(),
+) -> dict[str, Any] | None:
+    """Return a ``net_export`` published-target dict from the export rows, or ``None``.
+
+    Mirrors ``lp_target``: only executable export rows count, and export rows in
+    modelled-price quarters are not steered. ``grid_target_kwh`` is the meter
+    export energy, ``battery_target_kwh`` the discharge ceiling. Not selected yet.
+    """
+    rows, _ = mark_modelled_rows(rows, modelled_starts, ACTION_EXPORT)
+    executable = [r for r in rows if r.action == ACTION_EXPORT and not r.not_executable]
+    if not executable:
+        return None
+    intent = EXECUTION_INTENT_NET_EXPORT
+    start, end = executable[0].start, executable[-1].end
+    schedule = [
+        r.as_dict() for r in rows_for_intent(rows, intent) if start <= r.start < end
+    ]
+    energy = sum(r.battery_kwh for r in executable)
+    hours = (end - start).total_seconds() / 3600.0
+    first = executable[0]
+    return {
+        "plan_id": _lp_plan_id(start, intent),
+        "campaign_id": lp_campaign_id(start, intent),
+        "campaign_end": end.isoformat(),
+        "intent": intent,
+        "purpose": intent,
+        "compelled_kwh": None,
+        "window_start": start.isoformat(),
+        "window_end": end.isoformat(),
+        "issued_at": now.isoformat(),
+        "stale_after": (now + timedelta(minutes=LP_STALE_MINUTES)).isoformat(),
+        "battery_target_kwh": round(energy, 3),
+        "grid_target_kwh": round(sum(r.grid_export_target_kwh for r in executable), 3),
+        "desired_grid_kw": round(first.desired_grid_kw, 3),
+        "average_power_kw": round(energy / hours, 3) if hours > 0 else 0.0,
+        "first_power_kw": round(first.battery_kwh / 0.25, 3),
+        "reserve_floor_kwh": max(0.0, reserve_floor_kwh),
+        "charge_source": None,
         "quarter_schedule": schedule,
         "plan_source": SOURCE_LP,
     }
@@ -1304,9 +1668,31 @@ class LiveSelector:
         #: ``select``, also when the LP chose itself but had no charge row to
         #: publish (``source`` is then ``dp``). Read by the insight snapshot.
         self.chosen: str = SOURCE_DP
+        #: ``chosen`` as of the last logged (or first stored) ``select``.
+        self._logged_choice: str | None = None
         #: Read-only for the publish site: True while the chosen strategy is
         #: ``alphaess_own``, when no new plan or target may be admitted.
         self.own_mode_active: bool = False
+        #: Charge rows of the last ``select`` left out of the steered target
+        #: because their quarter is priced by the local forecast.
+        self.skipped_modelled_quarters: int = 0
+        #: Last ``ok`` outcome with its solve time, reused on idle cycles.
+        self._last_ok: tuple[PlannerOutcome, datetime] | None = None
+
+    def _plan_source(
+        self, outcome: PlannerOutcome | None, now: datetime
+    ) -> tuple[PlannerOutcome | None, datetime]:
+        """Return the outcome to plan from and the time its step 0 is anchored to."""
+        status = getattr(outcome, "status", None)
+        if status == "ok" and outcome is not None and outcome.plan is not None:
+            self._last_ok = (outcome, now)
+            return outcome, now
+        if status == "idle" and self._last_ok is not None:
+            stored, solved_at = self._last_ok
+            if timedelta(0) <= now - solved_at <= timedelta(minutes=LP_STALE_MINUTES):
+                return stored, solved_at
+        self._last_ok = None
+        return outcome, now
 
     def select(
         self,
@@ -1318,9 +1704,55 @@ class LiveSelector:
         previous: Mapping[Any, dict[str, Any]] | None = None,
         revision: Any = None,
         allow_grid_charging: bool = True,
+        guard: InputGuard | None = None,
+    ) -> tuple[dict[str, Any], ...]:
+        """Run ``_select`` and log one INFO line when the chosen source changed."""
+        try:
+            return self._select(
+                steering,
+                outcome,
+                legacy,
+                now,
+                reserve_floor_kwh,
+                previous,
+                revision,
+                allow_grid_charging,
+                guard,
+            )
+        finally:
+            self._log_source_change()
+
+    def _log_source_change(self) -> None:
+        """Compare ``chosen`` with the previous call; never raises."""
+        try:
+            old, new = self._logged_choice, self.chosen
+            self._logged_choice = new
+            if old is not None and old != new:
+                _LOGGER.info(
+                    "EMS steering changed: %s -> %s (reason=%s, ok_streak=%s)",
+                    old,
+                    new,
+                    self.reason,
+                    self.chain.ok_streak,
+                )
+        except Exception:  # pragma: no cover - logging must not affect steering
+            pass
+
+    def _select(
+        self,
+        steering: object,
+        outcome: PlannerOutcome | None,
+        legacy: tuple[dict[str, Any], ...],
+        now: datetime,
+        reserve_floor_kwh: float = 0.0,
+        previous: Mapping[Any, dict[str, Any]] | None = None,
+        revision: Any = None,
+        allow_grid_charging: bool = True,
+        guard: InputGuard | None = None,
     ) -> tuple[dict[str, Any], ...]:
         """Return the targets to publish; the legacy ones on any doubt."""
         self.source, self.reason = SOURCE_DP, None
+        self.skipped_modelled_quarters = 0
         self.chosen = SOURCE_DP
         self.own_mode_active = False
         try:
@@ -1340,23 +1772,49 @@ class LiveSelector:
             if mode is not Steering.EMS_LP:
                 return legacy
             self.reason = str(choice.reason)
-            if choice.source != SOURCE_LP or outcome is None or outcome.plan is None:
+            if choice.source != SOURCE_LP:
                 return legacy
-            target = lp_target(
-                plan_to_quarter_rows(outcome.plan, now, allow_grid_charging),
-                now,
-                reserve_floor_kwh,
+            outcome, anchor = self._plan_source(outcome, now)
+            if outcome is None or outcome.plan is None:
+                return legacy
+            stale = stale_input_reason(guard, now)
+            if stale is not None:
+                self.reason = stale
+                return legacy
+            rows, skipped = mark_modelled_rows(
+                _rows_from(
+                    now, plan_to_quarter_rows(outcome.plan, anchor, allow_grid_charging)
+                ),
+                guard.modelled_starts if guard is not None else frozenset(),
             )
-            # The LP chose itself: a rest (no executable charge row) publishes
-            # nothing, the legacy DP targets must not charge against it.
-            self.source = SOURCE_LP
-            if target is None:
-                return ()
-            if revision is not None:
-                target["revision"] = revision(
-                    (previous or {}).get(target["plan_id"]), target
+            self.skipped_modelled_quarters = skipped
+            targets = [
+                t
+                for t in (
+                    lp_target(rows, now, reserve_floor_kwh),
+                    lp_export_target(
+                        rows,
+                        now,
+                        reserve_floor_kwh,
+                        guard.modelled_starts if guard is not None else frozenset(),
+                    ),
                 )
-            return (target,)
+                if t is not None
+            ]
+            if not targets and skipped:
+                # Only modelled-price charge rows: no LP target, the fallback
+                # chain (legacy DP) takes over.
+                self.reason = "modelled_prices_only"
+                return legacy
+            # The LP chose itself: a rest (no executable charge or export row)
+            # publishes nothing, the legacy DP targets must not charge against it.
+            self.source = SOURCE_LP
+            if revision is not None:
+                for target in targets:
+                    target["revision"] = revision(
+                        (previous or {}).get(target["plan_id"]), target
+                    )
+            return tuple(targets)
         except Exception:
             _LOGGER.debug("live selector failed; legacy targets stay", exc_info=True)
             self.source, self.reason = SOURCE_DP, "selector_error"

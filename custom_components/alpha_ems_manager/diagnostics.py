@@ -1741,5 +1741,11 @@ async def async_get_config_entry_diagnostics(
     ev_write = getattr(ems_shadow, "ev_write", None)
     last = ev_write.last_result if isinstance(ev_write, EvWriteState) else None
     if last is not None:
-        report["ev_write"] = {"status": last.status, "detail": last.detail}
+        report["ev_write"] = {
+            "status": last.status,
+            "detail": last.detail,
+            "restored_at": (
+                ev_write.restored_at.isoformat() if ev_write.restored_at else None
+            ),
+        }
     return report

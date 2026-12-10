@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import math
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from custom_components.alpha_ems_manager import easee_write, ems_runner
+from custom_components.alpha_ems_manager.const import EV_WRITE_TIME_TO_LIVE_MINUTES
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 from custom_components.alpha_ems_manager.easee_write import (
     EvWriteState,
@@ -23,7 +24,14 @@ from custom_components.alpha_ems_manager.ems.execution.ev import EvIntent
 COMPONENT_DIR = Path("custom_components/alpha_ems_manager")
 NOW = datetime(2026, 1, 5, 8, 0, tzinfo=UTC)
 DEVICE = "synthetic-device-id"
-ALLOWED = {"alphaess_adapter", "solcast_source", "easee_write"}
+ALLOWED = {
+    "alphaess_adapter",
+    "solcast_source",
+    "easee_write",
+    "boiler_write",
+    "airco_write",
+    "weather_source",
+}
 
 
 def _intent(amps: float, on: bool = True) -> EvIntent:
@@ -182,6 +190,7 @@ def test_active_writes_exact_call_and_payload(released):
             "current_p1": 10.0,
             "current_p2": 10.0,
             "current_p3": 10.0,
+            "time_to_live": EV_WRITE_TIME_TO_LIVE_MINUTES,
         },
         blocking=True,
     )
@@ -195,7 +204,13 @@ def test_one_call_per_changed_limit_none_for_unchanged_over_8_cycles(released):
     sent = [c.args[2]["current_p1"] for c in hass.services.async_call.await_args_list]
     assert sent == [10.0, 12.0, 8.0]
     for c in hass.services.async_call.await_args_list:
-        assert set(c.args[2]) == {"device_id", "current_p1", "current_p2", "current_p3"}
+        assert set(c.args[2]) == {
+            "device_id",
+            "current_p1",
+            "current_p2",
+            "current_p3",
+            "time_to_live",
+        }
 
 
 def test_currents_are_clamped_to_the_configured_maximum(released):
@@ -380,3 +395,160 @@ def test_translations_name_the_new_options():
         for key in ("ev_control_enabled", "ev_charger_device", "ev_max_current_a"):
             assert step["data"][key]
             assert step["data_description"][key]
+
+
+# -- time to live and restore after a restart ---------------------------------
+
+
+def test_time_to_live_constant_is_within_the_service_range():
+    assert EV_WRITE_TIME_TO_LIVE_MINUTES == 30
+    assert 0 < EV_WRITE_TIME_TO_LIVE_MINUTES <= 1080
+
+
+def _restart(state: EvWriteState, at: datetime) -> EvWriteState:
+    restored = EvWriteState()
+    assert restored.restore(state.snapshot(), at)
+    return restored
+
+
+def _written_state(released_at: datetime) -> EvWriteState:
+    state = EvWriteState()
+    asyncio.run(
+        async_write_ev_limit(
+            _hass(),
+            _intent(10.0),
+            _options(),
+            control_mode="active",
+            state=state,
+            now=released_at,
+        )
+    )
+    return state
+
+
+def _off(hass, state, at):
+    return asyncio.run(
+        async_write_ev_limit(
+            hass,
+            _intent(0.0, on=False),
+            _options(),
+            control_mode="active",
+            state=state,
+            now=at,
+        )
+    )
+
+
+def test_restored_unexpired_entry_lets_off_clear_the_limit(released):
+    restored = _restart(_written_state(NOW), NOW + timedelta(minutes=5))
+    assert restored.restored_at == NOW
+    hass = _hass()
+    r = _off(hass, restored, NOW + timedelta(minutes=5))
+    assert r.status == "written"
+    data = hass.services.async_call.await_args.args[2]
+    assert data["current_p1"] == 0.0
+    assert data["time_to_live"] == EV_WRITE_TIME_TO_LIVE_MINUTES
+
+
+def test_restore_drops_an_expired_entry(released):
+    state = _written_state(NOW)
+    restored = EvWriteState()
+    assert not restored.restore(
+        state.snapshot(), NOW + timedelta(minutes=EV_WRITE_TIME_TO_LIVE_MINUTES)
+    )
+    assert restored.last_written is None
+
+
+def test_expired_entry_sends_nothing_on_off_and_is_cleared(released):
+    state = _written_state(NOW)
+    hass = _hass()
+    r = _off(hass, state, NOW + timedelta(minutes=EV_WRITE_TIME_TO_LIVE_MINUTES + 1))
+    assert (r.status, r.detail) == ("unchanged", "never_written")
+    hass.services.async_call.assert_not_called()
+    assert state.last_written is None and state.written_at is None
+
+
+def test_unchanged_limit_is_renewed_before_it_expires(released):
+    state = _written_state(NOW)
+    hass = _hass()
+    at = NOW + timedelta(minutes=EV_WRITE_TIME_TO_LIVE_MINUTES - 5)
+    r = asyncio.run(
+        async_write_ev_limit(
+            hass, _intent(10.0), _options(), control_mode="active", state=state, now=at
+        )
+    )
+    assert r.status == "written"
+    assert state.written_at == at
+
+
+@pytest.mark.parametrize("mode", ["off", "shadow"])
+def test_restored_entry_with_a_closed_gate_causes_no_call(released, mode):
+    restored = _restart(_written_state(NOW), NOW)
+    hass = _hass()
+    r = asyncio.run(
+        async_write_ev_limit(
+            hass,
+            _intent(0.0, on=False),
+            _options(),
+            control_mode=mode,
+            state=restored,
+            now=NOW,
+        )
+    )
+    assert r.status == "skipped"
+    hass.services.async_call.assert_not_called()
+    assert restored.last_written == (10.0, 10.0, 10.0)
+
+
+def test_restored_entry_with_option_off_or_release_closed_causes_no_call(monkeypatch):
+    restored = EvWriteState()
+    assert restored.restore(
+        {"last_written": [10.0, 10.0, 10.0], "written_at": NOW.isoformat()}, NOW
+    )
+    hass = _hass()
+    _write(hass, _intent(0.0, on=False), _options(), state=restored)  # release closed
+    monkeypatch.setattr(easee_write, "EV_CONTROL_EXECUTION_AVAILABLE", True)
+    _write(
+        hass, _intent(0.0, on=False), _options(ev_control_enabled=False), state=restored
+    )
+    hass.services.async_call.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        None,
+        {},
+        {"last_written": [1, 2], "written_at": NOW.isoformat()},
+        {"last_written": [1, 2, -3], "written_at": NOW.isoformat()},
+        {"last_written": [1, 2, 3], "written_at": "nope"},
+    ],
+)
+def test_malformed_persisted_entry_is_ignored(bad):
+    state = EvWriteState()
+    assert not state.restore(bad, NOW)
+    assert state.last_written is None
+
+
+def test_runner_persists_the_write_and_a_restart_restores_it(released, monkeypatch):
+    saved: list[dict] = []
+
+    class _Store:
+        async def async_save(self, data):
+            saved.append(data)
+
+    runner = ems_runner.ShadowRunner()
+    runner.ev_shadow = SimpleNamespace(intent=_intent(10.0))
+    coordinator = SimpleNamespace(
+        hass=_hass(),
+        control_mode="active",
+        own_contexts=None,
+        ev_write_store=_Store(),
+        options={"ev_control_enabled": True, "ev_charger_device": DEVICE},
+    )
+    monkeypatch.setattr(ems_runner, "ev_options", lambda c: c.options)
+    asyncio.run(runner._write_ev(coordinator))
+    assert len(saved) == 1 and saved[0]["last_written"] == [10.0, 10.0, 10.0]
+    restored = EvWriteState()
+    assert restored.restore(saved[0], datetime.now(UTC))
+    assert restored.last_written == (10.0, 10.0, 10.0)

@@ -235,3 +235,40 @@ def test_reserve_kw_has_no_reader():
         f"reserve_kw is read in {readers}. If this is a genuine reader, update "
         "the AircoPlan docstring and decide the LP semantics with the owner."
     )
+
+
+def test_no_gain_golden() -> None:
+    n = 4
+    t_out = (10.0, 12.0, 30.0, -3.0)
+    mod = airco(t_out)
+    assert mod.gain_c is None
+    rows = mod.rows(n, 5)
+    # Golden built from the old formula: rhs = c * t_out[t].
+    for t in range(n):
+        r = rows[t]
+        assert r.columns == (5 + 2 * n + t + 1, 5 + 2 * n + t, 5 + t, 5 + n + t)
+        assert r.coeffs == (1.0, -0.9, -0.5, 0.5)
+        assert r.lower == r.upper == 0.1 * t_out[t]
+    assert len(rows) == n + 2 * (n + 1)
+    assert mod.costs(n) == [0.0] * (3 * n + 1) + [1000.0] * (n + 1)
+    assert mod.bounds(n)[2 * n] == (22.0, 22.0)
+    explicit = airco(t_out, gain_c=(0.0,) * n)
+    assert [r.lower for r in explicit.rows(n, 5)[:n]] == [r.lower for r in rows[:n]]
+
+
+def test_gain_raises_temperature() -> None:
+    t_out = [10.0] * N
+    wide = {"t_min_c": -100.0, "t_max_c": 100.0}
+    base, _ = solve(airco(t_out, **wide))
+    gained, _ = solve(airco(t_out, gain_c=(0.3,) * N, **wide))
+    assert gained.temp_c[0] == base.temp_c[0]
+    assert all(g > b for g, b in zip(gained.temp_c[1:], base.temp_c[1:], strict=True))
+
+
+def test_gain_length_validated() -> None:
+    with pytest.raises(ValueError, match="gain_c"):
+        airco([10.0] * 4, gain_c=(0.1,))
+    with pytest.raises(ValueError, match="gain_c"):
+        airco([10.0] * 4, gain_c=(0.1, 0.1, float("nan"), 0.1))
+    with pytest.raises(ValueError, match="gain_c"):
+        airco([10.0] * 4, gain_c=(0.1, float("inf"), 0.1, 0.1))

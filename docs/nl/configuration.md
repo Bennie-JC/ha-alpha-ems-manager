@@ -419,6 +419,13 @@ Dit is één van de twee toestemmingen. De andere is de entiteit **Control Mode*
 
 ⚠️ **Let op:** zet dit pas aan nadat je in *Shadow* hebt gezien wat Alpha EMS zou doen.
 
+### Weerentiteiten (optioneel)
+
+**Wat is dit?** Twee optionele `weather`-entiteiten (`weather_entity` en
+`weather_fallback_entity`): de primaire en een tweede bron voor de weersvoorspelling.
+**Standaard: leeg.** Alpha EMS gebruikt ze nog niet; ze worden bewaard voor latere
+weerfuncties. Maak een veld leeg om het te verwijderen.
+
 ---
 
 ## Economie (Economics)
