@@ -61,6 +61,7 @@ from .economic import (
     EconomicOutcome,
     economic_as_dict,
 )
+from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.report import insight_report
 from .ems.tariffs.from_options import TARIFF_RULES_WARN_FROM, tariff_rules_missing
 from .forecast import REASON_NOT_BUILT, DayForecast
@@ -627,6 +628,7 @@ def _insight_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         curtail=get("curtailment"),
     )
     block["weekly_ledger"] = _weekly_ledger(coordinator)
+    block["reconciliation"] = reconciliation_as_dict(get("reconciliation"))
     return block
 
 
