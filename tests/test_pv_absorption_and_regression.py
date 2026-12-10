@@ -436,6 +436,7 @@ async def test_the_entity_set_is_unchanged(
     assert ours == [
         "select.alpha_ems_control_mode",
         "sensor.alpha_ems_active_strategy",
+        "sensor.alpha_ems_battery_owner",
         "sensor.alpha_ems_battery_recommendation",
         "sensor.alpha_ems_battery_return",
         "sensor.alpha_ems_control_state",

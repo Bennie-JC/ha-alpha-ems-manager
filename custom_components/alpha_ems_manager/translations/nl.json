@@ -406,6 +406,14 @@
           "error": "Fout"
         }
       },
+      "battery_owner": {
+        "state": {
+          "automatic": "Automatisch",
+          "manual": "Handmatig",
+          "external": "Extern",
+          "returning": "Terugkeren"
+        }
+      },
       "battery_recommendation": {
         "name": "Batterijadvies",
         "state": {

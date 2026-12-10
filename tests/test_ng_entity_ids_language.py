@@ -22,6 +22,7 @@ ENUM_SENSORS = {
     "ng_decision_reason": ("sensor.alpha_ems_decision_reason", "Decision reason"),
     "ng_active_strategy": ("sensor.alpha_ems_active_strategy", "Active strategy"),
     "ng_fallback_reason": ("sensor.alpha_ems_fallback_reason", "Fallback reason"),
+    "battery_owner": ("sensor.alpha_ems_battery_owner", "Battery Owner"),
 }
 
 
