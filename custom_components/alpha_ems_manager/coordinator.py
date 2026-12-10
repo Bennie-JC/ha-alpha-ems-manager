@@ -456,7 +456,13 @@ from .ems.forecast.load import (
 )
 from .ems.forecast.state import LearnedState
 from .ems_history import issued_base_by_quarter
-from .ems_runner import FallbackNotices, LiveSelector, RefreshView, ShadowRunner
+from .ems_runner import (
+    FallbackNotices,
+    LiveSelector,
+    RefreshView,
+    ShadowRunner,
+    ev_options,
+)
 from .ems_runtime import (
     EmsHooks,
     fire_finalised_quarter,
@@ -471,6 +477,12 @@ from .ems_runtime import (
 )
 from .ems_runtime import (
     quality as insight_quality,
+)
+from .ems_runtime.roles import (
+    build_role_accumulators,
+    pair_role_quarter,
+    role_entities,
+    sample_roles,
 )
 from .ems_store import EmsLearnedStore
 from .energy_balance import (
@@ -1911,6 +1923,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: reason about it again -- the same rule ``PowerFlows`` exists to enforce.
         self._grid_import_accumulator: QuarterAccumulator | None = None
         self._grid_export_accumulator: QuarterAccumulator | None = None
+        #: Sub-meter energy per classified device role (EMS-NG, additive evidence).
+        self._role_entities: dict[str, tuple[str, ...]] = {}
+        self._role_accumulators: dict[str, QuarterAccumulator] = {}
         #: Measured battery power, integrated so Stage B can read delivered energy
         #: *within* a quarter rather than waiting for one to close.
         #:
@@ -2538,6 +2553,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if self.config.grid_power_entity
             else None
         )
+        self._role_entities = role_entities(ev_options(self))
+        self._role_accumulators = build_role_accumulators(self._role_entities, tz)
         # Charging only, and the load sanitiser for the same reason the grid pair
         # uses it: once the configured sign is resolved this is a plain
         # non-negative power with the same plausibility band.
@@ -8389,6 +8406,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 moment, None if flows is None else flows.grid_export_w
             )
 
+        role_results = sample_roles(
+            self.hass, self._role_accumulators, self._role_entities, moment
+        )
+
         if self._battery_charge_accumulator is not None:
             # Charging only: a charge target is measured against energy that went
             # *in*, and netting a discharge against it would report a pack that
@@ -8411,6 +8432,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             pv_results,
             grid_import_results,
             grid_export_results,
+            role_results,
         )
 
     @callback
@@ -8644,6 +8666,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         pv_results: list[QuarterResult] | None = None,
         grid_import_results: list[QuarterResult] | None = None,
         grid_export_results: list[QuarterResult] | None = None,
+        role_results: dict[str, list[QuarterResult]] | None = None,
     ) -> None:
         """Persist finalised intervals that carry enough coverage.
 
@@ -8741,6 +8764,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     if grid_export_result is None
                     else grid_export_result.energy_kwh
                 ),
+                role_kwh=pair_role_quarter(role_results, result.start_utc),
             ):
                 # The index fell outside the day. Unreachable under a stable
                 # timezone, so reaching it means the stored day's shape and the
