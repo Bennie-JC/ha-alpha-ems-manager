@@ -102,6 +102,8 @@ def test_a_failing_owner_step_does_not_stop_sampling(caplog) -> None:
     with (
         patch.object(BatteryOwner, "observe", side_effect=RuntimeError("boom")),
         patch.object(AlphaEmsCoordinator, "_sample") as sample,
+        patch.object(AlphaEmsCoordinator, "_snapshot_open_integration"),
+        patch.object(AlphaEmsCoordinator, "_sample_balance"),
         caplog.at_level(logging.ERROR),
     ):
         coord._handle_safety_sample(NOW)
