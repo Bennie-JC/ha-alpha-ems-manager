@@ -116,7 +116,8 @@
       "invalid_date": "Vul de datum in als JJJJ-MM-DD, of laat het leeg.",
       "invalid_tax": "Belastingen moeten eindige getallen van nul of meer zijn.",
       "invalid_tax_table": "De energiebelasting-tabel moet een JSON-lijst zijn van rijen [datum, waarde] met strikt oplopende ISO-datums en waarden van nul of meer.",
-      "airco_cool_below_heat": "De koeltemperatuur mag niet lager zijn dan de verwarmtemperatuur."
+      "airco_cool_below_heat": "De koeltemperatuur mag niet lager zijn dan de verwarmtemperatuur.",
+      "boiler_t_min_above_t_max": "De minimale boilertemperatuur mag niet hoger zijn dan de maximale."
     },
     "step": {
       "init": {
@@ -209,7 +210,13 @@
           "airco_heat_below_c": "Verwarmen onder buitentemperatuur",
           "airco_cool_above_c": "Koelen boven buitentemperatuur",
           "weather_entity": "Weerentiteit (optioneel)",
-          "weather_fallback_entity": "Tweede weerentiteit (optioneel)"
+          "weather_fallback_entity": "Tweede weerentiteit (optioneel)",
+          "boiler_planning_enabled": "Boiler plannen (schaduw)",
+          "boiler_power_max_kw": "Maximaal elektrisch vermogen boiler",
+          "boiler_volume_l": "Boilerinhoud",
+          "boiler_t_min_c": "Minimale boilertemperatuur",
+          "boiler_t_max_c": "Maximale boilertemperatuur",
+          "boiler_temperature_entity": "Boilertemperatuur-entiteit"
         },
         "data_description": {
           "control_export_margin_percent": "Hoeveel procent onder je huidige huisverbruik een ontlaadopdracht moet blijven. Een geforceerde ontlading stelt het vermogen van de batterij in, dus wat het huis niet gebruikt gaat naar het net -- en de teruglevergrens van de omvormer geldt daar niet voor. Zou een opdracht hierboven uitkomen, dan wordt de hele opdracht geweigerd in plaats van verkleind.",
@@ -230,7 +237,13 @@
           "airco_heat_below_c": "De airco verwarmt als de buitentemperatuur onder deze waarde ligt (standaard 14 °C).",
           "airco_cool_above_c": "De airco koelt als de buitentemperatuur boven deze waarde ligt (standaard 18 °C). Mag niet onder de verwarmwaarde liggen; daartussen staat de airco uit.",
           "weather_entity": "Primaire weerentiteit (domein weather) als bron voor de voorspelling. Wordt nog niet gebruikt.",
-          "weather_fallback_entity": "Optionele tweede weerentiteit, bedoeld voor als de primaire geen bruikbare voorspelling heeft. Wordt nog niet gebruikt."
+          "weather_fallback_entity": "Optionele tweede weerentiteit, bedoeld voor als de primaire geen bruikbare voorspelling heeft. Wordt nog niet gebruikt.",
+          "boiler_planning_enabled": "Standaard uit. Bereidt alleen de boilerinvoer voor het schaduwplan voor; er wordt nooit iets naar de boiler gestuurd. De waarden hieronder zijn ruwe schattingen, niet gemeten.",
+          "boiler_power_max_kw": "Maximaal elektrisch vermogen van het boilerelement in kW (0,5 tot 10, standaard 2,0; een ruwe schatting).",
+          "boiler_volume_l": "Inhoud van het vat in liter (50 tot 1000, standaard 200; een ruwe schatting).",
+          "boiler_t_min_c": "Laagste acceptabele vattemperatuur in °C (30 tot 85, standaard 45; een ruwe schatting).",
+          "boiler_t_max_c": "Hoogste toegestane vattemperatuur in °C (30 tot 85, standaard 65; een ruwe schatting). Minimaal 60 °C en niet lager dan het minimum.",
+          "boiler_temperature_entity": "Optionele lokale sensor met de vattemperatuur. Zonder bruikbare meting start het plan op 55 °C. Standaard leeg."
         }
       },
       "economics": {
