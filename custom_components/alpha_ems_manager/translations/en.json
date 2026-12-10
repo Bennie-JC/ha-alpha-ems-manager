@@ -418,6 +418,14 @@
           "error": "Error"
         }
       },
+      "battery_owner": {
+        "state": {
+          "automatic": "Automatic",
+          "manual": "Manual",
+          "external": "External",
+          "returning": "Returning"
+        }
+      },
       "battery_recommendation": {
         "name": "Battery Recommendation",
         "state": {

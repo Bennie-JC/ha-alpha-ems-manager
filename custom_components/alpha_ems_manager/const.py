@@ -1552,6 +1552,7 @@ SENSOR_CONTROL_STATE: Final = "control_state"
 # Phase 3. Three, and only three: everything else the decision layer computes --
 # the reduced trajectory, the per-band split, the binding-constraint tally, the
 # what-if comparison and the PV-blind projection -- is diagnostics-only.
+SENSOR_BATTERY_OWNER: Final = "battery_owner"
 SENSOR_BATTERY_RECOMMENDATION: Final = "battery_recommendation"
 SENSOR_BATTERY_PLANNED_POWER: Final = "battery_planned_power"
 SENSOR_BATTERY_USABLE_ENERGY: Final = "battery_usable_energy"
@@ -5411,6 +5412,12 @@ BATTERY_OWNER_AUTOMATIC: Final = "automatic"
 BATTERY_OWNER_MANUAL: Final = "manual"
 BATTERY_OWNER_EXTERNAL: Final = "external"
 BATTERY_OWNER_RETURNING: Final = "returning"
+BATTERY_OWNER_OPTIONS: Final = (
+    BATTERY_OWNER_AUTOMATIC,
+    BATTERY_OWNER_MANUAL,
+    BATTERY_OWNER_EXTERNAL,
+    BATTERY_OWNER_RETURNING,
+)
 
 #: Consecutive clear readings needed before ``external`` may leave to ``returning``.
 BATTERY_OWNER_CLEAR_READINGS: Final = 2
