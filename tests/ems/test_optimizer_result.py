@@ -78,7 +78,12 @@ def test_inverter_limit_reports_ac_limit() -> None:
 
 def test_export_limit_binding() -> None:
     plan = solve_plan(
-        _problem(max_export_kw=1.0, export_price=[0.2] * N, soc0_kwh=10.0)
+        _problem(
+            max_export_kw=1.0,
+            import_price=[0.5] * N,
+            export_price=[0.2] * N,
+            soc0_kwh=10.0,
+        )
     )
     assert any("export_limit" in s.binding for s in plan.steps)
 
