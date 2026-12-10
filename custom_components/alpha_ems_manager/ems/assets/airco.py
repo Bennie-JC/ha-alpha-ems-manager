@@ -58,6 +58,9 @@ class AircoPlan:
     reserve_kw: tuple[float, ...]
     comfort_violated: bool
     infeasible_reason: str | None
+    # Electrical kW per step by mode; heat_kw + cool_kw == planned_kw.
+    heat_kw: tuple[float, ...] = ()
+    cool_kw: tuple[float, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -215,6 +218,8 @@ class AircoLoad:
         """Plan, temperatures, slack and reserve from the variable values."""
         n = self.steps
         planned = tuple(e / self.step_hours for e in self.contribution_kwh(solution))
+        heat_kw = tuple(solution[t] / self.cop_heat[t] for t in range(n))
+        cool_kw = tuple(solution[n + t] / self.cop_cool[t] for t in range(n))
         temp = tuple(float(solution[self._temp(n, t)]) for t in range(n + 1))
         slack = tuple(float(solution[self._slack(n, t)]) for t in range(n + 1))
         worst = max(slack)
@@ -230,4 +235,6 @@ class AircoLoad:
             if violated
             else tuple(max(0.0, self.power_max_kw - p) for p in planned)
         )
-        return AircoPlan(planned, temp, slack, reserve, violated, reason)
+        return AircoPlan(
+            planned, temp, slack, reserve, violated, reason, heat_kw, cool_kw
+        )

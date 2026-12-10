@@ -63,6 +63,7 @@ from .economic import (
 )
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.report import insight_report
+from .ems.tariffs.from_options import TARIFF_RULES_WARN_FROM, tariff_rules_missing
 from .forecast import REASON_NOT_BUILT, DayForecast
 from .forecast_history import (
     LIFECYCLE_PENDING,
@@ -1678,6 +1679,13 @@ async def async_get_config_entry_diagnostics(
                     "on the user's dashboard is derived from these, and a second "
                     "copy here would drift away from it"
                 ),
+            },
+            "tariff_rules": {
+                "rules_from_set": bool(str(config.tariff_rules_from or "").strip()),
+                "missing": tariff_rules_missing(
+                    config.tariff_rules_from, dt_util.now().date()
+                ),
+                "warn_from": TARIFF_RULES_WARN_FROM.isoformat(),
             },
             "today": _price_report(coordinator.price_forecasts.get(today_date)),
             "tomorrow": _price_report(
