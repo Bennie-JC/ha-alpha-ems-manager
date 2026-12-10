@@ -564,6 +564,7 @@ from .normalization import (
     split_battery_power,
     split_grid_power,
 )
+from .own_context import OwnContextRegistry
 from .plan import BatteryPlan, build_plan
 from .price_forecast import (
     PriceForecast,
@@ -1903,6 +1904,10 @@ class _ThrottledLogger:
 class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Learns household load and publishes derived forecasts."""
 
+    #: Declared on the class so instances built without ``__init__`` (and spec
+    #: mocks) see it; ``__init__`` assigns the real registry.
+    own_contexts: OwnContextRegistry | None = None
+
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Initialise the coordinator for ``entry``."""
         super().__init__(
@@ -1915,6 +1920,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_interval=None,
         )
         self.entry = entry
+        #: Context ids of the integration's own battery and charger writes.
+        self.own_contexts = OwnContextRegistry()
         self.config = SourceConfig.from_entry(entry)
         self.store = LearningStore(hass, entry.entry_id)
         #: Phase-2 forecast evidence. Deliberately a separate document set from
@@ -7962,7 +7969,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not steps:
             return True
         try:
-            await async_execute(self.hass, steps, intent=self._executing_intent())
+            await async_execute(
+                self.hass,
+                steps,
+                intent=self._executing_intent(),
+                context_registry=self.own_contexts,
+            )
         except (ControlExecutionUnavailable, ControlActionNotPermitted):
             _LOGGER.warning("A Dispatch write was refused at the send site")
             return False
@@ -15759,10 +15771,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 write_started = dt_util.now()
                 sent: tuple[Any, ...] = ()
                 if stage_one:
-                    await async_execute(self.hass, stage_one, intent=intent)
+                    await async_execute(
+                        self.hass,
+                        stage_one,
+                        intent=intent,
+                        context_registry=self.own_contexts,
+                    )
                     landed = verify is None or self._staged_write_landed(verify)
                 if landed and stage_two:
-                    await async_execute(self.hass, stage_two, intent=intent)
+                    await async_execute(
+                        self.hass,
+                        stage_two,
+                        intent=intent,
+                        context_registry=self.own_contexts,
+                    )
                     sent = tuple(stage_two)
                 self._note_write_timing(write_started, dt_util.now(), sent)
         except ControlExecutionUnavailable:

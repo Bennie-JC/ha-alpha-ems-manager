@@ -272,12 +272,14 @@ async def test_the_quarter_sequence_holds_the_lock_against_a_tick(
     seen: list[bool] = []
     original = module.async_execute
 
-    async def watched(hass_arg, steps, *, intent=None):
+    async def watched(hass_arg, steps, *, intent=None, context_registry=None):
         # Sampled at the moment of every send, in every sequence. ``intent`` is
         # accepted and forwarded because the send site carries it from beta.27 on --
         # a double that swallowed it would make the sign gate untestable here.
         seen.append(coordinator._execution_lock.locked())
-        return await original(hass_arg, steps, intent=intent)
+        return await original(
+            hass_arg, steps, intent=intent, context_registry=context_registry
+        )
 
     monkeypatch.setattr(module, "async_execute", watched)
     await step_once(hass, coordinator, live_surface, hour=10, minute=46)

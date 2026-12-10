@@ -2135,7 +2135,7 @@ async def test_a_failed_reset_keeps_its_evidence_and_retries(
 
     coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
 
-    async def failing(hass_arg, steps, *, intent=None):
+    async def failing(hass_arg, steps, *, intent=None, context_registry=None):
         # **The real signature, keyword-only ``intent`` included.** The double used
         # to take two positional arguments, which raised ``TypeError`` rather than
         # the ``RuntimeError`` this test is about on any path that names the intent

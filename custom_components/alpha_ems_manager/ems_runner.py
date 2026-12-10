@@ -1048,6 +1048,7 @@ class ShadowRunner:
                 ev_options(coordinator),
                 control_mode=coordinator.control_mode,
                 state=self.ev_write,
+                context_registry=coordinator.own_contexts,
             )
         except Exception:
             _LOGGER.debug("EV write failed", exc_info=True)
