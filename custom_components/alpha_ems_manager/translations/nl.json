@@ -126,7 +126,8 @@
           "battery": "Accuplanning",
           "control": "Regeling",
           "economics": "Economie",
-          "ev": "EV-laden"
+          "ev": "EV-laden",
+          "energy": "Energiedashboard"
         }
       },
       "sources": {
@@ -268,6 +269,17 @@
           "ev_power_max_w": "Het hoogste vermogen in W dat de lader kan leveren.",
           "boiler_forecast_enabled": "Standaard uit. Voegt het voorspelde stroomverbruik van de boiler toe aan het huisverbruik. Alleen prognose: de boiler wordt nooit aangestuurd."
         }
+      },
+      "energy": {
+        "title": "Energiedashboard",
+        "description": "Classificeer de apparaten van je Home Assistant-energiedashboard. Apparaten op nummer:\n{devices}\n\nZonder energiedashboard-configuratie is er niets te classificeren en wordt niets opgeslagen.",
+        "data": {
+          "energy_prefill_sources": "Lege bronnen vullen vanuit het energiedashboard",
+          "device_role": "Rol van dit apparaat"
+        },
+        "data_description": {
+          "energy_prefill_sources": "Standaard uit. Indien aan worden de net-, PV- en batterijvermogenssensoren van het energiedashboard opgeslagen in bronvelden die nog leeg zijn. Bestaande waarden worden nooit vervangen."
+        }
       }
     }
   },
@@ -289,6 +301,16 @@
         "legacy_dp": "Legacy DP-planner (standaard)",
         "ems_lp": "EMS LP-optimizer",
         "alphaess_own": "AlphaESS eigen modus"
+      }
+    },
+    "device_role": {
+      "options": {
+        "base": "Basislast",
+        "airco": "Airco",
+        "boiler": "Boiler",
+        "ev": "EV-lader",
+        "deferrable": "Uitstelbare last",
+        "ignore": "Negeren"
       }
     }
   },
