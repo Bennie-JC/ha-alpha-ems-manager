@@ -5335,3 +5335,7 @@ BATTERY_OWNER_CLEAR_SECONDS: Final = 60.0
 #: Bounds (seconds) on a ``manual`` takeover duration.
 BATTERY_OWNER_MIN_TAKEOVER_SECONDS: Final = 60.0
 BATTERY_OWNER_MAX_TAKEOVER_SECONDS: Final = 86400.0
+
+#: Range (°C) for the owner's boiler setpoint pair (``ems/execution/boiler.py``).
+BOILER_SETPOINT_MIN_C: Final = 35.0
+BOILER_SETPOINT_MAX_C: Final = 60.0
