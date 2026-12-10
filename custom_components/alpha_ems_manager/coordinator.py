@@ -76,6 +76,7 @@ from .alphaess_device import (
 )
 from .api import load_forecast_from
 from .battery import INTERVAL_HOURS, BatteryLimits, sanitize_soc_percent
+from .battery_owner import BatteryOwner
 from .confidence import ConfidenceBreakdown, compute_confidence
 from .const import (
     ACCOUNTING_OPENING_ENERGY_TOLERANCE_KWH,
@@ -1922,6 +1923,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.entry = entry
         #: Context ids of the integration's own battery and charger writes.
         self.own_contexts = OwnContextRegistry()
+        self.battery_owner = BatteryOwner()
         self.config = SourceConfig.from_entry(entry)
         self.store = LearningStore(hass, entry.entry_id)
         #: Phase-2 forecast evidence. Deliberately a separate document set from
@@ -3095,6 +3097,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         moment = dt_util.as_local(now)
         self._sample(moment)
+        self._step_battery_owner(reading=True)
         # **So an ungraceful restart has something to resume. beta.54.** Kept in
         # memory only -- see ``_snapshot_open_integration`` for why this schedules no
         # write -- and taken after the sample so the cursor is this tick's.
@@ -8472,7 +8475,40 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _handle_quarter_boundary(self, now: datetime) -> None:
         """Close the finished quarter and refresh the derived values."""
         self._sample(dt_util.as_local(now))
+        self._step_battery_owner(reading=False)
         self.hass.async_create_task(self.async_request_refresh())
+
+    def _battery_owner_sources(self) -> frozenset[str]:
+        """Sources seen on this reading.
+
+        ``ExternalWriteTracker`` (ems/execution/external_writes.py) reports each
+        sighting straight to ``battery_owner.observe`` and keeps no set of active
+        sources, so the periodic reading carries none: it only counts as a clear
+        reading.
+        """
+        return frozenset()
+
+    @callback
+    def _step_battery_owner(self, *, reading: bool) -> None:
+        """Advance the battery owner on an existing time hook, never raising.
+
+        ``reading`` feeds one observation (60 s tick); otherwise only ``tick`` runs
+        (quarter boundary), which expires ``manual`` without a clear reading.
+        """
+        owner = getattr(self, "battery_owner", None)
+        if owner is None:
+            return
+        try:
+            now = self.hass.loop.time()
+            before = owner.state
+            if reading:
+                owner.observe(now, self._battery_owner_sources())
+            else:
+                owner.tick(now)
+            if owner.state != before:
+                self.async_update_listeners()
+        except Exception:
+            _LOGGER.exception("Battery owner step failed")
 
     @callback
     def _sample(self, moment: datetime) -> None:
