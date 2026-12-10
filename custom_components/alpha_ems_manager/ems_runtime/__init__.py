@@ -10,6 +10,7 @@ from .hooks import (
 from .learned import (
     learn_battery,
     persist_learned,
+    record_outdoor,
     schedule_battery_learning,
     teach_load,
     teach_pv,
@@ -25,6 +26,7 @@ __all__ = [
     "learn_battery",
     "live_targets",
     "persist_learned",
+    "record_outdoor",
     "register_finalised_quarter",
     "register_refresh",
     "run_shadow",

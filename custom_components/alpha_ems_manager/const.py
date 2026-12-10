@@ -738,8 +738,9 @@ DEFAULT_TARIFF_RULES_FROM: Final = ""
 DEFAULT_ENERGY_TAX_EUR_KWH: Final = 0.0
 DEFAULT_EXPORT_TAX_REFUND_EUR_KWH: Final = 0.0
 
-#: Boiler as a forecast-only load. ``boiler_forecast_enabled`` (default off) adds
-#: the boiler's electrical forecast to the house load. ``boiler_control_confirmed``
+#: Boiler as a forecast-only load. ``boiler_forecast_enabled`` (default off) is
+#: kept for stored options but has no effect and is not offered in the options
+#: form; nothing reads it. ``boiler_control_confirmed``
 #: is RESERVED: it defaults to false, nothing reads it and it has no effect; the
 #: boiler is never steered until its control path is confirmed.
 CONF_BOILER_FORECAST_ENABLED: Final = "boiler_forecast_enabled"
@@ -1031,6 +1032,8 @@ DEFAULT_STEERING: Final = STEERING_LEGACY_DP
 #: never by the legacy DP. An entry without the key means off.
 CONF_PV_CURTAIL_SUPPORTED: Final = "pv_curtail_supported"
 DEFAULT_PV_CURTAIL_SUPPORTED: Final = False
+CONF_HORIZON_EXTENDED_ENABLED: Final = "horizon_extended_enabled"
+DEFAULT_HORIZON_EXTENDED_ENABLED: Final = False
 
 #: Airco planning (shadow LP only, never translated into commands). Default off.
 #: The outdoor temperature is read from a local entity: no external fetch. The
@@ -1042,6 +1045,20 @@ CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY: Final = "airco_indoor_temperature_entity"
 CONF_AIRCO_POWER_MAX_KW: Final = "airco_power_max_kw"
 CONF_AIRCO_HEAT_BELOW_C: Final = "airco_heat_below_c"
 CONF_AIRCO_COOL_ABOVE_C: Final = "airco_cool_above_c"
+#: Release gate of the airco write path (`airco_write.py`). Shipped False: no
+#: airco command can be sent until a release flips it on purpose.
+AIRCO_CONTROL_EXECUTION_AVAILABLE: Final = False
+CONF_AIRCO_CONTROL_ENABLED: Final = "airco_control_enabled"
+CONF_AIRCO_DEVICE: Final = "airco_device"
+DEFAULT_AIRCO_CONTROL_ENABLED: Final = False
+
+#: Optional weather entities (``weather`` domain): the primary forecast source
+#: and a second one. Nothing reads them yet. The maximum forecast ages are fixed
+#: constants (hours), not options.
+CONF_WEATHER_ENTITY: Final = "weather_entity"
+CONF_WEATHER_FALLBACK_ENTITY: Final = "weather_fallback_entity"
+DEFAULT_WEATHER_MAX_AGE_HOURLY_H: Final = 3
+DEFAULT_WEATHER_MAX_AGE_DAILY_H: Final = 12
 
 #: The inverter's own charge/discharge time schedule, read-only. Off by default.
 #: The entity ids differ per installation, so the user names them (time or
@@ -1067,6 +1084,36 @@ AIRCO_THERMAL_B: Final = 0.5
 AIRCO_THERMAL_C: Final = 0.1
 #: Plausible outdoor temperature range (deg C) accepted from the entity.
 AIRCO_OUTDOOR_RANGE_C: Final = (-40.0, 60.0)
+
+#: Boiler planning (shadow input only; nothing is ever sent to the boiler).
+#: Default off. All defaults below are rough synthetic estimates, not site data.
+CONF_BOILER_PLANNING_ENABLED: Final = "boiler_planning_enabled"
+CONF_BOILER_POWER_MAX_KW: Final = "boiler_power_max_kw"
+CONF_BOILER_VOLUME_L: Final = "boiler_volume_l"
+CONF_BOILER_T_MIN_C: Final = "boiler_t_min_c"
+CONF_BOILER_T_MAX_C: Final = "boiler_t_max_c"
+CONF_BOILER_TEMPERATURE_ENTITY: Final = "boiler_temperature_entity"
+DEFAULT_BOILER_PLANNING_ENABLED: Final = False
+DEFAULT_BOILER_POWER_MAX_KW: Final = 2.0
+DEFAULT_BOILER_VOLUME_L: Final = 200
+DEFAULT_BOILER_T_MIN_C: Final = 45
+DEFAULT_BOILER_T_MAX_C: Final = 65
+MIN_BOILER_POWER_MAX_KW: Final = 0.5
+MAX_BOILER_POWER_MAX_KW: Final = 10.0
+MIN_BOILER_VOLUME_L: Final = 50
+MAX_BOILER_VOLUME_L: Final = 1000
+MIN_BOILER_TEMP_C: Final = 30
+MAX_BOILER_TEMP_C: Final = 85
+#: Constants of the boiler input (not options). The bridge plans no legionella
+#: deadline, so ``legionella_by_step`` stays ``None``.
+BOILER_LEGIONELLA_MIN_C: Final = 60.0
+BOILER_LOSS_PER_STEP: Final = 0.002
+BOILER_AMBIENT_C: Final = 15.0
+#: Thermal energy drawn per day, spread evenly over the 96 quarters of a day.
+BOILER_DAILY_DRAW_KWH_TH: Final = 4.0
+BOILER_DEFAULT_START_TEMP_C: Final = 55.0
+#: Accepted range of a boiler temperature entity reading.
+BOILER_TEMP_RANGE_C: Final = (0.0, 100.0)
 STEERING_OPTIONS: Final = (
     STEERING_LEGACY_DP,
     STEERING_EMS_LP,
@@ -1705,6 +1752,10 @@ SOLCAST_PERMITTED_SERVICES: Final = (
     SOLCAST_SERVICE_QUERY_FORECAST,
     SOLCAST_SERVICE_DIAGNOSTIC,
 )
+
+#: The weather domain and its one response-only forecast action. Read-only.
+WEATHER_DOMAIN: Final = "weather"
+WEATHER_SERVICE_GET_FORECASTS: Final = "get_forecasts"
 
 #: Every mutating Solcast action, named here so a structural test can prove none
 #: of them appears anywhere in this package. The same technique as the
@@ -2530,6 +2581,8 @@ ROI_UNAVAILABLE_REASONS: Final = (
 #: zero and forbids all charging. Absent means unconstrained, never zero -- the
 #: same rule the headroom constraint and the charge cutoff both obey.
 CONF_GRID_CHARGE_BUDGET_KWH: Final = "grid_charge_budget_kwh"
+#: Optional site export limit, in kW at the meter. Empty means no limit.
+CONF_MAX_EXPORT_KW: Final = "max_export_kw"
 DEFAULT_GRID_CHARGE_BUDGET_KWH: Final = 0.0
 MIN_GRID_CHARGE_BUDGET_KWH: Final = 0.0
 MAX_GRID_CHARGE_BUDGET_KWH: Final = 50.0

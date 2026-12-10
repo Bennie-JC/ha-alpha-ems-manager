@@ -108,6 +108,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "control_execution_enabled",
         # Who steers (planner choice), separate from the control mode.
         "steering",
+        "horizon_extended_enabled",
         "pv_curtail_supported",
         "airco_planning_enabled",
         "airco_outdoor_temperature_entity",
@@ -121,6 +122,16 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "airco_power_max_kw",
         "airco_heat_below_c",
         "airco_cool_above_c",
+        "airco_control_enabled",
+        "airco_device",
+        "boiler_planning_enabled",
+        "boiler_power_max_kw",
+        "boiler_volume_l",
+        "boiler_t_min_c",
+        "boiler_t_max_c",
+        "boiler_temperature_entity",
+        "weather_entity",
+        "weather_fallback_entity",
     ],
     # Phase 8. Three fields, all with defaults. The two opt-ins *are* offered,
     # unlike the execution enable, and the difference is that they change the
@@ -136,7 +147,6 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "ev_control_enabled",
         "ev_charger_device",
         "ev_max_current_a",
-        "boiler_forecast_enabled",
         "boiler_control_enabled",
         "boiler_device",
     ],
@@ -146,6 +156,8 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         # charging. Listed beside the fixed per-run gain deliberately -- the two
         # are different quantities and the form has to show both.
         "grid_charge_margin_eur_per_kwh",
+        # Optional site export limit at the meter; empty means no limit.
+        "max_export_kw",
         # CFG-004, beta.33: the throughput cost was implemented, solved on and
         # published from beta.18 and had no field at all -- reachable only by
         # hand-editing ``.storage``. Listed third because its basis is the third

@@ -19,6 +19,7 @@ from custom_components.alpha_ems_manager.const import (
     CONF_STEERING,
     EVENT_CAMPAIGN_LIFECYCLE,
     LIFECYCLE_CLASS_ECONOMIC_BUY,
+    LIFECYCLE_CLASS_ECONOMIC_EXPORT,
     LIFECYCLE_CLASS_UNKNOWN,
     LIFECYCLE_KIND_CREATED,
     LIFECYCLE_KIND_REMOVED,
@@ -59,6 +60,10 @@ def _target(count: int = 3, kwh: float = 0.5) -> dict[str, Any]:
     target = lp_target(_rows(count, kwh), NOW, 0.0)
     assert target is not None
     return target
+
+
+def _export_target() -> dict[str, Any]:
+    return {**_target(), "intent": "net_export", "grid_target_kwh": 1.2}
 
 
 def _quarter(target: dict[str, Any], index: int = 0) -> SimpleNamespace:
@@ -249,6 +254,67 @@ async def test_a_removed_lp_target_fires_removed_with_the_buy_energy(
     # Once the campaign is closed the held entry is dropped.
     coordinator._apply_lp_campaign_classifications()
     assert coordinator._lp_campaign_classifications == {}
+
+
+async def test_lp_export_campaign_fires_created_started_with_economic_export(
+    hass: HomeAssistant, config_data: dict
+) -> None:
+    coordinator = await _coordinator(hass, config_data)
+    events = _capture(hass)
+    target = _export_target()
+    coordinator.execution_targets = (target,)
+    coordinator._apply_lp_campaign_classifications()
+    coordinator._quarter = _quarter(target)
+
+    coordinator._note_campaign_progress(START, None)
+    coordinator._note_campaign_started(START)
+    await hass.async_block_till_done()
+
+    assert _kinds(events) == [LIFECYCLE_KIND_CREATED, LIFECYCLE_KIND_STARTED]
+    created, started = events
+    assert created["classification"] == LIFECYCLE_CLASS_ECONOMIC_EXPORT
+    assert started["classification"] == LIFECYCLE_CLASS_ECONOMIC_EXPORT
+    assert created["planned_kwh"] == pytest.approx(1.2)
+    entry = coordinator._campaign_classification(target["campaign_id"])
+    assert entry["grid_export_kwh"] == 1.2
+
+
+async def test_lp_target_with_unmapped_intent_stays_unclassified(
+    hass: HomeAssistant, config_data: dict
+) -> None:
+    coordinator = await _coordinator(hass, config_data)
+    target = {**_target(), "intent": "serve_load"}
+    coordinator.execution_targets = (target,)
+    coordinator._campaign_classifications = {}
+    coordinator._apply_lp_campaign_classifications()
+
+    assert (
+        coordinator._campaign_classification(target["campaign_id"])["classification"]
+        == LIFECYCLE_CLASS_UNKNOWN
+    )
+
+
+async def test_a_removed_lp_export_target_fires_removed_with_the_export_class(
+    hass: HomeAssistant, config_data: dict
+) -> None:
+    coordinator = await _coordinator(hass, config_data)
+    events = _capture(hass)
+    target = _export_target()
+    coordinator.execution_targets = (target,)
+    coordinator._apply_lp_campaign_classifications()
+    coordinator._quarter = _quarter(target)
+    coordinator._note_campaign_progress(START, None)
+    coordinator._note_campaign_started(START)
+
+    coordinator.execution_targets = ()
+    coordinator._quarter = None
+    coordinator._campaign_classifications = {}
+    coordinator._apply_lp_campaign_classifications()
+    coordinator._note_campaign_progress(START + timedelta(minutes=5), None)
+    await hass.async_block_till_done()
+
+    assert _kinds(events)[-1] == LIFECYCLE_KIND_REMOVED
+    assert events[-1]["classification"] == LIFECYCLE_CLASS_ECONOMIC_EXPORT
 
 
 # --- intent and the buy energy on the lifecycle payloads ----------------------

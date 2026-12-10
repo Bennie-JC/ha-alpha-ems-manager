@@ -48,6 +48,7 @@ from .ems.forecast.battery_learn import (
 from .ems.forecast.types import ForecastSeries
 from .ems.optimizer.margins import effective_hurdle, wear_dc_from_ac_option
 from .ems.optimizer.model import Problem, clamp_exports
+from .ems.optimizer.scenarios import expected_load_surplus, generate_scenarios
 from .ems.optimizer.terminal import TerminalValue, terminal_from_scenarios
 from .ems.planner.loop import PlannerInputs
 from .ems.tariffs.model import TariffRules, quarter_prices
@@ -62,8 +63,13 @@ INVALID_CONFIG = "invalid_config"
 
 MIN_STEPS = 96
 MAX_STEPS = 192
+# Extended horizon (flag-gated): up to four days, day +2 and +3 coarse.
+MAX_STEPS_EXTENDED = 384
 STEP = timedelta(minutes=15)
 STEP_H = 0.25
+# Joint P10/P50/P90 scenarios behind the terminal value on the extended horizon.
+TERMINAL_SCENARIOS = 12
+TERMINAL_SEED = 0
 
 
 @dataclass(frozen=True)
@@ -75,6 +81,22 @@ class AircoInputs:
     power_max_kw: float
     heat_below_c: float
     cool_above_c: float
+
+
+@dataclass(frozen=True)
+class BoilerInputs:
+    """Options and readings for the shadow-only boiler buffer (not yet used)."""
+
+    power_max_kw: float
+    volume_l: float
+    t_min_c: float
+    t_max_c: float
+    start_temp_c: float
+    loss_per_step: float
+    t_amb_c: tuple[float, ...]
+    draw_kwh_th: tuple[float, ...]
+    legionella_min_c: float
+    legionella_by_step: int | None
 
 
 @dataclass(frozen=True)
@@ -115,6 +137,8 @@ class BridgeSnapshot:
     terminal_enabled: bool = True
     # Shadow-only airco load; None (default) adds no load.
     airco: AircoInputs | None = None
+    # Shadow-only boiler input; None (default) means no boiler.
+    boiler: BoilerInputs | None = None
     # Aligned with ``import_prices``: True for a quarter filled from the local
     # price forecast, False for a supplier quarter. Empty without prices.
     price_low_confidence: tuple[bool, ...] = ()
@@ -125,6 +149,9 @@ class BridgeSnapshot:
     minimum_trade_gain_eur: float = 0.0
     grid_charge_margin_eur_per_kwh: float = 0.0
     battery_throughput_cost_eur_per_kwh: float = 0.0
+    # Longest horizon to plan (quarters); above MAX_STEPS a 192-step fallback
+    # problem is built as well.
+    horizon_steps: int = MAX_STEPS
     # When the supplier price source last wrote its state (UTC), and the oldest
     # source update of the PV forecast; the PV age falls back to the series'
     # ``issued_at``. None: unknown, which the age check does not refuse.
@@ -162,6 +189,30 @@ def _slice(series: ForecastSeries, start: datetime, steps: int) -> list[float] |
     if rem or off < 0 or off + steps > len(series.p50):
         return None
     return [float(v) for v in series.p50[off : off + steps]]
+
+
+def _slice_series(
+    series: ForecastSeries, start: datetime, steps: int
+) -> ForecastSeries | None:
+    """The P10/P50/P90 bands of ``steps`` quarters from ``start``, or ``None``."""
+    s = _utc(series.start)
+    if s is None:
+        return None
+    off, rem = divmod(start - s, STEP)
+    if rem or off < 0 or off + steps > len(series.p50):
+        return None
+    sl = slice(off, off + steps)
+    try:
+        return ForecastSeries(
+            series.issued_at,
+            start,
+            series.step_minutes,
+            tuple(float(v) for v in series.p10[sl]),
+            tuple(float(v) for v in series.p50[sl]),
+            tuple(float(v) for v in series.p90[sl]),
+        )
+    except ValueError:
+        return None
 
 
 def _in_range(value: Any, lo: float, hi: float) -> bool:
@@ -254,6 +305,48 @@ def terminal_for_horizon(
         return None
 
 
+def terminal_from_scenario_tail(
+    imports: Sequence[float],
+    exports: Sequence[float],
+    load_fc: ForecastSeries | None,
+    pv_fc: ForecastSeries | None,
+    battery: BatterySpec,
+    step_h: float,
+    steps: int,
+) -> TerminalValue | None:
+    """Terminal value from joint P10/P50/P90 scenarios over the last 24 h.
+
+    The load and PV bands cover the whole horizon (``steps`` quarters). The
+    expected net load and PV surplus of the tail come from the scenarios; the
+    prices are the final import and export prices of the tail. Returns
+    ``None`` (no terminal term) on short, non-finite or inconsistent input.
+    """
+    if load_fc is None or pv_fc is None or step_h <= 0:
+        return None
+    n = round(24 / step_h)
+    if n <= 0 or n > steps or any(len(s) != steps for s in (imports, exports)):
+        return None
+    try:
+        # Degenerate price series: no price randomness, only the input checks.
+        flat = tuple(float(v) for v in imports)
+        prices = ForecastSeries(
+            load_fc.issued_at, load_fc.start, load_fc.step_minutes, flat, flat, flat
+        )
+        scenarios = generate_scenarios(
+            load_fc, pv_fc, prices, n=TERMINAL_SCENARIOS, seed=TERMINAL_SEED
+        )
+        expected_load, expected_surplus = expected_load_surplus(scenarios, steps - n)
+        return terminal_from_scenarios(
+            imports[steps - n :],
+            exports[steps - n :],
+            expected_load,
+            expected_surplus,
+            battery,
+        )
+    except ValueError:
+        return None
+
+
 def build_problem_inputs(snapshot: BridgeSnapshot) -> BridgeResult:
     """Map a snapshot to planner inputs; never raises."""
     try:
@@ -288,7 +381,7 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
     off, rem = divmod(start - ps, STEP)
     if rem or off < 0:
         return BridgeResult(None, NO_PRICES)
-    market = series[off : off + MAX_STEPS]
+    market = series[off : off + snap.horizon_steps]
     if len(market) < MIN_STEPS or not all(_fin(m) for m in market):
         return BridgeResult(None, NO_PRICES)
     steps = len(market)
@@ -327,28 +420,40 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
         max(snap.soc_kwh, battery.capacity_kwh * battery.min_soc_frac),
         battery.capacity_kwh * battery.max_soc_frac,
     )
-    airco = _airco_load(snap.airco, steps)
     hurdle, battery = _hurdle_and_wear(snap, battery)
-    problem = Problem(
-        steps=steps,
-        step_h=STEP_H,
-        import_price=imports,
-        export_price=exports,
-        load_kwh=load,
-        pv_kwh=pv,
-        battery=battery,
-        inverter=InverterSpec(max_ac_kw=ac, curtail_supported=_curtail_allowed(snap)),
-        soc0_kwh=soc,
-        hurdle_eur_kwh=hurdle,
-        allow_grid_charging=snap.allow_grid_charging,
-        max_export_kw=snap.max_export_kw,
-        loads=(airco,) if airco is not None else (),
-        terminal=(
-            terminal_for_horizon(imports, exports, load, pv, battery, STEP_H)
-            if snap.terminal_enabled
-            else None
-        ),
+    scenario_bands = None
+    if steps > MAX_STEPS:
+        scenario_bands = (
+            _slice_series(snap.load_forecast, start, steps),
+            _slice_series(snap.pv_forecast, start, steps),
+        )
+    problem = _make_problem(
+        snap,
+        steps,
+        imports,
+        exports,
+        load,
+        pv,
+        battery,
+        ac,
+        soc,
+        hurdle,
+        scenario_bands,
     )
+    fallback = None
+    if steps > MAX_STEPS:
+        fallback = _make_problem(
+            snap,
+            MAX_STEPS,
+            imports[:MAX_STEPS],
+            exports[:MAX_STEPS],
+            load[:MAX_STEPS],
+            pv[:MAX_STEPS],
+            battery,
+            ac,
+            soc,
+            hurdle,
+        )
     digest = hashlib.sha256(
         repr((start.isoformat(), tuple(market), tuple(exports), snap.tariff)).encode()
     ).hexdigest()[:16]
@@ -363,9 +468,51 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
             expected_soc_kwh=None,
             price_set_id=digest,
             forecast_stamp=stamp,
+            fallback_problem=fallback,
         ),
         OK,
         export_clamped_steps=clamped,
+    )
+
+
+def _make_problem(
+    snap: BridgeSnapshot,
+    steps: int,
+    imports: list[float],
+    exports: list[float],
+    load: list[float],
+    pv: list[float],
+    battery: Any,
+    ac: float,
+    soc: float,
+    hurdle: float,
+    scenario_bands: tuple[ForecastSeries | None, ForecastSeries | None] | None = None,
+) -> Problem:
+    """``scenario_bands`` (extended horizon) selects the scenario terminal value."""
+    terminal: TerminalValue | None = None
+    if snap.terminal_enabled:
+        if scenario_bands is None:
+            terminal = terminal_for_horizon(imports, exports, load, pv, battery, STEP_H)
+        else:
+            terminal = terminal_from_scenario_tail(
+                imports, exports, *scenario_bands, battery, STEP_H, steps
+            )
+    airco = _airco_load(snap.airco, steps)
+    return Problem(
+        steps=steps,
+        step_h=STEP_H,
+        import_price=imports,
+        export_price=exports,
+        load_kwh=load,
+        pv_kwh=pv,
+        battery=battery,
+        inverter=InverterSpec(max_ac_kw=ac, curtail_supported=_curtail_allowed(snap)),
+        soc0_kwh=soc,
+        hurdle_eur_kwh=hurdle,
+        allow_grid_charging=snap.allow_grid_charging,
+        max_export_kw=snap.max_export_kw,
+        loads=(airco,) if airco is not None else (),
+        terminal=terminal,
     )
 
 
@@ -451,7 +598,7 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         pv_forecast=g("pv_forecast"),
         tariff=g("tariff_rules"),
         inverter_max_ac_kw=g("inverter_max_ac_kw"),
-        max_export_kw=g("max_export_kw"),
+        max_export_kw=c("max_export_kw"),
         pv_curtail_supported=options.get(CONF_PV_CURTAIL_SUPPORTED, False) is True,
         steering=str(parse_steering(options.get(CONF_STEERING))),
         allow_grid_charging=bool(c("allow_grid_charging", DEFAULT_ALLOW_GRID_CHARGING)),
