@@ -14264,7 +14264,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return None, ACCOUNTING_UNAVAILABLE_NO_POSITION_VALUE, persisted, valued_at
         return current - float(persisted), None, persisted, valued_at
 
-    @callback
     def _accounting_prices_at(self, now: datetime) -> tuple[float | None, float | None]:
         """``current_prices(now)`` priced like the LP when options are set.
 
@@ -14289,6 +14288,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return priced_buy[0], priced_sell[0]
         return buy, sell
 
+    @callback
     def _open_quarter_value_eur(
         self, now: datetime
     ) -> tuple[float | None, float | None]:
