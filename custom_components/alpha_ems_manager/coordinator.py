@@ -52,6 +52,8 @@ from .alphaess_adapter import (
 )
 from .alphaess_device import (
     BOOLEAN_EXECUTION_OWNER,
+    CONFLICTING_COMPANIONS,
+    CONFLICTING_FAMILIES,
     DISPATCH_DEADMAN_MINUTES,
     DISPATCH_DURATION,
     DISPATCH_ENABLE,
@@ -460,6 +462,7 @@ from .economic import (
     start_energy_at_index,
 )
 from .economic_evidence_store import async_record_economic_evidence
+from .ems.execution.external_writes import ExternalWriteTracker
 from .ems.forecast.battery_learn import BatteryEstimate
 from .ems.forecast.load import (
     BiasCorrectedLoadForecaster,  # noqa: F401 (patched by tests)
@@ -1965,6 +1968,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Context ids of the integration's own battery and charger writes.
         self.own_contexts = OwnContextRegistry()
         self.battery_owner = BatteryOwner()
+        self._external_writes = ExternalWriteTracker(
+            self.battery_owner, self.own_contexts.contains
+        )
         self.config = SourceConfig.from_entry(entry)
         self.store = LearningStore(hass, entry.entry_id)
         #: Phase-2 forecast evidence. Deliberately a separate document set from
@@ -2706,6 +2712,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.entry.async_on_unload(
             async_track_state_change_event(
                 self.hass, [SENSOR_DISPATCH_START], self._handle_dispatch_register
+            )
+        )
+
+        # Owner tracking is independent of the steering mode: this listener only
+        # reports who changed a conflict family or companion, it never writes.
+        self.entry.async_on_unload(
+            async_track_state_change_event(
+                self.hass,
+                [eid for _, eid in CONFLICTING_FAMILIES] + list(CONFLICTING_COMPANIONS),
+                self._handle_family_change,
             )
         )
 
@@ -8536,6 +8552,24 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._step_battery_owner(reading=False)
         record_outdoor(self, now, observed_outdoor_c(self, entry_options(self)))
         self.hass.async_create_task(self.async_request_refresh())
+
+    @callback
+    def _handle_family_change(self, event: Event) -> None:
+        """Hand a conflict family or companion change to the write tracker.
+
+        Only the battery owner state changes: no write, no event.
+        """
+        try:
+            ctx = event.context
+            self._external_writes.handle(
+                event.data["entity_id"],
+                ctx.id,
+                ctx.user_id,
+                ctx.parent_id,
+                self.hass.loop.time(),
+            )
+        except Exception:  # owner tracking must never break a callback
+            _LOGGER.debug("External-writer tracking failed", exc_info=True)
 
     def _battery_owner_sources(self) -> frozenset[str]:
         """Sources seen on this reading.

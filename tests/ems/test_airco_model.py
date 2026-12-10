@@ -207,6 +207,36 @@ def test_fitted_rc_solves_in_airco_load() -> None:
     assert max(plan.temp_c) <= 24.0 + 1e-6
 
 
+def test_aircoplan_docstring_says_informational():
+    from custom_components.alpha_ems_manager.ems.assets.airco import AircoPlan
+
+    assert "informational" in (AircoPlan.__doc__ or "")
+
+
+def test_reserve_kw_has_no_reader():
+    """No production module reads ``AircoPlan.reserve_kw``.
+
+    Scans every ``*.py`` under the integration package (including
+    ``dispatch.py``), except ``ems/assets/airco.py`` which defines and fills
+    the field. ``tests/`` is out of scope: this file legitimately reads
+    ``plan.reserve_kw``.
+    """
+    root = SRC.parents[2]
+    skip = SRC
+    readers = []
+    for path in sorted(root.rglob("*.py")):
+        if path == skip:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr == "reserve_kw":
+                readers.append(f"{path.relative_to(root)}:{node.lineno}")
+    assert not readers, (
+        f"reserve_kw is read in {readers}. If this is a genuine reader, update "
+        "the AircoPlan docstring and decide the LP semantics with the owner."
+    )
+
+
 def test_no_gain_golden() -> None:
     n = 4
     t_out = (10.0, 12.0, 30.0, -3.0)

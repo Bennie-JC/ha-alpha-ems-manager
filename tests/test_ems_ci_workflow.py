@@ -17,6 +17,11 @@ WORKFLOW = (
 BASE = "agent/ems-next-generation"
 
 NIGHTLY = "agent/ems-ng-nightly"
+BASE_CHECK = "agent/ems-ng-base-check"
+PR_NUMBER = (
+    "github.event.pull_request.number || "
+    "github.ref_name == 'agent/ems-ng-base-check' && 'basecheck' || 'nightly'"
+)
 CANCEL = "${{ github.event_name == 'pull_request' }}"
 
 
@@ -32,7 +37,8 @@ def test_trigger_only_pull_request_for_dev_branch():
     assert pr["types"] == ["opened", "synchronize", "reopened", "labeled"]
     assert pr["branches"] == [BASE]
     assert "main" not in pr["branches"]
-    assert on["push"] == {"branches": [NIGHTLY]}
+    assert on["push"] == {"branches": [NIGHTLY, BASE_CHECK]}
+    assert "workflow_dispatch" not in on
 
 
 def test_permissions_read_only():
@@ -128,7 +134,8 @@ def test_heavy_condition_requires_code_and_label():
     cond = " ".join(_heavy()["if"].split())
     assert cond == (
         "(github.event_name == 'push' && "
-        "github.ref == 'refs/heads/agent/ems-ng-nightly') || "
+        "(github.ref == 'refs/heads/agent/ems-ng-nightly' || "
+        "github.ref == 'refs/heads/agent/ems-ng-base-check')) || "
         "(needs.impact.outputs.code == 'true' && "
         "((github.event.action == 'labeled' && "
         "github.event.label.name == 'ci:heavy') || "
@@ -174,18 +181,33 @@ def test_heavy_concurrency_is_own_group_per_pr_and_shard():
     conc = _heavy()["concurrency"]
     assert conc["cancel-in-progress"] == CANCEL
     assert conc["group"] == (
-        "ems-ng-heavy-${{ github.event.pull_request.number || 'nightly' }}"
-        "-${{ matrix.shard }}"
+        "ems-ng-heavy-${{ " + PR_NUMBER + " }}-${{ matrix.shard }}"
     )
     for name, job in _load()["jobs"].items():
         if name == "install":
             assert job["concurrency"]["group"] == (
-                "ems-ng-heavy-${{ github.event.pull_request.number || 'nightly' }}"
-                "-install"
+                "ems-ng-heavy-${{ " + PR_NUMBER + " }}-install"
             )
         elif name != "heavy":
             assert job["concurrency"]["group"] != conc["group"]
             assert not job["concurrency"]["group"].startswith("ems-ng-heavy-")
+
+
+def test_every_group_gives_a_base_check_push_its_own_group():
+    jobs = _load()["jobs"]
+    # impact, lint, targeted, twin, hassfest, hacs, heavy, install
+    assert len(jobs) == 8
+    groups = set()
+    for name, job in jobs.items():
+        group = job["concurrency"]["group"]
+        assert PR_NUMBER in group, name
+        assert "'basecheck'" in group, name
+        assert "|| 'nightly'" in group, name
+        assert group.index("'basecheck'") < group.index("'nightly'"), name
+        # Never cancelled by a push: only pull_request events cancel.
+        assert job["concurrency"]["cancel-in-progress"] == CANCEL, name
+        groups.add(group)
+    assert len(groups) == len(jobs)
 
 
 def test_heavy_checkout_full_history_and_python_setup():
