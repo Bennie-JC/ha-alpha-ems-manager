@@ -43,14 +43,14 @@ def decide(
     ``written`` is the last value the EMS wrote (``None`` if none yet) and ``read``
     the value now on the device. A read further than ``tolerance`` from ``written``
     is an external change: yield for ``yield_for``. An open window yields without
-    reading again; once it has passed, the EMS writes again.
+    reading again; once it has passed, the EMS takes the device back and writes.
     """
     if tolerance < 0:
         raise ValueError("tolerance must be >= 0")
     if state.yield_until is not None:
         if now < state.yield_until:
             return Decision.YIELD, state
-        state = OwnershipState()
+        return Decision.WRITE, OwnershipState()
     if written is None or read is None or abs(read - written) <= tolerance:
         return Decision.WRITE, state
     return Decision.YIELD, OwnershipState(now + yield_for)
