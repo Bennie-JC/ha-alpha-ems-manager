@@ -22,7 +22,13 @@ MIN_KEEP_WEEKS = 26
 
 @dataclass(frozen=True)
 class LedgerSample:
-    """One step result of one plan source."""
+    """One step result of one plan source.
+
+    The ``measured_*`` fields are optional measured counterparts of the planned
+    flows (kWh, ``None`` when unknown). They live on this transient sample only:
+    ``WeekTotals`` and the stored row format do not carry them. A measured field
+    added to ``WeekTotals`` later needs a ``_decode`` that accepts both widths.
+    """
 
     source: str
     slot_start: datetime
@@ -31,6 +37,11 @@ class LedgerSample:
     export_kwh: float
     charge_kwh: float
     discharge_kwh: float
+    measured_import_kwh: float | None = None
+    measured_export_kwh: float | None = None
+    measured_charge_kwh: float | None = None
+    measured_discharge_kwh: float | None = None
+    measured_pv_kwh: float | None = None
 
 
 @dataclass(frozen=True)
@@ -62,6 +73,8 @@ def week_key(ts: datetime) -> WeekKey:
 
 
 def _order(s: LedgerSample) -> tuple:
+    # Never add a ``measured_*`` value here: a None against a float in a sort
+    # key raises TypeError.
     return (
         s.slot_start.astimezone(UTC),
         s.source,
