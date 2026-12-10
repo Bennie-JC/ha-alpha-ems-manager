@@ -635,25 +635,30 @@ def test_economic_prices_unchanged_without_options(sealable) -> None:
     from homeassistant.util import dt as dt_util
 
     from custom_components.alpha_ems_manager.economic import IntervalPrice
+    from custom_components.alpha_ems_manager.storage import interval_start_utc
 
     coordinator, _plan, _yesterday, today = sealable
     coordinator.price_forecasts[today] = _with_market(
         coordinator.price_forecasts[today]
     )
-    forecast = coordinator.price_forecasts[today]
-    result = coordinator._economic_prices(
-        **_economic_args(coordinator, today, dt_util.get_default_time_zone())
-    )
+    tz = dt_util.get_default_time_zone()
+    args = _economic_args(coordinator, today, tz)
+    args["demands"] = args["demands"][:24]
+    result = coordinator._economic_prices(**args)
     by_start = {
         iv.start_utc: IntervalPrice(
             import_eur_kwh=iv.import_price_eur_kwh,
             export_eur_kwh=iv.export_price_eur_kwh,
         )
+        for forecast in coordinator.price_forecasts.values()
         for iv in forecast.intervals
     }
-    assert result
-    for price in result:
-        assert price in by_start.values() or price == IntervalPrice()
+    expected = tuple(
+        by_start.get(interval_start_utc(today, d.index, tz), IntervalPrice())
+        for d in args["demands"]
+    )
+    assert len(result) == 24
+    assert result == expected
     assert any(p.import_eur_kwh is not None for p in result)
 
 
