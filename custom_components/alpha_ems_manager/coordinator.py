@@ -4111,8 +4111,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     0.0 if intent is None else max(0.0, float(intent.average_power_kw))
                 ),
                 inverter_max_discharge_kw=max_discharge_kw,
-                # No configured site export limit exists in this integration, so
-                # this bound is genuinely unconstrained rather than defaulted.
+                # Deliberately None: this compares battery power with a meter-side
+                # limit, which differ while the house consumes. The configured
+                # ``max_export_kw`` is enforced in the ``decide_export`` clamp
+                # (see ``_export_limits``), which converts it to battery power.
                 site_export_limit_kw=None,
                 tick_cap_kw=(
                     None
@@ -7877,11 +7879,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return {
             "max_discharge_kw": max_discharge_kw,
             "reserve_headroom_kwh": reserve_headroom_kwh,
-            # **No configured site export limit exists in this integration**, so
-            # this clamp is genuinely unconstrained rather than defaulted to a
-            # number nobody chose. Stated here so a reader does not assume the
-            # slot is enforcing something.
-            "grid_export_limit_kw": None,
+            # The configured site export limit (meter side, ``None`` when unset),
+            # the same one the LP planned with. ``decide_export`` converts it to a
+            # battery-side bound with the live house load and PV.
+            "grid_export_limit_kw": self.config.max_export_kw,
         }
 
     @callback
