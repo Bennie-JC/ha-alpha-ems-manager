@@ -64,6 +64,21 @@ def _step(i: int, charge: float = 0.0, discharge: float = 0.0) -> StepPlan:
     )
 
 
+def _export_step(i: int, discharge: float, export: float) -> StepPlan:
+    return StepPlan(
+        step=i,
+        import_kwh=0.0,
+        export_kwh=export,
+        charge_ac_kwh=0.0,
+        discharge_ac_kwh=discharge,
+        pv_used_kwh=0.0,
+        curtailed_kwh=0.0,
+        spill_kwh=0.0,
+        soc_kwh=5.0,
+        stored_energy_value_eur_kwh=0.0,
+    )
+
+
 def _outcome(steps, status="ok") -> PlannerOutcome:
     plan = PlanResult(
         status="optimal",
@@ -110,6 +125,24 @@ def test_ok_lp_is_admitted_from_the_lp_rows():
     # The idle quarter inside the window stays a row, but never a command.
     assert any(r.battery_kwh == 0 for r in plan.rows)
     assert plan.rows[0].start == NOW.replace(minute=0, second=0, microsecond=0)
+
+
+def test_charge_target_marks_export_rows_not_executable():
+    from custom_components.alpha_ems_manager.ems.execution.translate import (
+        OTHER_INTENT,
+        plan_to_quarter_rows,
+    )
+
+    outcome = _outcome([_step(0, 0.5), _export_step(1, 1.0, 0.8), _step(2, 0.5)])
+    rows = plan_to_quarter_rows(outcome.plan, NOW)
+    assert rows[1].not_executable is None  # executable as a row on its own
+    target = ems_runner.lp_target(rows, NOW, 0.0)
+    assert target is not None
+    export_row = target["quarter_schedule"][1]
+    assert export_row["not_executable"] == OTHER_INTENT
+    parsed = parse_target(target)
+    assert parsed is not None
+    assert [r.executable for r in parsed.quarter_schedule] == [True, False, True]
 
 
 def test_dp_choice_and_errors_keep_the_legacy_targets():
