@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import logging
 import re
 from datetime import date, datetime, timedelta
@@ -109,9 +110,7 @@ def test_raising_quality_report_warns_and_keeps_previous(
 def test_pv_report_only_with_a_pv_issued_buffer() -> None:
     day = date(2026, 6, 1)
     coord = _coord(_record(day, pv=0.2))
-    coord._ems_issued_pv = {
-        interval_start_utc(day, i, TZ): 0.1 for i in range(96)
-    }
+    coord._ems_issued_pv = {interval_start_utc(day, i, TZ): 0.1 for i in range(96)}
     coord._insight_day = day
     quality_mod.on_ingest(coord, day + timedelta(days=1), TZ)
     assert isinstance(coord.insight_reports["quality_pv"], QualityReport)
@@ -127,7 +126,7 @@ def test_quality_day_close_across_dst_and_midnight() -> None:
         history = history_from_days([record], day + timedelta(days=1), TZ)
         assert len(history) == quarters
         stamps = [stamp for stamp, _ in history]
-        assert all(a < b for a, b in zip(stamps, stamps[1:], strict=False))
+        assert all(a < b for a, b in itertools.pairwise(stamps))
 
         coord = _coord(record)
         # Last quarter of the day: same local date, nothing closes.

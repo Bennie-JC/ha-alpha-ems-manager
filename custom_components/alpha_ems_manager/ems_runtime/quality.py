@@ -78,5 +78,3 @@ def on_ingest(coord: Any, newest_day: date, tz: Any) -> None:
             type(err).__name__,
             err,
         )
-
-

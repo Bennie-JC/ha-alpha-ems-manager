@@ -457,7 +457,6 @@ from .ems.forecast.load import (
 from .ems.forecast.state import LearnedState
 from .ems_history import issued_base_by_quarter
 from .ems_runner import FallbackNotices, LiveSelector, RefreshView, ShadowRunner
-from .ems_runtime import quality as insight_quality
 from .ems_runtime import (
     EmsHooks,
     fire_finalised_quarter,
@@ -469,6 +468,9 @@ from .ems_runtime import (
     schedule_battery_learning,
     sync_fallback_issues,
     teach_load,
+)
+from .ems_runtime import (
+    quality as insight_quality,
 )
 from .ems_store import EmsLearnedStore
 from .energy_balance import (
