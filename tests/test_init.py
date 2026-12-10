@@ -37,6 +37,7 @@ SENSORS = (
     "sensor.alpha_ems_learning_days",
     "sensor.alpha_ems_forecast_error_yesterday",
     "sensor.alpha_ems_forecast_error_7_days",
+    "sensor.alpha_ems_battery_owner",
     "sensor.alpha_ems_battery_recommendation",
     "sensor.alpha_ems_planned_battery_power",
     "sensor.alpha_ems_usable_battery_energy",
