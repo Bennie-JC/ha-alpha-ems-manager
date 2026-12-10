@@ -37,6 +37,7 @@ from .const import (
     EV_CONTROL_EXECUTION_AVAILABLE,
 )
 from .ems.execution.ev import EvIntent
+from .own_context import OwnContextRegistry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -93,6 +94,7 @@ async def async_write_ev_limit(
     *,
     control_mode: str,
     state: EvWriteState,
+    context_registry: OwnContextRegistry | None = None,
 ) -> WriteResult:
     """Send ``intent`` to the configured charger device when every gate allows."""
     if (
@@ -122,10 +124,13 @@ async def async_write_ev_limit(
         return _result(state, WriteResult(UNCHANGED, "never_written"))
     data: dict[str, Any] = {"device_id": device_id.strip()}
     data.update(zip(_PHASE_KEYS, currents, strict=True))
+    extra: dict[str, Any] = (
+        {} if context_registry is None else {"context": context_registry.new_context()}
+    )
     try:
         async with asyncio.timeout(WRITE_TIMEOUT_S):
             await hass.services.async_call(
-                "easee", "set_circuit_dynamic_limit", data, blocking=True
+                "easee", "set_circuit_dynamic_limit", data, blocking=True, **extra
             )
     except TimeoutError:
         _LOGGER.warning("EV charger limit write timed out")
