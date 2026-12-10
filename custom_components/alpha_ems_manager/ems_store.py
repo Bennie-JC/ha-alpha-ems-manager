@@ -18,7 +18,12 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
-from .const import EMS_STORAGE_KEY, EMS_STORE_SAVE_DELAY, STORAGE_VERSION_EMS
+from .const import (
+    EMS_STORAGE_KEY,
+    EMS_STORE_SAVE_DELAY,
+    EV_WRITE_STORAGE_KEY,
+    STORAGE_VERSION_EMS,
+)
 from .ems.forecast.state import LearnedState
 
 _LOGGER = logging.getLogger(__name__)
@@ -81,3 +86,37 @@ class EmsLearnedStore:
         pending = self._pending
         self._pending = None
         return (pending or LearnedState()).to_dict()
+
+
+class EvWriteStore:
+    """The last written EV charger limit and its time, kept across restarts.
+
+    Its own ``.storage`` file. A failed load starts empty.
+    """
+
+    def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
+        self._store: Store[dict[str, Any]] = Store(
+            hass,
+            STORAGE_VERSION_EMS,
+            EV_WRITE_STORAGE_KEY.format(entry_id=entry_id),
+        )
+
+    async def async_load(self) -> dict[str, Any]:
+        """Return the stored entry, or an empty dict when absent or unreadable."""
+        try:
+            raw = await self._store.async_load()
+        except Exception as err:
+            _LOGGER.warning(
+                "EV write store could not be read (%s); starting empty",
+                type(err).__name__,
+            )
+            return {}
+        return raw if isinstance(raw, dict) else {}
+
+    async def async_save(self, data: dict[str, Any]) -> None:
+        """Write ``data`` (the entry of ``EvWriteState.snapshot``) now."""
+        await self._store.async_save(data)
+
+    async def async_remove(self) -> None:
+        """Delete the stored file."""
+        await self._store.async_remove()
