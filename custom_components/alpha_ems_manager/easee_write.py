@@ -32,7 +32,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -46,6 +47,7 @@ from .const import (
     EV_WRITE_TIME_TO_LIVE_MINUTES,
 )
 from .ems.execution.ev import EvIntent
+from .ems.execution.ownership import Decision, OwnershipState, decide
 from .own_context import OwnContextRegistry
 
 _LOGGER = logging.getLogger(__name__)
@@ -59,6 +61,11 @@ UNCHANGED = "unchanged"
 WRITTEN = "written"
 FAILED = "failed"
 TIMEOUT = "timeout"
+
+#: A read-back further than this (A, any phase) from the last write is external.
+EV_LIMIT_TOLERANCE_A = 0.5
+#: How long the EMS leaves the charger alone after an external change.
+EV_YIELD_FOR = timedelta(hours=4)
 
 _PHASE_KEYS = ("current_p1", "current_p2", "current_p3")
 
@@ -85,6 +92,8 @@ class EvWriteState:
     written_at: datetime | None = None
     #: Write time of the entry restored after a restart, for diagnostics.
     restored_at: datetime | None = None
+    #: Ownership (yield window); in memory only, not persisted.
+    ownership: OwnershipState = field(default_factory=OwnershipState)
 
     def snapshot(self) -> dict[str, Any]:
         """The persisted form: the last written limit and when it was written."""
@@ -136,6 +145,24 @@ def _currents(intent: EvIntent, max_a: float) -> tuple[float, float, float] | No
     return (value, value, value)
 
 
+#: Reads the charger's present per-phase limit (A); ``None`` when unknown.
+ReadLimit = Callable[[], Awaitable[tuple[float, float, float] | None]]
+
+
+async def _read_scalar(read_limit: ReadLimit, written: float) -> float | None:
+    """The read-back limit furthest from ``written``, or ``None`` (fail closed)."""
+    try:
+        read = await read_limit()
+        if read is None or len(read) != 3:
+            return None
+        values = [float(v) for v in read]
+    except Exception:
+        return None
+    if not all(math.isfinite(v) for v in values):
+        return None
+    return max(values, key=lambda v: abs(v - written))
+
+
 async def async_write_ev_limit(
     hass: Any,
     intent: EvIntent | None,
@@ -144,7 +171,8 @@ async def async_write_ev_limit(
     control_mode: str,
     state: EvWriteState,
     context_registry: OwnContextRegistry | None = None,
-    now: datetime | None = None,
+    read_limit: ReadLimit,
+    now: datetime,
 ) -> WriteResult:
     """Send ``intent`` to the configured charger device when every gate allows."""
     if (
@@ -167,7 +195,6 @@ async def async_write_ev_limit(
     currents = _currents(intent, max_a)
     if currents is None:
         return _result(state, WriteResult(INVALID, "bad_current"))
-    now = now if now is not None else datetime.now(UTC)
     renew = False
     if state.last_written is not None and state.written_at is not None:
         age = now - state.written_at
@@ -182,6 +209,22 @@ async def async_write_ev_limit(
     if state.last_written is None and not intent.on:
         # Nothing (live) was written: an off intent leaves the charger alone.
         return _result(state, WriteResult(UNCHANGED, "never_written"))
+    written = None if state.last_written is None else state.last_written[0]
+    read = None
+    if written is not None and state.ownership.yield_until is None:
+        read = await _read_scalar(read_limit, written)
+        if read is None:
+            return _result(state, WriteResult(SKIPPED, "read_failed"))
+    decision, state.ownership = decide(
+        state.ownership,
+        written,
+        read,
+        now,
+        EV_YIELD_FOR,
+        tolerance=EV_LIMIT_TOLERANCE_A,
+    )
+    if decision is Decision.YIELD:
+        return _result(state, WriteResult(SKIPPED, "yield_external"))
     data: dict[str, Any] = {"device_id": device_id.strip()}
     data.update(zip(_PHASE_KEYS, currents, strict=True))
     data["time_to_live"] = EV_WRITE_TIME_TO_LIVE_MINUTES

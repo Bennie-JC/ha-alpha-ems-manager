@@ -32,7 +32,12 @@ def _hass() -> MagicMock:
 
 def _write_ev(hass, registry=None):
     kwargs = {} if registry is None else {"context_registry": registry}
-    intent = EvIntent(True, 5520.0, 8.0, dt_util.utcnow())
+    now = dt_util.utcnow()
+    intent = EvIntent(True, 5520.0, 8.0, now)
+
+    async def read_limit():
+        return None  # first write: nothing written yet, never consulted
+
     return asyncio.run(
         async_write_ev_limit(
             hass,
@@ -40,6 +45,8 @@ def _write_ev(hass, registry=None):
             OPTIONS,
             control_mode="active",
             state=EvWriteState(),
+            read_limit=read_limit,
+            now=now,
             **kwargs,
         )
     )

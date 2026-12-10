@@ -55,10 +55,27 @@ def released(monkeypatch):
     monkeypatch.setattr(easee_write, "EV_CONTROL_EXECUTION_AVAILABLE", True)
 
 
-def _write(hass, intent, options, mode="active", state=None):
+def _echo(state):
+    """A read_limit that returns the limit the EMS last wrote."""
+
+    async def read():
+        return state.last_written
+
+    return read
+
+
+def _write(hass, intent, options, mode="active", state=None, now=NOW, read=None):
     state = state if state is not None else EvWriteState()
     return asyncio.run(
-        async_write_ev_limit(hass, intent, options, control_mode=mode, state=state)
+        async_write_ev_limit(
+            hass,
+            intent,
+            options,
+            control_mode=mode,
+            state=state,
+            read_limit=read or _echo(state),
+            now=now,
+        )
     )
 
 
@@ -420,6 +437,7 @@ def _written_state(released_at: datetime) -> EvWriteState:
             _options(),
             control_mode="active",
             state=state,
+            read_limit=_echo(state),
             now=released_at,
         )
     )
@@ -434,6 +452,7 @@ def _off(hass, state, at):
             _options(),
             control_mode="active",
             state=state,
+            read_limit=_echo(state),
             now=at,
         )
     )
@@ -474,7 +493,13 @@ def test_unchanged_limit_is_renewed_before_it_expires(released):
     at = NOW + timedelta(minutes=EV_WRITE_TIME_TO_LIVE_MINUTES - 5)
     r = asyncio.run(
         async_write_ev_limit(
-            hass, _intent(10.0), _options(), control_mode="active", state=state, now=at
+            hass,
+            _intent(10.0),
+            _options(),
+            control_mode="active",
+            state=state,
+            read_limit=_echo(state),
+            now=at,
         )
     )
     assert r.status == "written"
@@ -492,6 +517,7 @@ def test_restored_entry_with_a_closed_gate_causes_no_call(released, mode):
             _options(),
             control_mode=mode,
             state=restored,
+            read_limit=_echo(restored),
             now=NOW,
         )
     )
@@ -552,3 +578,127 @@ def test_runner_persists_the_write_and_a_restart_restores_it(released, monkeypat
     restored = EvWriteState()
     assert restored.restore(saved[0], datetime.now(UTC))
     assert restored.last_written == (10.0, 10.0, 10.0)
+
+
+# -- external change: yield ---------------------------------------------------
+
+
+def _reader(value):
+    async def read():
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    return read
+
+
+def _written(hass=None):
+    hass = hass or _hass()
+    state = EvWriteState()
+    assert _write(hass, _intent(16.0), _options(), state=state).status == "written"
+    hass.services.async_call.reset_mock()
+    return hass, state
+
+
+def test_yield_on_external_limit_change(released):
+    hass, state = _written()
+    r = _write(
+        hass, _intent(10.0), _options(), state=state, read=_reader((8.0, 8.0, 8.0))
+    )
+    assert (r.status, r.detail) == ("skipped", "yield_external")
+    assert state.last_result == r
+    hass.services.async_call.assert_not_called()
+
+
+def test_yield_lasts_four_hours_then_writes(released):
+    hass, state = _written()
+    ext = _reader((8.0, 8.0, 8.0))
+    _write(hass, _intent(10.0), _options(), state=state, read=ext)
+    r = _write(
+        hass,
+        _intent(12.0),
+        _options(),
+        state=state,
+        read=ext,
+        now=NOW + timedelta(hours=3, minutes=59),
+    )
+    assert r.detail == "yield_external"
+    r = _write(
+        hass,
+        _intent(12.0),
+        _options(),
+        state=state,
+        read=ext,
+        now=NOW + timedelta(hours=4),
+    )
+    assert r.status == "written"
+    assert hass.services.async_call.await_count == 1
+
+
+@pytest.mark.parametrize("read", [(16.0, 16.0, 16.0), (16.4, 15.6, 16.5)])
+def test_no_external_change_writes(released, read):
+    hass, state = _written()
+    r = _write(hass, _intent(10.0), _options(), state=state, read=_reader(read))
+    assert r.status == "written"
+    assert hass.services.async_call.await_count == 1
+
+
+def test_one_phase_deviation_yields(released):
+    hass, state = _written()
+    r = _write(
+        hass, _intent(10.0), _options(), state=state, read=_reader((16.0, 16.0, 6.0))
+    )
+    assert r.detail == "yield_external"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [None, (16.0, 16.0), (16.0, 16.0, float("nan")), (16.0, "x", 16.0), RuntimeError()],
+)
+def test_read_limit_failure_fails_closed(released, bad):
+    hass, state = _written()
+    r = _write(hass, _intent(10.0), _options(), state=state, read=_reader(bad))
+    assert (r.status, r.detail) == ("skipped", "read_failed")
+    hass.services.async_call.assert_not_called()
+    assert state.last_written == (16.0, 16.0, 16.0)
+
+
+def test_first_write_needs_no_read(released):
+    hass = _hass()
+    r = _write(hass, _intent(10.0), _options(), read=_reader(None))
+    assert r.status == "written"
+
+
+@pytest.mark.parametrize("mode", ["off", "shadow"])
+def test_read_limit_not_called_when_gate_closed(released, mode):
+    read = AsyncMock()
+    hass, state = _written()
+    _write(hass, _intent(10.0), _options(), mode=mode, state=state, read=read)
+    read.assert_not_called()
+
+
+def test_read_limit_not_called_when_release_closed(monkeypatch):
+    read = AsyncMock()
+    _write(_hass(), _intent(10.0), _options(), read=read)
+    read.assert_not_called()
+
+
+def test_runner_passes_read_limit_and_survives_failure(released, monkeypatch):
+    seen = {}
+
+    async def fake(*args, **kwargs):
+        seen.update(kwargs)
+
+    monkeypatch.setattr(ems_runner, "async_write_ev_limit", fake)
+    coord = _coordinator(_options(ev_charger_entity="sensor.c"), "active")
+    coord.hass.states.get.return_value = SimpleNamespace(
+        attributes={"current_p1": 8, "current_p2": 8, "current_p3": 8}
+    )
+    asyncio.run(_runner(_intent(10.0))._write_ev(coord))
+    assert seen["now"].tzinfo is not None
+    assert asyncio.run(seen["read_limit"]()) == (8.0, 8.0, 8.0)
+    coord.hass.states.get.return_value = SimpleNamespace(attributes={})
+    assert asyncio.run(seen["read_limit"]()) is None
+    coord.hass.states.get.side_effect = RuntimeError
+    monkeypatch.undo()
+    asyncio.run(_runner(_intent(10.0))._write_ev(coord))

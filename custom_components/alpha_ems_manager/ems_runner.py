@@ -37,6 +37,7 @@ from .const import (
     CONF_BOILER_T_MIN_C,
     CONF_BOILER_TEMPERATURE_ENTITY,
     CONF_BOILER_VOLUME_L,
+    CONF_EV_CHARGER_ENTITY,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONF_PV_CURTAIL_SUPPORTED,
     CONF_STEERING,
@@ -966,6 +967,26 @@ def _start_advice(coordinator: Any, prices: Any) -> StartAdvice | None:
         return None
 
 
+async def _read_ev_limit(coordinator: Any) -> tuple[float, float, float] | None:
+    """The charger's present per-phase limit from its configured entity.
+
+    Reads the attributes ``current_p1..3`` of the configured charger entity; when
+    the entity exposes no such limit this returns ``None`` and the write path
+    fails closed. The read-back source awaits the owner's confirmation.
+    """
+    entity_id = ev_options(coordinator).get(CONF_EV_CHARGER_ENTITY)
+    if not isinstance(entity_id, str) or not entity_id:
+        return None
+    state = coordinator.hass.states.get(entity_id)
+    attrs = getattr(state, "attributes", None)
+    if not attrs:
+        return None
+    values = tuple(attrs.get(k) for k in ("current_p1", "current_p2", "current_p3"))
+    if any(v is None for v in values):
+        return None
+    return (float(values[0]), float(values[1]), float(values[2]))
+
+
 @dataclass
 class ShadowRunner:
     """Holds the planner loop, the last outcome and the solve timings."""
@@ -1261,6 +1282,8 @@ class ShadowRunner:
                 control_mode=coordinator.control_mode,
                 state=self.ev_write,
                 context_registry=coordinator.own_contexts,
+                read_limit=lambda: _read_ev_limit(coordinator),
+                now=datetime.now(UTC),
             )
         except Exception:
             _LOGGER.debug("EV write failed", exc_info=True)
