@@ -32,13 +32,14 @@ def _hass(side_effect, features=3):
 async def test_call_arguments():
     hass = _hass(lambda *a, **k: {ENT: {"forecast": _items()}})
     result = await async_fetch_weather(hass, ENT, NOW)
-    hass.services.async_call.assert_awaited_once_with(
+    hass.services.async_call.assert_any_await(
         "weather",
         "get_forecasts",
         {"type": "hourly", "entity_id": ENT},
         blocking=True,
         return_response=True,
     )
+    assert _requested(hass) == ["hourly", "daily"]
     assert result.forecast_type == "hourly"
     assert len(result.points) == 2
     assert result.error is None
@@ -115,19 +116,26 @@ async def test_timeout_error_result(monkeypatch):
 
 
 async def test_timeout_is_shared_across_calls(monkeypatch):
-    # Hourly yields nothing usable, daily hangs: one bound covers both calls.
-    monkeypatch.setattr(weather_source, "FETCH_TIMEOUT_S", 0.05)
-
-    async def respond(domain, service, data, **kwargs):
-        if data["type"] == "daily":
-            await asyncio.Event().wait()
-        return {ENT: {"forecast": []}}
-
-    hass = _hass(respond)
-    result = await asyncio.wait_for(async_fetch_weather(hass, ENT, NOW), 1.0)
+    # Both calls hang: one shared bound ends the whole fetch, not one per call.
+    monkeypatch.setattr(weather_source, "FETCH_TIMEOUT_S", 0.2)
+    hass = _hass(_hang_for({"hourly", "daily"}))
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+    result = await asyncio.wait_for(async_fetch_weather(hass, ENT, NOW), 5.0)
+    assert loop.time() - start < 0.35
     assert result.error == "timeout"
     assert result.points == ()
+    assert _requested(hass) == ["hourly"]
+
+
+async def test_timeout_keeps_hourly_points(monkeypatch):
+    monkeypatch.setattr(weather_source, "FETCH_TIMEOUT_S", 0.05)
+    hass = _hass(_hang_for({"daily"}))
+    result = await async_fetch_weather(hass, ENT, NOW)
     assert _requested(hass) == ["hourly", "daily"]
+    assert result.error == "timeout"
+    assert result.forecast_type == "hourly"
+    assert len(result.points) == 2
 
 
 async def test_hourly_skipped_without_feature():

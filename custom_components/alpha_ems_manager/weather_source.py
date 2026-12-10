@@ -54,7 +54,10 @@ async def _get_forecasts(
 async def async_fetch_weather(
     hass: HomeAssistant, entity_id: str, now: datetime
 ) -> WeatherFetch:
-    """Fetch the forecast of one weather entity; hourly, else daily.
+    """Fetch the forecast of one weather entity: every advertised series.
+
+    Hourly is requested first, then daily. The result carries the hourly points
+    when there are any, else the daily ones (``forecast_type`` names the series).
 
     Series the entity does not advertise (``supported_features``) are skipped;
     skipping one is not an error, skipping both gives ``no_forecast_features``
@@ -96,10 +99,13 @@ async def async_fetch_weather(
                     )
                     error = type(exc).__name__
                     continue
-                if points:
-                    collected, collected_type, error = points, forecast_type, None
-                    break
-                error = "NoUsablePoints"
+                if not points:
+                    error = error or "NoUsablePoints"
+                    continue
+                if not collected:
+                    collected, collected_type = points, forecast_type
     except TimeoutError:
         return WeatherFetch(entity_id, collected_type, now, collected, "timeout")
-    return WeatherFetch(entity_id, collected_type, now, collected, error)
+    return WeatherFetch(
+        entity_id, collected_type, now, collected, None if collected else error
+    )
