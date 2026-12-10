@@ -8650,7 +8650,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if (
                 self._plan is None
                 and self._carried is None
-                and self._owned_run_id() is None
+                and not self._owned_run_id()
             ):
                 return
             snapshot = read_snapshot(self.hass, options=self._schedule_options)
