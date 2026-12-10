@@ -238,3 +238,55 @@ def test_snapshot_reads_learned_battery_from_the_coordinator():
     ) == (30.0, 0.9, 9.5)
     none = b.snapshot_from_coordinator(SimpleNamespace(learned_battery=None), NOW)
     assert none.battery_standby_w is None
+
+
+@pytest.mark.parametrize(
+    ("option", "steering", "expected"),
+    [
+        (False, "legacy_dp", False),
+        (False, "ems_lp", False),
+        (True, "legacy_dp", True),
+        (True, "alphaess_own", True),
+        (True, "ems_lp", False),
+        (True, "bogus", True),
+    ],
+)
+def test_curtail_follows_option_and_steering(option, steering, expected):
+    snap = _snap(pv_curtail_supported=option, steering=steering)
+    r = b.build_problem_inputs(snap)
+    assert r.inputs.problem.inverter.curtail_supported is expected
+
+
+def test_curtail_defaults_off_for_existing_constructions():
+    r = b.build_problem_inputs(_snap())
+    assert r.inputs.problem.inverter.curtail_supported is False
+
+
+def test_snapshot_reads_curtail_option_from_entry_options():
+    entry = SimpleNamespace(
+        data={}, options={"pv_curtail_supported": True, "steering": "legacy_dp"}
+    )
+    snap = b.snapshot_from_coordinator(SimpleNamespace(entry=entry), NOW)
+    assert snap.pv_curtail_supported is True
+    assert snap.steering == "legacy_dp"
+    bare = b.snapshot_from_coordinator(SimpleNamespace(), NOW)
+    assert bare.pv_curtail_supported is False
+    assert bare.steering == "legacy_dp"
+
+
+def test_legacy_dp_never_reads_the_option():
+    import pathlib
+
+    root = pathlib.Path(b.__file__).parent
+    readers = {
+        p.name
+        for p in root.rglob("*.py")
+        if "CONF_PV_CURTAIL_SUPPORTED" in p.read_text()
+        or "pv_curtail_supported" in p.read_text()
+    }
+    assert readers <= {
+        "const.py",
+        "config_flow.py",
+        "ems_bridge.py",
+        "ems_runner.py",
+    }

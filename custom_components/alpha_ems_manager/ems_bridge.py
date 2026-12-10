@@ -24,10 +24,14 @@ from typing import Any
 
 from .const import (
     BATTERY_MAX_SOC_PERCENT,
+    CONF_PV_CURTAIL_SUPPORTED,
+    CONF_STEERING,
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
+    DEFAULT_STEERING,
 )
 from .ems.assets.battery import BatterySpec, EfficiencyBand
 from .ems.assets.pv import InverterSpec
+from .ems.execution.steering import Steering, parse_steering
 from .ems.execution.translate import ACTION_CHARGE, RowSpec
 from .ems.forecast.battery_learn import (
     CAPACITY_FRAC_RANGE,
@@ -81,6 +85,10 @@ class BridgeSnapshot:
     battery_standby_w: float | None = None
     battery_round_trip_learned: float | None = None
     battery_capacity_learned_kwh: float | None = None
+    # Shadow-LP only: the PV-curtail option and the steering mode it depends on.
+    # Off/legacy defaults keep every existing construction unchanged.
+    pv_curtail_supported: bool = False
+    steering: str = DEFAULT_STEERING
 
 
 @dataclass(frozen=True)
@@ -226,7 +234,7 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
         load_kwh=load,
         pv_kwh=pv,
         battery=battery,
-        inverter=InverterSpec(max_ac_kw=ac, curtail_supported=False),
+        inverter=InverterSpec(max_ac_kw=ac, curtail_supported=_curtail_allowed(snap)),
         soc0_kwh=soc,
         max_export_kw=snap.max_export_kw,
     )
@@ -249,11 +257,33 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
     )
 
 
+def _curtail_allowed(snap: BridgeSnapshot) -> bool:
+    """Curtailment is planned only when the option is on and the LP is not live.
+
+    With ``ems_lp`` steering the plan is executed, and no executable curtail
+    command exists, so the LP must not plan one; the option is then ignored.
+    """
+    return (
+        snap.pv_curtail_supported is True
+        and parse_steering(snap.steering) is not Steering.EMS_LP
+    )
+
+
 def _off(series: ForecastSeries, start: datetime) -> int:
     s = _utc(series.start)
     if s is None:
         return len(series.p50)
     return max(0, (start - s) // STEP) if start >= s else 10**9
+
+
+def entry_options(coordinator: Any) -> dict[str, Any]:
+    """The entry's data and options merged (options win); unusable reads as empty."""
+    entry = getattr(coordinator, "entry", None)
+    try:
+        merged = {**(entry.data or {}), **(entry.options or {})}
+    except Exception:
+        return {}
+    return merged
 
 
 # Attribute names read from the coordinator (all optional, read-only).
@@ -268,6 +298,7 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         return getattr(coordinator, name, default)
 
     learned = g("learned_battery")
+    options = entry_options(coordinator)
     return BridgeSnapshot(
         now=now,
         battery_standby_w=getattr(learned, "standby_w", None),
@@ -289,6 +320,8 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         tariff=g("tariff_rules"),
         inverter_max_ac_kw=g("inverter_max_ac_kw"),
         max_export_kw=g("max_export_kw"),
+        pv_curtail_supported=options.get(CONF_PV_CURTAIL_SUPPORTED, False) is True,
+        steering=str(parse_steering(options.get(CONF_STEERING))),
     )
 
 

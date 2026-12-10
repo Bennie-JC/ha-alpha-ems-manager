@@ -75,6 +75,7 @@ from .const import (
     CONF_MINIMUM_TRADE_GAIN_EUR,
     CONF_NAME,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
+    CONF_PV_CURTAIL_SUPPORTED,
     CONF_PV_POWER_ENTITY,
     CONF_SELECTED_SOLCAST_SITE_IDS,
     CONF_SOLCAST_ENTRY_ID,
@@ -104,6 +105,7 @@ from .const import (
     DEFAULT_GRID_POWER_SIGN,
     DEFAULT_INSTANCE_NAME,
     DEFAULT_MINIMUM_TRADE_GAIN_EUR,
+    DEFAULT_PV_CURTAIL_SUPPORTED,
     DEFAULT_STEERING,
     DEFAULT_TARIFF_RULES_FROM,
     DOMAIN,
@@ -299,6 +301,12 @@ def _control_schema(
                 CONF_STEERING,
                 default=current(CONF_STEERING, DEFAULT_STEERING),
             ): _sign_selector(STEERING_OPTIONS, "steering"),
+            vol.Required(
+                CONF_PV_CURTAIL_SUPPORTED,
+                default=bool(
+                    current(CONF_PV_CURTAIL_SUPPORTED, DEFAULT_PV_CURTAIL_SUPPORTED)
+                ),
+            ): selector.BooleanSelector(),
         }
     )
 
