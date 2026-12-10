@@ -71,10 +71,11 @@ def test_only_heavy_is_sharded():
 
 def test_job_conditions():
     jobs = _load()["jobs"]
-    assert jobs["hassfest"]["if"] == "needs.impact.outputs.code == 'true'"
-    assert jobs["hacs"]["if"] == "needs.impact.outputs.code == 'true'"
-    assert jobs["twin"]["if"] == "needs.impact.outputs.twin == 'true'"
-    assert jobs["targeted"]["if"] == "needs.impact.outputs.tests != ''"
+    not_labeled = "github.event.action != 'labeled' && "
+    assert jobs["hassfest"]["if"] == not_labeled + "needs.impact.outputs.code == 'true'"
+    assert jobs["hacs"]["if"] == not_labeled + "needs.impact.outputs.code == 'true'"
+    assert jobs["twin"]["if"] == not_labeled + "needs.impact.outputs.twin == 'true'"
+    assert jobs["targeted"]["if"] == not_labeled + "needs.impact.outputs.tests != ''"
     assert set(jobs["targeted"]["needs"]) == {"impact", "lint"}
 
 
@@ -251,7 +252,8 @@ def test_smoke_triggers_and_permissions():
 
 LEGS = ("smoke-py313", "smoke-py314", "smoke-ha-core")
 LEG_CONDITION = (
-    "needs.impact.outputs.relevant == 'true' || "
+    "(github.event.action != 'labeled' && "
+    "needs.impact.outputs.relevant == 'true') || "
     "contains(github.event.pull_request.labels.*.name, 'ci:heavy')"
 )
 HA_IMAGE_RE = r"ghcr\.io/home-assistant/home-assistant:2026\.11\.\d+"
@@ -281,13 +283,12 @@ def test_no_job_has_a_matrix_and_every_job_has_a_timeout():
         assert "timeout-minutes" in job, name
 
 
-def test_smoke_legs_run_on_relevant_for_every_event_plus_heavy_label():
+def test_smoke_legs_skip_label_events_unless_heavy_label():
     jobs = _smoke_wf()["jobs"]
     for leg in LEGS:
         cond = jobs[leg]["if"]
         assert cond == LEG_CONDITION
-        # No label-event restriction: a `labeled` run still runs relevant legs.
-        assert "github.event.action" not in cond
+        # A `labeled` event runs the legs only through the ci:heavy PR label.
         assert "github.event.label" not in cond
 
 
@@ -365,35 +366,115 @@ def test_smoke_gate_job():
     assert '[ "$IMPACT" = "success" ] ||' in run
     assert '[ "$RELEVANT" = "true" ] && [ "$r" != "success" ]' in run
     assert '"$r" = "cancelled"' in run
+    assert env["EVENT_ACTION"] == "${{ github.event.action }}"
+    assert env["HEAVY"] == (
+        "${{ contains(github.event.pull_request.labels.*.name, 'ci:heavy') }}"
+    )
+    assert "github.event.label" not in str(step)
+    assert (
+        '[ "$r" = "skipped" ] && [ "$EVENT_ACTION" = "labeled" ] '
+        '&& [ "$HEAVY" != "true" ]'
+    ) in run
 
 
-def _gate_passes(impact: str, relevant: str, legs: list[str]) -> bool:
+def _gate_passes(
+    impact: str,
+    relevant: str,
+    legs: list[str],
+    action: str = "synchronize",
+    heavy: str = "false",
+) -> bool:
     run = _smoke_wf()["jobs"]["gate"]["steps"][0]["run"]
     env = {
         "IMPACT": impact,
         "RELEVANT": relevant,
         "LEGS": " ".join(legs),
+        "EVENT_ACTION": action,
+        "HEAVY": heavy,
         "PATH": os.environ["PATH"],
     }
     return subprocess.run(["bash", "-c", run], env=env).returncode == 0
 
 
 @pytest.mark.parametrize(
-    ("impact", "relevant", "legs", "ok"),
+    ("impact", "relevant", "legs", "ok", "action", "heavy"),
     [
-        ("success", "false", ["skipped"] * 3, True),
-        ("success", "true", ["success"] * 3, True),
-        ("success", "true", ["success", "skipped", "success"], False),
-        ("success", "true", ["skipped"] * 3, False),
-        ("success", "true", ["success", "success", "failure"], False),
-        ("success", "true", ["cancelled", "success", "success"], False),
-        ("success", "false", ["success", "failure", "skipped"], False),
-        ("failure", "false", ["skipped"] * 3, False),
-        ("cancelled", "", ["skipped"] * 3, False),
+        ("success", "false", ["skipped"] * 3, True, "synchronize", "false"),
+        ("success", "true", ["success"] * 3, True, "synchronize", "false"),
+        (
+            "success",
+            "true",
+            ["success", "skipped", "success"],
+            False,
+            "synchronize",
+            "false",
+        ),
+        ("success", "true", ["skipped"] * 3, False, "synchronize", "false"),
+        (
+            "success",
+            "true",
+            ["success", "success", "failure"],
+            False,
+            "synchronize",
+            "false",
+        ),
+        (
+            "success",
+            "true",
+            ["cancelled", "success", "success"],
+            False,
+            "synchronize",
+            "false",
+        ),
+        (
+            "success",
+            "false",
+            ["success", "failure", "skipped"],
+            False,
+            "synchronize",
+            "false",
+        ),
+        ("failure", "false", ["skipped"] * 3, False, "synchronize", "false"),
+        ("cancelled", "", ["skipped"] * 3, False, "synchronize", "false"),
+        ("success", "true", ["skipped"] * 3, True, "labeled", "false"),
+        (
+            "success",
+            "true",
+            ["success", "skipped", "success"],
+            True,
+            "labeled",
+            "false",
+        ),
+        (
+            "success",
+            "true",
+            ["skipped", "success", "success"],
+            False,
+            "labeled",
+            "true",
+        ),
+        ("success", "true", ["skipped"] * 3, False, "opened", "false"),
+        ("success", "true", ["skipped"] * 3, False, "reopened", "true"),
+        (
+            "success",
+            "true",
+            ["skipped", "failure", "skipped"],
+            False,
+            "labeled",
+            "false",
+        ),
+        (
+            "success",
+            "true",
+            ["cancelled", "skipped", "skipped"],
+            False,
+            "labeled",
+            "false",
+        ),
     ],
 )
-def test_smoke_gate_pass_rule(impact, relevant, legs, ok):
-    assert _gate_passes(impact, relevant, legs) is ok
+def test_smoke_gate_pass_rule(impact, relevant, legs, ok, action, heavy):
+    assert _gate_passes(impact, relevant, legs, action, heavy) is ok
 
 
 def test_smoke_gate_uses_the_w14_runs_on_guard():

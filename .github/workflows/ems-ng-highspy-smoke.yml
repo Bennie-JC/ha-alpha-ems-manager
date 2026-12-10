@@ -7,13 +7,15 @@ name: EMS NG HiGHS smoke (aarch64 musl)
 # in manifest.json; if it cannot be installed Home Assistant refuses to load the
 # whole integration, so this smoke is the only proof that it installs.
 #
-# The legs run whenever the impact job finds a relevant change (any event type,
-# also `labeled`); the ci:heavy label additionally forces them. workflow_dispatch
-# and pushes to the nightly branch always run them.
+# The legs run whenever the impact job finds a relevant change, except on a
+# `labeled` event: a label event does not re-run them on a head that already had
+# its smoke run, unless the PR carries ci:heavy (which forces them on every
+# event). workflow_dispatch and pushes to the nightly branch always run them.
 #
 # "HiGHS smoke gate" is the one result to look at: it is red when impact did not
 # succeed, or when the change is relevant and any leg did not succeed (skipped,
-# cancelled or failed). The orchestrator's merge train and merge guard only merge
+# cancelled or failed). Skipped legs are accepted only on a `labeled` event of a
+# PR without ci:heavy. The orchestrator's merge train and merge guard only merge
 # a PR whose checks on the head are all green, so a red gate blocks the merge
 # without a branch-protection change.
 on:
@@ -60,7 +62,7 @@ jobs:
   smoke-py313:
     name: HiGHS smoke (aarch64 musl, 3.13)
     needs: impact
-    if: needs.impact.outputs.relevant == 'true' || contains(github.event.pull_request.labels.*.name, 'ci:heavy')
+    if: (github.event.action != 'labeled' && needs.impact.outputs.relevant == 'true') || contains(github.event.pull_request.labels.*.name, 'ci:heavy')
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     steps:
@@ -85,7 +87,7 @@ jobs:
   smoke-py314:
     name: HiGHS smoke (aarch64 musl, 3.14)
     needs: impact
-    if: needs.impact.outputs.relevant == 'true' || contains(github.event.pull_request.labels.*.name, 'ci:heavy')
+    if: (github.event.action != 'labeled' && needs.impact.outputs.relevant == 'true') || contains(github.event.pull_request.labels.*.name, 'ci:heavy')
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     steps:
@@ -110,7 +112,7 @@ jobs:
   smoke-ha-core:
     name: HiGHS smoke (HA core 2026.11, aarch64 musl)
     needs: impact
-    if: needs.impact.outputs.relevant == 'true' || contains(github.event.pull_request.labels.*.name, 'ci:heavy')
+    if: (github.event.action != 'labeled' && needs.impact.outputs.relevant == 'true') || contains(github.event.pull_request.labels.*.name, 'ci:heavy')
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     env:
@@ -159,10 +161,13 @@ jobs:
           IMPACT: ${{ needs.impact.result }}
           RELEVANT: ${{ needs.impact.outputs.relevant }}
           LEGS: ${{ needs.smoke-py313.result }} ${{ needs.smoke-py314.result }} ${{ needs.smoke-ha-core.result }}
+          EVENT_ACTION: ${{ github.event.action }}
+          HEAVY: ${{ contains(github.event.pull_request.labels.*.name, 'ci:heavy') }}
         run: |
-          echo "impact=$IMPACT relevant=$RELEVANT legs=$LEGS"
+          echo "impact=$IMPACT relevant=$RELEVANT legs=$LEGS action=$EVENT_ACTION heavy=$HEAVY"
           [ "$IMPACT" = "success" ] || { echo "impact did not succeed"; exit 1; }
           for r in $LEGS; do
             if [ "$r" = "failure" ] || [ "$r" = "cancelled" ]; then echo "a leg ended $r"; exit 1; fi
+            if [ "$RELEVANT" = "true" ] && [ "$r" = "skipped" ] && [ "$EVENT_ACTION" = "labeled" ] && [ "$HEAVY" != "true" ]; then continue; fi
             if [ "$RELEVANT" = "true" ] && [ "$r" != "success" ]; then echo "a leg ended $r on a relevant change"; exit 1; fi
           done
