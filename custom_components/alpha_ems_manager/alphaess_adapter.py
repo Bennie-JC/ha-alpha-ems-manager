@@ -71,6 +71,7 @@ from .const import (
 )
 from .execution import instant_of
 from .normalization import parse_numeric
+from .own_context import OwnContextRegistry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -566,7 +567,11 @@ def steps_outside_capability(steps: tuple[CommandStep, ...]) -> tuple[str, ...]:
 
 
 async def async_execute(
-    hass: HomeAssistant, steps: tuple[CommandStep, ...], *, intent: str | None = None
+    hass: HomeAssistant,
+    steps: tuple[CommandStep, ...],
+    *,
+    intent: str | None = None,
+    context_registry: OwnContextRegistry | None = None,
 ) -> int:
     """Send a planned command, and return how many steps were sent.
 
@@ -618,7 +623,18 @@ async def async_execute(
             data["value"] = step.value
         if step.option is not None:
             data["option"] = step.option
-        await hass.services.async_call(step.domain, step.service, data, blocking=True)
+        if context_registry is None:
+            await hass.services.async_call(
+                step.domain, step.service, data, blocking=True
+            )
+        else:
+            await hass.services.async_call(
+                step.domain,
+                step.service,
+                data,
+                blocking=True,
+                context=context_registry.new_context(),
+            )
         sent += 1
     _LOGGER.debug("Control command sent as %d steps", sent)
     return sent
