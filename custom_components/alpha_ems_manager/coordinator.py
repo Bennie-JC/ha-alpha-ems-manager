@@ -145,7 +145,9 @@ from .const import (
     CONF_ENERGY_TAX_EUR_KWH,
     CONF_ENERGY_TAX_TABLE,
     CONF_EV_POWER_ENTITY,
+    CONF_EXPORT_FLOOR_EUR_KWH,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
+    CONF_FEED_IN_FEE_EUR_KWH,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
@@ -154,9 +156,15 @@ from .const import (
     CONF_GRID_POWER_SIGN,
     CONF_HAS_PV,
     CONF_HOUSE_LOAD_ENTITY,
+    CONF_MAX_EXPORT_KW,
     CONF_MINIMUM_TRADE_GAIN_EUR,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
     CONF_PV_POWER_ENTITY,
+    CONF_SCHEDULE_CHARGE_START,
+    CONF_SCHEDULE_CHARGE_STOP,
+    CONF_SCHEDULE_DISCHARGE_START,
+    CONF_SCHEDULE_DISCHARGE_STOP,
+    CONF_SCHEDULE_ENABLED,
     CONF_SELECTED_SOLCAST_SITE_IDS,
     CONF_SOLCAST_ENTRY_ID,
     CONF_TARIFF_RULES_FROM,
@@ -458,6 +466,8 @@ from .ems.forecast.load import (
 )
 from .ems.forecast.state import LearnedState
 from .ems.insight.snapshot import build_snapshot
+from .ems.tariffs import options_from_config, priced_intervals
+from .ems_bridge import entry_options
 from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
 from .ems_insight_inputs import capture_day_prices
 from .ems_ledger_store import LedgerStore
@@ -468,6 +478,7 @@ from .ems_runner import (
     RefreshView,
     ShadowRunner,
     ev_options,
+    observed_outdoor_c,
 )
 from .ems_runtime import (
     EmsHooks,
@@ -477,6 +488,7 @@ from .ems_runtime import (
     learn_battery,
     live_targets,
     persist_learned,
+    record_outdoor,
     register_finalised_quarter,
     run_shadow,
     schedule_battery_learning,
@@ -497,7 +509,7 @@ from .ems_runtime.roles import (
     role_entities,
     sample_roles,
 )
-from .ems_store import EmsLearnedStore
+from .ems_store import EmsLearnedStore, EvWriteStore
 from .energy_balance import (
     COHERENCE_UNKNOWN,
     OUTCOME_SKIPPED_INCOHERENT,
@@ -672,6 +684,11 @@ class _PlanAuthority:
 #: same series the decision saw. Bounded because these records are written every
 #: refresh and kept for a year.
 _RECORD_HEAD_INTERVALS = 8
+# LP target intent -> lifecycle class; any other intent stays unclassified.
+_LP_CLASSIFICATION_BY_INTENT: dict[str, str] = {
+    EXECUTION_INTENT_GRID_CHARGE: LIFECYCLE_CLASS_ECONOMIC_BUY,
+    EXECUTION_INTENT_NET_EXPORT: LIFECYCLE_CLASS_ECONOMIC_EXPORT,
+}
 
 
 def _price_text(value: float | None) -> str:
@@ -950,7 +967,11 @@ class SourceConfig:
     tariff_rules_from: str = ""
     energy_tax_eur_kwh: float | None = None
     export_tax_refund_eur_kwh: float | None = None
+    export_floor_eur_kwh: float | None = None
+    feed_in_fee_eur_kwh: float | None = None
     energy_tax_table: str = ""
+    #: Site export limit in kW at the meter; ``None`` means no limit.
+    max_export_kw: float | None = None
 
     @classmethod
     def from_entry(cls, entry: ConfigEntry) -> SourceConfig:
@@ -962,6 +983,11 @@ class SourceConfig:
 
         def value(key: str, default: Any = None) -> Any:
             return entry.options.get(key, entry.data.get(key, default))
+
+        # A negative or non-numeric limit reads as "no limit".
+        export_limit = _optional_number(value(CONF_MAX_EXPORT_KW))
+        if export_limit is not None and export_limit < 0:
+            export_limit = None
 
         return cls(
             house_load_entity=value(CONF_HOUSE_LOAD_ENTITY, ""),
@@ -1048,7 +1074,10 @@ class SourceConfig:
             export_tax_refund_eur_kwh=_optional_number(
                 value(CONF_EXPORT_TAX_REFUND_EUR_KWH)
             ),
+            export_floor_eur_kwh=_optional_number(value(CONF_EXPORT_FLOOR_EUR_KWH)),
+            feed_in_fee_eur_kwh=_optional_number(value(CONF_FEED_IN_FEE_EUR_KWH)),
             energy_tax_table=str(value(CONF_ENERGY_TAX_TABLE) or ""),
+            max_export_kw=export_limit,
         )
 
 
@@ -1921,6 +1950,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_interval=None,
         )
         self.entry = entry
+        #: The inverter time-schedule options. An options change reloads the entry,
+        #: so building them here covers setup and every options update.
+        self._schedule_options: dict[str, Any] = {
+            key: entry.options.get(key)
+            for key in (
+                CONF_SCHEDULE_ENABLED,
+                CONF_SCHEDULE_CHARGE_START,
+                CONF_SCHEDULE_CHARGE_STOP,
+                CONF_SCHEDULE_DISCHARGE_START,
+                CONF_SCHEDULE_DISCHARGE_STOP,
+            )
+        }
         #: Context ids of the integration's own battery and charger writes.
         self.own_contexts = OwnContextRegistry()
         self.battery_owner = BatteryOwner()
@@ -1987,6 +2028,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         #: Learned EMS-NG state and its store; both are assigned at setup.
         self.ems_store: EmsLearnedStore | None = None
+        self.ev_write_store: EvWriteStore | None = None
         self.ems_learned: LearnedState = LearnedState()
         # Legacy baseline P50 per quarter start (UTC) as issued; lets a closed
         # quarter teach the EMS-NG load learner. Lost on restart, never guessed.
@@ -3062,7 +3104,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         if self._arm_open is None:
             return
-        self._observe_arm(read_snapshot(self.hass), dt_util.now())
+        self._observe_arm(
+            read_snapshot(self.hass, options=self._schedule_options), dt_util.now()
+        )
 
     @callback
     def _handle_hass_started(self, _hass: HomeAssistant) -> None:
@@ -3184,7 +3228,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._accrue_quarter_progress(now)
         quarter = self._quarter
         run = self._carried
-        snapshot = read_snapshot(self.hass)
+        snapshot = read_snapshot(self.hass, options=self._schedule_options)
         self._record_dispatch_start_sample(snapshot, now, cadence=CADENCE_PHYSICAL_TICK)
         self._observe_arm(snapshot, now)
 
@@ -4071,8 +4115,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     0.0 if intent is None else max(0.0, float(intent.average_power_kw))
                 ),
                 inverter_max_discharge_kw=max_discharge_kw,
-                # No configured site export limit exists in this integration, so
-                # this bound is genuinely unconstrained rather than defaulted.
+                # Deliberately None: this compares battery power with a meter-side
+                # limit, which differ while the house consumes. The configured
+                # ``max_export_kw`` is enforced in the ``decide_export`` clamp
+                # (see ``_export_limits``), which converts it to battery power.
                 site_export_limit_kw=None,
                 tick_cap_kw=(
                     None
@@ -7837,11 +7883,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return {
             "max_discharge_kw": max_discharge_kw,
             "reserve_headroom_kwh": reserve_headroom_kwh,
-            # **No configured site export limit exists in this integration**, so
-            # this clamp is genuinely unconstrained rather than defaulted to a
-            # number nobody chose. Stated here so a reader does not assume the
-            # slot is enforcing something.
-            "grid_export_limit_kw": None,
+            # The configured site export limit (meter side, ``None`` when unset),
+            # the same one the LP planned with. ``decide_export`` converts it to a
+            # battery-side bound with the live house load and PV.
+            "grid_export_limit_kw": self.config.max_export_kw,
         }
 
     @callback
@@ -8098,13 +8143,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     @callback
     def _apply_lp_campaign_classifications(self) -> None:
-        """Classify the LP's charge campaigns ``economic_buy``, after the legacy pass.
+        """Classify the LP's campaigns by intent, after the legacy pass.
 
         ``_classify_campaigns`` replaces ``_campaign_classifications`` from the
         legacy Stage A outcome every refresh and knows nothing of an LP target, so
         this runs after it on the LP publish path and adds the LP ids on top. LP rows
-        carry no safety or coverage marker, so every LP charge campaign is an
-        economic buy of its planned energy. The entry of the open campaign is kept
+        carry no safety or coverage marker, so a ``grid_charge`` campaign is an
+        economic buy of its planned energy and a ``net_export`` campaign is an
+        economic export of its planned meter energy; any other intent is left
+        unclassified. The entry of the open campaign is kept
         for as long as it is open, so its ``removed`` still reads ``economic_buy``
         after the target is gone.
         """
@@ -8116,9 +8163,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 campaign_id, str
             ):
                 continue
+            classification = _LP_CLASSIFICATION_BY_INTENT.get(target.get("intent"))
+            if classification is None:
+                continue
             live.add(campaign_id)
+            if classification == LIFECYCLE_CLASS_ECONOMIC_EXPORT:
+                held[campaign_id] = {
+                    "classification": classification,
+                    "grid_export_kwh": round(
+                        float(target.get("grid_target_kwh") or 0.0), 4
+                    ),
+                }
+                continue
             held[campaign_id] = {
-                "classification": LIFECYCLE_CLASS_ECONOMIC_BUY,
+                "classification": classification,
                 "safety_buy_kwh": 0.0,
                 "coverage_buy_kwh": 0.0,
                 "economic_buy_kwh": round(
@@ -8476,6 +8534,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Close the finished quarter and refresh the derived values."""
         self._sample(dt_util.as_local(now))
         self._step_battery_owner(reading=False)
+        record_outdoor(self, now, observed_outdoor_c(self, entry_options(self)))
         self.hass.async_create_task(self.async_request_refresh())
 
     def _battery_owner_sources(self) -> frozenset[str]:
@@ -9951,7 +10010,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         not -- the common case, and every refresh after the first -- nothing is read
         further and nothing is written.
         """
-        snapshot = read_snapshot(self.hass)
+        snapshot = read_snapshot(self.hass, options=self._schedule_options)
         # **One construction of the evidence, shared by every reader.** A second
         # copy here would be a second place the signed readback could be
         # forgotten -- which is exactly how the degraded state became unreachable
@@ -11762,7 +11821,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if arm is None or arm.get("claim_id") != claim:
             self._arm_observe_left = 0
             return
-        self._observe_arm(read_snapshot(self.hass), dt_util.now())
+        self._observe_arm(
+            read_snapshot(self.hass, options=self._schedule_options), dt_util.now()
+        )
         if self._arm_open is None or self._arm_open.get("claim_id") != claim:
             self._arm_observe_left = 0
             return
@@ -14066,10 +14127,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if forecast is not None:
             buy: list[float | None] = [None] * count
             sell: list[float | None] = [None] * count
-            for interval in forecast.intervals:
-                if 0 <= interval.index < count:
-                    buy[interval.index] = interval.import_price_eur_kwh
-                    sell[interval.index] = interval.export_price_eur_kwh
+            # Priced like the LP when tariff options are set; otherwise the
+            # forecast's own final prices (the adapter is the identity).
+            placed = [i for i in forecast.intervals if 0 <= i.index < count]
+            priced_buy, priced_sell = priced_intervals(
+                [i.market_price_eur_kwh for i in placed],
+                [i.start_utc for i in placed],
+                options_from_config(self.config),
+                dt_util.get_default_time_zone(),
+                [i.import_price_eur_kwh for i in placed],
+                [i.export_price_eur_kwh for i in placed],
+            )
+            for interval, b, s in zip(placed, priced_buy, priced_sell, strict=True):
+                buy[interval.index] = b
+                sell[interval.index] = s
             return buy, sell, PRICE_BASIS_LIVE_FORECAST
 
         snapshot = self.history.latest_price_snapshot(day)
@@ -14289,6 +14360,30 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return None, ACCOUNTING_UNAVAILABLE_NO_POSITION_VALUE, persisted, valued_at
         return current - float(persisted), None, persisted, valued_at
 
+    def _accounting_prices_at(self, now: datetime) -> tuple[float | None, float | None]:
+        """``current_prices(now)`` priced like the LP when options are set.
+
+        Falls back to the ``current_prices`` pair without options, without an
+        interval at ``now`` or when the interval has no market price.
+        """
+        buy, sell = self.current_prices(now)
+        options = options_from_config(self.config)
+        if options is None:
+            return buy, sell
+        for forecast in self.price_forecasts.values():
+            interval = forecast.interval_at(now)
+            if interval is not None:
+                priced_buy, priced_sell = priced_intervals(
+                    [interval.market_price_eur_kwh],
+                    [interval.start_utc],
+                    options,
+                    dt_util.get_default_time_zone(),
+                    [buy],
+                    [sell],
+                )
+                return priced_buy[0], priced_sell[0]
+        return buy, sell
+
     @callback
     def _open_quarter_value_eur(
         self, now: datetime
@@ -14314,7 +14409,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             or self._pv_accumulator is None
         ):
             return None, None
-        buy, sell = self.current_prices(now)
+        buy, sell = self._accounting_prices_at(now)
         house = self._accumulator.open_energy_kwh
         flexible = (
             0.0
@@ -14613,11 +14708,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         instant nobody priced yields an unknown rather than a neighbour's figure.
         """
         by_start: dict[datetime, IntervalPrice] = {}
+        options = options_from_config(self.config)
         for forecast in price_forecasts.values():
-            for interval in forecast.intervals:
+            intervals = list(forecast.intervals)
+            priced_buy, priced_sell = priced_intervals(
+                [i.market_price_eur_kwh for i in intervals],
+                [i.start_utc for i in intervals],
+                options,
+                tz,
+                [i.import_price_eur_kwh for i in intervals],
+                [i.export_price_eur_kwh for i in intervals],
+            )
+            for interval, b, s in zip(intervals, priced_buy, priced_sell, strict=True):
                 by_start[interval.start_utc] = IntervalPrice(
-                    import_eur_kwh=interval.import_price_eur_kwh,
-                    export_eur_kwh=interval.export_price_eur_kwh,
+                    import_eur_kwh=b, export_eur_kwh=s
                 )
 
         aligned: list[IntervalPrice] = []
@@ -15003,6 +15107,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             flags.append(PV_FLAG_SOURCE_CORRECTION_CHANGED)
         return tuple(flags)
 
+    @property
+    def inverter_max_ac_kw(self) -> float | None:
+        """The vendor inverter AC limit in kW, or ``None`` without the helper."""
+        return self._inverter_ac_limit_kw()
+
     @callback
     def _inverter_ac_limit_kw(self) -> float | None:
         """Return the inverter's configured AC limit, in kW, or ``None``.
@@ -15102,7 +15211,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return False, PV_ABSORPTION_STATE_UNREADABLE
         if capability.unavailable:
             return False, PV_ABSORPTION_STATE_UNREADABLE
-        if read_snapshot(self.hass).dispatch_active:
+        if read_snapshot(self.hass, options=self._schedule_options).dispatch_active:
             return False, PV_ABSORPTION_DISPATCH_ACTIVE
         if capability.missing or not capability.feature_flags_present:
             # No suppressing feature exists here, so ordinary self-consumption
@@ -15644,7 +15753,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         never. The register is still what ownership and the dead-man read; it is
         not what tells us our own write landed.
         """
-        snapshot = read_snapshot(self.hass)
+        snapshot = read_snapshot(self.hass, options=self._schedule_options)
         if verify == EXECUTION_VERIFY_MARKER_ON:
             return snapshot.owner_marker is True
         if verify == EXECUTION_VERIFY_NO_FAMILY_ACTIVE:
@@ -16079,7 +16188,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return self._off_report(now)
 
         capability = discover(self.hass)
-        snapshot = read_snapshot(self.hass)
+        snapshot = read_snapshot(self.hass, options=self._schedule_options)
         # One snapshot for the whole evaluation, so the gate cannot see a
         # different world halfway through deciding.
         flows_now = self.read_flows()

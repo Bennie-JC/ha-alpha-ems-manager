@@ -609,7 +609,7 @@ def test_the_probe_adds_no_second_cadence() -> None:
 
     source = inspect.getsource(module)
 
-    assert source.count("read_snapshot(self.hass)") == 7
+    assert source.count("read_snapshot(self.hass, options=self._schedule_options)") == 7
 
 
 async def test_the_probe_is_bounded(

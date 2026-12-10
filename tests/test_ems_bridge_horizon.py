@@ -1,0 +1,161 @@
+"""The 96 h planning horizon: flag off is unchanged, flag on adds a fallback."""
+
+from __future__ import annotations
+
+import dataclasses
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+import voluptuous as vol
+from homeassistant.core import HomeAssistant
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.alpha_ems_manager import ems_bridge as b
+from custom_components.alpha_ems_manager.const import (
+    CONF_HORIZON_EXTENDED_ENABLED,
+    DEFAULT_HORIZON_EXTENDED_ENABLED,
+)
+from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
+
+from .test_config_flow import open_options
+
+T0 = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+
+
+def _fc(n: int, v: float) -> ForecastSeries:
+    p = (v,) * n
+    return ForecastSeries(T0, T0, 15, p, p, p)
+
+
+def _snap(n: int = 384, **kw: Any) -> b.BridgeSnapshot:
+    base = {
+        "now": T0,
+        "soc_kwh": 5.0,
+        "battery_capacity_kwh": 10.0,
+        "battery_min_soc_percent": 10.0,
+        "battery_max_charge_kw": 5.0,
+        "battery_max_discharge_kw": 5.0,
+        "battery_round_trip_efficiency_percent": 90.0,
+        "prices_start": T0,
+        "import_prices": (0.3,) * n,
+        "export_prices": (0.1,) * n,
+        "load_forecast": _fc(n, 0.2),
+        "pv_forecast": _fc(n, 0.1),
+    }
+    base.update(kw)
+    return b.BridgeSnapshot(**base)
+
+
+def test_flag_off_is_byte_identical() -> None:
+    snap = _snap()
+    assert snap.horizon_steps == b.MAX_STEPS == 192
+    result = b.build_problem_inputs(snap)
+    inputs = result.inputs
+    assert result.reason == b.OK and inputs is not None
+    assert inputs.fallback_problem is None
+    assert inputs.problem.steps == 192
+    # The same problem as a horizon capped at 192 by the supply of data.
+    short = b.build_problem_inputs(_snap(192)).inputs
+    assert short is not None
+    assert inputs.problem == short.problem
+    assert repr(inputs.problem) == repr(short.problem)
+    assert inputs.price_set_id == short.price_set_id
+
+
+def test_flag_on_builds_384_with_a_192_fallback() -> None:
+    snap = _snap(horizon_steps=b.MAX_STEPS_EXTENDED)
+    inputs = b.build_problem_inputs(snap).inputs
+    assert inputs is not None
+    assert inputs.problem.steps == 384
+    assert inputs.fallback_problem is not None
+    assert inputs.fallback_problem.steps == 192
+    plain = b.build_problem_inputs(_snap()).inputs
+    assert plain is not None
+    # The fallback is the problem the flag-off build would have made.
+    assert dataclasses.replace(
+        inputs.fallback_problem, terminal=None
+    ) == dataclasses.replace(plain.problem, terminal=None)
+    assert inputs.fallback_problem.terminal is not None
+    assert len(inputs.fallback_problem.import_price) == 192
+
+
+@pytest.mark.parametrize("short", ["prices", "pv", "load"])
+def test_shorter_inputs_shorten_the_horizon(short: str) -> None:
+    kw: dict[str, Any] = {"horizon_steps": 384}
+    if short == "prices":
+        kw |= {"import_prices": (0.3,) * 250, "export_prices": (0.1,) * 250}
+    elif short == "pv":
+        kw["pv_forecast"] = _fc(250, 0.1)
+    else:
+        kw["load_forecast"] = _fc(250, 0.2)
+    result = b.build_problem_inputs(_snap(**kw))
+    assert result.reason == b.OK and result.inputs is not None
+    assert result.inputs.problem.steps == 250
+    assert result.inputs.fallback_problem is not None
+    assert result.inputs.fallback_problem.steps == 192
+
+
+def test_horizon_up_to_192_has_no_fallback() -> None:
+    result = b.build_problem_inputs(_snap(150, horizon_steps=384))
+    assert result.inputs is not None
+    assert result.inputs.problem.steps == 150
+    assert result.inputs.fallback_problem is None
+
+
+def test_too_short_is_still_an_error() -> None:
+    assert (
+        b.build_problem_inputs(
+            _snap(
+                horizon_steps=384,
+                import_prices=(0.3,) * 95,
+                export_prices=(0.1,) * 95,
+            )
+        ).reason
+        == b.NO_PRICES
+    )
+    assert (
+        b.build_problem_inputs(
+            _snap(horizon_steps=384, pv_forecast=_fc(95, 0.1))
+        ).reason
+        == b.NO_FORECAST
+    )
+
+
+def test_option_default_is_off() -> None:
+    assert DEFAULT_HORIZON_EXTENDED_ENABLED is False
+    assert CONF_HORIZON_EXTENDED_ENABLED == "horizon_extended_enabled"
+
+
+async def test_option_default_and_form(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await open_options(hass, setup_integration.entry_id, "control")
+    markers = {str(m): m for m in result["data_schema"].schema}
+    marker = markers[CONF_HORIZON_EXTENDED_ENABLED]
+    assert marker.default is not vol.UNDEFINED and marker.default() is False
+    before = dict(setup_integration.options)
+    defaults = {
+        k: m.default() for k, m in markers.items() if m.default is not vol.UNDEFINED
+    }
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {**defaults, CONF_HORIZON_EXTENDED_ENABLED: True}
+    )
+    await hass.async_block_till_done()
+    assert setup_integration.options[CONF_HORIZON_EXTENDED_ENABLED] is True
+    for key, old in before.items():
+        if key != CONF_HORIZON_EXTENDED_ENABLED:
+            assert setup_integration.options[key] == old
+
+
+def test_extended_load_repeats_tomorrows_last_day() -> None:
+    from custom_components.alpha_ems_manager import ems_runner as r
+
+    values = tuple(float(i) for i in range(192))
+    series = ForecastSeries(T0, T0, 15, values, values, values)
+    out = r._extended_load(series, 192, T0)
+    assert out is not None and len(out.p50) == 384
+    assert out.p50[192:288] == values[96:] == out.p50[288:]
+    # A series that does not cover today and tomorrow is left alone.
+    assert r._extended_load(series, 200, T0) is series
+    assert r._extended_load(None, 192, T0) is None

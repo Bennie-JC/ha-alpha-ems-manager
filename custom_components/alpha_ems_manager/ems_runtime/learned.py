@@ -5,7 +5,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 from collections.abc import Mapping
-from datetime import tzinfo
+from datetime import datetime, tzinfo
 from typing import Any
 
 from homeassistant.util import dt as dt_util
@@ -15,6 +15,7 @@ from ..const import EMS_STORE_DATA_KEY
 from ..ems.forecast.battery_learn import BatteryEstimate, estimate
 from ..ems.forecast.device_roles import resolve_device_roles
 from ..ems.forecast.load import BiasCorrectedLoadForecaster
+from ..ems.forecast.weather_obs import ObsBuffer
 from ..ems_bridge import entry_options
 from ..ems_history import (
     FixedSeriesForecaster,
@@ -130,4 +131,22 @@ def teach_pv(coord: Any, result: Any, pv_kwh: float | None, tz: tzinfo) -> None:
     except Exception as err:
         _LOGGER.warning(
             "EMS PV correction update failed (%s: %s)", type(err).__name__, err
+        )
+
+
+def record_outdoor(coord: Any, now: datetime, temperature_c: float | None) -> None:
+    """Record one outdoor sample; persist only when an hour closed; never raises."""
+    try:
+        weather = coord.ems_learned.weather
+        buf = ObsBuffer.from_state(weather.get("obs"))
+        closed_before = buf.hours_closed
+        buf.add(now, temperature_c)
+        coord.ems_learned = dataclasses.replace(
+            coord.ems_learned, weather={**weather, "obs": buf.to_state()}
+        )
+        if buf.hours_closed != closed_before:
+            persist_learned(coord)
+    except Exception as err:
+        _LOGGER.warning(
+            "EMS outdoor temperature record failed (%s: %s)", type(err).__name__, err
         )

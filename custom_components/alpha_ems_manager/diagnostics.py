@@ -61,7 +61,9 @@ from .economic import (
     EconomicOutcome,
     economic_as_dict,
 )
+from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.report import insight_report
+from .ems.tariffs.from_options import TARIFF_RULES_WARN_FROM, tariff_rules_missing
 from .forecast import REASON_NOT_BUILT, DayForecast
 from .forecast_history import (
     LIFECYCLE_PENDING,
@@ -626,6 +628,7 @@ def _insight_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         curtail=get("curtailment"),
     )
     block["weekly_ledger"] = _weekly_ledger(coordinator)
+    block["reconciliation"] = reconciliation_as_dict(get("reconciliation"))
     return block
 
 
@@ -1677,6 +1680,13 @@ async def async_get_config_entry_diagnostics(
                     "copy here would drift away from it"
                 ),
             },
+            "tariff_rules": {
+                "rules_from_set": bool(str(config.tariff_rules_from or "").strip()),
+                "missing": tariff_rules_missing(
+                    config.tariff_rules_from, dt_util.now().date()
+                ),
+                "warn_from": TARIFF_RULES_WARN_FROM.isoformat(),
+            },
             "today": _price_report(coordinator.price_forecasts.get(today_date)),
             "tomorrow": _price_report(
                 coordinator.price_forecasts.get(today_date + timedelta(days=1))
@@ -1731,5 +1741,11 @@ async def async_get_config_entry_diagnostics(
     ev_write = getattr(ems_shadow, "ev_write", None)
     last = ev_write.last_result if isinstance(ev_write, EvWriteState) else None
     if last is not None:
-        report["ev_write"] = {"status": last.status, "detail": last.detail}
+        report["ev_write"] = {
+            "status": last.status,
+            "detail": last.detail,
+            "restored_at": (
+                ev_write.restored_at.isoformat() if ev_write.restored_at else None
+            ),
+        }
     return report

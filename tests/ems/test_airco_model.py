@@ -129,6 +129,17 @@ def test_higher_cop_gives_lower_energy() -> None:
     assert hi_c < lo_c
 
 
+def test_airco_plan_exposes_heat_cool_split() -> None:
+    mod = airco([0.0, 30.0], power_max=3.0)
+    sol = [2.0, 0.0, 0.0, 4.0, 22.0, 22.0, 22.0, 0.0, 0.0, 0.0]
+    plan = mod.plan(sol)
+    assert plan.heat_kw == pytest.approx((2.0 / mod.cop_heat[0], 0.0))
+    assert plan.cool_kw == pytest.approx((0.0, 4.0 / mod.cop_cool[1]))
+    assert tuple(
+        h + c for h, c in zip(plan.heat_kw, plan.cool_kw, strict=True)
+    ) == pytest.approx(plan.planned_kw)
+
+
 def test_reserve_is_headroom_in_a_hand_checked_case() -> None:
     mod = airco([0.0, 0.0], power_max=3.0)  # COP heat at 0 degrees = 2.5
     sol = [2.0, 0.0, 0.0, 0.0, 22.0, 22.0, 22.0, 0.0, 0.0, 0.0]
@@ -169,3 +180,65 @@ def test_module_makes_no_service_call() -> None:
             assert "service" not in node.attr.lower()
         if isinstance(node, ast.Name):
             assert node.id not in {"hass", "async_call"}
+
+
+def test_fitted_rc_solves_in_airco_load() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.rc_fit import fit_rc
+
+    rng = random.Random(7)
+    n = 384
+    out = [15.0 + 8.0 * ((i // 48) % 2) + rng.gauss(0, 0.3) for i in range(n)]
+    ind = [22.0]
+    for i in range(n - 1):
+        ind.append(0.93 * ind[i] + 0.07 * out[i])
+    fit = fit_rc(ind, out, [1.0 if i % 96 < 4 else 0.0 for i in range(n)], DT)
+    assert fit is not None
+    mod = AircoLoad(
+        steps=8,
+        t_out_c=(30.0,) * 8,
+        start_temp_c=22.0,
+        a=fit.a,
+        b=0.5,
+        c=fit.c,
+        power_max_kw=3.0,
+    )
+    plan, _ = solve(mod)
+    assert plan.infeasible_reason is None
+    assert max(plan.temp_c) <= 24.0 + 1e-6
+
+
+def test_no_gain_golden() -> None:
+    n = 4
+    t_out = (10.0, 12.0, 30.0, -3.0)
+    mod = airco(t_out)
+    assert mod.gain_c is None
+    rows = mod.rows(n, 5)
+    # Golden built from the old formula: rhs = c * t_out[t].
+    for t in range(n):
+        r = rows[t]
+        assert r.columns == (5 + 2 * n + t + 1, 5 + 2 * n + t, 5 + t, 5 + n + t)
+        assert r.coeffs == (1.0, -0.9, -0.5, 0.5)
+        assert r.lower == r.upper == 0.1 * t_out[t]
+    assert len(rows) == n + 2 * (n + 1)
+    assert mod.costs(n) == [0.0] * (3 * n + 1) + [1000.0] * (n + 1)
+    assert mod.bounds(n)[2 * n] == (22.0, 22.0)
+    explicit = airco(t_out, gain_c=(0.0,) * n)
+    assert [r.lower for r in explicit.rows(n, 5)[:n]] == [r.lower for r in rows[:n]]
+
+
+def test_gain_raises_temperature() -> None:
+    t_out = [10.0] * N
+    wide = {"t_min_c": -100.0, "t_max_c": 100.0}
+    base, _ = solve(airco(t_out, **wide))
+    gained, _ = solve(airco(t_out, gain_c=(0.3,) * N, **wide))
+    assert gained.temp_c[0] == base.temp_c[0]
+    assert all(g > b for g, b in zip(gained.temp_c[1:], base.temp_c[1:], strict=True))
+
+
+def test_gain_length_validated() -> None:
+    with pytest.raises(ValueError, match="gain_c"):
+        airco([10.0] * 4, gain_c=(0.1,))
+    with pytest.raises(ValueError, match="gain_c"):
+        airco([10.0] * 4, gain_c=(0.1, 0.1, float("nan"), 0.1))
+    with pytest.raises(ValueError, match="gain_c"):
+        airco([10.0] * 4, gain_c=(0.1, float("inf"), 0.1, 0.1))

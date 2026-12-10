@@ -1,7 +1,10 @@
 """Versioned schema for learned forecast parameters (pure Python, no I/O).
 
 ``LearnedState`` bundles the learned parameters of the forecasters. The
-``thermal`` and ``price`` sections are opaque dicts here. Unknown top-level
+sections are ``load``, ``pv``, ``thermal``, ``price``, ``battery`` and
+``weather`` (added in version 3; empty until the weather forecast pipeline
+stores its observation buffer, stored forecast and chain step there). The
+``thermal``, ``price`` and ``weather`` sections are opaque dicts here. Unknown top-level
 keys are kept in ``extra`` and written back unchanged. Validation only rejects
 non-finite floats; a section holding one is reset on its own, never the whole
 state.
@@ -15,8 +18,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-LEARNED_STATE_VERSION = 2
-SECTIONS = ("load", "pv", "thermal", "price", "battery")
+LEARNED_STATE_VERSION = 3
+SECTIONS = ("load", "pv", "thermal", "price", "battery", "weather")
 
 
 class UnsupportedVersion(ValueError):
@@ -33,6 +36,7 @@ class LearnedState:
     thermal: dict[str, Any] = field(default_factory=dict)
     price: dict[str, Any] = field(default_factory=dict)
     battery: dict[str, Any] = field(default_factory=dict)
+    weather: dict[str, Any] = field(default_factory=dict)
     extra: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -82,6 +86,9 @@ def migrate(raw: Mapping[str, Any], from_version: int) -> dict[str, Any]:
     # 1 -> 2: the ``battery`` section is added (empty unless already present).
     if from_version < 2:
         out.setdefault("battery", {})
+    # 2 -> 3: the ``weather`` section is added (empty unless already present).
+    if from_version < 3:
+        out.setdefault("weather", {})
     out["version"] = LEARNED_STATE_VERSION
     return out
 

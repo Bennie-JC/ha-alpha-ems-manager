@@ -2102,8 +2102,9 @@ def action_for_intent(intent: str | None) -> str | None:
     rather than reconstructing one.
 
     ``None`` for anything unmapped, and the caller must fail closed. ``serve_load``
-    keeps the Phase-3 reserve-guard behaviour and ``net_export`` has no primitive,
-    so neither is something Alpha EMS can own -- or stop.
+    keeps the Phase-3 reserve-guard behaviour and is not something Alpha EMS can
+    own -- or stop. ``net_export`` maps to the discharge action, which
+    ``decide_export`` executes in Dispatch mode 2 with a positive power.
     """
     if not isinstance(intent, str):
         return None
@@ -3366,7 +3367,8 @@ def control_intent_for(
     * the only action this function can return is ``ACTION_CHARGE``. There is no
       branch that produces a discharge and no parameter that could select one;
     * ``None`` for everything else -- ``serve_load`` keeps the existing
-      reserve-guard behaviour untouched, ``net_export`` has no primitive, and a
+      reserve-guard behaviour untouched, ``net_export`` is executed by
+      ``decide_export`` instead (Dispatch mode 2, positive power), and a
       hold, a refusal or a prepared decision produce no command at all rather than
       the opposite one;
     * energy is expressed as an **unsigned** magnitude over the interval, which the
@@ -3527,8 +3529,10 @@ def battery_power_for_export_kw(
     house load needs 2.2 kW of battery. Recomputed every refresh, because the load
     moves and a figure fixed at the start of the run stops being true immediately.
 
-    Shadow-only in beta.19: no primitive exists for export, and this is published
-    so the arithmetic is reviewable before anything can act on it.
+    Introduced shadow-only in beta.19, so the arithmetic was reviewable before
+    anything could act on it. Since beta.27 export is executed by
+    ``decide_export`` in Dispatch mode 2 with a positive power, gated by
+    ``allow_battery_export`` and the export permission check.
     """
     return max(0.0, grid_target_kw) + max(0.0, house_load_kw)
 

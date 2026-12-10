@@ -178,3 +178,69 @@ def test_real_time_limit_raises_timeout() -> None:
         T0, _inputs(problem=_problem(192))
     )
     assert (out.status, out.plan) == ("timeout", None)
+
+
+def _stub_solve(timeouts_over: int, calls: list[int] | None = None):
+    def solve(problem, limit):
+        if calls is not None:
+            calls.append(problem.steps)
+        if problem.steps > timeouts_over:
+            raise SolveTimeout("t")
+        return f"PLAN{problem.steps}"
+
+    return solve
+
+
+def test_timeout_falls_back_to_the_short_problem() -> None:
+    calls: list[int] = []
+    out = _loop(_stub_solve(192, calls)).step(
+        T0, _inputs(problem=_problem(384), fallback_problem=_problem(192))
+    )
+    assert (out.status, out.plan, out.horizon_fallback) == ("ok", "PLAN192", True)
+    assert calls == [384, 192]
+
+
+def test_fallback_is_not_used_without_a_timeout() -> None:
+    calls: list[int] = []
+    out = _loop(_stub_solve(10_000, calls)).step(
+        T0, _inputs(problem=_problem(384), fallback_problem=_problem(192))
+    )
+    assert (out.status, out.plan, out.horizon_fallback) == ("ok", "PLAN384", False)
+    assert calls == [384]
+
+
+def test_double_timeout_stays_timeout() -> None:
+    out = _loop(_stub_solve(0)).step(
+        T0, _inputs(problem=_problem(384), fallback_problem=_problem(192))
+    )
+    assert (out.status, out.plan, out.horizon_fallback) == ("timeout", None, False)
+
+
+def test_no_fallback_problem_is_unchanged() -> None:
+    calls: list[int] = []
+    out = _loop(_stub_solve(192, calls)).step(T0, _inputs(problem=_problem(384)))
+    assert (out.status, out.plan, out.horizon_fallback) == ("timeout", None, False)
+    assert calls == [384]
+
+
+def test_fallback_elapsed_time_counts_the_last_solve_only() -> None:
+    # Each clock read advances 20 s: the first solve alone would trip the 1.5x
+    # check, the retry is judged on its own duration (also 20 s, so timeout).
+    out = _loop(_stub_solve(192), tick=6.0).step(
+        T0, _inputs(problem=_problem(384), fallback_problem=_problem(192))
+    )
+    assert (out.status, out.solve_ms, out.horizon_fallback) == ("ok", 6000.0, True)
+
+
+def test_real_solver_times_out_long_and_solves_the_short_problem() -> None:
+    pytest.importorskip("highspy")
+    from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
+
+    def solve(problem, limit):
+        return solve_plan(problem, time_limit_s=1e-9 if problem.steps > 192 else limit)
+
+    out = PlannerLoop(solve, 30.0).step(
+        T0, _inputs(problem=_problem(384), fallback_problem=_problem(192))
+    )
+    assert (out.status, out.horizon_fallback) == ("ok", True)
+    assert out.plan is not None and out.plan.status == "Optimal"
