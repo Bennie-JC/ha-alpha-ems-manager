@@ -207,7 +207,9 @@
           "schedule_discharge_stop": "Entiteit einde ontlaadschema",
           "airco_power_max_kw": "Maximaal elektrisch vermogen airco",
           "airco_heat_below_c": "Verwarmen onder buitentemperatuur",
-          "airco_cool_above_c": "Koelen boven buitentemperatuur"
+          "airco_cool_above_c": "Koelen boven buitentemperatuur",
+          "weather_entity": "Weerentiteit (optioneel)",
+          "weather_fallback_entity": "Tweede weerentiteit (optioneel)"
         },
         "data_description": {
           "control_export_margin_percent": "Hoeveel procent onder je huidige huisverbruik een ontlaadopdracht moet blijven. Een geforceerde ontlading stelt het vermogen van de batterij in, dus wat het huis niet gebruikt gaat naar het net -- en de teruglevergrens van de omvormer geldt daar niet voor. Zou een opdracht hierboven uitkomen, dan wordt de hele opdracht geweigerd in plaats van verkleind.",
@@ -226,7 +228,9 @@
           "schedule_discharge_stop": "Time- of input_datetime-entiteit met het einde van het ontlaadvenster van de omvormer.",
           "airco_power_max_kw": "Maximaal elektrisch vermogen van de airco in kW (0,5 tot 10, standaard 2,0).",
           "airco_heat_below_c": "De airco verwarmt als de buitentemperatuur onder deze waarde ligt (standaard 14 °C).",
-          "airco_cool_above_c": "De airco koelt als de buitentemperatuur boven deze waarde ligt (standaard 18 °C). Mag niet onder de verwarmwaarde liggen; daartussen staat de airco uit."
+          "airco_cool_above_c": "De airco koelt als de buitentemperatuur boven deze waarde ligt (standaard 18 °C). Mag niet onder de verwarmwaarde liggen; daartussen staat de airco uit.",
+          "weather_entity": "Primaire weerentiteit (domein weather) als bron voor de voorspelling. Wordt nog niet gebruikt.",
+          "weather_fallback_entity": "Optionele tweede weerentiteit, bedoeld voor als de primaire geen bruikbare voorspelling heeft. Wordt nog niet gebruikt."
         }
       },
       "economics": {

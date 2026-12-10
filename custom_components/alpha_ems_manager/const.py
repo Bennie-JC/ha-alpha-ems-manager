@@ -1039,6 +1039,14 @@ CONF_AIRCO_POWER_MAX_KW: Final = "airco_power_max_kw"
 CONF_AIRCO_HEAT_BELOW_C: Final = "airco_heat_below_c"
 CONF_AIRCO_COOL_ABOVE_C: Final = "airco_cool_above_c"
 
+#: Optional weather entities (``weather`` domain): the primary forecast source
+#: and a second one. Nothing reads them yet. The maximum forecast ages are fixed
+#: constants (hours), not options.
+CONF_WEATHER_ENTITY: Final = "weather_entity"
+CONF_WEATHER_FALLBACK_ENTITY: Final = "weather_fallback_entity"
+DEFAULT_WEATHER_MAX_AGE_HOURLY_H: Final = 3
+DEFAULT_WEATHER_MAX_AGE_DAILY_H: Final = 12
+
 #: The inverter's own charge/discharge time schedule, read-only. Off by default.
 #: The entity ids differ per installation, so the user names them (time or
 #: input_datetime entities). An active window is reported as a conflict.
