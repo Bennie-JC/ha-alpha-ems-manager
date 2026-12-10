@@ -57,6 +57,8 @@ from .const import (
     CONF_BATTERY_SOC_ENTITY,
     CONF_BATTERY_SUBSIDY_EUR,
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+    CONF_BOILER_CONTROL_ENABLED,
+    CONF_BOILER_DEVICE,
     CONF_BOILER_FORECAST_ENABLED,
     CONF_CONTROL_EXECUTION_ENABLED,
     CONF_CONTROL_EXPORT_MARGIN_PERCENT,
@@ -75,7 +77,9 @@ from .const import (
     CONF_EV_POWER_MAX_W,
     CONF_EV_POWER_MIN_W,
     CONF_EV_REQUIRED_ENERGY_KWH,
+    CONF_EXPORT_FLOOR_EUR_KWH,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
+    CONF_FEED_IN_FEE_EUR_KWH,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
@@ -112,6 +116,7 @@ from .const import (
     DEFAULT_BATTERY_POWER_SIGN,
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+    DEFAULT_BOILER_CONTROL_ENABLED,
     DEFAULT_BOILER_FORECAST_ENABLED,
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
@@ -124,7 +129,9 @@ from .const import (
     DEFAULT_EV_POWER_MAX_W,
     DEFAULT_EV_POWER_MIN_W,
     DEFAULT_EV_REQUIRED_ENERGY_KWH,
+    DEFAULT_EXPORT_FLOOR_EUR_KWH,
     DEFAULT_EXPORT_TAX_REFUND_EUR_KWH,
+    DEFAULT_FEED_IN_FEE_EUR_KWH,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     DEFAULT_GRID_POWER_SIGN,
@@ -542,6 +549,20 @@ def _ev_schema(
                     CONF_BOILER_FORECAST_ENABLED, DEFAULT_BOILER_FORECAST_ENABLED
                 ),
             ): bool,
+            vol.Required(
+                CONF_BOILER_CONTROL_ENABLED,
+                default=current(
+                    CONF_BOILER_CONTROL_ENABLED, DEFAULT_BOILER_CONTROL_ENABLED
+                ),
+            ): selector.BooleanSelector(),
+            vol.Optional(
+                CONF_BOILER_DEVICE,
+                description={"suggested_value": current(CONF_BOILER_DEVICE, None)},
+            ): selector.DeviceSelector(
+                selector.DeviceSelectorConfig(
+                    entity=selector.EntityFilterSelectorConfig(domain="water_heater")
+                )
+            ),
         }
     )
 
@@ -653,6 +674,20 @@ def _economics_schema(
                 default=current(
                     CONF_EXPORT_TAX_REFUND_EUR_KWH, DEFAULT_EXPORT_TAX_REFUND_EUR_KWH
                 ),
+            ): _TARIFF_PRICE_SELECTOR,
+            # No default: a number box cannot hold an empty default. A cleared
+            # field vanishes from user_input; async_step_economics stores "".
+            vol.Optional(
+                CONF_EXPORT_FLOOR_EUR_KWH,
+                description={
+                    "suggested_value": current(
+                        CONF_EXPORT_FLOOR_EUR_KWH, DEFAULT_EXPORT_FLOOR_EUR_KWH
+                    )
+                },
+            ): _TARIFF_PRICE_SELECTOR,
+            vol.Required(
+                CONF_FEED_IN_FEE_EUR_KWH,
+                default=current(CONF_FEED_IN_FEE_EUR_KWH, DEFAULT_FEED_IN_FEE_EUR_KWH),
             ): _TARIFF_PRICE_SELECTOR,
             vol.Optional(
                 CONF_ENERGY_TAX_TABLE,
@@ -1301,6 +1336,8 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             errors = _validate_tariff(user_input)
             if not errors:
                 data = {**entry.options, **user_input}
+                if CONF_EXPORT_FLOOR_EUR_KWH not in user_input:
+                    data[CONF_EXPORT_FLOOR_EUR_KWH] = DEFAULT_EXPORT_FLOOR_EUR_KWH
                 data[CONF_TARIFF_RULES_FROM] = str(
                     data.get(CONF_TARIFF_RULES_FROM) or ""
                 ).strip()

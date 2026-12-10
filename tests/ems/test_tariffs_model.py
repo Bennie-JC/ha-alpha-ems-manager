@@ -64,3 +64,28 @@ def test_breakeven() -> None:
 def test_breakeven_bad_efficiency(eff: float) -> None:
     with pytest.raises(ValueError, match="round_trip_eff"):
         breakeven_later_price(0.1, eff, 0.0)
+
+
+def test_floor_and_fee_default_off() -> None:
+    assert RULES.export_floor is None
+    assert RULES.feed_in_fee == 0.0
+    assert quarter_prices([0.10, -0.05], RULES)[1] == pytest.approx([0.1182, -0.0318])
+
+
+def test_export_floor_clamps_negative_export() -> None:
+    floored = dataclasses.replace(RULES, export_floor=0.0)
+    assert quarter_prices([-0.10], floored)[1][0] == 0.0
+    assert quarter_prices([-0.10], RULES)[1][0] == pytest.approx(-0.0818)
+
+
+def test_fee_applies_before_floor() -> None:
+    fee = dataclasses.replace(RULES, feed_in_fee=0.01)
+    assert quarter_prices([0.05], fee)[1][0] == pytest.approx(0.0582)
+    floored = dataclasses.replace(fee, export_floor=0.07)
+    assert quarter_prices([0.05], floored)[1][0] == 0.07
+
+
+def test_floor_and_fee_ignored_under_netting() -> None:
+    rules = dataclasses.replace(RULES, netting=True, export_floor=0.5, feed_in_fee=0.3)
+    imp, exp = quarter_prices([0.05, -0.1], rules)
+    assert exp == imp

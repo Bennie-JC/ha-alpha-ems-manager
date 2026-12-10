@@ -308,6 +308,21 @@ measured at, not whether it is AC or DC. So do **not** apply an efficiency facto
 
 ---
 
+## Export price floor and feed-in fee
+
+Two optional assumptions on the export side, both off by default:
+
+- **Export price floor** (`export_floor_eur_kwh`): the lowest export price you expect to receive. Empty means no floor.
+- **Feed-in fee** (`feed_in_fee_eur_kwh`): a supplier fee per exported kWh. Default 0.
+
+The order is: `raw = market + export adjustment + export tax refund`, `net = raw - feed-in fee`, and with a floor `export = max(net, floor)`. The floor applies to the final price after the fee. Example (invented values): market 0.05, adjustment 0.0182 and fee 0.01 give 0.0582; a floor of 0.07 raises it to 0.07.
+
+**Both options need a date.** They are only read when "Tariff rules from" is set. With an empty date they are ignored and prices do not change. Before that date (netting) the export price equals the import price and neither the floor nor the fee applies.
+
+Whether you need a floor depends on your contract. The law sets a minimum of not less than 50% of the agreed price for supplied electricity; how it applies to your contract is for you to verify. The integration does not assume it.
+
+---
+
 ## Further reading
 
 [Sensors and entities](entities.md) · [How Alpha EMS works](how-it-works.md) ·

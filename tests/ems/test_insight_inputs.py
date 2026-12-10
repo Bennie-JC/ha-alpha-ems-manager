@@ -171,3 +171,14 @@ def test_a_half_known_price_skips_the_day() -> None:
     start = interval_start_utc(DAY, 2, TZ)
     prices[start] = (prices[start][0], None)
     assert build_day_inputs(_record(), prices, 2.0, None, TZ) is None
+
+
+def test_missed_problem_clamps_export_above_import() -> None:
+    t = datetime(2026, 1, 1, tzinfo=UTC)
+    actuals = [
+        StepActual(t, 0.1, 0.0, 0.2, 0.0),
+        StepActual(t, 0.1, 0.0, 0.10, 0.12),
+    ]
+    problem = MAKE(actuals, 2.0, 1.0)
+    assert problem.export_price[1] == 0.10
+    assert problem.export_price[0] == 0.0

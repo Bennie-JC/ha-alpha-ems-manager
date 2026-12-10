@@ -10,7 +10,15 @@ from typing import Any
 
 STRATEGIES = frozenset({"lp", "dp", "native", "off"})
 FALLBACK_REASONS = frozenset(
-    {"solver_failed", "solver_timeout", "inputs_missing", "not_configured"}
+    {
+        "solver_failed",
+        "solver_timeout",
+        "inputs_missing",
+        "not_configured",
+        "stale_prices",
+        "stale_pv_forecast",
+        "modelled_prices_only",
+    }
 )
 BOUND_LABELS = frozenset({"upper-bound", "near-upper-bound"})
 PRICE_SOURCES = frozenset({"supplier", "local_forecast"})

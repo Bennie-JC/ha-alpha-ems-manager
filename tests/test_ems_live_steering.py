@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -64,6 +64,21 @@ def _step(i: int, charge: float = 0.0, discharge: float = 0.0) -> StepPlan:
     )
 
 
+def _export_step(i: int, discharge: float, export: float) -> StepPlan:
+    return StepPlan(
+        step=i,
+        import_kwh=0.0,
+        export_kwh=export,
+        charge_ac_kwh=0.0,
+        discharge_ac_kwh=discharge,
+        pv_used_kwh=0.0,
+        curtailed_kwh=0.0,
+        spill_kwh=0.0,
+        soc_kwh=5.0,
+        stored_energy_value_eur_kwh=0.0,
+    )
+
+
 def _outcome(steps, status="ok") -> PlannerOutcome:
     plan = PlanResult(
         status="optimal",
@@ -110,6 +125,24 @@ def test_ok_lp_is_admitted_from_the_lp_rows():
     # The idle quarter inside the window stays a row, but never a command.
     assert any(r.battery_kwh == 0 for r in plan.rows)
     assert plan.rows[0].start == NOW.replace(minute=0, second=0, microsecond=0)
+
+
+def test_charge_target_marks_export_rows_not_executable():
+    from custom_components.alpha_ems_manager.ems.execution.translate import (
+        OTHER_INTENT,
+        plan_to_quarter_rows,
+    )
+
+    outcome = _outcome([_step(0, 0.5), _export_step(1, 1.0, 0.8), _step(2, 0.5)])
+    rows = plan_to_quarter_rows(outcome.plan, NOW)
+    assert rows[1].not_executable is None  # executable as a row on its own
+    target = ems_runner.lp_target(rows, NOW, 0.0)
+    assert target is not None
+    export_row = target["quarter_schedule"][1]
+    assert export_row["not_executable"] == OTHER_INTENT
+    parsed = parse_target(target)
+    assert parsed is not None
+    assert [r.executable for r in parsed.quarter_schedule] == [True, False, True]
 
 
 def test_dp_choice_and_errors_keep_the_legacy_targets():
@@ -306,3 +339,105 @@ def test_live_hook_sits_between_target_build_and_control_report():
         < src.index("await self._async_live_targets(")
         < src.index("control = self._build_control_report_safely(")
     )
+
+
+# --- Idle reuse of the last good plan (issue #318) ---------------------------
+
+
+def _solved_outcome(status="ok") -> PlannerOutcome:
+    from custom_components.alpha_ems_manager.ems.assets.battery import (
+        BatterySpec,
+        EfficiencyBand,
+    )
+    from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
+    from custom_components.alpha_ems_manager.ems.optimizer import Problem
+    from custom_components.alpha_ems_manager.ems.optimizer.result import solve_plan
+
+    # Invented values: a cheap first hour, an expensive second one.
+    problem = Problem(
+        steps=8,
+        step_h=0.25,
+        import_price=[0.05] * 4 + [0.50] * 4,
+        export_price=[0.0] * 8,
+        load_kwh=[0.0] * 4 + [0.5] * 4,
+        pv_kwh=[0.0] * 8,
+        battery=BatterySpec(
+            capacity_kwh=10.0,
+            min_soc_frac=0.0,
+            max_soc_frac=1.0,
+            bands=(EfficiencyBand(5.0, 0.9, 0.9),),
+            wear_eur_per_dc_kwh=0.0,
+        ),
+        inverter=InverterSpec(max_ac_kw=10.0, curtail_supported=False),
+        soc0_kwh=0.0,
+    )
+    plan = solve_plan(problem)
+    return PlannerOutcome(plan=plan, status=status, solve_ms=5.0, trigger="x")
+
+
+IDLE = PlannerOutcome(plan=None, status="idle", solve_ms=0.0, trigger="x")
+
+
+def _at(selector, outcome, minutes, **kw):
+    now = NOW + timedelta(minutes=minutes)
+    out = selector.select(STEERING_EMS_LP, outcome, LEGACY, now, **kw)
+    return now, out
+
+
+def _charge_rows(target, now):
+    plan = admit_plan(parse_target(target), run=None, now=now)
+    assert plan is not None
+    return [r for r in plan.rows if r.not_executable is None and r.battery_kwh > 0]
+
+
+def test_idle_refresh_reuses_last_ok_plan():
+    ok = _solved_outcome()
+    selector = ems_runner.LiveSelector()
+    now0, first = _at(selector, ok, 0)
+    assert selector.source == "lp" and len(first) == 1
+    now1, second = _at(selector, IDLE, 15)
+    assert selector.source == "lp" and len(second) == 1
+    rows0 = _charge_rows(first[0], now0)
+    rows1 = _charge_rows(second[0], now1)
+    assert rows1
+    assert [r.start for r in rows1] == [r.start for r in rows0 if r.end > now1]
+    assert [round(r.battery_kwh, 3) for r in rows1] == [
+        round(r.battery_kwh, 3) for r in rows0 if r.end > now1
+    ]
+
+
+def test_idle_reuse_keeps_rows_anchored_to_the_solve_time():
+    selector = ems_runner.LiveSelector()
+    base = NOW.replace(minute=0, second=0, microsecond=0)
+    _at(selector, _solved_outcome(), 0)
+    now, out = _at(selector, IDLE, 15)
+    schedule = out[0]["quarter_schedule"]
+    starts = [datetime.fromisoformat(r["start"]) for r in schedule]
+    assert starts and all(
+        (s - base) % timedelta(minutes=15) == timedelta(0) for s in starts
+    )
+    assert starts[0] >= base
+    assert all(datetime.fromisoformat(r["end"]) > now for r in schedule)
+
+
+def test_idle_reuse_keeps_the_campaign_id():
+    selector = ems_runner.LiveSelector()
+    # Solve 1 quarter ahead of the plan start so charging is still in the future.
+    _, first = _at(selector, _solved_outcome(), 0)
+    _, second = _at(selector, IDLE, 1)
+    assert first[0]["campaign_id"] == second[0]["campaign_id"]
+
+
+def test_idle_refresh_drops_plan_when_stale():
+    selector = ems_runner.LiveSelector()
+    _at(selector, _solved_outcome(), 0)
+    _, out = _at(selector, IDLE, 31)
+    assert out is LEGACY and selector.source == "dp"
+
+
+def test_error_does_not_extend_last_ok_plan():
+    selector = ems_runner.LiveSelector()
+    _at(selector, _solved_outcome(), 0)
+    _at(selector, _outcome([_step(0, 0.5)], "timeout"), 5)
+    _, out = _at(selector, IDLE, 10)
+    assert out is LEGACY and selector.source == "dp"

@@ -16,7 +16,9 @@ class TariffRules:
     ``purchase_margin`` and ``energy_tax`` are excl. VAT. ``export_adjustment``
     may be negative. ``export_tax_refund`` is paid per exported kWh without VAT
     (private export carries no VAT). ``energy_tax`` has no default: the caller
-    supplies it.
+    supplies it. ``feed_in_fee`` is a supplier fee per exported kWh;
+    ``export_floor`` (None = off) is the lowest final export price. Both apply
+    outside netting only.
     """
 
     energy_tax: float
@@ -25,6 +27,8 @@ class TariffRules:
     export_adjustment: float = 0.0182
     netting: bool = False
     export_tax_refund: float = 0.0
+    export_floor: float | None = None
+    feed_in_fee: float = 0.0
 
 
 def quarter_prices(
@@ -34,8 +38,11 @@ def quarter_prices(
 
     import = (m + purchase_margin + energy_tax) * (1 + vat)
     export = m + export_adjustment + export_tax_refund
-    With ``rules.netting`` the export price equals the import price.
-    Nothing is clamped: negative market prices give negative export prices.
+    With ``rules.netting`` the export price equals the import price and neither
+    the floor nor the fee applies. Otherwise net = export - feed_in_fee and,
+    when ``export_floor`` is set, export = max(net, export_floor), so the floor
+    applies to the final price after the fee. Without a floor nothing is
+    clamped: negative market prices give negative export prices.
     """
     factor = 1.0 + rules.vat
     base = rules.purchase_margin + rules.energy_tax
@@ -43,7 +50,11 @@ def quarter_prices(
     if rules.netting:
         return imports, list(imports)
     extra = rules.export_adjustment + rules.export_tax_refund
-    return imports, [m + extra for m in market]
+    fee = rules.feed_in_fee
+    floor = rules.export_floor
+    if floor is None:
+        return imports, [m + extra - fee for m in market]
+    return imports, [max(m + extra - fee, floor) for m in market]
 
 
 def breakeven_later_price(

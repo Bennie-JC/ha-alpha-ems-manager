@@ -6,10 +6,20 @@ import ast
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
+
+from custom_components.alpha_ems_manager.ems.assets.airco import AircoPlan
 from custom_components.alpha_ems_manager.ems.assets.battery import BatterySpec
 from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
 from custom_components.alpha_ems_manager.ems.execution import executability
+from custom_components.alpha_ems_manager.ems.execution.ev_quantise import (
+    quantise_ev_plan,
+)
 from custom_components.alpha_ems_manager.ems.execution.executability import (
+    AircoLimits,
+    BoilerLimits,
+    BoilerPlan,
+    EvLimits,
     PlanLimits,
     ViolationCode,
     check_plan,
@@ -147,6 +157,231 @@ def test_limits_from_specs() -> None:
     limits = PlanLimits.from_specs(battery, inverter, 4.0)
     assert limits == PlanLimits(5.0, 4.0, 4.0, 18.0, 8.0, 4.0)
     assert PlanLimits.from_specs(battery, inverter, None).max_export_kw is None
+
+
+EV = EvLimits(min_kw=1.4, max_kw=7.0, max_current_a=10.0)
+
+
+def _ev(ev_kw, ev=EV):
+    plan = _plan([_step(i) for i in range(len(ev_kw))])
+    return check_plan(plan, replace(LIMITS, ev=ev), [0.1] * len(ev_kw), DT, ev_kw=ev_kw)
+
+
+def test_ev_below_min() -> None:
+    found = _ev([0.0, 0.5, 2.0])
+    assert _codes(found) == [(ViolationCode.EV_BELOW_MIN, 1)]
+    assert found[0].severity == "error"
+
+
+def test_ev_zero_and_minimum_allowed() -> None:
+    assert _ev([0.0, 1.4, 0.0]) == []
+
+
+def test_ev_above_max() -> None:
+    found = _ev([0.0, 7.5, 0.0], EvLimits(1.4, 7.0, 20.0))
+    assert _codes(found) == [(ViolationCode.EV_ABOVE_MAX, 1)]
+    assert found[0].severity == "error"
+
+
+def test_ev_over_amps() -> None:
+    ev = EvLimits(1.4, 11.0, 10.0)
+    found = _ev([0.0, 7.0, 0.0, 6.9], ev)
+    assert _codes(found) == [(ViolationCode.EV_OVER_AMPS, 1)]
+    assert found[0].severity == "error"
+
+
+def test_ev_target_missed() -> None:
+    ev = EvLimits(1.4, 7.0, 32.0, departure_step=4, required_kwh=3.0)
+    found = _ev([2.0, 2.0, 0.0, 0.0, 6.0, 6.0], ev)
+    assert _codes(found) == [(ViolationCode.EV_TARGET_MISSED, 4)]
+    assert found[0].severity == "note"
+    met = EvLimits(1.4, 7.0, 32.0, departure_step=4, required_kwh=1.0)
+    assert _ev([2.0, 2.0, 0.0, 0.0, 6.0, 6.0], met) == []
+
+
+def test_ev_target_not_judged() -> None:
+    plan = [2.0, 2.0, 0.0, 0.0, 6.0, 6.0]
+    for dep, req in ((None, 3.0), (4, None), (4, 0.0), (6, 30.0), (9, 30.0)):
+        ev = EvLimits(1.4, 7.0, 32.0, departure_step=dep, required_kwh=req)
+        assert _ev(plan, ev) == []
+
+
+def test_ev_dwell() -> None:
+    ev = EvLimits(1.4, 7.0, 32.0, min_dwell_steps=2)
+    found = _ev([0.0, 3.0, 0.0, 0.0, 0.0], ev)
+    assert _codes(found) == [(ViolationCode.EV_DWELL, 2)]
+    assert found[0].severity == "error"
+    assert _ev([0.0, 3.0, 3.0, 0.0, 0.0], ev) == []
+    assert _ev([3.0, 0.0, 0.0, 0.0], ev) == []
+    assert _ev([3.0, 3.05, 2.98, 3.0], ev) == []
+    one = EvLimits(1.4, 7.0, 32.0, min_dwell_steps=1)
+    assert _ev([0.0, 3.0, 0.0, 3.0, 0.0], one) == []
+
+
+def test_ev_valid_plan_and_quantised_output() -> None:
+    assert _ev([0.0, 3.0, 3.0, 6.9, 0.0]) == []
+    raw = [0.0, 1.0, 5.0, 0.5, 4.0, 0.0, 2.0, 0.0]
+    quantised, _short = quantise_ev_plan(raw, 1.4, 7.0, len(raw), DT)
+    found = _ev(list(quantised))
+    assert ViolationCode.EV_BELOW_MIN not in {v.code for v in found}
+
+
+def test_check_ev_input_mismatch_raises() -> None:
+    plan = _plan([_step(0), _step(1)])
+    limits = replace(LIMITS, ev=EV)
+    with pytest.raises(ValueError, match="ev_kw"):
+        check_plan(plan, limits, [0.1] * 2, DT)
+    with pytest.raises(ValueError, match="ev_kw"):
+        check_plan(plan, limits, [0.1] * 2, DT, ev_kw=[1.4])
+
+
+def test_check_plan_without_ev_unchanged() -> None:
+    plan = _plan([_step(0), _step(1, charge_ac_kwh=5.0), _step(2)])
+    base = check_plan(plan, LIMITS, [0.1] * 3, DT)
+    assert check_plan(plan, LIMITS, [0.1] * 3, DT, ev_kw=[0.5, 99.0, 1.0]) == base
+    assert check_plan(plan, LIMITS, [0.1] * 3, DT, ev_kw=[0.5]) == base
+
+
+BOILER = BoilerLimits(35.0, 60.0, 2, 30.0, 65.0, legionella_by_step=3)
+
+
+def _boiler(temp, setpoint=None, lim=BOILER):
+    plan = _plan([_step(0), _step(1)])
+    return check_plan(
+        plan,
+        replace(LIMITS, boiler=lim),
+        [0.1] * 2,
+        1.0,
+        boiler=BoilerPlan(tuple(temp), None if setpoint is None else tuple(setpoint)),
+    )
+
+
+def test_boiler_setpoint_range() -> None:
+    ok = [40.0, 60.0, 60.0, 35.0]
+    assert _boiler([61.0] * 4, ok) == []
+    found = _boiler([61.0] * 4, [40.0, 65.0, 34.0])
+    assert _codes(found) == [
+        (ViolationCode.BOILER_SETPOINT_RANGE, 1),
+        (ViolationCode.BOILER_SETPOINT_RANGE, 2),
+    ]
+    assert {v.severity for v in found} == {"error"}
+
+
+def test_boiler_temp_band() -> None:
+    assert _boiler([30.0, 50.0, 65.0, 61.0]) == []
+    found = _boiler([29.0, 50.0, 66.0, 61.0])
+    assert _codes(found) == [
+        (ViolationCode.BOILER_TEMP_BAND, 0),
+        (ViolationCode.BOILER_TEMP_BAND, 2),
+    ]
+
+
+def test_boiler_legionella() -> None:
+    found = _boiler([50.0, 55.0, 58.0, 59.0])
+    assert _codes(found) == [(ViolationCode.BOILER_LEGIONELLA, 3)]
+    assert _boiler([50.0, 55.0, 58.0, 60.0]) == []
+    none_lim = replace(BOILER, legionella_by_step=None)
+    assert _boiler([50.0] * 4, lim=none_lim) == []
+    far = replace(BOILER, legionella_by_step=9)
+    assert _boiler([50.0] * 4, lim=far) == []
+
+
+def test_boiler_changes_per_day() -> None:
+    lim = replace(BOILER, legionella_by_step=None)
+    two = [40.0, 50.0, 40.0, 40.0]
+    assert _boiler([50.0] * 4, two, lim) == []
+    three = [40.0, 50.0, 40.0, 50.0]
+    found = _boiler([50.0] * 4, three, lim)
+    assert _codes(found) == [(ViolationCode.BOILER_CHANGES_PER_DAY, 3)]
+    # Small drifts (<= 0.5 C) are not changes.
+    assert _boiler([50.0] * 4, [40.0, 40.5, 40.0, 40.5], lim) == []
+    # Changes in different 24 h windows are counted separately.
+    sp = [40.0] * 48
+    for t in (1, 2, 25, 26):
+        sp[t] = 50.0 if sp[t - 1] == 40.0 else 40.0
+    assert _boiler([50.0] * 4, sp, lim) == []
+
+
+def test_boiler_plan_without_setpoints() -> None:
+    lim = replace(BOILER, legionella_by_step=None)
+    assert _boiler([50.0] * 4, None, lim) == []
+
+
+def test_check_plan_without_boiler_unchanged() -> None:
+    plan = _plan([_step(0), _step(1, charge_ac_kwh=5.0), _step(2)])
+    base = check_plan(plan, LIMITS, [0.1] * 3, DT)
+    bad = BoilerPlan((0.0,), (99.0,))
+    assert check_plan(plan, LIMITS, [0.1] * 3, DT, boiler=bad) == base
+    with pytest.raises(ValueError, match="boiler"):
+        check_plan(plan, replace(LIMITS, boiler=BOILER), [0.1] * 3, DT)
+
+
+def _airco_plan(heat, cool, slack=None):
+    n = len(heat)
+    return AircoPlan(
+        tuple(h + c for h, c in zip(heat, cool, strict=True)),
+        (22.0,) * (n + 1),
+        tuple(slack) if slack is not None else (0.0,) * (n + 1),
+        (0.0,) * n,
+        False,
+        None,
+        tuple(heat),
+        tuple(cool),
+    )
+
+
+def _airco(plan, lim=None):
+    lim = lim or AircoLimits()
+    return check_plan(
+        _plan([_step(0), _step(1)]),
+        replace(LIMITS, airco=lim),
+        [0.1] * 2,
+        1.0,
+        airco=plan,
+    )
+
+
+def test_airco_heat_and_cool() -> None:
+    assert _airco(_airco_plan([1.0, 0.0], [0.0, 1.0])) == []
+    found = _airco(_airco_plan([1.0, 1.0], [0.0, 0.5]))
+    assert [(v.code, v.step) for v in found] == [(ViolationCode.AIRCO_HEAT_AND_COOL, 1)]
+
+
+def test_airco_mode_gated() -> None:
+    plan = _airco_plan([1.0, 0.0], [0.0, 1.0])
+    assert _airco(plan, AircoLimits(heat_allowed=(True, True))) == []
+    found = _airco(plan, AircoLimits(heat_allowed=(False, True)))
+    assert [(v.code, v.step) for v in found] == [(ViolationCode.AIRCO_MODE_GATED, 0)]
+    assert _airco(plan, AircoLimits(cool_allowed=(False, True))) == []
+    found = _airco(plan, AircoLimits(cool_allowed=(True, False)))
+    assert [(v.code, v.step) for v in found] == [(ViolationCode.AIRCO_MODE_GATED, 1)]
+
+
+def test_airco_band() -> None:
+    at_tol = _airco_plan([0.0, 0.0], [0.0, 0.0], (0.0, 1e-6, 0.0))
+    assert _airco(at_tol) == []
+    found = _airco(_airco_plan([0.0, 0.0], [0.0, 0.0], (0.0, 0.5, 0.2)))
+    assert [(v.code, v.step) for v in found] == [(ViolationCode.AIRCO_BAND, 1)]
+    assert "0.5" in found[0].detail and "2 step" in found[0].detail
+
+
+def test_airco_valid_plan() -> None:
+    assert _airco(_airco_plan([1.0, 0.0], [0.0, 0.0])) == []
+
+
+def test_airco_plan_without_split() -> None:
+    plan = replace(_airco_plan([1.0, 1.0], [1.0, 1.0]), heat_kw=(), cool_kw=())
+    lim = AircoLimits(heat_allowed=(False, False), cool_allowed=(False, False))
+    assert _airco(plan, lim) == []
+
+
+def test_check_plan_without_airco_unchanged() -> None:
+    plan = _plan([_step(0), _step(1, charge_ac_kwh=5.0), _step(2)])
+    base = check_plan(plan, LIMITS, [0.1] * 3, DT)
+    bad = _airco_plan([1.0], [1.0], (9.0, 9.0))
+    assert check_plan(plan, LIMITS, [0.1] * 3, DT, airco=bad) == base
+    with pytest.raises(ValueError, match="airco"):
+        check_plan(plan, replace(LIMITS, airco=AircoLimits()), [0.1] * 3, DT)
 
 
 def test_executability_module_is_pure() -> None:

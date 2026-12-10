@@ -32,11 +32,18 @@ from .const import (
     DEFAULT_AIRCO_HEAT_BELOW_C,
     DEFAULT_AIRCO_POWER_MAX_KW,
     DEFAULT_ALLOW_GRID_CHARGING,
+    EMS_MAX_PRICE_AGE_MINUTES,
+    EMS_MAX_PV_FORECAST_AGE_MINUTES,
 )
 from .easee_write import EvWriteState, async_write_ev_limit
 from .ems.execution.ev import EvIntent, ev_intent
 from .ems.execution.steering import Steering, parse_steering
-from .ems.execution.translate import ACTION_CHARGE, RowSpec, plan_to_quarter_rows
+from .ems.execution.translate import (
+    ACTION_CHARGE,
+    RowSpec,
+    plan_to_quarter_rows,
+    rows_for_intent,
+)
 from .ems.forecast.device_roles import resolve_device_roles
 from .ems.forecast.multiday import extend_days
 from .ems.forecast.price import PriceForecaster
@@ -67,9 +74,12 @@ from .ems.planner.fallback import RECOVERY_CYCLES, FallbackChain, choose
 from .ems.planner.loop import PlannerLoop, PlannerOutcome
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
 from .ems.tariffs.from_options import (
+    TARIFF_RULES_WARN_FROM,
     TariffOptions,
-    options_from_mapping,
+    options_from_config,
+    priced_intervals,
     prices_for_quarters,
+    tariff_rules_missing,
 )
 from .ems_bridge import (
     MAX_STEPS,
@@ -93,6 +103,25 @@ from .storage import interval_start_utc
 _LOGGER = logging.getLogger(__name__)
 
 _airco_unreadable_logged = False
+
+#: Local date of the last "tariff rules date missing" warning (one per day).
+_tariff_warned_on: date | None = None
+
+
+def _warn_tariff_rules_missing(cfg: Any, now: datetime, tz: tzinfo) -> None:
+    """Log one warning per local day while ``tariff_rules_from`` is empty."""
+    global _tariff_warned_on
+    today = now.astimezone(tz).date()
+    if _tariff_warned_on == today:
+        return
+    if not tariff_rules_missing(getattr(cfg, "tariff_rules_from", ""), today):
+        return
+    _tariff_warned_on = today
+    _LOGGER.warning(
+        "Tariff rules date is not set: prices keep the supplier values; set "
+        "'tariff_rules_from' before the 2027 rules start (warning since %s)",
+        TARIFF_RULES_WARN_FROM.isoformat(),
+    )
 
 
 def _temperature(coordinator: Any, entity_id: Any) -> float | None:
@@ -273,16 +302,7 @@ def _day_values(forecast: Any) -> list[float | None] | None:
 
 def _tariff_options(cfg: Any) -> TariffOptions | None:
     """The tariff options of the config, ``None`` when not configured."""
-    return options_from_mapping(
-        {
-            "tariff_rules_from": getattr(cfg, "tariff_rules_from", ""),
-            "energy_tax_eur_kwh": getattr(cfg, "energy_tax_eur_kwh", None),
-            "export_tax_refund_eur_kwh": getattr(
-                cfg, "export_tax_refund_eur_kwh", None
-            ),
-            "energy_tax_table": getattr(cfg, "energy_tax_table", ""),
-        }
-    )
+    return options_from_config(cfg)
 
 
 def _extend_prices(
@@ -355,16 +375,7 @@ def _tariff_prices(
         return imports, exports
     starts = [first + _STEP * i for i in range(len(imports))]
     market = [by_start[at].market_price_eur_kwh for at in starts]
-    known = [i for i, m in enumerate(market) if m is not None]
-    if not known:
-        return imports, exports
-    new_imp, new_exp = prices_for_quarters(
-        [market[i] for i in known], [starts[i] for i in known], opts, view.tz
-    )
-    out_imp, out_exp = list(imports), list(exports)
-    for k, i in enumerate(known):
-        out_imp[i], out_exp[i] = new_imp[k], new_exp[k]
-    return out_imp, out_exp
+    return priced_intervals(market, starts, opts, view.tz, imports, exports)
 
 
 def _quarter_floor(now: datetime) -> datetime:
@@ -529,6 +540,23 @@ def _extended_pv(
     return _make(pv.start, now, [*pv.p50, *coarse.p50])
 
 
+def _source_updated_at(forecasts: Iterable[Any]) -> datetime | None:
+    """Oldest known ``provenance.source_updated_at`` (UTC) of the forecasts.
+
+    ``None`` when no forecast knows it: the age is then unknown, not too old.
+    """
+    stamps = [
+        t
+        for f in forecasts
+        if isinstance(
+            t := getattr(getattr(f, "provenance", None), "source_updated_at", None),
+            datetime,
+        )
+        and t.tzinfo is not None
+    ]
+    return min(stamps).astimezone(UTC) if stamps else None
+
+
 def snapshot_from_refresh(
     coordinator: Any,
     now: datetime,
@@ -540,6 +568,7 @@ def snapshot_from_refresh(
     ``sources``, when given, receives the chosen ``"load"`` and ``"pv"`` sources.
     """
     cfg = coordinator.config
+    _warn_tariff_rules_missing(cfg, now, view.tz)
     options = entry_options(coordinator)
     midnight = interval_start_utc(view.today, 0, view.tz)
     state = getattr(view.plan, "state", None)
@@ -627,6 +656,8 @@ def snapshot_from_refresh(
         airco=airco_from_options(coordinator, options, horizon_steps),
         horizon_steps=horizon_steps,
         price_low_confidence=tuple(i >= supplier_steps for i in range(len(imports))),
+        prices_updated_at=_source_updated_at(view.price_forecasts.values()),
+        pv_updated_at=_source_updated_at(view.pv_forecasts.values()),
         allow_grid_charging=bool(
             getattr(cfg, "allow_grid_charging", DEFAULT_ALLOW_GRID_CHARGING)
         ),
@@ -841,6 +872,8 @@ class ShadowRunner:
     #: ``{filled_quarters, total_quarters, source}`` of the last run, ``source``
     #: being ``supplier`` or ``local_forecast``; ``None`` before any run.
     price_fill: dict[str, Any] | None = None
+    #: Input ages and modelled quarters of the last run, read by ``LiveSelector``.
+    input_guard: InputGuard | None = None
     #: Running net-return totals for the insight snapshot; in memory only.
     net_return: NetReturnAccumulator = field(default_factory=NetReturnAccumulator)
     _sequence: int = field(default=0, init=False)
@@ -876,6 +909,7 @@ class ShadowRunner:
             "total_quarters": len(snapshot.price_low_confidence),
             "source": PRICE_SOURCE_LOCAL if filled else PRICE_SOURCE_SUPPLIER,
         }
+        self.input_guard = input_guard(snapshot)
         result = build_problem_inputs(snapshot)
         self.last_reason = result.reason
         if result.reason != OK or result.inputs is None:
@@ -1279,6 +1313,78 @@ def lp_campaign_id(window_start: datetime, intent: str = LP_INTENT) -> str:
     return digest[:16]
 
 
+@dataclass(frozen=True)
+class InputGuard:
+    """What the live selector needs to judge the inputs of the last LP plan."""
+
+    prices_updated_at: datetime | None = None
+    pv_updated_at: datetime | None = None
+    #: UTC starts of the quarters priced by the local forecast, not the supplier.
+    modelled_starts: frozenset[datetime] = frozenset()
+
+
+def input_guard(snapshot: BridgeSnapshot) -> InputGuard:
+    """The guard for ``snapshot``; the quarter of price ``i`` starts at start + i."""
+    start = snapshot.prices_start
+    modelled = (
+        frozenset(
+            start + i * _STEP
+            for i, low in enumerate(snapshot.price_low_confidence)
+            if low
+        )
+        if start is not None
+        else frozenset()
+    )
+    pv_stamp = snapshot.pv_updated_at
+    if pv_stamp is None and snapshot.pv_forecast is not None:
+        issued = snapshot.pv_forecast.issued_at
+        pv_stamp = issued if issued.tzinfo is not None else None
+    return InputGuard(snapshot.prices_updated_at, pv_stamp, modelled)
+
+
+def stale_input_reason(guard: InputGuard | None, now: datetime) -> str | None:
+    """``stale_prices`` / ``stale_pv_forecast`` when an input is too old, else ``None``.
+
+    An unknown timestamp is not refused: only a known old one is.
+    """
+    if guard is None:
+        return None
+    for stamp, limit, reason in (
+        (guard.prices_updated_at, EMS_MAX_PRICE_AGE_MINUTES, "stale_prices"),
+        (guard.pv_updated_at, EMS_MAX_PV_FORECAST_AGE_MINUTES, "stale_pv_forecast"),
+    ):
+        if stamp is not None and now - stamp > timedelta(minutes=limit):
+            return reason
+    return None
+
+
+def mark_modelled_rows(
+    rows: Iterable[RowSpec], modelled_starts: frozenset[datetime]
+) -> tuple[tuple[RowSpec, ...], int]:
+    """Mark executable charge rows in modelled-price quarters as not executable.
+
+    Returns the rows and how many were marked. The plan itself is untouched: the
+    rows stay in the schedule, they only never become commands.
+    """
+    out: list[RowSpec] = []
+    skipped = 0
+    for r in rows:
+        if (
+            r.action == ACTION_CHARGE
+            and not r.not_executable
+            and r.start in modelled_starts
+        ):
+            r = replace(r, not_executable="modelled_price")
+            skipped += 1
+        out.append(r)
+    return tuple(out), skipped
+
+
+def _rows_from(now: datetime, rows: Iterable[RowSpec]) -> tuple[RowSpec, ...]:
+    """Drop the rows that already ended, so a reused plan keeps a stable window."""
+    return tuple(r for r in rows if r.end > now)
+
+
 def lp_target(
     rows: Iterable[RowSpec],
     now: datetime,
@@ -1295,7 +1401,9 @@ def lp_target(
     if not executable:
         return None
     start, end = executable[0].start, executable[-1].end
-    schedule = [r.as_dict() for r in rows if start <= r.start < end]
+    schedule = [
+        r.as_dict() for r in rows_for_intent(rows, LP_INTENT) if start <= r.start < end
+    ]
     energy = sum(r.battery_kwh for r in executable)
     hours = (end - start).total_seconds() / 3600.0
     first = executable[0]
@@ -1377,6 +1485,26 @@ class LiveSelector:
         #: Read-only for the publish site: True while the chosen strategy is
         #: ``alphaess_own``, when no new plan or target may be admitted.
         self.own_mode_active: bool = False
+        #: Charge rows of the last ``select`` left out of the steered target
+        #: because their quarter is priced by the local forecast.
+        self.skipped_modelled_quarters: int = 0
+        #: Last ``ok`` outcome with its solve time, reused on idle cycles.
+        self._last_ok: tuple[PlannerOutcome, datetime] | None = None
+
+    def _plan_source(
+        self, outcome: PlannerOutcome | None, now: datetime
+    ) -> tuple[PlannerOutcome | None, datetime]:
+        """Return the outcome to plan from and the time its step 0 is anchored to."""
+        status = getattr(outcome, "status", None)
+        if status == "ok" and outcome is not None and outcome.plan is not None:
+            self._last_ok = (outcome, now)
+            return outcome, now
+        if status == "idle" and self._last_ok is not None:
+            stored, solved_at = self._last_ok
+            if timedelta(0) <= now - solved_at <= timedelta(minutes=LP_STALE_MINUTES):
+                return stored, solved_at
+        self._last_ok = None
+        return outcome, now
 
     def select(
         self,
@@ -1388,9 +1516,11 @@ class LiveSelector:
         previous: Mapping[Any, dict[str, Any]] | None = None,
         revision: Any = None,
         allow_grid_charging: bool = True,
+        guard: InputGuard | None = None,
     ) -> tuple[dict[str, Any], ...]:
         """Return the targets to publish; the legacy ones on any doubt."""
         self.source, self.reason = SOURCE_DP, None
+        self.skipped_modelled_quarters = 0
         self.chosen = SOURCE_DP
         self.own_mode_active = False
         try:
@@ -1410,13 +1540,28 @@ class LiveSelector:
             if mode is not Steering.EMS_LP:
                 return legacy
             self.reason = str(choice.reason)
-            if choice.source != SOURCE_LP or outcome is None or outcome.plan is None:
+            if choice.source != SOURCE_LP:
                 return legacy
-            target = lp_target(
-                plan_to_quarter_rows(outcome.plan, now, allow_grid_charging),
-                now,
-                reserve_floor_kwh,
+            outcome, anchor = self._plan_source(outcome, now)
+            if outcome is None or outcome.plan is None:
+                return legacy
+            stale = stale_input_reason(guard, now)
+            if stale is not None:
+                self.reason = stale
+                return legacy
+            rows, skipped = mark_modelled_rows(
+                _rows_from(
+                    now, plan_to_quarter_rows(outcome.plan, anchor, allow_grid_charging)
+                ),
+                guard.modelled_starts if guard is not None else frozenset(),
             )
+            self.skipped_modelled_quarters = skipped
+            target = lp_target(rows, now, reserve_floor_kwh)
+            if target is None and skipped:
+                # Only modelled-price charge rows: no LP target, the fallback
+                # chain (legacy DP) takes over.
+                self.reason = "modelled_prices_only"
+                return legacy
             # The LP chose itself: a rest (no executable charge row) publishes
             # nothing, the legacy DP targets must not charge against it.
             self.source = SOURCE_LP

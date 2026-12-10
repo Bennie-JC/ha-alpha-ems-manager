@@ -16,6 +16,7 @@ from custom_components.alpha_ems_manager.ems.optimizer import (
     Problem,
     TerminalValue,
     build_and_solve,
+    clamp_exports,
 )
 from custom_components.alpha_ems_manager.ems.tariffs import (
     TariffRules,
@@ -170,3 +171,60 @@ def test_lp_matches_brute_force(seed: int) -> None:
     dp = _brute_force(case)
     assert lp <= dp + 1e-7
     assert dp - lp <= 0.01
+
+
+def _flat_problem(imp: list[float], exp: list[float]) -> Problem:
+    n = len(imp)
+    return Problem(
+        steps=n,
+        step_h=syn.STEP_H,
+        import_price=imp,
+        export_price=exp,
+        load_kwh=[0.2] * n,
+        pv_kwh=[0.0] * n,
+        battery=BatterySpec(wear_eur_per_dc_kwh=0.0),
+        inverter=INV,
+        soc0_kwh=5.0,
+    )
+
+
+def test_import_below_export_is_rejected() -> None:
+    imp, exp = [0.2] * 4, [0.05] * 4
+    imp[2], exp[2] = 0.10, 0.12
+    with pytest.raises(ValueError, match=r"step 2"):
+        build_and_solve(_flat_problem(imp, exp))
+
+
+def test_equal_import_and_export_is_accepted() -> None:
+    s = build_and_solve(_flat_problem([0.1] * 4, [0.1] * 4))
+    assert s.status == "Optimal"
+
+
+def test_clamp_exports() -> None:
+    imp = [0.10, 0.20, 0.30, 0.05]
+    exp = [0.12, 0.20, 0.05, 0.05]
+    out, n = clamp_exports(imp, exp)
+    assert out == [0.10, 0.20, 0.05, 0.05]
+    assert n == 1
+    out2, n2 = clamp_exports([0.1, 0.1], [0.2, 0.3])
+    assert (out2, n2) == ([0.1, 0.1], 2)
+    with pytest.raises(ValueError, match="same length"):
+        clamp_exports([0.1], [0.1, 0.2])
+
+
+def test_battery_simultaneity_is_diagnosis_only() -> None:
+    n = 16
+    p = Problem(
+        steps=n,
+        step_h=syn.STEP_H,
+        import_price=[-0.10] * 8 + [0.2] * 8,
+        export_price=[-0.20] * n,
+        load_kwh=[0.0] * 8 + [0.5] * 8,
+        pv_kwh=[0.0] * n,
+        battery=BatterySpec(wear_eur_per_dc_kwh=0.0),
+        inverter=INV,
+        soc0_kwh=5.0,
+    )
+    s = build_and_solve(p)
+    assert s.status == "Optimal"
+    assert isinstance(s.simultaneous_steps, tuple)

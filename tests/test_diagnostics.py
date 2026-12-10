@@ -527,5 +527,31 @@ async def test_insight_block_has_all_keys_and_none_without_data(
         "price_fill",
         "curtailment",
         "weekly_ledger",
+        "reconciliation",
     }
     json.dumps(insight)
+
+
+async def test_insight_reconciliation_with_data(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A stored week result is serialised as plain JSON types."""
+    import json
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.ems.insight.reconcile_summary import (
+        WeekReconciliation,
+    )
+
+    coordinator = setup_integration.runtime_data
+    coordinator.insight_reports["reconciliation"] = WeekReconciliation(
+        "failing", (date(2026, 3, 4),), 7
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["insight"]["reconciliation"] == {
+        "reconciliation_ok": False,
+        "status": "failing",
+        "failing_days": ["2026-03-04"],
+        "days": 7,
+    }
+    json.dumps(payload["insight"])

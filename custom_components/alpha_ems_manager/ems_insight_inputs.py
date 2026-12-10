@@ -18,7 +18,7 @@ from .ems.assets.pv import InverterSpec
 from .ems.insight.accounting import StepFlow
 from .ems.insight.comparison import StrategyRun
 from .ems.insight.missed import StepActual
-from .ems.optimizer.model import Problem
+from .ems.optimizer.model import Problem, clamp_exports
 from .ems.optimizer.terminal import TerminalValue
 from .storage import DayRecord, interval_start_utc
 
@@ -123,11 +123,13 @@ def build_missed_problem(
     ceil_kwh = battery.capacity_kwh * battery.max_soc_frac
     usable = battery.usable_kwh
     above_floor = min(max(min_end - floor_kwh, _EPS_KWH), usable - _EPS_KWH)
+    imports = [a.import_price for a in actuals]
+    exports, _ = clamp_exports(imports, [a.export_price for a in actuals])
     return Problem(
         steps=len(actuals),
         step_h=STEP_H,
-        import_price=[a.import_price for a in actuals],
-        export_price=[a.export_price for a in actuals],
+        import_price=imports,
+        export_price=exports,
         load_kwh=[a.load_kwh for a in actuals],
         pv_kwh=[a.pv_kwh for a in actuals],
         battery=battery,

@@ -14,6 +14,21 @@ from typing import Any
 
 from .model import TariffRules, quarter_prices
 
+#: From this local date an empty ``tariff_rules_from`` is worth a warning: the
+#: 2027 rules start soon and without the option the supplier prices stay as is.
+TARIFF_RULES_WARN_FROM = date(2026, 12, 1)
+
+
+def tariff_rules_missing(raw_rules_from: Any, now_local_date: date) -> bool:
+    """True when the option is unset and ``now_local_date`` is on/after the warn date.
+
+    A set option is never missing, even when malformed: the form validates it.
+    The caller passes the local date; there is no clock in here.
+    """
+    if raw_rules_from is not None and str(raw_rules_from).strip():
+        return False
+    return now_local_date >= TARIFF_RULES_WARN_FROM
+
 
 @dataclass(frozen=True)
 class TariffOptions:
@@ -22,12 +37,15 @@ class TariffOptions:
     ``rules_from`` is the single switch: quarters whose local date is before it
     use netting, quarters on or after it use the 2027 rules. None means the
     feature is off. ``export_tax_refund_eur_kwh`` is a flat amount per exported
-    kWh, applied on or after ``rules_from`` only.
+    kWh, applied on or after ``rules_from`` only. The optional export floor
+    (None = off) and the per-kWh feed-in fee follow the same rule.
     """
 
     rules_from: date | None = None
     energy_tax_eur_kwh: float = 0.0
     export_tax_refund_eur_kwh: float = 0.0
+    export_floor_eur_kwh: float | None = None
+    feed_in_fee_eur_kwh: float = 0.0
     energy_tax_table: tuple[tuple[date, float], ...] = ()
 
 
@@ -122,7 +140,35 @@ def options_from_mapping(opts: Mapping[str, Any]) -> TariffOptions | None:
         rules_from=rules_from,
         energy_tax_eur_kwh=_non_negative(opts, "energy_tax_eur_kwh"),
         export_tax_refund_eur_kwh=_non_negative(opts, "export_tax_refund_eur_kwh"),
+        export_floor_eur_kwh=_optional_non_negative(opts, "export_floor_eur_kwh"),
+        feed_in_fee_eur_kwh=_non_negative(opts, "feed_in_fee_eur_kwh"),
         energy_tax_table=parse_tax_table(opts.get("energy_tax_table")),
+    )
+
+
+def _optional_non_negative(opts: Mapping[str, Any], key: str) -> float | None:
+    raw = opts.get(key)
+    if raw is None or raw == "":
+        return None
+    return _non_negative(opts, key)
+
+
+def options_from_config(cfg: Any) -> TariffOptions | None:
+    """The tariff options of a config object, None when not configured.
+
+    Reads attributes with defaults, so a partial object works.
+    """
+    return options_from_mapping(
+        {
+            "tariff_rules_from": getattr(cfg, "tariff_rules_from", ""),
+            "energy_tax_eur_kwh": getattr(cfg, "energy_tax_eur_kwh", None),
+            "export_tax_refund_eur_kwh": getattr(
+                cfg, "export_tax_refund_eur_kwh", None
+            ),
+            "export_floor_eur_kwh": getattr(cfg, "export_floor_eur_kwh", None),
+            "feed_in_fee_eur_kwh": getattr(cfg, "feed_in_fee_eur_kwh", None),
+            "energy_tax_table": getattr(cfg, "energy_tax_table", ""),
+        }
     )
 
 
@@ -158,6 +204,8 @@ def prices_for_quarters(
                 energy_tax=tax,
                 netting=False,
                 export_tax_refund=options.export_tax_refund_eur_kwh,
+                export_floor=options.export_floor_eur_kwh,
+                feed_in_fee=options.feed_in_fee_eur_kwh,
             )
         else:
             rules = TariffRules(energy_tax=tax, netting=True)
@@ -166,3 +214,37 @@ def prices_for_quarters(
         exports.extend(exp)
         i = j
     return imports, exports
+
+
+def priced_intervals(
+    market: Sequence[float | None],
+    starts: Sequence[datetime],
+    options: TariffOptions | None,
+    tz: tzinfo,
+    fallback_import: Sequence[float | None],
+    fallback_export: Sequence[float | None],
+) -> tuple[list[float | None], list[float | None]]:
+    """The one price adapter shared by the LP and the accounting.
+
+    Without options the fallback sequences come back unchanged. With options
+    every interval that has a market price is priced by ``prices_for_quarters``;
+    an interval without one keeps its fallback value (a hole stays a hole).
+    """
+    if not (len(market) == len(starts) == len(fallback_import) == len(fallback_export)):
+        raise ValueError("market, starts and fallbacks must have the same length")
+    if options is None:
+        return list(fallback_import), list(fallback_export)
+    known = [i for i, m in enumerate(market) if m is not None]
+    out_imp = list(fallback_import)
+    out_exp = list(fallback_export)
+    if not known:
+        return out_imp, out_exp
+    new_imp, new_exp = prices_for_quarters(
+        [market[i] for i in known],  # type: ignore[misc]
+        [starts[i] for i in known],
+        options,
+        tz,
+    )
+    for k, i in enumerate(known):
+        out_imp[i], out_exp[i] = new_imp[k], new_exp[k]
+    return out_imp, out_exp

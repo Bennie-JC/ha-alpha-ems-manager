@@ -1225,7 +1225,12 @@ def test_the_service_caller_set_did_not_grow() -> None:
             ):
                 callers.add(path.stem)
 
-    assert callers == {"alphaess_adapter", "solcast_source", "easee_write"}
+    assert callers == {
+        "alphaess_adapter",
+        "solcast_source",
+        "easee_write",
+        "boiler_write",
+    }
 
 
 # ===========================================================================

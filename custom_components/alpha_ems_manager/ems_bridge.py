@@ -17,6 +17,7 @@ minimum SoC) and clamped into the configured window.
 from __future__ import annotations
 
 import hashlib
+import logging
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
@@ -46,10 +47,12 @@ from .ems.forecast.battery_learn import (
 )
 from .ems.forecast.types import ForecastSeries
 from .ems.optimizer.margins import effective_hurdle, wear_dc_from_ac_option
-from .ems.optimizer.model import Problem
+from .ems.optimizer.model import Problem, clamp_exports
 from .ems.optimizer.terminal import TerminalValue, terminal_from_scenarios
 from .ems.planner.loop import PlannerInputs
 from .ems.tariffs.model import TariffRules, quarter_prices
+
+_LOGGER = logging.getLogger(__name__)
 
 OK = "ok"
 NO_PRICES = "no_prices"
@@ -127,12 +130,19 @@ class BridgeSnapshot:
     # Longest horizon to plan (quarters); above MAX_STEPS a 192-step fallback
     # problem is built as well.
     horizon_steps: int = MAX_STEPS
+    # When the supplier price source last wrote its state (UTC), and the oldest
+    # source update of the PV forecast; the PV age falls back to the series'
+    # ``issued_at``. None: unknown, which the age check does not refuse.
+    prices_updated_at: datetime | None = None
+    pv_updated_at: datetime | None = None
 
 
 @dataclass(frozen=True)
 class BridgeResult:
     inputs: PlannerInputs | None
     reason: str
+    # Steps whose export price was lowered to the import price (mispriced input).
+    export_clamped_steps: int = 0
 
 
 def _fin(x: Any) -> bool:
@@ -143,6 +153,10 @@ def _utc(t: datetime) -> datetime | None:
     if t.tzinfo is None or t.tzinfo.utcoffset(t) is None:
         return None
     return t.astimezone(UTC)
+
+
+def _aware_utc(t: Any) -> datetime | None:
+    return _utc(t) if isinstance(t, datetime) else None
 
 
 def _slice(series: ForecastSeries, start: datetime, steps: int) -> list[float] | None:
@@ -308,6 +322,9 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
             return BridgeResult(None, NO_PRICES)
     else:
         imports, exports = quarter_prices(market, snap.tariff)
+    exports, clamped = clamp_exports(imports, exports)
+    if clamped:
+        _LOGGER.info("Export price above import price at %d step(s); clamped", clamped)
     ac = snap.inverter_max_ac_kw
     if ac is None:
         ac = battery.max_charge_kw + battery.max_discharge_kw
@@ -350,6 +367,7 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
             fallback_problem=fallback,
         ),
         OK,
+        export_clamped_steps=clamped,
     )
 
 
@@ -465,6 +483,7 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         ),
         market_prices=tuple(g("market_prices", ()) or ()),
         prices_start=g("prices_start"),
+        prices_updated_at=_aware_utc(g("prices_updated_at")),
         load_forecast=g("load_forecast"),
         pv_forecast=g("pv_forecast"),
         tariff=g("tariff_rules"),

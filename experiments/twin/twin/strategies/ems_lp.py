@@ -126,6 +126,7 @@ class EmsLP(Strategy):
         slope = self.terminal_frac * float(np.median(p_imp)) * eta_d
         terminal = opt.TerminalValue(usable_kwh=usable, breakpoints_kwh=(), slopes_eur_kwh=(slope,))
         soc0 = min(max(state.soc_kwh, b.soc_min_kwh), b.soc_max_kwh)
+        p_exp, _ = opt.clamp_exports(p_imp, p_exp)
         return opt.Problem(
             steps=h,
             step_h=DT_H,
