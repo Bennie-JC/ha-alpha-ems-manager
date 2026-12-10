@@ -66,7 +66,8 @@ from .ems.planner.loop import PlannerLoop, PlannerOutcome
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
 from .ems.tariffs.from_options import (
     TariffOptions,
-    options_from_mapping,
+    options_from_config,
+    priced_intervals,
     prices_for_quarters,
 )
 from .ems_bridge import (
@@ -270,16 +271,7 @@ def _day_values(forecast: Any) -> list[float | None] | None:
 
 def _tariff_options(cfg: Any) -> TariffOptions | None:
     """The tariff options of the config, ``None`` when not configured."""
-    return options_from_mapping(
-        {
-            "tariff_rules_from": getattr(cfg, "tariff_rules_from", ""),
-            "energy_tax_eur_kwh": getattr(cfg, "energy_tax_eur_kwh", None),
-            "export_tax_refund_eur_kwh": getattr(
-                cfg, "export_tax_refund_eur_kwh", None
-            ),
-            "energy_tax_table": getattr(cfg, "energy_tax_table", ""),
-        }
-    )
+    return options_from_config(cfg)
 
 
 def _extend_prices(
@@ -351,16 +343,7 @@ def _tariff_prices(
         return imports, exports
     starts = [first + _STEP * i for i in range(len(imports))]
     market = [by_start[at].market_price_eur_kwh for at in starts]
-    known = [i for i, m in enumerate(market) if m is not None]
-    if not known:
-        return imports, exports
-    new_imp, new_exp = prices_for_quarters(
-        [market[i] for i in known], [starts[i] for i in known], opts, view.tz
-    )
-    out_imp, out_exp = list(imports), list(exports)
-    for k, i in enumerate(known):
-        out_imp[i], out_exp[i] = new_imp[k], new_exp[k]
-    return out_imp, out_exp
+    return priced_intervals(market, starts, opts, view.tz, imports, exports)
 
 
 def _quarter_floor(now: datetime) -> datetime:

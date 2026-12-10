@@ -337,3 +337,21 @@ def test_default_runner_solves_the_refresh_view_with_the_real_lp():
     out = asyncio.run(coord.ems_shadow.async_run(coord, NOW, _view()))
     assert out is not None and out.status == "ok"
     assert out.plan is not None
+
+
+def test_tariff_prices_uses_the_adapter():
+    from custom_components.alpha_ems_manager.ems.tariffs import priced_intervals
+
+    view = _view()
+    snap = _snapshot(view, tariff_rules_from="2027-01-01", energy_tax_eur_kwh=0.1)
+    n = len(snap.import_prices)
+    starts = [snap.prices_start + timedelta(minutes=15 * i) for i in range(n)]
+    opts = ems_runner._tariff_options(
+        SimpleNamespace(
+            **{**CONFIG_FIELDS, "tariff_rules_from": "2027-01-01"},
+            energy_tax_eur_kwh=0.1,
+        )
+    )
+    imp, exp = priced_intervals([0.1] * n, starts, opts, TZ, [0.0] * n, [0.0] * n)
+    assert list(snap.import_prices) == imp
+    assert list(snap.export_prices) == exp
