@@ -7,7 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Nothing yet.
+- The battery owner state machine is now driven from the existing 60 s safety
+  sample (one reading) and the quarter boundary (expiry only), without a new timer.
 
 ## [1.0.0-beta.58] - 2026-09-11
 
