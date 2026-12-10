@@ -39,6 +39,7 @@ from .ems.forecast.price import PriceForecaster
 from .ems.forecast.types import ForecastSeries
 from .ems.insight.accounting import StepFlow, aggregate
 from .ems.insight.comparison import Comparison
+from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metrics
 from .ems.insight.snapshot import build_snapshot
 from .ems.optimizer.result import solve_plan
 from .ems.planner.committed import (
@@ -728,6 +729,10 @@ class ShadowRunner:
     _ev_intent: EvIntent | None = None
     #: (plan time, planned EV kW per step) of the last plan that had the EV.
     _ev_plan: tuple[datetime, tuple[float, ...]] | None = None
+    # Weekly EV insight: one step per planned quarter, newest plan wins.
+    ev_steps: deque[EvStep] = field(default_factory=lambda: deque(maxlen=672))
+    ev_charger: Any = None
+    ev_plan_start: datetime | None = None
 
     async def async_run(
         self, coordinator: Any, now: datetime, view: RefreshView
@@ -782,7 +787,44 @@ class ShadowRunner:
             except Exception:
                 _LOGGER.debug("Committed-step samples failed", exc_info=True)
         self._record_ev_shadow(coordinator, now, outcome)
+        if outcome.status == STATUS_OK and outcome.plan is not None:
+            self._record_ev_week(inputs, outcome.plan, snapshot.prices_start or now)
         return outcome
+
+    def _record_ev_week(self, inputs: Any, plan: Any, plan_start: datetime) -> None:
+        """Store the planned EV quarters for the weekly metrics; never raises."""
+        try:
+            spec = self._ev_spec
+            loads = getattr(plan, "loads", None)
+            if spec is None or not isinstance(loads, Mapping) or spec.name not in loads:
+                self.ev_charger = None
+                return
+            problem = inputs.problem
+            step_h = problem.step_h
+            start = _quarter_floor(plan_start)
+            kw = loads[spec.name]
+            new = [
+                EvStep(
+                    start=start + i * timedelta(hours=step_h),
+                    planned_kw=float(kw[i]),
+                    price_eur_kwh=float(problem.import_price[i]),
+                    pv_surplus_kw=max(0.0, problem.pv_kwh[i] - problem.load_kwh[i])
+                    / step_h,
+                    step_hours=step_h,
+                )
+                for i in range(min(len(kw), problem.steps))
+            ]
+            self.ev_steps = deque(merge_steps(self.ev_steps, new), maxlen=672)
+            self.ev_charger = spec
+            self.ev_plan_start = start
+        except Exception:
+            _LOGGER.debug("EV week steps failed", exc_info=True)
+
+    def ev_week(self) -> EvWeek | None:
+        """Weekly EV metrics, ``None`` without a charger or recorded steps."""
+        if self.ev_charger is None or self.ev_plan_start is None or not self.ev_steps:
+            return None
+        return weekly_ev_metrics(self.ev_steps, self.ev_charger, self.ev_plan_start)
 
     def _set_insight(
         self,
