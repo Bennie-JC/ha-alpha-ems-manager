@@ -129,6 +129,17 @@ def test_higher_cop_gives_lower_energy() -> None:
     assert hi_c < lo_c
 
 
+def test_airco_plan_exposes_heat_cool_split() -> None:
+    mod = airco([0.0, 30.0], power_max=3.0)
+    sol = [2.0, 0.0, 0.0, 4.0, 22.0, 22.0, 22.0, 0.0, 0.0, 0.0]
+    plan = mod.plan(sol)
+    assert plan.heat_kw == pytest.approx((2.0 / mod.cop_heat[0], 0.0))
+    assert plan.cool_kw == pytest.approx((0.0, 4.0 / mod.cop_cool[1]))
+    assert tuple(
+        h + c for h, c in zip(plan.heat_kw, plan.cool_kw, strict=True)
+    ) == pytest.approx(plan.planned_kw)
+
+
 def test_reserve_is_headroom_in_a_hand_checked_case() -> None:
     mod = airco([0.0, 0.0], power_max=3.0)  # COP heat at 0 degrees = 2.5
     sol = [2.0, 0.0, 0.0, 0.0, 22.0, 22.0, 22.0, 0.0, 0.0, 0.0]
