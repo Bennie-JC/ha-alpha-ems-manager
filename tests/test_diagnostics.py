@@ -525,5 +525,6 @@ async def test_insight_block_has_all_keys_and_none_without_data(
         "forecast_quality",
         "missed",
         "price_fill",
+        "weekly_ledger",
     }
     json.dumps(insight)

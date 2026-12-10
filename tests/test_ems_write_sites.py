@@ -27,7 +27,12 @@ CLASSES = {
     "async_fire": "event",
 }
 # async_write_ha_state only publishes entity state and is deliberately absent.
-STORE_MODULES = {"storage.py", "history_store.py", "ems_store.py"}
+STORE_MODULES = {
+    "storage.py",
+    "history_store.py",
+    "ems_store.py",
+    "ems_ledger_store.py",
+}
 BLOCK_RE = re.compile(r"<!-- write-sites\n(.*?)-->", re.S)
 RELEASE_GATE = (
     "A merge to `main` happens only after the director has explicitly approved "

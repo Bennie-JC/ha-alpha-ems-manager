@@ -229,6 +229,13 @@ STORAGE_VERSION_EMS: Final = 1
 EMS_STORE_SAVE_DELAY: Final = 30
 EMS_STORE_DATA_KEY: Final = f"{DOMAIN}_ems_store"
 
+#: Own file for the weekly shadow ledger (never shares a key with the EMS store).
+LEDGER_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ledger"
+LEDGER_STORAGE_VERSION: Final = 1
+LEDGER_STORE_SAVE_DELAY: Final = 30
+LEDGER_KEEP_WEEKS: Final = 30
+LEDGER_STORE_DATA_KEY: Final = f"{DOMAIN}_ledger_store"
+
 #: Config-entry schema version. v1 was the previous integration's source model,
 #: which shares no configuration keys with this one and cannot be mapped onto
 #: it. See ``async_migrate_entry``.

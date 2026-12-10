@@ -28,6 +28,9 @@ coordinator.py::AlphaEmsCoordinator._async_store_site_selection::async_update_en
 coordinator.py::AlphaEmsCoordinator._fire_lifecycle::async_fire event campaign lifecycle event on the bus; informational only
 ems_runtime/learned.py::persist_learned::async_save storage hands the learned state to our own learned-state store (delayed save); no actuator effect
 ems_runtime/learned.py::learn_battery::async_save storage schedules a delayed write of the learned battery estimate in our own learned-state store; no actuator effect
+ems_ledger_store.py::LedgerStore.async_flush::async_save storage writes our own weekly-ledger store on unload; no actuator effect
+ems_ledger_store.py::LedgerStore.async_remove::async_remove storage method sharing the name; deletes our own weekly-ledger store on entry removal
+ems_ledger_store.py::LedgerStore.schedule_save::async_delay_save storage delayed write of our own weekly-ledger store
 ems_store.py::EmsLearnedStore.async_flush::async_save storage writes our own learned-state store; no actuator effect
 ems_store.py::EmsLearnedStore.async_remove::async_remove storage method sharing the name; deletes our own store on entry removal
 ems_store.py::EmsLearnedStore.async_save::async_delay_save storage delayed write of our own learned-state store
@@ -44,7 +47,7 @@ storage.py::LearningStore.schedule_save::async_delay_save storage delayed write 
 -->
 
 `ems/`, `ems_runtime/` and `ems_runner.py` have no `service` site. A `Store` import is allowed
-only in `storage.py`, `history_store.py` and `ems_store.py`.
+only in `storage.py`, `history_store.py`, `ems_store.py` and `ems_ledger_store.py`.
 
 ## 2. Default-off flags
 

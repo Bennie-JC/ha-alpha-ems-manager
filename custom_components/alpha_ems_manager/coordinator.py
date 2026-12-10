@@ -457,6 +457,7 @@ from .ems.forecast.load import (
 from .ems.forecast.state import LearnedState
 from .ems.insight.snapshot import build_snapshot
 from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
+from .ems_ledger_store import LedgerStore
 from .ems_runner import (
     FallbackNotices,
     LiveSelector,
@@ -466,11 +467,13 @@ from .ems_runner import (
 )
 from .ems_runtime import (
     EmsHooks,
+    feed_weekly_ledger,
     fire_finalised_quarter,
     fire_refresh,
     learn_battery,
     live_targets,
     persist_learned,
+    register_finalised_quarter,
     run_shadow,
     schedule_battery_learning,
     sync_fallback_issues,
@@ -1983,6 +1986,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._lp_ran_this_refresh = False
         #: Listener registries for EMS-NG code; see ``ems_runtime.hooks``.
         self.ems_hooks = EmsHooks()
+        #: Weekly shadow ledger and its store; assigned at setup.
+        self.ledger: LedgerStore | None = None
+        register_finalised_quarter(self.ems_hooks, feed_weekly_ledger)
         #: The same, as remembered across a restart. Only the fields
         #: ``execution_revision`` compares, so a reboot does not announce every
         #: target it has been tracking for hours as brand new.
