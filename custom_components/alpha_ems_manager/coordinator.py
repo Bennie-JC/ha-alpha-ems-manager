@@ -455,6 +455,7 @@ from .ems.forecast.load import (
     BiasCorrectedLoadForecaster,  # noqa: F401 (patched by tests)
 )
 from .ems.forecast.state import LearnedState
+from .ems.insight.snapshot import build_snapshot
 from .ems_history import issued_base_by_quarter
 from .ems_runner import (
     FallbackNotices,
@@ -1950,6 +1951,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.execution_targets: tuple[dict[str, Any], ...] = ()
         #: Shadow LP runner (plans, never sends); see ``ems_runner``.
         self.ems_shadow = ShadowRunner()
+        #: Insight snapshot of the shadow LP plan; ``off`` before the first run.
+        self.insight = build_snapshot(
+            None,
+            plan_start=None,
+            step_h=0.25,
+            import_price_now=None,
+            export_price_now=None,
+            active_strategy="off",
+            fallback_reason=None,
+            solve_time_ms=None,
+            net_today_eur=None,
+            net_month_eur=None,
+        )
         #: Learned EMS-NG state and its store; both are assigned at setup.
         self.ems_store: EmsLearnedStore | None = None
         self.ems_learned: LearnedState = LearnedState()

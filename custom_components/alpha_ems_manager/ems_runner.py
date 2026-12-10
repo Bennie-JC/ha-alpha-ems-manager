@@ -23,6 +23,7 @@ from .ems.execution.translate import ACTION_CHARGE, RowSpec, plan_to_quarter_row
 from .ems.forecast.price import PriceForecaster
 from .ems.forecast.types import ForecastSeries
 from .ems.insight.comparison import Comparison
+from .ems.insight.snapshot import build_snapshot
 from .ems.optimizer.result import solve_plan
 from .ems.planner.committed import (
     CommittedInputs,
@@ -476,6 +477,7 @@ class ShadowRunner:
             self.loop.step, now, inputs
         )
         self.last_outcome = outcome
+        self._set_insight(coordinator, now, result.inputs, outcome)
         if outcome.trigger is not None:
             self.last_trigger = outcome.trigger
         if outcome.status != "idle":
@@ -498,6 +500,33 @@ class ShadowRunner:
                 _LOGGER.debug("Committed-step samples failed", exc_info=True)
         self._record_ev_shadow(coordinator, now, outcome)
         return outcome
+
+    def _set_insight(
+        self, coordinator: Any, now: datetime, inputs: Any, outcome: Any
+    ) -> None:
+        """Set ``coordinator.insight`` from the LP plan; never raises.
+
+        ``active_strategy`` is ``dp``: the legacy DP still steers, the LP only
+        shadows. A run without a plan keeps the previous snapshot.
+        """
+        if outcome.plan is None:
+            return
+        try:
+            problem = inputs.problem
+            coordinator.insight = build_snapshot(
+                outcome.plan,
+                plan_start=_quarter_floor(now),
+                step_h=problem.step_h,
+                import_price_now=problem.import_price[0],
+                export_price_now=problem.export_price[0],
+                active_strategy="dp",
+                fallback_reason=None,
+                solve_time_ms=outcome.solve_ms,
+                net_today_eur=None,
+                net_month_eur=None,
+            )
+        except Exception:
+            _LOGGER.debug("Insight snapshot failed", exc_info=True)
 
     def _record_committed(
         self, inputs: Any, lp_plan: Any, now: datetime, view: RefreshView
