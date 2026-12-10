@@ -377,7 +377,7 @@ async def test_intent_mirrors_none_purpose(
 
 
 async def test_existing_keys_unchanged(hass: HomeAssistant, config_data: dict) -> None:
-    coordinator, events = await _started_campaign(hass, config_data)
+    _, events = await _started_campaign(hass, config_data)
     common_keys = {
         "campaign_id",
         "campaign_instance_id",
