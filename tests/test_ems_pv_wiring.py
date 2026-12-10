@@ -71,7 +71,7 @@ def _snapshot(coord, view, sources=None):
 
 
 def _factor(index: int) -> float:
-    hour = index // 4
+    hour = (index // 4) % 24  # the series spans today and tomorrow
     return 1.2 if 11 <= hour < 15 else 1.0
 
 
