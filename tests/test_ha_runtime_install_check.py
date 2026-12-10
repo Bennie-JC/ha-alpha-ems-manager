@@ -33,7 +33,7 @@ def _load():
 
 @pytest.fixture
 def script(monkeypatch):
-    monkeypatch.delitem(sys.modules, "highspy", raising=False)
+    monkeypatch.setitem(sys.modules, "highspy", None)  # blocks a real highspy
     return _load()
 
 
@@ -102,7 +102,7 @@ def test_install_exception_is_caught_and_not_green(script, monkeypatch, capsys):
 def test_missing_homeassistant_module_is_a_failure_and_not_a_crash(monkeypatch, capsys):
     for name in ("homeassistant", "homeassistant.util", "homeassistant.util.package"):
         monkeypatch.setitem(sys.modules, name, None)  # import raises ImportError
-    monkeypatch.delitem(sys.modules, "highspy", raising=False)
+    monkeypatch.setitem(sys.modules, "highspy", None)  # blocks a real highspy
     script = _load()  # importing the script must not need homeassistant
     code, out = _run(script, capsys)
     assert code == 1
