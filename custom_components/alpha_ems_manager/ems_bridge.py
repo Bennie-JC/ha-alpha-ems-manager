@@ -37,6 +37,7 @@ from .const import (
 )
 from .ems.assets.airco import AircoLoad
 from .ems.assets.battery import BatterySpec, EfficiencyBand
+from .ems.assets.boiler_buffer import BoilerBufferLoad
 from .ems.assets.pv import InverterSpec
 from .ems.execution.steering import Steering, parse_steering
 from .ems.execution.translate import ACTION_CHARGE, RowSpec
@@ -85,7 +86,7 @@ class AircoInputs:
 
 @dataclass(frozen=True)
 class BoilerInputs:
-    """Options and readings for the shadow-only boiler buffer (not yet used)."""
+    """Options and readings for the shadow-only boiler buffer."""
 
     power_max_kw: float
     volume_l: float
@@ -498,6 +499,7 @@ def _make_problem(
                 imports, exports, *scenario_bands, battery, STEP_H, steps
             )
     airco = _airco_load(snap.airco, steps)
+    boiler = _boiler_load(snap.boiler, steps)
     return Problem(
         steps=steps,
         step_h=STEP_H,
@@ -511,9 +513,32 @@ def _make_problem(
         hurdle_eur_kwh=hurdle,
         allow_grid_charging=snap.allow_grid_charging,
         max_export_kw=snap.max_export_kw,
-        loads=(airco,) if airco is not None else (),
+        loads=tuple(x for x in (airco, boiler) if x is not None),
         terminal=terminal,
     )
+
+
+def _boiler_load(boiler: BoilerInputs | None, steps: int) -> BoilerBufferLoad | None:
+    """One ``BoilerBufferLoad``; ``None`` when inputs are missing or invalid."""
+    if boiler is None or len(boiler.t_amb_c) < steps or len(boiler.draw_kwh_th) < steps:
+        return None
+    try:
+        return BoilerBufferLoad(
+            steps=steps,
+            step_hours=STEP_H,
+            power_max_kw=boiler.power_max_kw,
+            volume_l=boiler.volume_l,
+            t_min_c=boiler.t_min_c,
+            t_max_c=boiler.t_max_c,
+            start_temp_c=boiler.start_temp_c,
+            loss_per_step=boiler.loss_per_step,
+            t_amb_c=tuple(boiler.t_amb_c[:steps]),
+            draw_kwh_th=tuple(boiler.draw_kwh_th[:steps]),
+            legionella_min_c=boiler.legionella_min_c,
+            legionella_by_step=boiler.legionella_by_step,
+        )
+    except ValueError:
+        return None
 
 
 def _airco_load(airco: AircoInputs | None, steps: int) -> AircoLoad | None:
