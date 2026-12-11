@@ -13,8 +13,10 @@ from homeassistant.util import dt as dt_util
 from ..battery_history import samples_from_records
 from ..const import EMS_STORE_DATA_KEY
 from ..ems.forecast.battery_learn import BatteryEstimate, estimate
+from ..ems.forecast.cop_learn import fit_cop, gate_cop
 from ..ems.forecast.device_roles import resolve_device_roles
 from ..ems.forecast.load import BiasCorrectedLoadForecaster
+from ..ems.forecast.thermal import DEFAULT_COP_COOLING, DEFAULT_COP_HEATING
 from ..ems.forecast.weather_obs import ObsBuffer
 from ..ems_bridge import entry_options
 from ..ems_history import (
@@ -41,6 +43,26 @@ def persist_learned(coord: Any) -> None:
             type(err).__name__,
             err,
         )
+
+
+def apply_cop_gate(coord: Any) -> None:
+    """Gate the learned COP, store it under ``thermal["cop"]`` and persist once.
+
+    Rows come from ``coord.ems_cop_samples`` (empty when absent: every mode
+    keeps its prior). Replaces the frozen state, so ``load`` and ``pv`` carry
+    over untouched. Never raises.
+    """
+    try:
+        rows = tuple(getattr(coord, "ems_cop_samples", None) or ())
+        prior = (DEFAULT_COP_HEATING, DEFAULT_COP_COOLING)
+        result = gate_cop(rows, fit_cop(rows, *prior), prior)
+        state = coord.ems_learned
+        coord.ems_learned = dataclasses.replace(
+            state, thermal={**state.thermal, "cop": result}
+        )
+    except Exception as err:
+        _LOGGER.warning("EMS COP gate failed (%s: %s)", type(err).__name__, err)
+    persist_learned(coord)
 
 
 def schedule_battery_learning(coord: Any) -> None:
@@ -145,7 +167,7 @@ def record_outdoor(coord: Any, now: datetime, temperature_c: float | None) -> No
             coord.ems_learned, weather={**weather, "obs": buf.to_state()}
         )
         if buf.hours_closed != closed_before:
-            persist_learned(coord)
+            apply_cop_gate(coord)  # persists once
     except Exception as err:
         _LOGGER.warning(
             "EMS outdoor temperature record failed (%s: %s)", type(err).__name__, err

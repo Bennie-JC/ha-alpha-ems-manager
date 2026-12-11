@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import re
 
 from homeassistant.core import HomeAssistant
@@ -113,7 +114,7 @@ async def test_diagnostics_include_the_section_only_after_a_run(
     assert set(after) == set(before) | {"ems_shadow"}
 
 
-WEATHER_KEYS = {"step", "source", "age_h", "points", "partial", "sigma"}
+WEATHER_KEYS = {"step", "source", "age_h", "points", "partial", "sigma", "cop_status"}
 
 
 async def test_diagnostics_weather_section(
@@ -132,8 +133,39 @@ async def test_diagnostics_weather_section(
         "points": 96,
         "partial": False,
         "sigma": "default",
+        "cop_status": "default",
     }
     assert set(after) == set(before) | {"ems_weather"}
+
+
+async def test_cop_status_in_diagnostics(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    coordinator.weather.status = WeatherStatus(3, "stored", 2.5, 96, False)
+    saved = coordinator.ems_learned
+    try:
+        for status in ("default", "partial", "learned"):
+            coordinator.ems_learned = dataclasses.replace(
+                saved, thermal={"cop": {"status": status}}
+            )
+            block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+                "ems_weather"
+            ]
+            assert block["cop_status"] == status
+        for odd in (None, object(), "junk"):
+            coordinator.ems_learned = odd
+            block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+                "ems_weather"
+            ]
+            assert block["cop_status"] == "default"
+        del coordinator.ems_learned
+        block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+            "ems_weather"
+        ]
+        assert block["cop_status"] == "default"
+    finally:
+        coordinator.ems_learned = saved
 
 
 async def test_weather_block_has_no_entity_id(

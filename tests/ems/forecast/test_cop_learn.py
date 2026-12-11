@@ -18,6 +18,7 @@ from custom_components.alpha_ems_manager.ems.forecast.cop_learn import (
     SHRINK_K,
     CopSample,
     fit_cop,
+    gate_cop,
 )
 from custom_components.alpha_ems_manager.ems.forecast.cop_learn import (
     THERMAL_FACTOR_KWH_PER_DEGREE_DAY as FACTOR,
@@ -180,3 +181,56 @@ def test_no_homeassistant_import():
             assert not any(a.name.split(".")[0] == "homeassistant" for a in node.names)
         elif isinstance(node, ast.ImportFrom):
             assert (node.module or "").split(".")[0] != "homeassistant"
+
+
+def _gate_rows(temps, days_per_temp):
+    return [
+        CopSample(_day(i * 100 + d), t, 5.0)
+        for i, t in enumerate(temps)
+        for d in range(days_per_temp)
+    ]
+
+
+HEAT_TEMPS = [-3.0, -1.0, 1.0, 3.0, 5.0]  # five adjacent 2 K bins
+PRIOR = (DEFAULT_COP_HEATING, DEFAULT_COP_COOLING)
+FITTED = (CopParams(3.0, 0.1), CopParams(5.0, -0.1))
+
+
+def test_small_range_keeps_prior():
+    res = gate_cop(_gate_rows(HEAT_TEMPS[:3], 12), FITTED, PRIOR)
+    assert res["heating"] == {
+        "status": "default",
+        "c0": DEFAULT_COP_HEATING.c0,
+        "c1": DEFAULT_COP_HEATING.c1,
+    }
+    assert res["status"] == "default"
+
+
+def test_few_days_keeps_prior():
+    # The middle bin has 9 days: the run is broken into 2 + 2 bins.
+    rows = _gate_rows(HEAT_TEMPS, 12)
+    rows = [r for r in rows if r.mean_temp_c != 1.0] + _gate_rows([1.0], 9)[:9]
+    res = gate_cop(rows, FITTED, PRIOR)
+    assert res["heating"]["status"] == "default"
+    assert res["status"] == "default"
+
+
+def test_one_mode_passes_gives_partial():
+    res = gate_cop(_gate_rows(HEAT_TEMPS, 12), FITTED, PRIOR)
+    assert res["heating"] == {"status": "learned", "c0": 3.0, "c1": 0.1}
+    assert res["cooling"]["status"] == "default"
+    assert res["cooling"]["c0"] == DEFAULT_COP_COOLING.c0
+    assert res["status"] == "partial"
+
+
+def test_both_modes_pass_gives_learned():
+    cool = [26.0, 28.0, 30.0, 32.0]
+    rows = _gate_rows(HEAT_TEMPS, 12) + [
+        CopSample(_day(5000 + i * 100 + d), t, 5.0)
+        for i, t in enumerate(cool)
+        for d in range(12)
+    ]
+    res = gate_cop(rows, FITTED, PRIOR)
+    assert res["heating"]["status"] == res["cooling"]["status"] == "learned"
+    assert res["cooling"]["c0"] == 5.0
+    assert res["status"] == "learned"

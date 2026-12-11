@@ -200,3 +200,15 @@ def test_challenger_gate_in_extra_round_trips_without_version_change():
     state = LearnedState.from_dict(raw)
     assert state.version == LEARNED_STATE_VERSION
     assert state.to_dict() == raw
+
+
+def test_cop_roundtrip():
+    cop = {
+        "heating": {"status": "learned", "c0": 3.1, "c1": 0.07},
+        "cooling": {"status": "default", "c0": 6.0, "c1": -0.08},
+        "status": "partial",
+    }
+    state = LearnedState(thermal={"cop": cop, "rc": {"status": "default"}})
+    back = LearnedState.from_dict(state.to_dict())
+    assert back.thermal["cop"] == cop
+    assert back.thermal["rc"] == {"status": "default"}
