@@ -231,6 +231,8 @@ Handmatig kan ook: kopieer `custom_components/alpha_ems_manager/` naar je
 
 → [Alle instellingen, veld voor veld](docs/nl/configuration.md)
 
+→ [Weerbron instellen en controleren](docs/nl/configuration.md#primary-and-second-weather-source) ([English](docs/en/configuration.md#primary-and-second-weather-source))
+
 ---
 
 ## Wat je ziet in Home Assistant

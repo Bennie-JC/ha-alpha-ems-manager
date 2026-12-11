@@ -634,6 +634,7 @@ def _insight_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
             getattr(coordinator, "ems_shadow", None), "price_fill", None
         ),
         curtail=get("curtailment"),
+        weather_quality=get("weather_quality"),
     )
     block["weekly_ledger"] = _weekly_ledger(coordinator)
     block["reconciliation"] = reconciliation_as_dict(get("reconciliation"))

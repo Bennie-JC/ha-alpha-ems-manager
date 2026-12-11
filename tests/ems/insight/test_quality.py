@@ -113,3 +113,36 @@ def test_calibrated():
 def test_no_homeassistant_import():
     src = Path(quality.__file__).read_text()
     assert "homeassistant" not in src
+
+
+def _pairs(lead: int, n: int, error: float = 2.0):
+    return [(lead, 10.0 + error, 10.0)] * n
+
+
+def test_temperature_mae_by_lead_buckets() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.quality import (
+        temperature_mae_by_lead,
+    )
+
+    out = temperature_mae_by_lead(_pairs(1, 24, 2.0) + _pairs(4, 23, 5.0))
+    assert out == {"3h": 2.0, "6h": None}
+
+
+def test_temperature_mae_skips_incomplete_pairs() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.quality import (
+        temperature_mae_by_lead,
+    )
+
+    junk = [(1, None, 10.0), (1, 12.0, None), (1, float("nan"), 1.0), (-1, 1.0, 1.0)]
+    out = temperature_mae_by_lead(_pairs(1, 24, 1.0) + junk)
+    assert out == {"3h": 1.0}
+    assert temperature_mae_by_lead(junk) == {}
+
+
+def test_load_r2() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.quality import load_r2
+
+    assert load_r2([1.0, 2.0, 3.0], [1.0, 2.0, 3.0]) == 1.0
+    assert load_r2([1.0, 2.0, 3.0], [2.0, 2.0, 2.0]) == 0.0
+    assert load_r2([1.0], [1.0]) is None
+    assert load_r2([2.0, 2.0], [2.0, 2.0]) is None
