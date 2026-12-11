@@ -190,6 +190,11 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "export_floor_eur_kwh",
         "feed_in_fee_eur_kwh",
         "energy_tax_table",
+        # Own price source (default off, inert until wired).
+        "own_price_source_enabled",
+        "own_price_source_order",
+        "entsoe_token",
+        "price_retention_days",
     ],
 }
 
@@ -208,6 +213,7 @@ OPTIONS_ERRORS = (
     "pv_entity_required",
     "solcast_entry_required",
     "invalid_tax_table",
+    "invalid_price_source_order",
 )
 
 ABORTS = ("frank_not_configured", "solcast_not_configured")
