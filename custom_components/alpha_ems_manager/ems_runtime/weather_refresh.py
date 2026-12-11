@@ -24,13 +24,10 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.util import dt as dt_util
 
 from ..const import CONF_WEATHER_ENTITY, CONF_WEATHER_FALLBACK_ENTITY
-from ..ems.forecast.weather import QuarterWeather
-from ..ems.forecast.weather_daily import daily_to_quarters
 from ..ems.forecast.weather_fallback import StoredForecast, WeatherStatus
-from ..ems.forecast.weather_hourly import hourly_to_quarters
-from ..ems.forecast.weather_merge import merge_weather
-from ..ems_bridge import MAX_STEPS, entry_options
+from ..ems_bridge import entry_options
 from ..quarter import floor_to_quarter_utc
+from ..weather_select import merged_quarters
 from ..weather_source import WeatherFetch, async_fetch_weather
 from .learned import persist_learned
 
@@ -46,7 +43,7 @@ class WeatherState:
 
     primary: WeatherFetch | None = None
     secondary: WeatherFetch | None = None
-    #: Written by the issue that wires the weather into the LP.
+    #: Written by the runner after each selection for the LP.
     status: WeatherStatus | None = None
 
 
@@ -92,16 +89,7 @@ def _persist_last_forecast(coord: Any, now: datetime) -> None:
     if fetch is None:
         return
     start = floor_to_quarter_utc(now, UTC)
-    empty = hourly_to_quarters((), start, MAX_STEPS)
-    if fetch.forecast_type == "hourly":
-        hourly = hourly_to_quarters(fetch.points, start, MAX_STEPS)
-        daily: tuple[QuarterWeather, ...] = empty
-    else:
-        hourly = empty
-        daily = daily_to_quarters(
-            fetch.points, start, MAX_STEPS, dt_util.get_default_time_zone()
-        )
-    merged = merge_weather(hourly, daily, now)
+    merged = merged_quarters(fetch, start, now)
     temperatures = tuple(q.temperature_c for q in merged)
     if all(t is None for t in temperatures):
         return
