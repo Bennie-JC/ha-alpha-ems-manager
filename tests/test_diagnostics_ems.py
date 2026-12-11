@@ -10,6 +10,9 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.alpha_ems_manager.diagnostics import (
     async_get_config_entry_diagnostics,
 )
+from custom_components.alpha_ems_manager.ems.forecast.weather_fallback import (
+    WeatherStatus,
+)
 from custom_components.alpha_ems_manager.ems.insight.comparison import Comparison
 from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
 from custom_components.alpha_ems_manager.ems_runner import ShadowRunner
@@ -35,6 +38,12 @@ CLOSED = {
     "misaligned",
     "shadow-estimate",
     "measured",
+    "primary",
+    "secondary",
+    "stored",
+    "seasonal",
+    "current",
+    "default",
 }
 
 
@@ -102,3 +111,41 @@ async def test_diagnostics_include_the_section_only_after_a_run(
     after = await async_get_config_entry_diagnostics(hass, setup_integration)
     assert after["ems_shadow"]["timings"]["p95_ms"] == 11.0
     assert set(after) == set(before) | {"ems_shadow"}
+
+
+WEATHER_KEYS = {"step", "source", "age_h", "points", "partial", "sigma"}
+
+
+async def test_diagnostics_weather_section(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    coordinator.weather.status = None
+    before = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert "ems_weather" not in before
+    coordinator.weather.status = WeatherStatus(3, "stored", 2.5, 96, False)
+    after = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert after["ems_weather"] == {
+        "step": 3,
+        "source": "stored",
+        "age_h": 2.5,
+        "points": 96,
+        "partial": False,
+        "sigma": "default",
+    }
+    assert set(after) == set(before) | {"ems_weather"}
+
+
+async def test_weather_block_has_no_entity_id(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    for source in ("primary", "secondary", "stored", "seasonal", "current"):
+        coordinator.weather.status = WeatherStatus(4, source, None, 10, True)
+        block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+            "ems_weather"
+        ]
+        assert set(block) == WEATHER_KEYS
+        for s in _strings(block):
+            assert s in CLOSED
+            assert not ENTITY_ID.match(s)
