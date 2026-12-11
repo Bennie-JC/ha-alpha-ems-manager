@@ -26,3 +26,7 @@ provides prices, contract terms, financial calculations, forecasts and control.
 
 This repository is public. Do not commit personal installation data, meter
 values or contract details, not even derived ones.
+
+## Documents
+
+- [Frank-parity inventory for the own price source](PRICE_PARITY.md)

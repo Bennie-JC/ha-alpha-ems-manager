@@ -19,13 +19,13 @@ class BatteryParams:
     Charging: stored DC = AC * eff.  Discharging: delivered AC = DC * eff.
     """
 
-    capacity_kwh: float = 21.6  # ASSUMPTION usable capacity (reference install, CHANGELOG.md)
-    max_charge_kw: float = 10.0  # ASSUMPTION unverified test-fixture value
-    max_discharge_kw: float = 10.0  # ASSUMPTION unverified test-fixture value
+    capacity_kwh: float = 10.0  # ASSUMPTION neutral example usable capacity
+    max_charge_kw: float = 5.0  # ASSUMPTION neutral example value
+    max_discharge_kw: float = 5.0  # ASSUMPTION neutral example value
     charge_eff_bands: tuple = ((0.5, 0.89), (INF, 0.94))  # ASSUMPTION RT ~0.79 low / ~0.88 mid
     discharge_eff_bands: tuple = ((0.5, 0.89), (INF, 0.94))  # ASSUMPTION RT ~0.79 low / ~0.88 mid
     standby_w: float = 40.0  # ASSUMPTION constant AC draw while installed (const.py:331)
-    soc_min_frac: float = 0.20  # ASSUMPTION fraction of usable capacity (4.32 kWh floor)
+    soc_min_frac: float = 0.20  # ASSUMPTION fraction of usable capacity (20 % floor)
     soc_max_frac: float = 1.0  # ASSUMPTION
     initial_soc_frac: float = 0.5  # ASSUMPTION
     degradation_eur_kwh: float = 0.04  # ASSUMPTION EUR/kWh DC discharged; sensitivity 0.01-0.07

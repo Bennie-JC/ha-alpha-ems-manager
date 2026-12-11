@@ -66,14 +66,15 @@ def issues():
 def test_no_solver_and_no_dp_admits_nothing_and_raises_one_issue(issues):
     create, _ = issues
     coord = _issue_coord(STEERING_EMS_LP, NO_SOLVER)
-    out = _run(coord, ())
+    for _ in range(ems_runner.DP_GRACE_CYCLES):
+        out = _run(coord, ())
     assert out == () and coord.ems_live.own_mode_active
     create.assert_called_once()
     args, kwargs = create.call_args
     assert args[1:] == (coord_mod.DOMAIN, "ems_fallback_dp_unavailable")
     assert kwargs["is_fixable"] is False
     assert kwargs["translation_key"] == "ems_fallback"
-    assert kwargs["translation_placeholders"] == {"reason": "dp_unavailable"}
+    assert kwargs["translation_placeholders"] == {"reason": "dp unavailable"}
 
 
 def test_steering_alphaess_own_admits_nothing(issues):
@@ -88,8 +89,44 @@ def test_steering_alphaess_own_admits_nothing(issues):
 def test_legacy_dp_without_dp_publishes_nothing(issues):
     create, _ = issues
     coord = _issue_coord(STEERING_LEGACY_DP, None)
-    assert _run(coord, ()) == () and coord.ems_live.own_mode_active
+    for _ in range(ems_runner.DP_GRACE_CYCLES - 1):
+        assert _run(coord, ()) == () and coord.ems_live.own_mode_active
+    create.assert_not_called()
+    assert _run(coord, ()) == ()
     create.assert_called_once()
+    assert create.call_args.args[2] == "ems_fallback_dp_unavailable"
+
+
+def test_dp_unavailable_streak_is_broken_by_a_healthy_cycle():
+    notices = ems_runner.FallbackNotices()
+    grace = ems_runner.DP_GRACE_CYCLES
+    for _ in range(grace - 1):
+        assert notices.update(True, "dp_unavailable", False)[0] == ()
+    assert notices.update(False, "steering_legacy", False, True)[0] == ()
+    for _ in range(grace - 1):
+        assert notices.update(True, "dp_unavailable", False)[0] == ()
+    assert notices.update(True, "dp_unavailable", False)[0] == ("dp_unavailable",)
+    assert notices.update(True, "dp_unavailable", False)[0] == ()
+
+
+def test_other_reasons_are_raised_on_the_first_cycle():
+    for reason in ("solver_failed", "inputs_missing"):
+        notices = ems_runner.FallbackNotices()
+        assert notices.update(True, reason, False)[0] == (reason,)
+
+
+def test_legacy_dp_issue_clears_after_healthy_dp_cycles(issues):
+    create, delete = issues
+    coord = _issue_coord(STEERING_LEGACY_DP, None)
+    for _ in range(ems_runner.DP_GRACE_CYCLES):
+        _run(coord, ())
+    create.assert_called_once()
+    for _ in range(ems_runner.NOTICE_CLEAR_CYCLES - 1):
+        _run(coord, LEGACY)
+    delete.assert_not_called()
+    _run(coord, LEGACY)
+    delete.assert_called_once()
+    assert delete.call_args.args[2] == "ems_fallback_dp_unavailable"
 
 
 def test_missing_solver_alone_with_dp_available_is_not_own_mode(issues):
@@ -105,7 +142,7 @@ def test_missing_solver_alone_with_dp_available_is_not_own_mode(issues):
 def test_one_issue_over_five_cycles_deleted_after_three_lp_cycles(issues):
     create, delete = issues
     coord = _issue_coord(STEERING_EMS_LP, NO_SOLVER)
-    for _ in range(5):
+    for _ in range(ems_runner.DP_GRACE_CYCLES + 2):
         _run(coord, ())
     assert create.call_count == 1
     delete.assert_not_called()
@@ -118,7 +155,8 @@ def test_one_issue_over_five_cycles_deleted_after_three_lp_cycles(issues):
         sources.append(coord.ems_live.source)
         if delete.called:
             break
-    assert sources.count("lp") == 3 and sources[-1] == "lp"
+    # The DP steering while the LP recovers counts as healthy too.
+    assert sources[-1] in ("dp", "lp") and delete.called
     delete.assert_called_once()
     assert delete.call_args.args[1:] == (
         coord_mod.DOMAIN,
@@ -134,7 +172,8 @@ def test_off_and_shadow_raise_the_issue_with_zero_adapter_writes(issues, mode):
     coord.hass = MagicMock()
     execute = AsyncMock()
     with patch.object(coord_mod, "async_execute", execute):
-        assert _run(coord, ()) == ()
+        for _ in range(ems_runner.DP_GRACE_CYCLES):
+            assert _run(coord, ()) == ()
     create.assert_called_once()
     execute.assert_not_called()
 
@@ -260,3 +299,19 @@ def test_issue_text_has_no_entity_id():
         block = data["issues"]["weather_degraded"]
         assert block["title"] and block["description"]
         assert not entity_id.search(block["title"] + block["description"])
+
+
+def test_setup_deletes_every_stale_fallback_issue_before_the_first_refresh():
+    import custom_components.alpha_ems_manager as pkg
+
+    with open(pkg.__file__, encoding="utf-8") as handle:
+        tree = ast.parse(handle.read())
+    setup = next(
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.AsyncFunctionDef) and n.name == "async_setup_entry"
+    )
+    src = ast.unparse(setup)
+    delete = src.index("ir.async_delete_issue(hass, DOMAIN, f'ems_fallback_")
+    assert "for reason in FallbackReason" in src
+    assert delete < src.index("async_config_entry_first_refresh")

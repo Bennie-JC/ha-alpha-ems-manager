@@ -115,6 +115,7 @@
       "ev_power_min_above_max": "Het minimale laadvermogen mag niet hoger zijn dan het maximale.",
       "invalid_date": "Vul de datum in als JJJJ-MM-DD, of laat het leeg.",
       "invalid_tax": "Belastingen moeten eindige getallen van nul of meer zijn.",
+      "invalid_price_source_order": "Kies minstens één prijsbron, elk maar één keer: Nord Pool, Energy-Charts of ENTSO-E.",
       "invalid_tax_table": "De energiebelasting-tabel moet een JSON-lijst zijn van rijen [datum, waarde] met strikt oplopende ISO-datums en waarden van nul of meer.",
       "airco_cool_below_heat": "De koeltemperatuur mag niet lager zijn dan de verwarmtemperatuur.",
       "boiler_t_min_above_t_max": "De minimale boilertemperatuur mag niet hoger zijn dan de maximale."
@@ -271,7 +272,11 @@
           "export_tax_refund_eur_kwh": "Teruggave belasting op teruglevering (EUR/kWh)",
           "export_floor_eur_kwh": "Ondergrens terugleverprijs (EUR/kWh)",
           "feed_in_fee_eur_kwh": "Terugleverkosten (EUR/kWh)",
-          "energy_tax_table": "Energiebelasting-tabel (met datums, JSON)"
+          "energy_tax_table": "Energiebelasting-tabel (met datums, JSON)",
+          "own_price_source_enabled": "Eigen prijsbron gebruiken",
+          "own_price_source_order": "Volgorde van prijsbronnen",
+          "entsoe_token": "ENTSO-E-token (optioneel)",
+          "price_retention_days": "Prijsgeschiedenis bewaren (dagen)"
         },
         "data_description": {
           "minimum_trade_gain_eur": "Hoeveel een enkele laad- of ontlaadbeweging moet opbrengen voordat die het plannen waard is, in euro's. Eenmaal per aaneengesloten reeks van dezelfde handeling gerekend, niet per kilowattuur -- dat is wat een plan vol handelingen van twee cent voorkomt die de accu voor niets belasten. Nul betekent: neem elke handeling die de prijzen rechtvaardigen. Dit is geen slijtagemodel, maar jouw antwoord op \"hoe klein is te klein\". Laden om de reserve te beschermen negeert deze grens, want het huis voorzien is geen handel -- en je eigen zon die de accu in gaat ook, want daar heeft niemand voor gekozen.",
@@ -289,7 +294,11 @@
           "export_tax_refund_eur_kwh": "Vast bedrag teruggave per teruggeleverde kWh, vanaf de datum hierboven. Standaard nul.",
           "export_floor_eur_kwh": "Optioneel. De laagste terugleverprijs die je verwacht te ontvangen, na de terugleverkosten. Leeg laten voor geen ondergrens. Wordt alleen gebruikt als hierboven een datum is ingevuld.",
           "feed_in_fee_eur_kwh": "Vergoeding aan de leverancier per teruggeleverde kWh. Standaard nul. Wordt alleen gebruikt als hierboven een datum is ingevuld.",
-          "energy_tax_table": "Optioneel. Je eigen aanname, geen officieel cijfer: een JSON-lijst met rijen [geldig vanaf datum, EUR/kWh excl. btw] in oplopende datumvolgorde, bijvoorbeeld [[\"2026-01-01\", 0.0916], [\"2027-01-01\", 0.0880]] (verzonnen waarden). Elk kwartier gebruikt de rij die op zijn lokale datum geldt; vóór de eerste rij geldt de vaste energiebelasting hierboven. Laat leeg voor geen tabel."
+          "energy_tax_table": "Optioneel. Je eigen aanname, geen officieel cijfer: een JSON-lijst met rijen [geldig vanaf datum, EUR/kWh excl. btw] in oplopende datumvolgorde, bijvoorbeeld [[\"2026-01-01\", 0.0916], [\"2027-01-01\", 0.0880]] (verzonnen waarden). Elk kwartier gebruikt de rij die op zijn lokale datum geldt; vóór de eerste rij geldt de vaste energiebelasting hierboven. Laat leeg voor geen tabel.",
+          "own_price_source_enabled": "Standaard uit. Indien aan worden prijzen opgehaald bij de bronnen hieronder in plaats van een Frank-koppeling te vereisen. Niets gebruikt deze instelling al.",
+          "own_price_source_order": "De bronnen die geprobeerd worden, in volgorde. Elke bron mag één keer gekozen worden. Standaard: Nord Pool, daarna Energy-Charts.",
+          "entsoe_token": "Optioneel. Alleen nodig voor ENTSO-E: je moet zelf een gratis ENTSO-E API-token aanvragen; deze integratie vraagt er geen voor je aan. Het token wordt in je opties bewaard en nooit gelogd.",
+          "price_retention_days": "Hoeveel dagen prijsgeschiedenis bewaard blijven. 0 bewaart alles. Standaard 400."
         }
       },
       "ev": {
@@ -483,6 +492,7 @@
           "solver_failed": "Oplosser mislukt",
           "solver_timeout": "Oplosser te traag",
           "inputs_missing": "Invoer ontbreekt",
+          "dp_unavailable": "Legacy-plan niet beschikbaar",
           "not_configured": "Niet ingesteld",
           "stale_prices": "Verouderde prijzen",
           "stale_pv_forecast": "Verouderde PV-voorspelling",
@@ -494,7 +504,7 @@
   "issues": {
     "ems_fallback": {
       "title": "EMS-terugval: eigen modus van AlphaESS",
-      "description": "De EMS-planner kan niet sturen (reden: {reason}). Er worden geen nieuwe plannen toegelaten en het AlphaESS-apparaat keert terug naar zijn eigen modus zodra een lopende run is afgelopen. Deze melding verdwijnt nadat de LP weer 3 cycli heeft gestuurd."
+      "description": "De EMS-planner kan niet sturen (reden: {reason}). Er worden geen nieuwe plannen toegelaten en het AlphaESS-apparaat keert terug naar zijn eigen modus zodra een lopende run is afgelopen. Deze melding verdwijnt nadat de planner weer 3 cycli heeft gestuurd."
     },
     "battery_owner": {
       "title": "Batterijsturing is gepauzeerd",

@@ -112,6 +112,7 @@ from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTi
 from .ems.tariffs.from_options import (
     TARIFF_RULES_WARN_FROM,
     TariffOptions,
+    energy_tax_unset,
     options_from_config,
     priced_intervals,
     prices_for_quarters,
@@ -162,6 +163,26 @@ def _warn_tariff_rules_missing(cfg: Any, now: datetime, tz: tzinfo) -> None:
         "Tariff rules date is not set: prices keep the supplier values; set "
         "'tariff_rules_from' before the 2027 rules start (warning since %s)",
         TARIFF_RULES_WARN_FROM.isoformat(),
+    )
+
+
+#: Local date of the last "energy tax unset" warning (one per day).
+_energy_tax_warned_on: date | None = None
+
+
+def _warn_energy_tax_unset(cfg: Any, now: datetime, tz: tzinfo) -> None:
+    """Log one warning per local day when tariff rules are on without energy tax."""
+    global _energy_tax_warned_on
+    today = now.astimezone(tz).date()
+    if _energy_tax_warned_on == today:
+        return
+    if not energy_tax_unset(options_from_config(cfg)):
+        return
+    _energy_tax_warned_on = today
+    _LOGGER.warning(
+        "Tariff rules are on but the energy tax is not set: imports are priced "
+        "without energy tax and will sit below the supplier price; set "
+        "'energy_tax_eur_kwh' or 'energy_tax_table'"
     )
 
 
@@ -877,6 +898,7 @@ def snapshot_from_refresh(
     """
     cfg = coordinator.config
     _warn_tariff_rules_missing(cfg, now, view.tz)
+    _warn_energy_tax_unset(cfg, now, view.tz)
     options = entry_options(coordinator)
     midnight = interval_start_utc(view.today, 0, view.tz)
     state = getattr(view.plan, "state", None)
@@ -1853,8 +1875,12 @@ def lp_export_target(
     }
 
 
-#: LP cycles that must steer again before a fallback repair issue is deleted.
+#: Healthy cycles (LP or DP steering) before a fallback repair issue is deleted.
 NOTICE_CLEAR_CYCLES = 3
+#: Consecutive cycles ``dp_unavailable`` must last before its issue is raised.
+#: The first refresh after a start has no outcome yet and must not alarm.
+DP_GRACE_CYCLES = 3
+DP_UNAVAILABLE_REASON = "dp_unavailable"
 SOURCE_OWN = "alphaess_own"
 
 
@@ -1862,25 +1888,37 @@ class FallbackNotices:
     """Pure bookkeeping for the fallback repair issues (data in, data out).
 
     ``update`` returns the reasons to raise and the reasons to delete. A reason is
-    raised once however many cycles it lasts, and all are deleted after the LP
-    has steered for ``NOTICE_CLEAR_CYCLES`` consecutive cycles.
+    raised once however many cycles it lasts (``dp_unavailable`` only after
+    ``DP_GRACE_CYCLES`` consecutive cycles) and all are deleted after the LP or
+    the DP has steered for ``NOTICE_CLEAR_CYCLES`` consecutive cycles.
     """
 
     def __init__(self) -> None:
         self.raised: set[str] = set()
         self._lp_cycles = 0
+        self._dp_cycles = 0
 
     def update(
-        self, own_mode: bool, reason: str | None, lp_steering: bool
+        self,
+        own_mode: bool,
+        reason: str | None,
+        lp_steering: bool,
+        dp_steering: bool = False,
     ) -> tuple[tuple[str, ...], tuple[str, ...]]:
         create: tuple[str, ...] = ()
         delete: tuple[str, ...] = ()
+        if own_mode and reason == DP_UNAVAILABLE_REASON:
+            self._dp_cycles += 1
+        else:
+            self._dp_cycles = 0
         if own_mode and reason:
             self._lp_cycles = 0
-            if reason not in self.raised:
+            if reason not in self.raised and (
+                reason != DP_UNAVAILABLE_REASON or self._dp_cycles >= DP_GRACE_CYCLES
+            ):
                 self.raised.add(reason)
                 create = (reason,)
-        elif lp_steering:
+        elif lp_steering or dp_steering:
             self._lp_cycles += 1
             if self._lp_cycles >= NOTICE_CLEAR_CYCLES and self.raised:
                 delete = tuple(sorted(self.raised))

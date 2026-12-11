@@ -146,10 +146,10 @@ price, so tariff markups, energy tax and VAT still apply on top.
 
 ## Battery (all ASSUMPTIONS, replace with measured values)
 
-The 10 kW limit is uncertain (one module: 60 A × 90–108 V ≈ 5.4–6.5 kW): `--power-kw 6` is run as a sensitivity.
+The 5 kW power limit is a neutral example value; `--power-kw 6` can be run as a sensitivity.
 
-Usable 21.6 kWh (reference installation, CHANGELOG.md / tests/beta41_trace.py), SoC floor 20 %
-(4.32 kWh), max 10 kW charge and discharge (unverified test-fixture value), one-way efficiency
+Usable 10 kWh (neutral example value), SoC floor 20 %
+(2 kWh), max 5 kW charge and discharge (neutral example value), one-way efficiency
 0.89 up to 0.5 kW and 0.94 above (≈0.79 round trip at low and ≈0.88 mid power), standby 40 W
 (`const.py:331`), degradation 0.04 €/kWh throughput (sensitivity 0.01–0.07), start SoC 50 %.
 
@@ -264,7 +264,7 @@ use the SoC-adjusted total.**
   CC BY 4.0 (<https://open-meteo.com/>). Radiation is the mean over the preceding hour and is
   linearly interpolated to quarters.
 * **PV** = `kWp × GTI/1000 × 0.86 × (1 − 0.0035 (T_cell − 25))`, `T_cell = T + 0.03·GTI`, clipped to
-  [0, kWp]; default 5.0 kWp, 35° south (ASSUMPTION, all factors in `PVParams`).
+  [0, kWp]; default 4.0 kWp, 35° south (ASSUMPTION, all factors in `PVParams`).
 * **Load is STILL SYNTHETIC** until the owner's export arrives: the daily profile of the synthetic
   generator plus a temperature-dependent heating term (0.012 kW/K below 16 °C, shaped to morning
   and evening; ASSUMPTION), 3500 kWh/yr. Results on `nl-real` are real-price, real-weather but
