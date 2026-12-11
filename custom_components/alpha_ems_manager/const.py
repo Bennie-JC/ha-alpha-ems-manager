@@ -1082,6 +1082,10 @@ AIRCO_DEFAULT_START_TEMP_C: Final = 22.0
 AIRCO_THERMAL_A: Final = 0.9
 AIRCO_THERMAL_B: Final = 0.5
 AIRCO_THERMAL_C: Final = 0.1
+#: Accepted range of a learned ``a``: below 0.5 the room loses over half its
+#: offset per step (unphysical), ``a >= 1`` is unstable.
+AIRCO_LEARNED_A_MIN: Final = 0.5
+AIRCO_LEARNED_A_MAX: Final = 0.999
 #: Plausible outdoor temperature range (deg C) accepted from the entity.
 AIRCO_OUTDOOR_RANGE_C: Final = (-40.0, 60.0)
 

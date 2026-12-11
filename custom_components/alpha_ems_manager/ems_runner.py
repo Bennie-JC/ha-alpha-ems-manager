@@ -18,6 +18,8 @@ from typing import Any
 
 from .const import (
     AIRCO_DEFAULT_START_TEMP_C,
+    AIRCO_LEARNED_A_MAX,
+    AIRCO_LEARNED_A_MIN,
     AIRCO_OUTDOOR_RANGE_C,
     BOILER_AMBIENT_C,
     BOILER_DAILY_DRAW_KWH_TH,
@@ -74,6 +76,7 @@ from .ems.forecast.device_roles import resolve_device_roles
 from .ems.forecast.multiday import extend_days
 from .ems.forecast.price import PriceForecaster
 from .ems.forecast.run_profile import learn_run_profile
+from .ems.forecast.thermal import CopParams
 from .ems.forecast.types import ForecastSeries
 from .ems.insight.accounting import StepFlow, aggregate
 from .ems.insight.comparison import Comparison
@@ -254,6 +257,51 @@ def observed_outdoor_c(coordinator: Any, options: Mapping[str, Any]) -> float | 
     return _temperature(coordinator, entity)
 
 
+def _learned_entry(entry: Any) -> Mapping[str, Any] | None:
+    """The entry when it is a mapping with ``status == "learned"``, else ``None``."""
+    if isinstance(entry, Mapping) and entry.get("status") == "learned":
+        return entry
+    return None
+
+
+def _num(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def learned_airco_params(
+    thermal: Any,
+) -> tuple[dict[str, float] | None, CopParams | None, CopParams | None]:
+    """Validated ``(abc, cop_heating, cop_cooling)`` from ``ems_learned.thermal``.
+
+    Each part is ``None`` (constants / priors stay) when absent, not
+    ``learned`` or invalid. Layout: see ``ems/forecast/cop_learn.py``.
+    """
+    if not isinstance(thermal, Mapping):
+        return None, None, None
+    abc = None
+    rc = _learned_entry(thermal.get("rc"))
+    if rc is not None:
+        a, b, c = (_num(rc.get(k)) for k in "abc")
+        if (
+            None not in (a, b, c)
+            and AIRCO_LEARNED_A_MIN <= a <= AIRCO_LEARNED_A_MAX
+            and b > 0
+        ):
+            abc = {"a": a, "b": b, "c": c}
+    cop = thermal.get("cop")
+    modes: list[CopParams | None] = []
+    for mode in ("heating", "cooling"):
+        entry = _learned_entry(cop.get(mode)) if isinstance(cop, Mapping) else None
+        c0 = None if entry is None else _num(entry.get("c0"))
+        c1 = None if entry is None else _num(entry.get("c1"))
+        wrong_sign = c1 is not None and (c1 < 0 if mode == "heating" else c1 > 0)
+        ok = c0 is not None and c1 is not None and not wrong_sign
+        modes.append(CopParams(c0, c1) if ok else None)
+    return abc, modes[0], modes[1]
+
+
 def airco_from_options(
     coordinator: Any, options: Mapping[str, Any], horizon_steps: int = MAX_STEPS
 ) -> AircoInputs | None:
@@ -279,6 +327,8 @@ def airco_from_options(
     indoor = _temperature(
         coordinator, options.get(CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY)
     )
+    thermal = getattr(getattr(coordinator, "ems_learned", None), "thermal", None)
+    abc, cop_heating, cop_cooling = learned_airco_params(thermal)
     return AircoInputs(
         t_out_c=(outdoor,) * horizon_steps,
         start_temp_c=AIRCO_DEFAULT_START_TEMP_C if indoor is None else indoor,
@@ -291,6 +341,9 @@ def airco_from_options(
         cool_above_c=float(
             options.get(CONF_AIRCO_COOL_ABOVE_C, DEFAULT_AIRCO_COOL_ABOVE_C)
         ),
+        thermal=abc,
+        cop_heating=cop_heating,
+        cop_cooling=cop_cooling,
     )
 
 
