@@ -21,7 +21,7 @@ from custom_components.alpha_ems_manager.ems_history import (
 from custom_components.alpha_ems_manager.ems_runtime import learned as learned_mod
 from custom_components.alpha_ems_manager.storage import DayRecord
 from tests.test_ems_load_wiring import _coord, _run, _trained_state
-from tests.test_ems_shadow_runner import NOW
+from tests.test_ems_shadow_runner import NOW, _view
 
 TZ = ZoneInfo("Europe/Amsterdam")
 D0 = date(2027, 1, 1)
@@ -217,3 +217,36 @@ def test_ems_store_load_state_is_untouched() -> None:
     from custom_components.alpha_ems_manager import ems_store
 
     assert "load_basis" not in inspect.getsource(ems_store)
+
+
+def test_runner_selector_matches_modelled_roles(monkeypatch) -> None:
+    from custom_components.alpha_ems_manager import ems_runner
+    from custom_components.alpha_ems_manager.ems.forecast import signature_roles
+
+    seen = []
+    real = signature_roles.select_load_models
+
+    def spy(modelled, airco, base, total):
+        choice = real(modelled, airco, base, total)
+        seen.append((modelled, choice))
+        return choice
+
+    monkeypatch.setattr(ems_runner, "select_load_models", spy)
+    coord = _coord(_trained_state())
+    coord.entry = SimpleNamespace(
+        data={}, options={CONF_DEVICE_ROLES: {"sensor.ac": "airco"}}
+    )
+    coord.ems_learned = LearnedState(
+        load=_trained_state(),
+        thermal={"airco": {"status": "learned"}, "base": {"status": "learned"}},
+    )
+    monkeypatch.setattr(
+        ems_runner, "_modelled_roles", lambda c, o: frozenset({"airco"})
+    )
+    sources: dict[str, str] = {}
+    ems_runner.snapshot_from_refresh(coord, NOW, _view(), sources)
+    assert seen, "the selector was not used"
+    modelled, choice = seen[-1]
+    assert modelled == frozenset({"airco"})
+    assert choice.variant == "airco_base"
+    assert sources["load"] == "learned"
