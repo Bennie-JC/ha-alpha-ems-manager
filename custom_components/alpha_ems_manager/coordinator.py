@@ -505,6 +505,7 @@ from .ems_runtime import (
 from .ems_runtime import (
     quality as insight_quality,
 )
+from .ems_runtime.load_models import teach_load_models
 from .ems_runtime.prices import update_price_history
 from .ems_runtime.roles import (
     build_role_accumulators,
@@ -9061,6 +9062,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     ) -> None:
         """Teach the EMS-NG load learner one realised quarter; never raises."""
         teach_load(self, result, ev_kwh, ev_expected, tz, role_kwh)
+        teach_load_models(self, result.start_utc, tz)
 
     def _ems_persist(self) -> None:
         """Hand the learned state to its store (debounced); never raises."""
@@ -16997,6 +16999,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # ``net_export`` unlocks the discharge direction and nothing else
                 # does.
                 intent=self._executing_intent(),
+                # A user or another automation owning the battery refuses both
+                # starting and continuing a run (stops stay allowed above).
+                owner_state=(
+                    None
+                    if getattr(self, "battery_owner", None) is None
+                    else self.battery_owner.state
+                ),
             )
 
         state = CONTROL_STATE_INHIBITED

@@ -20,6 +20,9 @@ from custom_components.alpha_ems_manager.ems.forecast.battery_learn import (
 )
 from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
 from custom_components.alpha_ems_manager.ems_runtime import learned as learned_mod
+from custom_components.alpha_ems_manager.ems_runtime import (
+    load_models as learned_mod_models,
+)
 from custom_components.alpha_ems_manager.ems_store import EmsLearnedStore
 from custom_components.alpha_ems_manager.quarter import QuarterResult
 
@@ -37,6 +40,12 @@ def _quarter(coverage: float) -> QuarterResult:
     return QuarterResult(
         start_utc=start, day=start.date(), slot=40, energy_kwh=0.5, coverage=coverage
     )
+
+
+def _full_day() -> Any:
+    from custom_components.alpha_ems_manager.storage import DayRecord
+
+    return DayRecord(day=datetime(2026, 5, 31).date(), tz_key="UTC")
 
 
 @pytest.fixture
@@ -131,6 +140,25 @@ async def test_ingest_saves_once_with_the_learned_state(
     coordinator._ingest([_quarter(1.0)], [])
     store.async_save.assert_called_once_with(coordinator.ems_learned)
     assert store.async_save.call_args.args[0] is coordinator.ems_learned
+
+
+async def test_ingest_stores_the_load_models_and_keeps_thermal_keys(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    store = MagicMock(spec=EmsLearnedStore)
+    coordinator.ems_store = store
+    coordinator.ems_learned = dataclasses.replace(
+        coordinator.ems_learned, thermal={"keep": {"k": 1}}
+    )
+    models = {"keep": {"k": 1}, "base": {"k0": 1.0}, "airco": {"k0": 0.5}}
+    with (
+        patch.object(learned_mod_models, "learn_load_models", return_value=models),
+        patch.object(coordinator.store, "learned_days", return_value=[_full_day()]),
+    ):
+        coordinator._ingest([_quarter(1.0)], [])
+    assert coordinator.ems_learned.thermal == models
+    store.async_save.assert_called_once_with(coordinator.ems_learned)
 
 
 async def test_ingest_without_accepted_quarter_does_not_save(
