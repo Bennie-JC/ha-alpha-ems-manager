@@ -407,7 +407,7 @@ def test_energy_tax_unset_cases():
 
 def test_frank_capture_all_in_price_needs_the_energy_tax():
     # Frank capture: market 0.185, total 0.35285 incl. VAT and energy tax.
-    rules = dict(vat=0.21, purchase_margin=0.015, netting=False)
+    rules = {"vat": 0.21, "purchase_margin": 0.015, "netting": False}
     taxed, _ = quarter_prices([0.185], TariffRules(energy_tax=0.0916, **rules))
     untaxed, _ = quarter_prices([0.185], TariffRules(energy_tax=0.0, **rules))
     assert taxed[0] == pytest.approx(0.35285, abs=1e-4)
