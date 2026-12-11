@@ -551,3 +551,65 @@ async def test_legacy_removed_keeps_planned_buy(
 
     assert events[-1]["economic_buy_kwh"] == pytest.approx(1.5)
     assert events[-1]["buy_basis"] == "planned"
+
+
+async def test_takeover_mid_lp_campaign_removed_event_fields(
+    hass: HomeAssistant, config_data: dict
+) -> None:
+    coordinator, events = await _started_campaign(hass, config_data)
+    coordinator.battery_owner.start_manual(hass.loop.time(), 3600)
+
+    coordinator._lifecycle_stopped(START + timedelta(minutes=20), "manual_takeover")
+    coordinator._lifecycle_removed(
+        START + timedelta(minutes=21),
+        result="partial",
+        completion_reason="manual_takeover",
+        terminal=_terminal(0.4),
+    )
+    await hass.async_block_till_done()
+
+    removed = events[-1]
+    assert removed["kind"] == LIFECYCLE_KIND_REMOVED
+    assert removed["result"] == "partial"
+    assert removed["interruption"] == "manual_takeover"
+    assert isinstance(removed["owner_state"], str)
+
+
+async def test_removed_without_a_stopped_mark_has_no_interruption(
+    hass: HomeAssistant, config_data: dict
+) -> None:
+    coordinator, events = await _started_campaign(hass, config_data)
+    # Never fired ``stopped``: the mark has no stop_reason, or there is no mark.
+    for mark in (None, "no_stop_reason"):
+        del events[:]
+        coordinator._campaign_instance_id = "feedfacefeedface"
+        coordinator.store.campaign_lifecycle = (
+            None if mark is None else {"instance_id": "feedfacefeedface", "marks": []}
+        )
+        coordinator._lifecycle_removed(
+            START + timedelta(minutes=50),
+            result="partial",
+            completion_reason=None,
+            terminal=None,
+        )
+        await hass.async_block_till_done()
+
+        removed = events[-1]
+        assert removed["kind"] == LIFECYCLE_KIND_REMOVED
+        assert removed["interruption"] is None
+        coordinator.store.closed_lifecycle.clear()
+
+
+async def test_a_never_started_campaign_closed_publishes_no_interruption(
+    hass: HomeAssistant, config_data: dict
+) -> None:
+    coordinator, events = await _started_campaign(hass, config_data)
+    coordinator._campaign_started_at = None  # the early-return branch
+    coordinator.store.campaign_lifecycle = None
+    del events[:]
+
+    coordinator._close_campaign(START + timedelta(minutes=50), None)
+    await hass.async_block_till_done()
+
+    assert [event["kind"] for event in events] == [LIFECYCLE_KIND_REMOVED]
+    assert events[0]["interruption"] is None

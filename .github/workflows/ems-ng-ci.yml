@@ -106,6 +106,34 @@ jobs:
       - run: pip install -r requirements-test.txt
       - run: python -m pytest -q -n 4 ${{ needs.impact.outputs.tests }}
 
+  guard-checks:
+    name: Guard checks
+    needs: impact
+    if: github.event.action != 'labeled' && needs.impact.outputs.code == 'true'
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
+    # Static guard and fence tests that otherwise run only in the label-gated
+    # heavy shards. The list lives in tests/guard_tests.txt. Same container,
+    # cache and install as the targeted job.
+    container: python:3.13-bookworm@sha256:24350ce1cdf71fde4eb3d42047cb2e822b461d9ec32308138e0fec7d450c4135
+    env:
+      PIP_CACHE_DIR: /github/home/.cache/pip
+    timeout-minutes: 10
+    concurrency:
+      group: ems-ng-light-${{ github.event.pull_request.number || github.ref_name == 'agent/ems-ng-base-check' && 'basecheck' || 'nightly' }}-guard-checks
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Trust the checkout inside the container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/cache@v4
+        with:
+          path: /github/home/.cache/pip
+          key: pip-${{ runner.os }}-py3.13-bookworm-${{ hashFiles('requirements-test.txt') }}
+          restore-keys: |
+            pip-${{ runner.os }}-py3.13-bookworm-
+      - run: pip install -r requirements-test.txt
+      - run: python -m pytest -q -n 4 $(grep -vE '^\s*(#|$)' tests/guard_tests.txt)
+
   twin:
     name: Twin tests
     needs: impact
