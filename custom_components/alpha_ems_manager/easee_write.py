@@ -6,7 +6,8 @@ and only when ALL of these hold:
 
 * the release constant ``EV_CONTROL_EXECUTION_AVAILABLE`` is true (shipped false);
 * the option ``ev_control_enabled`` is true (default false);
-* the control mode is ``active``.
+* the control mode is ``active``;
+* the battery owner is ``automatic`` (an unknown owner state does not block).
 
 In every other case nothing is sent. A limit is written only when it differs from
 the last successfully written one (no re-send every cycle, no retry loop). A
@@ -38,12 +39,14 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .const import (
+    BATTERY_OWNER_AUTOMATIC,
     CONF_EV_CHARGER_DEVICE,
     CONF_EV_CONTROL_ENABLED,
     CONF_EV_MAX_CURRENT_A,
     CONTROL_MODE_ACTIVE,
     DEFAULT_EV_MAX_CURRENT_A,
     EV_CONTROL_EXECUTION_AVAILABLE,
+    EV_WRITE_REFUSED_OWNER_NOT_AUTOMATIC,
     EV_WRITE_TIME_TO_LIVE_MINUTES,
 )
 from .ems.execution.ev import EvIntent
@@ -171,6 +174,7 @@ async def async_write_ev_limit(
     control_mode: str,
     state: EvWriteState,
     context_registry: OwnContextRegistry | None = None,
+    owner_state: str | None = None,
     read_limit: ReadLimit,
     now: datetime,
 ) -> WriteResult:
@@ -181,6 +185,11 @@ async def async_write_ev_limit(
         or control_mode != CONTROL_MODE_ACTIVE
     ):
         return _result(state, WriteResult(SKIPPED, "gate_closed"))
+    if owner_state is not None and owner_state != BATTERY_OWNER_AUTOMATIC:
+        # Someone else holds the household: leave the charger limit alone.
+        return _result(
+            state, WriteResult(SKIPPED, EV_WRITE_REFUSED_OWNER_NOT_AUTOMATIC)
+        )
     device_id = options.get(CONF_EV_CHARGER_DEVICE)
     if not isinstance(device_id, str) or not device_id.strip():
         return _result(state, WriteResult(INVALID, "no_device"))

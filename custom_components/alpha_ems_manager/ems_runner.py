@@ -79,6 +79,7 @@ from .ems.forecast.run_profile import learn_run_profile
 from .ems.forecast.signature_roles import VARIANT_AIRCO_BASE, select_load_models
 from .ems.forecast.thermal import CopParams
 from .ems.forecast.types import ForecastSeries
+from .ems.forecast.weather_fallback import select_weather
 from .ems.insight.accounting import StepFlow, aggregate
 from .ems.insight.comparison import Comparison
 from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metrics
@@ -130,6 +131,7 @@ from .ems_history import (
     role_quarter_means,
 )
 from .storage import interval_start_utc
+from .weather_select import select_inputs
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -304,12 +306,19 @@ def learned_airco_params(
 
 
 def airco_from_options(
-    coordinator: Any, options: Mapping[str, Any], horizon_steps: int = MAX_STEPS
+    coordinator: Any,
+    options: Mapping[str, Any],
+    horizon_steps: int = MAX_STEPS,
+    *,
+    now: datetime | None = None,
+    weather: Any = None,
 ) -> AircoInputs | None:
     """Local airco inputs; ``None`` when off or the outdoor reading is unusable.
 
     The outdoor series is the one current reading repeated for every horizon
-    step (coarse on purpose; no forecast call, no network). An unreadable
+    step, unless ``weather`` (the runtime weather state) and ``now`` are given
+    and ``select_weather`` picks a series; that series then replaces the
+    repeated reading and ``weather.status`` is updated. No network. An unreadable
     outdoor entity logs one INFO line per process, without the entity id.
     """
     global _airco_unreadable_logged
@@ -330,8 +339,24 @@ def airco_from_options(
     )
     thermal = getattr(getattr(coordinator, "ems_learned", None), "thermal", None)
     abc, cop_heating, cop_cooling = learned_airco_params(thermal)
+    t_out_c = (outdoor,) * horizon_steps
+    if weather is not None and now is not None:
+        try:
+            # Step 0 must be the quarter the bridge starts at: its floor.
+            start = _quarter_floor(now)
+            selection = select_weather(
+                start,
+                horizon_steps,
+                current_c=outdoor,
+                **select_inputs(coordinator, weather, start),
+            )
+            if selection is not None and len(selection.temperature_c) == horizon_steps:
+                t_out_c = tuple(selection.temperature_c)
+                weather.status = selection.status
+        except Exception:
+            _LOGGER.debug("Weather selection failed", exc_info=True)
     return AircoInputs(
-        t_out_c=(outdoor,) * horizon_steps,
+        t_out_c=t_out_c,
         start_temp_c=AIRCO_DEFAULT_START_TEMP_C if indoor is None else indoor,
         power_max_kw=float(
             options.get(CONF_AIRCO_POWER_MAX_KW, DEFAULT_AIRCO_POWER_MAX_KW)
@@ -831,7 +856,13 @@ def snapshot_from_refresh(
         export_prices=tuple(exports),
         pv_curtail_supported=options.get(CONF_PV_CURTAIL_SUPPORTED, False) is True,
         steering=str(parse_steering(options.get(CONF_STEERING))),
-        airco=airco_from_options(coordinator, options, horizon_steps),
+        airco=airco_from_options(
+            coordinator,
+            options,
+            horizon_steps,
+            now=now,
+            weather=getattr(coordinator, "weather", None),
+        ),
         boiler=boiler_from_options(coordinator, options, horizon_steps),
         horizon_steps=horizon_steps,
         price_low_confidence=tuple(i >= supplier_steps for i in range(len(imports))),
@@ -1342,6 +1373,9 @@ class ShadowRunner:
         if shadow is None:
             return
         before = (self.ev_write.last_written, self.ev_write.written_at)
+        owner_state = getattr(
+            getattr(coordinator, "battery_owner", None), "state", None
+        )
         try:
             await async_write_ev_limit(
                 coordinator.hass,
@@ -1350,6 +1384,7 @@ class ShadowRunner:
                 control_mode=coordinator.control_mode,
                 state=self.ev_write,
                 context_registry=coordinator.own_contexts,
+                owner_state=owner_state if isinstance(owner_state, str) else None,
                 read_limit=lambda: _read_ev_limit(coordinator),
                 now=datetime.now(UTC),
             )
