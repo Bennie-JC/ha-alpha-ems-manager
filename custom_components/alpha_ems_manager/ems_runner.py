@@ -137,6 +137,7 @@ from .ems_history import (
     learned_load_series,
     role_quarter_means,
 )
+from .ems_plan_view import LpPlanView, build_plan_view
 from .storage import interval_start_utc
 from .weather_select import learned_sigma_table, select_inputs
 
@@ -1220,6 +1221,8 @@ class ShadowRunner:
     )
     timings: SolveTimings = field(default_factory=SolveTimings)
     last_outcome: PlannerOutcome | None = None
+    #: The last good LP plan with its inputs; idle cycles keep the previous one.
+    last_plan_view: LpPlanView | None = None
     last_reason: str | None = None
     #: Trigger of the last replan that actually ran (closed set, see loop.py).
     last_trigger: str | None = None
@@ -1291,6 +1294,10 @@ class ShadowRunner:
             self.loop.step, now, inputs
         )
         self.last_outcome = outcome
+        if outcome.status == STATUS_OK and outcome.plan is not None:
+            self.last_plan_view = build_plan_view(
+                outcome.plan, result.inputs.problem, now
+            )
         if outcome.horizon_fallback:
             _LOGGER.info(
                 "EMS extended horizon timed out, planned the 48 h fallback instead"
