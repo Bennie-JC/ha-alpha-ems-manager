@@ -10,11 +10,20 @@ from homeassistant.core import Context, HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager import coordinator as coordinator_module
-from custom_components.alpha_ems_manager.const import (
-    OWNERSHIP_FOREIGN,
-    OWNERSHIP_UNPROVEN,
+from custom_components.alpha_ems_manager.alphaess_device import (
+    BOOLEAN_FORCE_EXPORT,
+    DISPATCH_DURATION,
+    DISPATCH_ENABLE,
 )
-from custom_components.alpha_ems_manager.safety import authorize_reset
+
+from .forecast_helpers import NORMAL, frozen, local
+from .test_beta24_live_charge import (
+    LiveSurface,
+    assert_full_charge_reset,
+    live_coordinator,
+    owned_live_charge,
+    progress_of,
+)
 
 FAMILIES = (
     ("family_a", "input_boolean.test_family_a"),
@@ -61,30 +70,6 @@ async def _set(hass: HomeAssistant, entity_id: str, state: str) -> None:
     await hass.async_block_till_done()
 
 
-async def test_family_on_runs_the_real_update_and_arms_nothing(
-    hass: HomeAssistant, coord
-):
-    update_calls: list[int] = []
-    real_update = coord._async_update_data
-
-    async def update_spy():
-        update_calls.append(1)
-        return await real_update()
-
-    with (
-        patch.object(coord, "_async_update_data", update_spy),
-        patch.object(coord, "_arm_entry") as arm_entry,
-        patch.object(coord, "_arm_plan_block") as arm_block,
-    ):
-        await _set(hass, FAMILIES[0][1], "off")
-        before = len(update_calls)
-        await _set(hass, FAMILIES[0][1], "on")
-        await hass.async_block_till_done()
-        assert len(update_calls) == before + 1
-        assert arm_entry.call_count == 0
-        assert arm_block.call_count == 0
-
-
 async def test_the_first_on_transition_refreshes_at_once(hass: HomeAssistant, coord):
     gate = _Gate(coord, hold=True)
     await _set(hass, FAMILIES[0][1], "off")
@@ -128,31 +113,119 @@ async def test_companion_on_and_family_off_trigger_no_refresh(
     assert gate.calls == 0
 
 
-async def test_a_reset_of_the_own_dispatch_stays_allowed_during_a_conflict(
-    hass: HomeAssistant, coord
+# == the real execution path: a run that arms, and one that is stood down ========
+
+
+@pytest.fixture
+def live_surface(hass: HomeAssistant, control_surface: None) -> LiveSurface:
+    """Return a control surface that responds to writes."""
+    return LiveSurface(hass)
+
+
+#: The first quarter only observes; the plan arms on the refresh one quarter later.
+WARMUP = local(NORMAL, 10, 0)
+MOMENT = local(NORMAL, 10, 15)
+
+
+async def _armable(hass, config_data, frank, live_surface):
+    """Return a Live coordinator whose plan arms on a refresh at ``MOMENT``."""
+    from .forecast_helpers import history_before, seed
+    from .frank_capture import synthetic_day
+    from .test_beta24_live_charge import charge_now_price
+    from .test_economic_published import allow_trading
+
+    coord = await live_coordinator(hass, config_data)
+    seed(coord, history_before(NORMAL))
+    frank.publish(today=synthetic_day(NORMAL, price_at=charge_now_price), tomorrow=None)
+    allow_trading(coord, allow_grid_charging=True, allow_battery_export=True)
+    live_surface.at(WARMUP)
+    with frozen(WARMUP):
+        await coord.async_refresh()
+    await hass.async_block_till_done()
+    live_surface.at(MOMENT)
+    return coord
+
+
+def _refresh_at_moment(coord, calls: list[int]) -> None:
+    """Make every ``async_refresh`` run at the frozen instant and count it."""
+    real = coord.async_refresh
+
+    async def wrapped() -> None:
+        calls.append(1)
+        with frozen(MOMENT):
+            await real()
+
+    coord.async_refresh = wrapped
+
+
+async def test_the_setup_arms_without_a_conflict(
+    hass: HomeAssistant, config_data, source_entities, frank, live_surface
 ):
-    await _set(hass, FAMILIES[0][1], "on")
-    assert coord._blocking_conflicts(None) == ()  # no snapshot: no veto here
-    decision = authorize_reset(
-        ownership=coord_owned(),
-        stopping_action="charge",
-        stop_reason="target_reached",
-        steps_planned=6,
-    )
-    assert decision.authorized is True
-    for other in (OWNERSHIP_FOREIGN, OWNERSHIP_UNPROVEN):
-        assert (
-            authorize_reset(
-                ownership=other,
-                stopping_action="charge",
-                stop_reason="target_reached",
-                steps_planned=6,
-            ).authorized
-            is False
+    """Control: the same plan really arms when no family is on."""
+    coord = await _armable(hass, config_data, frank, live_surface)
+    arm_block = patch.object(coord, "_arm_plan_block", wraps=coord._arm_plan_block)
+    with arm_block as spy:
+        with frozen(MOMENT):
+            await coord.async_refresh()
+        await hass.async_block_till_done()
+    assert DISPATCH_ENABLE in {c.data["entity_id"] for c in live_surface.calls}
+    assert (coord.control_report or {}).get("authorization", {}).get("authorized")
+    assert spy.call_count >= 1
+
+
+async def test_family_on_runs_the_real_update_and_arms_nothing(
+    hass: HomeAssistant, config_data, source_entities, frank, live_surface
+):
+    coord = await _armable(hass, config_data, frank, live_surface)
+    hass.states.async_set(BOOLEAN_FORCE_EXPORT, "off")
+    await hass.async_block_till_done()
+    refreshes: list[int] = []
+    _refresh_at_moment(coord, refreshes)
+    updates: list[int] = []
+    real_update = coord._async_update_data
+
+    async def update_spy():
+        updates.append(1)
+        return await real_update()
+
+    with patch.object(coord, "_async_update_data", update_spy):
+        hass.states.async_set(
+            BOOLEAN_FORCE_EXPORT, "on", context=Context(user_id="test-user")
         )
+        await hass.async_block_till_done()
+        assert refreshes == [1]
+        assert updates == [1]
+    # The refresh saw the conflict and stood down: nothing was armed.
+    written = {c.data["entity_id"] for c in live_surface.calls}
+    assert DISPATCH_ENABLE not in written and DISPATCH_DURATION not in written
+    report = coord.control_report or {}
+    assert not (report.get("authorization") or {}).get("authorized")
+    assert "force_export" in (report.get("device") or {}).get("conflicting_active", [])
 
 
-def coord_owned() -> str:
-    from custom_components.alpha_ems_manager.const import OWNERSHIP_OWNED
+async def test_a_reset_of_the_own_dispatch_still_runs_during_a_conflict(
+    hass: HomeAssistant, config_data, source_entities, frank, live_surface, monkeypatch
+):
+    coord = await owned_live_charge(hass, config_data, frank, live_surface)
+    monkeypatch.setattr(
+        type(coord), "_execution_progress", lambda self, run_id, plan: progress_of(999)
+    )
+    moment = local(NORMAL, 10, 45)
+    live_surface.at(moment)
+    real = coord.async_refresh
 
-    return OWNERSHIP_OWNED
+    async def wrapped() -> None:
+        with frozen(moment):
+            await real()
+
+    coord.async_refresh = wrapped
+    hass.states.async_set(BOOLEAN_FORCE_EXPORT, "off")
+    await hass.async_block_till_done()
+    live_surface.calls.clear()
+    hass.states.async_set(
+        BOOLEAN_FORCE_EXPORT, "on", context=Context(user_id="test-user")
+    )
+    await hass.async_block_till_done()
+    report = coord.control_report or {}
+    assert "force_export" in (report.get("device") or {}).get("conflicting_active", [])
+    assert_full_charge_reset(hass, live_surface, report, reason="target_reached")
