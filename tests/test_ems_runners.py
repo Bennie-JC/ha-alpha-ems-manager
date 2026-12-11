@@ -318,6 +318,7 @@ def test_the_pip_install_jobs_are_the_expected_ones():
     assert found == {
         "ci.yml:test",
         "ems-ng-ci.yml:targeted",
+        "ems-ng-ci.yml:guard-checks",
         "ems-ng-ci.yml:heavy",
         "ems-ng-ci.yml:install",
     }
