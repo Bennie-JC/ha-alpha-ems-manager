@@ -91,6 +91,13 @@ def parse_tax_table(raw: Any) -> tuple[tuple[date, float], ...]:
     return tuple(rows)
 
 
+def energy_tax_unset(options: TariffOptions | None) -> bool:
+    """True when the rules are on but neither a flat tax nor a table is set."""
+    if options is None or options.rules_from is None:
+        return False
+    return options.energy_tax_eur_kwh == 0.0 and not options.energy_tax_table
+
+
 def tax_at(options: TariffOptions, local_date: date) -> float:
     """Energy tax valid on ``local_date``: last row on or before it, else flat."""
     tax = options.energy_tax_eur_kwh
