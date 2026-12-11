@@ -367,6 +367,18 @@
   "exceptions": {
     "house_load_source_missing": {
       "message": "Alpha EMS Manager heeft geen bron voor huisverbruik ingesteld en kan daardoor niets leren. Verwijder de integratie en voeg hem opnieuw toe om een momentane vermogenssensor voor huisverbruik te kiezen."
+    },
+    "takeover_duration_out_of_range": {
+      "message": "De duur van de overname moet tussen {min} en {max} seconden liggen."
+    },
+    "entry_not_found": {
+      "message": "Er bestaat geen Alpha EMS Manager-item met dit entry_id."
+    },
+    "entry_not_loaded": {
+      "message": "Het Alpha EMS Manager-item is niet geladen."
+    },
+    "entry_required": {
+      "message": "Er zijn meerdere Alpha EMS Manager-items geladen; geef entry_id op."
     }
   },
   "entity": {
@@ -485,6 +497,32 @@
     "weather_degraded": {
       "title": "Weersverwachting verminderd",
       "description": "De weersverwachting draait op een terugval (een opgeslagen verwachting of een seizoensprofiel) omdat de ingestelde weerbronnen geen verse data gaven. Plannen blijven geldig maar temperatuurafhankelijke schattingen zijn minder nauwkeurig. Deze melding verdwijnt na 3 planningsrondes met een live bron."
+    }
+  },
+  "services": {
+    "take_over": {
+      "name": "Batterij overnemen",
+      "description": "Neem de batterij tijdelijk handmatig over. De EMS stuurt niet meer tot de duur verloopt of de batterij wordt vrijgegeven.",
+      "fields": {
+        "duration": {
+          "name": "Duur",
+          "description": "Duur van de overname in seconden (60 tot 86400)."
+        },
+        "entry_id": {
+          "name": "Entry-ID",
+          "description": "Te gebruiken config-entry; optioneel als maar één entry geladen is."
+        }
+      }
+    },
+    "release": {
+      "name": "Batterij vrijgeven",
+      "description": "Beëindig een handmatige overname vroegtijdig en geef de batterij terug.",
+      "fields": {
+        "entry_id": {
+          "name": "Entry-ID",
+          "description": "Te gebruiken config-entry; optioneel als maar één entry geladen is."
+        }
+      }
     }
   }
 }

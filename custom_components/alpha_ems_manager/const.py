@@ -1517,6 +1517,11 @@ REFUSE_RESET_ACTION_UNKNOWN: Final = "reset_action_unknown"
 #: Releasing it there would assert an ownership conclusion nobody has, and leave a
 #: dispatch nothing can later prove or stop.
 REFUSE_MARKER_STILL_DISPATCHING: Final = "marker_still_dispatching"
+#: Someone else owns the battery (manual, external or returning).
+#:
+#: Refuses beginning *and* continuing a run; stops, resets and marker releases are
+#: never gated on it.
+REFUSE_OWNER_NOT_AUTOMATIC: Final = "owner_not_automatic"
 
 CONTROL_REFUSAL_REASONS: Final = (
     REFUSE_UNSAFE,
@@ -1525,6 +1530,7 @@ CONTROL_REFUSAL_REASONS: Final = (
     REFUSE_EXECUTION_UNAVAILABLE,
     REFUSE_COOLDOWN,
     REFUSE_NO_COMMANDS,
+    REFUSE_OWNER_NOT_AUTOMATIC,
 )
 
 # --- Consumed integration domains ---------------------------------------------
@@ -5430,6 +5436,12 @@ BATTERY_OWNER_CLEAR_SECONDS: Final = 60.0
 #: Bounds (seconds) on a ``manual`` takeover duration.
 BATTERY_OWNER_MIN_TAKEOVER_SECONDS: Final = 60.0
 BATTERY_OWNER_MAX_TAKEOVER_SECONDS: Final = 86400.0
+
+#: Admin services that take over / release the battery owner model.
+SERVICE_TAKE_OVER: Final = "take_over"
+SERVICE_RELEASE: Final = "release"
+ATTR_DURATION: Final = "duration"
+ATTR_ENTRY_ID: Final = "entry_id"
 
 #: Range (°C) for the owner's boiler setpoint pair (``ems/execution/boiler.py``).
 BOILER_SETPOINT_MIN_C: Final = 35.0

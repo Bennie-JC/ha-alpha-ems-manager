@@ -45,6 +45,7 @@ history_store.py::ForecastHistoryStore.async_remove::async_remove storage delete
 history_store.py::ForecastHistoryStore.async_save_now::async_save storage immediate write of our own history store
 history_store.py::ForecastHistoryStore.schedule_save::async_delay_save storage delayed write of our own history store
 sensor.py::AlphaEmsSensor._file_activity::async_fire event logbook entry only; informational
+services.py::async_unregister_services::async_remove storage unregisters our own two services (hass.services.async_remove) with the last entry; no store or actuator effect
 solcast_source.py::read_facts::async_call service read-only query action with return_response; no state change
 solcast_source.py::read_forecast::async_call service read-only query action with return_response; no state change
 storage.py::LearningStore.async_remove::async_remove storage method sharing the name; deletes our own store on entry removal
@@ -86,6 +87,10 @@ only in `storage.py`, `history_store.py`, `ems_store.py` and `ems_ledger_store.p
   Option: `airco_device` (device id, no default, nothing is sent without it).
   The owner confirms the service contract and the `hvac_mode` semantics of the
   unit before any live use.
+
+- The start gate `authorize_start` refuses beginning or continuing a battery run
+  (`owner_not_automatic`) while the battery owner is anything other than
+  `automatic`; stops, resets and marker releases stay allowed.
 
 ## 3. Shadow guarantees
 
