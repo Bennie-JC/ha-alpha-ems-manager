@@ -26,6 +26,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -41,6 +42,7 @@ from .const import (
     SERVICE_TAKE_OVER,
 )
 from .coordinator import AlphaEmsCoordinator, SourceConfig
+from .ems.planner.fallback import FallbackReason
 from .ems_ledger_store import LedgerStore
 from .ems_runtime import clear_owner_issues
 from .ems_store import EmsLearnedStore, EvWriteStore
@@ -148,6 +150,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     await ledger.async_load()
     coordinator.ledger = ledger
     hass.data.setdefault(LEDGER_STORE_DATA_KEY, {})[entry.entry_id] = ledger
+
+    # Fallback notices are kept in memory only, so one raised before a restart or
+    # reload would never be cleared. The first refresh raises again what holds.
+    for reason in FallbackReason:
+        ir.async_delete_issue(hass, DOMAIN, f"ems_fallback_{reason.value}")
 
     await coordinator.async_config_entry_first_refresh()
 
