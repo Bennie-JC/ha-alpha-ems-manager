@@ -244,3 +244,29 @@ jobs:
       - uses: hacs/action@main
         with:
           category: integration
+
+  # The twin tests are not part of the sharded suite (pytest.ini collects tests/
+  # only). They run on a PR when the impact script (the same one the program CI
+  # used) reports a change under experiments/twin/ or the optimizer. A push to
+  # main has no base to diff against, so it skips them.
+  twin:
+    name: Twin tests
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: experiments/twin/requirements.txt
+      - id: impact
+        run: python scripts/ems_impact.py origin/${{ github.base_ref }}
+      - if: steps.impact.outputs.twin == 'true'
+        run: pip install -r experiments/twin/requirements.txt
+      - if: steps.impact.outputs.twin == 'true'
+        run: python -m pytest -q
+        working-directory: experiments/twin

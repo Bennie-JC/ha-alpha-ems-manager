@@ -156,6 +156,28 @@ def test_heavy_condition_requires_code_and_label():
     )
 
 
+def test_ci_yml_has_a_pr_only_twin_job_gated_on_impact():
+    ci = yaml.safe_load(CI.read_text())
+    job = ci["jobs"]["twin"]
+    assert job["if"] == "github.event_name == 'pull_request'"
+    assert job["timeout-minutes"] == 15
+    assert "ubuntu-latest" in job["runs-on"] and "alpha-ems-ci" in job["runs-on"]
+    steps = job["steps"]
+    assert steps[0]["with"] == {"fetch-depth": 0}
+    impact = next(s for s in steps if s.get("id") == "impact")
+    assert impact["run"] == "python scripts/ems_impact.py origin/${{ github.base_ref }}"
+    gated = [s for s in steps if s.get("if") == "steps.impact.outputs.twin == 'true'"]
+    assert [s["run"] for s in gated] == [
+        "pip install -r experiments/twin/requirements.txt",
+        "python -m pytest -q",
+    ]
+    assert gated[1]["working-directory"] == "experiments/twin"
+    # The same commands as the twin job of the nightly workflow.
+    nightly = [s for s in _load()["jobs"]["twin"]["steps"] if "run" in s]
+    assert [s["run"] for s in nightly] == [s["run"] for s in gated]
+    assert "paths" not in ci.get("on", ci.get(True))["pull_request"]
+
+
 def test_impact_short_circuits_on_push_without_calling_the_script():
     steps = _load()["jobs"]["impact"]["steps"]
     run = next(s["run"] for s in steps if s.get("id") == "impact")
