@@ -1083,6 +1083,9 @@ class ShadowRunner:
         """Plan once in shadow; returns the outcome, ``None`` without inputs."""
         sources: dict[str, str] = {}
         snapshot = snapshot_from_refresh(coordinator, now, view, sources)
+        from .ems_runtime.weather_notice import sync_weather_issue
+
+        sync_weather_issue(coordinator)
         source = sources.get("load")
         if source != self.load_source:
             _LOGGER.info("EMS shadow load series source: %s", source)
