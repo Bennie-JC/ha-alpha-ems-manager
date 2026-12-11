@@ -16,6 +16,7 @@ EMS_NG_CI = ROOT / ".github" / "workflows" / "ems-ng-ci.yml"
 PREFLIGHT, TAG, RELEASE_STEP = "Guard and preflight", "Tag", "Release"
 # Built from parts so this file never contains the banned sequence itself.
 BANNED_CLI = "g" + "h "
+PUSH_GATE = re.compile(r"""\[\s*["']push["']\s*\]|["']push["']\s+in\b|\.push\b""")
 
 
 def _triggers(wf: dict) -> set[str]:
@@ -77,9 +78,14 @@ def check(wf: dict, text: str) -> list[str]:
         "RELEASE_NOTES_",
         "sys.exit(1)",
         "api.github.com/repos/",
+        "status != 200",
     ):
         if needle not in pre:
             problems.append("preflight lacks " + needle)
+    # The token's reported push flag is a false negative for the workflow
+    # token, so the preflight must not gate on it (the tag push fails safely).
+    if PUSH_GATE.search(pre):
+        problems.append("push permission gate")
     rel = _step(wf, RELEASE_STEP)["run"]
     if "/releases" not in rel or '"prerelease": True' not in rel:
         problems.append("release payload")
@@ -151,6 +157,16 @@ MUTATIONS = {
     "remote tag check dropped": lambda wf, t: _step(wf, PREFLIGHT).update(
         run=_step(wf, PREFLIGHT)["run"].replace("ls-remote", "x")
     ),
+    "200 check dropped": lambda wf, t: _step(wf, PREFLIGHT).update(
+        run=_step(wf, PREFLIGHT)["run"].replace("status != 200", "status < 0")
+    ),
+    "push gate added": lambda wf, t: _step(wf, PREFLIGHT).update(
+        run=_step(wf, PREFLIGHT)["run"]
+        + 'if not data["permissions"]["push"]:\n    fail("no push")\n'
+    ),
+    "push membership gate added": lambda wf, t: _step(wf, PREFLIGHT).update(
+        run=_step(wf, PREFLIGHT)["run"] + 'if "push" in permissions:\n    pass\n'
+    ),
 }
 
 
@@ -162,6 +178,13 @@ def test_mutation_is_detected(name):
 
     wf, text = _mutated(apply)
     assert check(wf, text) != []
+
+
+def test_preflight_checks_200_and_has_no_push_permission_gate():
+    pre = _step(_real()[0], PREFLIGHT)["run"]
+    assert "if status != 200:" in pre
+    assert not PUSH_GATE.search(pre)
+    assert "permissions" not in pre
 
 
 def test_no_forbidden_token_prefix():
