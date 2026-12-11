@@ -367,6 +367,18 @@
   "exceptions": {
     "house_load_source_missing": {
       "message": "Alpha EMS Manager has no house-load source configured, so it cannot learn anything. Remove the integration and add it again to select an instantaneous house-load power sensor."
+    },
+    "takeover_duration_out_of_range": {
+      "message": "The take-over duration must be between {min} and {max} seconds."
+    },
+    "entry_not_found": {
+      "message": "No Alpha EMS Manager entry exists with this entry_id."
+    },
+    "entry_not_loaded": {
+      "message": "The Alpha EMS Manager entry is not loaded."
+    },
+    "entry_required": {
+      "message": "More than one Alpha EMS Manager entry is loaded; pass entry_id."
     }
   },
   "entity": {
@@ -485,6 +497,32 @@
     "weather_degraded": {
       "title": "Weather forecast degraded",
       "description": "The weather forecast is running on a fallback (a stored forecast or a seasonal profile) because the configured weather sources gave no fresh data. Plans stay valid but temperature-dependent estimates are less precise. This notice clears after 3 planning rounds on a live source."
+    }
+  },
+  "services": {
+    "take_over": {
+      "name": "Take over battery",
+      "description": "Take manual ownership of the battery for a limited time. The EMS stops steering until it expires or is released.",
+      "fields": {
+        "duration": {
+          "name": "Duration",
+          "description": "Take-over length in seconds (60 to 86400)."
+        },
+        "entry_id": {
+          "name": "Entry ID",
+          "description": "Config entry to act on; optional when only one entry is loaded."
+        }
+      }
+    },
+    "release": {
+      "name": "Release battery",
+      "description": "End a manual take-over early and hand the battery back.",
+      "fields": {
+        "entry_id": {
+          "name": "Entry ID",
+          "description": "Config entry to act on; optional when only one entry is loaded."
+        }
+      }
     }
   }
 }
