@@ -150,6 +150,7 @@ async def test_ingest_stores_the_load_models_and_keeps_thermal_keys(
     coordinator = setup_integration.runtime_data
     store = MagicMock(spec=EmsLearnedStore)
     coordinator.ems_store = store
+    coordinator._weather_learn_day = dt_util.now().date()  # daily learning done
     coordinator.ems_learned = dataclasses.replace(
         coordinator.ems_learned, thermal={"keep": {"k": 1}}
     )
