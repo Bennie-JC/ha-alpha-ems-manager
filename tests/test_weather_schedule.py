@@ -2,7 +2,7 @@
 
 from datetime import timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.core import CoreState, HomeAssistant
@@ -16,6 +16,12 @@ from custom_components.alpha_ems_manager.const import (
     CONF_WEATHER_ENTITY,
     CONF_WEATHER_FALLBACK_ENTITY,
 )
+from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
+from custom_components.alpha_ems_manager.ems.forecast.weather import WeatherPoint
+from custom_components.alpha_ems_manager.ems.forecast.weather_fallback import (
+    StoredForecast,
+)
+from custom_components.alpha_ems_manager.ems_bridge import MAX_STEPS
 from custom_components.alpha_ems_manager.ems_runtime import weather_refresh
 from custom_components.alpha_ems_manager.ems_runtime.weather_refresh import (
     WeatherState,
@@ -137,3 +143,91 @@ async def test_failed_refresh_keeps_previous(hass: HomeAssistant, fetcher):
     fetcher.side_effect = RuntimeError("boom")
     await async_refresh_weather(coord)  # must not raise
     assert coord.weather.primary is good
+
+
+def _hourly_points(count=6):
+    base = dt_util.utcnow().replace(minute=0, second=0, microsecond=0)
+    return tuple(
+        WeatherPoint(
+            time=base + timedelta(hours=i),
+            temperature_c=10.0 + i,
+            temperature_low_c=None,
+            humidity_pct=None,
+            cloud_pct=None,
+            precip_mm=None,
+        )
+        for i in range(-1, count)
+    )
+
+
+def _persist_rig(hass, learned=None):
+    coord = _rig(hass, {CONF_WEATHER_ENTITY: ENT})
+    coord.ems_learned = learned or LearnedState(weather={"obs": {"keep": 1}})
+    coord.ems_store = MagicMock()
+    return coord
+
+
+def _hourly_fetcher(points=None):
+    pts = points if points is not None else _hourly_points()
+    mock = AsyncMock(
+        side_effect=lambda hass, entity, now: WeatherFetch(
+            entity, "hourly", dt_util.utcnow(), pts, None
+        )
+    )
+    return patch.object(weather_refresh, "async_fetch_weather", mock), mock
+
+
+async def test_refresh_persists_last_forecast(hass: HomeAssistant):
+    coord = _persist_rig(hass)
+    patcher, _ = _hourly_fetcher()
+    with (
+        patch.object(
+            weather_refresh, "persist_learned", wraps=weather_refresh.persist_learned
+        ) as persist,
+        patcher,
+    ):
+        await async_refresh_weather(coord)
+    persist.assert_called_once_with(coord)
+    coord.ems_store.async_save.assert_called_once_with(coord.ems_learned)
+    stored = StoredForecast.from_dict(coord.ems_learned.weather["last_forecast"])
+    assert stored is not None
+    assert len(stored.temperature_c) == MAX_STEPS
+    assert stored.temperature_c[0] is not None
+
+
+async def test_failed_refresh_keeps_stored(hass: HomeAssistant):
+    coord = _persist_rig(hass)
+    patcher, mock = _hourly_fetcher()
+    with patcher:
+        await async_refresh_weather(coord)
+    before = coord.ems_learned
+    coord.ems_store.reset_mock()
+    mock.side_effect = lambda h, e, n: _fetch(e, points=(), error="timeout")
+    with patcher:
+        await async_refresh_weather(coord)
+    mock.side_effect = RuntimeError("boom")
+    with patcher:
+        await async_refresh_weather(coord)
+    assert coord.ems_learned is before
+    coord.ems_store.async_save.assert_not_called()
+
+
+async def test_identical_forecast_not_saved(hass: HomeAssistant):
+    coord = _persist_rig(hass)
+    patcher, _ = _hourly_fetcher()
+    with patcher:
+        await async_refresh_weather(coord)
+        first = coord.ems_learned
+        coord.ems_store.reset_mock()
+        await async_refresh_weather(coord)
+    assert coord.ems_learned is first
+    coord.ems_store.async_save.assert_not_called()
+
+
+async def test_other_weather_keys_preserved(hass: HomeAssistant):
+    coord = _persist_rig(hass)
+    patcher, _ = _hourly_fetcher()
+    with patcher:
+        await async_refresh_weather(coord)
+    assert coord.ems_learned.weather["obs"] == {"keep": 1}
+    assert "last_forecast" in coord.ems_learned.weather
