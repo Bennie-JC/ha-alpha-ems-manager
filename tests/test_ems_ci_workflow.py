@@ -284,7 +284,16 @@ def test_smoke_triggers_and_permissions():
     assert wf["permissions"] == {"contents": "read"}
 
 
-LEGS = ("smoke-py313", "smoke-py314", "smoke-ha-core")
+LEGS = ("smoke-py313", "smoke-py314", "smoke-ha-core", "smoke-ha-integration-arm")
+#: The amd64 integration smoke: it runs on the guarded pool runner, not the arm one.
+INTEGRATION_LEG = "smoke-ha-integration"
+ALL_LEGS = (*LEGS[:3], INTEGRATION_LEG, LEGS[3])  # the order of gate.needs
+POOL_RUNS_ON = (
+    "${{ github.event.pull_request && "
+    "github.event.pull_request.head.repo.full_name != github.repository && "
+    "'ubuntu-latest' || "
+    'fromJSON(\'["self-hosted","linux","alpha-ems-ci"]\') }}'
+)
 LEG_CONDITION = (
     "(github.event.action != 'labeled' && "
     "needs.impact.outputs.relevant == 'true') || "
@@ -295,12 +304,18 @@ HA_IMAGE_RE = r"ghcr\.io/home-assistant/home-assistant:2026\.11\.\d+"
 
 def test_smoke_legs_runner_timeout_and_needs():
     jobs = _smoke_wf()["jobs"]
-    assert set(jobs) == {"impact", *LEGS, "gate"}
+    assert set(jobs) == {"impact", *ALL_LEGS, "gate"}
     for leg in LEGS:
         assert jobs[leg]["runs-on"] == "ubuntu-24.04-arm"
         assert jobs[leg]["timeout-minutes"] == 20
         assert jobs[leg]["needs"] == "impact"
         assert "concurrency" not in jobs[leg]
+    integration = jobs[INTEGRATION_LEG]
+    assert integration["runs-on"] == POOL_RUNS_ON
+    assert integration["runs-on"] != "ubuntu-24.04-arm"
+    assert integration["timeout-minutes"] == 20
+    assert integration["needs"] == "impact"
+    assert "concurrency" not in integration
 
 
 def test_smoke_workflow_level_concurrency():
@@ -319,7 +334,7 @@ def test_no_job_has_a_matrix_and_every_job_has_a_timeout():
 
 def test_smoke_legs_skip_label_events_unless_heavy_label():
     jobs = _smoke_wf()["jobs"]
-    for leg in LEGS:
+    for leg in ALL_LEGS:
         cond = jobs[leg]["if"]
         assert cond == LEG_CONDITION
         # A `labeled` event runs the legs only through the ci:heavy PR label.
@@ -371,7 +386,9 @@ def test_smoke_ha_core_job_uses_one_image_variable():
     docker_runs = [s["run"] for s in job["steps"] if "docker run" in s.get("run", "")]
     assert len(docker_runs) == 2
     assert all('"$HA_IMAGE"' in r for r in docker_runs)
-    assert len(re.findall(r"home-assistant:2026\.11\.", SMOKE.read_text())) == 1
+    # One pinned tag per job that runs the image: smoke-ha-core and both
+    # integration legs (a test below pins that the three tags are equal).
+    assert len(re.findall(r"home-assistant:2026\.11\.", SMOKE.read_text())) == 3
 
 
 def test_smoke_ha_core_runtime_check_step_and_artifact():
@@ -388,14 +405,15 @@ def test_smoke_ha_core_runtime_check_step_and_artifact():
 def test_smoke_gate_job():
     gate = _smoke_wf()["jobs"]["gate"]
     assert gate["name"] == "HiGHS smoke gate"
-    assert gate["needs"] == ["impact", *LEGS]
+    assert gate["needs"] == ["impact", *ALL_LEGS]
     assert gate["if"] == "always()"
     step = gate["steps"][0]
     env = step["env"]
     assert env["IMPACT"] == "${{ needs.impact.result }}"
     assert env["RELEVANT"] == "${{ needs.impact.outputs.relevant }}"
-    for leg in LEGS:
+    for leg in ALL_LEGS:
         assert f"${{{{ needs.{leg}.result }}}}" in env["LEGS"]
+    assert env["LEGS"].count("needs.") == len(ALL_LEGS)
     run = step["run"]
     assert '[ "$IMPACT" = "success" ] ||' in run
     assert '[ "$RELEVANT" = "true" ] && [ "$r" != "success" ]' in run
@@ -419,6 +437,9 @@ def _gate_passes(
     heavy: str = "false",
 ) -> bool:
     run = _smoke_wf()["jobs"]["gate"]["steps"][0]["run"]
+    # The cases below list the three solver legs; the integration legs mirror the
+    # last of them unless the case names all of them.
+    legs = [*legs, *legs[-1:] * (len(ALL_LEGS) - len(legs))]
     env = {
         "IMPACT": impact,
         "RELEVANT": relevant,
@@ -548,7 +569,9 @@ def test_smoke_impact_job_checks_relevant_paths():
         r"requirements[^/]*\.txt",
         r"scripts/highspy_smoke\.py",
         r"scripts/ha_runtime_install_check\.py",
-        "custom_components/alpha_ems_manager/ems/optimizer/",
+        r"scripts/ha_integration_smoke\.py",
+        r"tests/fixtures/beta58_seed\.py",
+        "custom_components/alpha_ems_manager/",
         r"\.github/workflows/ems-ng-highspy-smoke\.yml",
     ):
         assert path in script
@@ -606,3 +629,163 @@ def test_guard_checks_job_matches_targeted_setup_and_reads_the_list():
     assert guard["steps"][-1]["run"] == (
         "python -m pytest -q -n 4 $(grep -vE '^\\s*(#|$)' tests/guard_tests.txt)"
     )
+
+
+# --- HA 2026.11 integration smoke (amd64 and aarch64) -------------------------
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGE = ROOT / "custom_components" / "alpha_ems_manager"
+
+
+def _load_runner():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "ha_integration_smoke", ROOT / "scripts" / "ha_integration_smoke.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_integration_legs_run_the_runner_in_the_pinned_image():
+    jobs = _smoke_wf()["jobs"]
+    for leg in (INTEGRATION_LEG, "smoke-ha-integration-arm"):
+        job = jobs[leg]
+        assert re.fullmatch(HA_IMAGE_RE, job["env"]["HA_IMAGE"])
+        run = "\n".join(s["run"] for s in job["steps"] if "run" in s)
+        assert '"$HA_IMAGE"' in run
+        assert "--entrypoint sh" in run
+        assert "-e PYTHONPATH=/w" in run
+        assert "custom_components/alpha_ems_manager/manifest.json" in run
+        assert '--only-binary=:all: "$HIGHSPY_PIN"' in run
+        assert "platform.machine()" in run
+        assert "python3 scripts/ha_integration_smoke.py" in run
+        upload = job["steps"][-1]
+        assert upload["uses"].startswith("actions/upload-artifact@")
+        assert upload["if"] == "always()"
+        assert "home-assistant.log" in upload["with"]["path"]
+        assert "ha-integration-smoke.jsonl" in upload["with"]["path"]
+    names = {
+        jobs[leg]["steps"][-1]["with"]["name"] for leg in jobs if "integration" in leg
+    }
+    assert names == {"ha-integration-smoke", "ha-integration-smoke-arm"}
+    # Both legs use the same image tag, the one smoke-ha-core pins.
+    images = {
+        jobs[leg]["env"]["HA_IMAGE"]
+        for leg in ("smoke-ha-core", INTEGRATION_LEG, "smoke-ha-integration-arm")
+    }
+    assert len(images) == 1
+
+
+def test_integration_runner_uses_the_shared_pytest_free_seed():
+    import ast
+
+    from . import test_ems_ng_beta58_entry_startup as startup
+    from .fixtures import beta58_seed
+
+    runner = _load_runner()
+    assert runner.seed is beta58_seed
+    for name in (
+        "BETA58_OPTIONS_FIXTURE",
+        "DATA_KEYS",
+        "SOURCE_STATES",
+        "PLANTED_DAYS",
+        "PLANTED_BALANCE",
+        "DAY_ONE",
+    ):
+        assert getattr(startup, name) is getattr(beta58_seed, name), name
+    source = (ROOT / "tests" / "fixtures" / "beta58_seed.py").read_text()
+    modules = {
+        (n.module if isinstance(n, ast.ImportFrom) else a.name).split(".")[0]
+        for n in ast.walk(ast.parse(source))
+        if isinstance(n, (ast.Import, ast.ImportFrom))
+        for a in (n.names if isinstance(n, ast.Import) else [n])
+    }
+    assert modules <= {"__future__", "datetime"}
+
+
+def test_integration_runner_seeds_the_beta58_entry_as_a_disabled_2_1_entry(tmp_path):
+    runner = _load_runner()
+    from .fixtures import beta58_seed as seed
+
+    entry_id = runner.seed_config_dir(tmp_path)
+    storage = tmp_path / ".storage"
+    entries = json.loads((storage / "core.config_entries").read_text())["data"][
+        "entries"
+    ]
+    mine = next(e for e in entries if e["entry_id"] == entry_id)
+    assert (mine["version"], mine["minor_version"]) == (2, 1)
+    assert mine["disabled_by"] == "user"
+    assert {**mine["data"], **mine["options"]}.keys() == set(
+        seed.BETA58_OPTIONS_FIXTURE
+    )
+    assert set(mine["data"]) == set(seed.DATA_KEYS)
+    frank = next(e for e in entries if e["domain"] == seed.FRANK_DOMAIN)
+    assert mine["data"]["frank_entry_id"] == frank["entry_id"]
+    assert (storage / f"alpha_ems_manager.{entry_id}.learning").exists()
+    assert (
+        tmp_path / "custom_components" / "alpha_ems_manager" / "manifest.json"
+    ).exists()
+
+
+def _async_call_sites(path: Path) -> tuple[set[tuple[str, str]], int]:
+    """Literal (domain, service) pairs of ``hass.services.async_call`` and the rest."""
+    import ast
+
+    literal: set[tuple[str, str]] = set()
+    dynamic = 0
+    for node in ast.walk(ast.parse(path.read_text())):
+        if not (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "async_call"
+            and ast.unparse(node.func.value).endswith("services")
+        ):
+            continue
+        args = node.args[:2]
+        if len(args) == 2 and all(
+            isinstance(a, ast.Constant) and isinstance(a.value, str) for a in args
+        ):
+            literal.add((args[0].value, args[1].value))
+        else:
+            dynamic += 1
+    return literal, dynamic
+
+
+def test_stubbed_write_services_match_the_write_sites_in_the_code():
+    from custom_components.alpha_ems_manager.alphaess_device import PERMITTED_SERVICES
+
+    runner = _load_runner()
+    expected: set[tuple[str, str]] = set()
+    for name in ("easee_write", "airco_write", "boiler_write"):
+        literal, dynamic = _async_call_sites(PACKAGE / f"{name}.py")
+        assert literal and dynamic == 0, name
+        expected |= literal
+    # The AlphaESS adapter calls ``step.domain, step.service``, whose closed set is
+    # PERMITTED_SERVICES (the adapter refuses every step outside it).
+    literal, dynamic = _async_call_sites(PACKAGE / "alphaess_adapter.py")
+    assert literal == set()
+    assert dynamic == 2
+    assert (
+        "(step.domain, step.service) not in PERMITTED_SERVICES"
+        in (PACKAGE / "alphaess_device.py").read_text()
+    )
+    expected |= set(PERMITTED_SERVICES)
+    assert set(runner.WRITE_SERVICES) == expected
+    assert len(runner.WRITE_SERVICES) == len(expected)
+
+
+def test_no_other_module_calls_a_service_than_the_stubbed_writes_and_the_reads():
+    write_files = {"easee_write", "airco_write", "boiler_write", "alphaess_adapter"}
+    read_files = {"weather_source", "solcast_source"}
+    found = {
+        path.stem
+        for path in PACKAGE.rglob("*.py")
+        if _async_call_sites(path) != (set(), 0)
+    }
+    assert found == write_files | read_files
+    runner = _load_runner()
+    reads = set(runner.READ_SERVICES)
+    assert not reads & set(runner.WRITE_SERVICES)
+    assert ("weather", "get_forecasts") in reads
