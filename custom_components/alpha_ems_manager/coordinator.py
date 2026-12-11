@@ -510,6 +510,7 @@ from .ems_runtime import (
     schedule_battery_learning,
     schedule_weather_learning,
     sync_fallback_issues,
+    sync_owner_issue,
     teach_load,
     teach_pv,
 )
@@ -1985,6 +1986,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Context ids of the integration's own battery and charger writes.
         self.own_contexts = OwnContextRegistry()
         self.battery_owner = BatteryOwner()
+        self._family_refresh_running = False
+        self._family_refresh_pending = False
         self._external_writes = ExternalWriteTracker(
             self.battery_owner, self.own_contexts.contains
         )
@@ -8616,6 +8619,43 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         except Exception:  # owner tracking must never break a callback
             _LOGGER.debug("External-writer tracking failed", exc_info=True)
+        self._refresh_on_family_on(event)
+
+    def _refresh_on_family_on(self, event: Event) -> None:
+        """Stand down at once when a conflict family turns on (not a companion).
+
+        ``async_refresh`` rather than the debounced request, as in
+        ``_handle_hass_started``. While one family refresh runs, further triggers
+        only mark one trailing refresh as pending.
+        """
+        try:
+            entity_id = event.data["entity_id"]
+            if entity_id not in {eid for _, eid in CONFLICTING_FAMILIES}:
+                return
+            new = event.data.get("new_state")
+            old = event.data.get("old_state")
+            if new is None or new.state != "on":
+                return
+            if old is not None and old.state == "on":
+                return
+            if self._family_refresh_running:
+                self._family_refresh_pending = True
+                return
+            self._family_refresh_running = True
+            self.hass.async_create_task(self._async_family_refresh())
+        except Exception:
+            _LOGGER.debug("Family refresh trigger failed", exc_info=True)
+
+    async def _async_family_refresh(self) -> None:
+        """Run one refresh, plus one trailing refresh when triggers piled up."""
+        try:
+            await self.async_refresh()
+            while self._family_refresh_pending:
+                self._family_refresh_pending = False
+                await self.async_refresh()
+        finally:
+            self._family_refresh_running = False
+            self._family_refresh_pending = False
 
     def _battery_owner_sources(self) -> frozenset[str]:
         """Sources seen on this reading.
@@ -8650,6 +8690,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self.hass.async_create_task(
                         self._async_release_for_owner(dt_util.utcnow())
                     )
+            sync_owner_issue(
+                self.hass,
+                self.entry.entry_id,
+                owner.state,
+                ", ".join(sorted(owner.sources)) or None,
+            )
             self._step_owner_return(owner.state)
         except Exception:
             _LOGGER.exception("Battery owner step failed")
