@@ -231,3 +231,34 @@ async def test_other_weather_keys_preserved(hass: HomeAssistant):
         await async_refresh_weather(coord)
     assert coord.ems_learned.weather["obs"] == {"keep": 1}
     assert "last_forecast" in coord.ems_learned.weather
+
+
+async def test_refresh_pushes_raw_issue(hass: HomeAssistant):
+    coord = _persist_rig(hass)
+    patcher, _ = _hourly_fetcher()
+    with (
+        patch.object(
+            weather_refresh, "persist_learned", wraps=weather_refresh.persist_learned
+        ) as persist,
+        patcher,
+    ):
+        await async_refresh_weather(coord)
+    persist.assert_called_once_with(coord)
+    coord.ems_store.async_save.assert_called_once_with(coord.ems_learned)
+    issues = coord.ems_learned.weather["issues"]
+    assert len(issues) == 1
+    stored = coord.ems_learned.weather["last_forecast"]
+    assert issues[0]["issued_at"] == stored["issued_at"]
+    assert issues[0]["start"] == stored["start"]
+    assert issues[0]["step_minutes"] == 15
+    assert 0 < len(issues[0]["t_c"]) <= 400
+    assert issues[0]["t_c"][0] == stored["temperature_c"][0]
+
+
+async def test_identical_forecast_pushes_no_second_issue(hass: HomeAssistant):
+    coord = _persist_rig(hass)
+    patcher, _ = _hourly_fetcher()
+    with patcher:
+        await async_refresh_weather(coord)
+        await async_refresh_weather(coord)
+    assert len(coord.ems_learned.weather["issues"]) == 1
