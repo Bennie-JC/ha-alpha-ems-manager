@@ -90,3 +90,55 @@ def test_curtailment_is_always_marked_not_executable() -> None:
         "executable": False,
     }
     json.dumps(out)
+
+
+def _wq(**over):
+    block = {
+        "mae_by_lead": {"3h": 1.0, "6h": 2.5, "9h": None},
+        "load_r2_with_weather": 0.8,
+        "load_r2_without_weather": 0.3,
+        "r2_basis": "in_sample",
+        "n": 90,
+    }
+    block.update(over)
+    return insight_report(None, None, None, None, weather_quality=block)[
+        "weather_quality"
+    ]
+
+
+def test_mae_by_lead_published() -> None:
+    out = _wq()
+    assert out["mae_by_lead"] == {"3h": 1.0, "6h": 2.5, "9h": None}
+    assert out["worst_bucket"] == {"bucket": "6h", "mae": 2.5}
+    assert _wq(mae_by_lead={"3h": None})["worst_bucket"] is None
+    json.dumps(out)
+
+
+def test_r2_with_without_weather() -> None:
+    out = _wq()
+    assert out["load_r2_with_weather"] == 0.8
+    assert out["load_r2_without_weather"] == 0.3
+    assert out["r2_basis"] == "in_sample"
+
+
+def test_in_sample_r2_is_labelled_upper_estimate() -> None:
+    assert "upper estimate" in _wq(r2_basis="in_sample")["note"]
+    assert "upper estimate" not in _wq(r2_basis="holdout")["note"]
+
+
+def test_no_data_reports_none() -> None:
+    assert insight_report(None, None, None, None)["weather_quality"] is None
+    out = _wq(
+        mae_by_lead={"3h": None},
+        load_r2_with_weather=None,
+        load_r2_without_weather=None,
+    )
+    assert out["mae_by_lead"] == {"3h": None}
+    assert out["load_r2_with_weather"] is None
+    assert out["load_r2_without_weather"] is None
+
+
+def test_weather_quality_drops_foreign_keys_and_strings() -> None:
+    out = _wq(mae_by_lead={"sensor.secret": 1.0, "3h": 1.0}, r2_basis="free text")
+    assert out["mae_by_lead"] == {"3h": 1.0}
+    assert out["r2_basis"] is None and out["note"] is None

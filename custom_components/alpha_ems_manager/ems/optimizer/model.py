@@ -43,9 +43,41 @@ class SolveTimeout(SolveError):
     """The solver stopped at its time limit without proving optimality."""
 
 
+# Slack for the import >= export check (float noise on derived prices).
+_PRICE_ORDER_TOL = 1e-9
+
+
+def clamp_exports(
+    imports: Sequence[float], exports: Sequence[float]
+) -> tuple[list[float], int]:
+    """Lower every export price above its import price to that import price.
+
+    Returns the new export list and the number of changed steps. Ties and
+    normal steps are untouched. Every code path that builds a ``Problem`` from
+    market prices must apply this first.
+    """
+    if len(imports) != len(exports):
+        raise ValueError("imports and exports must have the same length")
+    out: list[float] = []
+    clamped = 0
+    for i, e in zip(imports, exports, strict=True):
+        if e > i:
+            out.append(i)
+            clamped += 1
+        else:
+            out.append(e)
+    return out, clamped
+
+
 @dataclass(frozen=True)
 class Problem:
-    """Inputs of one optimisation run (energies in kWh per step, prices in EUR/kWh)."""
+    """Inputs of one optimisation run (energies in kWh per step, prices in EUR/kWh).
+
+    ``import_price >= export_price`` must hold at every step (see
+    ``clamp_exports``): then no step gains from buying and selling at once, so
+    the invariant is the exclusivity mechanism and no binaries are needed.
+    Battery charge/discharge simultaneity is only a diagnosis afterwards.
+    """
 
     steps: int
     step_h: float
@@ -157,6 +189,13 @@ def _validate(problem: Problem) -> None:
     for name in ("import_price", "export_price", "load_kwh", "pv_kwh"):
         if len(getattr(problem, name)) != n:
             raise ValueError(f"{name} must have length {n}")
+    for k, (i, e) in enumerate(
+        zip(problem.import_price, problem.export_price, strict=True)
+    ):
+        if i < e - _PRICE_ORDER_TOL:
+            raise ValueError(
+                f"import_price must be >= export_price at every step (step {k})"
+            )
     if problem.max_export_kw is not None and not problem.max_export_kw >= 0:
         raise ValueError("max_export_kw must be >= 0 or None")
     b = problem.battery

@@ -8,6 +8,8 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from custom_components.alpha_ems_manager import ems_runner
 from custom_components.alpha_ems_manager.ems.insight.snapshot import build_snapshot
 from custom_components.alpha_ems_manager.ems.planner.loop import PlannerLoop
@@ -194,6 +196,45 @@ def test_first_sample_has_zero_totals_and_pv_saving_is_counted():
     assert abs(today - 0.075) < 1e-9
 
 
+def test_accumulator_wear_matches_lp_rate():
+    acc = ems_runner.NetReturnAccumulator()
+    t = datetime(2027, 1, 5, 10, 0, tzinfo=TZ)
+    wear_dc = 0.08
+    # 1 kWh DC discharged in the step (4 kW for 15 min), no grid flow.
+    flows = PowerFlows(
+        house_load_w=4000.0,
+        pv_w=0.0,
+        battery_charge_w=0.0,
+        battery_discharge_w=4000.0,
+        grid_import_w=0.0,
+        grid_export_w=0.0,
+    )
+    acc.add(t, flows, 5.0, (0.0, 0.0), TZ, wear_dc)
+    today, _ = acc.add(t + timedelta(minutes=15), flows, 5.0, (0.0, 0.0), TZ, wear_dc)
+    assert today == pytest.approx(-wear_dc * 1.0)
+
+
+def test_net_totals_uses_the_problem_wear():
+    class Config:
+        def __getattr__(self, name):
+            raise AssertionError(f"config.{name} must not be read")
+
+    coord = MagicMock()
+    coord.config = Config()
+    coord.read_flows.return_value = _flows()
+    coord.soc_kwh = 5.0
+    runner = ems_runner.ShadowRunner.__new__(ems_runner.ShadowRunner)
+    runner.net_return = ems_runner.NetReturnAccumulator()
+    view = SimpleNamespace(tz=TZ)
+    t = datetime(2027, 1, 5, 10, 0, tzinfo=TZ)
+    runner._net_totals(coord, t, (0.0, 0.0), view, 0.08)
+    coord.read_flows.return_value = _flows(0.0, 4000.0)
+    today, _ = runner._net_totals(
+        coord, t + timedelta(minutes=15), (0.0, 0.0), view, 0.08
+    )
+    assert today == pytest.approx(-0.08 * 1.0)
+
+
 def test_today_resets_at_local_midnight_month_stays():
     acc = ems_runner.NetReturnAccumulator()
     t = datetime(2027, 1, 5, 23, 30, tzinfo=TZ)
@@ -241,3 +282,29 @@ def test_unknown_soc_gives_unknown_totals():
     acc = ems_runner.NetReturnAccumulator()
     t = datetime(2027, 1, 5, 10, 0, tzinfo=TZ)
     assert acc.add(t, _flows(), None, (0.3, 0.05), TZ, 0.0) == (None, None)
+
+
+def _tariff_cfg(rules_from: str):
+    return SimpleNamespace(tariff_rules_from=rules_from)
+
+
+def test_missing_rules_warning_is_throttled_per_day(caplog, monkeypatch):
+    monkeypatch.setattr(ems_runner, "_tariff_warned_on", None)
+    day1 = datetime(2026, 12, 15, 10, 0, tzinfo=TZ)
+    with caplog.at_level("WARNING", logger=ems_runner.__name__):
+        ems_runner._warn_tariff_rules_missing(_tariff_cfg(""), day1, TZ)
+        ems_runner._warn_tariff_rules_missing(_tariff_cfg(""), day1, TZ)
+        assert len(caplog.records) == 1
+        ems_runner._warn_tariff_rules_missing(
+            _tariff_cfg(""), day1 + timedelta(days=1), TZ
+        )
+    assert len(caplog.records) == 2
+
+
+def test_no_warning_when_rules_from_is_set(caplog, monkeypatch):
+    monkeypatch.setattr(ems_runner, "_tariff_warned_on", None)
+    with caplog.at_level("WARNING", logger=ems_runner.__name__):
+        ems_runner._warn_tariff_rules_missing(
+            _tariff_cfg("2027-01-01"), datetime(2026, 12, 15, tzinfo=TZ), TZ
+        )
+    assert not caplog.records

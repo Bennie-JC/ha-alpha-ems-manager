@@ -7,9 +7,10 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
     branches: [agent/ems-next-generation]
-  # The nightly branch gets the full suite on every push, without a label.
+  # The nightly branch and the base-check mirror branch (the manager force-pushes
+  # the program base head there) get the full suite on every push, without a label.
   push:
-    branches: [agent/ems-ng-nightly]
+    branches: [agent/ems-ng-nightly, agent/ems-ng-base-check]
 
 permissions:
   contents: read
@@ -23,7 +24,7 @@ jobs:
     runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     timeout-minutes: 5
     concurrency:
-      group: ems-ng-light-${{ github.event.pull_request.number || 'nightly' }}-impact
+      group: ems-ng-light-${{ github.event.pull_request.number || github.ref_name == 'agent/ems-ng-base-check' && 'basecheck' || 'nightly' }}-impact
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     outputs:
       code: ${{ steps.impact.outputs.code }}
@@ -55,7 +56,7 @@ jobs:
     runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     timeout-minutes: 10
     concurrency:
-      group: ems-ng-light-${{ github.event.pull_request.number || 'nightly' }}-lint
+      group: ems-ng-light-${{ github.event.pull_request.number || github.ref_name == 'agent/ems-ng-base-check' && 'basecheck' || 'nightly' }}-lint
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - uses: actions/checkout@v5
@@ -74,7 +75,7 @@ jobs:
   targeted:
     name: Targeted tests
     needs: [impact, lint]
-    if: needs.impact.outputs.tests != ''
+    if: github.event.action != 'labeled' && needs.impact.outputs.tests != ''
     runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     # Home Assistant pins lru-dict==1.3.0, which has no wheel for Python 3.13, so
     # pip compiles it. The pool runners have no gcc and cannot install one, so the
@@ -86,7 +87,7 @@ jobs:
       PIP_CACHE_DIR: /github/home/.cache/pip
     timeout-minutes: 20
     concurrency:
-      group: ems-ng-light-${{ github.event.pull_request.number || 'nightly' }}-targeted
+      group: ems-ng-light-${{ github.event.pull_request.number || github.ref_name == 'agent/ems-ng-base-check' && 'basecheck' || 'nightly' }}-targeted
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - uses: actions/checkout@v5
@@ -105,14 +106,42 @@ jobs:
       - run: pip install -r requirements-test.txt
       - run: python -m pytest -q -n 4 ${{ needs.impact.outputs.tests }}
 
+  guard-checks:
+    name: Guard checks
+    needs: impact
+    if: github.event.action != 'labeled' && needs.impact.outputs.code == 'true'
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
+    # Static guard and fence tests that otherwise run only in the label-gated
+    # heavy shards. The list lives in tests/guard_tests.txt. Same container,
+    # cache and install as the targeted job.
+    container: python:3.13-bookworm@sha256:24350ce1cdf71fde4eb3d42047cb2e822b461d9ec32308138e0fec7d450c4135
+    env:
+      PIP_CACHE_DIR: /github/home/.cache/pip
+    timeout-minutes: 10
+    concurrency:
+      group: ems-ng-light-${{ github.event.pull_request.number || github.ref_name == 'agent/ems-ng-base-check' && 'basecheck' || 'nightly' }}-guard-checks
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Trust the checkout inside the container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/cache@v4
+        with:
+          path: /github/home/.cache/pip
+          key: pip-${{ runner.os }}-py3.13-bookworm-${{ hashFiles('requirements-test.txt') }}
+          restore-keys: |
+            pip-${{ runner.os }}-py3.13-bookworm-
+      - run: pip install -r requirements-test.txt
+      - run: python -m pytest -q -n 4 $(grep -vE '^\s*(#|$)' tests/guard_tests.txt)
+
   twin:
     name: Twin tests
     needs: impact
-    if: needs.impact.outputs.twin == 'true'
+    if: github.event.action != 'labeled' && needs.impact.outputs.twin == 'true'
     runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     timeout-minutes: 15
     concurrency:
-      group: ems-ng-light-${{ github.event.pull_request.number || 'nightly' }}-twin
+      group: ems-ng-light-${{ github.event.pull_request.number || github.ref_name == 'agent/ems-ng-base-check' && 'basecheck' || 'nightly' }}-twin
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - uses: actions/checkout@v5
@@ -128,11 +157,11 @@ jobs:
   hassfest:
     name: Hassfest
     needs: impact
-    if: needs.impact.outputs.code == 'true'
+    if: github.event.action != 'labeled' && needs.impact.outputs.code == 'true'
     runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     timeout-minutes: 10
     concurrency:
-      group: ems-ng-light-${{ github.event.pull_request.number || 'nightly' }}-hassfest
+      group: ems-ng-light-${{ github.event.pull_request.number || github.ref_name == 'agent/ems-ng-base-check' && 'basecheck' || 'nightly' }}-hassfest
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - uses: actions/checkout@v5
@@ -141,11 +170,11 @@ jobs:
   hacs:
     name: HACS
     needs: impact
-    if: needs.impact.outputs.code == 'true'
+    if: github.event.action != 'labeled' && needs.impact.outputs.code == 'true'
     runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     timeout-minutes: 10
     concurrency:
-      group: ems-ng-light-${{ github.event.pull_request.number || 'nightly' }}-hacs
+      group: ems-ng-light-${{ github.event.pull_request.number || github.ref_name == 'agent/ems-ng-base-check' && 'basecheck' || 'nightly' }}-hacs
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - uses: actions/checkout@v5
@@ -161,7 +190,7 @@ jobs:
     name: Heavy tests (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     needs: [impact, lint]
     if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/agent/ems-ng-nightly') ||
+      (github.event_name == 'push' && (github.ref == 'refs/heads/agent/ems-ng-nightly' || github.ref == 'refs/heads/agent/ems-ng-base-check')) ||
       (needs.impact.outputs.code == 'true' &&
       ((github.event.action == 'labeled' && github.event.label.name == 'ci:heavy') ||
       (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'ci:heavy'))))
@@ -172,7 +201,7 @@ jobs:
     container: python:3.13-bookworm@sha256:24350ce1cdf71fde4eb3d42047cb2e822b461d9ec32308138e0fec7d450c4135
     timeout-minutes: 60
     concurrency:
-      group: ems-ng-heavy-${{ github.event.pull_request.number || 'nightly' }}-${{ matrix.shard }}
+      group: ems-ng-heavy-${{ github.event.pull_request.number || github.ref_name == 'agent/ems-ng-base-check' && 'basecheck' || 'nightly' }}-${{ matrix.shard }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     # pip and actions/cache must use one absolute path; `~` differs between them
     # in a container job. /github/home is the job container's mounted HOME.
@@ -226,7 +255,7 @@ jobs:
     name: Clean install
     needs: [impact, lint]
     if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/agent/ems-ng-nightly') ||
+      (github.event_name == 'push' && (github.ref == 'refs/heads/agent/ems-ng-nightly' || github.ref == 'refs/heads/agent/ems-ng-base-check')) ||
       (needs.impact.outputs.code == 'true' &&
       ((github.event.action == 'labeled' && github.event.label.name == 'ci:heavy') ||
       (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'ci:heavy'))))
@@ -235,7 +264,7 @@ jobs:
     container: python:3.13-bookworm@sha256:24350ce1cdf71fde4eb3d42047cb2e822b461d9ec32308138e0fec7d450c4135
     timeout-minutes: 20
     concurrency:
-      group: ems-ng-heavy-${{ github.event.pull_request.number || 'nightly' }}-install
+      group: ems-ng-heavy-${{ github.event.pull_request.number || github.ref_name == 'agent/ems-ng-base-check' && 'basecheck' || 'nightly' }}-install
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     # pip and actions/cache must use one absolute path (see the heavy job).
     env:

@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager import coordinator as coordinator_module
@@ -20,6 +21,9 @@ from custom_components.alpha_ems_manager.ems.forecast.battery_learn import (
 )
 from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
 from custom_components.alpha_ems_manager.ems_runtime import learned as learned_mod
+from custom_components.alpha_ems_manager.ems_runtime import (
+    load_models as learned_mod_models,
+)
 from custom_components.alpha_ems_manager.ems_store import EmsLearnedStore
 from custom_components.alpha_ems_manager.quarter import QuarterResult
 
@@ -37,6 +41,12 @@ def _quarter(coverage: float) -> QuarterResult:
     return QuarterResult(
         start_utc=start, day=start.date(), slot=40, energy_kwh=0.5, coverage=coverage
     )
+
+
+def _full_day() -> Any:
+    from custom_components.alpha_ems_manager.storage import DayRecord
+
+    return DayRecord(day=datetime(2026, 5, 31).date(), tz_key="UTC")
 
 
 @pytest.fixture
@@ -128,9 +138,30 @@ async def test_ingest_saves_once_with_the_learned_state(
     coordinator = setup_integration.runtime_data
     store = MagicMock(spec=EmsLearnedStore)
     coordinator.ems_store = store
+    coordinator._weather_learn_day = dt_util.now().date()  # daily learning done
     coordinator._ingest([_quarter(1.0)], [])
     store.async_save.assert_called_once_with(coordinator.ems_learned)
     assert store.async_save.call_args.args[0] is coordinator.ems_learned
+
+
+async def test_ingest_stores_the_load_models_and_keeps_thermal_keys(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    store = MagicMock(spec=EmsLearnedStore)
+    coordinator.ems_store = store
+    coordinator._weather_learn_day = dt_util.now().date()  # daily learning done
+    coordinator.ems_learned = dataclasses.replace(
+        coordinator.ems_learned, thermal={"keep": {"k": 1}}
+    )
+    models = {"keep": {"k": 1}, "base": {"k0": 1.0}, "airco": {"k0": 0.5}}
+    with (
+        patch.object(learned_mod_models, "learn_load_models", return_value=models),
+        patch.object(coordinator.store, "learned_days", return_value=[_full_day()]),
+    ):
+        coordinator._ingest([_quarter(1.0)], [])
+    assert coordinator.ems_learned.thermal == models
+    store.async_save.assert_called_once_with(coordinator.ems_learned)
 
 
 async def test_ingest_without_accepted_quarter_does_not_save(
@@ -153,6 +184,7 @@ async def test_failing_save_is_logged_not_raised(
     store = MagicMock(spec=EmsLearnedStore)
     store.async_save.side_effect = RuntimeError("disk full")
     coordinator.ems_store = store
+    coordinator._weather_learn_day = dt_util.now().date()  # daily learning done
     with caplog.at_level(logging.WARNING):
         coordinator._ingest([_quarter(1.0)], [])
     store.async_save.assert_called_once()
@@ -202,3 +234,42 @@ async def test_learning_the_battery_survives_a_later_quarter_save(
     saved = hass_storage[_key(setup_integration)]["data"]
     assert saved["battery"] == dataclasses.asdict(estimate)
     assert saved["wiring"] == {"k": 1}
+
+
+def _weather_coordinator(coordinator: Any) -> MagicMock:
+    store = MagicMock(spec=EmsLearnedStore)
+    coordinator.ems_store = store
+    coordinator.ems_learned = LearnedState(weather={"obs": {"keep": 1}})
+    return store
+
+
+async def test_teach_stores_error_table(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    store = _weather_coordinator(coordinator)
+    learned_mod.teach_weather_errors(coordinator, UTC)
+    store.async_save.assert_called_once_with(coordinator.ems_learned)
+    weather = coordinator.ems_learned.weather
+    assert set(weather["error_table"]) == {"0", "6", "12", "24", "48", "96"}
+    assert weather["error_table"]["0"]["bias_k"] == 0.0
+    assert weather["obs"] == {"keep": 1}
+
+
+async def test_weather_learning_runs_without_battery_capacity(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    store = _weather_coordinator(coordinator)
+    coordinator.config = dataclasses.replace(
+        coordinator.config, battery_capacity_kwh=None
+    )
+    coordinator._weather_learn_day = None
+    noon = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+    learned_mod.schedule_weather_learning(coordinator, noon, UTC)
+    learned_mod.schedule_weather_learning(coordinator, noon, UTC)
+    store.async_save.assert_called_once_with(coordinator.ems_learned)
+    assert "error_table" in coordinator.ems_learned.weather
+    next_day = datetime(2026, 6, 2, 0, 5, tzinfo=UTC)
+    learned_mod.schedule_weather_learning(coordinator, next_day, UTC)
+    assert store.async_save.call_count == 2

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import math
-from datetime import timedelta
+from datetime import UTC, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -17,7 +17,13 @@ from custom_components.alpha_ems_manager.ems.forecast.load import (
     BiasCorrectedLoadForecaster,
 )
 from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
+from custom_components.alpha_ems_manager.ems.forecast.weather import WeatherPoint
 from custom_components.alpha_ems_manager.ems_history import FixedSeriesForecaster
+from custom_components.alpha_ems_manager.ems_runtime.weather_refresh import (
+    WeatherState,
+)
+from custom_components.alpha_ems_manager.storage import DayRecord
+from custom_components.alpha_ems_manager.weather_source import WeatherFetch
 from tests.test_ems_shadow_runner import NOW, _coordinator, _view
 
 
@@ -156,3 +162,128 @@ def test_real_coordinator_has_the_attributes_read():
     assert "self.ems_learned: LearnedState = LearnedState()" in source
     assert "self.store" in source
     assert hasattr(AlphaEmsCoordinator, "async_learn_battery")
+
+
+# --- weather-driven house load (opt-in third source) -------------------------
+
+BASE = {
+    "status": "learned",
+    "k0": 9.6,
+    "k_h": 0.4,
+    "k_c": 0.2,
+    "t_heat": 15.0,
+    "t_cool": 22.0,
+}
+
+
+def _fetch(temp: float = 5.0) -> WeatherFetch:
+    first = NOW.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+    points = tuple(
+        WeatherPoint(first + timedelta(hours=h), temp, None, None, None, None)
+        for h in range(72)
+    )
+    return WeatherFetch("weather.test_primary", "hourly", NOW, points, None)
+
+
+def _day(offset: int) -> DayRecord:
+    return DayRecord(
+        day=NOW.date() - timedelta(days=offset),
+        tz_key="Europe/Amsterdam",
+        interval_count=96,
+        measured=[0.1] * 96,
+        ev=[None] * 96,
+        ev_expected=[False] * 96,
+    )
+
+
+def _wcoord(enabled: bool = True, extra: dict | None = None, base=BASE):
+    coord = _coord(_trained_state())
+    options = {"weather_load_enabled": enabled, **(extra or {})}
+    coord.entry = SimpleNamespace(data={}, options=options)
+    coord.weather = WeatherState(primary=_fetch())
+    coord.store.learned_days.return_value = [_day(2), _day(1)]
+    thermal = {"base": base} if base is not None else {}
+    coord.ems_learned = LearnedState(load=_trained_state(), thermal=thermal)
+    return coord
+
+
+def _load(coord, legacy="view"):
+    view = _view()
+    if legacy == "view":
+        legacy = ems_runner.snapshot_from_refresh(
+            _coordinator_legacy(), NOW, view
+        ).load_forecast
+    return ems_runner._load_series(coord, NOW, view, legacy)
+
+
+def test_default_off():
+    off, source = _load(_wcoord(enabled=False))
+    absent_coord = _wcoord()
+    absent_coord.entry = SimpleNamespace(data={}, options={})
+    absent, absent_source = _load(absent_coord)
+    assert source == absent_source == "learned"
+    assert off == absent
+
+
+def test_weather_source_selected():
+    series, source = _load(_wcoord())
+    assert source == "weather"
+    assert len(series.p50) == len(_load(_wcoord(enabled=False))[0].p50)
+    assert all(math.isfinite(v) for v in series.p50 + series.p10 + series.p90)
+    assert all(
+        lo <= mid <= hi
+        for lo, mid, hi in zip(series.p10, series.p50, series.p90, strict=True)
+    )
+    assert series.p50 != _load(_wcoord(enabled=False))[0].p50
+    mild = _wcoord()
+    mild.weather = WeatherState(primary=_fetch(temp=15.0))
+    assert sum(series.p50) > sum(_load(mild)[0].p50)  # cold weather: more load
+
+
+def test_weather_source_without_legacy():
+    assert _load(_wcoord(), legacy=None)[1] == "weather"
+    assert _load(_wcoord(enabled=False), legacy=None) == (None, "legacy")
+
+
+@pytest.mark.parametrize("failure", ["raises", "no_weather", "no_signature"])
+def test_error_falls_back(monkeypatch, failure):
+    coord = _wcoord()
+    if failure == "raises":
+
+        def boom(*a, **k):
+            raise RuntimeError("nope")
+
+        monkeypatch.setattr(ems_runner, "weather_load_series", boom)
+    elif failure == "no_weather":
+        coord.weather = WeatherState()
+        monkeypatch.setattr(ems_runner, "select_weather", lambda *a, **k: None)
+    else:
+        coord.ems_learned = LearnedState(load=_trained_state())
+    series, source = _load(coord)
+    assert source == "learned" and series is not None
+    assert _load(coord, legacy=None) == (None, "legacy")
+
+
+def test_no_double_counting():
+    coord = _wcoord(
+        extra={
+            "airco_planning_enabled": True,
+            "airco_outdoor_temperature_entity": "sensor.test_out",
+        }
+    )
+    coord.hass = SimpleNamespace(
+        states=SimpleNamespace(
+            get=lambda eid: SimpleNamespace(state="10.0", attributes={})
+        )
+    )
+    assert ems_runner._modelled_roles(coord, ems_runner.entry_options(coord)) == {
+        "airco"
+    }
+    assert _load(coord)[1] == "learned"
+
+
+def test_snapshot_records_weather_source():
+    sources: dict[str, str] = {}
+    snap = ems_runner.snapshot_from_refresh(_wcoord(), NOW, _view(), sources)
+    assert sources["load"] == "weather"
+    assert snap.load_forecast.p50 == _load(_wcoord())[0].p50

@@ -419,6 +419,43 @@ Dit is één van de twee toestemmingen. De andere is de entiteit **Control Mode*
 
 ⚠️ **Let op:** zet dit pas aan nadat je in *Shadow* hebt gezien wat Alpha EMS zou doen.
 
+### Weerentiteiten (optioneel)
+
+**Wat is dit?** Twee optionele `weather`-entiteiten (`weather_entity` en
+`weather_fallback_entity`): de primaire en een tweede bron voor de weersvoorspelling.
+**Standaard: leeg.** Maak een veld leeg om het te verwijderen.
+
+### Primary and second weather source
+
+De primaire entiteit (`weather_entity`) is de bron waaruit Alpha EMS de
+temperatuurvoorspelling leest. De tweede entiteit (`weather_fallback_entity`) wordt
+alleen gebruikt als de primaire geen bruikbare voorspelling heeft. Kies een entiteit
+van een weerintegratie met een uurlijkse voorspelling, bijvoorbeeld
+`weather.test_primary` en `weather.test_secondary`.
+
+### Check the forecast with weather.get_forecasts
+
+Controleer een bron voordat je erop vertrouwt: open **Ontwikkelhulpmiddelen → Acties**
+en roep `weather.get_forecasts` aan met `type: hourly` voor je entiteit (bijvoorbeeld
+`weather.test_primary`). Staat er in het antwoord een lijst met uurlijkse regels met
+elk een temperatuur, dan werkt de entiteit. Een leeg antwoord betekent dat de entiteit
+geen uurlijkse voorspelling levert; kies dan een andere.
+
+### Solcast stays the PV source
+
+De weerentiteiten voeden alleen de temperatuurgestuurde voorspellingen. De
+zonneproductie wordt nog steeds door Solcast voorspeld; een weerentiteit vervangt
+Solcast nooit.
+
+### The 48 h planning horizon
+
+De planner kijkt 48 uur vooruit. Temperatuurvoorspellingen voorbij die horizon
+worden niet voor het plan gebruikt. Hoe goed de temperatuurvoorspelling per
+voorspeltermijn is, en hoeveel het weer het verbruiksmodel verbetert, staat als
+`weather_quality` in het insight-blok van de diagnostiek-download (zie
+[Diagnostiek](diagnostics.md)). De verbruiks-R² is een in-sample-getal en dus een
+bovengrens.
+
 ---
 
 ## Economie (Economics)

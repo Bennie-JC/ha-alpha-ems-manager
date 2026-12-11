@@ -26,6 +26,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_STEERING,
@@ -37,11 +38,14 @@ from .const import (
     LEDGER_STORE_DATA_KEY,
     LEGACY_CONF_MARKER,
     PLATFORMS,
+    SERVICE_TAKE_OVER,
 )
 from .coordinator import AlphaEmsCoordinator, SourceConfig
 from .ems_ledger_store import LedgerStore
-from .ems_store import EmsLearnedStore
+from .ems_runtime import clear_owner_issues
+from .ems_store import EmsLearnedStore, EvWriteStore
 from .history_store import ForecastHistoryStore
+from .services import async_register_services, async_unregister_services
 from .storage import LearningStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -130,6 +134,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     coordinator.ems_store = ems_store
     hass.data.setdefault(EMS_STORE_DATA_KEY, {})[entry.entry_id] = ems_store
 
+    # The last written EV charger limit is restored (never written) so an off
+    # intent can still clear a limit written before the restart.
+    ev_write_store = EvWriteStore(hass, entry.entry_id)
+    coordinator.ev_write_store = ev_write_store
+    coordinator.ems_shadow.ev_write.restore(
+        await ev_write_store.async_load(), dt_util.utcnow()
+    )
+
     # The weekly shadow ledger has its own file; a missing or unreadable file
     # starts an empty ledger.
     ledger = LedgerStore(hass, entry.entry_id)
@@ -155,6 +167,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _flush_on_stop)
     )
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
+    if not hass.services.has_service(DOMAIN, SERVICE_TAKE_OVER):
+        async_register_services(hass)
     return True
 
 
@@ -167,6 +181,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
         # declared 2025.1.0 floor a refresh debounced by the quarter-hour tick
         # could otherwise fire after teardown and run against a dead entry.
         await coordinator.async_shutdown()
+        clear_owner_issues(hass, entry.entry_id)
         # Flush before the entry goes away so a reload resumes from the last
         # finalised interval rather than from the last debounced write.
         await coordinator.async_shutdown_store()
@@ -176,6 +191,14 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
         ledger = hass.data.get(LEDGER_STORE_DATA_KEY, {}).pop(entry.entry_id, None)
         if ledger is not None:
             await ledger.async_flush()
+        # The services are shared by every entry: drop them only with the last.
+        others = [
+            e
+            for e in hass.config_entries.async_loaded_entries(DOMAIN)
+            if e.entry_id != entry.entry_id
+        ]
+        if not others:
+            async_unregister_services(hass)
     return unloaded
 
 
@@ -194,6 +217,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     """
     await LearningStore(hass, entry.entry_id).async_remove()
     await EmsLearnedStore(hass, entry.entry_id).async_remove()
+    await EvWriteStore(hass, entry.entry_id).async_remove()
     # A fresh instance: unload already popped the live one from ``hass.data``.
     await LedgerStore(hass, entry.entry_id).async_remove()
 

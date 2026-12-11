@@ -248,3 +248,15 @@ def test_issue_strings_exist_in_both_languages():
         data = json.loads((PKG / "translations" / f"{lang}.json").read_text())
         block = data["issues"]["ems_fallback"]
         assert block["title"] and "{reason}" in block["description"]
+
+
+def test_issue_text_has_no_entity_id():
+    import json
+    import re
+
+    entity_id = re.compile(r"\b[a-z_]+\.[a-z0-9_]+_[a-z0-9_]+\b")
+    for lang in ("en", "nl"):
+        data = json.loads((PKG / "translations" / f"{lang}.json").read_text())
+        block = data["issues"]["weather_degraded"]
+        assert block["title"] and block["description"]
+        assert not entity_id.search(block["title"] + block["description"])

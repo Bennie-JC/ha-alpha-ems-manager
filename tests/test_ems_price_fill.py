@@ -179,3 +179,31 @@ def test_runner_reports_price_fill_counts_and_enum():
         "total_quarters": 20,
         "source": "supplier",
     }
+
+
+def test_extend_prices_respects_the_horizon():
+    k = 20
+    view = _view_with_supplier(k)
+    cfg = SimpleNamespace(**{**CONFIG_FIELDS, **TARIFF})
+    by_start = {
+        iv.start_utc: iv for f in view.price_forecasts.values() for iv in f.intervals
+    }
+    imports = [0.3] * k
+    exports = [0.1] * k
+    default = ems_runner._extend_prices(
+        cfg, view, NOW, FIRST, by_start, imports, exports
+    )
+    explicit = ems_runner._extend_prices(
+        cfg, view, NOW, FIRST, by_start, imports, exports, MAX_STEPS
+    )
+    assert default == explicit
+    assert len(default[0]) == MAX_STEPS - k
+    longer = ems_runner._extend_prices(
+        cfg, view, NOW, FIRST, by_start, imports, exports, 384
+    )
+    assert len(longer[0]) == len(longer[1]) == 384 - k
+    assert longer[0][: MAX_STEPS - k] == default[0]
+    covered = ems_runner._extend_prices(
+        cfg, view, NOW, FIRST, by_start, [0.3] * 192, [0.1] * 192, 192
+    )
+    assert covered == ([], [])

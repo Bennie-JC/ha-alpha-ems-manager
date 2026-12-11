@@ -317,6 +317,21 @@ gemeten wordt, niet of het AC of DC is. Doe er dus **geen** rendementsfactor ove
 
 ---
 
+## Ondergrens voor de terugleverprijs en terugleverkosten
+
+Twee optionele aannames aan de terugleverkant, beide standaard uit:
+
+- **Ondergrens terugleverprijs** (`export_floor_eur_kwh`): de laagste terugleverprijs die je verwacht te ontvangen. Leeg betekent geen ondergrens.
+- **Terugleverkosten** (`feed_in_fee_eur_kwh`): een vergoeding aan de leverancier per teruggeleverde kWh. Standaard 0.
+
+De volgorde is: `ruw = marktprijs + aanpassing teruglevering + teruggave belasting`, `netto = ruw - terugleverkosten`, en met een ondergrens `teruglevering = max(netto, ondergrens)`. De ondergrens geldt voor de eindprijs na de kosten. Voorbeeld (verzonnen waarden): markt 0,05, aanpassing 0,0182 en kosten 0,01 geven 0,0582; een ondergrens van 0,07 verhoogt dat naar 0,07.
+
+**Beide opties hebben een datum nodig.** Ze worden alleen gelezen als "Tariefregels vanaf" is ingevuld. Zonder datum worden ze genegeerd en veranderen de prijzen niet. Vóór die datum (salderen) is de terugleverprijs gelijk aan de inkoopprijs en gelden ondergrens en kosten niet.
+
+Of je een ondergrens nodig hebt hangt af van je contract. De wet stelt een minimum van niet minder dan 50% van de afgesproken prijs voor geleverde elektriciteit; hoe dat voor jouw contract uitpakt, moet je zelf nagaan. De integratie gaat daar niet van uit.
+
+---
+
 ## Verder lezen
 
 [Sensoren en entiteiten](entities.md) · [Hoe werkt Alpha EMS?](how-it-works.md) ·

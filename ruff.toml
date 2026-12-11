@@ -11,7 +11,7 @@
 target-version = "py312"
 line-length = 88
 
-exclude = ["custom_components/*/translations"]
+exclude = ["custom_components/*/translations", "tests/fixtures/beta58"]
 
 [lint]
 select = [

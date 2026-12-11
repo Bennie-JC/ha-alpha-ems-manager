@@ -10,7 +10,17 @@ import pytest
 
 from custom_components.alpha_ems_manager import ems_bridge as b
 from custom_components.alpha_ems_manager import ems_runner as r
+from custom_components.alpha_ems_manager.const import (
+    AIRCO_THERMAL_A,
+    AIRCO_THERMAL_B,
+    AIRCO_THERMAL_C,
+)
 from custom_components.alpha_ems_manager.ems.assets.airco import AircoLoad
+from custom_components.alpha_ems_manager.ems.forecast.thermal import (
+    DEFAULT_COP_COOLING,
+    DEFAULT_COP_HEATING,
+    CopParams,
+)
 from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
 from custom_components.alpha_ems_manager.ems.optimizer.model import build_and_solve
 
@@ -209,3 +219,180 @@ def test_lp_solves_with_the_airco_in_the_dead_band():
     assert raw.status == "Optimal"
     x = raw.load_values[load.name]
     assert all(abs(v) <= 1e-9 for v in x[: 2 * load.steps])
+
+
+LEARNED = {
+    "rc": {"status": "learned", "a": 0.93, "b": 0.4, "c": -0.05},
+    "cop": {
+        "heating": {"status": "learned", "c0": 3.1, "c1": 0.07},
+        "cooling": {"status": "default"},
+    },
+}
+
+
+def _from_thermal(thermal):
+    c = _coord({"sensor.out": ("10.0", {})})
+    c.ems_learned = SimpleNamespace(thermal=thermal)
+    return r.airco_from_options(c, OPTS)
+
+
+def _load_for(thermal) -> AircoLoad:
+    res = b.build_problem_inputs(_snap(airco=_from_thermal(thermal)))
+    assert res.reason == "ok"
+    (load,) = res.inputs.problem.loads
+    return load
+
+
+def test_learned_params_used():
+    load = _load_for(LEARNED)
+    assert (load.a, load.b, load.c) == (0.93, 0.4, -0.05)
+    assert load.cop_heating_params == CopParams(3.1, 0.07)
+    assert load.cop_cooling_params == DEFAULT_COP_COOLING
+
+
+@pytest.mark.parametrize(
+    "thermal",
+    [
+        None,
+        {},
+        {"rc": {"status": "default"}, "cop": {"heating": {"status": "default"}}},
+        {"rc": {"a": 0.93, "b": 0.4, "c": 0.0}},
+        "junk",
+    ],
+)
+def test_default_constants_kept(thermal):
+    load = _load_for(thermal)
+    assert (load.a, load.b, load.c) == (
+        AIRCO_THERMAL_A,
+        AIRCO_THERMAL_B,
+        AIRCO_THERMAL_C,
+    )
+    assert load.cop_heating_params == DEFAULT_COP_HEATING
+    assert load.cop_cooling_params == DEFAULT_COP_COOLING
+
+
+def test_partial_params_fallback():
+    load = _load_for({"cop": LEARNED["cop"]})
+    assert (load.a, load.b, load.c) == (
+        AIRCO_THERMAL_A,
+        AIRCO_THERMAL_B,
+        AIRCO_THERMAL_C,
+    )
+    assert load.cop_heating_params == CopParams(3.1, 0.07)
+    only_rc = _load_for({"rc": LEARNED["rc"]})
+    assert only_rc.a == 0.93 and only_rc.cop_heating_params == DEFAULT_COP_HEATING
+
+
+@pytest.mark.parametrize(
+    "rc",
+    [
+        {"a": 1.2, "b": 0.4, "c": 0.0},
+        {"a": 0.4, "b": 0.4, "c": 0.0},
+        {"a": 0.9, "b": 0.0, "c": 0.0},
+        {"a": 0.9, "b": -1.0, "c": 0.0},
+        {"a": float("nan"), "b": 0.4, "c": 0.0},
+        {"a": 0.9, "b": 0.4, "c": float("inf")},
+        {"a": 0.9, "b": 0.4},
+        {"a": "0.9", "b": 0.4, "c": 0.0},
+    ],
+)
+def test_invalid_learned_param_ignored(rc):
+    load = _load_for({"rc": {"status": "learned", **rc}})
+    assert (load.a, load.b, load.c) == (
+        AIRCO_THERMAL_A,
+        AIRCO_THERMAL_B,
+        AIRCO_THERMAL_C,
+    )
+
+
+@pytest.mark.parametrize(
+    "heating",
+    [
+        {"status": "learned", "c0": 3.0, "c1": -0.1},
+        {"status": "learned", "c0": float("nan"), "c1": 0.1},
+        {"status": "learned", "c0": 3.0},
+    ],
+)
+def test_invalid_learned_cop_ignored(heating):
+    load = _load_for({"cop": {"heating": heating}})
+    assert load.cop_heating_params == DEFAULT_COP_HEATING
+
+
+def test_airco_from_options_learned_thermal():
+    a = _from_thermal(LEARNED)
+    assert a.thermal == {"a": 0.93, "b": 0.4, "c": -0.05}
+    assert a.cop_heating == CopParams(3.1, 0.07)
+    assert a.cop_cooling is None
+    for empty in (None, {}):
+        a = _from_thermal(empty)
+        assert (a.thermal, a.cop_heating, a.cop_cooling) == (None, None, None)
+
+
+@pytest.mark.parametrize("learned", ["absent", None, object(), SimpleNamespace()])
+def test_airco_from_options_without_ems_learned(learned):
+    c = _coord({"sensor.out": ("10.0", {})})
+    if learned != "absent":
+        c.ems_learned = learned
+    a = r.airco_from_options(c, OPTS)
+    assert (a.thermal, a.cop_heating, a.cop_cooling) == (None, None, None)
+
+
+def test_runner_solves_with_learned_airco_params():
+    res = b.build_problem_inputs(_snap(airco=_from_thermal(LEARNED)))
+    raw = build_and_solve(res.inputs.problem)
+    assert raw.status == "Optimal"
+
+
+def test_gain_scales_with_pv():
+    pv = [0.0, 0.5, 1.0, 2.0]
+    gain = b._solar_gain(pv, 0.8, 4)
+    assert gain == pytest.approx((0.0, 0.2, 0.4, 0.8))
+    assert max(gain) == pytest.approx(0.8)
+    assert b._solar_gain([*pv, 9.0], 0.8, 4) == pytest.approx(gain)  # first steps only
+
+
+def test_zero_pv_zero_gain():
+    assert b._solar_gain([0.0] * 4, 0.5, 4) is None
+
+
+def test_short_pv_no_gain():
+    assert b._solar_gain([1.0] * 3, 0.5, 4) is None
+    assert b._solar_gain(None, 0.5, 4) is None
+
+
+def test_pv_series_untouched():
+    pv = [0.0, 1.0, 2.0, 1.0]
+    before = list(pv)
+    load = b._airco_load(_inputs(10.0, solar_gain_c_per_step=0.5), 4, pv)
+    assert pv == before
+    assert load.gain_c == pytest.approx((0.0, 0.25, 0.5, 0.25))
+
+
+def test_default_k_zero_is_noop():
+    inputs = _inputs(10.0)
+    assert inputs.solar_gain_c_per_step == 0.0
+    with_pv = b._airco_load(inputs, 4, [0.0, 1.0, 2.0, 1.0])
+    assert with_pv == b._airco_load(inputs, 4)
+    assert with_pv.gain_c is None
+
+
+def test_gain_changes_plan():
+    ramp = ForecastSeries(
+        T0,
+        T0,
+        15,
+        *(tuple(0.0 if i < 40 else 3.0 for i in range(120)),) * 3,
+    )
+
+    def solve(k):
+        res = b.build_problem_inputs(
+            _snap(
+                pv_forecast=ramp,
+                airco=_inputs(5.0, start_temp_c=20.0, solar_gain_c_per_step=k),
+            )
+        )
+        raw = build_and_solve(res.inputs.problem)
+        assert raw.status == "Optimal"
+        return raw.load_values["airco"]
+
+    assert solve(0.4) != pytest.approx(solve(0.0))

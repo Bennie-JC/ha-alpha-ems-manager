@@ -2,9 +2,24 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+import numpy as np
 import pytest
 
+from custom_components.alpha_ems_manager.ems.assets.battery import (
+    BatterySpec,
+    EfficiencyBand,
+)
+from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
+from custom_components.alpha_ems_manager.ems.insight.accounting import (
+    StepFlow,
+    net_return,
+)
 from custom_components.alpha_ems_manager.ems.insight.ledger import LedgerSample
+from custom_components.alpha_ems_manager.ems.optimizer import Problem
+from custom_components.alpha_ems_manager.ems.optimizer import model as model_mod
+from custom_components.alpha_ems_manager.ems.optimizer.margins import (
+    wear_dc_from_ac_option,
+)
 from custom_components.alpha_ems_manager.ems.planner.committed import (
     CommittedInputs,
     SequencedSample,
@@ -56,6 +71,51 @@ def test_wear_uses_dc_energy_for_dp_and_lp() -> None:
     out = _by_source(committed_steps(inp, dp=s, lp=s, sequence=1))
     assert out["dp"].net_eur == pytest.approx(-0.02 * 1.0)
     assert out["lp"].net_eur == pytest.approx(-0.02 * 1.0)
+
+
+def test_wear_is_consistent_across_lp_committed_and_net_return() -> None:
+    eta, option = 0.9, 0.04
+    wear_dc = wear_dc_from_ac_option(option, eta, eta)
+    # One invented cycle: 1 kWh DC discharged = 0.9 kWh AC.
+    battery = BatterySpec(
+        bands=(EfficiencyBand(5.0, eta, eta),), wear_eur_per_dc_kwh=wear_dc
+    )
+    problem = Problem(
+        steps=1,
+        step_h=1.0,
+        import_price=[0.3],
+        export_price=[0.0],
+        load_kwh=[0.0],
+        pv_kwh=[0.0],
+        battery=battery,
+        inverter=InverterSpec(max_ac_kw=10.0, curtail_supported=False),
+        soc0_kwh=3.0,
+    )
+    idx = model_mod._index(problem)
+    coeff = model_mod._objective(problem, idx)["wear"]
+    cols = idx["discharge_ac"][0]
+    lp_wear = float(np.sum(coeff[cols] * np.full(len(np.atleast_1d(cols)), 0.9)))
+
+    inp = _inp(
+        soc_value_eur_per_kwh=0.0,
+        load_kwh=0.0,
+        wear_eur_per_dc_kwh=wear_dc,
+        eta_discharge=eta,
+        import_price_eur_kwh=0.0,
+        export_price_eur_kwh=0.0,
+    )
+    s = _sum(dis=0.9, soc=5.0 - 1.0)
+    committed_wear = -_by_source(committed_steps(inp, dp=s, lp=None, sequence=1))[
+        "dp"
+    ].net_eur
+
+    flow = StepFlow(T0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.0, discharge_dc_kwh=1.0)
+    nr_wear = -net_return([flow], [(0.0, 0.0)], wear_dc, 3.0, 0.0).wear_eur
+
+    assert lp_wear == pytest.approx(wear_dc, abs=1e-4)
+    assert committed_wear == pytest.approx(wear_dc, abs=1e-4)
+    assert nr_wear == pytest.approx(wear_dc, abs=1e-4)
+    assert wear_dc != pytest.approx(option * 2, abs=1e-4)
 
 
 def test_soc_adjustment_against_baseline() -> None:

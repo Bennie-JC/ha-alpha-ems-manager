@@ -7,7 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Nothing yet.
+- The battery owner state machine is now driven from the existing 60 s safety
+  sample (one reading) and the quarter boundary (expiry only), without a new timer.
+- When the battery owner leaves `automatic`, the dispatch claim is released and the
+  running campaign is closed. Two new abort-class stop reasons say who took over:
+  `manual_takeover` (shown as "Manual Takeover") and `external_writer` (shown as
+  "External Control"). The campaign closes as `partial`, so energy that already
+  moved stays reported. While the owner is `manual` or `external` these reasons win
+  over `ownership_conflict`; with owner `automatic` that reason closes `canceled`
+  as before.
 
 ## [1.0.0-beta.58] - 2026-09-11
 

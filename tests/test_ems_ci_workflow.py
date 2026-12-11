@@ -17,6 +17,11 @@ WORKFLOW = (
 BASE = "agent/ems-next-generation"
 
 NIGHTLY = "agent/ems-ng-nightly"
+BASE_CHECK = "agent/ems-ng-base-check"
+PR_NUMBER = (
+    "github.event.pull_request.number || "
+    "github.ref_name == 'agent/ems-ng-base-check' && 'basecheck' || 'nightly'"
+)
 CANCEL = "${{ github.event_name == 'pull_request' }}"
 
 
@@ -32,7 +37,8 @@ def test_trigger_only_pull_request_for_dev_branch():
     assert pr["types"] == ["opened", "synchronize", "reopened", "labeled"]
     assert pr["branches"] == [BASE]
     assert "main" not in pr["branches"]
-    assert on["push"] == {"branches": [NIGHTLY]}
+    assert on["push"] == {"branches": [NIGHTLY, BASE_CHECK]}
+    assert "workflow_dispatch" not in on
 
 
 def test_permissions_read_only():
@@ -45,7 +51,15 @@ def test_no_workflow_level_concurrency():
 
 def test_every_job_has_timeout_and_concurrency():
     jobs = _load()["jobs"]
-    assert {"impact", "lint", "targeted", "twin", "hassfest", "hacs"} <= set(jobs)
+    assert {
+        "impact",
+        "lint",
+        "targeted",
+        "twin",
+        "hassfest",
+        "hacs",
+        "guard-checks",
+    } <= set(jobs)
     groups = set()
     for name, job in jobs.items():
         assert isinstance(job.get("timeout-minutes"), int), name
@@ -71,10 +85,15 @@ def test_only_heavy_is_sharded():
 
 def test_job_conditions():
     jobs = _load()["jobs"]
-    assert jobs["hassfest"]["if"] == "needs.impact.outputs.code == 'true'"
-    assert jobs["hacs"]["if"] == "needs.impact.outputs.code == 'true'"
-    assert jobs["twin"]["if"] == "needs.impact.outputs.twin == 'true'"
-    assert jobs["targeted"]["if"] == "needs.impact.outputs.tests != ''"
+    not_labeled = "github.event.action != 'labeled' && "
+    assert jobs["hassfest"]["if"] == not_labeled + "needs.impact.outputs.code == 'true'"
+    assert jobs["hacs"]["if"] == not_labeled + "needs.impact.outputs.code == 'true'"
+    assert (
+        jobs["guard-checks"]["if"]
+        == not_labeled + "needs.impact.outputs.code == 'true'"
+    )
+    assert jobs["twin"]["if"] == not_labeled + "needs.impact.outputs.twin == 'true'"
+    assert jobs["targeted"]["if"] == not_labeled + "needs.impact.outputs.tests != ''"
     assert set(jobs["targeted"]["needs"]) == {"impact", "lint"}
 
 
@@ -127,7 +146,8 @@ def test_heavy_condition_requires_code_and_label():
     cond = " ".join(_heavy()["if"].split())
     assert cond == (
         "(github.event_name == 'push' && "
-        "github.ref == 'refs/heads/agent/ems-ng-nightly') || "
+        "(github.ref == 'refs/heads/agent/ems-ng-nightly' || "
+        "github.ref == 'refs/heads/agent/ems-ng-base-check')) || "
         "(needs.impact.outputs.code == 'true' && "
         "((github.event.action == 'labeled' && "
         "github.event.label.name == 'ci:heavy') || "
@@ -173,18 +193,33 @@ def test_heavy_concurrency_is_own_group_per_pr_and_shard():
     conc = _heavy()["concurrency"]
     assert conc["cancel-in-progress"] == CANCEL
     assert conc["group"] == (
-        "ems-ng-heavy-${{ github.event.pull_request.number || 'nightly' }}"
-        "-${{ matrix.shard }}"
+        "ems-ng-heavy-${{ " + PR_NUMBER + " }}-${{ matrix.shard }}"
     )
     for name, job in _load()["jobs"].items():
         if name == "install":
             assert job["concurrency"]["group"] == (
-                "ems-ng-heavy-${{ github.event.pull_request.number || 'nightly' }}"
-                "-install"
+                "ems-ng-heavy-${{ " + PR_NUMBER + " }}-install"
             )
         elif name != "heavy":
             assert job["concurrency"]["group"] != conc["group"]
             assert not job["concurrency"]["group"].startswith("ems-ng-heavy-")
+
+
+def test_every_group_gives_a_base_check_push_its_own_group():
+    jobs = _load()["jobs"]
+    # impact, lint, targeted, twin, hassfest, hacs, guard-checks, heavy, install
+    assert len(jobs) == 9
+    groups = set()
+    for name, job in jobs.items():
+        group = job["concurrency"]["group"]
+        assert PR_NUMBER in group, name
+        assert "'basecheck'" in group, name
+        assert "|| 'nightly'" in group, name
+        assert group.index("'basecheck'") < group.index("'nightly'"), name
+        # Never cancelled by a push: only pull_request events cancel.
+        assert job["concurrency"]["cancel-in-progress"] == CANCEL, name
+        groups.add(group)
+    assert len(groups) == len(jobs)
 
 
 def test_heavy_checkout_full_history_and_python_setup():
@@ -251,7 +286,8 @@ def test_smoke_triggers_and_permissions():
 
 LEGS = ("smoke-py313", "smoke-py314", "smoke-ha-core")
 LEG_CONDITION = (
-    "needs.impact.outputs.relevant == 'true' || "
+    "(github.event.action != 'labeled' && "
+    "needs.impact.outputs.relevant == 'true') || "
     "contains(github.event.pull_request.labels.*.name, 'ci:heavy')"
 )
 HA_IMAGE_RE = r"ghcr\.io/home-assistant/home-assistant:2026\.11\.\d+"
@@ -281,13 +317,12 @@ def test_no_job_has_a_matrix_and_every_job_has_a_timeout():
         assert "timeout-minutes" in job, name
 
 
-def test_smoke_legs_run_on_relevant_for_every_event_plus_heavy_label():
+def test_smoke_legs_skip_label_events_unless_heavy_label():
     jobs = _smoke_wf()["jobs"]
     for leg in LEGS:
         cond = jobs[leg]["if"]
         assert cond == LEG_CONDITION
-        # No label-event restriction: a `labeled` run still runs relevant legs.
-        assert "github.event.action" not in cond
+        # A `labeled` event runs the legs only through the ci:heavy PR label.
         assert "github.event.label" not in cond
 
 
@@ -302,7 +337,7 @@ def test_smoke_legs_run_in_musl_containers_and_upload_always():
     expected = {
         "smoke-py313": ("python:3.13-alpine", "highspy-smoke-3.13"),
         "smoke-py314": ("python:3.14-alpine", "highspy-smoke-3.14"),
-        "smoke-ha-core": ("home-assistant:2026.11.", "highspy-smoke-ha-core"),
+        "smoke-ha-core": ('"$HA_IMAGE"', "highspy-smoke-ha-core"),
     }
     for leg, (image, artifact) in expected.items():
         steps = jobs[leg]["steps"]
@@ -322,10 +357,32 @@ def test_smoke_legs_run_in_musl_containers_and_upload_always():
 def test_smoke_ha_core_leg_pins_image_and_bypasses_entrypoint():
     steps = _smoke_wf()["jobs"]["smoke-ha-core"]["steps"]
     run = "\n".join(s["run"] for s in steps if "run" in s)
-    assert re.search(HA_IMAGE_RE, run)
+    job = _smoke_wf()["jobs"]["smoke-ha-core"]
+    assert re.fullmatch(HA_IMAGE_RE, job["env"]["HA_IMAGE"])
     assert "home-assistant:latest" not in run
-    assert "--entrypoint sh" in run
+    assert run.count("--entrypoint sh") == 2
+    assert "python3 -I" not in run
     assert "bumped together with the Home Assistant version" in run
+
+
+def test_smoke_ha_core_job_uses_one_image_variable():
+    job = _smoke_wf()["jobs"]["smoke-ha-core"]
+    assert re.fullmatch(HA_IMAGE_RE, job["env"]["HA_IMAGE"])
+    docker_runs = [s["run"] for s in job["steps"] if "docker run" in s.get("run", "")]
+    assert len(docker_runs) == 2
+    assert all('"$HA_IMAGE"' in r for r in docker_runs)
+    assert len(re.findall(r"home-assistant:2026\.11\.", SMOKE.read_text())) == 1
+
+
+def test_smoke_ha_core_runtime_check_step_and_artifact():
+    steps = _smoke_wf()["jobs"]["smoke-ha-core"]["steps"]
+    assert any("scripts/ha_runtime_install_check.py" in s.get("run", "") for s in steps)
+    upload = next(
+        s for s in steps if s.get("with", {}).get("name") == "ha-runtime-install-check"
+    )
+    assert upload["if"] == "always()"
+    assert upload["with"]["path"] == "ha-runtime-install.json"
+    assert steps[-1]["with"]["name"] == "highspy-smoke-ha-core"
 
 
 def test_smoke_gate_job():
@@ -343,35 +400,115 @@ def test_smoke_gate_job():
     assert '[ "$IMPACT" = "success" ] ||' in run
     assert '[ "$RELEVANT" = "true" ] && [ "$r" != "success" ]' in run
     assert '"$r" = "cancelled"' in run
+    assert env["EVENT_ACTION"] == "${{ github.event.action }}"
+    assert env["HEAVY"] == (
+        "${{ contains(github.event.pull_request.labels.*.name, 'ci:heavy') }}"
+    )
+    assert "github.event.label" not in str(step)
+    assert (
+        '[ "$r" = "skipped" ] && [ "$EVENT_ACTION" = "labeled" ] '
+        '&& [ "$HEAVY" != "true" ]'
+    ) in run
 
 
-def _gate_passes(impact: str, relevant: str, legs: list[str]) -> bool:
+def _gate_passes(
+    impact: str,
+    relevant: str,
+    legs: list[str],
+    action: str = "synchronize",
+    heavy: str = "false",
+) -> bool:
     run = _smoke_wf()["jobs"]["gate"]["steps"][0]["run"]
     env = {
         "IMPACT": impact,
         "RELEVANT": relevant,
         "LEGS": " ".join(legs),
+        "EVENT_ACTION": action,
+        "HEAVY": heavy,
         "PATH": os.environ["PATH"],
     }
     return subprocess.run(["bash", "-c", run], env=env).returncode == 0
 
 
 @pytest.mark.parametrize(
-    ("impact", "relevant", "legs", "ok"),
+    ("impact", "relevant", "legs", "ok", "action", "heavy"),
     [
-        ("success", "false", ["skipped"] * 3, True),
-        ("success", "true", ["success"] * 3, True),
-        ("success", "true", ["success", "skipped", "success"], False),
-        ("success", "true", ["skipped"] * 3, False),
-        ("success", "true", ["success", "success", "failure"], False),
-        ("success", "true", ["cancelled", "success", "success"], False),
-        ("success", "false", ["success", "failure", "skipped"], False),
-        ("failure", "false", ["skipped"] * 3, False),
-        ("cancelled", "", ["skipped"] * 3, False),
+        ("success", "false", ["skipped"] * 3, True, "synchronize", "false"),
+        ("success", "true", ["success"] * 3, True, "synchronize", "false"),
+        (
+            "success",
+            "true",
+            ["success", "skipped", "success"],
+            False,
+            "synchronize",
+            "false",
+        ),
+        ("success", "true", ["skipped"] * 3, False, "synchronize", "false"),
+        (
+            "success",
+            "true",
+            ["success", "success", "failure"],
+            False,
+            "synchronize",
+            "false",
+        ),
+        (
+            "success",
+            "true",
+            ["cancelled", "success", "success"],
+            False,
+            "synchronize",
+            "false",
+        ),
+        (
+            "success",
+            "false",
+            ["success", "failure", "skipped"],
+            False,
+            "synchronize",
+            "false",
+        ),
+        ("failure", "false", ["skipped"] * 3, False, "synchronize", "false"),
+        ("cancelled", "", ["skipped"] * 3, False, "synchronize", "false"),
+        ("success", "true", ["skipped"] * 3, True, "labeled", "false"),
+        (
+            "success",
+            "true",
+            ["success", "skipped", "success"],
+            True,
+            "labeled",
+            "false",
+        ),
+        (
+            "success",
+            "true",
+            ["skipped", "success", "success"],
+            False,
+            "labeled",
+            "true",
+        ),
+        ("success", "true", ["skipped"] * 3, False, "opened", "false"),
+        ("success", "true", ["skipped"] * 3, False, "reopened", "true"),
+        (
+            "success",
+            "true",
+            ["skipped", "failure", "skipped"],
+            False,
+            "labeled",
+            "false",
+        ),
+        (
+            "success",
+            "true",
+            ["cancelled", "skipped", "skipped"],
+            False,
+            "labeled",
+            "false",
+        ),
     ],
 )
-def test_smoke_gate_pass_rule(impact, relevant, legs, ok):
-    assert _gate_passes(impact, relevant, legs) is ok
+def test_smoke_gate_pass_rule(impact, relevant, legs, ok, action, heavy):
+    assert _gate_passes(impact, relevant, legs, action, heavy) is ok
 
 
 def test_smoke_gate_uses_the_w14_runs_on_guard():
@@ -410,6 +547,7 @@ def test_smoke_impact_job_checks_relevant_paths():
         r"custom_components/alpha_ems_manager/manifest\.json",
         r"requirements[^/]*\.txt",
         r"scripts/highspy_smoke\.py",
+        r"scripts/ha_runtime_install_check\.py",
         "custom_components/alpha_ems_manager/ems/optimizer/",
         r"\.github/workflows/ems-ng-highspy-smoke\.yml",
     ):
@@ -427,3 +565,44 @@ def test_smoke_job_names_do_not_repeat_other_workflows():
         if path != SMOKE:
             others |= names(path)
     assert names(SMOKE) & others == set()
+
+
+GUARD_LIST = Path(__file__).resolve().parent / "guard_tests.txt"
+
+
+def _guard_entries() -> list[str]:
+    return [
+        line
+        for line in GUARD_LIST.read_text().splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+
+
+def test_guard_list_is_unique_has_no_inline_comments_and_exists_on_disk():
+    entries = _guard_entries()
+    assert entries
+    assert len(entries) == len(set(entries))
+    root = GUARD_LIST.parents[1]
+    for entry in entries:
+        assert "#" not in entry and " " not in entry, entry
+        path, _, node = entry.partition("::")
+        assert (root / path).is_file(), entry
+        if node:
+            assert re.search(
+                rf"^(async )?def {re.escape(node)}\(", (root / path).read_text(), re.M
+            ), entry
+
+
+def test_guard_checks_job_matches_targeted_setup_and_reads_the_list():
+    jobs = _load()["jobs"]
+    guard, targeted = jobs["guard-checks"], jobs["targeted"]
+    assert guard["name"] == "Guard checks"
+    assert guard["runs-on"] == targeted["runs-on"]
+    assert guard["container"] == targeted["container"]
+    assert guard["env"] == targeted["env"]
+    assert guard["needs"] == "impact"
+    assert isinstance(guard["timeout-minutes"], int)
+    assert guard["steps"][:-1] == targeted["steps"][:-1]
+    assert guard["steps"][-1]["run"] == (
+        "python -m pytest -q -n 4 $(grep -vE '^\\s*(#|$)' tests/guard_tests.txt)"
+    )

@@ -10,7 +10,9 @@ from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.const import (
+    CONF_AIRCO_CONTROL_ENABLED,
     CONF_AIRCO_COOL_ABOVE_C,
+    CONF_AIRCO_DEVICE,
     CONF_AIRCO_HEAT_BELOW_C,
     CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY,
     CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY,
@@ -21,6 +23,7 @@ from custom_components.alpha_ems_manager.const import (
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_PV_CURTAIL_SUPPORTED,
     CONF_STEERING,
+    DEFAULT_AIRCO_CONTROL_ENABLED,
 )
 
 
@@ -54,6 +57,8 @@ async def test_defaults_are_documented_values(
     assert defaults[CONF_AIRCO_POWER_MAX_KW] == 2.0
     assert defaults[CONF_AIRCO_HEAT_BELOW_C] == 14.0
     assert defaults[CONF_AIRCO_COOL_ABOVE_C] == 18.0
+    assert defaults[CONF_AIRCO_CONTROL_ENABLED] is DEFAULT_AIRCO_CONTROL_ENABLED
+    assert DEFAULT_AIRCO_CONTROL_ENABLED is False
 
 
 async def test_cool_below_heat_is_rejected(
@@ -104,3 +109,18 @@ async def test_emptied_entity_selector_clears_the_stored_entity(
     assert (
         setup_integration.options[CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY] == "sensor.in"
     )
+
+
+async def test_control_options_default_off_and_survive_saving(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    before = dict(setup_integration.options)
+    result = await _control(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], _base()
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    after = setup_integration.options
+    assert after[CONF_AIRCO_CONTROL_ENABLED] is False
+    assert not after.get(CONF_AIRCO_DEVICE)
+    assert all(after[k] == v for k, v in before.items() if k in after)

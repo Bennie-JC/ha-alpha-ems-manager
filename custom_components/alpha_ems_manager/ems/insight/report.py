@@ -6,11 +6,20 @@ stray entity id or free text can never leave through a shared download.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 STRATEGIES = frozenset({"lp", "dp", "native", "off"})
 FALLBACK_REASONS = frozenset(
-    {"solver_failed", "solver_timeout", "inputs_missing", "not_configured"}
+    {
+        "solver_failed",
+        "solver_timeout",
+        "inputs_missing",
+        "not_configured",
+        "stale_prices",
+        "stale_pv_forecast",
+        "modelled_prices_only",
+    }
 )
 BOUND_LABELS = frozenset({"upper-bound", "near-upper-bound"})
 PRICE_SOURCES = frozenset({"supplier", "local_forecast"})
@@ -76,6 +85,43 @@ def _curtailment(curtail: Any) -> dict[str, Any] | None:
     }
 
 
+R2_BASES = frozenset({"holdout", "in_sample"})
+_BUCKET_KEY = re.compile(r"^[0-9]{1,3}h$")
+
+
+def _weather_quality(block: Any) -> dict[str, Any] | None:
+    """Serialise the weather quality block; ``None`` without any temperature pair."""
+    if not isinstance(block, dict):
+        return None
+    raw = block.get("mae_by_lead")
+    mae: dict[str, float | None] = {}
+    if isinstance(raw, dict):
+        for key, value in raw.items():
+            if isinstance(key, str) and _BUCKET_KEY.match(key):
+                mae[key] = _num(value)
+    known = [(v, k) for k, v in mae.items() if v is not None]
+    worst = max(known) if known else None
+    basis = _enum(block.get("r2_basis"), R2_BASES)
+    n = block.get("n")
+    return {
+        "mae_by_lead": mae,
+        "worst_bucket": (
+            {"bucket": worst[1], "mae": worst[0]} if worst is not None else None
+        ),
+        "load_r2_with_weather": _num(block.get("load_r2_with_weather")),
+        "load_r2_without_weather": _num(block.get("load_r2_without_weather")),
+        "r2_basis": basis,
+        "n": n if isinstance(n, int) and not isinstance(n, bool) else None,
+        "note": (
+            "upper estimate (in-sample)"
+            if basis == "in_sample"
+            else "holdout estimate"
+            if basis == "holdout"
+            else None
+        ),
+    }
+
+
 def insight_report(
     snapshot: Any,
     comparison: Any,
@@ -83,6 +129,7 @@ def insight_report(
     missed: Any,
     price_fill: Any = None,
     curtail: Any = None,
+    weather_quality: Any = None,
 ) -> dict[str, Any]:
     """Return the JSON-serialisable insight block."""
 
@@ -113,4 +160,5 @@ def insight_report(
         },
         "price_fill": _price_fill(price_fill),
         "curtailment": _curtailment(curtail),
+        "weather_quality": _weather_quality(weather_quality),
     }
