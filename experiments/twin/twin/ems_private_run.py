@@ -68,26 +68,28 @@ def _is_hex64(v) -> bool:
     return isinstance(v, str) and len(v) == 64 and all(c in "0123456789abcdef" for c in v)
 
 
+def walk_schema(obj, schema, trail: str) -> None:
+    """Refuse ``obj`` when its structure or keys differ from ``schema`` (recursive, exact); errors name only the path."""
+    if isinstance(schema, tuple):  # list of rows with exactly these keys
+        if not isinstance(obj, list) or len(obj) > 12:
+            raise ValueError(f"unexpected row list at {trail}")
+        for row in obj:
+            if not isinstance(row, dict) or set(row) != set(schema):
+                raise ValueError(f"unexpected row keys at {trail}")
+            if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in row.values()):
+                raise ValueError(f"non-numeric row value at {trail}")
+    elif isinstance(schema, dict):
+        if not isinstance(obj, dict) or set(obj) != set(schema):
+            raise ValueError(f"unexpected keys at {trail or '/'}")
+        for k, sub in schema.items():
+            walk_schema(obj[k], sub, f"{trail}/{k}")
+    elif isinstance(obj, (dict, list, tuple)):
+        raise ValueError(f"unexpected structure at {trail}")
+
+
 def check_schema(result: dict) -> None:
     """Refuse a result whose keys differ from ``ALLOWED_KEYS`` (recursive, exact)."""
-    def walk(obj, schema, trail):
-        if isinstance(schema, tuple):  # list of rows with exactly these keys
-            if not isinstance(obj, list) or len(obj) > 12:
-                raise ValueError(f"unexpected row list at {trail}")
-            for row in obj:
-                if not isinstance(row, dict) or set(row) != set(schema):
-                    raise ValueError(f"unexpected row keys at {trail}")
-                if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in row.values()):
-                    raise ValueError(f"non-numeric row value at {trail}")
-        elif isinstance(schema, dict):
-            if not isinstance(obj, dict) or set(obj) != set(schema):
-                raise ValueError(f"unexpected keys at {trail or '/'}")
-            for k, sub in schema.items():
-                walk(obj[k], sub, f"{trail}/{k}")
-        elif isinstance(obj, (dict, list, tuple)):
-            raise ValueError(f"unexpected structure at {trail}")
-
-    walk(result, ALLOWED_KEYS, "")
+    walk_schema(result, ALLOWED_KEYS, "")
     if not all(_is_hex64(v) for v in result["input_sha256"].values()):
         raise ValueError("input_sha256 values must be 64-hex digests")
 
