@@ -1,15 +1,17 @@
 """Scheduled weather refresh: startup, every 30 minutes, and on a state change.
 
-Results stay in memory on ``coord.weather``; nothing is persisted and no
+Results stay in memory on ``coord.weather``; the last good quarter series is
+also stored under ``weather["last_forecast"]`` of the learned state. No
 forecast subscription is used. Every fetch goes through ``async_fetch_weather``,
 which never raises, and ``async_refresh_weather`` never raises either.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
@@ -22,9 +24,12 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.util import dt as dt_util
 
 from ..const import CONF_WEATHER_ENTITY, CONF_WEATHER_FALLBACK_ENTITY
-from ..ems.forecast.weather_fallback import WeatherStatus
+from ..ems.forecast.weather_fallback import StoredForecast, WeatherStatus
 from ..ems_bridge import entry_options
+from ..quarter import floor_to_quarter_utc
+from ..weather_select import merged_quarters
 from ..weather_source import WeatherFetch, async_fetch_weather
+from .learned import persist_learned
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -38,7 +43,7 @@ class WeatherState:
 
     primary: WeatherFetch | None = None
     secondary: WeatherFetch | None = None
-    #: Written by the issue that wires the weather into the LP.
+    #: Written by the runner after each selection for the LP.
     status: WeatherStatus | None = None
 
 
@@ -57,14 +62,49 @@ async def async_refresh_weather(coord: Any) -> None:
     try:
         primary, secondary = _configured(coord)
         now = dt_util.utcnow()
+        fresh = False
         for slot, entity in (("primary", primary), ("secondary", secondary)):
             if not entity:
                 continue
             fetch = await async_fetch_weather(coord.hass, entity, now)
             if fetch.points or getattr(coord.weather, slot) is None:
                 setattr(coord.weather, slot, fetch)
+            fresh = fresh or bool(fetch.points)
+        if fresh:  # a failed refresh leaves the stored forecast untouched
+            _persist_last_forecast(coord, now)
     except Exception:
         _LOGGER.debug("Weather refresh failed", exc_info=True)
+
+
+def _persist_last_forecast(coord: Any, now: datetime) -> None:
+    """Store the quarter series of the best usable fetch; skip an unchanged one."""
+    fetch = next(
+        (
+            f
+            for f in (coord.weather.primary, coord.weather.secondary)
+            if f is not None and f.points
+        ),
+        None,
+    )
+    if fetch is None:
+        return
+    start = floor_to_quarter_utc(now, UTC)
+    merged = merged_quarters(fetch, start, now)
+    temperatures = tuple(q.temperature_c for q in merged)
+    if all(t is None for t in temperatures):
+        return
+    stored = StoredForecast(fetch.fetched_at, start, temperatures).to_dict()
+    weather = coord.ems_learned.weather
+    previous = weather.get("last_forecast")
+    # ``issued_at`` moves with every fetch; only the series decides a change.
+    if isinstance(previous, dict) and all(
+        previous.get(key) == stored[key] for key in ("start", "temperature_c")
+    ):
+        return
+    coord.ems_learned = dataclasses.replace(
+        coord.ems_learned, weather={**weather, "last_forecast": stored}
+    )
+    persist_learned(coord)
 
 
 def start_weather_refresh(coord: Any) -> None:

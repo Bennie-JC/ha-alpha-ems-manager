@@ -13,7 +13,10 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from custom_components.alpha_ems_manager import easee_write, ems_runner
-from custom_components.alpha_ems_manager.const import EV_WRITE_TIME_TO_LIVE_MINUTES
+from custom_components.alpha_ems_manager.const import (
+    EV_WRITE_REFUSED_OWNER_NOT_AUTOMATIC,
+    EV_WRITE_TIME_TO_LIVE_MINUTES,
+)
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 from custom_components.alpha_ems_manager.easee_write import (
     EvWriteState,
@@ -64,7 +67,9 @@ def _echo(state):
     return read
 
 
-def _write(hass, intent, options, mode="active", state=None, now=NOW, read=None):
+def _write(
+    hass, intent, options, mode="active", state=None, now=NOW, read=None, owner=None
+):
     state = state if state is not None else EvWriteState()
     return asyncio.run(
         async_write_ev_limit(
@@ -73,6 +78,7 @@ def _write(hass, intent, options, mode="active", state=None, now=NOW, read=None)
             options,
             control_mode=mode,
             state=state,
+            owner_state=owner,
             read_limit=read or _echo(state),
             now=now,
         )
@@ -368,6 +374,77 @@ def test_runner_never_raises_when_the_write_path_does(released, monkeypatch):
     )
     coord = _coordinator(_options(), "active")
     asyncio.run(_runner(_intent(10.0))._write_ev(coord))
+
+
+@pytest.mark.parametrize("owner", ["manual", "external", "returning"])
+def test_ev_write_refused_when_owner_not_automatic(released, owner):
+    hass = _hass()
+    state = EvWriteState()
+    r = _write(hass, _intent(10.0), _options(), state=state, owner=owner)
+    assert r.status == "skipped"
+    assert r.detail == EV_WRITE_REFUSED_OWNER_NOT_AUTOMATIC
+    hass.services.async_call.assert_not_called()
+    assert state.last_written is None
+
+
+def test_owner_refusal_keeps_last_written(released):
+    hass = _hass()
+    state = EvWriteState()
+    _write(hass, _intent(10.0), _options(), state=state)
+    r = _write(hass, _intent(6.0), _options(), state=state, owner="manual")
+    assert r.detail == EV_WRITE_REFUSED_OWNER_NOT_AUTOMATIC
+    assert state.last_written == (10.0, 10.0, 10.0)
+    assert hass.services.async_call.await_count == 1
+
+
+def test_gate_closed_wins_over_owner():
+    # The release constant stays false (no ``released`` fixture).
+    r = _write(_hass(), _intent(10.0), _options(), owner="manual")
+    assert (r.status, r.detail) == ("skipped", "gate_closed")
+
+
+def test_automatic_and_none_unchanged(released):
+    hass = _hass()
+    state = EvWriteState()
+    assert _write(hass, _intent(10.0), _options(), state=state).status == "written"
+    r = _write(hass, _intent(10.0), _options(), state=state, owner="automatic")
+    assert r.status == "unchanged"
+    r = _write(hass, _intent(10.0), _options(), state=state, owner=None)
+    assert r.status == "unchanged"
+    assert hass.services.async_call.await_count == 1
+    r = _write(hass, _intent(5.0), _options(), state=state, owner="automatic")
+    assert r.status == "written"
+
+
+@pytest.mark.parametrize(
+    ("owner", "expected"),
+    [
+        (SimpleNamespace(state="manual"), "manual"),
+        (SimpleNamespace(state=MagicMock()), None),
+        (None, None),
+    ],
+)
+def test_runner_passes_owner_state(monkeypatch, owner, expected):
+    spy = AsyncMock()
+    monkeypatch.setattr(ems_runner, "async_write_ev_limit", spy)
+    coord = _coordinator(_options(), "active")
+    if owner is not None:
+        coord.battery_owner = owner
+    asyncio.run(_runner(_intent(10.0))._write_ev(coord))
+    assert spy.await_args.kwargs["owner_state"] == expected
+
+
+def test_runner_passes_none_when_the_attribute_is_absent(monkeypatch):
+    spy = AsyncMock()
+    monkeypatch.setattr(ems_runner, "async_write_ev_limit", spy)
+    coord = SimpleNamespace(
+        hass=_hass(),
+        entry=SimpleNamespace(data={}, options=_options()),
+        control_mode="active",
+        own_contexts=None,
+    )
+    asyncio.run(_runner(_intent(10.0))._write_ev(coord))
+    assert spy.await_args.kwargs["owner_state"] is None
 
 
 # -- config: defaults and upgrade --------------------------------------------
