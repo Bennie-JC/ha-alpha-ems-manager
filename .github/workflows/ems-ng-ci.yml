@@ -1,7 +1,8 @@
 name: EMS-NG CI
 
 # Pull requests into the development branch. Light jobs only; the full suite
-# in ci.yml targets main. Concurrency is per job so that the heavy job added
+# in ci.yml targets main. The heavy and install jobs also require a PR base of
+# main, so ci:heavy on a PR to the development branch never starts them. Concurrency is per job so that the heavy job added
 # later is never cancelled by an unrelated label event.
 on:
   pull_request:
@@ -191,7 +192,7 @@ jobs:
     needs: [impact, lint]
     if: >-
       (github.event_name == 'push' && (github.ref == 'refs/heads/agent/ems-ng-nightly' || github.ref == 'refs/heads/agent/ems-ng-base-check')) ||
-      (needs.impact.outputs.code == 'true' &&
+      (github.base_ref == 'main' && needs.impact.outputs.code == 'true' &&
       ((github.event.action == 'labeled' && github.event.label.name == 'ci:heavy') ||
       (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'ci:heavy'))))
     runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
@@ -256,7 +257,7 @@ jobs:
     needs: [impact, lint]
     if: >-
       (github.event_name == 'push' && (github.ref == 'refs/heads/agent/ems-ng-nightly' || github.ref == 'refs/heads/agent/ems-ng-base-check')) ||
-      (needs.impact.outputs.code == 'true' &&
+      (github.base_ref == 'main' && needs.impact.outputs.code == 'true' &&
       ((github.event.action == 'labeled' && github.event.label.name == 'ci:heavy') ||
       (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'ci:heavy'))))
     runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}

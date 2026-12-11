@@ -52,7 +52,14 @@ jobs:
         with:
           fetch-depth: 0
       - id: impact
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
+          # The legs are heavy: a PR to the development branch never runs them.
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ] && [ "$BASE_REF" != "main" ]; then
+            echo "relevant=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] || [ "$GITHUB_EVENT_NAME" = "push" ]; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
             exit 0
@@ -66,7 +73,7 @@ jobs:
   smoke-py313:
     name: HiGHS smoke (aarch64 musl, 3.13)
     needs: impact
-    if: (github.event.action != 'labeled' && needs.impact.outputs.relevant == 'true') || contains(github.event.pull_request.labels.*.name, 'ci:heavy')
+    if: (github.event_name != 'pull_request' || github.base_ref == 'main') && ((github.event.action != 'labeled' && needs.impact.outputs.relevant == 'true') || contains(github.event.pull_request.labels.*.name, 'ci:heavy'))
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     steps:
@@ -91,7 +98,7 @@ jobs:
   smoke-py314:
     name: HiGHS smoke (aarch64 musl, 3.14)
     needs: impact
-    if: (github.event.action != 'labeled' && needs.impact.outputs.relevant == 'true') || contains(github.event.pull_request.labels.*.name, 'ci:heavy')
+    if: (github.event_name != 'pull_request' || github.base_ref == 'main') && ((github.event.action != 'labeled' && needs.impact.outputs.relevant == 'true') || contains(github.event.pull_request.labels.*.name, 'ci:heavy'))
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     steps:
@@ -116,7 +123,7 @@ jobs:
   smoke-ha-core:
     name: HiGHS smoke (HA core 2026.11, aarch64 musl)
     needs: impact
-    if: (github.event.action != 'labeled' && needs.impact.outputs.relevant == 'true') || contains(github.event.pull_request.labels.*.name, 'ci:heavy')
+    if: (github.event_name != 'pull_request' || github.base_ref == 'main') && ((github.event.action != 'labeled' && needs.impact.outputs.relevant == 'true') || contains(github.event.pull_request.labels.*.name, 'ci:heavy'))
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     env:
@@ -156,7 +163,7 @@ jobs:
   smoke-ha-integration:
     name: HA 2026.11 integration smoke
     needs: impact
-    if: (github.event.action != 'labeled' && needs.impact.outputs.relevant == 'true') || contains(github.event.pull_request.labels.*.name, 'ci:heavy')
+    if: (github.event_name != 'pull_request' || github.base_ref == 'main') && ((github.event.action != 'labeled' && needs.impact.outputs.relevant == 'true') || contains(github.event.pull_request.labels.*.name, 'ci:heavy'))
     runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     timeout-minutes: 20
     env:
@@ -189,7 +196,7 @@ jobs:
   smoke-ha-integration-arm:
     name: HA 2026.11 integration smoke (aarch64)
     needs: impact
-    if: (github.event.action != 'labeled' && needs.impact.outputs.relevant == 'true') || contains(github.event.pull_request.labels.*.name, 'ci:heavy')
+    if: (github.event_name != 'pull_request' || github.base_ref == 'main') && ((github.event.action != 'labeled' && needs.impact.outputs.relevant == 'true') || contains(github.event.pull_request.labels.*.name, 'ci:heavy'))
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     env:

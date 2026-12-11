@@ -149,7 +149,7 @@ def test_heavy_condition_requires_code_and_label():
         "(github.event_name == 'push' && "
         "(github.ref == 'refs/heads/agent/ems-ng-nightly' || "
         "github.ref == 'refs/heads/agent/ems-ng-base-check')) || "
-        "(needs.impact.outputs.code == 'true' && "
+        "(github.base_ref == 'main' && needs.impact.outputs.code == 'true' && "
         "((github.event.action == 'labeled' && "
         "github.event.label.name == 'ci:heavy') || "
         "(github.event.action != 'labeled' && "
@@ -281,7 +281,8 @@ def test_smoke_triggers_and_permissions():
     pr = on["pull_request"]
     assert pr["types"] == ["opened", "synchronize", "reopened", "labeled"]
     assert pr["branches"] == [BASE, BETA60]
-    assert "main" not in SMOKE.read_text().split("jobs:")[0].replace(BASE, "").replace(BETA60, "")
+    head = SMOKE.read_text().split("jobs:")[0].replace(BASE, "").replace(BETA60, "")
+    assert "main" not in head
     assert wf["permissions"] == {"contents": "read"}
 
 
@@ -296,9 +297,10 @@ POOL_RUNS_ON = (
     'fromJSON(\'["self-hosted","linux","alpha-ems-ci"]\') }}'
 )
 LEG_CONDITION = (
-    "(github.event.action != 'labeled' && "
+    "(github.event_name != 'pull_request' || github.base_ref == 'main') && "
+    "((github.event.action != 'labeled' && "
     "needs.impact.outputs.relevant == 'true') || "
-    "contains(github.event.pull_request.labels.*.name, 'ci:heavy')"
+    "contains(github.event.pull_request.labels.*.name, 'ci:heavy'))"
 )
 HA_IMAGE_RE = r"ghcr\.io/home-assistant/home-assistant:2026\.11\.\d+"
 
@@ -342,10 +344,20 @@ def test_smoke_legs_skip_label_events_unless_heavy_label():
         assert "github.event.label" not in cond
 
 
+def test_smoke_impact_is_not_relevant_on_a_pr_to_the_dev_branch():
+    steps = _smoke_wf()["jobs"]["impact"]["steps"]
+    step = next(s for s in steps if s.get("id") == "impact")
+    assert step["env"]["BASE_REF"] == "${{ github.base_ref }}"
+    first = step["run"].split("exit 0")[0]
+    assert '"$GITHUB_EVENT_NAME" = "pull_request"' in first
+    assert '"$BASE_REF" != "main"' in first
+    assert "relevant=false" in first
+
+
 def test_smoke_impact_is_relevant_on_push():
     steps = _smoke_wf()["jobs"]["impact"]["steps"]
     run = next(s["run"] for s in steps if s.get("id") == "impact")
-    assert '"$GITHUB_EVENT_NAME" = "push"' in run.split("exit 0")[0]
+    assert '"$GITHUB_EVENT_NAME" = "push"' in run.split("exit 0")[1]
 
 
 def test_smoke_legs_run_in_musl_containers_and_upload_always():
