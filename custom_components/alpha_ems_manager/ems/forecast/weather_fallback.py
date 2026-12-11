@@ -1,16 +1,18 @@
-"""Pure weather source chain: primary, secondary, then the current value.
+"""Pure weather source chain: primary, secondary, stored, seasonal, current.
 
-Steps 1 (primary), 2 (secondary) and 5 (current temperature repeated) are
-implemented here; steps 3 and 4 (stored and seasonal) are added later behind
-the same signature. Quarters are matched to slots by timestamp. A stale
-source is never used. No I/O, no clock access (``now`` is an argument).
+Step 1 (primary), 2 (secondary), 3 (stored forecast, future part only),
+4 (seasonal profile per month and local hour) and 5 (current temperature
+repeated). Quarters are matched to slots by timestamp. A stale source is never
+used. No I/O, no clock access (``now`` is an argument).
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
+from typing import Any
 
 from .weather_merge import MergedQuarter
 
@@ -19,12 +21,16 @@ HOUR_S = 3600.0
 DEFAULT_MAX_AGE_HOURLY_H = 3.0
 DEFAULT_MAX_AGE_DAILY_H = 12.0
 DEFAULT_MAX_MISSING = 0.2
+MAX_STORED_AGE_H = 12.0
+DEFAULT_PROFILE_MIN_DAYS = 14
 
 SOURCE_PRIMARY = "primary"
 SOURCE_SECONDARY = "secondary"
 SOURCE_STORED = "stored"
 SOURCE_SEASONAL = "seasonal"
 SOURCE_CURRENT = "current"
+STEP_STORED = 3
+STEP_SEASONAL = 4
 STEP_CURRENT = 5
 
 
@@ -58,6 +64,68 @@ class WeatherSelection:
     status: WeatherStatus
 
 
+@dataclass(frozen=True)
+class StoredForecast:
+    """Last good forecast kept for a short outage (quarter series)."""
+
+    issued_at: datetime
+    start: datetime
+    temperature_c: tuple[float | None, ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "issued_at": self.issued_at.isoformat(),
+            "start": self.start.isoformat(),
+            "temperature_c": list(self.temperature_c),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Any) -> StoredForecast | None:
+        """Rebuild from ``to_dict``; corrupt input gives ``None``."""
+        try:
+            issued = datetime.fromisoformat(data["issued_at"])
+            start = datetime.fromisoformat(data["start"])
+            raw = data["temperature_c"]
+            if not isinstance(raw, (list, tuple)):
+                return None
+            if issued.utcoffset() is None or start.utcoffset() is None:
+                return None
+            values: list[float | None] = []
+            for item in raw:
+                if item is None:
+                    values.append(None)
+                elif (
+                    isinstance(item, bool)
+                    or not isinstance(item, (int, float))
+                    or not math.isfinite(item)
+                ):
+                    return None
+                else:
+                    values.append(float(item))
+        except (KeyError, TypeError, ValueError):
+            return None
+        return cls(issued_at=issued, start=start, temperature_c=tuple(values))
+
+
+def build_seasonal_profile(
+    obs: Sequence[tuple[datetime, float | None]],
+    tz: tzinfo,
+    min_days: int = DEFAULT_PROFILE_MIN_DAYS,
+) -> dict[tuple[int, int], float] | None:
+    """Mean temperature per (month, local hour); ``None`` with too few days."""
+    sums: dict[tuple[int, int], list[float]] = {}
+    days: set[Any] = set()
+    for moment, value in obs:
+        if value is None or not math.isfinite(value) or moment.utcoffset() is None:
+            continue
+        local = moment.astimezone(tz)
+        days.add(local.date())
+        sums.setdefault((local.month, local.hour), []).append(float(value))
+    if len(days) < min_days or not sums:
+        return None
+    return {key: sum(vals) / len(vals) for key, vals in sums.items()}
+
+
 def _age_h(now: datetime, source: SourceForecast) -> float:
     return (now - source.fetched_at).total_seconds() / HOUR_S
 
@@ -82,6 +150,17 @@ def _slot_values(
     return [by_start.get(slot) for slot in slots]
 
 
+def _stored_values(
+    stored: StoredForecast, slots: Sequence[datetime]
+) -> list[float | None]:
+    out: list[float | None] = []
+    for slot in slots:
+        index, rest = divmod(slot - stored.start, QUARTER)
+        usable = not rest and 0 <= index < len(stored.temperature_c)
+        out.append(stored.temperature_c[index] if usable else None)
+    return out
+
+
 def select_weather(
     now: datetime,
     steps: int,
@@ -91,6 +170,9 @@ def select_weather(
     max_age_hourly_h: float = DEFAULT_MAX_AGE_HOURLY_H,
     max_age_daily_h: float = DEFAULT_MAX_AGE_DAILY_H,
     max_missing: float = DEFAULT_MAX_MISSING,
+    stored: StoredForecast | None = None,
+    profile: Mapping[tuple[int, int], float] | None = None,
+    tz: tzinfo = UTC,
 ) -> WeatherSelection | None:
     """Pick the temperature series for ``steps`` quarters, or ``None``."""
     if steps < 1:
@@ -114,9 +196,29 @@ def select_weather(
     slots = [t0 + i * QUARTER for i in range(steps)]
     lead_h = tuple((slot - now).total_seconds() / HOUR_S for slot in slots)
 
-    values = [
-        (label, step, src, _slot_values(src, slots)) for label, step, src in fresh
+    # (label, step, age_h, per-slot values)
+    values: list[tuple[str, int, float | None, list[float | None]]] = [
+        (label, step, _age_h(now, src), _slot_values(src, slots))
+        for label, step, src in fresh
     ]
+    if stored is not None:
+        stored_age = (now - stored.issued_at).total_seconds() / HOUR_S
+        if stored_age <= MAX_STORED_AGE_H:
+            values.append(
+                (SOURCE_STORED, STEP_STORED, stored_age, _stored_values(stored, slots))
+            )
+    if profile is not None:
+        values.append(
+            (
+                SOURCE_SEASONAL,
+                STEP_SEASONAL,
+                None,
+                [
+                    profile.get((local.month, local.hour))
+                    for local in (slot.astimezone(tz) for slot in slots)
+                ],
+            )
+        )
     counts = {label: sum(v is not None for v in vals) for label, _, _, vals in values}
 
     chosen = next(
@@ -140,7 +242,7 @@ def select_weather(
             ),
         )
 
-    label, step, src, own = chosen
+    label, step, age_h, own = chosen
     others = [vals for other, _, _, vals in values if other != label]
     out: list[float] = []
     partial = False
@@ -161,7 +263,7 @@ def select_weather(
         status=WeatherStatus(
             step=step,
             source=label,
-            age_h=_age_h(now, src),
+            age_h=age_h,
             points=counts[label],
             partial=partial,
         ),

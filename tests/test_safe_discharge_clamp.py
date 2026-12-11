@@ -1043,9 +1043,10 @@ async def test_the_entity_count_and_the_economic_contract_are_untouched(
     await drive_control(hass, setup_integration, import_w=400)
 
     # The count moves whenever a *later* release adds an entity -- beta.42 added
-    # three -- and that is fine: this test is about the clamp adding none, which the
-    # ``safety_limited`` assertion below is what actually proves.
-    assert len(CONTRACT) == 18
+    # three, and the battery owner sensor (#295) one more -- and that is fine:
+    # this test is about the clamp adding none, which the ``safety_limited``
+    # assertion below is what actually proves.
+    assert len(CONTRACT) == 19
     assert "safety_limited" not in ECONOMIC_ATTRIBUTES
 
     economic = hass.states.get("sensor.alpha_ems_economic_action")

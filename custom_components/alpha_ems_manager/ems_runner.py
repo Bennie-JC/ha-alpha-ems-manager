@@ -74,6 +74,7 @@ from .ems.forecast.device_roles import resolve_device_roles
 from .ems.forecast.multiday import extend_days
 from .ems.forecast.price import PriceForecaster
 from .ems.forecast.run_profile import learn_run_profile
+from .ems.forecast.signature_roles import VARIANT_AIRCO_BASE, select_load_models
 from .ems.forecast.types import ForecastSeries
 from .ems.insight.accounting import StepFlow, aggregate
 from .ems.insight.comparison import Comparison
@@ -581,7 +582,18 @@ def _load_series(
         )
         learned = learned_load_series(state, legacy, history, now, view.tz)
         if learned is not None and flex:
-            learned = _add_back(coordinator, learned, flex, view.tz)
+            thermal = coordinator.ems_learned.thermal
+            choice = select_load_models(
+                _modelled_roles(coordinator, entry_options(coordinator)),
+                thermal.get("airco"),
+                thermal.get("base"),
+                state,
+            )
+            # The learned series is already on the base basis. With the airco
+            # as an LP asset plus a base model the airco is never added back;
+            # the add-back below skips every modelled role either way.
+            if choice.variant != VARIANT_AIRCO_BASE or flex - {"airco"}:
+                learned = _add_back(coordinator, learned, flex, view.tz)
     except Exception as err:
         _LOGGER.warning(
             "EMS learned load forecast failed, using legacy (%s: %s)",
