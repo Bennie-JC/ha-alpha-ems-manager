@@ -12,6 +12,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.const import (
     CONF_BATTERY_POWER_ENTITY,
+    CONF_DEVICE_POWER_ENTITIES,
     CONF_DEVICE_ROLES,
     CONF_ENERGY_PREFILL_SOURCES,
     CONF_GRID_POWER_ENTITY,
@@ -127,6 +128,8 @@ async def test_prefill_on_fills_only_empty_keys(
             if k not in (CONF_PV_POWER_ENTITY, CONF_BATTERY_POWER_ENTITY)
         },
     )
+    for entity_id in ("sensor.dash_pv_w", "sensor.dash_bat_w"):
+        hass.states.async_set(entity_id, "10", {"unit_of_measurement": "W"})
     form = await open_energy(hass, setup_integration, PROPOSAL)
     await save(hass, form, PROPOSAL, {CONF_ENERGY_PREFILL_SOURCES: True})
     opts = setup_integration.options
@@ -157,3 +160,59 @@ async def test_unknown_stored_role_is_kept_and_shown_as_ignore(
     await save(hass, form, PROPOSAL, {})
     roles = setup_integration.options[CONF_DEVICE_ROLES]
     assert roles["sensor.gone"] == "ev"
+
+
+async def test_prefill_skips_non_power_entities(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            CONF_PV_POWER_ENTITY: "",
+            CONF_BATTERY_POWER_ENTITY: "",
+        },
+        data={
+            k: v
+            for k, v in setup_integration.data.items()
+            if k not in (CONF_PV_POWER_ENTITY, CONF_BATTERY_POWER_ENTITY)
+        },
+    )
+    hass.states.async_set(
+        "sensor.dash_pv_w",
+        "1.0",
+        {"unit_of_measurement": "kWh", "state_class": "total_increasing"},
+    )
+    hass.states.async_set(
+        "sensor.dash_bat_w",
+        "5",
+        {"unit_of_measurement": "W", "state_class": "total"},
+    )
+    form = await open_energy(hass, setup_integration, PROPOSAL)
+    await save(hass, form, PROPOSAL, {CONF_ENERGY_PREFILL_SOURCES: True})
+    opts = setup_integration.options
+    assert not opts.get(CONF_PV_POWER_ENTITY)
+    assert not opts.get(CONF_BATTERY_POWER_ENTITY)
+
+
+async def test_device_power_entities_are_stored_from_stat_rate(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    proposal = EnergyPrefsProposal(
+        devices=(
+            DeviceConsumption("sensor.a_kwh", "sensor.a_w", "A"),
+            DeviceConsumption("sensor.b_kwh", "sensor.b_counter"),
+            DeviceConsumption("sensor.c_kwh"),
+        )
+    )
+    hass.states.async_set("sensor.a_w", "50", {"unit_of_measurement": "W"})
+    hass.states.async_set(
+        "sensor.b_counter",
+        "3",
+        {"unit_of_measurement": "kWh", "state_class": "total_increasing"},
+    )
+    form = await open_energy(hass, setup_integration, proposal)
+    await save(hass, form, proposal, {"device_0": "airco"})
+    stored = setup_integration.options[CONF_DEVICE_POWER_ENTITIES]
+    assert stored == {"sensor.a_kwh": "sensor.a_w"}
+    assert CONF_DEVICE_POWER_ENTITIES not in keys(form)
