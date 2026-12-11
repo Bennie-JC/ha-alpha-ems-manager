@@ -17,6 +17,7 @@ Architecture and rollout rules: [`docs/EMS_NG_ARCHITECTURE.md`](../EMS_NG_ARCHIT
 - Choose a weather source and turn steering and control on step by step:
   [`CONFIGURATION.md`](CONFIGURATION.md).
 - Go back to beta.58: [`BACKUP_AND_ROLLBACK.md`](BACKUP_AND_ROLLBACK.md).
+- Release notes for this version: [`RELEASE_NOTES_1.0.0-beta.59.md`](RELEASE_NOTES_1.0.0-beta.59.md).
 
 Write sites and the release gate: [`SAFETY_CHECKLIST.md`](SAFETY_CHECKLIST.md).
 
