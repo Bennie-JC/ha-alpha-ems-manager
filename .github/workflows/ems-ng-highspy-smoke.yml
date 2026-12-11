@@ -1,8 +1,12 @@
 name: EMS NG HiGHS smoke (aarch64 musl)
 
 # Runs the HiGHS smoke script on a native arm64 runner (no emulation), the same
-# platform as Home Assistant OS on aarch64, in three explicit legs: Alpine
+# platform as Home Assistant OS on aarch64, in three explicit solver legs: Alpine
 # (musl) Python 3.13, Alpine Python 3.14 and the real Home Assistant core image.
+# Two more legs run scripts/ha_integration_smoke.py inside the pinned Home
+# Assistant 2026.11 image: it starts the real integration in-process from a
+# beta.58-shaped entry and proves it loads with zero write calls. One leg runs on
+# amd64 (the guarded pool runner), one on the native arm runner (aarch64).
 # pip may only use wheels: a source build fails. highspy is a hard requirement
 # in manifest.json; if it cannot be installed Home Assistant refuses to load the
 # whole integration, so this smoke is the only proof that it installs.
@@ -53,7 +57,7 @@ jobs:
             echo "relevant=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -Eq '^(custom_components/alpha_ems_manager/manifest\.json|requirements[^/]*\.txt|scripts/highspy_smoke\.py|scripts/ha_runtime_install_check\.py|custom_components/alpha_ems_manager/ems/optimizer/|\.github/workflows/ems-ng-highspy-smoke\.yml)'; then
+          if git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -Eq '^(custom_components/alpha_ems_manager/manifest\.json|requirements[^/]*\.txt|scripts/highspy_smoke\.py|scripts/ha_runtime_install_check\.py|scripts/ha_integration_smoke\.py|tests/fixtures/beta58_seed\.py|custom_components/alpha_ems_manager/|\.github/workflows/ems-ng-highspy-smoke\.yml)'; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
           else
             echo "relevant=false" >> "$GITHUB_OUTPUT"
@@ -149,9 +153,75 @@ jobs:
           path: highspy-smoke.json
           if-no-files-found: warn
 
+  smoke-ha-integration:
+    name: HA 2026.11 integration smoke
+    needs: impact
+    if: (github.event.action != 'labeled' && needs.impact.outputs.relevant == 'true') || contains(github.event.pull_request.labels.*.name, 'ci:heavy')
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
+    timeout-minutes: 20
+    env:
+      HA_IMAGE: ghcr.io/home-assistant/home-assistant:2026.11.0
+    steps:
+      - uses: actions/checkout@v5
+      - name: Read the highspy pin from manifest.json
+        run: >-
+          echo "HIGHSPY_PIN=$(python3 -c "import json;print(next(r for r in json.load(open('custom_components/alpha_ems_manager/manifest.json'))['requirements'] if r.startswith('highspy==')))")" >> "$GITHUB_ENV"
+      - name: Run the integration smoke
+        run: |
+          # Same image tag as smoke-ha-core. highspy is not in the image: install it
+          # first, as smoke-ha-core does. The runner starts Home Assistant in-process
+          # with skip_pip=True, so nothing is installed at runtime.
+          docker run --rm --entrypoint sh -e HIGHSPY_PIN -e PYTHONPATH=/w -v "$PWD":/w -w /w "$HA_IMAGE" -c '
+            python3 -c "import sys,platform;print(sys.version,platform.machine())" &&
+            (python3 -m pip install --only-binary=:all: "$HIGHSPY_PIN" || uv pip install --system --only-binary=:all: "$HIGHSPY_PIN") &&
+            python3 scripts/ha_integration_smoke.py > ha-integration-smoke.jsonl' || rc=$?
+          cat ha-integration-smoke.jsonl || true
+          exit "${rc:-0}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ha-integration-smoke
+          path: |
+            ha-integration-smoke.jsonl
+            home-assistant.log
+          if-no-files-found: warn
+
+  smoke-ha-integration-arm:
+    name: HA 2026.11 integration smoke (aarch64)
+    needs: impact
+    if: (github.event.action != 'labeled' && needs.impact.outputs.relevant == 'true') || contains(github.event.pull_request.labels.*.name, 'ci:heavy')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    env:
+      HA_IMAGE: ghcr.io/home-assistant/home-assistant:2026.11.0
+    steps:
+      - uses: actions/checkout@v5
+      - name: Read the highspy pin from manifest.json
+        run: >-
+          echo "HIGHSPY_PIN=$(python3 -c "import json;print(next(r for r in json.load(open('custom_components/alpha_ems_manager/manifest.json'))['requirements'] if r.startswith('highspy==')))")" >> "$GITHUB_ENV"
+      - name: Run the integration smoke
+        run: |
+          # Same image tag as smoke-ha-core. highspy is not in the image: install it
+          # first, as smoke-ha-core does. The runner starts Home Assistant in-process
+          # with skip_pip=True, so nothing is installed at runtime.
+          docker run --rm --entrypoint sh -e HIGHSPY_PIN -e PYTHONPATH=/w -v "$PWD":/w -w /w "$HA_IMAGE" -c '
+            python3 -c "import sys,platform;print(sys.version,platform.machine())" &&
+            (python3 -m pip install --only-binary=:all: "$HIGHSPY_PIN" || uv pip install --system --only-binary=:all: "$HIGHSPY_PIN") &&
+            python3 scripts/ha_integration_smoke.py > ha-integration-smoke.jsonl' || rc=$?
+          cat ha-integration-smoke.jsonl || true
+          exit "${rc:-0}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ha-integration-smoke-arm
+          path: |
+            ha-integration-smoke.jsonl
+            home-assistant.log
+          if-no-files-found: warn
+
   gate:
     name: HiGHS smoke gate
-    needs: [impact, smoke-py313, smoke-py314, smoke-ha-core]
+    needs: [impact, smoke-py313, smoke-py314, smoke-ha-core, smoke-ha-integration, smoke-ha-integration-arm]
     if: always()
     runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     timeout-minutes: 5
@@ -160,7 +230,7 @@ jobs:
         env:
           IMPACT: ${{ needs.impact.result }}
           RELEVANT: ${{ needs.impact.outputs.relevant }}
-          LEGS: ${{ needs.smoke-py313.result }} ${{ needs.smoke-py314.result }} ${{ needs.smoke-ha-core.result }}
+          LEGS: ${{ needs.smoke-py313.result }} ${{ needs.smoke-py314.result }} ${{ needs.smoke-ha-core.result }} ${{ needs.smoke-ha-integration.result }} ${{ needs.smoke-ha-integration-arm.result }}
           EVENT_ACTION: ${{ github.event.action }}
           HEAVY: ${{ contains(github.event.pull_request.labels.*.name, 'ci:heavy') }}
         run: |
