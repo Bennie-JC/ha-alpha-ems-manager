@@ -196,3 +196,51 @@ def test_real_selection_with_a_stored_forecast():
     a = r.airco_from_options(coord, OPTS, now=CLOCK, weather=weather)
     assert a.t_out_c == (-2.0,) * b.MAX_STEPS
     assert weather.status is not None
+
+
+def _fetch(temp: float):
+    from custom_components.alpha_ems_manager.ems.forecast.weather import WeatherPoint
+    from custom_components.alpha_ems_manager.weather_source import WeatherFetch
+
+    points = tuple(
+        WeatherPoint(
+            datetime(2027, 1, 5, 10, tzinfo=UTC) + timedelta(hours=h),
+            temp,
+            None,
+            None,
+            None,
+            None,
+        )
+        for h in range(48)
+    )
+    return WeatherFetch("weather.x", "hourly", CLOCK, points, None)
+
+
+def _first_temperature(error_table):
+    from custom_components.alpha_ems_manager import weather_select as ws
+
+    coord = _wcoord()
+    coord.ems_learned = SimpleNamespace(weather={"error_table": error_table})
+    weather = SimpleNamespace(primary=_fetch(10.0), secondary=None)
+    out = ws.select_inputs(coord, weather, CLOCK)
+    return out["primary"].quarters[0].temperature_c
+
+
+def test_runner_passes_bias_table(monkeypatch):
+    from custom_components.alpha_ems_manager import weather_select as ws
+
+    seen: list = []
+    real = ws.merged_quarters
+
+    def spy(fetch, start, now, bias_table=None):
+        seen.append(bias_table)
+        return real(fetch, start, now, bias_table)
+
+    monkeypatch.setattr(ws, "merged_quarters", spy)
+    table = {"0": {"n": 100, "bias_k": 1.5, "sigma_k": 1.0}}
+    assert _first_temperature(table) == 10.0 - 1.5
+    assert seen == [table]
+    # A corrupt or absent table is ignored: raw temperature.
+    assert _first_temperature("corrupt") == 10.0
+    assert _first_temperature({"0": {"bias_k": "x"}}) == 10.0
+    assert _first_temperature(None) == 10.0

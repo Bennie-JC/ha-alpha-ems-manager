@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -23,7 +24,10 @@ from .weather_source import WeatherFetch
 
 
 def merged_quarters(
-    fetch: WeatherFetch, start: datetime, now: datetime
+    fetch: WeatherFetch,
+    start: datetime,
+    now: datetime,
+    bias_table: Mapping | None = None,
 ) -> tuple[MergedQuarter, ...]:
     """One fetch as a merged quarter series of ``MAX_STEPS`` from ``start``."""
     empty = hourly_to_quarters((), start, MAX_STEPS)
@@ -35,7 +39,7 @@ def merged_quarters(
         daily = daily_to_quarters(
             fetch.points, start, MAX_STEPS, dt_util.get_default_time_zone()
         )
-    return merge_weather(hourly, daily, now)
+    return merge_weather(hourly, daily, now, bias_table=bias_table)
 
 
 def select_inputs(coord: Any, weather: Any, now: datetime) -> dict[str, Any]:
@@ -46,6 +50,10 @@ def select_inputs(coord: Any, weather: Any, now: datetime) -> dict[str, Any]:
     comes from the recorded outdoor samples.
     """
     start = floor_to_quarter_utc(now, UTC)
+    learned = coord.ems_learned.weather
+    # The stored forecast stays raw (see weather_refresh); only the selection
+    # input is bias-corrected.
+    bias_table = learned.get("error_table")
     sources: dict[str, SourceForecast | None] = {}
     for slot in ("primary", "secondary"):
         fetch = getattr(weather, slot, None)
@@ -54,12 +62,11 @@ def select_inputs(coord: Any, weather: Any, now: datetime) -> dict[str, Any]:
                 slot,
                 fetch.fetched_at,
                 fetch.forecast_type == "hourly",
-                merged_quarters(fetch, start, now),
+                merged_quarters(fetch, start, now, bias_table),
             )
             if fetch is not None and fetch.points
             else None
         )
-    learned = coord.ems_learned.weather
     tz = dt_util.get_default_time_zone()
     return {
         **sources,
