@@ -46,6 +46,7 @@ from custom_components.alpha_ems_manager.const import (
     CAMPAIGN_BOUNDARY_METER,
     EXECUTION_COMPLETION_STOP_REASONS,
     EXECUTION_FAILED_STOP_REASONS,
+    EXECUTION_OWNER_STOP_REASONS,
     EXECUTION_STOP_CAMPAIGN_COMPLETE,
     EXECUTION_STOP_EXECUTION_ERROR,
     EXECUTION_STOP_NO_BATTERY_PLAN,
@@ -369,6 +370,7 @@ async def test_the_live_and_recovered_ladders_agree_rung_for_rung(
     reasons.extend(EXECUTION_FAILED_STOP_REASONS)
     reasons.extend(EXECUTION_COMPLETION_STOP_REASONS)
     reasons.extend(EXECUTION_WITHDRAWAL_STOP_REASONS)
+    reasons.extend(EXECUTION_OWNER_STOP_REASONS)
 
     for reason in reasons:
         tolerance = coordinator._completion_tolerance_kwh(8.0, 8)
