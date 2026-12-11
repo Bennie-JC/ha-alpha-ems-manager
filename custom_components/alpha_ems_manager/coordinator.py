@@ -108,6 +108,7 @@ from .const import (
     AUTHORITY_BASIS_NONE,
     AVOIDANCE_BASIS_NO_BATTERY,
     BATTERY_MAX_SOC_PERCENT,
+    BATTERY_OWNER_RETURNING,
     CADENCE_PHYSICAL_TICK,
     CADENCE_QUARTER_REFRESH,
     CALCULATION_BASIS_IMPORT_CASH_EXPORT_CASH,
@@ -169,6 +170,7 @@ from .const import (
     CONF_SCHEDULE_ENABLED,
     CONF_SELECTED_SOLCAST_SITE_IDS,
     CONF_SOLCAST_ENTRY_ID,
+    CONF_STEERING,
     CONF_TARIFF_RULES_FROM,
     CONF_USE_PV_FORECAST,
     CONTROL_EXECUTABLE_ACTIONS,
@@ -204,6 +206,7 @@ from .const import (
     DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     DEFAULT_GRID_POWER_SIGN,
     DEFAULT_MINIMUM_TRADE_GAIN_EUR,
+    DEFAULT_STEERING,
     DISPATCH_LIMIT_NONE,
     DISPATCH_POWER_DEADBAND_KW,
     DOMAIN,  # noqa: F401  (patched by tests)
@@ -319,6 +322,7 @@ from .const import (
     OUTCOME_PARTIAL,
     OUTCOME_SUCCESS,
     OUTCOME_SUPERSEDED,
+    OWNER_RETURN_MAX_ATTEMPTS,
     OWNERSHIP_DEGRADED,
     OWNERSHIP_FOREIGN,
     OWNERSHIP_NONE,
@@ -402,6 +406,8 @@ from .const import (
     SHORTFALL_QUARTER_EXPIRED,
     SHORTFALL_SENSOR_INCOHERENCE,
     SHORTFALL_TARGET_REACHED,
+    STEERING_ALPHAESS_OWN,
+    STEERING_EMS_LP,
     STOP_SCOPE_ABORT,
     STOP_SCOPE_CAMPAIGN,
     STOP_SCOPE_ROW,
@@ -2052,6 +2058,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.ems_fallback_notices = FallbackNotices()
         self.weather: WeatherState = WeatherState()
         self._lp_ran_this_refresh = False
+        #: Copy of ``_lp_ran_this_refresh`` taken before it is reset, so the owner
+        #: return can tell whether the last refresh was steered by the LP.
+        self._last_refresh_used_lp = False
+        #: Owner return to automatic: single-flight guard, attempts and start time.
+        self._owner_return_running = False
+        self._owner_return_attempts = 0
+        self._owner_return_started_at: datetime | None = None
         #: Listener registries for EMS-NG code; see ``ems_runtime.hooks``.
         self.ems_hooks = EmsHooks()
         #: Weekly shadow ledger and its store; assigned at setup.
@@ -8604,8 +8617,74 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 owner.tick(now)
             if owner.state != before:
                 self.async_update_listeners()
+            self._step_owner_return(owner.state)
         except Exception:
             _LOGGER.exception("Battery owner step failed")
+
+    def _step_owner_return(self, state: str) -> None:
+        """Track ``returning`` and schedule one completion at a time."""
+        if state != BATTERY_OWNER_RETURNING:
+            self._owner_return_started_at = None
+            self._owner_return_attempts = 0
+            return
+        if getattr(self, "_owner_return_started_at", None) is None:
+            self._owner_return_started_at = dt_util.now()
+            self._owner_return_attempts = 0
+        if getattr(self, "_owner_return_running", False):
+            return
+        # Set here as well: two ticks can run before the task takes its first step.
+        self._owner_return_running = True
+        task = self.hass.async_create_task(self._async_complete_owner_return())
+        # A task cancelled before its first step never reaches its ``finally``.
+        task.add_done_callback(self._release_owner_return_guard)
+
+    def _release_owner_return_guard(self, _task: object = None) -> None:
+        self._owner_return_running = False
+
+    def _plan_is_usable(self, steering: str) -> bool:
+        """Whether the last refresh left a plan that steers under ``steering``."""
+        if self.last_update_success is not True:
+            return False
+        if steering == STEERING_ALPHAESS_OWN:
+            return True  # the vendor's own mode steers; no plan is needed
+        started = self._owner_return_started_at
+        refreshed = self.last_refresh_at
+        if started is None or refreshed is None or refreshed <= started:
+            return False
+        if steering == STEERING_EMS_LP and self._last_refresh_used_lp:
+            return True
+        return self.battery_plan is not None  # legacy_dp, or the LP's DP fallback
+
+    async def _async_complete_owner_return(self) -> None:
+        """Replan on the live SoC, then hand the battery back to automatic."""
+        self._owner_return_running = True
+        try:
+            usable = False
+            try:
+                await self.async_refresh()
+                steering = self.entry.options.get(CONF_STEERING, DEFAULT_STEERING)
+                usable = self._plan_is_usable(steering)
+            except Exception:  # nothing may escape the task; a failed attempt
+                _LOGGER.debug("Owner return refresh failed", exc_info=True)
+            if usable:
+                self.battery_owner.complete_return()
+                self._owner_return_started_at = None
+                self._owner_return_attempts = 0
+                self.async_update_listeners()
+                return
+            self._owner_return_attempts += 1
+            if self._owner_return_attempts == OWNER_RETURN_MAX_ATTEMPTS:
+                _LOGGER.warning(
+                    "Battery owner still returning after %d attempts: no usable plan",
+                    OWNER_RETURN_MAX_ATTEMPTS,
+                )
+            else:
+                _LOGGER.debug(
+                    "Owner return attempt %d found no usable plan",
+                    self._owner_return_attempts,
+                )
+        finally:
+            self._owner_return_running = False
 
     @callback
     def _sample(self, moment: datetime) -> None:
@@ -9614,6 +9693,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         if not self._lp_ran_this_refresh:
             await self._async_run_shadow(now, shadow_view)
+        self._last_refresh_used_lp = self._lp_ran_this_refresh
         self._lp_ran_this_refresh = False
         fire_refresh(getattr(self, "ems_hooks", None), self, shadow_view)
         # **Publish-ordering, not control. beta.39.** Two blocks of the report above

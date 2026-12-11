@@ -5426,6 +5426,8 @@ BATTERY_OWNER_CLEAR_SECONDS: Final = 60.0
 #: Bounds (seconds) on a ``manual`` takeover duration.
 BATTERY_OWNER_MIN_TAKEOVER_SECONDS: Final = 60.0
 BATTERY_OWNER_MAX_TAKEOVER_SECONDS: Final = 86400.0
+#: Failed return attempts before one warning is logged (retries go on silently).
+OWNER_RETURN_MAX_ATTEMPTS: Final = 5
 
 #: Admin services that take over / release the battery owner model.
 SERVICE_TAKE_OVER: Final = "take_over"
