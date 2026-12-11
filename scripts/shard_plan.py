@@ -68,12 +68,29 @@ def measured_costs(*reports: pathlib.Path) -> dict[str, float]:
     return costs
 
 
+#: Directories directly below ``tests/`` that have their own CI job and must stay
+#: out of the heavy shards, or they would run twice. ``tests/install/`` runs in a
+#: clean venv in ``.github/workflows/ems-ng-ci.yml`` (the install job). Add a new
+#: own-job directory here.
+_OWN_JOB_DIRS = ("install",)
+
+
 def collected_files(root: pathlib.Path) -> list[str]:
-    """Return every test file on disk, so a new one is sharded rather than skipped."""
-    return sorted(
-        str(path.relative_to(root)).replace("\\", "/")
-        for path in (root / "tests").glob("test_*.py")
-    )
+    """Return every test file below ``tests/``, recursively, so a new one is sharded.
+
+    Directories listed in ``_OWN_JOB_DIRS`` (``tests/install/``) are skipped because
+    another job runs them; ``__pycache__`` is skipped too. Paths are POSIX, sorted.
+    """
+    tests = root / "tests"
+    found = []
+    for path in tests.rglob("test_*.py"):
+        parts = path.relative_to(tests).parts
+        if parts[0] in _OWN_JOB_DIRS and len(parts) > 1:
+            continue
+        if "__pycache__" in parts:
+            continue
+        found.append(str(path.relative_to(root)).replace("\\", "/"))
+    return sorted(found)
 
 
 def unplanned_for(
