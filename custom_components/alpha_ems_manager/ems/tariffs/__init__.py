@@ -9,15 +9,29 @@ from .from_options import (
     prices_for_quarters,
 )
 from .model import TariffRules, breakeven_later_price, quarter_prices
+from .registry import (
+    Component,
+    Profile,
+    Registry,
+    Source,
+    load_registry,
+    profile_at,
+)
 
 __all__ = [
+    "Component",
+    "Profile",
+    "Registry",
+    "Source",
     "TariffOptions",
     "TariffRules",
     "breakeven_later_price",
+    "load_registry",
     "options_from_config",
     "options_from_mapping",
     "parse_tax_table",
     "priced_intervals",
     "prices_for_quarters",
+    "profile_at",
     "quarter_prices",
 ]

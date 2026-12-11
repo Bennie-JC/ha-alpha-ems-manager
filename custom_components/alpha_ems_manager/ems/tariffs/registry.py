@@ -1,0 +1,279 @@
+"""Supplier registry: schema, strict loader and date lookup (pure Python).
+
+Nothing here imports Home Assistant. The registry is a JSON document::
+
+    {
+        "schema_version": 1,
+        "data_version": 7,
+        "generated_at": "2026-12-01T08:00:00+00:00",
+        "profiles": [
+            {
+                "supplier_id": "example-energy",
+                "contract_id": "dynamic-basic",
+                "valid_from": "2026-01-01",
+                "valid_to": "2027-01-01",  # exclusive; null or absent = open
+                "version": 3,
+                "source": {
+                    "url": "https://example.invalid/tariffs",
+                    "retrieved_at": "2026-11-30",
+                    "doc_date": "2026-11-15",
+                },
+                "resolution": "quarter",  # hour | quarter
+                "battery_double_tax": "unknown",  # yes | no | unknown
+                "components": [
+                    {
+                        "kind": "purchase_markup",
+                        "value": 0.0187,  # EUR/kWh (EUR/month for fixed kinds)
+                        "unit": "eur_per_kwh",
+                        "incl_vat": true,
+                        "condition": null,
+                        "confirmed": true,
+                        "note": null,
+                    }
+                ],
+            }
+        ],
+    }
+
+``schema_version`` is the integer 1; later versions only add optional fields.
+``data_version`` is an integer that grows with every data release. Component
+kinds: purchase_markup, feed_in_markup, feed_in_fee_per_kwh,
+feed_in_fee_fixed_month, feed_in_bonus, fixed_monthly. Every error raised by
+the loader is a ``ValueError`` that names the offending field.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date, datetime
+from itertools import pairwise
+from typing import Any
+
+SCHEMA_VERSION = 1
+
+COMPONENT_KINDS = frozenset(
+    {
+        "purchase_markup",
+        "feed_in_markup",
+        "feed_in_fee_per_kwh",
+        "feed_in_fee_fixed_month",
+        "feed_in_bonus",
+        "fixed_monthly",
+    }
+)
+RESOLUTIONS = frozenset({"hour", "quarter"})
+DOUBLE_TAX_VALUES = frozenset({"yes", "no", "unknown"})
+
+
+@dataclass(frozen=True, slots=True)
+class Source:
+    url: str
+    retrieved_at: date
+    doc_date: date | None
+
+
+@dataclass(frozen=True, slots=True)
+class Component:
+    kind: str
+    value: float
+    unit: str
+    incl_vat: bool
+    condition: str | None
+    confirmed: bool
+    note: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class Profile:
+    supplier_id: str
+    contract_id: str
+    valid_from: date
+    valid_to: date | None
+    version: int
+    source: Source
+    resolution: str
+    battery_double_tax: str
+    components: tuple[Component, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Registry:
+    schema_version: int
+    data_version: int
+    generated_at: datetime
+    profiles: tuple[Profile, ...]
+
+
+def _mapping(raw: Any, field: str) -> Mapping[str, Any]:
+    if not isinstance(raw, Mapping):
+        raise ValueError(f"{field} must be an object, got {raw!r}")
+    return raw
+
+
+def _int(raw: Any, field: str) -> int:
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise ValueError(f"{field} must be an integer, got {raw!r}")
+    return raw
+
+
+def _bool(raw: Any, field: str) -> bool:
+    if not isinstance(raw, bool):
+        raise ValueError(f"{field} must be true or false, got {raw!r}")
+    return raw
+
+
+def _str(raw: Any, field: str) -> str:
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError(f"{field} must be a non-empty string, got {raw!r}")
+    return raw
+
+
+def _opt_str(raw: Any, field: str) -> str | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise ValueError(f"{field} must be a string or null, got {raw!r}")
+    return raw
+
+
+def _number(raw: Any, field: str) -> float:
+    if isinstance(raw, bool) or not isinstance(raw, int | float):
+        raise ValueError(f"{field} must be a number, got {raw!r}")
+    value = float(raw)
+    if not math.isfinite(value):
+        raise ValueError(f"{field} must be finite, got {raw!r}")
+    return value
+
+
+def _date(raw: Any, field: str) -> date:
+    if not isinstance(raw, str):
+        raise ValueError(f"{field} must be an ISO date, got {raw!r}")
+    try:
+        return date.fromisoformat(raw)
+    except ValueError as err:
+        raise ValueError(f"{field} must be an ISO date, got {raw!r}") from err
+
+
+def _choice(raw: Any, field: str, allowed: frozenset[str]) -> str:
+    if not isinstance(raw, str) or raw not in allowed:
+        raise ValueError(f"{field} must be one of {sorted(allowed)}, got {raw!r}")
+    return raw
+
+
+def _source(raw: Any, field: str) -> Source:
+    data = _mapping(raw, field)
+    url = _str(data.get("url"), f"{field}.url")
+    if not url.startswith("https://") or len(url) <= len("https://"):
+        raise ValueError(f"{field}.url must be an https URL, got {url!r}")
+    doc_raw = data.get("doc_date")
+    return Source(
+        url=url,
+        retrieved_at=_date(data.get("retrieved_at"), f"{field}.retrieved_at"),
+        doc_date=None if doc_raw is None else _date(doc_raw, f"{field}.doc_date"),
+    )
+
+
+def _component(raw: Any, field: str) -> Component:
+    data = _mapping(raw, field)
+    return Component(
+        kind=_choice(data.get("kind"), f"{field}.kind", COMPONENT_KINDS),
+        value=_number(data.get("value"), f"{field}.value"),
+        unit=_str(data.get("unit"), f"{field}.unit"),
+        incl_vat=_bool(data.get("incl_vat"), f"{field}.incl_vat"),
+        condition=_opt_str(data.get("condition"), f"{field}.condition"),
+        confirmed=_bool(data.get("confirmed"), f"{field}.confirmed"),
+        note=_opt_str(data.get("note"), f"{field}.note"),
+    )
+
+
+def _profile(raw: Any, field: str) -> Profile:
+    data = _mapping(raw, field)
+    valid_from = _date(data.get("valid_from"), f"{field}.valid_from")
+    valid_to_raw = data.get("valid_to")
+    valid_to = (
+        None if valid_to_raw is None else _date(valid_to_raw, f"{field}.valid_to")
+    )
+    if valid_to is not None and valid_to <= valid_from:
+        raise ValueError(
+            f"{field}.valid_to must be after valid_from, got {valid_to_raw!r}"
+        )
+    comps_raw = data.get("components")
+    if not isinstance(comps_raw, Sequence) or isinstance(comps_raw, str | bytes):
+        raise ValueError(f"{field}.components must be a list, got {comps_raw!r}")
+    return Profile(
+        supplier_id=_str(data.get("supplier_id"), f"{field}.supplier_id"),
+        contract_id=_str(data.get("contract_id"), f"{field}.contract_id"),
+        valid_from=valid_from,
+        valid_to=valid_to,
+        version=_int(data.get("version"), f"{field}.version"),
+        source=_source(data.get("source"), f"{field}.source"),
+        resolution=_choice(data.get("resolution"), f"{field}.resolution", RESOLUTIONS),
+        battery_double_tax=_choice(
+            data.get("battery_double_tax"),
+            f"{field}.battery_double_tax",
+            DOUBLE_TAX_VALUES,
+        ),
+        components=tuple(
+            _component(c, f"{field}.components[{i}]") for i, c in enumerate(comps_raw)
+        ),
+    )
+
+
+def _check_overlaps(profiles: Sequence[Profile]) -> None:
+    by_contract: dict[tuple[str, str], list[Profile]] = {}
+    for profile in profiles:
+        key = (profile.supplier_id, profile.contract_id)
+        by_contract.setdefault(key, []).append(profile)
+    for (supplier, contract), group in by_contract.items():
+        ordered = sorted(group, key=lambda p: p.valid_from)
+        for prev, cur in pairwise(ordered):
+            if prev.valid_to is None or prev.valid_to > cur.valid_from:
+                raise ValueError(
+                    f"profiles validity windows overlap for {supplier}/{contract} "
+                    f"at {cur.valid_from.isoformat()}"
+                )
+
+
+def load_registry(document: Any) -> Registry:
+    """Validate a parsed JSON document and return a frozen ``Registry``."""
+    data = _mapping(document, "registry")
+    schema_version = _int(data.get("schema_version"), "schema_version")
+    if schema_version != SCHEMA_VERSION:
+        raise ValueError(
+            f"schema_version {schema_version!r} is not supported "
+            f"(expected {SCHEMA_VERSION})"
+        )
+    generated_raw = _str(data.get("generated_at"), "generated_at")
+    try:
+        generated_at = datetime.fromisoformat(generated_raw)
+    except ValueError as err:
+        raise ValueError(
+            f"generated_at must be an ISO datetime, got {generated_raw!r}"
+        ) from err
+    profiles_raw = data.get("profiles")
+    if not isinstance(profiles_raw, Sequence) or isinstance(profiles_raw, str | bytes):
+        raise ValueError(f"profiles must be a list, got {profiles_raw!r}")
+    profiles = tuple(_profile(p, f"profiles[{i}]") for i, p in enumerate(profiles_raw))
+    _check_overlaps(profiles)
+    return Registry(
+        schema_version=schema_version,
+        data_version=_int(data.get("data_version"), "data_version"),
+        generated_at=generated_at,
+        profiles=profiles,
+    )
+
+
+def profile_at(
+    registry: Registry, supplier_id: str, contract_id: str, local_date: date
+) -> Profile | None:
+    """Profile with ``valid_from <= local_date < valid_to``, else ``None``."""
+    for profile in registry.profiles:
+        if profile.supplier_id != supplier_id or profile.contract_id != contract_id:
+            continue
+        if profile.valid_from <= local_date and (
+            profile.valid_to is None or local_date < profile.valid_to
+        ):
+            return profile
+    return None
