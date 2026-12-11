@@ -220,6 +220,7 @@ async def test_all_chain_steps_reported(
         "points": status.points,
         "partial": status.partial,
         "sigma": "default",
+        "cop_status": "default",
     }
     assert PRIMARY not in str(block) and SECONDARY not in str(block)
 
