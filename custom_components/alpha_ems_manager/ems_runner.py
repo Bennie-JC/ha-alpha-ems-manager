@@ -1274,6 +1274,9 @@ class ShadowRunner:
         if shadow is None:
             return
         before = (self.ev_write.last_written, self.ev_write.written_at)
+        owner_state = getattr(
+            getattr(coordinator, "battery_owner", None), "state", None
+        )
         try:
             await async_write_ev_limit(
                 coordinator.hass,
@@ -1282,6 +1285,7 @@ class ShadowRunner:
                 control_mode=coordinator.control_mode,
                 state=self.ev_write,
                 context_registry=coordinator.own_contexts,
+                owner_state=owner_state if isinstance(owner_state, str) else None,
                 read_limit=lambda: _read_ev_limit(coordinator),
                 now=datetime.now(UTC),
             )

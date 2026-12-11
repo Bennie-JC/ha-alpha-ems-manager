@@ -703,6 +703,8 @@ EV_CONTROL_EXECUTION_AVAILABLE: Final = False
 #: renewing the limit (at half this age) and a stopped one lets it expire on the
 #: charger circuit instead of leaving it in place indefinitely.
 EV_WRITE_TIME_TO_LIVE_MINUTES: Final = 30
+#: Reason of a charger write skipped because the battery owner is not automatic.
+EV_WRITE_REFUSED_OWNER_NOT_AUTOMATIC: Final = "owner_not_automatic"
 CONF_EV_CONTROL_ENABLED: Final = "ev_control_enabled"
 CONF_EV_CHARGER_DEVICE: Final = "ev_charger_device"
 CONF_EV_MAX_CURRENT_A: Final = "ev_max_current_a"
