@@ -25,7 +25,7 @@ name: EMS NG HiGHS smoke (aarch64 musl)
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
-    branches: [agent/ems-next-generation]
+    branches: [agent/ems-next-generation, agent/ems-beta60]
   # The nightly branch runs the smoke on every push, without a label.
   push:
     branches: [agent/ems-ng-nightly]

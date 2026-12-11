@@ -15,6 +15,7 @@ WORKFLOW = (
     Path(__file__).resolve().parents[1] / ".github" / "workflows" / "ems-ng-ci.yml"
 )
 BASE = "agent/ems-next-generation"
+BETA60 = "agent/ems-beta60"
 
 NIGHTLY = "agent/ems-ng-nightly"
 BASE_CHECK = "agent/ems-ng-base-check"
@@ -35,7 +36,7 @@ def test_trigger_only_pull_request_for_dev_branch():
     assert set(on) == {"pull_request", "push"}
     pr = on["pull_request"]
     assert pr["types"] == ["opened", "synchronize", "reopened", "labeled"]
-    assert pr["branches"] == [BASE]
+    assert pr["branches"] == [BASE, BETA60]
     assert "main" not in pr["branches"]
     assert on["push"] == {"branches": [NIGHTLY, BASE_CHECK]}
     assert "workflow_dispatch" not in on
@@ -279,8 +280,8 @@ def test_smoke_triggers_and_permissions():
     assert on["push"] == {"branches": [NIGHTLY]}
     pr = on["pull_request"]
     assert pr["types"] == ["opened", "synchronize", "reopened", "labeled"]
-    assert pr["branches"] == [BASE]
-    assert "main" not in SMOKE.read_text().split("jobs:")[0].replace(BASE, "")
+    assert pr["branches"] == [BASE, BETA60]
+    assert "main" not in SMOKE.read_text().split("jobs:")[0].replace(BASE, "").replace(BETA60, "")
     assert wf["permissions"] == {"contents": "read"}
 
 
