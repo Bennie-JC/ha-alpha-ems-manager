@@ -69,6 +69,7 @@ from typing import Any
 from .alphaess_device import DISPATCH_ENABLE
 from .const import (
     ACTION_DISCHARGE,
+    BATTERY_OWNER_AUTOMATIC,
     CONTROL_COOLDOWN_SECONDS,
     CONTROL_CUTOFF_MAX_PERCENT,
     CONTROL_CUTOFF_MIN_PERCENT,
@@ -139,6 +140,7 @@ from .const import (
     REFUSE_MARKER_STILL_DISPATCHING,
     REFUSE_MODE_NOT_ACTIVE,
     REFUSE_NO_COMMANDS,
+    REFUSE_OWNER_NOT_AUTOMATIC,
     REFUSE_RESET_ACTION_UNKNOWN,
     REFUSE_RESET_NOT_OWNED,
     REFUSE_RESET_WITHOUT_REASON,
@@ -1011,6 +1013,7 @@ def authorize_start(
     starts_or_increases: bool,
     action: str | None = None,
     intent: str | None = None,
+    owner_state: str | None = None,
 ) -> ExecutionDecision:
     """Return whether a safe command may actually be sent.
 
@@ -1037,6 +1040,11 @@ def authorize_start(
     rather than waved through: an authorisation that cannot name what it is
     authorising is not one.
 
+    ``owner_state`` is the battery owner's state string. ``None`` skips the check;
+    anything other than ``automatic`` (including an unknown string) is refused,
+    for a start and a continuation alike. Stops, resets and marker releases do not
+    pass through here and stay allowed.
+
     Ordered most-fundamental-first, so a reader is told the deepest reason rather
     than whichever one a particular refresh happened to reach.
     """
@@ -1048,6 +1056,8 @@ def authorize_start(
         return ExecutionDecision(False, REFUSE_EXECUTION_NOT_ENABLED)
     if not CONTROL_EXECUTION_AVAILABLE:
         return ExecutionDecision(False, REFUSE_EXECUTION_UNAVAILABLE)
+    if owner_state is not None and owner_state != BATTERY_OWNER_AUTOMATIC:
+        return ExecutionDecision(False, REFUSE_OWNER_NOT_AUTOMATIC)
     if commands_planned <= 0:
         return ExecutionDecision(False, REFUSE_NO_COMMANDS)
     if not direction_permitted(action, intent):
