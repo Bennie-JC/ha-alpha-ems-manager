@@ -23,51 +23,10 @@ from pytest_homeassistant_custom_component.common import (
 from custom_components.alpha_ems_manager.const import CONFIG_ENTRY_VERSION, DOMAIN
 
 from .conftest import HOUSE_LOAD, TEST_TIMEZONE, set_sensor
+from .entity_ids import ALL_ENTITY_IDS as SENSORS
 
 TZ = ZoneInfo(TEST_TIMEZONE)
 START = datetime(2026, 8, 17, 10, 0, 0, tzinfo=TZ)
-
-#: Four from Phase 1, two from Phase 2, three from Phase 3, one from Phase 4,
-#: one from Phase 7, one from Phase 8, plus the Phase-4 select. Named
-#: individually so a new entity cannot slip in behind a changed count.
-SENSORS = (
-    "sensor.alpha_ems_expected_house_load_today",
-    "sensor.alpha_ems_expected_house_load_tomorrow",
-    "sensor.alpha_ems_learning_confidence",
-    "sensor.alpha_ems_learning_days",
-    "sensor.alpha_ems_forecast_error_yesterday",
-    "sensor.alpha_ems_forecast_error_7_days",
-    "sensor.alpha_ems_battery_owner",
-    "sensor.alpha_ems_battery_recommendation",
-    "sensor.alpha_ems_planned_battery_power",
-    "sensor.alpha_ems_usable_battery_energy",
-    "sensor.alpha_ems_dynamic_battery_reserve",
-    "sensor.alpha_ems_economic_action",
-    "sensor.alpha_ems_next_planned_action",
-    "sensor.alpha_ems_economic_value",
-    "sensor.alpha_ems_control_state",
-    # beta.42 adds three: the investment return, and the two campaign lifecycle
-    # rows. Listed here rather than counted, so a *missing* one fails as loudly
-    # as an extra one -- a length check alone passes on a swap.
-    "sensor.alpha_ems_battery_return",
-    "sensor.alpha_ems_current_campaign",
-    "sensor.alpha_ems_last_campaign_result",
-    # The nine insight sensors (EMS next generation).
-    "sensor.alpha_ems_next_action",
-    "sensor.alpha_ems_decision_reason",
-    "sensor.alpha_ems_plan_horizon",
-    "sensor.alpha_ems_plan_net_cost",
-    "sensor.alpha_ems_solve_time",
-    "sensor.alpha_ems_active_strategy",
-    "sensor.alpha_ems_fallback_reason",
-    "sensor.alpha_ems_net_return_today",
-    "sensor.alpha_ems_net_return_this_month",
-    # Added later: start advice (#249), throughput and equivalent cycles (#247).
-    "sensor.alpha_ems_start_advice",
-    "sensor.alpha_ems_throughput_today",
-    "sensor.alpha_ems_equivalent_cycles_today",
-    "select.alpha_ems_control_mode",
-)
 
 
 async def advance(hass: HomeAssistant, freezer, seconds: int, step: int = 60) -> None:

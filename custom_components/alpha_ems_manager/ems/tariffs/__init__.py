@@ -2,6 +2,7 @@
 
 from .from_options import (
     TariffOptions,
+    energy_tax_unset,
     options_from_config,
     options_from_mapping,
     parse_tax_table,
@@ -14,6 +15,7 @@ __all__ = [
     "TariffOptions",
     "TariffRules",
     "breakeven_later_price",
+    "energy_tax_unset",
     "options_from_config",
     "options_from_mapping",
     "parse_tax_table",

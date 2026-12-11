@@ -115,6 +115,7 @@
       "ev_power_min_above_max": "The minimum charge power cannot be higher than the maximum.",
       "invalid_date": "Enter the date as YYYY-MM-DD, or leave it empty.",
       "invalid_tax": "Taxes must be finite numbers of zero or more.",
+      "invalid_price_source_order": "Choose at least one price source, each only once: Nord Pool, Energy-Charts or ENTSO-E.",
       "invalid_tax_table": "The energy tax table must be a JSON list of [date, value] rows with strictly ascending ISO dates and values of zero or more.",
       "airco_cool_below_heat": "The cooling temperature cannot be lower than the heating temperature.",
       "boiler_t_min_above_t_max": "The minimum boiler temperature cannot be higher than the maximum."
@@ -271,7 +272,11 @@
           "export_tax_refund_eur_kwh": "Export tax refund (EUR/kWh)",
           "export_floor_eur_kwh": "Export price floor (EUR/kWh)",
           "feed_in_fee_eur_kwh": "Feed-in fee (EUR/kWh)",
-          "energy_tax_table": "Energy tax table (dated, JSON)"
+          "energy_tax_table": "Energy tax table (dated, JSON)",
+          "own_price_source_enabled": "Use own price source",
+          "own_price_source_order": "Price source order",
+          "entsoe_token": "ENTSO-E token (optional)",
+          "price_retention_days": "Keep price history (days)"
         },
         "data_description": {
           "minimum_trade_gain_eur": "How much a single charge or discharge has to earn before it is worth planning, in euros. Charged once per stretch of one action, not per kilowatt-hour, which is what stops a plan full of two-cent trades that wear the battery for nothing. Zero means take every trade the prices justify. This is not a wear model: it is your answer to \"how small is too small\". Charging to protect the reserve ignores it, because keeping the house supplied is not a trade -- and so does your own solar entering the battery, because nobody chose to do that.",
@@ -289,7 +294,11 @@
           "export_tax_refund_eur_kwh": "Flat refund per exported kWh, applied on or after the date above. Zero by default.",
           "export_floor_eur_kwh": "Optional. The lowest export price you expect to receive, after the feed-in fee. Leave empty for no floor. Only used when a date is set above.",
           "feed_in_fee_eur_kwh": "Supplier fee per exported kWh. Zero by default. Only used when a date is set above.",
-          "energy_tax_table": "Optional. Your own assumption, not an official figure: a JSON list of [valid-from date, EUR/kWh excl. VAT] rows in ascending date order, for example [[\"2026-01-01\", 0.0916], [\"2027-01-01\", 0.0880]] (invented values). Each quarter uses the row valid on its local date; before the first row the flat energy tax above applies. Leave empty for no table."
+          "energy_tax_table": "Optional. Your own assumption, not an official figure: a JSON list of [valid-from date, EUR/kWh excl. VAT] rows in ascending date order, for example [[\"2026-01-01\", 0.0916], [\"2027-01-01\", 0.0880]] (invented values). Each quarter uses the row valid on its local date; before the first row the flat energy tax above applies. Leave empty for no table.",
+          "own_price_source_enabled": "Off by default. When on, prices are fetched from the sources below instead of requiring a Frank entry. Nothing uses this setting yet.",
+          "own_price_source_order": "The sources to try, in order. Each source may be chosen once. Default: Nord Pool, then Energy-Charts.",
+          "entsoe_token": "Optional. Only needed for ENTSO-E: you must request a free ENTSO-E API token yourself; this integration does not request one for you. The token is stored in your options and never logged.",
+          "price_retention_days": "How many days of price history to keep. 0 keeps everything. Default 400."
         }
       },
       "ev": {
@@ -483,6 +492,7 @@
           "solver_failed": "Solver failed",
           "solver_timeout": "Solver timed out",
           "inputs_missing": "Inputs missing",
+          "dp_unavailable": "Legacy plan unavailable",
           "not_configured": "Not configured",
           "stale_prices": "Stale prices",
           "stale_pv_forecast": "Stale PV forecast",
@@ -494,7 +504,7 @@
   "issues": {
     "ems_fallback": {
       "title": "EMS fallback: AlphaESS own mode",
-      "description": "The EMS planner cannot steer (reason: {reason}). No new plans are admitted and the AlphaESS device returns to its own mode once any active run has ended. This notice clears after the LP has steered again for 3 cycles."
+      "description": "The EMS planner cannot steer (reason: {reason}). No new plans are admitted and the AlphaESS device returns to its own mode once any active run has ended. This notice clears after the planner has steered again for 3 cycles."
     },
     "battery_owner": {
       "title": "Battery control is paused",

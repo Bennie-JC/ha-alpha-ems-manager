@@ -18,7 +18,7 @@ import math
 import time
 from collections import deque
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from functools import partial
 from typing import Any
@@ -149,6 +149,7 @@ from .const import (
     CONF_DAILY_HOUSE_LOAD_ENTITY,
     CONF_ENERGY_TAX_EUR_KWH,
     CONF_ENERGY_TAX_TABLE,
+    CONF_ENTSOE_TOKEN,
     CONF_EV_POWER_ENTITY,
     CONF_EXPORT_FLOOR_EUR_KWH,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
@@ -164,6 +165,9 @@ from .const import (
     CONF_MAX_EXPORT_KW,
     CONF_MINIMUM_TRADE_GAIN_EUR,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
+    CONF_OWN_PRICE_SOURCE_ENABLED,
+    CONF_OWN_PRICE_SOURCE_ORDER,
+    CONF_PRICE_RETENTION_DAYS,
     CONF_PV_POWER_ENTITY,
     CONF_SCHEDULE_CHARGE_START,
     CONF_SCHEDULE_CHARGE_STOP,
@@ -208,6 +212,9 @@ from .const import (
     DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     DEFAULT_GRID_POWER_SIGN,
     DEFAULT_MINIMUM_TRADE_GAIN_EUR,
+    DEFAULT_OWN_PRICE_SOURCE_ENABLED,
+    DEFAULT_OWN_PRICE_SOURCE_ORDER,
+    DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_STEERING,
     DISPATCH_LIMIT_NONE,
     DISPATCH_POWER_DEADBAND_KW,
@@ -348,6 +355,7 @@ from .const import (
     PRICE_FLAG_EXPORT_CROSS_CHECK_FAILED,
     PRICE_FLAG_IMPORT_CROSS_CHECK_FAILED,
     PRICE_LEG_ALL_IN_CASH,
+    PRICE_SOURCES,
     PRICE_UNAVAILABLE_NOT_CONFIGURED,
     PRICE_UNAVAILABLE_OPTIONS_UNREADABLE,
     PRICE_UNAVAILABLE_SOURCE_UNAVAILABLE,
@@ -891,6 +899,23 @@ def _optional_number(raw: Any) -> float | None:
     return number if math.isfinite(number) else None
 
 
+def _price_source_order(raw: Any) -> tuple[str, ...]:
+    """Return a stored source order, or the default when it is not valid."""
+    if isinstance(raw, (list, tuple)) and raw:
+        items = tuple(str(item) for item in raw)
+        if len(set(items)) == len(items) and all(i in PRICE_SOURCES for i in items):
+            return items
+    return DEFAULT_OWN_PRICE_SOURCE_ORDER
+
+
+def _retention_days(raw: Any) -> int:
+    """Return the stored retention in days (0 = unlimited), default if invalid."""
+    value = _optional_number(raw)
+    if value is None or value < 0:
+        return DEFAULT_PRICE_RETENTION_DAYS
+    return int(value)
+
+
 def _number(raw: Any, default: float) -> float:
     """Return a stored numeric option, falling back to a documented default."""
     value = _optional_number(raw)
@@ -993,6 +1018,13 @@ class SourceConfig:
     energy_tax_table: str = ""
     #: Site export limit in kW at the meter; ``None`` means no limit.
     max_export_kw: float | None = None
+    #: Own price source (default off; read-only plumbing, no consumer yet).
+    own_price_source_enabled: bool = DEFAULT_OWN_PRICE_SOURCE_ENABLED
+    own_price_source_order: tuple[str, ...] = DEFAULT_OWN_PRICE_SOURCE_ORDER
+    #: Secret: never log it or put it in diagnostics.
+    entsoe_token: str = field(default="", repr=False)
+    #: Days of price history to keep; 0 means unlimited.
+    price_retention_days: int = DEFAULT_PRICE_RETENTION_DAYS
 
     @classmethod
     def from_entry(cls, entry: ConfigEntry) -> SourceConfig:
@@ -1099,6 +1131,14 @@ class SourceConfig:
             feed_in_fee_eur_kwh=_optional_number(value(CONF_FEED_IN_FEE_EUR_KWH)),
             energy_tax_table=str(value(CONF_ENERGY_TAX_TABLE) or ""),
             max_export_kw=export_limit,
+            own_price_source_enabled=bool(
+                value(CONF_OWN_PRICE_SOURCE_ENABLED, DEFAULT_OWN_PRICE_SOURCE_ENABLED)
+            ),
+            own_price_source_order=_price_source_order(
+                value(CONF_OWN_PRICE_SOURCE_ORDER)
+            ),
+            entsoe_token=str(value(CONF_ENTSOE_TOKEN) or "").strip(),
+            price_retention_days=_retention_days(value(CONF_PRICE_RETENTION_DAYS)),
         )
 
 

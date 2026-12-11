@@ -389,3 +389,34 @@ def test_tariff_options_passes_floor_and_fee():
     assert opts is not None
     assert opts.export_floor_eur_kwh == 0.03
     assert opts.feed_in_fee_eur_kwh == 0.01
+
+
+def _tax_cfg(rules_from: str, tax=None):
+    return SimpleNamespace(
+        **{**CONFIG_FIELDS, "tariff_rules_from": rules_from, "energy_tax_eur_kwh": tax}
+    )
+
+
+def _tax_warnings(caplog) -> int:
+    return sum("energy tax is not set" in r.message for r in caplog.records)
+
+
+def test_energy_tax_warning_once_per_local_day(caplog, monkeypatch):
+    monkeypatch.setattr(ems_runner, "_energy_tax_warned_on", None)
+    cfg = _tax_cfg("2027-01-01")
+    with caplog.at_level("WARNING", logger=ems_runner.__name__):
+        ems_runner._warn_energy_tax_unset(cfg, NOW, TZ)
+        assert _tax_warnings(caplog) == 1
+        ems_runner._warn_energy_tax_unset(cfg, NOW + timedelta(hours=1), TZ)
+        assert _tax_warnings(caplog) == 1
+        ems_runner._warn_energy_tax_unset(cfg, NOW + timedelta(days=1), TZ)
+        assert _tax_warnings(caplog) == 2
+
+
+def test_energy_tax_warning_silent_with_rules_off_or_tax_set(caplog, monkeypatch):
+    monkeypatch.setattr(ems_runner, "_energy_tax_warned_on", None)
+    with caplog.at_level("WARNING", logger=ems_runner.__name__):
+        ems_runner._warn_energy_tax_unset(_tax_cfg(""), NOW, TZ)
+        ems_runner._warn_energy_tax_unset(_tax_cfg(""), NOW + timedelta(days=1), TZ)
+        ems_runner._warn_energy_tax_unset(_tax_cfg("2027-01-01", 0.0916), NOW, TZ)
+    assert _tax_warnings(caplog) == 0
