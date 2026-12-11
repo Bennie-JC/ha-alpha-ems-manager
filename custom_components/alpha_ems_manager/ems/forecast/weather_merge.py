@@ -8,11 +8,13 @@ source stay ``None`` (never zero-filled). No I/O, no clock access.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
 from .weather import QuarterWeather
+from .weather_errors import BUCKETS, bucket_index
 
 CROSSFADE_QUARTERS = 24  # 6 h; a heuristic blend length
 
@@ -29,13 +31,36 @@ class MergedQuarter:
     lead_h: float
 
 
+def _bias_by_bucket(table: object) -> tuple[float, ...] | None:
+    """Per-bucket ``bias_k`` from a learned error table; bad parts count as 0.
+
+    ``None`` when ``table`` is not a mapping or holds no usable bias, so a
+    corrupt stored table leaves the merge untouched.
+    """
+    if not isinstance(table, Mapping):
+        return None
+    out: list[float] = []
+    for lower, _ in BUCKETS:
+        entry = table.get(str(int(lower)))
+        bias = entry.get("bias_k") if isinstance(entry, Mapping) else None
+        ok = isinstance(bias, int | float) and not isinstance(bias, bool)
+        out.append(float(bias) if ok and math.isfinite(bias) else 0.0)
+    return tuple(out) if any(out) else None
+
+
 def merge_weather(
     hourly: Sequence[QuarterWeather],
     daily: Sequence[QuarterWeather],
     now: datetime,
     crossfade_quarters: int = CROSSFADE_QUARTERS,
+    bias_table: Mapping | None = None,
 ) -> tuple[MergedQuarter, ...]:
-    """Merge two equally long quarter series (same start and steps)."""
+    """Merge two equally long quarter series (same start and steps).
+
+    ``bias_table`` is the learned ``error_table`` (bias per lead bucket):
+    each quarter's merged temperature is lowered by its bucket's ``bias_k``
+    (forecast minus observed). ``None`` or an unusable table changes nothing.
+    """
     if len(hourly) != len(daily):
         raise ValueError("hourly and daily must have the same length")
     if now.tzinfo is None or now.utcoffset() is None:
@@ -49,6 +74,7 @@ def merge_weather(
     blend_len = max(0, min(crossfade_quarters, last))
     blend_start = last - blend_len
 
+    biases = _bias_by_bucket(bias_table)
     merged: list[MergedQuarter] = []
     for index, day in enumerate(daily):
         lead_h = max(0.0, (day.time - now).total_seconds() / 3600)
@@ -69,6 +95,8 @@ def merge_weather(
             temperature, source = day.temperature_c, "daily"
         else:
             temperature, source = None, "none"
+        if biases is not None and temperature is not None:
+            temperature -= biases[bucket_index(lead_h)]
         merged.append(
             MergedQuarter(day.time, temperature, humidity, cloud, source, lead_h)
         )

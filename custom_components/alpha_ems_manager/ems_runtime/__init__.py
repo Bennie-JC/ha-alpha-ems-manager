@@ -12,6 +12,7 @@ from .learned import (
     persist_learned,
     record_outdoor,
     schedule_battery_learning,
+    schedule_weather_learning,
     teach_load,
     teach_pv,
 )
@@ -33,6 +34,7 @@ __all__ = [
     "register_refresh",
     "run_shadow",
     "schedule_battery_learning",
+    "schedule_weather_learning",
     "sync_fallback_issues",
     "sync_owner_issue",
     "teach_load",
