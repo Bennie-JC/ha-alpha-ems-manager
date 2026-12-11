@@ -508,6 +508,7 @@ from .ems_runtime import (
     register_finalised_quarter,
     run_shadow,
     schedule_battery_learning,
+    schedule_weather_learning,
     sync_fallback_issues,
     teach_load,
     teach_pv,
@@ -2153,6 +2154,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.learned_battery: BatteryEstimate | None = None
         #: Local day on which the learner last ran (once per local day).
         self._battery_learn_day: date | None = None
+        #: Local day on which the weather error learning last ran.
+        self._weather_learn_day: date | None = None
         #: Intervals whose measured load was accepted but whose flexible-load
         #: reading was not, so their baseline is unusable.
         self.invalid_ev_quarters = 0
@@ -9184,6 +9187,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.store.schedule_save()
             self._ems_persist()
             self._schedule_battery_learning()
+            self._schedule_weather_learning()
             fire_finalised_quarter(
                 getattr(self, "ems_hooks", None), self, tuple(stored_quarters)
             )
@@ -9208,6 +9212,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _schedule_battery_learning(self) -> None:
         """Start the daily battery learning job when the local date changed."""
         schedule_battery_learning(self)
+
+    @callback
+    def _schedule_weather_learning(self) -> None:
+        """Learn the weather errors inline once per local day."""
+        schedule_weather_learning(self, dt_util.now(), dt_util.get_default_time_zone())
 
     async def async_learn_battery(self) -> None:
         """Estimate the battery model and persist it; never raises."""

@@ -15,6 +15,7 @@ from ..const import EMS_STORE_DATA_KEY
 from ..ems.forecast.battery_learn import BatteryEstimate, estimate
 from ..ems.forecast.device_roles import resolve_device_roles
 from ..ems.forecast.load import BiasCorrectedLoadForecaster
+from ..ems.forecast.weather_errors import learn_error_table
 from ..ems.forecast.weather_obs import ObsBuffer
 from ..ems_bridge import entry_options
 from ..ems_history import (
@@ -150,3 +151,41 @@ def record_outdoor(coord: Any, now: datetime, temperature_c: float | None) -> No
         _LOGGER.warning(
             "EMS outdoor temperature record failed (%s: %s)", type(err).__name__, err
         )
+
+
+def teach_weather_errors(coord: Any, tz: tzinfo) -> None:
+    """Learn the weather bias and sigma per lead bucket and persist once.
+
+    ``tz`` is the local zone of the daily trigger; pairing itself is in UTC.
+    Never raises.
+    """
+    try:
+        weather = coord.ems_learned.weather
+        obs = {
+            int(hour.timestamp()): value
+            for hour, value in ObsBuffer.from_state(weather.get("obs")).hourly()
+            if value is not None
+        }
+        issues = weather.get("issues")
+        table = learn_error_table(
+            issues if isinstance(issues, list) else [],
+            obs,
+            dt_util.utcnow().timestamp(),
+        )
+        coord.ems_learned = dataclasses.replace(
+            coord.ems_learned, weather={**weather, "error_table": table}
+        )
+        persist_learned(coord)
+    except Exception as err:
+        _LOGGER.warning(
+            "EMS weather error learning failed (%s: %s)", type(err).__name__, err
+        )
+
+
+def schedule_weather_learning(coord: Any, now: datetime, tz: tzinfo) -> None:
+    """Run the weather learning inline once per local day."""
+    today = now.astimezone(tz).date()
+    if coord._weather_learn_day == today:
+        return
+    coord._weather_learn_day = today
+    teach_weather_errors(coord, tz)

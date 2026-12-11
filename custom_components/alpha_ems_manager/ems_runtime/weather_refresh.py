@@ -24,6 +24,7 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.util import dt as dt_util
 
 from ..const import CONF_WEATHER_ENTITY, CONF_WEATHER_FALLBACK_ENTITY
+from ..ems.forecast.weather_errors import push_issue
 from ..ems.forecast.weather_fallback import StoredForecast, WeatherStatus
 from ..ems_bridge import entry_options
 from ..quarter import floor_to_quarter_utc
@@ -101,8 +102,21 @@ def _persist_last_forecast(coord: Any, now: datetime) -> None:
         previous.get(key) == stored[key] for key in ("start", "temperature_c")
     ):
         return
+    # Raw series up to the first gap, so a stored point keeps its quarter.
+    raw: list[float] = []
+    for temperature in temperatures:
+        if temperature is None:
+            break
+        raw.append(temperature)
+    issue = {
+        "issued_at": stored["issued_at"],
+        "start": stored["start"],
+        "step_minutes": 15,
+        "t_c": raw,
+    }
     coord.ems_learned = dataclasses.replace(
-        coord.ems_learned, weather={**weather, "last_forecast": stored}
+        coord.ems_learned,
+        weather=push_issue({**weather, "last_forecast": stored}, issue),
     )
     persist_learned(coord)
 
