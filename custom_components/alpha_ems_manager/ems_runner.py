@@ -112,6 +112,7 @@ from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTi
 from .ems.tariffs.from_options import (
     TARIFF_RULES_WARN_FROM,
     TariffOptions,
+    energy_tax_unset,
     options_from_config,
     priced_intervals,
     prices_for_quarters,
@@ -161,6 +162,26 @@ def _warn_tariff_rules_missing(cfg: Any, now: datetime, tz: tzinfo) -> None:
         "Tariff rules date is not set: prices keep the supplier values; set "
         "'tariff_rules_from' before the 2027 rules start (warning since %s)",
         TARIFF_RULES_WARN_FROM.isoformat(),
+    )
+
+
+#: Local date of the last "energy tax unset" warning (one per day).
+_energy_tax_warned_on: date | None = None
+
+
+def _warn_energy_tax_unset(cfg: Any, now: datetime, tz: tzinfo) -> None:
+    """Log one warning per local day when tariff rules are on without energy tax."""
+    global _energy_tax_warned_on
+    today = now.astimezone(tz).date()
+    if _energy_tax_warned_on == today:
+        return
+    if not energy_tax_unset(options_from_config(cfg)):
+        return
+    _energy_tax_warned_on = today
+    _LOGGER.warning(
+        "Tariff rules are on but the energy tax is not set: imports are priced "
+        "without energy tax and will sit below the supplier price; set "
+        "'energy_tax_eur_kwh' or 'energy_tax_table'"
     )
 
 
@@ -876,6 +897,7 @@ def snapshot_from_refresh(
     """
     cfg = coordinator.config
     _warn_tariff_rules_missing(cfg, now, view.tz)
+    _warn_energy_tax_unset(cfg, now, view.tz)
     options = entry_options(coordinator)
     midnight = interval_start_utc(view.today, 0, view.tz)
     state = getattr(view.plan, "state", None)

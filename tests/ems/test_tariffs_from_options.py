@@ -9,6 +9,7 @@ import pytest
 
 from custom_components.alpha_ems_manager.ems.tariffs import (
     TariffOptions,
+    energy_tax_unset,
     options_from_config,
     options_from_mapping,
     parse_tax_table,
@@ -391,3 +392,23 @@ def test_floor_and_fee_only_after_rules_from():
     assert exp == [0.2]
     _, exp = prices_for_quarters([0.5], after, opts, AMS)
     assert exp[0] == pytest.approx(0.5 + 0.0182 - 0.01)
+
+
+def test_energy_tax_unset_cases():
+    on = {"rules_from": D}
+    assert energy_tax_unset(TariffOptions(**on))
+    assert not energy_tax_unset(TariffOptions(**on, energy_tax_eur_kwh=0.0916))
+    assert not energy_tax_unset(
+        TariffOptions(**on, energy_tax_table=((date(2026, 1, 1), 0.0916),))
+    )
+    assert not energy_tax_unset(TariffOptions(energy_tax_eur_kwh=0.0))
+    assert not energy_tax_unset(None)
+
+
+def test_frank_capture_all_in_price_needs_the_energy_tax():
+    # Frank capture: market 0.185, total 0.35285 incl. VAT and energy tax.
+    rules = {"vat": 0.21, "purchase_margin": 0.015, "netting": False}
+    taxed, _ = quarter_prices([0.185], TariffRules(energy_tax=0.0916, **rules))
+    untaxed, _ = quarter_prices([0.185], TariffRules(energy_tax=0.0, **rules))
+    assert taxed[0] == pytest.approx(0.35285, abs=1e-4)
+    assert taxed[0] - untaxed[0] == pytest.approx(0.1108, abs=1e-4)
