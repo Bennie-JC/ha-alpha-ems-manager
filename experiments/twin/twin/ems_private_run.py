@@ -76,7 +76,10 @@ def walk_schema(obj, schema, trail: str) -> None:
         for row in obj:
             if not isinstance(row, dict) or set(row) != set(schema):
                 raise ValueError(f"unexpected row keys at {trail}")
-            if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in row.values()):
+            if any(
+                isinstance(v, bool) or not isinstance(v, (int, float))
+                for v in row.values()
+            ):
                 raise ValueError(f"non-numeric row value at {trail}")
     elif isinstance(schema, dict):
         if not isinstance(obj, dict) or set(obj) != set(schema):
