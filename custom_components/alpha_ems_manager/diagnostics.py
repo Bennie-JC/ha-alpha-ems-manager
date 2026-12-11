@@ -1735,6 +1735,16 @@ async def async_get_config_entry_diagnostics(
     }
     if ems_shadow_report is not None:
         report["ems_shadow"] = ems_shadow_report
+    weather_status = getattr(getattr(coordinator, "weather", None), "status", None)
+    if weather_status is not None:
+        report["ems_weather"] = {
+            "step": weather_status.step,
+            "source": weather_status.source,
+            "age_h": weather_status.age_h,
+            "points": weather_status.points,
+            "partial": weather_status.partial,
+            "sigma": "default",
+        }
     ev_shadow = getattr(ems_shadow, "ev_shadow", None)
     if ev_shadow is not None:
         report["ev_shadow"] = ev_shadow.diagnostics()
