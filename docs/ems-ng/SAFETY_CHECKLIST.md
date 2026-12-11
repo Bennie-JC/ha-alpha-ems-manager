@@ -24,7 +24,7 @@ inverter.
 __init__.py::_migrate_2_1_to_2_2::async_update_entry config one-off options schema migration at setup; touches options only
 __init__.py::async_remove_entry::async_remove storage runs only when the user removes the config entry; deletes our own stores
 alphaess_adapter.py::async_execute::async_call service the only inverter write; capability check, executable-set check and dispatch value check refuse first
-easee_write.py::async_write_ev_limit::async_call service the only EV charger write, one literal call, payload carries time_to_live (EV_WRITE_TIME_TO_LIVE_MINUTES); needs release constant EV_CONTROL_EXECUTION_AVAILABLE (shipped false), option ev_control_enabled (default off) and control mode active; writes on change only; yields for 4 h when the limit was changed externally; fails closed when the limit cannot be read
+easee_write.py::async_write_ev_limit::async_call service the only EV charger write, one literal call, payload carries time_to_live (EV_WRITE_TIME_TO_LIVE_MINUTES); needs release constant EV_CONTROL_EXECUTION_AVAILABLE (shipped false), option ev_control_enabled (default off) and control mode active; refuses while the battery owner is not automatic; writes on change only; yields for 4 h when the limit was changed externally; fails closed when the limit cannot be read
 boiler_write.py::async_write_boiler_setpoint::async_call service the only boiler write, one literal call to the water heater set-temperature service; needs release constant BOILER_CONTROL_EXECUTION_AVAILABLE (shipped false), option boiler_control_enabled (default off) and control mode active; writes on change only
 airco_write.py::async_write_airco_setpoint::async_call service the only airco write, one literal call to the climate set-temperature service; needs release constant AIRCO_CONTROL_EXECUTION_AVAILABLE (shipped false), option airco_control_enabled (default off) and control mode active; writes on change only; yields to an external change
 coordinator.py::AlphaEmsCoordinator._async_store_site_selection::async_update_entry config stores the chosen site in options; no actuator effect
@@ -87,6 +87,10 @@ only in `storage.py`, `history_store.py`, `ems_store.py` and `ems_ledger_store.p
   Option: `airco_device` (device id, no default, nothing is sent without it).
   The owner confirms the service contract and the `hvac_mode` semantics of the
   unit before any live use.
+
+- The start gate `authorize_start` refuses beginning or continuing a battery run
+  (`owner_not_automatic`) while the battery owner is anything other than
+  `automatic`; stops, resets and marker releases stay allowed.
 
 ## 3. Shadow guarantees
 
