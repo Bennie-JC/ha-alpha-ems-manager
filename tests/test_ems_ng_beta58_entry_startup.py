@@ -14,7 +14,6 @@ migration path runs.
 from __future__ import annotations
 
 import copy
-from datetime import timedelta
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
@@ -32,9 +31,17 @@ from custom_components.alpha_ems_manager.const import (
 )
 
 from .conftest import TEST_TIMEZONE, set_sensor
+from .fixtures.beta58_seed import (
+    BETA58_OPTIONS_FIXTURE,
+    DATA_KEYS,
+    DAY_ONE,
+    PLANTED_BALANCE,
+    PLANTED_DAYS,
+    SEED_TIMEZONE,
+    SOURCE_STATES,
+    plant_documents,
+)
 from .forecast_helpers import NORMAL
-
-DAY_ONE = NORMAL
 
 #: Every option key beta.58 defines: the 34 ``CONF_*`` values of
 #: ``custom_components/alpha_ems_manager/const.py`` on ``main`` at commit
@@ -81,68 +88,6 @@ BETA58_OPTION_KEYS = [
 #: option key is a ``CONF_*`` constant, so the set is empty.
 NOT_CONF_KEYS: frozenset[str] = frozenset()
 
-#: A beta.58 entry as a user who configured everything would have it. Invented
-#: values; deliberately NOT built from ``BETA58_OPTION_KEYS``. The Frank entry id
-#: is replaced with the id of the registered Frank entry when the entry is built.
-BETA58_OPTIONS_FIXTURE = {
-    "name": "Test EMS",
-    "house_load_entity": "sensor.test_house_load",
-    "daily_house_load_entity": "sensor.test_house_load_today",
-    "ev_power_entity": "sensor.test_ev_power",
-    "has_pv": True,
-    "pv_power_entity": "sensor.test_pv_power",
-    "battery_soc_entity": "sensor.test_battery_soc",
-    "battery_power_entity": "sensor.test_battery_power",
-    "battery_power_sign": "negative_is_charge",
-    "grid_power_entity": "sensor.test_grid_power",
-    "grid_power_sign": "positive_is_import",
-    "grid_export_energy_entity": "sensor.test_grid_export_energy",
-    "frank_entry_id": "<replaced by the registered Frank entry id>",
-    "use_pv_forecast": False,
-    "solcast_entry_id": "test-solcast-entry",
-    "selected_solcast_site_ids": ["site_a", "site_b"],
-    "battery_capacity_kwh": 12.5,
-    "battery_min_soc_percent": 12.0,
-    "battery_max_charge_kw": 4.5,
-    "battery_max_discharge_kw": 4.0,
-    "battery_round_trip_efficiency_percent": 88.0,
-    "control_horizon_minutes": 35,
-    "control_export_margin_percent": 7,
-    "control_execution_enabled": False,
-    "grid_charge_budget_kwh": 6.5,
-    "minimum_trade_gain_eur": 0.08,
-    "grid_charge_margin_eur_per_kwh": 0.03,
-    "battery_throughput_cost_eur_per_kwh": 0.012,
-    "battery_investment_eur": 5400.0,
-    "battery_subsidy_eur": 400.0,
-    "other_one_time_credit_eur": 50.0,
-    "battery_investment_date": "2025-03-14",
-    "allow_grid_charging": True,
-    "allow_battery_export": False,
-}
-
-#: What beta.58's config flow stores in ``data`` (the source and battery steps);
-#: every other key lives in ``options``.
-DATA_KEYS = frozenset(
-    {
-        "name",
-        "house_load_entity",
-        "daily_house_load_entity",
-        "ev_power_entity",
-        "has_pv",
-        "pv_power_entity",
-        "battery_soc_entity",
-        "battery_power_entity",
-        "battery_power_sign",
-        "grid_power_entity",
-        "grid_power_sign",
-        "grid_export_energy_entity",
-        "frank_entry_id",
-        "use_pv_forecast",
-        "solcast_entry_id",
-    }
-)
-
 #: The only option the 2.1 -> 2.2 handler adds (``_migrate_2_1_to_2_2`` sets
 #: ``steering`` and nothing else; ``git diff main -- __init__.py`` confirms it).
 MINOR2_NEW_OPTIONS = {"steering": "legacy_dp"}
@@ -175,25 +120,6 @@ BETA58_ENTITY_IDS = [
     "sensor.test_ems_usable_battery_energy",
 ]
 
-# Storage versions beta.58 wrote, as explicit literals (not the current constants).
-BETA58_LEARNING_VERSION = (2, 9)
-BETA58_FORECAST_VERSION = (1, 8)
-
-PLANTED_DAYS = {
-    (DAY_ONE - timedelta(days=offset)).isoformat(): offset for offset in range(1, 7)
-}
-PLANTED_BALANCE = {"ok": 374, "total": 378}
-SOURCE_STATES = (
-    ("sensor.test_house_load", 1800, "W", "power", "measurement"),
-    ("sensor.test_house_load_today", 4.2, "kWh", "energy", "total"),
-    ("sensor.test_ev_power", 0, "W", "power", "measurement"),
-    ("sensor.test_pv_power", 2500, "W", "power", "measurement"),
-    ("sensor.test_battery_soc", 55, "%", "battery", "measurement"),
-    ("sensor.test_battery_power", -500, "W", "power", "measurement"),
-    ("sensor.test_grid_power", -200, "W", "power", "measurement"),
-    ("sensor.test_grid_export_energy", 12.5, "kWh", "energy", "total_increasing"),
-)
-
 
 def guard_problems(
     fixture_keys: set[str], pinned: list[str], conf_values: set[str]
@@ -224,6 +150,12 @@ def test_fixture_keys_match_the_pinned_beta58_keys_and_const() -> None:
     assert set(BETA58_OPTIONS_FIXTURE) >= DATA_KEYS
 
 
+def test_shared_seed_matches_the_test_helpers() -> None:
+    """The pytest-free seed duplicates two literals; they must not drift."""
+    assert DAY_ONE == NORMAL
+    assert SEED_TIMEZONE == TEST_TIMEZONE
+
+
 def test_the_guard_fails_on_a_key_added_dropped_or_not_a_constant() -> None:
     fixture = set(BETA58_OPTIONS_FIXTURE)
     conf = _conf_values()
@@ -242,108 +174,8 @@ def test_the_guard_fails_on_a_key_added_dropped_or_not_a_constant() -> None:
     ]
 
 
-def beta58_learning_document(entry_id: str) -> dict:
-    """A learning document as beta.58 wrote it (2 / 9), with the optional arrays."""
-    return {
-        "version": BETA58_LEARNING_VERSION[0],
-        "minor_version": BETA58_LEARNING_VERSION[1],
-        "key": f"alpha_ems_manager.{entry_id}.learning",
-        "data": {
-            "days": {
-                day: {
-                    "tz": TEST_TIMEZONE,
-                    "n": 96,
-                    "m": [0.1 + offset / 100] * 96,
-                    "s": [50.0 + offset] * 96,
-                    "p": [0.05] * 96,
-                    "gi": [0.02] * 96,
-                    "gx": [0.01] * 96,
-                }
-                for day, offset in PLANTED_DAYS.items()
-            },
-            "balance": dict(PLANTED_BALANCE),
-            "last_finalized": "2026-08-18T21:45:00+00:00",
-        },
-    }
-
-
-def beta58_forecast_documents(entry_id: str) -> dict:
-    """A forecast index and one month partition as beta.58 wrote them (1 / 8)."""
-    index_key = f"alpha_ems_manager.{entry_id}.forecast_index"
-    month_key = f"alpha_ems_manager.{entry_id}.forecast.{DAY_ONE:%Y-%m}"
-    version, minor = BETA58_FORECAST_VERSION
-    day = DAY_ONE.isoformat()
-    return {
-        index_key: {
-            "version": version,
-            "minor_version": minor,
-            "key": index_key,
-            "data": {
-                "months": [f"{DAY_ONE:%Y-%m}"],
-                "days": {
-                    day: {
-                        "n": 96,
-                        "fp": ["0123456789abcdef"],
-                        "fin": "2026-08-20T00:05:00+00:00",
-                        "sum": {
-                            "n": 96,
-                            "c": 96,
-                            "ps": 12.0,
-                            "as": 9.6,
-                            "ae": 2.4,
-                            "h": 0,
-                            "fg": [],
-                            "mr": 2,
-                        },
-                    }
-                },
-            },
-        },
-        month_key: {
-            "version": version,
-            "minor_version": minor,
-            "key": month_key,
-            "data": {
-                "days": {
-                    day: {
-                        "s": [
-                            {
-                                "iat": "2026-08-19T10:05:00+00:00",
-                                "tz": TEST_TIMEZONE,
-                                "n": 96,
-                                "h": 0,
-                                "av": True,
-                                "ur": None,
-                                "fp": "0123456789abcdef",
-                                "mv": 1,
-                                "mp": "aaaaaaaaaaaaaaaa",
-                                "bd": "none",
-                                "ctx": {},
-                                "p": [0.125] * 96,
-                                "f": "0" * 96,
-                            }
-                        ],
-                        "o": {
-                            "fin": "2026-08-20T00:05:00+00:00",
-                            "tz": TEST_TIMEZONE,
-                            "n": 96,
-                            "a": [0.1] * 96,
-                            "s": "0" * 96,
-                            "ev": None,
-                            "fl": [],
-                        },
-                    }
-                }
-            },
-        },
-    }
-
-
 def _plant(hass_storage: dict, entry_id: str) -> dict:
-    documents = {
-        f"alpha_ems_manager.{entry_id}.learning": beta58_learning_document(entry_id),
-        **beta58_forecast_documents(entry_id),
-    }
+    documents = plant_documents(entry_id)
     hass_storage.update(copy.deepcopy(documents))
     return documents
 

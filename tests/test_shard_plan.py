@@ -242,6 +242,73 @@ def test_the_manifest_and_the_drift_rule_together_run_everything() -> None:
     assert len(selected) == len(set(selected))
 
 
+def _expected_on_disk(root: pathlib.Path) -> list[str]:
+    """Independent enumeration: every tests/**/test_*.py except tests/install/."""
+    return sorted(
+        path.relative_to(root).as_posix()
+        for path in (root / "tests").rglob("test_*.py")
+        if "__pycache__" not in path.parts
+        and path.relative_to(root / "tests").parts[0] != "install"
+    )
+
+
+def test_collection_is_recursive_and_matches_an_independent_walk() -> None:
+    root = _SOURCE.parents[1]
+    collected = shard_plan.collected_files(root)
+
+    assert collected == _expected_on_disk(root)
+    assert any(name.startswith("tests/ems/") for name in collected)
+    assert "tests/ems/forecast/test_cop_learn.py" in collected
+    assert not any(name.startswith("tests/install/") for name in collected)
+
+
+def test_collection_skips_install_and_keeps_nested_files(tmp_path) -> None:
+    for name in ("install/test_x.py", "ems/test_y.py", "test_z.py"):
+        target = tmp_path / "tests" / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("", encoding="utf-8")
+    cache = tmp_path / "tests" / "ems" / "__pycache__"
+    cache.mkdir()
+    (cache / "test_c.py").write_text("", encoding="utf-8")
+
+    assert shard_plan.collected_files(tmp_path) == [
+        "tests/ems/test_y.py",
+        "tests/test_z.py",
+    ]
+
+
+@pytest.mark.parametrize("shards", range(1, 9))
+def test_a_fresh_plan_covers_the_whole_tree_exactly_once(shards: int) -> None:
+    root = _SOURCE.parents[1]
+    files = shard_plan.collected_files(root)
+    costs = {name: float(index % 7 + 1) for index, name in enumerate(files)}
+
+    buckets, _ = shard_plan.plan(costs, files, shards)
+
+    selected = [name for bucket in buckets for name in bucket]
+    assert len(buckets) == shards
+    assert sorted(selected) == _expected_on_disk(root)
+    assert len(selected) == len(set(selected))
+
+
+def test_the_committed_manifest_plus_drift_rule_covers_the_real_tree() -> None:
+    root = _SOURCE.parents[1]
+    stored = json.loads((root / "tools" / "shards.json").read_text(encoding="utf-8"))
+    on_disk = set(shard_plan.collected_files(root))
+    planned = {name for bucket in stored["files"] for name in bucket}
+
+    selected: list[str] = []
+    for index, bucket in enumerate(stored["files"]):
+        selected += bucket + shard_plan.unplanned_for(
+            on_disk, planned, stored["projected_seconds"], index
+        )
+
+    assert sorted(selected) == sorted(on_disk)
+    assert len(selected) == len(set(selected))
+    assert "tests/ems/forecast/test_cop_learn.py" in selected
+    assert not any(name.startswith("tests/install/") for name in selected)
+
+
 # ===========================================================================
 # 5. the planner itself, and the multi-report reading CI needs
 # ===========================================================================
