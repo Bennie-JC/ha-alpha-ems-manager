@@ -496,6 +496,10 @@
       "title": "EMS-terugval: eigen modus van AlphaESS",
       "description": "De EMS-planner kan niet sturen (reden: {reason}). Er worden geen nieuwe plannen toegelaten en het AlphaESS-apparaat keert terug naar zijn eigen modus zodra een lopende run is afgelopen. Deze melding verdwijnt nadat de LP weer 3 cycli heeft gestuurd."
     },
+    "battery_owner": {
+      "title": "Batterijsturing is gepauzeerd",
+      "description": "De automatische sturing is gepauzeerd omdat de batterij onder {state} beheer staat (bron: {source}). De sturing hervat vanzelf zodra die bron niet meer schrijft, of wanneer de handmatige overname afloopt of wordt vrijgegeven."
+    },
     "weather_degraded": {
       "title": "Weersverwachting verminderd",
       "description": "De weersverwachting draait op een terugval (een opgeslagen verwachting of een seizoensprofiel) omdat de ingestelde weerbronnen geen verse data gaven. Plannen blijven geldig maar temperatuurafhankelijke schattingen zijn minder nauwkeurig. Deze melding verdwijnt na 3 planningsrondes met een live bron."
