@@ -341,3 +341,58 @@ def test_runner_solves_with_learned_airco_params():
     res = b.build_problem_inputs(_snap(airco=_from_thermal(LEARNED)))
     raw = build_and_solve(res.inputs.problem)
     assert raw.status == "Optimal"
+
+
+def test_gain_scales_with_pv():
+    pv = [0.0, 0.5, 1.0, 2.0]
+    gain = b._solar_gain(pv, 0.8, 4)
+    assert gain == pytest.approx((0.0, 0.2, 0.4, 0.8))
+    assert max(gain) == pytest.approx(0.8)
+    assert b._solar_gain([*pv, 9.0], 0.8, 4) == pytest.approx(gain)  # first steps only
+
+
+def test_zero_pv_zero_gain():
+    assert b._solar_gain([0.0] * 4, 0.5, 4) is None
+
+
+def test_short_pv_no_gain():
+    assert b._solar_gain([1.0] * 3, 0.5, 4) is None
+    assert b._solar_gain(None, 0.5, 4) is None
+
+
+def test_pv_series_untouched():
+    pv = [0.0, 1.0, 2.0, 1.0]
+    before = list(pv)
+    load = b._airco_load(_inputs(10.0, solar_gain_c_per_step=0.5), 4, pv)
+    assert pv == before
+    assert load.gain_c == pytest.approx((0.0, 0.25, 0.5, 0.25))
+
+
+def test_default_k_zero_is_noop():
+    inputs = _inputs(10.0)
+    assert inputs.solar_gain_c_per_step == 0.0
+    with_pv = b._airco_load(inputs, 4, [0.0, 1.0, 2.0, 1.0])
+    assert with_pv == b._airco_load(inputs, 4)
+    assert with_pv.gain_c is None
+
+
+def test_gain_changes_plan():
+    ramp = ForecastSeries(
+        T0,
+        T0,
+        15,
+        *(tuple(0.0 if i < 40 else 3.0 for i in range(120)),) * 3,
+    )
+
+    def solve(k):
+        res = b.build_problem_inputs(
+            _snap(
+                pv_forecast=ramp,
+                airco=_inputs(5.0, start_temp_c=20.0, solar_gain_c_per_step=k),
+            )
+        )
+        raw = build_and_solve(res.inputs.problem)
+        assert raw.status == "Optimal"
+        return raw.load_values["airco"]
+
+    assert solve(0.4) != pytest.approx(solve(0.0))
