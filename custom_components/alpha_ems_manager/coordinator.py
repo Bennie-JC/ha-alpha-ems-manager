@@ -108,6 +108,9 @@ from .const import (
     AUTHORITY_BASIS_NONE,
     AVOIDANCE_BASIS_NO_BATTERY,
     BATTERY_MAX_SOC_PERCENT,
+    BATTERY_OWNER_EXTERNAL,
+    BATTERY_OWNER_MANUAL,
+    BATTERY_OWNER_RETURNING,
     CADENCE_PHYSICAL_TICK,
     CADENCE_QUARTER_REFRESH,
     CALCULATION_BASIS_IMPORT_CASH_EXPORT_CASH,
@@ -226,11 +229,15 @@ from .const import (
     EXECUTION_FAILED_STOP_REASONS,
     EXECUTION_INTENT_GRID_CHARGE,
     EXECUTION_INTENT_NET_EXPORT,
+    EXECUTION_OWNER_STOP_REASONS,
     EXECUTION_STOP_CAMPAIGN_COMPLETE,
     EXECUTION_STOP_COHERENCE_LOST,
     EXECUTION_STOP_EXECUTION_ERROR,
+    EXECUTION_STOP_EXTERNAL_WRITER,
+    EXECUTION_STOP_MANUAL_TAKEOVER,
     EXECUTION_STOP_MARKER_LOST,
     EXECUTION_STOP_NO_BATTERY_PLAN,
+    EXECUTION_STOP_OWNERSHIP_CONFLICT,
     EXECUTION_STOP_PLAN_REPLACED,
     EXECUTION_STOP_QUARTER_EXPIRED,
     EXECUTION_STOP_QUARTER_PROGRESS_UNKNOWN,
@@ -7586,6 +7593,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # ``EXECUTION_COMPLETION_STOP_REASONS`` -- ``window_ended`` first among
             # them -- can reach it.
             outcome = OUTCOME_SUPERSEDED
+        elif stop_reason in EXECUTION_OWNER_STOP_REASONS:
+            # A user or another writer took the battery: energy that moved stays
+            # reported, so this is partial, never canceled. Same rung, same place
+            # as in ``_recovered_outcome``.
+            outcome = OUTCOME_PARTIAL
         elif stop_reason in EXECUTION_COMPLETION_STOP_REASONS:
             # **The ordinary way a campaign ends.** ``window_ended`` fires when the
             # last planned quarter closes, on every campaign that runs to
@@ -8097,6 +8109,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         must kill is the physical attempt that went wrong, not the economic
         intention; those are different objects and now have different keys.
         """
+        # **The owner reason wins over ``ownership_conflict``.** While a user or
+        # another writer holds the battery, a foreign dispatch is that takeover seen
+        # from the register, so both orders of arrival close the campaign alike.
+        if reason == EXECUTION_STOP_OWNERSHIP_CONFLICT:
+            owner = getattr(self, "battery_owner", None)
+            owner_state = getattr(owner, "state", None)
+            if owner_state in (BATTERY_OWNER_MANUAL, BATTERY_OWNER_EXTERNAL):
+                reason = (
+                    EXECUTION_STOP_MANUAL_TAKEOVER
+                    if owner_state == BATTERY_OWNER_MANUAL
+                    else EXECUTION_STOP_EXTERNAL_WRITER
+                )
         plan = self._plan
         carried = self._carried
         # **A campaign Stage A is still publishing is not over. beta.36.**
@@ -8606,8 +8630,39 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 owner.tick(now)
             if owner.state != before:
                 self.async_update_listeners()
+                if owner.state in (BATTERY_OWNER_MANUAL, BATTERY_OWNER_EXTERNAL):
+                    self.hass.async_create_task(
+                        self._async_release_for_owner(dt_util.utcnow())
+                    )
         except Exception:
             _LOGGER.exception("Battery owner step failed")
+
+    async def _async_release_for_owner(self, now: datetime) -> None:
+        """Stop the dispatch we own once the battery owner left ``automatic``.
+
+        Scheduled outside the lock on purpose: it queues behind a tick that already
+        holds ``_execution_lock`` and re-reads everything inside it, so it cannot
+        interleave with a dispatch write. A stale trigger, a second call and a
+        coordinator with nothing claimed all end without a write.
+        """
+        async with self._execution_lock:
+            state = self.battery_owner.state
+            if state == BATTERY_OWNER_MANUAL:
+                reason = EXECUTION_STOP_MANUAL_TAKEOVER
+            elif state in (BATTERY_OWNER_EXTERNAL, BATTERY_OWNER_RETURNING):
+                reason = EXECUTION_STOP_EXTERNAL_WRITER
+            else:
+                return
+            if (
+                self._plan is None
+                and self._carried is None
+                and not self._owned_run_id()
+            ):
+                return
+            snapshot = read_snapshot(self.hass, options=self._schedule_options)
+            await self._async_stop_dispatch(
+                now, snapshot, reason, scope=STOP_SCOPE_ABORT
+            )
 
     @callback
     def _sample(self, moment: datetime) -> None:
@@ -13000,6 +13055,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return OUTCOME_FAILED
         if stop_reason == EXECUTION_STOP_PLAN_REPLACED:
             return OUTCOME_SUPERSEDED
+        if stop_reason in EXECUTION_OWNER_STOP_REASONS:
+            return OUTCOME_PARTIAL
         if stop_reason in EXECUTION_COMPLETION_STOP_REASONS:
             return OUTCOME_PARTIAL
         if stop_reason:
@@ -17001,6 +17058,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # ``net_export`` unlocks the discharge direction and nothing else
                 # does.
                 intent=self._executing_intent(),
+                # A user or another automation owning the battery refuses both
+                # starting and continuing a run (stops stay allowed above).
+                owner_state=(
+                    None
+                    if getattr(self, "battery_owner", None) is None
+                    else self.battery_owner.state
+                ),
             )
 
         state = CONTROL_STATE_INHIBITED

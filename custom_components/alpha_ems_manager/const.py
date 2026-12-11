@@ -703,6 +703,8 @@ EV_CONTROL_EXECUTION_AVAILABLE: Final = False
 #: renewing the limit (at half this age) and a stopped one lets it expire on the
 #: charger circuit instead of leaving it in place indefinitely.
 EV_WRITE_TIME_TO_LIVE_MINUTES: Final = 30
+#: Reason of a charger write skipped because the battery owner is not automatic.
+EV_WRITE_REFUSED_OWNER_NOT_AUTOMATIC: Final = "owner_not_automatic"
 CONF_EV_CONTROL_ENABLED: Final = "ev_control_enabled"
 CONF_EV_CHARGER_DEVICE: Final = "ev_charger_device"
 CONF_EV_MAX_CURRENT_A: Final = "ev_max_current_a"
@@ -1515,6 +1517,11 @@ REFUSE_RESET_ACTION_UNKNOWN: Final = "reset_action_unknown"
 #: Releasing it there would assert an ownership conclusion nobody has, and leave a
 #: dispatch nothing can later prove or stop.
 REFUSE_MARKER_STILL_DISPATCHING: Final = "marker_still_dispatching"
+#: Someone else owns the battery (manual, external or returning).
+#:
+#: Refuses beginning *and* continuing a run; stops, resets and marker releases are
+#: never gated on it.
+REFUSE_OWNER_NOT_AUTOMATIC: Final = "owner_not_automatic"
 
 CONTROL_REFUSAL_REASONS: Final = (
     REFUSE_UNSAFE,
@@ -1523,6 +1530,7 @@ CONTROL_REFUSAL_REASONS: Final = (
     REFUSE_EXECUTION_UNAVAILABLE,
     REFUSE_COOLDOWN,
     REFUSE_NO_COMMANDS,
+    REFUSE_OWNER_NOT_AUTOMATIC,
 )
 
 # --- Consumed integration domains ---------------------------------------------
@@ -4157,9 +4165,25 @@ EXECUTION_STOP_CAMPAIGN_COMPLETE: Final = "campaign_objective_reached"
 #: keeps executing, and the reason is published rather than acted on.
 EXECUTION_STOP_NO_BATTERY_PLAN: Final = "no_battery_plan"
 
+#: **The battery owner left ``automatic``, and the reason says who took over.** A
+#: user taking the battery by hand and another writer taking it are things that
+#: happen *to* the dispatch, so both are aborts and neither is a withdrawal. The
+#: campaign closes ``partial``: energy that already moved stays reported.
+EXECUTION_STOP_MANUAL_TAKEOVER: Final = "manual_takeover"
+EXECUTION_STOP_EXTERNAL_WRITER: Final = "external_writer"
+
+#: The two reasons above. ``_close_campaign`` and ``_recovered_outcome`` both key
+#: one rung on this tuple, so the live and the recovered ladders cannot diverge.
+EXECUTION_OWNER_STOP_REASONS: Final = (
+    EXECUTION_STOP_MANUAL_TAKEOVER,
+    EXECUTION_STOP_EXTERNAL_WRITER,
+)
+
 EXECUTION_STOP_REASONS: Final = (
     EXECUTION_STOP_CAMPAIGN_COMPLETE,
     EXECUTION_STOP_NO_BATTERY_PLAN,
+    EXECUTION_STOP_MANUAL_TAKEOVER,
+    EXECUTION_STOP_EXTERNAL_WRITER,
     # **beta.36 admits three more reasons the code has always produced.** Each is
     # assigned in the controller and none was in this tuple, so the partition below
     # could not see them, the teardown path treated them all as hazards, and the
@@ -4297,6 +4321,9 @@ EXECUTION_ABORT_STOP_REASONS: Final = (
     # continuing would be a claim the integration cannot support.
     EXECUTION_STOP_COHERENCE_LOST,
     EXECUTION_STOP_CONFLICTING_FAMILY,
+    # The battery owner left ``automatic``: a user or another writer took over.
+    EXECUTION_STOP_MANUAL_TAKEOVER,
+    EXECUTION_STOP_EXTERNAL_WRITER,
 )
 
 #: Every stop reason belongs to exactly one of the three, and the partition is
