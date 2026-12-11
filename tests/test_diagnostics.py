@@ -528,7 +528,9 @@ async def test_insight_block_has_all_keys_and_none_without_data(
         "curtailment",
         "weekly_ledger",
         "reconciliation",
+        "weather_quality",
     }
+    assert insight["weather_quality"] is None
     json.dumps(insight)
 
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
@@ -97,3 +97,54 @@ def quality_report(
         by_lead=mae_by_lead(series, actuals),
         calibrated=cov is not None and abs(cov - TARGET_COVERAGE) <= COVERAGE_TOLERANCE,
     )
+
+
+# One completed temperature pair: lead in whole hours, forecast and actual (deg C).
+TempPair = tuple[int, float, float]
+DEFAULT_TEMP_MIN_N = 24
+
+
+def _finite(value: object) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and value == value
+        and abs(value) != float("inf")
+    )
+
+
+def temperature_mae_by_lead(
+    pairs: Iterable[tuple[int, float | None, float | None]],
+    bucket_hours: int = 3,
+    min_n: int = DEFAULT_TEMP_MIN_N,
+) -> dict[str, float | None]:
+    """Mean absolute temperature error per lead bucket, keyed ``"<N>h"``.
+
+    ``N`` is the upper edge of the bucket (leads 0-2 h give ``"3h"``). A pair
+    with a missing or non-finite forecast or actual, or a negative lead, is
+    skipped. A bucket with fewer than ``min_n`` pairs holds ``None``.
+    """
+    width = max(int(bucket_hours), 1)
+    errors: dict[int, list[float]] = {}
+    for lead, forecast, actual in pairs:
+        if not _finite(forecast) or not _finite(actual) or not _finite(lead):
+            continue
+        if lead < 0:
+            continue
+        errors.setdefault(int(lead) // width, []).append(abs(forecast - actual))
+    return {
+        f"{(bucket + 1) * width}h": (sum(e) / len(e) if len(e) >= min_n else None)
+        for bucket, e in sorted(errors.items())
+    }
+
+
+def load_r2(actual: Sequence[float], predicted: Sequence[float]) -> float | None:
+    """Coefficient of determination; ``None`` for < 2 points or no variance."""
+    if len(actual) != len(predicted) or len(actual) < 2:
+        return None
+    mean = sum(actual) / len(actual)
+    total = sum((a - mean) ** 2 for a in actual)
+    if total <= 0:
+        return None
+    resid = sum((a - p) ** 2 for a, p in zip(actual, predicted, strict=True))
+    return 1.0 - resid / total

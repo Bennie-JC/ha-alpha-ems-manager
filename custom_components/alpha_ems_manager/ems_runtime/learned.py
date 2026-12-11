@@ -26,6 +26,7 @@ from ..ems_history import (
     load_basis,
     teach_pv_quarter,
 )
+from .quality import store_weather_quality
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -189,3 +190,4 @@ def schedule_weather_learning(coord: Any, now: datetime, tz: tzinfo) -> None:
         return
     coord._weather_learn_day = today
     teach_weather_errors(coord, tz)
+    store_weather_quality(coord, now, tz)
