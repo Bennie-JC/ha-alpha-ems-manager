@@ -212,3 +212,20 @@ def test_cop_roundtrip():
     back = LearnedState.from_dict(state.to_dict())
     assert back.thermal["cop"] == cop
     assert back.thermal["rc"] == {"status": "default"}
+
+
+def test_weather_issues_roundtrip():
+    from custom_components.alpha_ems_manager.ems.forecast.weather_errors import (
+        push_issue,
+    )
+
+    issue = {
+        "issued_at": "2026-01-05T06:00:00+00:00",
+        "start": "2026-01-05T06:00:00+00:00",
+        "step_minutes": 15,
+        "t_c": [1.5, 2.5],
+    }
+    state = LearnedState(weather=push_issue({}, issue))
+    again = LearnedState.from_dict(state.to_dict())
+    assert again.weather == state.weather
+    assert again.weather["issues"][0]["t_c"] == [1.5, 2.5]
