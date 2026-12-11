@@ -525,6 +525,7 @@ from .ems_runtime.roles import (
     role_entities,
     sample_roles,
 )
+from .ems_runtime.weather_notice import WeatherNotice
 from .ems_runtime.weather_refresh import WeatherState, start_weather_refresh
 from .ems_store import EmsLearnedStore, EvWriteStore
 from .energy_balance import (
@@ -2063,6 +2064,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.ems_live = LiveSelector()
         self.ems_fallback_notices = FallbackNotices()
         self.weather: WeatherState = WeatherState()
+        self.ems_weather_notice = WeatherNotice()
         self._lp_ran_this_refresh = False
         #: Copy of ``_lp_ran_this_refresh`` taken before it is reset, so the owner
         #: return can tell whether the last refresh was steered by the LP.

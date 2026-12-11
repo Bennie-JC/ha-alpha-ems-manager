@@ -51,7 +51,15 @@ def test_no_workflow_level_concurrency():
 
 def test_every_job_has_timeout_and_concurrency():
     jobs = _load()["jobs"]
-    assert {"impact", "lint", "targeted", "twin", "hassfest", "hacs"} <= set(jobs)
+    assert {
+        "impact",
+        "lint",
+        "targeted",
+        "twin",
+        "hassfest",
+        "hacs",
+        "guard-checks",
+    } <= set(jobs)
     groups = set()
     for name, job in jobs.items():
         assert isinstance(job.get("timeout-minutes"), int), name
@@ -80,6 +88,10 @@ def test_job_conditions():
     not_labeled = "github.event.action != 'labeled' && "
     assert jobs["hassfest"]["if"] == not_labeled + "needs.impact.outputs.code == 'true'"
     assert jobs["hacs"]["if"] == not_labeled + "needs.impact.outputs.code == 'true'"
+    assert (
+        jobs["guard-checks"]["if"]
+        == not_labeled + "needs.impact.outputs.code == 'true'"
+    )
     assert jobs["twin"]["if"] == not_labeled + "needs.impact.outputs.twin == 'true'"
     assert jobs["targeted"]["if"] == not_labeled + "needs.impact.outputs.tests != ''"
     assert set(jobs["targeted"]["needs"]) == {"impact", "lint"}
@@ -195,8 +207,8 @@ def test_heavy_concurrency_is_own_group_per_pr_and_shard():
 
 def test_every_group_gives_a_base_check_push_its_own_group():
     jobs = _load()["jobs"]
-    # impact, lint, targeted, twin, hassfest, hacs, heavy, install
-    assert len(jobs) == 8
+    # impact, lint, targeted, twin, hassfest, hacs, guard-checks, heavy, install
+    assert len(jobs) == 9
     groups = set()
     for name, job in jobs.items():
         group = job["concurrency"]["group"]
@@ -553,3 +565,44 @@ def test_smoke_job_names_do_not_repeat_other_workflows():
         if path != SMOKE:
             others |= names(path)
     assert names(SMOKE) & others == set()
+
+
+GUARD_LIST = Path(__file__).resolve().parent / "guard_tests.txt"
+
+
+def _guard_entries() -> list[str]:
+    return [
+        line
+        for line in GUARD_LIST.read_text().splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+
+
+def test_guard_list_is_unique_has_no_inline_comments_and_exists_on_disk():
+    entries = _guard_entries()
+    assert entries
+    assert len(entries) == len(set(entries))
+    root = GUARD_LIST.parents[1]
+    for entry in entries:
+        assert "#" not in entry and " " not in entry, entry
+        path, _, node = entry.partition("::")
+        assert (root / path).is_file(), entry
+        if node:
+            assert re.search(
+                rf"^(async )?def {re.escape(node)}\(", (root / path).read_text(), re.M
+            ), entry
+
+
+def test_guard_checks_job_matches_targeted_setup_and_reads_the_list():
+    jobs = _load()["jobs"]
+    guard, targeted = jobs["guard-checks"], jobs["targeted"]
+    assert guard["name"] == "Guard checks"
+    assert guard["runs-on"] == targeted["runs-on"]
+    assert guard["container"] == targeted["container"]
+    assert guard["env"] == targeted["env"]
+    assert guard["needs"] == "impact"
+    assert isinstance(guard["timeout-minutes"], int)
+    assert guard["steps"][:-1] == targeted["steps"][:-1]
+    assert guard["steps"][-1]["run"] == (
+        "python -m pytest -q -n 4 $(grep -vE '^\\s*(#|$)' tests/guard_tests.txt)"
+    )
