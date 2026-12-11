@@ -487,6 +487,7 @@ from .ems_bridge import entry_options
 from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
 from .ems_insight_inputs import capture_day_prices
 from .ems_ledger_store import LedgerStore
+from .ems_plan_view import LpPlanView
 from .ems_runner import (
     SOURCE_LP,
     FallbackNotices,
@@ -5317,6 +5318,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # of those belong to the solver.
         summary["today_accounting"] = self._today_accounting(outcome, plan, moment)
         return summary
+
+    @callback
+    def lp_plan_view(self) -> LpPlanView | None:
+        """Return the LP plan view only while the LP is the active source."""
+        if self.ems_live.source != SOURCE_LP:
+            return None
+        return self.ems_shadow.last_plan_view
 
     @callback
     def plan_projection(self, now: datetime | None = None) -> dict[str, Any]:
