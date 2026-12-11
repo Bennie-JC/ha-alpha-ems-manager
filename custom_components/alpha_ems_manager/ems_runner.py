@@ -1868,8 +1868,12 @@ def lp_export_target(
     }
 
 
-#: LP cycles that must steer again before a fallback repair issue is deleted.
+#: Healthy cycles (LP or DP steering) before a fallback repair issue is deleted.
 NOTICE_CLEAR_CYCLES = 3
+#: Consecutive cycles ``dp_unavailable`` must last before its issue is raised.
+#: The first refresh after a start has no outcome yet and must not alarm.
+DP_GRACE_CYCLES = 3
+DP_UNAVAILABLE_REASON = "dp_unavailable"
 SOURCE_OWN = "alphaess_own"
 
 
@@ -1877,25 +1881,37 @@ class FallbackNotices:
     """Pure bookkeeping for the fallback repair issues (data in, data out).
 
     ``update`` returns the reasons to raise and the reasons to delete. A reason is
-    raised once however many cycles it lasts, and all are deleted after the LP
-    has steered for ``NOTICE_CLEAR_CYCLES`` consecutive cycles.
+    raised once however many cycles it lasts (``dp_unavailable`` only after
+    ``DP_GRACE_CYCLES`` consecutive cycles) and all are deleted after the LP or
+    the DP has steered for ``NOTICE_CLEAR_CYCLES`` consecutive cycles.
     """
 
     def __init__(self) -> None:
         self.raised: set[str] = set()
         self._lp_cycles = 0
+        self._dp_cycles = 0
 
     def update(
-        self, own_mode: bool, reason: str | None, lp_steering: bool
+        self,
+        own_mode: bool,
+        reason: str | None,
+        lp_steering: bool,
+        dp_steering: bool = False,
     ) -> tuple[tuple[str, ...], tuple[str, ...]]:
         create: tuple[str, ...] = ()
         delete: tuple[str, ...] = ()
+        if own_mode and reason == DP_UNAVAILABLE_REASON:
+            self._dp_cycles += 1
+        else:
+            self._dp_cycles = 0
         if own_mode and reason:
             self._lp_cycles = 0
-            if reason not in self.raised:
+            if reason not in self.raised and (
+                reason != DP_UNAVAILABLE_REASON or self._dp_cycles >= DP_GRACE_CYCLES
+            ):
                 self.raised.add(reason)
                 create = (reason,)
-        elif lp_steering:
+        elif lp_steering or dp_steering:
             self._lp_cycles += 1
             if self._lp_cycles >= NOTICE_CLEAR_CYCLES and self.raised:
                 delete = tuple(sorted(self.raised))
