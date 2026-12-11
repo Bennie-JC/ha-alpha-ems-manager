@@ -122,6 +122,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "airco_power_max_kw",
         "airco_heat_below_c",
         "airco_cool_above_c",
+        "weather_load_enabled",
         "airco_control_enabled",
         "airco_device",
         "boiler_planning_enabled",
