@@ -496,6 +496,7 @@ from .ems_runtime import (
     run_shadow,
     schedule_battery_learning,
     sync_fallback_issues,
+    sync_owner_issue,
     teach_load,
     teach_pv,
 )
@@ -8642,6 +8643,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 owner.tick(now)
             if owner.state != before:
                 self.async_update_listeners()
+            sync_owner_issue(
+                self.hass,
+                self.entry.entry_id,
+                owner.state,
+                ", ".join(sorted(owner.sources)) or None,
+            )
         except Exception:
             _LOGGER.exception("Battery owner step failed")
 
