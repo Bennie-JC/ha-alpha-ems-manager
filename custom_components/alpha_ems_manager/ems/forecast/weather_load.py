@@ -1,9 +1,9 @@
 """Weather-driven house load series: learned daily signature x base profile.
 
-Pure module (numpy, datetime, zoneinfo and ``.types`` only). The daily energy
-comes from the temperature signature, evaluated at the forecast mean
-temperature of each local day; the learned base profile spreads that energy
-over the day's quarters. P10/P90 come from the temperature sigma.
+Pure module (numpy, datetime, zoneinfo, ``.types`` and ``.weather_sigma``
+only). The daily energy comes from the temperature signature, evaluated at
+the forecast mean temperature of each local day; the learned base profile
+spreads that energy over the day's quarters. P10/P90 come from the temperature sigma.
 
 Names in the merged code that the later wiring maps onto these inputs:
 
@@ -26,6 +26,7 @@ preserved and the repeated hour carries twice its usual weight.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Protocol
 from zoneinfo import ZoneInfo
@@ -33,6 +34,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 
 from .types import STEP_MINUTES, ForecastSeries
+from .weather_sigma import sigma_k as _sigma_at_lead
 
 SLOTS_PER_DAY = 96
 Z_BAND = 1.28
@@ -78,12 +80,17 @@ def weather_load_series(
     start: datetime,
     tz: ZoneInfo,
     min_samples: int = MIN_SAMPLES,
+    sigma_table: Sequence[tuple[float, float]] | None = None,
 ) -> tuple[ForecastSeries, str]:
     """House load per quarter from ``start``; returns the series and a status.
 
     ``profile`` is 96 kWh slots of the wall-clock local day (NaN = unfilled).
     Status: ``ok``, ``default_signature`` (profile used as is, no band) or
     ``flat_profile`` (equal weights, sparse or all-zero profile).
+
+    ``sigma_table`` (lead hours, sigma K) replaces the ``sigma_k`` array: each
+    quarter's sigma is then ``weather_sigma.sigma_k`` at lead = quarter start
+    minus ``issued_at`` (never negative). ``None`` keeps ``sigma_k`` as given.
     """
     profile = np.asarray(profile, dtype=float)
     temps = np.asarray(temps_c, dtype=float)
@@ -121,6 +128,15 @@ def weather_load_series(
         )
         return series, STATUS_DEFAULT
 
+    if sigma_table is not None:
+        sigmas = np.array(
+            [
+                _sigma_at_lead(
+                    max(0.0, (loc - issued_at).total_seconds() / 3600), sigma_table
+                )
+                for loc in locals_
+            ]
+        )
     if not np.all(np.isfinite(temps)) or not np.all(np.isfinite(sigmas)):
         raise ValueError("temps_c and sigma_k must be finite")
     if np.any(sigmas < 0):

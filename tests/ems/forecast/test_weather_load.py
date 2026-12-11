@@ -169,3 +169,18 @@ def test_sparse_profile_flat_fallback():
     assert status == "flat_profile"
     assert len(set(series.p50)) == 1
     assert sum(series.p50) == pytest.approx(FakeSig().predict(5.0), abs=1e-9)
+
+
+def test_load_bands_use_learned_sigma():
+    start = ISSUED
+    temps = [5.0] * 96
+    base, _ = _run(FakeSig(), temps, start, sigma=1.0)
+    table = ((0.0, 4.0), (96.0, 4.0))
+    wide, _ = _run(FakeSig(), temps, start, sigma=1.0, sigma_table=table)
+    narrow, _ = _run(FakeSig(), temps, start, sigma=1.0, sigma_table=((0.0, 0.5),))
+    assert wide.p50 == base.p50 == narrow.p50
+    day = sum(wide.p90) - sum(wide.p10)
+    assert day > sum(base.p90) - sum(base.p10) > sum(narrow.p90) - sum(narrow.p10)
+    # Default (no table) is unchanged by the new argument.
+    again, _ = _run(FakeSig(), temps, start, sigma=1.0, sigma_table=None)
+    assert again == base
