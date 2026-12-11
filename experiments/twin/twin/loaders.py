@@ -190,7 +190,7 @@ def load_data(kind: str, path=None, mapping=None, **synthetic_kwargs) -> pd.Data
 
         kw = dict(synthetic_kwargs)
         kw.pop("year", None)
-        pv = PVParams(kwp=kw.pop("kwp", 5.0))
+        pv = PVParams(kwp=kw.pop("kwp", 4.0))
         return build_nl_real(pv=pv, **kw)
     if path is None or mapping is None:
         raise ValueError(f"data kind {kind!r} needs a file and a mapping")

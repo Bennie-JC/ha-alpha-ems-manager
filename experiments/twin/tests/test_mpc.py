@@ -13,7 +13,7 @@ STEPS = [10, 50, 54, 90]  # 02:30, 12:30, 13:30, 22:30 on day one
 
 def _decide(strategy, frame, tariff, i, soc=10.0):
     d = _Data(frame, tariff)
-    state = State(i, frame.index[i], soc, soc / 21.6)
+    state = State(i, frame.index[i], soc, soc / 10.0)
     return strategy.decide(state, Info(d, i, frame.index[i]))
 
 

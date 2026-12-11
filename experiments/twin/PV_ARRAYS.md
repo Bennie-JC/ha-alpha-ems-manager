@@ -3,12 +3,12 @@
 Question: what do east/west arrays and a shared hybrid-inverter AC limit do to the timing of PV and to the
 savings of the strategies? **All orientations, tilts, kWp and limits below are generic EXAMPLE values**
 (not any real installation). Setup for every row: `--data nl-real --year 2025 --scenario 2027
---capacity-kwh 21.6 --power-kw 10 --degradation-eur-kwh 0.04`, strategies `no_battery`, `self_consumption`,
+--capacity-kwh 10 --power-kw 5 --degradation-eur-kwh 0.04`, strategies `no_battery`, `self_consumption`,
 `mpc_lp`, `perfect_foresight_lp`; full year per configuration (about 3-4 min each, so no sample weeks were needed).
 Results: `results/pv-arrays-2025-{a-south,b-eastwest,c-eastwest-ac5,d-eastwest-ac3}/`.
 
 ```bash
-B="--data nl-real --year 2025 --scenario 2027 --capacity-kwh 21.6 --power-kw 10 --degradation-eur-kwh 0.04 \
+B="--data nl-real --year 2025 --scenario 2027 --capacity-kwh 10 --power-kw 5 --degradation-eur-kwh 0.04 \
    --strategies no_battery,self_consumption,mpc_lp,perfect_foresight_lp"
 python -m twin.run $B --pv-array south:6:180:35 --out results/pv-arrays-2025-a-south
 python -m twin.run $B --pv-array east:3.6:90:30 --pv-array west:2.4:270:30 --out results/pv-arrays-2025-b-eastwest
@@ -51,7 +51,7 @@ exceed 100 % on short windows because of the SoC valuation; over the full year i
   yield, not the timing; the table cannot separate the two (that would need an east/west case scaled to equal yield).
 * **Shared AC limit.** The simulated east+west peak is 3.7 kW, so a 5 kW limit never clips PV (curtailed 0 kWh). It still costs
   money, by capping what the battery can do through the inverter: grid charging and discharge to the load/grid are held to
-  `L +- pv` instead of 10 kW. mpc_lp loses 27 € (295 -> 268 €) and perfect foresight 27 € (318 -> 291 €), cycles drop by about 8.
+  `L +- pv` instead of the full battery power. mpc_lp loses 27 € (295 -> 268 €) and perfect foresight 27 € (318 -> 291 €), cycles drop by about 8.
   Self-consumption does not notice (its power stays below 5 kW). At 3 kW (extra case d) PV starts to be clipped (80 kWh for
   self-consumption, about 1 kWh for the optimisers, which pre-charge or discharge before the peak) and savings fall another
   ~25 € (mpc_lp 243 €).
@@ -73,3 +73,5 @@ exceed 100 % on short windows because of the SoC valuation; over the full year i
   Day-ahead daily PV MAPE is 27 % in all configurations, in line with the earlier calibration (25-35 %), so the forecast-based
   results are an upper estimate like the rest of the MPC results.
 * The pessimistic forecast sensitivity of the main report was not repeated here.
+
+Note: the numbers above were computed from `results/`, which was generated with other battery defaults and is not regenerated.

@@ -96,7 +96,7 @@ async def live_targets(
 
 
 def sync_fallback_issues(coord: Any, steering: str) -> None:
-    """Raise one repair issue per fallback reason; delete after 3 LP cycles.
+    """Raise one repair issue per fallback reason; delete after 3 healthy cycles.
 
     Notification only: it writes nothing to the device, in any control mode.
     """
@@ -105,6 +105,7 @@ def sync_fallback_issues(coord: Any, steering: str) -> None:
         live.own_mode_active,
         live.reason,
         steering == STEERING_EMS_LP and live.source == "lp",
+        dp_steering=not live.own_mode_active,
     )
     for reason in create:
         ir.async_create_issue(
@@ -114,7 +115,7 @@ def sync_fallback_issues(coord: Any, steering: str) -> None:
             is_fixable=False,
             severity=ir.IssueSeverity.WARNING,
             translation_key="ems_fallback",
-            translation_placeholders={"reason": reason},
+            translation_placeholders={"reason": reason.replace("_", " ")},
         )
     for reason in delete:
         ir.async_delete_issue(coord.hass, DOMAIN, f"ems_fallback_{reason}")

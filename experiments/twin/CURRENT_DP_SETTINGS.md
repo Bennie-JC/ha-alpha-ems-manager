@@ -2,7 +2,7 @@
 
 Question: how much of the gap between the production DP planner and the LP MPC closes by settings and
 discretisation alone, and how does it compare with the AlphaESS default behaviour?
-Data: `--data nl-real` 2025 (real day-ahead prices + weather, synthetic load), scenario 2027, 21.6 kWh / 10 kW,
+Data: `--data nl-real` 2025 (real day-ahead prices + weather, synthetic load), scenario 2027, 10 kWh / 5 kW,
 twin degradation accounting 0.04 €/kWh DC, four weeks (13–19 Jan, 14–20 Apr, 14–20 Jul, 13–19 Oct 2025).
 All strategies see the same windows and the same information (the frame's causal forecasts).
 `self_consumption` is the **AlphaESS default self-use behaviour** (PV first into load and battery, discharge to the
@@ -133,7 +133,7 @@ re-plan at 0.10 kWh would not fit in a 15-minute cycle comfortably on weaker har
 ## Reproduce
 
 ```bash
-python -m twin.run --data nl-real --year 2025 --scenario 2027 --capacity-kwh 21.6 --power-kw 10 \
+python -m twin.run --data nl-real --year 2025 --scenario 2027 --capacity-kwh 10 --power-kw 5 \
   --degradation-eur-kwh 0.04 --seed 42 --strategies no_battery,self_consumption,mpc_lp,perfect_foresight_lp,current_integration \
   --window 2025-01-13:2025-01-19 --dp-profile live --out results/synthetic-2027-current/sample-weeks/live/2025-01-13/
 # fine / degradation / matched-eff (hourly): add --dp-replan-every 4 (and --dp-profile <name>)
@@ -143,3 +143,5 @@ python -m twin.run --data nl-real --year 2025 --scenario 2027 --capacity-kwh 21.
 ```
 Results: `results/synthetic-2027-current/sample-weeks/{live,degradation,fine,matched-eff,degradation-quarterly,ems}/<week>/` (the older `defaults/` dir is the earlier
 synthetic-data run).
+
+Note: the numbers above were computed from `results/`, which was generated with other battery defaults and is not regenerated.
