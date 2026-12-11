@@ -19,6 +19,8 @@ def _coord(clock: list[float]) -> AlphaEmsCoordinator:
     coord.hass = MagicMock()
     coord.hass.loop.time = lambda: clock[0]
     coord.async_update_listeners = MagicMock()
+    # The release coroutine is scheduled on a takeover; close it unrun here.
+    coord.hass.async_create_task = lambda coro: coro.close()
     return coord
 
 
