@@ -1,16 +1,23 @@
 # EMS Next Generation
 
-This branch (`agent/ems-next-generation`) is the development branch of
-**EMS Next Generation**, a new version of the Alpha EMS Manager integration.
-The work lands here through pull requests labelled `programma:ems-ng`.
+**EMS Next Generation** is the planning and control engine of the Alpha EMS
+Manager integration. It ships in `1.0.0-beta.59`, a public pre-release that you
+install through HACS like any other version of this repository. The work
+landed through pull requests labelled `programma:ems-ng`.
 
 Architecture and rollout rules: [`docs/EMS_NG_ARCHITECTURE.md`](../EMS_NG_ARCHITECTURE.md).
 
-## Main is not touched
+## Release state
 
-`main` stays untouched. Nothing on this branch is merged into `main` as part
-of the day-to-day development; `main` is only merged *into* this branch to
-keep it current.
+- Everything new is **off by default**: steering stays on `legacy_dp`, control
+  execution is off, and EV, boiler, airco, weather-driven load and the 96 h
+  horizon are off. An upgraded installation behaves as before until you change
+  an option.
+- Install or update: [`INSTALLATION.md`](INSTALLATION.md).
+- Choose a weather source and turn steering and control on step by step:
+  [`CONFIGURATION.md`](CONFIGURATION.md).
+- Go back to beta.58: [`BACKUP_AND_ROLLBACK.md`](BACKUP_AND_ROLLBACK.md).
+- Release notes for this version: [`RELEASE_NOTES_1.0.0-beta.59.md`](RELEASE_NOTES_1.0.0-beta.59.md).
 
 Write sites and the release gate: [`SAFETY_CHECKLIST.md`](SAFETY_CHECKLIST.md).
 
@@ -18,7 +25,7 @@ Gates before the default steering may change: [`RELEASE_READINESS.md`](RELEASE_R
 
 Who controls the battery (owner states, `take_over` / `release`, campaign event fields): [`BATTERY_OWNER.md`](BATTERY_OWNER.md).
 
-Backup and rollback: BACKUP_AND_ROLLBACK.md
+Backup and rollback: [`BACKUP_AND_ROLLBACK.md`](BACKUP_AND_ROLLBACK.md).
 
 ## Digital twin
 
