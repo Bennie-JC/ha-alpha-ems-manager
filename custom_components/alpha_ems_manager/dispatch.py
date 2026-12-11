@@ -365,9 +365,11 @@ def mode_for(action: str | None, *, signed_power_kw: float) -> ModeChoice:
     if action is None:
         return ModeChoice(None, "no_action", False)
     if action != ACTION_CHARGE:
-        # Discharge, export and curtailment are planned and explained; none is
-        # executable in beta.25, and the mode they would need is not selected
-        # here so that a defect upstream cannot smuggle one through.
+        # This function only maps the charge action. Discharge, export and
+        # curtailment are planned and explained, and the mode they would need is
+        # not selected here so that a defect upstream cannot smuggle one through.
+        # Export is executed by ``decide_export`` (Dispatch mode 2, positive
+        # power), gated by ``allow_battery_export`` and ``authorize_export``.
         return ModeChoice(None, f"{action}_not_executable", False)
     if signed_power_kw >= 0.0:
         # A charge must be negative on this surface. A non-negative figure is

@@ -381,6 +381,31 @@ campagne die is verdwenen.
 
 ---
 
+## Inzichtsensoren
+
+Negen sensoren die uitleggen wat de EMS-planner van plan is en wat het opleverde. Ze lezen de
+laatste inzichtmomentopname en zijn `unknown` zolang die er niet is; een onbekende waarde is
+nooit `0`.
+
+| Sensor | Entiteit | Eenheid | Toelichting |
+|---|---|---|---|
+| Next action | `sensor.alpha_ems_next_action` | — | `charge`, `discharge`, `hold`, `curtail` |
+| Decision reason | `sensor.alpha_ems_decision_reason` | — | redensleutel; attributen `binding` en de uitlegparameters |
+| Plan horizon | `sensor.alpha_ems_plan_horizon` | h | lengte van het huidige plan |
+| Plan net cost | `sensor.alpha_ems_plan_net_cost` | EUR | prognose over een schuivende horizon, geen state class |
+| Solve time | `sensor.alpha_ems_solve_time` | ms | meting |
+| Active strategy | `sensor.alpha_ems_active_strategy` | — | `lp`, `dp`, `native`, `off` |
+| Fallback reason | `sensor.alpha_ems_fallback_reason` | — | `unknown` als er geen terugval is |
+| Net return today | `sensor.alpha_ems_net_return_today` | EUR | totaal, reset om lokale middernacht |
+| Net return this month | `sensor.alpha_ems_net_return_this_month` | EUR | totaal, reset op de eerste van de maand om lokale middernacht |
+
+De twee netto-rendementsensoren hebben de componenten als attributen: `import_saving_eur`,
+`export_gain_eur`, `wear_eur`, `soc_adjust_eur`, `total_eur`.
+
+Voor een Lovelace-voorbeeld om te kopiëren, zie [Dashboardvoorbeeld](dashboard.md).
+
+---
+
 ## Geld
 
 ### Economic Value

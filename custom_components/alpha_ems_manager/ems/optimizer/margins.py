@@ -1,0 +1,81 @@
+"""One effective trade hurdle instead of stacked margins.
+
+The legacy settings carry a fixed gain per planning run
+(``minimum_trade_gain_eur``) and a grid-charge margin per kWh next to battery
+wear. Added up they count the same risk several times. Here they collapse into
+one per-kWh term on grid-sourced charging: the hurdle plus the wear the LP
+already charges per charged kWh equals ``max(margin, wear)``, never a sum.
+"""
+
+from __future__ import annotations
+
+
+def wear_dc_from_ac_option(
+    option_eur_per_ac_kwh: float, eta_charge: float, eta_discharge: float
+) -> float:
+    """Convert the legacy wear option into the LP's DC-discharge-side wear.
+
+    Legacy charges ``option * (charge_ac + discharge_ac)``. Per DC kWh cycled
+    that is ``option * (1 / eta_charge + eta_discharge)``, applied once on the
+    discharge side, which is where the LP counts wear.
+    """
+    if not (0 < eta_charge <= 1 and 0 < eta_discharge <= 1):
+        raise ValueError("efficiencies must lie in (0, 1]")
+    return max(0.0, option_eur_per_ac_kwh) * (eta_discharge + 1.0 / eta_charge)
+
+
+def _per_kwh_trade(min_trade_gain_eur: float, cycle_kwh: float) -> float:
+    # Deliberate approximation: the fixed per-run gain spread over one full
+    # usable cycle (``cycle_kwh`` = ``BatterySpec.usable_kwh``).
+    if cycle_kwh <= 0:
+        raise ValueError("cycle_kwh must be > 0")
+    return min_trade_gain_eur / cycle_kwh
+
+
+def _check(*values: float) -> None:
+    if any(v < 0 for v in values):
+        raise ValueError("margins, wear and gain must be >= 0")
+
+
+def effective_hurdle(
+    min_trade_gain_eur: float,
+    cycle_kwh: float,
+    grid_charge_margin_eur_kwh: float,
+    wear_eur_per_dc_kwh: float,
+    eta_charge: float,
+) -> float:
+    """Extra cost (EUR per AC kWh charged from the grid) on top of wear."""
+    _check(min_trade_gain_eur, grid_charge_margin_eur_kwh, wear_eur_per_dc_kwh)
+    if not 0 < eta_charge <= 1:
+        raise ValueError("eta_charge must lie in (0, 1]")
+    margin = max(
+        _per_kwh_trade(min_trade_gain_eur, cycle_kwh), grid_charge_margin_eur_kwh
+    )
+    return max(0.0, margin - wear_eur_per_dc_kwh * eta_charge)
+
+
+def explain(
+    min_trade_gain_eur: float,
+    cycle_kwh: float,
+    grid_charge_margin_eur_kwh: float,
+    wear_eur_per_dc_kwh: float,
+    eta_charge: float,
+) -> str:
+    """Name the binding margin: ``trade_gain``, ``grid_charge_margin`` or ``wear``.
+
+    Returns ``none`` when every margin is zero.
+    """
+    hurdle = effective_hurdle(
+        min_trade_gain_eur,
+        cycle_kwh,
+        grid_charge_margin_eur_kwh,
+        wear_eur_per_dc_kwh,
+        eta_charge,
+    )
+    trade = _per_kwh_trade(min_trade_gain_eur, cycle_kwh)
+    wear = wear_eur_per_dc_kwh * eta_charge
+    if max(trade, grid_charge_margin_eur_kwh, wear) <= 0:
+        return "none"
+    if hurdle <= 0:
+        return "wear"
+    return "trade_gain" if trade >= grid_charge_margin_eur_kwh else "grid_charge_margin"

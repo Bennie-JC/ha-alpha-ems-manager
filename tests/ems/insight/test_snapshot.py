@@ -1,0 +1,117 @@
+from __future__ import annotations
+
+import dataclasses
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from custom_components.alpha_ems_manager.ems.insight import snapshot as snap_mod
+from custom_components.alpha_ems_manager.ems.insight.explain import Action
+from custom_components.alpha_ems_manager.ems.insight.snapshot import (
+    InsightSnapshot,
+    build_snapshot,
+)
+from custom_components.alpha_ems_manager.ems.optimizer.result import (
+    ObjectiveBreakdown,
+    PlanResult,
+    StepPlan,
+)
+
+START = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+
+
+def step(i=0, **kw) -> StepPlan:
+    base = {
+        "step": i, "import_kwh": 0.0, "export_kwh": 0.0, "charge_ac_kwh": 0.0,
+        "discharge_ac_kwh": 0.0, "pv_used_kwh": 0.0, "curtailed_kwh": 0.0,
+        "spill_kwh": 0.0, "soc_kwh": 5.0, "stored_energy_value_eur_kwh": 0.2,
+    }  # fmt: skip
+    base.update(kw)
+    return StepPlan(**base)
+
+
+def plan(n=4, first=None) -> PlanResult:
+    steps = tuple(first if i == 0 and first else step(i) for i in range(n))
+    return PlanResult(
+        status="optimal", objective_eur=0.0,
+        breakdown=ObjectiveBreakdown(1.5, -0.7, 0.1, 0.9, -0.4, 0.3),
+        steps=steps, end_soc_kwh=5.0, curtailed_kwh=0.0, forced_spill_kwh=0.0,
+    )  # fmt: skip
+
+
+def build(result, **kw) -> InsightSnapshot:
+    args = {
+        "plan_start": START, "step_h": 0.25, "import_price_now": 0.3,
+        "export_price_now": 0.05, "active_strategy": "lp",
+        "fallback_reason": None, "solve_time_ms": 12.0,
+        "net_today_eur": 1.0, "net_month_eur": 20.0,
+    }  # fmt: skip
+    args.update(kw)
+    return build_snapshot(result, **args)
+
+
+def test_none_result_keeps_strategy_and_fallback():
+    s = build(None, active_strategy="native", fallback_reason="no_solver")
+    assert (
+        s.plan_horizon_end, s.plan_horizon_h, s.next_action, s.next_action_reason,
+        s.plan_net_cost_eur, s.plan_terminal_value_eur,
+    ) == (None,) * 6  # fmt: skip
+    assert (s.active_strategy, s.fallback_reason) == ("native", "no_solver")
+    assert (s.solve_time_ms, s.net_today_eur, s.net_month_eur) == (12.0, 1.0, 20.0)
+
+
+def test_net_cost_ignores_margin_and_spill():
+    s = build(plan())
+    assert s.plan_net_cost_eur == pytest.approx(1.5 - 0.7 + 0.1, abs=1e-9)
+    assert s.plan_terminal_value_eur == pytest.approx(0.4, abs=1e-9)
+
+
+def test_horizon():
+    s = build(plan(n=6))
+    assert s.plan_horizon_h == pytest.approx(6 * 0.25)
+    assert s.plan_horizon_end == datetime(2026, 1, 1, 13, 30, tzinfo=UTC)
+    assert build(plan(), plan_start=None).plan_horizon_end is None
+
+
+def test_next_action_from_step_zero():
+    s = build(plan(first=step(discharge_ac_kwh=1.0, stored_energy_value_eur_kwh=0.1)))
+    assert s.next_action is Action.DISCHARGE
+    assert s.next_action_reason.reason_key == "discharge_high_price"
+
+
+def test_missing_prices_give_action_without_reason():
+    s = build(plan(first=step(charge_ac_kwh=1.0)), import_price_now=None)
+    assert s.next_action is Action.CHARGE
+    assert s.next_action_reason is None
+
+
+def test_frozen_and_hashable():
+    s = build(plan())
+    hash(s)
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        s.solve_time_ms = 1.0  # type: ignore[misc]
+
+
+def test_no_homeassistant_import():
+    assert "homeassistant" not in Path(snap_mod.__file__).read_text()
+
+
+def test_start_advice_at_is_plan_start_plus_steps():
+    from datetime import timedelta
+
+    from custom_components.alpha_ems_manager.ems.insight.start_advice import (
+        StartAdvice,
+    )
+
+    advice = StartAdvice(4, 6, 0.2, 0.4)
+    s = build(plan(), start_advice=advice)
+    assert s.start_advice == advice
+    assert s.start_advice_at == START + timedelta(minutes=60)
+    assert s.start_advice_at.tzinfo is not None
+    assert build(plan(), start_advice=advice, plan_start=None).start_advice_at is None
+    assert build(None, start_advice=advice).start_advice_at == START + timedelta(
+        minutes=60
+    )
+    assert build(plan()).start_advice is None
+    assert build(plan()).start_advice_at is None

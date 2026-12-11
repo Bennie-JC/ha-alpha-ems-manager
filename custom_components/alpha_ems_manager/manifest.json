@@ -1,6 +1,9 @@
 {
   "domain": "alpha_ems_manager",
   "name": "Alpha EMS Manager",
+  "after_dependencies": [
+    "energy"
+  ],
   "codeowners": [
     "@Bennie-JC"
   ],
@@ -9,6 +12,8 @@
   "integration_type": "service",
   "iot_class": "calculated",
   "issue_tracker": "https://github.com/Bennie-JC/ha-alpha-ems-manager/issues",
-  "requirements": [],
-  "version": "1.0.0-beta.58"
+  "requirements": [
+    "highspy==1.16.1"
+  ],
+  "version": "1.0.0-beta.59"
 }

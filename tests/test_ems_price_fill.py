@@ -1,0 +1,209 @@
+"""LP price series extended with the local price forecast after supplier prices."""
+
+from __future__ import annotations
+
+import dataclasses
+import logging
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+
+from custom_components.alpha_ems_manager import ems_runner
+from custom_components.alpha_ems_manager.ems.forecast.price import PriceForecaster
+from custom_components.alpha_ems_manager.ems.tariffs.from_options import (
+    options_from_mapping,
+    prices_for_quarters,
+)
+from custom_components.alpha_ems_manager.ems_bridge import (
+    MAX_STEPS,
+    NO_PRICES,
+    OK,
+    build_problem_inputs,
+)
+
+from .test_ems_shadow_runner import CONFIG_FIELDS, NOW, TODAY, TZ, _view
+
+STEP = timedelta(minutes=15)
+TARIFF = {
+    "tariff_rules_from": "2027-01-01",
+    "energy_tax_eur_kwh": 0.1,
+    "export_tax_refund_eur_kwh": 0.02,
+}
+FIRST = datetime(2027, 1, 5, 9, 0, tzinfo=UTC)  # 10:00 local, the quarter of NOW
+
+
+def _market(ts: datetime) -> float:
+    return 0.1 + 0.02 * ((ts.hour + ts.minute // 15) % 6)
+
+
+def _history(days: int = 8) -> dict[datetime, float]:
+    start = FIRST - timedelta(days=days)
+    return {start + STEP * i: _market(start + STEP * i) for i in range(days * 96)}
+
+
+def _view_with_supplier(k: int, history=None, hole_at: int | None = None):
+    """A view whose supplier prices cover ``k`` quarters from the current one."""
+    view = _view()
+    kept = {}
+    for day, forecast in view.price_forecasts.items():
+        ivs = []
+        for iv in forecast.intervals:
+            n = (iv.start_utc - FIRST) // STEP
+            if not 0 <= n < k:
+                continue
+            if hole_at is not None and n == hole_at:
+                continue
+            ivs.append(iv)
+        kept[day] = dataclasses.replace(forecast, intervals=tuple(ivs))
+    known = history if history is not None else _history()
+    return dataclasses.replace(view, price_forecasts=kept, price_history=known)
+
+
+def _snap(view, **opts):
+    cfg = SimpleNamespace(**{**CONFIG_FIELDS, **TARIFF, **opts})
+    return ems_runner.snapshot_from_refresh(SimpleNamespace(config=cfg), NOW, view)
+
+
+def test_full_supplier_coverage_is_untouched_and_flags_are_false():
+    view = _view()
+    # A third supplier day so the supplier series covers all 192 quarters.
+    day3 = TODAY + timedelta(days=2)
+    tomorrow = view.price_forecasts[TODAY + timedelta(days=1)]
+    shifted = tuple(
+        dataclasses.replace(
+            iv,
+            start_utc=iv.start_utc + timedelta(days=1),
+            end_utc=iv.end_utc + timedelta(days=1),
+            source_day=day3,
+        )
+        for iv in tomorrow.intervals
+    )
+    forecasts = {
+        **view.price_forecasts,
+        day3: dataclasses.replace(tomorrow, intervals=shifted, target_day=day3),
+    }
+    view = dataclasses.replace(view, price_forecasts=forecasts)
+    base = _snap(view)
+    full = _snap(dataclasses.replace(view, price_history=_history()))
+    assert len(base.import_prices) >= MAX_STEPS
+    assert full.import_prices == base.import_prices
+    assert full.export_prices == base.export_prices
+    assert not any(full.price_low_confidence)
+    assert len(full.price_low_confidence) == len(full.import_prices)
+
+
+def test_extension_adds_the_mapped_p50_and_flags_exactly_the_added_quarters():
+    k = 20
+    view = _view_with_supplier(k)
+    legacy = _snap(dataclasses.replace(view, price_history={}))
+    snap = _snap(view)
+    assert len(snap.import_prices) == MAX_STEPS == len(snap.export_prices)
+    assert snap.import_prices[:k] == legacy.import_prices[:k]
+    assert snap.export_prices[:k] == legacy.export_prices[:k]
+    assert snap.price_low_confidence == (False,) * k + (True,) * (MAX_STEPS - k)
+    series = (
+        PriceForecaster()
+        .extend(view.price_history, FIRST + STEP * MAX_STEPS, NOW, TZ)
+        .series
+    )
+    # NOW (10:07) floors to FIRST.
+    starts = [FIRST + STEP * i for i in range(k, MAX_STEPS)]
+    imp, exp = prices_for_quarters(
+        list(series.p50[k:MAX_STEPS]), starts, options_from_mapping(TARIFF), TZ
+    )
+    assert list(snap.import_prices[k:]) == imp
+    assert list(snap.export_prices[k:]) == exp
+
+
+def test_interior_hole_still_truncates_and_nothing_after_it_is_filled():
+    view = _view_with_supplier(40, hole_at=10)
+    snap = _snap(view)
+    assert len(snap.import_prices) == 10
+    assert not any(snap.price_low_confidence)
+
+
+@pytest.mark.parametrize("case", ["no_history", "no_supplier", "no_tariff"])
+def test_no_fill_cases_behave_as_today(case):
+    view = _view_with_supplier(20)
+    opts = {}
+    if case == "no_history":
+        view = dataclasses.replace(view, price_history={})
+    elif case == "no_supplier":
+        view = _view_with_supplier(0)
+    else:
+        opts = {"tariff_rules_from": ""}
+    snap = _snap(view, **opts)
+    assert len(snap.import_prices) == (0 if case == "no_supplier" else 20)
+    assert not any(snap.price_low_confidence)
+
+
+def test_a_raising_extend_keeps_the_supplier_series_and_warns(monkeypatch, caplog):
+    def boom(self, **kwargs):
+        raise ValueError("nope")
+
+    monkeypatch.setattr(PriceForecaster, "extend", boom)
+    with caplog.at_level(logging.WARNING):
+        snap = _snap(_view_with_supplier(20))
+    assert len(snap.import_prices) == 20
+    assert not any(snap.price_low_confidence)
+    assert "price extension failed" in caplog.text
+
+
+def test_short_supplier_series_now_yields_a_plan_instead_of_no_prices():
+    view = _view_with_supplier(30)
+    without = dataclasses.replace(view, price_history={})
+    assert build_problem_inputs(_snap(without)).reason == NO_PRICES
+    # The load and PV forecasts of the test view end with tomorrow (152 quarters).
+    assert build_problem_inputs(_snap(view)).reason == OK
+
+
+def test_runner_reports_price_fill_counts_and_enum():
+    import asyncio
+
+    from .test_ems_shadow_runner import _coordinator
+
+    coord = _coordinator()
+    coord.entry = SimpleNamespace(data={}, options={})
+    coord.config = SimpleNamespace(**{**CONFIG_FIELDS, **TARIFF})
+    runner = coord.ems_shadow
+    asyncio.run(runner.async_run(coord, NOW, _view_with_supplier(20)))
+    assert runner.price_fill == {
+        "filled_quarters": MAX_STEPS - 20,
+        "total_quarters": MAX_STEPS,
+        "source": "local_forecast",
+    }
+    asyncio.run(runner.async_run(coord, NOW, _view_with_supplier(20, history={})))
+    assert runner.price_fill == {
+        "filled_quarters": 0,
+        "total_quarters": 20,
+        "source": "supplier",
+    }
+
+
+def test_extend_prices_respects_the_horizon():
+    k = 20
+    view = _view_with_supplier(k)
+    cfg = SimpleNamespace(**{**CONFIG_FIELDS, **TARIFF})
+    by_start = {
+        iv.start_utc: iv for f in view.price_forecasts.values() for iv in f.intervals
+    }
+    imports = [0.3] * k
+    exports = [0.1] * k
+    default = ems_runner._extend_prices(
+        cfg, view, NOW, FIRST, by_start, imports, exports
+    )
+    explicit = ems_runner._extend_prices(
+        cfg, view, NOW, FIRST, by_start, imports, exports, MAX_STEPS
+    )
+    assert default == explicit
+    assert len(default[0]) == MAX_STEPS - k
+    longer = ems_runner._extend_prices(
+        cfg, view, NOW, FIRST, by_start, imports, exports, 384
+    )
+    assert len(longer[0]) == len(longer[1]) == 384 - k
+    assert longer[0][: MAX_STEPS - k] == default[0]
+    covered = ems_runner._extend_prices(
+        cfg, view, NOW, FIRST, by_start, [0.3] * 192, [0.1] * 192, 192
+    )
+    assert covered == ([], [])

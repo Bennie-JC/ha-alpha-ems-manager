@@ -415,6 +415,41 @@ implies the other. See [Control and safety](control-and-safety.md).
 
 ⚠️ **Note:** only switch this on after watching what Alpha EMS would do in *Shadow*.
 
+### Weather entities (optional)
+
+**What is this?** Two optional `weather` entities (`weather_entity` and
+`weather_fallback_entity`): the primary and a second source for the weather
+forecast. **Default: empty.** Clear a field to remove it.
+
+### Primary and second weather source
+
+The primary entity (`weather_entity`) is the source Alpha EMS reads the
+temperature forecast from. The second entity (`weather_fallback_entity`) is only
+consulted when the primary one has no usable forecast. Pick an entity from a
+weather integration that provides an hourly forecast, for example
+`weather.test_primary` and `weather.test_secondary`.
+
+### Check the forecast with weather.get_forecasts
+
+Before relying on a source, open **Developer tools → Actions** and call
+`weather.get_forecasts` with `type: hourly` for your entity (for example
+`weather.test_primary`). If the response holds a list of hourly entries with a
+temperature each, the entity works. An empty response means the entity does not
+offer an hourly forecast; choose another one.
+
+### Solcast stays the PV source
+
+The weather entities only feed the temperature-driven forecasts. Solar production
+is still forecast by Solcast; a weather entity never replaces it.
+
+### The 48 h planning horizon
+
+The planner looks 48 hours ahead. Temperature forecasts beyond that horizon are not
+used for the plan. How good the temperature forecast is per lead time, and how much
+weather improves the load model, is published as `weather_quality` in the insight
+block of the diagnostics download (see [Diagnostics](diagnostics.md)). The load
+R² is an in-sample figure and therefore an upper estimate.
+
 ---
 
 ## Economics

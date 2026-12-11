@@ -17,8 +17,11 @@ Three things are proved here, and they are separate claims:
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
 
+from custom_components.alpha_ems_manager import ems_runner
 from custom_components.alpha_ems_manager.alphaess_adapter import (
     steps_outside_capability,
 )
@@ -37,6 +40,7 @@ from custom_components.alpha_ems_manager.const import (
     CONTROL_REFUSE_DISPATCH_SIGN,
     DISPATCH_EXPORT_CLAMP_ORDER,
     DISPATCH_LIMIT_DYNAMIC_RESERVE,
+    DISPATCH_LIMIT_GRID_LIMIT,
     DISPATCH_LIMIT_MAX_DISCHARGE,
     DISPATCH_LIMIT_NONE,
     DISPATCH_LIMIT_REMAINING_DISCHARGE,
@@ -71,6 +75,16 @@ from custom_components.alpha_ems_manager.dispatch import (
     sign_matches_intent,
     tick_energy_cap_kw,
 )
+from custom_components.alpha_ems_manager.ems.assets.battery import (
+    BatterySpec,
+    EfficiencyBand,
+)
+from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
+from custom_components.alpha_ems_manager.ems.execution.translate import (
+    plan_to_quarter_rows,
+)
+from custom_components.alpha_ems_manager.ems.optimizer import Problem, solve_plan
+from custom_components.alpha_ems_manager.execution import admit_plan, parse_target
 from custom_components.alpha_ems_manager.safety import ExportRequest, authorize_export
 
 QUARTER_SECONDS = 15 * 60
@@ -694,3 +708,116 @@ def test_control_intent_for_still_cannot_return_a_discharge() -> None:
 
     assert "ACTION_CHARGE" in source
     assert "ACTION_DISCHARGE" not in source
+
+
+# == 4. an LP export row reaches a positive Dispatch power ===================
+
+_LP_NOW = datetime(2027, 1, 5, 0, 0, tzinfo=UTC)
+_LP_MAX_DISCHARGE_KW = 5.0
+
+
+def _lp_export_row():
+    """Return the first executable export row of a solved invented plan.
+
+    Cheap import early, an export price of 0.50 EUR/kWh in the last four quarters,
+    a partly charged battery, and house load and PV at zero.
+    """
+    plan = solve_plan(
+        Problem(
+            steps=8,
+            step_h=0.25,
+            import_price=[0.05] * 4 + [1.20] * 4,
+            export_price=[0.0] * 4 + [0.50] * 4,
+            load_kwh=[0.0] * 8,
+            pv_kwh=[0.0] * 8,
+            battery=BatterySpec(
+                capacity_kwh=10.0,
+                min_soc_frac=0.0,
+                max_soc_frac=1.0,
+                bands=(EfficiencyBand(_LP_MAX_DISCHARGE_KW, 0.9, 0.9),),
+                wear_eur_per_dc_kwh=0.0,
+            ),
+            inverter=InverterSpec(max_ac_kw=10.0, curtail_supported=False),
+            soc0_kwh=5.0,
+        )
+    )
+    rows = plan_to_quarter_rows(plan, _LP_NOW, True)
+    target = ems_runner.lp_export_target(rows, _LP_NOW, 0.0)
+    assert target is not None
+    parsed = parse_target(target)
+    assert parsed is not None
+    admitted = admit_plan(parsed, run=None, now=_LP_NOW)
+    assert admitted is not None
+    row = next(r for r in admitted.rows if r.executable)
+    assert row.grid_export_target_kwh > 0
+    return row
+
+
+def _lp_export(**kw):
+    row = _lp_export_row()
+    return export(
+        house_kw=0.0,
+        pv_kw=0.0,
+        export_kwh=row.grid_export_target_kwh,
+        battery_kwh=row.battery_kwh,
+        seconds=900,
+        max_discharge_kw=_LP_MAX_DISCHARGE_KW,
+        **kw,
+    )
+
+
+def test_lp_export_quarter_yields_positive_dispatch_power():
+    decision = _lp_export(reserve_headroom_kwh=4.0)
+    assert 0 < decision.applied_kw <= _LP_MAX_DISCHARGE_KW
+
+
+def test_lp_export_row_is_held_at_the_reserve():
+    decision = _lp_export(reserve_headroom_kwh=0.0)
+    assert decision.applied_kw == 0
+    assert decision.limited_by == DISPATCH_LIMIT_DYNAMIC_RESERVE
+
+
+def test_lp_export_power_passes_authorize_export_only_with_headroom():
+    row = _lp_export_row()
+    kw = _lp_export(reserve_headroom_kwh=4.0).applied_kw
+    assert kw > 0
+    common = {
+        "requested_kw": kw,
+        "battery_remaining_kwh": row.battery_kwh,
+        "grid_export_remaining_kwh": row.grid_export_target_kwh,
+    }
+    assert authorize_export(authorised(reserve_headroom_kwh=4.0, **common)).safe
+    refused = authorize_export(authorised(reserve_headroom_kwh=0.0, **common))
+    assert not refused.safe
+    assert refused.inhibit_reason == EXPORT_REFUSE_RESERVE_FLOOR
+
+
+def _limits(max_export_kw, intent=EXECUTION_INTENT_NET_EXPORT):
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    stand_in = SimpleNamespace(
+        config=SimpleNamespace(max_export_kw=max_export_kw), battery_plan=None
+    )
+    quarter = SimpleNamespace(intent=intent)
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    return AlphaEmsCoordinator._export_limits(stand_in, quarter, now)
+
+
+def test_export_limits_carry_the_configured_site_limit() -> None:
+    assert _limits(3.0)["grid_export_limit_kw"] == 3.0
+    assert _limits(None)["grid_export_limit_kw"] is None
+
+
+def test_export_limits_are_empty_for_a_charge() -> None:
+    assert _limits(3.0, EXECUTION_INTENT_GRID_CHARGE) == {}
+
+
+def test_the_site_export_limit_binds_in_the_dispatch_clamp() -> None:
+    decision = export(
+        house_kw=0.5, pv_kw=0.0, export_kwh=100.0, grid_export_limit_kw=1.0
+    )
+
+    assert decision.applied_kw == pytest.approx(1.5, abs=0.05)
+    assert decision.limited_by == DISPATCH_LIMIT_GRID_LIMIT

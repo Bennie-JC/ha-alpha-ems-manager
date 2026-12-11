@@ -1,0 +1,257 @@
+{
+  "forecast_error": {
+    "array_1": [
+      {
+        "bias_pct": 1.5,
+        "lead_from_h": 0,
+        "lead_to_h": 3,
+        "mae_pct": 9.25,
+        "n": 120
+      },
+      {
+        "bias_pct": -0.75,
+        "lead_from_h": 3,
+        "lead_to_h": 6,
+        "mae_pct": 12.5,
+        "n": 110
+      }
+    ],
+    "array_2": [
+      {
+        "bias_pct": 2.0,
+        "lead_from_h": 0,
+        "lead_to_h": 3,
+        "mae_pct": 10.0,
+        "n": 90
+      }
+    ],
+    "array_3": [
+      {
+        "bias_pct": -2.25,
+        "lead_from_h": 6,
+        "lead_to_h": 12,
+        "mae_pct": 14.0,
+        "n": 75
+      }
+    ]
+  },
+  "input_sha256": {
+    "config": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "forecast_history": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "load": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "prices": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "pv": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "pv_orientations": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  },
+  "months": {
+    "current_dp": [
+      {
+        "days": 29,
+        "month_index": 1,
+        "net_eur": 34.75
+      },
+      {
+        "days": 30,
+        "month_index": 2,
+        "net_eur": 34.0
+      },
+      {
+        "days": 28,
+        "month_index": 3,
+        "net_eur": 33.25
+      },
+      {
+        "days": 29,
+        "month_index": 4,
+        "net_eur": 38.5
+      },
+      {
+        "days": 30,
+        "month_index": 5,
+        "net_eur": 37.75
+      },
+      {
+        "days": 28,
+        "month_index": 6,
+        "net_eur": 37.0
+      },
+      {
+        "days": 29,
+        "month_index": 7,
+        "net_eur": 36.25
+      },
+      {
+        "days": 30,
+        "month_index": 8,
+        "net_eur": 41.5
+      },
+      {
+        "days": 28,
+        "month_index": 9,
+        "net_eur": 40.75
+      },
+      {
+        "days": 29,
+        "month_index": 10,
+        "net_eur": 40.0
+      },
+      {
+        "days": 30,
+        "month_index": 11,
+        "net_eur": 39.25
+      },
+      {
+        "days": 28,
+        "month_index": 12,
+        "net_eur": 44.5
+      }
+    ],
+    "ems_lp": [
+      {
+        "days": 29,
+        "month_index": 1,
+        "net_eur": 32.25
+      },
+      {
+        "days": 30,
+        "month_index": 2,
+        "net_eur": 31.5
+      },
+      {
+        "days": 28,
+        "month_index": 3,
+        "net_eur": 30.75
+      },
+      {
+        "days": 29,
+        "month_index": 4,
+        "net_eur": 36.0
+      },
+      {
+        "days": 30,
+        "month_index": 5,
+        "net_eur": 35.25
+      },
+      {
+        "days": 28,
+        "month_index": 6,
+        "net_eur": 34.5
+      },
+      {
+        "days": 29,
+        "month_index": 7,
+        "net_eur": 33.75
+      },
+      {
+        "days": 30,
+        "month_index": 8,
+        "net_eur": 39.0
+      },
+      {
+        "days": 28,
+        "month_index": 9,
+        "net_eur": 38.25
+      },
+      {
+        "days": 29,
+        "month_index": 10,
+        "net_eur": 37.5
+      },
+      {
+        "days": 30,
+        "month_index": 11,
+        "net_eur": 36.75
+      },
+      {
+        "days": 28,
+        "month_index": 12,
+        "net_eur": 42.0
+      }
+    ],
+    "self_consumption": [
+      {
+        "days": 29,
+        "month_index": 1,
+        "net_eur": 40.5
+      },
+      {
+        "days": 30,
+        "month_index": 2,
+        "net_eur": 39.75
+      },
+      {
+        "days": 28,
+        "month_index": 3,
+        "net_eur": 39.0
+      },
+      {
+        "days": 29,
+        "month_index": 4,
+        "net_eur": 44.25
+      },
+      {
+        "days": 30,
+        "month_index": 5,
+        "net_eur": 43.5
+      },
+      {
+        "days": 28,
+        "month_index": 6,
+        "net_eur": 42.75
+      },
+      {
+        "days": 29,
+        "month_index": 7,
+        "net_eur": 42.0
+      },
+      {
+        "days": 30,
+        "month_index": 8,
+        "net_eur": 47.25
+      },
+      {
+        "days": 28,
+        "month_index": 9,
+        "net_eur": 46.5
+      },
+      {
+        "days": 29,
+        "month_index": 10,
+        "net_eur": 45.75
+      },
+      {
+        "days": 30,
+        "month_index": 11,
+        "net_eur": 45.0
+      },
+      {
+        "days": 28,
+        "month_index": 12,
+        "net_eur": 50.25
+      }
+    ]
+  },
+  "schema_version": 2,
+  "seed": 42,
+  "strategies": {
+    "current_dp": {
+      "end_soc_kwh": 5.5,
+      "pessimistic_delta_eur": 9.25,
+      "soc_adjusted_total_eur": 425.75,
+      "total_eur": 431.2
+    },
+    "ems_lp": {
+      "end_soc_kwh": 6.25,
+      "lp_objective_eur": 398.7654,
+      "pessimistic_delta_eur": 8.5,
+      "soc_adjusted_total_eur": 405.1234,
+      "total_eur": 412.3456
+    },
+    "self_consumption": {
+      "end_soc_kwh": 4.0,
+      "pessimistic_delta_eur": 12.0,
+      "soc_adjusted_total_eur": 489.1,
+      "total_eur": 498.6
+    }
+  }
+}

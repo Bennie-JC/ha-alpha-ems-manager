@@ -1,0 +1,49 @@
+{
+  "rows": [
+    {
+      "day": "2025-01-15",
+      "bucket_kwh": 0.1,
+      "no_battery_eur": 2.0942716145159626,
+      "lp_eur": 1.285068270214393,
+      "dp_eur": 1.4308981520509432,
+      "dp_plan_cost_eur": 1.4308981520509436,
+      "dp_end_soc_kwh": 4.4,
+      "gap_eur": 0.1458298818365502,
+      "gap_pct_of_lp_savings": 18.021413636447246
+    },
+    {
+      "day": "2025-04-10",
+      "bucket_kwh": 0.1,
+      "no_battery_eur": 1.1861480009136542,
+      "lp_eur": 0.4653678486991253,
+      "dp_eur": 0.5891136890094981,
+      "dp_plan_cost_eur": 0.5891136890094978,
+      "dp_end_soc_kwh": 4.4,
+      "gap_eur": 0.12374584031037283,
+      "gap_pct_of_lp_savings": 17.16831962286634
+    },
+    {
+      "day": "2025-06-18",
+      "bucket_kwh": 0.1,
+      "no_battery_eur": -0.8012342332769493,
+      "lp_eur": -1.8182300630632755,
+      "dp_eur": -1.7543529296582643,
+      "dp_plan_cost_eur": -1.7528191828173356,
+      "dp_end_soc_kwh": 4.4,
+      "gap_eur": 0.06387713340501122,
+      "gap_pct_of_lp_savings": 6.280963159743929
+    },
+    {
+      "day": "2025-10-08",
+      "bucket_kwh": 0.1,
+      "no_battery_eur": 0.8101885536615887,
+      "lp_eur": -0.08310954188995076,
+      "dp_eur": 0.034816058217487955,
+      "dp_plan_cost_eur": 0.03481605821748793,
+      "dp_end_soc_kwh": 4.4,
+      "gap_eur": 0.11792560010743872,
+      "gap_pct_of_lp_savings": 13.201147600637071
+    }
+  ],
+  "external_files_sha256": "none"
+}

@@ -774,6 +774,10 @@ def test_four_solves_still_fit_the_refresh_budget() -> None:
     pressure; the bound is loose enough to absorb that and tight enough that
     doubling the work fails.
 
+    The bound is 20 seconds because the self-hosted CI pool is slower per core:
+    beside the other heavy tests on its 4-CPU runners, four solves take about 15
+    seconds of processor time, so doubling the work (about 30 seconds) still fails.
+
     The count is asserted separately, and that is the part with no tolerance at
     all: four solves, not five. A stopwatch cannot tell you a solve was added --
     ``solve_count`` can.
@@ -789,7 +793,7 @@ def test_four_solves_still_fit_the_refresh_budget() -> None:
 
     assert outcome.desired.intervals_evaluated == 96
     assert outcome.solve_count == 4, outcome.solve_count
-    assert elapsed_ms < 15000.0, (
+    assert elapsed_ms < 20000.0, (
         f"four solves took {elapsed_ms:.0f} ms of processor time"
     )
 

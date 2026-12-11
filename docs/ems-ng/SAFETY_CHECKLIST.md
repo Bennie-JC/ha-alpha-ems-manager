@@ -1,0 +1,123 @@
+# EMS-NG safety checklist
+
+This checklist lists every write-like call in `custom_components/alpha_ems_manager/`.
+`tests/test_ems_write_sites.py` scans the package by AST, by called attribute
+name, and fails when a site is missing from the block below or when a block
+entry has no site. An issue that adds a write site updates the block in the
+same pull request.
+
+Classes: `service` = `async_call`; `storage` = `async_save`, `async_delay_save`,
+`async_remove`; `config` = `async_update_entry`; `event` = `async_fire`.
+`async_write_ha_state` only publishes entity state and is excluded.
+Ids are `path::function::callname`; the scan classifies by name, so a
+harmless method that shares a name is listed too and its guard says so.
+
+## 1. Write sites
+
+Each line of the block is `id class guard`. The guard column says what stands
+between the call and the effect. Who may call: only the code path named in the
+id. Behaviour in shadow mode: no `service` site runs; the other classes keep
+their ordinary behaviour (learned state, logbook entries) and never touch the
+inverter.
+
+<!-- write-sites
+__init__.py::_migrate_2_1_to_2_2::async_update_entry config one-off options schema migration at setup; touches options only
+__init__.py::async_remove_entry::async_remove storage runs only when the user removes the config entry; deletes our own stores
+alphaess_adapter.py::async_execute::async_call service the only inverter write; capability check, executable-set check and dispatch value check refuse first
+easee_write.py::async_write_ev_limit::async_call service the only EV charger write, one literal call, payload carries time_to_live (EV_WRITE_TIME_TO_LIVE_MINUTES); needs release constant EV_CONTROL_EXECUTION_AVAILABLE (shipped false), option ev_control_enabled (default off) and control mode active; refuses while the battery owner is not automatic; writes on change only; yields for 4 h when the limit was changed externally; fails closed when the limit cannot be read
+boiler_write.py::async_write_boiler_setpoint::async_call service the only boiler write, one literal call to the water heater set-temperature service; needs release constant BOILER_CONTROL_EXECUTION_AVAILABLE (shipped false), option boiler_control_enabled (default off) and control mode active; writes on change only
+airco_write.py::async_write_airco_setpoint::async_call service the only airco write, one literal call to the climate set-temperature service; needs release constant AIRCO_CONTROL_EXECUTION_AVAILABLE (shipped false), option airco_control_enabled (default off) and control mode active; writes on change only; yields to an external change
+coordinator.py::AlphaEmsCoordinator._async_store_site_selection::async_update_entry config stores the chosen site in options; no actuator effect
+coordinator.py::AlphaEmsCoordinator._fire_lifecycle::async_fire event campaign lifecycle event on the bus; informational only
+ems_runtime/learned.py::persist_learned::async_save storage hands the learned state to our own learned-state store (delayed save); no actuator effect
+ems_runtime/learned.py::learn_battery::async_save storage schedules a delayed write of the learned battery estimate in our own learned-state store; no actuator effect
+ems_ledger_store.py::LedgerStore.async_flush::async_save storage writes our own weekly-ledger store on unload; no actuator effect
+ems_ledger_store.py::LedgerStore.async_remove::async_remove storage method sharing the name; deletes our own weekly-ledger store on entry removal
+ems_ledger_store.py::LedgerStore.schedule_save::async_delay_save storage delayed write of our own weekly-ledger store
+ems_store.py::EmsLearnedStore.async_flush::async_save storage writes our own learned-state store; no actuator effect
+ems_store.py::EmsLearnedStore.async_remove::async_remove storage method sharing the name; deletes our own store on entry removal
+ems_runner.py::ShadowRunner._persist_ev_write::async_save storage hands the last written EV limit to our own EV write-state store; no actuator effect, the charger is not called
+ems_store.py::EvWriteStore.async_remove::async_remove storage method sharing the name; deletes our own EV write-state store on entry removal
+ems_store.py::EvWriteStore.async_save::async_save storage writes our own last-written EV limit store; restoring it never writes to the charger
+ems_store.py::EmsLearnedStore.async_save::async_delay_save storage delayed write of our own learned-state store
+history_store.py::ForecastHistoryStore.async_drop_empty_months::async_remove storage deletes empty history partitions of our own store
+history_store.py::ForecastHistoryStore.async_remove::async_remove storage deletes our own history store on entry removal
+history_store.py::ForecastHistoryStore.async_save_now::async_save storage immediate write of our own history store
+history_store.py::ForecastHistoryStore.schedule_save::async_delay_save storage delayed write of our own history store
+sensor.py::AlphaEmsSensor._file_activity::async_fire event logbook entry only; informational
+services.py::async_unregister_services::async_remove storage unregisters our own two services (hass.services.async_remove) with the last entry; no store or actuator effect
+solcast_source.py::read_facts::async_call service read-only query action with return_response; no state change
+solcast_source.py::read_forecast::async_call service read-only query action with return_response; no state change
+storage.py::LearningStore.async_remove::async_remove storage method sharing the name; deletes our own store on entry removal
+storage.py::LearningStore.async_save_now::async_save storage immediate write of our own learning store
+storage.py::LearningStore.schedule_save::async_delay_save storage delayed write of our own learning store
+weather_source.py::_get_forecasts::async_call service read-only query action with return_response; no state change; only the weather domain and get_forecasts
+-->
+
+`ems/`, `ems_runtime/` and `ems_runner.py` have no `service` site. A `Store` import is allowed
+only in `storage.py`, `history_store.py`, `ems_store.py` and `ems_ledger_store.py`.
+
+## 2. Default-off flags
+
+- Steering defaults to `legacy_dp`; the LP path (`ems_lp`) is opt-in.
+- Shadow mode plans and compares only; it never reaches the adapter.
+- The EV charger write path (`easee_write.py`) is off by default and has three
+  gates that must all hold: the release constant `EV_CONTROL_EXECUTION_AVAILABLE`
+  (shipped false), the option `ev_control_enabled` (default false) and control
+  mode `active`. It sends one literal service call, `easee.set_circuit_dynamic_limit`,
+  with the keys `device_id`, `current_p1`, `current_p2`, `current_p3`, only when
+  the limit changed. Options: `ev_charger_device` (device id of the charger, no
+  default, nothing is sent without it) and `ev_max_current_a` (default 16 A, the
+  per-phase ceiling). The owner confirms the service contract before any live use.
+- The boiler write path (`boiler_write.py`) is off by default and has the same
+  three gates: the release constant `BOILER_CONTROL_EXECUTION_AVAILABLE` (shipped
+  false), the option `boiler_control_enabled` (default false) and control mode
+  `active`. It sends one literal service call, `water_heater.set_temperature`,
+  with the keys `device_id` and `temperature`, only when the setpoint changed.
+  Without a fresh intent for one hour it falls back to the owner's base setpoint.
+  Option: `boiler_device` (device id, no default, nothing is sent without it).
+  The owner confirms the service contract before any live use.
+- The airco write path (`airco_write.py`) is off by default and has the same
+  three gates: the release constant `AIRCO_CONTROL_EXECUTION_AVAILABLE` (shipped
+  false), the option `airco_control_enabled` (default false) and control mode
+  `active`. It sends one literal service call, `climate.set_temperature`, with
+  the keys `device_id` and `temperature` (plus `hvac_mode` for a heat or cool
+  intent), only when the value changed, and yields to an external change.
+  Without a fresh intent for one hour it falls back to the base setpoint.
+  Option: `airco_device` (device id, no default, nothing is sent without it).
+  The owner confirms the service contract and the `hvac_mode` semantics of the
+  unit before any live use.
+
+- The start gate `authorize_start` refuses beginning or continuing a battery run
+  (`owner_not_automatic`) while the battery owner is anything other than
+  `automatic`; stops, resets and marker releases stay allowed.
+
+## 3. Shadow guarantees
+
+- Shadow mode performs zero actuator writes: the only `service` sites that can
+  change anything are the adapter and the gated EV write path, and neither sends
+  in shadow mode.
+- The existing guards in `tests/test_phase_four_boundaries.py`,
+  `tests/test_capability_mutations.py` and `tests/test_safe_discharge_clamp.py`
+  pin the set of modules that call services.
+
+## 4. Fallback chain
+
+LP, then DP, then the inverter's own mode.
+
+- LP steering goes through the existing admission path; it may write only
+  what the adapter lets through.
+- DP is the legacy planner; it writes through the same adapter.
+- The inverter's own mode needs no write from us; on failure we stop writing.
+
+## 5. Privacy guards
+
+- No household data in the repository, raw or derived; the repository is public.
+- Private runs read their input from outside the repository and the twin
+  output guard rejects entity-like strings and oversized output.
+- Calibration and private data are never committed (lesson fd8e09e5).
+- This checklist names no entity ids; a test enforces it.
+
+## 6. Release gate
+
+A merge to `main` happens only after the director has explicitly approved it. Nothing from the program branch merges to `main` automatically.

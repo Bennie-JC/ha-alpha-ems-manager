@@ -1,0 +1,664 @@
+"""Live steering: the LP feeds the legacy admission path and nothing else."""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+from datetime import datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from custom_components.alpha_ems_manager import coordinator as coord_mod
+from custom_components.alpha_ems_manager import ems_runner
+from custom_components.alpha_ems_manager.const import (
+    CONF_STEERING,
+    CONTROL_EXECUTABLE_DISPATCH_MODES,
+    CONTROL_MODE_OFF,
+    CONTROL_MODE_SHADOW,
+    STEERING_ALPHAESS_OWN,
+    STEERING_EMS_LP,
+    STEERING_LEGACY_DP,
+)
+from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+from custom_components.alpha_ems_manager.economic import execution_revision
+from custom_components.alpha_ems_manager.ems.optimizer.result import (
+    PlanResult,
+    StepPlan,
+)
+from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
+from custom_components.alpha_ems_manager.execution import admit_plan, parse_target
+from custom_components.alpha_ems_manager.safety import authorize_start
+
+TZ = ZoneInfo("Europe/Amsterdam")
+NOW = datetime(2027, 1, 5, 10, 7, tzinfo=TZ)
+PKG = Path(coord_mod.__file__).parent
+LEGACY = (
+    {
+        "plan_id": "legacy-1",
+        "intent": "grid_charge",
+        "window_start": "2027-01-05T09:00:00+01:00",
+        "window_end": "2027-01-05T11:00:00+01:00",
+        "battery_target_kwh": 1.5,
+        "revision": 3,
+        "quarter_schedule": [],
+    },
+)
+
+
+def _step(i: int, charge: float = 0.0, discharge: float = 0.0) -> StepPlan:
+    return StepPlan(
+        step=i,
+        import_kwh=charge,
+        export_kwh=0.0,
+        charge_ac_kwh=charge,
+        discharge_ac_kwh=discharge,
+        pv_used_kwh=0.0,
+        curtailed_kwh=0.0,
+        spill_kwh=0.0,
+        soc_kwh=5.0,
+        stored_energy_value_eur_kwh=0.0,
+    )
+
+
+def _export_step(i: int, discharge: float, export: float) -> StepPlan:
+    return StepPlan(
+        step=i,
+        import_kwh=0.0,
+        export_kwh=export,
+        charge_ac_kwh=0.0,
+        discharge_ac_kwh=discharge,
+        pv_used_kwh=0.0,
+        curtailed_kwh=0.0,
+        spill_kwh=0.0,
+        soc_kwh=5.0,
+        stored_energy_value_eur_kwh=0.0,
+    )
+
+
+def _outcome(steps, status="ok") -> PlannerOutcome:
+    plan = PlanResult(
+        status="optimal",
+        objective_eur=0.0,
+        breakdown=None,
+        steps=tuple(steps),
+        end_soc_kwh=5.0,
+        curtailed_kwh=0.0,
+        forced_spill_kwh=0.0,
+    )
+    return PlannerOutcome(plan=plan, status=status, solve_ms=5.0, trigger="x")
+
+
+CHARGING = _outcome([_step(0, 0.5), _step(1, 0.5), _step(2), _step(3, 0.4)])
+
+
+def _select(steering, outcome, legacy=LEGACY, selector=None, **kw):
+    selector = selector or ems_runner.LiveSelector()
+    out = selector.select(steering, outcome, legacy, NOW, **kw)
+    return selector, out
+
+
+def test_legacy_steering_publishes_the_legacy_targets_unchanged():
+    selector, out = _select(STEERING_LEGACY_DP, CHARGING)
+    assert out is LEGACY
+    assert repr(out) == repr(LEGACY)
+    assert selector.source == "dp"
+    # Steering to the AlphaESS own mode admits nothing new (issue #52).
+    selector, out = _select(STEERING_ALPHAESS_OWN, CHARGING)
+    assert out == () and selector.own_mode_active
+
+
+def test_ok_lp_is_admitted_from_the_lp_rows():
+    selector, out = _select(
+        STEERING_EMS_LP, CHARGING, revision=execution_revision, previous={}
+    )
+    assert selector.source == "lp" and len(out) == 1
+    target = parse_target(out[0])
+    assert target is not None and target.revision == 1
+    plan = admit_plan(target, run=None, now=NOW)
+    assert plan is not None
+    charge = [r for r in plan.rows if r.not_executable is None and r.battery_kwh > 0]
+    assert [round(r.battery_kwh, 3) for r in charge] == [0.5, 0.5, 0.4]
+    # The idle quarter inside the window stays a row, but never a command.
+    assert any(r.battery_kwh == 0 for r in plan.rows)
+    assert plan.rows[0].start == NOW.replace(minute=0, second=0, microsecond=0)
+
+
+def test_charge_target_marks_export_rows_not_executable():
+    from custom_components.alpha_ems_manager.ems.execution.translate import (
+        OTHER_INTENT,
+        plan_to_quarter_rows,
+    )
+
+    outcome = _outcome([_step(0, 0.5), _export_step(1, 1.0, 0.8), _step(2, 0.5)])
+    rows = plan_to_quarter_rows(outcome.plan, NOW)
+    assert rows[1].not_executable is None  # executable as a row on its own
+    target = ems_runner.lp_target(rows, NOW, 0.0)
+    assert target is not None
+    export_row = target["quarter_schedule"][1]
+    assert export_row["not_executable"] == OTHER_INTENT
+    parsed = parse_target(target)
+    assert parsed is not None
+    assert [r.executable for r in parsed.quarter_schedule] == [True, False, True]
+
+
+def test_dp_choice_and_errors_keep_the_legacy_targets():
+    failed = _outcome([_step(0, 0.5)], status="timeout")
+    for outcome in (failed, None):
+        selector, out = _select(STEERING_EMS_LP, outcome)
+        assert out is LEGACY and selector.source == "dp"
+    with patch.object(ems_runner, "plan_to_quarter_rows", side_effect=ValueError):
+        selector, out = _select(STEERING_EMS_LP, CHARGING)
+    assert out is LEGACY and selector.source == "dp"
+    assert selector.reason == "selector_error"
+
+
+def test_rest_plan_without_any_row_publishes_no_dp_target():
+    selector, out = _select(STEERING_EMS_LP, _outcome([_step(0), _step(1)]))
+    assert out == () and selector.source == "lp" and selector.chosen == "lp"
+
+
+def test_discharge_only_plan_publishes_no_dp_target():
+    selector, out = _select(STEERING_EMS_LP, _outcome([_step(0, discharge=0.5)]))
+    assert out == () and selector.source == "lp"
+
+
+def test_sub_minimum_charge_row_publishes_no_dp_target():
+    selector, out = _select(STEERING_EMS_LP, _outcome([_step(0, 0.01)]))
+    assert out == () and selector.source == "lp"
+
+
+def test_solver_rest_plan_publishes_no_dp_target():
+    from custom_components.alpha_ems_manager.ems.assets.battery import (
+        BatterySpec,
+        EfficiencyBand,
+    )
+    from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
+    from custom_components.alpha_ems_manager.ems.execution.translate import (
+        ACTION_CHARGE,
+        plan_to_quarter_rows,
+    )
+    from custom_components.alpha_ems_manager.ems.optimizer import Problem
+    from custom_components.alpha_ems_manager.ems.optimizer.result import solve_plan
+
+    problem = Problem(
+        steps=4,
+        step_h=1.0,
+        import_price=[0.20] * 4,
+        export_price=[0.0] * 4,
+        load_kwh=[0.0] * 4,
+        pv_kwh=[0.0] * 4,
+        battery=BatterySpec(
+            capacity_kwh=10.0,
+            min_soc_frac=0.0,
+            max_soc_frac=1.0,
+            bands=(EfficiencyBand(5.0, 0.9, 0.9),),
+            wear_eur_per_dc_kwh=0.0,
+        ),
+        inverter=InverterSpec(max_ac_kw=10.0, curtail_supported=False),
+        soc0_kwh=0.0,
+    )
+    plan = solve_plan(problem)
+    rows = plan_to_quarter_rows(plan, NOW, True)
+    assert not [r for r in rows if r.action == ACTION_CHARGE]
+    outcome = PlannerOutcome(plan=plan, status="ok", solve_ms=5.0, trigger="x")
+    selector, out = _select(STEERING_EMS_LP, outcome)
+    assert out == () and selector.source == "lp"
+
+
+def test_no_legacy_plan_and_a_bad_lp_means_no_lp_steering():
+    selector, out = _select(STEERING_EMS_LP, _outcome([_step(0, 0.5)], "error"), ())
+    # Nothing to fall back on: the chain ends at the AlphaESS own mode.
+    assert out == () and selector.source == "alphaess_own"
+    assert selector.own_mode_active
+
+
+def _coord(steering, outcome):
+    coord = AlphaEmsCoordinator.__new__(AlphaEmsCoordinator)
+    coord.entry = SimpleNamespace(options={CONF_STEERING: steering})
+    coord.config = SimpleNamespace(
+        battery_capacity_kwh=10.0,
+        battery_min_soc_percent=10.0,
+        allow_grid_charging=True,
+    )
+    coord.ems_live = ems_runner.LiveSelector()
+    coord.ems_fallback_notices = ems_runner.FallbackNotices()
+    coord.hass = MagicMock()
+    coord.ems_shadow = SimpleNamespace(async_run=AsyncMock(return_value=outcome))
+    coord._execution_revisions = {}
+    coord.execution_targets = ()
+    coord._lp_ran_this_refresh = False
+    return coord
+
+
+def test_coordinator_hook_legacy_does_not_even_plan():
+    coord = _coord(STEERING_LEGACY_DP, CHARGING)
+    out = asyncio.run(coord._async_live_targets(LEGACY, NOW, MagicMock()))
+    assert out is LEGACY
+    coord.ems_shadow.async_run.assert_not_called()
+    assert coord._lp_ran_this_refresh is False
+
+
+def test_coordinator_hook_lp_and_failure_paths():
+    coord = _coord(STEERING_EMS_LP, CHARGING)
+    out = asyncio.run(coord._async_live_targets(LEGACY, NOW, MagicMock()))
+    assert out != LEGACY and out[0]["plan_source"] == "lp"
+    assert coord.ems_live.source == "lp" and coord._lp_ran_this_refresh is True
+    assert out[0]["reserve_floor_kwh"] == 1.0
+    # Exceptions anywhere (here: the config) keep the legacy targets.
+    coord.config = None
+    out = asyncio.run(coord._async_live_targets(LEGACY, NOW, MagicMock()))
+    assert out is LEGACY
+
+
+@pytest.mark.parametrize("mode", [CONTROL_MODE_OFF, CONTROL_MODE_SHADOW])
+def test_control_mode_off_or_shadow_authorizes_nothing_with_lp_steering(mode):
+    _, out = _select(STEERING_EMS_LP, CHARGING)
+    target = parse_target(out[0])
+    planned = len([r for r in target.quarter_schedule if r.battery_kwh > 0])
+    decision = authorize_start(
+        SimpleNamespace(safe=True, inhibit_reason=None),
+        SimpleNamespace(mode=mode, execution_enabled=True),
+        commands_planned=planned,
+        starts_or_increases=True,
+        action="charge",
+        intent=target.intent,
+    )
+    assert decision.authorized is False
+    coord = AlphaEmsCoordinator.__new__(AlphaEmsCoordinator)
+    execute = AsyncMock()
+    with patch.object(coord_mod, "async_execute", execute):
+        asyncio.run(coord._async_dispatch({"authorization": decision.as_dict()}, NOW))
+    execute.assert_not_called()
+
+
+def test_the_only_executable_dispatch_mode_is_two():
+    assert frozenset({2}) == CONTROL_EXECUTABLE_DISPATCH_MODES
+    _, out = _select(STEERING_EMS_LP, CHARGING)
+    assert not any("mode" in key for key in out[0])
+    assert all("mode" not in row for row in out[0]["quarter_schedule"])
+
+
+def _enclosing_calls(source: str, names: set[str]) -> set[tuple[str, str | None]]:
+    found: set[tuple[str, str | None]] = set()
+
+    def walk(node: ast.AST, current: str | None) -> None:
+        for child in ast.iter_child_nodes(node):
+            nxt = (
+                child.name
+                if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef)
+                else current
+            )
+            if isinstance(child, ast.Call):
+                f = child.func
+                name = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
+                if name in names:
+                    found.add((name, current))
+            walk(child, nxt)
+
+    walk(ast.parse(source), None)
+    return found
+
+
+def test_coordinator_write_call_sites_are_unchanged():
+    found = _enclosing_calls(
+        (PKG / "coordinator.py").read_text(), {"async_execute", "_async_send_locked"}
+    )
+    assert {c for n, c in found if n == "async_execute"} == {
+        "_async_dispatch",
+        "_async_send_locked",
+    }
+    assert {c for n, c in found if n == "_async_send_locked"} == {
+        "_async_correct_setpoint",
+        "_async_emergency_self_stop",
+        "_async_hold_at_zero",
+        "_async_stop_dispatch",
+    }
+    # The live hook itself reaches no write at all.
+    assert not any(c == "_async_live_targets" for _, c in found)
+
+
+def test_runner_imports_nothing_that_can_write():
+    forbidden = {"dispatch", "alphaess_adapter", "control"}
+    for node in ast.walk(ast.parse((PKG / "ems_runner.py").read_text())):
+        if isinstance(node, ast.ImportFrom):
+            names = set((node.module or "").split(".")) | {a.name for a in node.names}
+            assert not names & forbidden, ast.unparse(node)
+        elif isinstance(node, ast.Import):
+            for a in node.names:
+                assert not set(a.name.split(".")) & forbidden
+
+
+def test_live_hook_sits_between_target_build_and_control_report():
+    src = (PKG / "coordinator.py").read_text()
+    assert (
+        src.index("self.execution_targets = self._execution_targets(")
+        < src.index("await self._async_live_targets(")
+        < src.index("control = self._build_control_report_safely(")
+    )
+
+
+# --- Idle reuse of the last good plan (issue #318) ---------------------------
+
+
+def _solved_outcome(status="ok") -> PlannerOutcome:
+    from custom_components.alpha_ems_manager.ems.assets.battery import (
+        BatterySpec,
+        EfficiencyBand,
+    )
+    from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
+    from custom_components.alpha_ems_manager.ems.optimizer import Problem
+    from custom_components.alpha_ems_manager.ems.optimizer.result import solve_plan
+
+    # Invented values: a cheap first hour, an expensive second one.
+    problem = Problem(
+        steps=8,
+        step_h=0.25,
+        import_price=[0.05] * 4 + [0.50] * 4,
+        export_price=[0.0] * 8,
+        load_kwh=[0.0] * 4 + [0.5] * 4,
+        pv_kwh=[0.0] * 8,
+        battery=BatterySpec(
+            capacity_kwh=10.0,
+            min_soc_frac=0.0,
+            max_soc_frac=1.0,
+            bands=(EfficiencyBand(5.0, 0.9, 0.9),),
+            wear_eur_per_dc_kwh=0.0,
+        ),
+        inverter=InverterSpec(max_ac_kw=10.0, curtail_supported=False),
+        soc0_kwh=0.0,
+    )
+    plan = solve_plan(problem)
+    return PlannerOutcome(plan=plan, status=status, solve_ms=5.0, trigger="x")
+
+
+IDLE = PlannerOutcome(plan=None, status="idle", solve_ms=0.0, trigger="x")
+
+
+def _at(selector, outcome, minutes, **kw):
+    now = NOW + timedelta(minutes=minutes)
+    out = selector.select(STEERING_EMS_LP, outcome, LEGACY, now, **kw)
+    return now, out
+
+
+def _charge_rows(target, now):
+    plan = admit_plan(parse_target(target), run=None, now=now)
+    assert plan is not None
+    return [r for r in plan.rows if r.not_executable is None and r.battery_kwh > 0]
+
+
+def test_idle_refresh_reuses_last_ok_plan():
+    ok = _solved_outcome()
+    selector = ems_runner.LiveSelector()
+    now0, first = _at(selector, ok, 0)
+    assert selector.source == "lp" and len(first) == 1
+    now1, second = _at(selector, IDLE, 15)
+    assert selector.source == "lp" and len(second) == 1
+    rows0 = _charge_rows(first[0], now0)
+    rows1 = _charge_rows(second[0], now1)
+    assert rows1
+    assert [r.start for r in rows1] == [r.start for r in rows0 if r.end > now1]
+    assert [round(r.battery_kwh, 3) for r in rows1] == [
+        round(r.battery_kwh, 3) for r in rows0 if r.end > now1
+    ]
+
+
+def test_idle_reuse_keeps_rows_anchored_to_the_solve_time():
+    selector = ems_runner.LiveSelector()
+    base = NOW.replace(minute=0, second=0, microsecond=0)
+    _at(selector, _solved_outcome(), 0)
+    now, out = _at(selector, IDLE, 15)
+    schedule = out[0]["quarter_schedule"]
+    starts = [datetime.fromisoformat(r["start"]) for r in schedule]
+    assert starts and all(
+        (s - base) % timedelta(minutes=15) == timedelta(0) for s in starts
+    )
+    assert starts[0] >= base
+    assert all(datetime.fromisoformat(r["end"]) > now for r in schedule)
+
+
+def test_idle_reuse_keeps_the_campaign_id():
+    selector = ems_runner.LiveSelector()
+    # Solve 1 quarter ahead of the plan start so charging is still in the future.
+    _, first = _at(selector, _solved_outcome(), 0)
+    _, second = _at(selector, IDLE, 1)
+    assert first[0]["campaign_id"] == second[0]["campaign_id"]
+
+
+def test_idle_refresh_drops_plan_when_stale():
+    selector = ems_runner.LiveSelector()
+    _at(selector, _solved_outcome(), 0)
+    _, out = _at(selector, IDLE, 31)
+    assert out is LEGACY and selector.source == "dp"
+
+
+def test_error_does_not_extend_last_ok_plan():
+    selector = ems_runner.LiveSelector()
+    _at(selector, _solved_outcome(), 0)
+    _at(selector, _outcome([_step(0, 0.5)], "timeout"), 5)
+    _, out = _at(selector, IDLE, 10)
+    assert out is LEGACY and selector.source == "dp"
+
+
+def _export_problem(export_price: float, evening_load: float = 0.0, soc0: float = 5.0):
+    from custom_components.alpha_ems_manager.ems.assets.battery import (
+        BatterySpec,
+        EfficiencyBand,
+    )
+    from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
+    from custom_components.alpha_ems_manager.ems.optimizer import Problem
+
+    # Invented values: cheap early quarters, a high evening export price.
+    return Problem(
+        steps=8,
+        step_h=0.25,
+        import_price=[0.05] * 4 + [1.20] * 4,
+        export_price=[0.0] * 4 + [export_price] * 4,
+        load_kwh=[0.0] * 4 + [evening_load] * 4,
+        pv_kwh=[0.0] * 8,
+        battery=BatterySpec(
+            capacity_kwh=10.0,
+            min_soc_frac=0.0,
+            max_soc_frac=1.0,
+            bands=(EfficiencyBand(5.0, 0.9, 0.9),),
+            wear_eur_per_dc_kwh=0.0,
+        ),
+        inverter=InverterSpec(max_ac_kw=10.0, curtail_supported=False),
+        soc0_kwh=soc0,
+    )
+
+
+def _solved_rows(export_price: float, evening_load: float = 0.0, soc0: float = 5.0):
+    from custom_components.alpha_ems_manager.ems.execution.translate import (
+        plan_to_quarter_rows,
+    )
+    from custom_components.alpha_ems_manager.ems.optimizer.result import solve_plan
+
+    plan = solve_plan(_export_problem(export_price, evening_load, soc0))
+    return plan_to_quarter_rows(plan, NOW, True)
+
+
+def test_lp_export_target_parses_and_admits():
+    rows = _solved_rows(1.0)
+    target = ems_runner.lp_export_target(rows, NOW, 0.0)
+    assert target is not None and target["intent"] == "net_export"
+    parsed = parse_target(target)
+    assert parsed is not None
+    admitted = admit_plan(parsed, run=None, now=NOW)
+    assert admitted is not None and admitted.intent == "net_export"
+    export_rows = [r for r in admitted.rows if r.executable]
+    assert export_rows and all(r.grid_export_target_kwh > 0 for r in export_rows)
+    assert parsed.grid_target_kwh == pytest.approx(
+        sum(r.grid_export_target_kwh for r in export_rows)
+    )
+
+
+def test_lp_export_target_none_without_export():
+    rows = _solved_rows(0.0, 0.5, 0.0)
+    assert ems_runner.lp_export_target(rows, NOW, 0.0) is None
+
+
+def test_export_ids_are_distinct_and_charge_ids_unchanged():
+    import hashlib
+
+    rows = _solved_rows(1.0)
+    charge = ems_runner.lp_target(rows, NOW, 0.0)
+    export = ems_runner.lp_export_target(rows, NOW, 0.0)
+    assert export is not None
+    if charge is not None:
+        assert charge["plan_id"] != export["plan_id"]
+        assert charge["campaign_id"] != export["campaign_id"]
+    start = NOW.replace(minute=0, second=0, microsecond=0)
+    legacy = hashlib.sha256(f"lp|{start.isoformat()}".encode()).hexdigest()[:16]
+    assert ems_runner._lp_plan_id(start) == legacy
+    assert legacy == "0d8143d80ad44149"
+    assert ems_runner._lp_plan_id(start, "net_export") != legacy
+
+
+def test_export_target_schedule_has_only_export_rows_executable():
+    rows = _solved_rows(1.0)
+    target = ems_runner.lp_export_target(rows, NOW, 0.0)
+    assert target is not None
+    parsed = parse_target(target)
+    assert parsed is not None
+    by_start = {r.start.isoformat(): r for r in rows}
+    for q in parsed.quarter_schedule:
+        src = by_start[q.start.isoformat()]
+        assert q.executable == (src.action == "export" and not src.not_executable)
+    assert any(q.executable for q in parsed.quarter_schedule)
+
+
+def test_export_target_skips_modelled_price_quarters():
+    rows = _solved_rows(1.0)
+    export_starts = frozenset(r.start for r in rows if r.action == "export")
+    assert ems_runner.lp_export_target(rows, NOW, 0.0, export_starts) is None
+
+
+# --- Charge and export targets of one plan (issue #322) -----------------------
+
+
+def _both_outcome(export_price: float = 1.0, soc0: float = 0.0) -> PlannerOutcome:
+    from custom_components.alpha_ems_manager.ems.optimizer.result import solve_plan
+
+    plan = solve_plan(_export_problem(export_price, 0.0, soc0))
+    return PlannerOutcome(plan=plan, status="ok", solve_ms=5.0, trigger="x")
+
+
+def _select_both(outcome, **kw):
+    selector = ems_runner.LiveSelector()
+    out = selector.select(STEERING_EMS_LP, outcome, LEGACY, NOW, **kw)
+    return selector, out
+
+
+def test_select_publishes_charge_and_export_targets_from_one_solved_plan():
+    selector, out = _select_both(_both_outcome())
+    assert selector.source == "lp"
+    assert [t["intent"] for t in out] == ["grid_charge", "net_export"]
+    assert out[0]["plan_id"] != out[1]["plan_id"]
+
+
+def test_no_quarter_is_executable_in_both_targets():
+    _, out = _select_both(_both_outcome())
+    assert len(out) == 2
+    executable = [
+        {q["start"] for q in t["quarter_schedule"] if not q.get("not_executable")}
+        for t in out
+    ]
+    assert all(executable)
+    assert not executable[0] & executable[1]
+
+
+def test_target_revisions_are_stable_across_identical_refreshes():
+    outcome = _both_outcome()
+    selector = ems_runner.LiveSelector()
+    previous: dict = {}
+    for _ in range(2):
+        out = selector.select(
+            STEERING_EMS_LP,
+            outcome,
+            LEGACY,
+            NOW,
+            revision=execution_revision,
+            previous=previous,
+        )
+        assert [t["revision"] for t in out] == [1, 1]
+        previous = {t["plan_id"]: t for t in out}
+
+
+def test_export_only_plan_gives_one_export_target():
+    _, out = _select_both(_both_outcome(soc0=5.0), allow_grid_charging=False)
+    assert [t["intent"] for t in out] == ["net_export"]
+
+
+def test_rest_plan_with_neither_target_gives_an_empty_tuple():
+    selector, out = _select_both(_both_outcome(0.0, 0.0), allow_grid_charging=False)
+    assert out == () and selector.source == "lp"
+
+
+def _info_records(caplog):
+    return [
+        r
+        for r in caplog.records
+        if r.name == ems_runner.__name__ and r.levelname == "INFO"
+    ]
+
+
+def _timeout():
+    return _outcome([_step(0, 0.5)], status="timeout")
+
+
+def test_source_change_logs_one_info_line_with_reason(caplog):
+    from custom_components.alpha_ems_manager.ems.planner.fallback import (
+        FallbackReason,
+    )
+
+    selector, _ = _select(STEERING_EMS_LP, CHARGING)
+    assert selector.chosen == "lp"
+    with caplog.at_level("INFO", logger=ems_runner.__name__):
+        _select(STEERING_EMS_LP, _timeout(), selector=selector)
+    records = _info_records(caplog)
+    assert len(records) == 1
+    message = records[0].getMessage()
+    assert "lp -> dp" in message
+    assert f"reason={FallbackReason.LP_TIMEOUT.value}" in message
+    assert "ok_streak=" in message
+
+
+def test_no_log_when_source_is_unchanged(caplog):
+    selector = ems_runner.LiveSelector()
+    with caplog.at_level("INFO", logger=ems_runner.__name__):
+        for _ in range(3):
+            _select(STEERING_EMS_LP, CHARGING, selector=selector)
+    assert _info_records(caplog) == []
+
+
+def test_first_select_does_not_log(caplog):
+    with caplog.at_level("INFO", logger=ems_runner.__name__):
+        _select(STEERING_EMS_LP, _timeout())
+    assert _info_records(caplog) == []
+
+
+def test_flip_on_exception_and_early_return_logs_once(caplog):
+    # Exception path: lp -> dp through the selector_error fallback.
+    selector, _ = _select(STEERING_EMS_LP, CHARGING)
+    with (
+        caplog.at_level("INFO", logger=ems_runner.__name__),
+        patch.object(ems_runner, "plan_to_quarter_rows", side_effect=ValueError),
+    ):
+        _select(STEERING_EMS_LP, CHARGING, selector=selector)
+    records = _info_records(caplog)
+    assert len(records) == 1
+    assert "lp -> dp" in records[0].getMessage()
+    assert "reason=selector_error" in records[0].getMessage()
+    # Early return path: a steering switch to the AlphaESS own mode.
+    caplog.clear()
+    selector, _ = _select(STEERING_EMS_LP, CHARGING)
+    with caplog.at_level("INFO", logger=ems_runner.__name__):
+        _select(STEERING_ALPHAESS_OWN, CHARGING, selector=selector)
+        _select(STEERING_ALPHAESS_OWN, CHARGING, selector=selector)
+    records = _info_records(caplog)
+    assert len(records) == 1
+    assert "lp -> alphaess_own" in records[0].getMessage()

@@ -1,0 +1,23 @@
+{
+  "no_battery": {
+    "total_s": 0.11
+  },
+  "self_consumption": {
+    "total_s": 0.27
+  },
+  "ems_lp": {
+    "total_s": 303.06,
+    "solves": 34940,
+    "solve_time_s": 238.76
+  },
+  "ems_lp_pessimistic": {
+    "total_s": 357.56,
+    "solves": 34940,
+    "solve_time_s": 281.77
+  },
+  "perfect_foresight_lp": {
+    "total_s": 7.24,
+    "solves": 1,
+    "solve_time_s": 6.74
+  }
+}

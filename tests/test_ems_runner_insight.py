@@ -1,0 +1,310 @@
+"""The EMS runner populates ``coordinator.insight`` after every planner run."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from custom_components.alpha_ems_manager import ems_runner
+from custom_components.alpha_ems_manager.ems.insight.snapshot import build_snapshot
+from custom_components.alpha_ems_manager.ems.planner.loop import PlannerLoop
+from custom_components.alpha_ems_manager.ems_runtime.shadow import live_targets
+from custom_components.alpha_ems_manager.normalization import PowerFlows
+
+from .test_ems_shadow_runner import NOW, TZ, _coordinator, _view
+
+LEGACY = ({"plan_id": "legacy", "rows": []},)
+
+
+def _live_coordinator(steering: str, *, solver_available: bool = True):
+    coord = _coordinator()
+    coord.ems_shadow = ems_runner.ShadowRunner(
+        loop=PlannerLoop(
+            lambda p, s: __import__(
+                "custom_components.alpha_ems_manager.ems.optimizer.result",
+                fromlist=["solve_plan"],
+            ).solve_plan(p, time_limit_s=s),
+            10.0,
+            lambda: 0.0,
+            lambda: solver_available,
+        )
+    )
+    coord.entry = SimpleNamespace(options={"steering": steering})
+    coord._execution_revisions = {}
+    coord._sync_fallback_issues = MagicMock()
+    coord.config.battery_throughput_cost_eur_per_kwh = 0.0
+    coord.soc_kwh = 5.0
+    coord.read_flows = lambda: PowerFlows(
+        house_load_w=1000.0,
+        pv_w=0.0,
+        battery_charge_w=0.0,
+        battery_discharge_w=0.0,
+        grid_import_w=1000.0,
+        grid_export_w=0.0,
+    )
+    coord.ems_live = ems_runner.LiveSelector()
+    coord.insight = build_snapshot(
+        None,
+        plan_start=None,
+        step_h=0.25,
+        import_price_now=None,
+        export_price_now=None,
+        active_strategy="off",
+        fallback_reason=None,
+        solve_time_ms=None,
+        net_today_eur=None,
+        net_month_eur=None,
+    )
+    return coord
+
+
+def _cycle(coord, now=NOW, view=None):
+    view = view or _view()
+    asyncio.run(live_targets(coord, LEGACY, now, view))
+
+
+def test_before_any_run_the_insight_is_off_and_empty():
+    coord = _live_coordinator("ems_lp")
+    insight = coord.insight
+    assert insight.active_strategy == "off"
+    assert insight.plan_net_cost_eur is None
+    assert insight.net_today_eur is None and insight.net_month_eur is None
+
+
+def test_successful_lp_run_gives_lp_and_matches_build_snapshot():
+    coord = _live_coordinator("ems_lp")
+    _cycle(coord)
+    out = coord.ems_shadow.last_outcome
+    assert out is not None and out.plan is not None
+    insight = coord.insight
+    assert insight.active_strategy == "lp"
+    assert insight.fallback_reason is not None  # the chain's own reason
+    expected = build_snapshot(
+        out.plan,
+        plan_start=ems_runner._quarter_floor(NOW),
+        step_h=0.25,
+        import_price_now=0.3 + 0.001 * (40 % 10),
+        export_price_now=0.05,
+        active_strategy="lp",
+        fallback_reason=insight.fallback_reason,
+        solve_time_ms=out.solve_ms,
+        net_today_eur=None,
+        net_month_eur=None,
+    )
+    assert insight.plan_net_cost_eur == expected.plan_net_cost_eur
+    assert insight.plan_terminal_value_eur == expected.plan_terminal_value_eur
+    assert insight.plan_horizon_end == expected.plan_horizon_end
+    assert insight.solve_time_ms == out.solve_ms
+
+
+def test_no_solver_falls_back_to_dp_with_reason():
+    coord = _live_coordinator("ems_lp", solver_available=False)
+    _cycle(coord)
+    assert coord.insight.active_strategy == "dp"
+    assert coord.insight.fallback_reason == "no_solver"
+
+
+def test_alphaess_own_choice_gives_native():
+    coord = _live_coordinator("alphaess_own")
+    _cycle(coord)
+    assert coord.insight.active_strategy == "native"
+    assert coord.insight.fallback_reason == "steering_own"
+
+
+def test_legacy_steering_reports_dp():
+    coord = _live_coordinator("legacy_dp")
+    _cycle(coord)
+    assert coord.insight.active_strategy == "dp"
+
+
+def test_raising_runner_keeps_plan_fields_and_updates_strategy():
+    coord = _live_coordinator("ems_lp")
+    _cycle(coord)
+    before = coord.insight
+    assert before.plan_net_cost_eur is not None
+
+    async def broken(c, n, v):
+        raise RuntimeError("planner broke")
+
+    coord.ems_shadow = SimpleNamespace(async_run=broken)
+    targets = asyncio.run(
+        live_targets(coord, LEGACY, NOW + timedelta(minutes=15), _view())
+    )
+    assert targets == LEGACY
+    after = coord.insight
+    assert after.plan_net_cost_eur == before.plan_net_cost_eur
+    assert after.plan_horizon_end == before.plan_horizon_end
+    assert after.active_strategy == "dp"
+    assert after.fallback_reason == "runner_error"
+
+
+def test_runner_error_before_any_plan_does_not_crash():
+    coord = _live_coordinator("ems_lp")
+
+    async def broken(c, n, v):
+        raise RuntimeError("planner broke")
+
+    coord.ems_shadow = SimpleNamespace(async_run=broken)
+    _cycle(coord)
+    assert coord.insight.plan_net_cost_eur is None
+    assert coord.insight.active_strategy == "dp"
+
+
+def test_unreadable_flows_leave_totals_unknown_without_crashing():
+    coord = _live_coordinator("ems_lp")
+
+    def boom():
+        raise RuntimeError("no sensor")
+
+    coord.read_flows = boom
+    _cycle(coord)
+    assert coord.insight.net_today_eur is None
+    assert coord.insight.active_strategy == "lp"
+
+
+# -- net-return accumulator ------------------------------------------------
+
+
+def _flows(grid_w: float = 1000.0, discharge_w: float = 0.0):
+    """1 kW load, no PV; a discharging battery replaces the grid import."""
+    return PowerFlows(
+        house_load_w=1000.0,
+        pv_w=0.0,
+        battery_charge_w=0.0,
+        battery_discharge_w=discharge_w,
+        grid_import_w=grid_w,
+        grid_export_w=0.0,
+    )
+
+
+def _step(acc, now, flows):
+    return acc.add(now, flows, 5.0, (0.30, 0.05), TZ, 0.0)
+
+
+def test_first_sample_has_zero_totals_and_pv_saving_is_counted():
+    acc = ems_runner.NetReturnAccumulator()
+    t = datetime(2027, 1, 5, 10, 0, tzinfo=TZ)
+    assert _step(acc, t, _flows()) == (0.0, 0.0)
+    # 1 kW load fully covered by the battery for 15 min: saves 0.25 kWh * 0.30.
+    today, month = _step(acc, t + timedelta(minutes=15), _flows(0.0, 1000.0))
+    assert today == month
+    assert abs(today - 0.075) < 1e-9
+
+
+def test_accumulator_wear_matches_lp_rate():
+    acc = ems_runner.NetReturnAccumulator()
+    t = datetime(2027, 1, 5, 10, 0, tzinfo=TZ)
+    wear_dc = 0.08
+    # 1 kWh DC discharged in the step (4 kW for 15 min), no grid flow.
+    flows = PowerFlows(
+        house_load_w=4000.0,
+        pv_w=0.0,
+        battery_charge_w=0.0,
+        battery_discharge_w=4000.0,
+        grid_import_w=0.0,
+        grid_export_w=0.0,
+    )
+    acc.add(t, flows, 5.0, (0.0, 0.0), TZ, wear_dc)
+    today, _ = acc.add(t + timedelta(minutes=15), flows, 5.0, (0.0, 0.0), TZ, wear_dc)
+    assert today == pytest.approx(-wear_dc * 1.0)
+
+
+def test_net_totals_uses_the_problem_wear():
+    class Config:
+        def __getattr__(self, name):
+            raise AssertionError(f"config.{name} must not be read")
+
+    coord = MagicMock()
+    coord.config = Config()
+    coord.read_flows.return_value = _flows()
+    coord.soc_kwh = 5.0
+    runner = ems_runner.ShadowRunner.__new__(ems_runner.ShadowRunner)
+    runner.net_return = ems_runner.NetReturnAccumulator()
+    view = SimpleNamespace(tz=TZ)
+    t = datetime(2027, 1, 5, 10, 0, tzinfo=TZ)
+    runner._net_totals(coord, t, (0.0, 0.0), view, 0.08)
+    coord.read_flows.return_value = _flows(0.0, 4000.0)
+    today, _ = runner._net_totals(
+        coord, t + timedelta(minutes=15), (0.0, 0.0), view, 0.08
+    )
+    assert today == pytest.approx(-0.08 * 1.0)
+
+
+def test_today_resets_at_local_midnight_month_stays():
+    acc = ems_runner.NetReturnAccumulator()
+    t = datetime(2027, 1, 5, 23, 30, tzinfo=TZ)
+    _step(acc, t, _flows())
+    today, month = _step(acc, t + timedelta(minutes=15), _flows(0.0, 1000.0))
+    assert today > 0 and month == today
+    after_midnight = t + timedelta(minutes=45)  # 00:15 on the 6th
+    today2, month2 = _step(acc, after_midnight, _flows())
+    assert today2 == 0.0
+    assert abs(month2 - month) < 1e-9
+
+
+def test_month_resets_on_the_first_of_the_month():
+    acc = ems_runner.NetReturnAccumulator()
+    t = datetime(2027, 1, 31, 23, 30, tzinfo=TZ)
+    _step(acc, t, _flows())
+    _, month = _step(acc, t + timedelta(minutes=15), _flows(0.0, 1000.0))
+    assert month > 0
+    today, month2 = _step(acc, t + timedelta(minutes=45), _flows())
+    assert today == 0.0 and month2 == 0.0
+
+
+def test_local_midnight_uses_the_ha_timezone_not_utc():
+    acc = ems_runner.NetReturnAccumulator()
+    # 23:30 UTC on the 5th is already 00:30 on the 6th in Amsterdam.
+    t = datetime(2027, 1, 5, 22, 30, tzinfo=ZoneInfo("UTC"))
+    _step(acc, t, _flows())
+    today, _ = _step(acc, t + timedelta(minutes=15), _flows(0.0, 1000.0))
+    assert today > 0  # both samples are on local Jan 5 ... 23:30-23:45
+    today2, _ = _step(acc, t + timedelta(minutes=45), _flows())
+    assert today2 == 0.0  # 00:15 local on Jan 6
+
+
+def test_long_gap_and_missing_values_are_not_integrated():
+    acc = ems_runner.NetReturnAccumulator()
+    t = datetime(2027, 1, 5, 10, 0, tzinfo=TZ)
+    _step(acc, t, _flows())
+    gap = _step(acc, t + timedelta(hours=3), _flows(0.0, 1000.0))
+    assert gap == (0.0, 0.0)
+    missing = _step(acc, t + timedelta(hours=3, minutes=15), PowerFlows())
+    assert missing == (0.0, 0.0)
+
+
+def test_unknown_soc_gives_unknown_totals():
+    acc = ems_runner.NetReturnAccumulator()
+    t = datetime(2027, 1, 5, 10, 0, tzinfo=TZ)
+    assert acc.add(t, _flows(), None, (0.3, 0.05), TZ, 0.0) == (None, None)
+
+
+def _tariff_cfg(rules_from: str):
+    return SimpleNamespace(tariff_rules_from=rules_from)
+
+
+def test_missing_rules_warning_is_throttled_per_day(caplog, monkeypatch):
+    monkeypatch.setattr(ems_runner, "_tariff_warned_on", None)
+    day1 = datetime(2026, 12, 15, 10, 0, tzinfo=TZ)
+    with caplog.at_level("WARNING", logger=ems_runner.__name__):
+        ems_runner._warn_tariff_rules_missing(_tariff_cfg(""), day1, TZ)
+        ems_runner._warn_tariff_rules_missing(_tariff_cfg(""), day1, TZ)
+        assert len(caplog.records) == 1
+        ems_runner._warn_tariff_rules_missing(
+            _tariff_cfg(""), day1 + timedelta(days=1), TZ
+        )
+    assert len(caplog.records) == 2
+
+
+def test_no_warning_when_rules_from_is_set(caplog, monkeypatch):
+    monkeypatch.setattr(ems_runner, "_tariff_warned_on", None)
+    with caplog.at_level("WARNING", logger=ems_runner.__name__):
+        ems_runner._warn_tariff_rules_missing(
+            _tariff_cfg("2027-01-01"), datetime(2026, 12, 15, tzinfo=TZ), TZ
+        )
+    assert not caplog.records

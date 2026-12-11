@@ -35,6 +35,11 @@ from the *translated* name, so a translation key would hand a Dutch user
 ``sensor.alpha_ems_verwachte_huisbelasting_vandaag``. Stable ids that automations
 can rely on are worth more here than a translated default name the user can
 override in the UI anyway.
+
+The four EMS-NG enum sensors (next action, decision reason, active strategy and
+fallback reason) are the one exception: they keep a ``translation_key`` only so
+their *states* are translated. Their translation blocks deliberately carry no
+``name``, so the English description name still decides the entity id.
 """
 
 from __future__ import annotations
@@ -42,7 +47,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -55,8 +60,10 @@ from homeassistant.const import (
     CURRENCY_EURO,
     EVENT_LOGBOOK_ENTRY,
     PERCENTAGE,
+    EntityCategory,
     UnitOfEnergy,
     UnitOfPower,
+    UnitOfTime,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
@@ -82,6 +89,8 @@ from .const import (
     BATTERY_ACTION_OPTIONS,
     BATTERY_KW_PRECISION,
     BATTERY_KWH_PRECISION,
+    BATTERY_OWNER_MANUAL,
+    BATTERY_OWNER_OPTIONS,
     BATTERY_SOC_PRECISION,
     CAMPAIGN_BOUNDARY_BATTERY,
     CAMPAIGN_BOUNDARY_METER,
@@ -117,8 +126,12 @@ from .const import (
     LIFECYCLE_KIND_STARTED,
     MAX_UPCOMING_CAMPAIGNS_PUBLISHED,
     NAME,
+    NG_ACTION_OPTIONS,
+    NG_FALLBACK_REASON_OPTIONS,
+    NG_STRATEGY_OPTIONS,
     OBJECTIVE_BOUNDARY_RULE,
     OWNERSHIP_OWNED,
+    SENSOR_BATTERY_OWNER,
     SENSOR_BATTERY_PLANNED_POWER,
     SENSOR_BATTERY_RECOMMENDATION,
     SENSOR_BATTERY_ROI,
@@ -136,6 +149,18 @@ from .const import (
     SENSOR_LEARNING_CONFIDENCE,
     SENSOR_LEARNING_DAYS,
     SENSOR_NEXT_PLANNED_ACTION,
+    SENSOR_NG_ACTIVE_STRATEGY,
+    SENSOR_NG_DECISION_REASON,
+    SENSOR_NG_EQUIVALENT_CYCLES_TODAY,
+    SENSOR_NG_FALLBACK_REASON,
+    SENSOR_NG_NET_RETURN_MONTH,
+    SENSOR_NG_NET_RETURN_TODAY,
+    SENSOR_NG_NEXT_ACTION,
+    SENSOR_NG_PLAN_HORIZON,
+    SENSOR_NG_PLAN_NET_COST,
+    SENSOR_NG_SOLVE_TIME,
+    SENSOR_NG_START_ADVICE_TIME,
+    SENSOR_NG_THROUGHPUT_TODAY,
 )
 from .coordinator import AlphaEmsCoordinator, grid_purchase_blocks
 from .economic import (
@@ -143,6 +168,8 @@ from .economic import (
     EconomicOutcome,
     objective_boundary_for,
 )
+from .ems.insight.accounting import equivalent_cycles
+from .ems.insight.explain import REASON_KEYS
 from .plan import BatteryPlan
 from .realized import _basis_map
 from .reserve import RESERVE_BASIS, shortfall
@@ -155,7 +182,7 @@ _LOGGER = logging.getLogger(__name__)
 class AlphaEmsSensorDescription(SensorEntityDescription):
     """Describes one Alpha EMS sensor and how to derive it."""
 
-    value_fn: Callable[[AlphaEmsCoordinator], float | int | str | None]
+    value_fn: Callable[[AlphaEmsCoordinator], float | int | str | datetime | None]
     attributes_fn: Callable[[AlphaEmsCoordinator], dict[str, Any]] | None = None
     #: Optional, and set on exactly one sensor. Given the previous entry, returns
     #: the Activity line this refresh deserves -- or ``None``, which is the
@@ -165,6 +192,136 @@ class AlphaEmsSensorDescription(SensorEntityDescription):
         Callable[[AlphaEmsCoordinator, ActivityState | None], ActivityEntry | None]
         | None
     ) = None
+    #: Optional. Home Assistant reads ``last_reset`` from the entity, so the
+    #: description carries the hook; only the insight net-return sensors set it.
+    last_reset_fn: Callable[[AlphaEmsCoordinator], datetime | None] | None = None
+    #: Optional. When set and false, the entity is unavailable (not just unknown).
+    available_fn: Callable[[AlphaEmsCoordinator], bool] | None = None
+
+
+def _insight(coordinator: AlphaEmsCoordinator) -> Any:
+    """Return the insight snapshot, or ``None`` when there is none."""
+    return getattr(coordinator, "insight", None)
+
+
+def _ng_field(name: str) -> Callable[[AlphaEmsCoordinator], Any]:
+    """Build a value function that delegates to one snapshot field."""
+
+    def value(coordinator: AlphaEmsCoordinator) -> Any:
+        snapshot = _insight(coordinator)
+        return None if snapshot is None else getattr(snapshot, name, None)
+
+    return value
+
+
+def _ng_enum(
+    name: str, options: tuple[str, ...]
+) -> Callable[[AlphaEmsCoordinator], str | None]:
+    """Like ``_ng_field``, but a value outside ``options`` is ``None``."""
+    field = _ng_field(name)
+
+    def value(coordinator: AlphaEmsCoordinator) -> str | None:
+        raw = field(coordinator)
+        raw = None if raw is None else str(raw)
+        return raw if raw in options else None
+
+    return value
+
+
+def _ng_reason_value(coordinator: AlphaEmsCoordinator) -> str | None:
+    snapshot = _insight(coordinator)
+    reason = None if snapshot is None else snapshot.next_action_reason
+    key = None if reason is None else reason.reason_key
+    return key if key in REASON_KEYS else None
+
+
+def _ng_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    snapshot = _insight(coordinator)
+    reason = None if snapshot is None else snapshot.next_action_reason
+    if reason is None:
+        return {}
+    return {"binding": list(reason.binding), **dict(reason.params)}
+
+
+def _ng_net_return_attributes(
+    field: str,
+) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
+    def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+        snapshot = _insight(coordinator)
+        net = None if snapshot is None else getattr(snapshot, field, None)
+        if net is None:
+            return {}
+        return {
+            "import_saving_eur": net.import_saving_eur,
+            "export_gain_eur": net.export_gain_eur,
+            "wear_eur": net.wear_eur,
+            "soc_adjust_eur": net.soc_adjust_eur,
+            "total_eur": net.total_eur,
+        }
+
+    return attributes
+
+
+def _ng_start_advice_available(coordinator: AlphaEmsCoordinator) -> bool:
+    snapshot = _insight(coordinator)
+    return (
+        snapshot is not None
+        and snapshot.start_advice is not None
+        and snapshot.start_advice_at is not None
+    )
+
+
+def _ng_start_advice_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    snapshot = _insight(coordinator)
+    advice = None if snapshot is None else snapshot.start_advice
+    start = None if snapshot is None else snapshot.start_advice_at
+    if advice is None or start is None:
+        return {}
+    length = advice.end_step - advice.start_step
+    return {
+        "end": start + length * timedelta(minutes=15),
+        "cost_eur": advice.cost_eur,
+        "saving_eur": advice.saving_eur,
+    }
+
+
+def _ng_throughput_today(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Today's DC throughput in kWh, or ``None`` without a snapshot."""
+    snapshot = _insight(coordinator)
+    net = None if snapshot is None else getattr(snapshot, "net_today", None)
+    if net is None or net.throughput_dc_kwh is None:
+        return None
+    return round(net.throughput_dc_kwh, 3)
+
+
+def _ng_usable_kwh(coordinator: AlphaEmsCoordinator) -> float | None:
+    plan = getattr(coordinator, "battery_plan", None)
+    return None if plan is None else plan.usable_energy_kwh
+
+
+def _ng_equivalent_cycles_today(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Today's equivalent full cycles, or ``None`` without throughput or capacity."""
+    cycles = equivalent_cycles(
+        _ng_throughput_today(coordinator), _ng_usable_kwh(coordinator)
+    )
+    return None if cycles is None else round(cycles, 3)
+
+
+def _ng_cycles_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """State the divisor: cycles are a proxy, not a battery-health measure."""
+    return {"usable_capacity_kwh": _ng_usable_kwh(coordinator)}
+
+
+def _ng_last_reset(monthly: bool) -> Callable[[AlphaEmsCoordinator], datetime | None]:
+    """Local midnight of today or of the first of the month (HA time zone)."""
+
+    def last_reset(coordinator: AlphaEmsCoordinator) -> datetime | None:
+        if _insight(coordinator) is None:
+            return None
+        now = dt_util.now()
+        return dt_util.start_of_local_day(now.replace(day=1) if monthly else now)
+
+    return last_reset
 
 
 def _round(value: float | None, digits: int = 2) -> float | None:
@@ -394,6 +551,32 @@ _SHADOW_BASIS: str = (
 def _plan(coordinator: AlphaEmsCoordinator) -> BatteryPlan | None:
     """Return this refresh's battery plan, or ``None``."""
     return (coordinator.data or {}).get("battery_plan")
+
+
+def _battery_owner_value(coordinator: AlphaEmsCoordinator) -> str | None:
+    """Return who controls the battery, or ``None`` for an unknown owner state."""
+    state = getattr(getattr(coordinator, "battery_owner", None), "state", None)
+    return state if state in BATTERY_OWNER_OPTIONS else None
+
+
+def _battery_owner_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Return the active external sources and, while manual, when it expires.
+
+    ``manual_until`` is on the owner's monotonic timeline, so it is converted to
+    wall time through the loop clock; the two reads may drift by a few
+    microseconds, which is fine for display.
+    """
+    owner = getattr(coordinator, "battery_owner", None)
+    if owner is None:
+        return {}
+    attributes: dict[str, Any] = {"sources": sorted(owner.sources)}
+    manual_until = owner.manual_until
+    if owner.state == BATTERY_OWNER_MANUAL and manual_until is not None:
+        remaining = manual_until - coordinator.hass.loop.time()
+        attributes["takeover_expires_at"] = (
+            dt_util.utcnow() + timedelta(seconds=remaining)
+        ).isoformat()
+    return attributes
 
 
 def _recommendation_value(coordinator: AlphaEmsCoordinator) -> str | None:
@@ -1974,6 +2157,18 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         attributes_fn=_forecast_error_window_attributes,
     ),
     AlphaEmsSensorDescription(
+        key=SENSOR_BATTERY_OWNER,
+        name="Battery Owner",
+        icon="mdi:account-switch",
+        # Enum without a state class, like the recommendation. The English name
+        # decides the entity id; the translation carries states only.
+        device_class=SensorDeviceClass.ENUM,
+        options=list(BATTERY_OWNER_OPTIONS),
+        translation_key=SENSOR_BATTERY_OWNER,
+        value_fn=_battery_owner_value,
+        attributes_fn=_battery_owner_attributes,
+    ),
+    AlphaEmsSensorDescription(
         key=SENSOR_BATTERY_RECOMMENDATION,
         name="Battery Recommendation",
         icon="mdi:battery-heart-variant",
@@ -2110,6 +2305,122 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         value_fn=_last_campaign_value,
         attributes_fn=_last_campaign_attributes,
     ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_NG_NEXT_ACTION,
+        name="Next action",
+        icon="mdi:battery-sync",
+        device_class=SensorDeviceClass.ENUM,
+        translation_key=SENSOR_NG_NEXT_ACTION,
+        options=list(NG_ACTION_OPTIONS),
+        value_fn=_ng_enum("next_action", NG_ACTION_OPTIONS),
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_NG_DECISION_REASON,
+        name="Decision reason",
+        icon="mdi:comment-question-outline",
+        device_class=SensorDeviceClass.ENUM,
+        translation_key=SENSOR_NG_DECISION_REASON,
+        options=list(REASON_KEYS),
+        value_fn=_ng_reason_value,
+        attributes_fn=_ng_reason_attributes,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_NG_PLAN_HORIZON,
+        name="Plan horizon",
+        icon="mdi:timeline-clock-outline",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.HOURS,
+        value_fn=_ng_field("plan_horizon_h"),
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_NG_PLAN_NET_COST,
+        name="Plan net cost",
+        icon="mdi:cash-clock",
+        # No state class: a forecast over a moving horizon, like Economic Value.
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement=CURRENCY_EURO,
+        value_fn=_ng_field("plan_net_cost_eur"),
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_NG_SOLVE_TIME,
+        name="Solve time",
+        icon="mdi:timer-outline",
+        native_unit_of_measurement=UnitOfTime.MILLISECONDS,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=_ng_field("solve_time_ms"),
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_NG_ACTIVE_STRATEGY,
+        name="Active strategy",
+        icon="mdi:strategy",
+        device_class=SensorDeviceClass.ENUM,
+        translation_key=SENSOR_NG_ACTIVE_STRATEGY,
+        options=list(NG_STRATEGY_OPTIONS),
+        value_fn=_ng_enum("active_strategy", NG_STRATEGY_OPTIONS),
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_NG_FALLBACK_REASON,
+        name="Fallback reason",
+        icon="mdi:alert-outline",
+        device_class=SensorDeviceClass.ENUM,
+        translation_key=SENSOR_NG_FALLBACK_REASON,
+        options=list(NG_FALLBACK_REASON_OPTIONS),
+        value_fn=_ng_enum("fallback_reason", NG_FALLBACK_REASON_OPTIONS),
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_NG_NET_RETURN_TODAY,
+        name="Net return today",
+        icon="mdi:cash-plus",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement=CURRENCY_EURO,
+        state_class=SensorStateClass.TOTAL,
+        value_fn=_ng_field("net_today_eur"),
+        attributes_fn=_ng_net_return_attributes("net_today"),
+        last_reset_fn=_ng_last_reset(False),
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_NG_NET_RETURN_MONTH,
+        name="Net return this month",
+        icon="mdi:cash-plus",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement=CURRENCY_EURO,
+        state_class=SensorStateClass.TOTAL,
+        value_fn=_ng_field("net_month_eur"),
+        attributes_fn=_ng_net_return_attributes("net_month"),
+        last_reset_fn=_ng_last_reset(True),
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_NG_START_ADVICE_TIME,
+        name="Start advice",
+        icon="mdi:clock-start",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_ng_field("start_advice_at"),
+        attributes_fn=_ng_start_advice_attributes,
+        available_fn=_ng_start_advice_available,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_NG_THROUGHPUT_TODAY,
+        name="Throughput today",
+        icon="mdi:battery-sync",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_ng_throughput_today,
+        last_reset_fn=_ng_last_reset(False),
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_NG_EQUIVALENT_CYCLES_TODAY,
+        name="Equivalent cycles today",
+        icon="mdi:battery-sync-outline",
+        native_unit_of_measurement="cycles",
+        state_class=SensorStateClass.TOTAL,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_ng_equivalent_cycles_today,
+        attributes_fn=_ng_cycles_attributes,
+        last_reset_fn=_ng_last_reset(False),
+    ),
 )
 
 
@@ -2155,9 +2466,21 @@ class AlphaEmsSensor(CoordinatorEntity[AlphaEmsCoordinator], SensorEntity):
         )
 
     @property
-    def native_value(self) -> float | int | str | None:
+    def available(self) -> bool:
+        """Return whether the sensor has a value to show."""
+        fn = self.entity_description.available_fn
+        return super().available and (fn is None or fn(self.coordinator))
+
+    @property
+    def native_value(self) -> float | int | str | datetime | None:
         """Return the current sensor value."""
         return self.entity_description.value_fn(self.coordinator)
+
+    @property
+    def last_reset(self) -> datetime | None:
+        """Return the start of the accounting period, if the sensor has one."""
+        fn = self.entity_description.last_reset_fn
+        return None if fn is None else fn(self.coordinator)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:

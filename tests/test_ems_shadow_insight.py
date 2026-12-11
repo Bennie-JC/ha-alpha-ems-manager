@@ -1,0 +1,119 @@
+"""coordinator.insight is set from the shadow run; the LP still only shadows."""
+
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.alpha_ems_manager import ems_runner
+from custom_components.alpha_ems_manager import sensor as sensor_module
+from custom_components.alpha_ems_manager.ems.insight.snapshot import build_snapshot
+from custom_components.alpha_ems_manager.ems.optimizer.result import solve_plan
+from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
+
+from .test_ems_shadow_runner import NOW, _coordinator, _view
+
+#: Step-0 import price of the synthetic view: quarter 40 of the day.
+STEP0_IMPORT = 0.3 + 0.001 * (40 % 10)
+
+
+def _real_coordinator():
+    coord = _coordinator(solver=lambda p, s: solve_plan(p, time_limit_s=s))
+    coord.entry = SimpleNamespace(data={}, options={})
+    coord.insight = build_snapshot(
+        None,
+        plan_start=None,
+        step_h=0.25,
+        import_price_now=None,
+        export_price_now=None,
+        active_strategy="off",
+        fallback_reason=None,
+        solve_time_ms=None,
+        net_today_eur=None,
+        net_month_eur=None,
+    )
+    return coord
+
+
+def _run(coord):
+    return asyncio.run(coord.ems_shadow.async_run(coord, NOW, _view()))
+
+
+def test_initial_snapshot_has_no_plan_fields(
+    setup_integration: MockConfigEntry,
+):
+    # Setup runs one refresh. Since #240 the strategy then follows the live
+    # selector: the fixture has no legacy DP target, so it chose AlphaESS own
+    # mode, shown as "native". "off" is only the value before any refresh (see
+    # test_ems_runner_insight.py).
+    snap = setup_integration.runtime_data.insight
+    assert snap.active_strategy == "native"
+    assert snap.plan_horizon_h is None and snap.plan_net_cost_eur is None
+    assert snap.plan_terminal_value_eur is None
+
+
+def test_run_sets_the_snapshot_from_the_plan_and_the_problem():
+    coord = _real_coordinator()
+    outcome = _run(coord)
+    assert outcome is not None and outcome.plan is not None
+    snap = coord.insight
+    quarter = ems_runner._quarter_floor(NOW)
+    expected = build_snapshot(
+        outcome.plan,
+        plan_start=quarter,
+        step_h=0.25,
+        import_price_now=STEP0_IMPORT,
+        export_price_now=0.05,
+        active_strategy="dp",
+        fallback_reason=None,
+        solve_time_ms=outcome.solve_ms,
+        net_today_eur=None,
+        net_month_eur=None,
+    )
+    assert snap == expected
+    assert snap.active_strategy == "dp"
+    assert snap.solve_time_ms == outcome.solve_ms
+    assert snap.fallback_reason is None
+    assert snap.net_today_eur is None and snap.net_month_eur is None
+    assert snap.plan_horizon_h is not None and snap.plan_horizon_h > 0
+    # An existing insight sensor now has a state.
+    assert sensor_module._ng_field("plan_horizon_h")(coord) == snap.plan_horizon_h
+    assert sensor_module._ng_field("solve_time_ms")(coord) is not None
+
+
+@pytest.mark.parametrize("status", ["idle", "no_solver", "timeout", "error"])
+def test_a_run_without_a_plan_keeps_the_previous_snapshot(status):
+    coord = _real_coordinator()
+    previous = coord.insight
+    runner = coord.ems_shadow
+
+    def step(now, inputs):
+        return PlannerOutcome(None, status, 1.0, None)
+
+    runner.loop.step = step
+    asyncio.run(runner.async_run(coord, NOW, _view()))
+    assert coord.insight is previous
+
+
+def test_a_raising_build_snapshot_keeps_the_snapshot_and_the_outcome(monkeypatch):
+    coord = _real_coordinator()
+    previous = coord.insight
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("nope")
+
+    monkeypatch.setattr(ems_runner, "build_snapshot", boom)
+    outcome = _run(coord)
+    assert coord.insight is previous
+    assert outcome is not None and outcome.plan is not None
+    assert coord.ems_shadow.last_outcome is outcome
+
+
+def test_quarter_floor_is_defined_once():
+    import inspect
+
+    source = inspect.getsource(ems_runner)
+    assert source.count("def _quarter_floor(") == 1

@@ -50,6 +50,7 @@ from custom_components.alpha_ems_manager.const import (
 )
 
 from .live_capability import assert_charge_only_capability
+from .manifest_requirements import assert_only_allowed_requirements
 from .test_phase_four_boundaries import (
     FLASH_BACKED_HELPERS,
     GRID_RATE_ACTUATORS,
@@ -474,7 +475,9 @@ def test_an_advice_event_is_accepted_and_carries_the_advisory_qualifier(
 
 
 def test_phase_eight_added_no_dependency() -> None:
-    """Still no requirements, and no dependency on the logbook.
+    """Only the pinned local solver is required, and no logbook dependency.
+
+    The solver has no network access, so no API client is added.
 
     Firing ``EVENT_LOGBOOK_ENTRY`` is harmless on an installation without the
     logbook -- the event simply goes unheard -- so declaring a dependency would
@@ -484,7 +487,7 @@ def test_phase_eight_added_no_dependency() -> None:
 
     manifest = json.loads((COMPONENT_DIR / "manifest.json").read_text(encoding="utf-8"))
 
-    assert manifest["requirements"] == []
+    assert_only_allowed_requirements(manifest["requirements"])
     assert "dependencies" not in manifest
     assert manifest["iot_class"] == "calculated"
 

@@ -26,15 +26,26 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
+from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_STEERING,
+    CONFIG_ENTRY_MINOR_VERSION,
     CONFIG_ENTRY_VERSION,
+    DEFAULT_STEERING,
     DOMAIN,
+    EMS_STORE_DATA_KEY,
+    LEDGER_STORE_DATA_KEY,
     LEGACY_CONF_MARKER,
     PLATFORMS,
+    SERVICE_TAKE_OVER,
 )
 from .coordinator import AlphaEmsCoordinator, SourceConfig
+from .ems_ledger_store import LedgerStore
+from .ems_runtime import clear_owner_issues
+from .ems_store import EmsLearnedStore, EvWriteStore
 from .history_store import ForecastHistoryStore
+from .services import async_register_services, async_unregister_services
 from .storage import LearningStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -75,8 +86,28 @@ async def async_migrate_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -
         )
         return False
 
-    # Nothing newer than the current version is understood either.
-    return entry.version == CONFIG_ENTRY_VERSION
+    # Nothing newer than the current major version is understood either.
+    if entry.version != CONFIG_ENTRY_VERSION:
+        return False
+
+    # A newer minor version (a downgrade) is left exactly as it is.
+    while entry.minor_version < CONFIG_ENTRY_MINOR_VERSION:
+        step = _MINOR_STEPS.get((entry.version, entry.minor_version))
+        if step is None:
+            return False
+        step(hass, entry)
+    return True
+
+
+def _migrate_2_1_to_2_2(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+    """Add the defaulted ``steering`` option; ``data`` and the stores are untouched."""
+    options = dict(entry.options)
+    options.setdefault(CONF_STEERING, DEFAULT_STEERING)
+    hass.config_entries.async_update_entry(entry, options=options, minor_version=2)
+
+
+#: Table-driven minor steps keyed by (major, minor) they migrate *from*.
+_MINOR_STEPS = {(2, 1): _migrate_2_1_to_2_2}
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> bool:
@@ -94,6 +125,29 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     coordinator = AlphaEmsCoordinator(hass, entry)
     await coordinator.async_prepare()
     entry.runtime_data = coordinator
+
+    # The learned state is loaded before the first refresh so nothing that runs
+    # during it can see an unloaded state. A missing or corrupt file yields an
+    # empty state and leaves the stored file untouched (read-only store).
+    ems_store = EmsLearnedStore(hass, entry.entry_id)
+    coordinator.ems_learned = await ems_store.async_load()
+    coordinator.ems_store = ems_store
+    hass.data.setdefault(EMS_STORE_DATA_KEY, {})[entry.entry_id] = ems_store
+
+    # The last written EV charger limit is restored (never written) so an off
+    # intent can still clear a limit written before the restart.
+    ev_write_store = EvWriteStore(hass, entry.entry_id)
+    coordinator.ev_write_store = ev_write_store
+    coordinator.ems_shadow.ev_write.restore(
+        await ev_write_store.async_load(), dt_util.utcnow()
+    )
+
+    # The weekly shadow ledger has its own file; a missing or unreadable file
+    # starts an empty ledger.
+    ledger = LedgerStore(hass, entry.entry_id)
+    await ledger.async_load()
+    coordinator.ledger = ledger
+    hass.data.setdefault(LEDGER_STORE_DATA_KEY, {})[entry.entry_id] = ledger
 
     await coordinator.async_config_entry_first_refresh()
 
@@ -113,6 +167,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _flush_on_stop)
     )
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
+    if not hass.services.has_service(DOMAIN, SERVICE_TAKE_OVER):
+        async_register_services(hass)
     return True
 
 
@@ -125,9 +181,24 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
         # declared 2025.1.0 floor a refresh debounced by the quarter-hour tick
         # could otherwise fire after teardown and run against a dead entry.
         await coordinator.async_shutdown()
+        clear_owner_issues(hass, entry.entry_id)
         # Flush before the entry goes away so a reload resumes from the last
         # finalised interval rather than from the last debounced write.
         await coordinator.async_shutdown_store()
+        ems_store = hass.data.get(EMS_STORE_DATA_KEY, {}).pop(entry.entry_id, None)
+        if ems_store is not None:
+            await ems_store.async_flush()
+        ledger = hass.data.get(LEDGER_STORE_DATA_KEY, {}).pop(entry.entry_id, None)
+        if ledger is not None:
+            await ledger.async_flush()
+        # The services are shared by every entry: drop them only with the last.
+        others = [
+            e
+            for e in hass.config_entries.async_loaded_entries(DOMAIN)
+            if e.entry_id != entry.entry_id
+        ]
+        if not others:
+            async_unregister_services(hass)
     return unloaded
 
 
@@ -145,6 +216,10 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     first every month file but the current one would survive.
     """
     await LearningStore(hass, entry.entry_id).async_remove()
+    await EmsLearnedStore(hass, entry.entry_id).async_remove()
+    await EvWriteStore(hass, entry.entry_id).async_remove()
+    # A fresh instance: unload already popped the live one from ``hass.data``.
+    await LedgerStore(hass, entry.entry_id).async_remove()
 
     history = ForecastHistoryStore(hass, entry.entry_id)
     await history.async_load()

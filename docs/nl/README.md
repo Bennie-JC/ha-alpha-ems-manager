@@ -14,6 +14,7 @@ Terug naar de [projectpagina](../../README.md).
 | [Configuratie](configuration.md) | Alle instellingen stap voor stap |
 | [Hoe werkt Alpha EMS?](how-it-works.md) | Kopen, zon, batterij en verkopen |
 | [Sensoren en entiteiten](entities.md) | Wat elke entiteit betekent |
+| [Dashboardvoorbeeld](dashboard.md) | Lovelace-kaarten om te kopiëren voor de inzichtsensoren |
 | [Economie](economics.md) | Energiewaarde, lastverschuiving en terugverdientijd |
 | [Veiligheid en bediening](control-and-safety.md) | Off, Shadow en Live |
 | [Zonnepanelen](solar.md) | Solcast, voorspelling en headroom |

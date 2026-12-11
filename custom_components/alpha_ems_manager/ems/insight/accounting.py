@@ -1,0 +1,154 @@
+"""Net-return accounting against a no-battery baseline (pure, no Home Assistant)."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime, tzinfo
+from typing import Literal
+
+StepPrice = tuple[float, float]  # (import, export) EUR/kWh for one step
+
+_CHECK_TOLERANCE_EUR = 0.01
+
+
+@dataclass(frozen=True)
+class StepFlow:
+    """Realised flows of one step. ``soc_end_kwh`` is the SoC at the END of the step."""
+
+    start: datetime
+    dt_h: float
+    load_kwh: float
+    pv_kwh: float
+    grid_import_kwh: float
+    grid_export_kwh: float
+    throughput_dc_kwh: float
+    soc_end_kwh: float
+    # DC energy discharged in the step; the wear basis of the LP. ``None`` keeps
+    # the legacy basis (``throughput_dc_kwh``, charge plus discharge).
+    discharge_dc_kwh: float | None = None
+
+
+@dataclass(frozen=True)
+class NetReturn:
+    import_saving_eur: float
+    export_gain_eur: float
+    wear_eur: float
+    soc_adjust_eur: float
+    total_eur: float
+    throughput_dc_kwh: float | None = None
+
+
+@dataclass(frozen=True)
+class PeriodReturn:
+    net: NetReturn
+    steps: int
+
+
+def baseline_step(flow: StepFlow, price: StepPrice) -> tuple[float, float]:
+    """Return (import_kwh, export_kwh) without a battery (negative export curtails)."""
+    net = flow.load_kwh - flow.pv_kwh
+    imp = max(0.0, net)
+    exp = max(0.0, -net)
+    if price[1] < 0:
+        exp = 0.0
+    return imp, exp
+
+
+def net_return(
+    flows: Sequence[StepFlow],
+    prices: Sequence[StepPrice],
+    wear_eur_per_dc_kwh: float,
+    soc_start_kwh: float,
+    stored_value_eur_kwh: float,
+) -> NetReturn:
+    """Net return of the realised flows versus the no-battery baseline.
+
+    ``stored_value_eur_kwh`` values the change in stored energy; it is an input.
+    Wear is charged on DC discharge only (the LP's basis) when every flow has
+    ``discharge_dc_kwh``; otherwise on ``throughput_dc_kwh`` (legacy).
+    """
+    if len(flows) != len(prices):
+        raise ValueError("flows and prices must have the same length")
+    bases = [baseline_step(f, p) for f, p in zip(flows, prices, strict=True)]
+    import_saving = math.fsum(
+        p[0] * (b[0] - f.grid_import_kwh)
+        for f, p, b in zip(flows, prices, bases, strict=True)
+    )
+    export_gain = math.fsum(
+        p[1] * (f.grid_export_kwh - b[1])
+        for f, p, b in zip(flows, prices, bases, strict=True)
+    )
+    throughput = math.fsum(f.throughput_dc_kwh for f in flows)
+    if all(f.discharge_dc_kwh is not None for f in flows):
+        wear_basis = math.fsum(f.discharge_dc_kwh or 0.0 for f in flows)
+    else:
+        wear_basis = throughput
+    wear = -wear_eur_per_dc_kwh * wear_basis
+    soc_end = flows[-1].soc_end_kwh if flows else soc_start_kwh
+    soc_adjust = (soc_end - soc_start_kwh) * stored_value_eur_kwh
+    total = import_saving + export_gain + wear + soc_adjust
+
+    cost_base = math.fsum(
+        p[0] * b[0] - p[1] * b[1] for p, b in zip(prices, bases, strict=True)
+    )
+    cost_act = math.fsum(
+        p[0] * f.grid_import_kwh - p[1] * f.grid_export_kwh
+        for f, p in zip(flows, prices, strict=True)
+    )
+    independent = (cost_base - cost_act) + wear + soc_adjust
+    if abs(independent - total) > _CHECK_TOLERANCE_EUR:
+        raise ValueError(
+            f"sum-of-parts check failed: {total:.4f} vs independent {independent:.4f}"
+        )
+    return NetReturn(import_saving, export_gain, wear, soc_adjust, total, throughput)
+
+
+def equivalent_cycles(
+    throughput_dc_kwh: float | None, usable_kwh: float | None
+) -> float | None:
+    """Equivalent full cycles: throughput over twice the usable capacity.
+
+    Charge and discharge both count in the throughput, so one full cycle is
+    ``2 * usable_kwh``. ``None`` when an input is missing or usable is not positive.
+    """
+    if throughput_dc_kwh is None or usable_kwh is None or usable_kwh <= 0:
+        return None
+    return throughput_dc_kwh / (2 * usable_kwh)
+
+
+def aggregate(
+    flows: Sequence[StepFlow],
+    prices: Sequence[StepPrice],
+    wear_eur_per_dc_kwh: float,
+    soc_start_kwh: float,
+    stored_value_eur_kwh: float,
+    tz: tzinfo,
+    period: Literal["day", "month"],
+) -> dict[str, PeriodReturn]:
+    """Net return per local day (``YYYY-MM-DD``) or month (``YYYY-MM``) in ``tz``.
+
+    Flows must be in chronological order; each bucket starts at the previous
+    bucket's last ``soc_end_kwh`` so SoC adjustments chain (and telescope).
+    """
+    if period not in ("day", "month"):
+        raise ValueError(f"unknown period: {period!r}")
+    if len(flows) != len(prices):
+        raise ValueError("flows and prices must have the same length")
+    fmt = "%Y-%m-%d" if period == "day" else "%Y-%m"
+    buckets: dict[str, tuple[list[StepFlow], list[StepPrice]]] = {}
+    for flow, price in zip(flows, prices, strict=True):
+        if flow.start.tzinfo is None:
+            raise ValueError("StepFlow.start must be timezone-aware")
+        key = flow.start.astimezone(tz).strftime(fmt)
+        fl, pr = buckets.setdefault(key, ([], []))
+        fl.append(flow)
+        pr.append(price)
+    result: dict[str, PeriodReturn] = {}
+    soc = soc_start_kwh
+    for key, (fl, pr) in buckets.items():
+        net = net_return(fl, pr, wear_eur_per_dc_kwh, soc, stored_value_eur_kwh)
+        result[key] = PeriodReturn(net=net, steps=len(fl))
+        soc = fl[-1].soc_end_kwh
+    return result

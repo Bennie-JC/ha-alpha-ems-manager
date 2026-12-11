@@ -34,8 +34,8 @@ attribute refreshes produce nothing, and a restart replays neither `created` nor
 | `planned` | announcement; `campaign_instance_id` is **always** `null` | not in this log |
 | `created` | the instance id, `planned_kwh` (creation snapshot, immutable), window | both creation lines |
 | `started` | `frozen_target_kwh`, `classification_at_start` (**beta.49**), `started_at` | the start line |
-| `stopped` | internal bookkeeping | nothing |
-| `removed` | `result`, `realised_kwh`, `shortfall_kwh`, `completion_reason` | result + terminal |
+| `stopped` | `interruption`, `owner_state` (see [the battery owner](ems-ng/BATTERY_OWNER.md)); otherwise internal bookkeeping | nothing |
+| `removed` | `result`, `realised_kwh`, `shortfall_kwh`, `completion_reason`, `interruption`, `owner_state` | result + terminal |
 | `plan_closed` | an announcement that never ran | optional |
 
 **Both creation lines come from `created`, and that is forced rather than chosen.** At
@@ -55,12 +55,38 @@ Three different quantities, and mixing them is the classic error:
   `shortfall_kwh` is `null` the denominator is unknown, and the line drops it rather
   than inventing one.
 
+## Intent and buy energy (`intent`, `economic_buy_kwh`, `buy_basis`)
+
+Three additive keys on `created`, `started`, `stopped` and `removed`. `planned` and
+`plan_closed` do **not** carry them.
+
+| kind | `intent` | `economic_buy_kwh` | `buy_basis` |
+|---|---|---|---|
+| `created` | mirrors `purpose` (`null` when `purpose` is `null`) | `null` (not yet known) | `null` |
+| `started` | same | the frozen target when the classification at start is `economic_buy` and the target is known; `null` when the target is unknown; `0.0` for any other classification, including legacy campaigns without an LP classification | `"planned"` when the target is used, otherwise `null` |
+| `stopped` | same | read from the persisted mark written at `started`; `null` when the mark lacks it | same |
+| `removed` | same | as `stopped`, but the classification breakdown wins when it supplies the value | `"planned"` when the breakdown supplies the value, otherwise as `stopped` |
+
+The value is the planned buy energy, not a realised one.
+
+Exception: `removed` of an LP-steered `economic_buy` campaign publishes `buy_basis` `"realised"`: the battery energy realised against the objective (not metered grid import), capped at the plan, and `0.0` when no terminal exists. Legacy campaigns keep `"planned"`.
+
 ## Classification
 
 From `classification_at_start`, frozen when execution began so a line already written
 cannot change meaning later. Values: `economic_buy`, `coverage_buy`, `safety_buy`,
 `mixed_buy`, `economic_export`, `serve_load`, `unknown`. **`unknown` and `null` render
 no type segment at all** -- never the word "unknown".
+
+**The event is emitted under every steering mode** (`legacy_dp`, `ems_lp` and
+`alphaess_own`), so a log built on it keeps working after a switch to `ems_lp`. Under
+`ems_lp` each steered charge window is one campaign with a stable id (derived from its
+first steered quarter, so a re-plan of the same window opens no second campaign) and
+a planned end. LP charge campaigns are always classified `economic_buy`: LP rows carry
+no safety or coverage marker. Its `economic_buy_kwh` is the planned energy of the LP
+target and the other buy fields are `0.0`. An LP `net_export` campaign is classified
+`economic_export` instead, with `grid_export_kwh` equal to the planned meter energy;
+a target with any other intent is left unclassified.
 
 ## Outcome mapping
 
@@ -72,6 +98,8 @@ no type segment at all** -- never the word "unknown".
 | `canceled` | — | `Campagne geannuleerd —> R / T —> <reason>` | **yes, since beta.56** |
 | `failed` | — | `Campagne mislukt —> R / T —> <reason>` | **only here** |
 | `not_executed` | — | `Campagne niet uitgevoerd` | no |
+
+A campaign stopped by a manual takeover or an external writer closes as `partial`.
 
 `failed` and `not_executed` are terminal on their own: no `Campagne geëindigd` follows
 either. And `superseded` is **not** a failure -- it means a newer authoritative plan

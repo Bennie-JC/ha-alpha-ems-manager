@@ -7,7 +7,134 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Nothing yet.
+## [1.0.0-beta.59] - 2026-12-11
+
+**EMS Next Generation.** This release brings an LP-based planner next to the legacy
+planner, a battery owner state machine, a weather forecasting chain, an airco model, a
+weather-driven house load, gated write paths and the 2027 tariff options. Steering stays
+on the legacy planner by default and every new feature that plans or writes is off by
+default, so an upgraded installation behaves as before until you change an option.
+
+### LP planning
+
+- LP planner (HiGHS) for battery, PV and grid with energy balance, SoC dynamics,
+  piecewise efficiency bands, one wear cost, curtailment, export limits and negative
+  prices. One solve per cycle, with a solve time limit and a fallback chain
+  LP, then DP, then the inverter's own mode.
+- 48 h horizon; an optional 96 h horizon behind a flag falls back to 48 h on a solver
+  timeout. The terminal value comes from multi-day scenarios.
+- LP quarter rows are classified as `charge`, `export`, `self_consume` or `hold`; rows
+  of another intent never enter a target. Export targets come from LP export rows, and
+  the last good plan is reused on an idle cycle within an age limit.
+- The site export limit and the inverter AC limit are fed into the LP and the export
+  clamp.
+- The new option "who steers" (legacy DP, EMS LP, inverter's own mode) defaults to the
+  legacy DP. Under steering `ems_lp`, grid charging is not steered on modelled prices,
+  and price and PV inputs have an age limit.
+- The shadow runner plans with the LP next to the DP and never sends.
+
+### Battery owner
+
+- New `battery_owner` sensor, `take_over` and `release` services; see
+  `docs/ems-ng/BATTERY_OWNER.md`.
+- The owner state machine is driven from the existing 60 s safety sample (one reading)
+  and the quarter boundary (expiry only), without a new timer.
+- While the owner is not `automatic`, runs are neither started nor continued.
+- When the battery owner leaves `automatic`, the dispatch claim is released and the
+  running campaign is closed. Two new abort-class stop reasons say who took over:
+  `manual_takeover` (shown as "Manual Takeover") and `external_writer` (shown as
+  "External Control"). The campaign closes as `partial`, so energy that already
+  moved stays reported. While the owner is `manual` or `external` these reasons win
+  over `ownership_conflict`; with owner `automatic` that reason closes `canceled`
+  as before.
+- An external-writer listener covers conflict families and companion entities, a family
+  flip refreshes immediately and raises an owner repair issue, and the plan is
+  recomputed on the live SoC before the owner returns.
+
+### Weather
+
+- Options for a primary and an optional second weather entity. Forecasts come from
+  `weather.get_forecasts` with an hourly-then-daily fallback, a feature check and a
+  timeout.
+- Hourly and daily forecasts become one quarter-hour series, with temperature
+  uncertainty by lead time as P10/P50/P90.
+- Source chain: primary, secondary, last stored forecast, seasonal profile, current
+  temperature. The last good forecast and the last 48 raw forecast issues are kept in
+  the learned state. The forecast refreshes every 30 minutes, on a state change and at
+  startup. Learned bias and sigma feed the bands.
+
+### Airco
+
+- Airco intent (mode and offset within ±2 K, never heating and cooling together) and
+  plan checks; an airco comfort band and COP model as an LP asset.
+- Airco write path, gated and **off by default**, covered by an AST write-site test.
+- Learned COP with an evidence gate: a mode is only replaced by a learned COP with
+  enough days in a contiguous run of temperature bins; otherwise the prior stays.
+  Optional solar gain term; a per-step outdoor series is fed to the LP.
+
+### House load
+
+- Self-learning consumption forecast with rolling bias correction, a base-load signature
+  that does not double count the airco, and a weather-driven house load series.
+- The runner load source `weather_load_enabled` is **off by default**; it is skipped when
+  the airco is modelled separately, and any error falls through to the next load source.
+- Boiler support (planning in shadow mode, gated write path, default off).
+
+### EV gating
+
+- EV options with defaults off, preserving existing settings. EV planning and EV control
+  are off by default.
+- Charger writes are refused while the battery owner is not `automatic`, and the EV
+  write path yields when the limit was changed externally. The Easee-style write path
+  sends a time-to-live and restores its last written limit after a restart.
+
+### Tariffs 2027
+
+- 2027 tariff model with export margin, tax and negative prices. Optional export price
+  floor and per-kWh feed-in fee, both off by default.
+- New option `tariff_rules_from`: from 2026-12-01 an empty value raises a
+  `price.tariff_rules.missing` diagnostics flag and a daily log warning. Set it before
+  the 2027 rules start; while empty, supplier prices stay as they are.
+
+### Insight and diagnostics
+
+- Insight sensors (next action, reason, plan horizon, expected value, solve time,
+  strategy, fallback), net-return accounting, savings versus the legacy strategy,
+  missed opportunities and forecast quality metrics.
+- Weekly reconciliation rollup, wear check and diagnostics flag.
+- `weather` diagnostics section with a `weather_degraded` repair issue, and weather
+  forecast quality in the insight block.
+- Campaign stopped and removed events carry `interruption` and `owner_state`.
+
+### CI
+
+- A light "Guard checks" job for the static guard tests; heavy tests run in balanced
+  shards.
+- Shard planning is recursive, so the files under `tests/ems/` now run in a shard.
+- HiGHS smoke workflow on native arm64, and a Home Assistant 2026.11 integration smoke
+  on amd64 and aarch64.
+- HACS install test of the program branch (hassfest, HACS, clean install with HiGHS).
+
+### Migration
+
+- Config entry version 2, minor 1 to minor 2; existing options are kept. The learned
+  state document gains a weather section (v2 to v3) in a separate store; program-only
+  files are created next to the existing ones.
+- `highspy==1.16.1` is a new hard requirement in `manifest.json`.
+- Covered by upgrade, migration and beta.58 entry startup tests, and a rollback
+  migration test.
+
+### Release work
+
+- Proof that every new active control path is off by default after a beta.58 upgrade
+  and on a fresh install: `tests/test_ems_ng_default_off_control.py` (#483).
+- Release documentation: README state, install and update via HACS, configuration guide
+  and rollback guide under `docs/ems-ng/` (#484).
+- A manually dispatched release workflow that tags the version and publishes a GitHub
+  pre-release with the release notes as its body (#486).
+- Recursive shard planning, so `tests/ems/` runs in CI (#478).
+- HA 2026.11 integration smoke on amd64 and aarch64 (#479, #480).
+- Release notes: `docs/ems-ng/RELEASE_NOTES_1.0.0-beta.59.md`.
 
 ## [1.0.0-beta.58] - 2026-09-11
 

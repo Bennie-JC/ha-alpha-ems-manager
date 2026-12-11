@@ -1,0 +1,168 @@
+"""Static checks for the manual pre-release workflow (issue #486)."""
+
+from __future__ import annotations
+
+import copy
+import re
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+RELEASE = ROOT / ".github" / "workflows" / "release.yml"
+EMS_NG_CI = ROOT / ".github" / "workflows" / "ems-ng-ci.yml"
+
+PREFLIGHT, TAG, RELEASE_STEP = "Guard and preflight", "Tag", "Release"
+# Built from parts so this file never contains the banned sequence itself.
+BANNED_CLI = "g" + "h "
+
+
+def _triggers(wf: dict) -> set[str]:
+    on = wf.get("on", wf.get(True))
+    if isinstance(on, str):
+        return {on}
+    if isinstance(on, list):
+        return set(on)
+    return set(on or {})
+
+
+def _guard() -> str:
+    wf = yaml.safe_load(EMS_NG_CI.read_text())
+    return wf["jobs"]["impact"]["runs-on"]
+
+
+def _job(wf: dict) -> dict:
+    assert set(wf["jobs"]) == {"publish-release"}
+    return wf["jobs"]["publish-release"]
+
+
+def _step(wf: dict, name: str) -> dict:
+    (step,) = [s for s in _job(wf)["steps"] if s.get("name") == name]
+    return step
+
+
+def _names(wf: dict) -> list[str]:
+    return [s.get("name", s.get("uses")) for s in _job(wf)["steps"]]
+
+
+def check(wf: dict, text: str) -> list[str]:
+    """Return the problems of a release workflow (empty means it is fine)."""
+    problems: list[str] = []
+    if _triggers(wf) != {"workflow_dispatch"}:
+        problems.append("triggers")
+    on = wf.get("on", wf.get(True)) or {}
+    version = (on.get("workflow_dispatch") or {}).get("inputs", {}).get("version", {})
+    if not (version.get("required") is True and version.get("type") == "string"):
+        problems.append("version input")
+    if wf.get("permissions") != {"contents": "write"}:
+        problems.append("permissions")
+    job = _job(wf)
+    if job.get("runs-on") != _guard():
+        problems.append("runs-on")
+    if not job.get("timeout-minutes"):
+        problems.append("timeout")
+    names = _names(wf)
+    try:
+        if not names.index(PREFLIGHT) < names.index(TAG) < names.index(RELEASE_STEP):
+            problems.append("order")
+    except ValueError:
+        problems.append("steps missing")
+        return problems
+    pre = _step(wf, PREFLIGHT)["run"]
+    for needle in (
+        "refs/heads/main",
+        "manifest.json",
+        "ls-remote",
+        "RELEASE_NOTES_",
+        "sys.exit(1)",
+        "api.github.com/repos/",
+    ):
+        if needle not in pre:
+            problems.append("preflight lacks " + needle)
+    rel = _step(wf, RELEASE_STEP)["run"]
+    if "/releases" not in rel or '"prerelease": True' not in rel:
+        problems.append("release payload")
+    if '"tag_name"' not in rel or "!= 201" not in rel:
+        problems.append("release checks")
+    for banned in (BANNED_CLI, "jq", "GH_TOKEN", "concurrency", "secrets.", "cosign"):
+        if banned in text:
+            problems.append("banned " + banned)
+    return problems
+
+
+def _real() -> tuple[dict, str]:
+    text = RELEASE.read_text()
+    return yaml.safe_load(text), text
+
+
+def test_real_workflow_is_clean():
+    wf, text = _real()
+    assert check(wf, text) == []
+
+
+def test_inputs_and_token_go_through_env_only():
+    wf, _ = _real()
+    for step in _job(wf)["steps"]:
+        if "run" in step:
+            assert "${{" not in step["run"], step.get("name")
+    assert "github.token" in _step(wf, PREFLIGHT)["env"]["API_TOKEN"]
+    assert _step(wf, TAG)["env"]["RELEASE_VERSION"] == "${{ inputs.version }}"
+
+
+def test_tag_is_annotated_and_pushed():
+    run = _step(_real()[0], TAG)["run"]
+    assert "git tag -a" in run and "git push origin" in run
+
+
+def test_no_zip_asset_and_recovery_are_documented():
+    text = RELEASE.read_text()
+    assert "zip_release" in text
+    assert "git push origin :refs/tags/" in text
+
+
+def test_only_setup_python_and_standard_library():
+    wf, _ = _real()
+    uses = [s["uses"] for s in _job(wf)["steps"] if "uses" in s]
+    assert uses == ["actions/checkout@v5", "actions/setup-python@v6"]
+    assert "pip " not in RELEASE.read_text()
+
+
+def _mutated(fn) -> tuple[dict, str]:
+    wf, text = _real()
+    wf = copy.deepcopy(wf)
+    text = fn(wf, text) or text
+    return wf, text
+
+
+MUTATIONS = {
+    "pull_request added": lambda wf, t: wf[True].update(pull_request={}),
+    "prerelease dropped": lambda wf, t: _step(wf, RELEASE_STEP).update(
+        run=_step(wf, RELEASE_STEP)["run"].replace('"prerelease": True', '"x": 1')
+    ),
+    "ubuntu-latest": lambda wf, t: _job(wf).update({"runs-on": "ubuntu-latest"}),
+    "reordered": lambda wf, t: _job(wf)["steps"].reverse(),
+    "no timeout": lambda wf, t: _job(wf).pop("timeout-minutes"),
+    "wider permissions": lambda wf, t: wf["permissions"].update(actions="write"),
+    "cli added": lambda wf, t: t + "\n" + BANNED_CLI + "release create\n",
+    "ref guard dropped": lambda wf, t: _step(wf, PREFLIGHT).update(
+        run=_step(wf, PREFLIGHT)["run"].replace("refs/heads/main", "x")
+    ),
+    "remote tag check dropped": lambda wf, t: _step(wf, PREFLIGHT).update(
+        run=_step(wf, PREFLIGHT)["run"].replace("ls-remote", "x")
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(MUTATIONS))
+def test_mutation_is_detected(name):
+    def apply(wf, text):
+        out = MUTATIONS[name](wf, text)
+        return out if isinstance(out, str) else text
+
+    wf, text = _mutated(apply)
+    assert check(wf, text) != []
+
+
+def test_no_forbidden_token_prefix():
+    assert not re.search("ghs" + "_", RELEASE.read_text())

@@ -1,0 +1,191 @@
+"""Realtime planner loop: when to replan and a never-raising solve step.
+
+Pure and clock-injected: wall time (``now``) and the monotonic ``clock`` that
+measures the solve are passed in. No Home Assistant imports.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from ..optimizer.model import Problem, SolveError, SolveTimeout
+from ..optimizer.result import PlanResult
+from ..optimizer.solver import highspy_available
+
+QUARTER = "quarter"
+PRICE_SET = "price_set"
+SOC_DEVIATION = "soc_deviation"
+FORECAST = "forecast"
+INITIAL = "initial"
+
+# Event triggers (not the quarter boundary) fire at most once per this window.
+DEBOUNCE_S = 60.0
+SOC_DEVIATION_KWH = 0.5
+# Safety net: measured solve time above this factor of the limit is a timeout.
+TIMEOUT_FACTOR = 1.5
+_QUARTER_S = 900
+
+SolveFn = Callable[[Problem, float], PlanResult]
+
+
+@dataclass(frozen=True)
+class PlannerInputs:
+    problem: Problem
+    soc_kwh: float
+    expected_soc_kwh: float | None
+    price_set_id: str
+    forecast_stamp: datetime
+    # Shorter problem solved once when ``problem`` times out (extended horizon).
+    fallback_problem: Problem | None = None
+
+
+@dataclass(frozen=True)
+class LastPlan:
+    """What the previous replan attempt saw."""
+
+    at: datetime
+    price_set_id: str
+    forecast_stamp: datetime
+
+
+@dataclass(frozen=True)
+class PlannerOutcome:
+    """``status``: ok | timeout | infeasible | error | no_solver | idle.
+
+    ``idle`` means no trigger fired and nothing was solved.
+    """
+
+    plan: PlanResult | None
+    status: str
+    solve_ms: float
+    trigger: str | None
+    # Exception type name for ``error``, else None.
+    detail: str | None = None
+    # True when the plan comes from the fallback problem after a timeout.
+    horizon_fallback: bool = False
+
+
+def _quarter_index(t: datetime) -> int:
+    midnight = t.replace(hour=0, minute=0, second=0, microsecond=0)
+    day = (midnight - datetime(1970, 1, 1, tzinfo=midnight.tzinfo)).days
+    return day * 96 + int((t - midnight) / timedelta(seconds=_QUARTER_S))
+
+
+def should_replan(
+    now: datetime, last: LastPlan | None, events: Iterable[str]
+) -> str | None:
+    """Return the trigger name that fires now, or None.
+
+    A quarter boundary always fires; other events are debounced to one per
+    ``DEBOUNCE_S`` after the previous replan attempt.
+    """
+    if last is None:
+        return INITIAL
+    if _quarter_index(now) != _quarter_index(last.at):
+        return QUARTER
+    events = tuple(events)
+    if not events or (now - last.at).total_seconds() < DEBOUNCE_S:
+        return None
+    return events[0]
+
+
+def _detect_events(last: LastPlan | None, inputs: PlannerInputs) -> list[str]:
+    if last is None:
+        return []
+    found = []
+    if inputs.price_set_id != last.price_set_id:
+        found.append(PRICE_SET)
+    if (
+        inputs.expected_soc_kwh is not None
+        and abs(inputs.soc_kwh - inputs.expected_soc_kwh) > SOC_DEVIATION_KWH
+    ):
+        found.append(SOC_DEVIATION)
+    if inputs.forecast_stamp > last.forecast_stamp:
+        found.append(FORECAST)
+    return found
+
+
+class PlannerLoop:
+    def __init__(
+        self,
+        solve_fn: SolveFn,
+        time_limit_s: float = 10.0,
+        clock: Callable[[], float] = time.monotonic,
+        highspy_available: Callable[[], bool] = highspy_available,
+    ) -> None:
+        self._solve_fn = solve_fn
+        self._time_limit_s = time_limit_s
+        self._clock = clock
+        self._highspy_available = highspy_available
+        self._last: LastPlan | None = None
+
+    def should_replan(
+        self, now: datetime, last: LastPlan | None, events: Iterable[str]
+    ) -> str | None:
+        return should_replan(now, last, events)
+
+    def step(
+        self,
+        now: datetime,
+        inputs: PlannerInputs,
+        events: Iterable[str] = (),
+    ) -> PlannerOutcome:
+        """Replan when a trigger fires; never raises.
+
+        ``events`` are extra externally detected event names; price, SoC and
+        forecast events are derived from ``inputs`` against the last replan.
+        """
+        all_events = [*_detect_events(self._last, inputs), *events]
+        trigger = self.should_replan(now, self._last, all_events)
+        if trigger is None:
+            return PlannerOutcome(None, "idle", 0.0, None)
+        if not self._highspy_available():
+            return PlannerOutcome(None, "no_solver", 0.0, trigger)
+        t0 = self._clock()
+        plan: PlanResult | None = None
+        detail: str | None = None
+        horizon_fallback = False
+        try:
+            plan = self._solve_fn(inputs.problem, self._time_limit_s)
+            status = "ok"
+        except SolveTimeout:
+            status = "timeout"
+            if inputs.fallback_problem is not None:
+                t0 = self._clock()
+                try:
+                    plan = self._solve_fn(inputs.fallback_problem, self._time_limit_s)
+                    status, horizon_fallback = "ok", True
+                except SolveTimeout:
+                    pass
+                except SolveError:
+                    status = "infeasible"
+                except Exception as exc:
+                    status, detail = "error", type(exc).__name__
+        except SolveError:
+            status = "infeasible"
+        except Exception as exc:
+            status, detail = "error", type(exc).__name__
+        solve_ms = (self._clock() - t0) * 1000.0
+        if status == "ok" and solve_ms > TIMEOUT_FACTOR * self._time_limit_s * 1000.0:
+            status, plan = "timeout", None
+        # A failed attempt only moves the debounce clock; the price and forecast
+        # baseline stays that of the last successful plan, so the events persist.
+        if status == "ok":
+            self._last = LastPlan(now, inputs.price_set_id, inputs.forecast_stamp)
+        elif self._last is None:
+            self._last = LastPlan(now, "", datetime.min.replace(tzinfo=now.tzinfo))
+        else:
+            self._last = LastPlan(
+                now, self._last.price_set_id, self._last.forecast_stamp
+            )
+        return PlannerOutcome(
+            plan if status == "ok" else None,
+            status,
+            solve_ms,
+            trigger,
+            detail,
+            horizon_fallback,
+        )

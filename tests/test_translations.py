@@ -19,6 +19,7 @@ from custom_components.alpha_ems_manager.const import (
     BATTERY_SIGN_OPTIONS,
     DOMAIN,
     GRID_SIGN_OPTIONS,
+    STEERING_OPTIONS,
 )
 
 LANGUAGES = ("en", "nl")
@@ -58,9 +59,10 @@ EXPECTED_CONFIG_FIELDS: dict[str, list[str]] = {
 }
 
 #: The options flow is a menu of three pages. All are checked, in order.
-EXPECTED_OPTIONS_MENU = ("sources", "battery", "control", "economics")
+EXPECTED_OPTIONS_MENU = ("sources", "battery", "control", "economics", "ev", "energy")
 
 EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
+    "energy": ["energy_prefill_sources"],
     "sources": [
         "house_load_entity",
         "daily_house_load_entity",
@@ -104,17 +106,59 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         # the form says so rather than implying this switch is sufficient.
         "grid_charge_budget_kwh",
         "control_execution_enabled",
+        # Who steers (planner choice), separate from the control mode.
+        "steering",
+        "horizon_extended_enabled",
+        "pv_curtail_supported",
+        "airco_planning_enabled",
+        "airco_outdoor_temperature_entity",
+        "airco_indoor_temperature_entity",
+        # The inverter's own time schedule (read-only conflict report).
+        "schedule_enabled",
+        "schedule_charge_start",
+        "schedule_charge_stop",
+        "schedule_discharge_start",
+        "schedule_discharge_stop",
+        "airco_power_max_kw",
+        "airco_heat_below_c",
+        "airco_cool_above_c",
+        "weather_load_enabled",
+        "airco_control_enabled",
+        "airco_device",
+        "boiler_planning_enabled",
+        "boiler_power_max_kw",
+        "boiler_volume_l",
+        "boiler_t_min_c",
+        "boiler_t_max_c",
+        "boiler_temperature_entity",
+        "weather_entity",
+        "weather_fallback_entity",
     ],
     # Phase 8. Three fields, all with defaults. The two opt-ins *are* offered,
     # unlike the execution enable, and the difference is that they change the
     # published plan: turning grid charging on moves the economic action, the
     # value forgone and the per-run diagnostics without a command being sent.
+    "ev": [
+        "ev_planning_enabled",
+        "ev_charger_entity",
+        "ev_departure_time",
+        "ev_required_energy_kwh",
+        "ev_power_min_w",
+        "ev_power_max_w",
+        "ev_control_enabled",
+        "ev_charger_device",
+        "ev_max_current_a",
+        "boiler_control_enabled",
+        "boiler_device",
+    ],
     "economics": [
         "minimum_trade_gain_eur",
         # beta.18: an additional per-kWh requirement on marginal grid-caused
         # charging. Listed beside the fixed per-run gain deliberately -- the two
         # are different quantities and the form has to show both.
         "grid_charge_margin_eur_per_kwh",
+        # Optional site export limit at the meter; empty means no limit.
+        "max_export_kw",
         # CFG-004, beta.33: the throughput cost was implemented, solved on and
         # published from beta.18 and had no field at all -- reachable only by
         # hand-editing ``.storage``. Listed third because its basis is the third
@@ -139,6 +183,13 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         # A date, and the only non-numeric field on this page. It says what period
         # the cumulative figure covers and nothing else.
         "battery_investment_date",
+        # Tariff options (UI and stored options only).
+        "tariff_rules_from",
+        "energy_tax_eur_kwh",
+        "export_tax_refund_eur_kwh",
+        "export_floor_eur_kwh",
+        "feed_in_fee_eur_kwh",
+        "energy_tax_table",
     ],
 }
 
@@ -156,6 +207,7 @@ OPTIONS_ERRORS = (
     *CONFIG_ERRORS[:-1],
     "pv_entity_required",
     "solcast_entry_required",
+    "invalid_tax_table",
 )
 
 ABORTS = ("frank_not_configured", "solcast_not_configured")
@@ -327,6 +379,7 @@ async def test_the_sign_convention_options_are_translated(
     for selector_key, options in (
         ("battery_power_sign", BATTERY_SIGN_OPTIONS),
         ("grid_power_sign", GRID_SIGN_OPTIONS),
+        ("steering", STEERING_OPTIONS),
     ):
         for option in options:
             key = f"component.{DOMAIN}.selector.{selector_key}.options.{option}"

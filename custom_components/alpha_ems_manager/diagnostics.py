@@ -55,11 +55,15 @@ from .const import (
     STORAGE_VERSION,
 )
 from .coordinator import AlphaEmsCoordinator
+from .easee_write import EvWriteState
 from .economic import (
     ECONOMIC_DECIDES_NOTHING,
     EconomicOutcome,
     economic_as_dict,
 )
+from .ems.insight.reconcile_summary import reconciliation_as_dict
+from .ems.insight.report import insight_report
+from .ems.tariffs.from_options import TARIFF_RULES_WARN_FROM, tariff_rules_missing
 from .forecast import REASON_NOT_BUILT, DayForecast
 from .forecast_history import (
     LIFECYCLE_PENDING,
@@ -87,6 +91,14 @@ from .storage import (
     expected_quarters_for,
     interval_start_utc,
 )
+
+
+def _cop_status(coordinator: Any) -> str:
+    """Overall learned-COP status (``default``, ``partial`` or ``learned``)."""
+    thermal = getattr(getattr(coordinator, "ems_learned", None), "thermal", None)
+    cop = thermal.get("cop") if isinstance(thermal, dict) else None
+    status = cop.get("status") if isinstance(cop, dict) else None
+    return status if status in ("default", "partial", "learned") else "default"
 
 
 def _source_report(hass: HomeAssistant, entity_id: str | None) -> dict[str, Any]:
@@ -602,6 +614,42 @@ async def _forecast_history_report(
         # answers and neither is allowed to render as the other.
         "economic_value": coordinator.economic_value(),
     }
+
+
+def _insight_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Return the insight block; every source may be absent (then ``None``)."""
+    ring = getattr(getattr(coordinator, "ems_shadow", None), "comparisons", None)
+    try:
+        comparison = ring[-1] if ring else None
+    except (IndexError, KeyError, TypeError):
+        comparison = None
+    reports = getattr(coordinator, "insight_reports", None)
+    get = reports.get if isinstance(reports, dict) else (lambda _key: None)
+    block = insight_report(
+        getattr(coordinator, "insight", None),
+        comparison,
+        get("quality"),
+        get("missed"),
+        price_fill=getattr(
+            getattr(coordinator, "ems_shadow", None), "price_fill", None
+        ),
+        curtail=get("curtailment"),
+        weather_quality=get("weather_quality"),
+    )
+    block["weekly_ledger"] = _weekly_ledger(coordinator)
+    block["reconciliation"] = reconciliation_as_dict(get("reconciliation"))
+    return block
+
+
+def _weekly_ledger(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
+    """Return the last 30 weekly totals per plan source, or ``None``."""
+    ledger = getattr(coordinator, "ledger", None)
+    if ledger is None:
+        return None
+    try:
+        return ledger.diagnostics()
+    except Exception:
+        return None
 
 
 def _economic_report(coordinator: AlphaEmsCoordinator, tz: Any) -> dict[str, Any]:
@@ -1272,7 +1320,10 @@ async def async_get_config_entry_diagnostics(
         # which keeps the field an integer rather than turning it null.
         learned_days = len(coordinator.learned_day_dates())
 
-    return {
+    ems_shadow = getattr(coordinator, "ems_shadow", None)
+    ems_shadow_report = None if ems_shadow is None else ems_shadow.diagnostics()
+
+    report: dict[str, Any] = {
         "integration": {
             "version": entry.version,
             "entry_title": entry.title,
@@ -1521,6 +1572,9 @@ async def async_get_config_entry_diagnostics(
         # actuators could achieve, what the difference costs, and why nothing is
         # sent. Nothing here is executed.
         "economic_plan": _economic_report(coordinator, tz),
+        # Insight: plan summary, net return, forecast quality, missed value.
+        # Aggregates and closed-enum strings only.
+        "insight": _insight_report(coordinator),
         # Phase 4. What the control pipeline made of that decision: which parts
         # of the control surface were found, what the inverter is doing, the
         # intent, the quantised command, the exact ordered command list, the
@@ -1635,6 +1689,13 @@ async def async_get_config_entry_diagnostics(
                     "copy here would drift away from it"
                 ),
             },
+            "tariff_rules": {
+                "rules_from_set": bool(str(config.tariff_rules_from or "").strip()),
+                "missing": tariff_rules_missing(
+                    config.tariff_rules_from, dt_util.now().date()
+                ),
+                "warn_from": TARIFF_RULES_WARN_FROM.isoformat(),
+            },
             "today": _price_report(coordinator.price_forecasts.get(today_date)),
             "tomorrow": _price_report(
                 coordinator.price_forecasts.get(today_date + timedelta(days=1))
@@ -1681,3 +1742,30 @@ async def async_get_config_entry_diagnostics(
             "solcast_available": coordinator.solcast_available,
         },
     }
+    if ems_shadow_report is not None:
+        report["ems_shadow"] = ems_shadow_report
+    weather_status = getattr(getattr(coordinator, "weather", None), "status", None)
+    if weather_status is not None:
+        report["ems_weather"] = {
+            "step": weather_status.step,
+            "source": weather_status.source,
+            "age_h": weather_status.age_h,
+            "points": weather_status.points,
+            "partial": weather_status.partial,
+            "sigma": "default",
+            "cop_status": _cop_status(coordinator),
+        }
+    ev_shadow = getattr(ems_shadow, "ev_shadow", None)
+    if ev_shadow is not None:
+        report["ev_shadow"] = ev_shadow.diagnostics()
+    ev_write = getattr(ems_shadow, "ev_write", None)
+    last = ev_write.last_result if isinstance(ev_write, EvWriteState) else None
+    if last is not None:
+        report["ev_write"] = {
+            "status": last.status,
+            "detail": last.detail,
+            "restored_at": (
+                ev_write.restored_at.isoformat() if ev_write.restored_at else None
+            ),
+        }
+    return report

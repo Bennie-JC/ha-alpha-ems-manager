@@ -1,0 +1,25 @@
+{
+  "no_battery": {
+    "total_s": 0.11
+  },
+  "self_consumption": {
+    "total_s": 0.27
+  },
+  "rbc_price_threshold": {
+    "total_s": 8.15
+  },
+  "mpc_lp": {
+    "total_s": 183.19,
+    "solves": 35040,
+    "failures": 0,
+    "step_mean_ms": 5.18,
+    "step_p95_ms": 8.12,
+    "highs_mean_ms": 2.73,
+    "highs_p95_ms": 4.99
+  },
+  "perfect_foresight_lp": {
+    "total_s": 4.79,
+    "solves": 1,
+    "solve_time_s": 4.38
+  }
+}

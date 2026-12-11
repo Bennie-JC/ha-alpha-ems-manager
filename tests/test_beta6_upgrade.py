@@ -61,6 +61,7 @@ from .conftest import (
     TEST_TIMEZONE,
 )
 from .forecast_helpers import NORMAL, frozen, history_before, local, refresh_at, seed
+from .insight_entities import INSIGHT_ENTITIES, LEGACY_ENTITY_COUNT
 
 RECOMMENDATION = "sensor.alpha_ems_battery_recommendation"
 PLANNED_POWER = "sensor.alpha_ems_planned_battery_power"
@@ -293,7 +294,9 @@ async def test_every_entity_id_and_unique_id_survives(
         assert ours[entity_id].startswith(f"{upgraded.entry_id}_")
     for entity_id in BATTERY_ENTITIES:
         assert entity_id in ours, entity_id
-    assert len(ours) == 18
+    # The twelve insight sensors are additive; named, so a swap fails as loudly.
+    assert set(ours) >= INSIGHT_ENTITIES
+    assert len(ours) == LEGACY_ENTITY_COUNT + len(INSIGHT_ENTITIES)
     assert not any("_2" in entity_id for entity_id in ours)
 
 

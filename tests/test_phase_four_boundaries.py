@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from .live_capability import assert_charge_only_capability
+from .manifest_requirements import assert_only_allowed_requirements
 
 COMPONENT_DIR = Path("custom_components/alpha_ems_manager")
 
@@ -225,8 +226,10 @@ def test_the_control_layer_does_not_publish_through_the_public_interface() -> No
 
 
 def test_only_two_named_modules_call_a_service() -> None:
-    """Two modules may call a service, and this is the whole list.
+    """Six modules may call a service, and this is the whole list.
 
+    The list is alphaess_adapter, solcast_source, easee_write, boiler_write,
+    airco_write (gated, default off) and weather_source (reads forecasts only).
     Widened from one deliberately in Phase 5, for a boundary that only ever
     reads. An exact set rather than a subset check, so a third caller appearing
     anywhere in the package fails here rather than being noticed later.
@@ -250,7 +253,14 @@ def test_only_two_named_modules_call_a_service() -> None:
         for path in sorted(COMPONENT_DIR.glob("*.py"))
         if "services.async_call" in path.read_text(encoding="utf-8")
     }
-    assert callers == {"alphaess_adapter", "solcast_source"}
+    assert callers == {
+        "alphaess_adapter",
+        "solcast_source",
+        "easee_write",
+        "boiler_write",
+        "airco_write",
+        "weather_source",
+    }
 
 
 def test_the_only_service_call_takes_its_domain_from_a_planned_step() -> None:
@@ -271,8 +281,9 @@ def test_the_only_service_call_takes_its_domain_from_a_planned_step() -> None:
         and isinstance(node.func, ast.Attribute)
         and node.func.attr == "async_call"
     ]
-    assert len(calls) == 1
-    assert "step.domain, step.service" in calls[0]
+    # One call with and one without the own-write context (two branches of one if).
+    assert len(calls) == 2
+    assert all("step.domain, step.service" in call for call in calls)
 
 
 def test_the_planner_can_only_construct_permitted_services() -> None:
@@ -503,12 +514,14 @@ def test_the_interval_duration_is_still_defined_once() -> None:
 def test_the_control_layer_added_no_dependency() -> None:
     """Helper services are core, so nothing new is required to reach them.
 
+    The only requirement is the pinned local LP solver (no network access).
+
     The control surface belongs to the *user*, from a package this integration
     must not require: its absence is a capability finding, not a setup failure.
     """
     import json
 
     manifest = json.loads((COMPONENT_DIR / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["requirements"] == []
+    assert_only_allowed_requirements(manifest["requirements"])
     assert manifest["iot_class"] == "calculated"
     assert "dependencies" not in manifest or manifest["dependencies"] == []

@@ -1,0 +1,374 @@
+"""Tests for the integration-to-optimizer inputs bridge."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+
+from custom_components.alpha_ems_manager import ems_bridge as b
+from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
+from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
+from custom_components.alpha_ems_manager.ems.tariffs.model import TariffRules
+
+T0 = datetime(2027, 1, 5, 0, 0, tzinfo=UTC)
+NOW = T0 + timedelta(hours=10, minutes=7)
+
+
+def _fc(n: int, v: float, start: datetime = T0) -> ForecastSeries:
+    p = (v,) * n
+    return ForecastSeries(T0, start, 15, p, p, p)
+
+
+def _snap(**kw) -> b.BridgeSnapshot:
+    base = {
+        "now": NOW,
+        "soc_kwh": 5.0,
+        "battery_capacity_kwh": 10.0,
+        "battery_min_soc_percent": 10.0,
+        "battery_max_charge_kw": 5.0,
+        "battery_max_discharge_kw": 5.0,
+        "battery_round_trip_efficiency_percent": 90.0,
+        "market_prices": tuple(0.1 + 0.001 * (i % 10) for i in range(400)),
+        "prices_start": T0,
+        "load_forecast": _fc(400, 0.2),
+        "pv_forecast": _fc(400, 0.1),
+        "tariff": TariffRules(energy_tax=0.1),
+    }
+    base.update(kw)
+    return b.BridgeSnapshot(**base)
+
+
+def test_synthetic_snapshot_gives_inputs():
+    r = b.build_problem_inputs(_snap())
+    assert r.reason == "ok" and r.inputs is not None
+    p = r.inputs.problem
+    assert 96 <= p.steps <= 192
+    assert len(p.import_price) == len(p.load_kwh) == len(p.pv_kwh) == p.steps
+
+
+def test_short_horizon_is_cut_to_available_data():
+    r = b.build_problem_inputs(_snap(market_prices=(0.1,) * (40 + 100)))
+    assert r.inputs is not None and r.inputs.problem.steps == 100
+
+
+def test_too_short_prices_or_forecast():
+    assert b.build_problem_inputs(_snap(market_prices=(0.1,) * 130)).reason == (
+        "no_prices"
+    )
+    short = _fc(40 + 50, 0.2)
+    assert b.build_problem_inputs(_snap(load_forecast=short)).reason == "no_forecast"
+
+
+@pytest.mark.parametrize(
+    ("kw", "reason"),
+    [
+        ({"market_prices": ()}, "no_prices"),
+        ({"prices_start": None}, "no_prices"),
+        ({"tariff": None}, "no_prices"),
+        ({"soc_kwh": None}, "no_soc"),
+        ({"soc_kwh": float("nan")}, "no_soc"),
+        ({"load_forecast": None}, "no_forecast"),
+        ({"pv_forecast": None}, "no_forecast"),
+        ({"battery_capacity_kwh": None}, "invalid_config"),
+        ({"battery_capacity_kwh": -1.0}, "invalid_config"),
+        ({"battery_round_trip_efficiency_percent": 0.0}, "invalid_config"),
+        ({"now": datetime(2027, 1, 5, 10)}, "invalid_config"),
+    ],
+)
+def test_missing_inputs_never_raise(kw, reason):
+    r = b.build_problem_inputs(_snap(**kw))
+    assert r.inputs is None and r.reason == reason
+
+
+def test_starts_are_utc_quarters_and_increasing():
+    r = b.build_problem_inputs(_snap())
+    p = r.inputs.problem
+    # The horizon starts on the quarter containing now (10:00 = index 40) and
+    # steps are consecutive quarters, so prices follow the source series.
+    assert p.step_h == 0.25
+    tariff = _snap().tariff
+    market = _snap().market_prices[40 : 40 + p.steps]
+    imports, _ = b.quarter_prices(market, tariff)
+    assert list(p.import_price) == pytest.approx(imports)
+
+
+def test_battery_mapping():
+    p = b.build_problem_inputs(_snap()).inputs.problem
+    assert p.battery.usable_kwh == pytest.approx(9.0, abs=1e-9)
+    (band,) = p.battery.bands
+    assert band.eta_charge == pytest.approx(math.sqrt(0.9))
+    assert band.eta_discharge == pytest.approx(0.948683, abs=1e-6)
+    assert p.battery.max_charge_kw == 5.0
+
+
+def test_soc_is_clamped_into_window():
+    r = b.build_problem_inputs(_snap(soc_kwh=0.0))
+    assert r.inputs.soc_kwh == pytest.approx(1.0)
+
+
+def test_sign_conventions():
+    # Import positive and above export; negative market gives negative export.
+    snap = _snap(market_prices=(-0.05,) * 400)
+    p = b.build_problem_inputs(snap).inputs.problem
+    assert p.import_price[0] > 0
+    assert p.export_price[0] < 0
+    assert p.load_kwh[0] >= 0 and p.pv_kwh[0] >= 0
+    assert p.soc0_kwh == 5.0  # absolute DC kWh, not above minimum
+
+
+def test_fingerprint_changes_with_prices():
+    a = b.build_problem_inputs(_snap()).inputs
+    c = b.build_problem_inputs(_snap(market_prices=(0.2,) * 400)).inputs
+    assert a.price_set_id != c.price_set_id
+    assert replace(_snap()) == _snap()
+
+
+class _ReadOnly:
+    def __init__(self, inner):
+        object.__setattr__(self, "_inner", inner)
+
+    def __getattr__(self, name):
+        v = getattr(self._inner, name)
+        return _ReadOnly(v) if isinstance(v, SimpleNamespace) else v
+
+    def __setattr__(self, name, value):
+        raise AssertionError(f"write to {name}")
+
+
+def test_snapshot_from_coordinator_reads_only():
+    s = _snap()
+    cfg = SimpleNamespace(
+        battery_capacity_kwh=10.0,
+        battery_min_soc_percent=10.0,
+        battery_max_charge_kw=5.0,
+        battery_max_discharge_kw=5.0,
+        battery_round_trip_efficiency_percent=90.0,
+        allow_grid_charging=True,
+    )
+    coord = _ReadOnly(
+        SimpleNamespace(
+            config=cfg,
+            soc_kwh=5.0,
+            market_prices=s.market_prices,
+            prices_start=T0,
+            load_forecast=s.load_forecast,
+            pv_forecast=s.pv_forecast,
+            tariff_rules=s.tariff,
+        )
+    )
+    snap = b.snapshot_from_coordinator(coord, NOW)
+    assert snap == s
+    assert b.build_problem_inputs(snap).reason == "ok"
+
+
+def test_snapshot_from_bare_coordinator_gives_reason_not_error():
+    snap = b.snapshot_from_coordinator(SimpleNamespace(), NOW)
+    assert b.build_problem_inputs(snap).inputs is None
+
+
+def test_final_import_and_export_prices_replace_the_tariff():
+    imp = tuple(0.30 + 0.001 * (i % 7) for i in range(400))
+    exp = tuple(0.04 for _ in range(400))
+    snap = _snap(market_prices=(), tariff=None, import_prices=imp, export_prices=exp)
+    res = b.build_problem_inputs(snap)
+    assert res.reason == "ok"
+    off = (NOW - T0) // timedelta(minutes=15)
+    assert res.inputs.problem.import_price[0] == imp[off]
+    assert res.inputs.problem.export_price[0] == 0.04
+    short = _snap(
+        market_prices=(), tariff=None, import_prices=imp, export_prices=exp[:50]
+    )
+    assert b.build_problem_inputs(short).reason == "no_prices"
+
+
+def _spec(**kw):
+    return b._battery(_snap(**kw))
+
+
+def test_no_learned_values_gives_the_configured_spec():
+    assert _spec() == _spec(
+        battery_standby_w=None,
+        battery_round_trip_learned=None,
+        battery_capacity_learned_kwh=None,
+    )
+    assert _spec().standby_kw == 0.0
+
+
+def test_learned_round_trip_equals_configured_percent():
+    assert _spec(battery_round_trip_learned=0.90) == _spec(
+        battery_round_trip_efficiency_percent=90.0
+    )
+    learned = _spec(battery_round_trip_learned=0.80)
+    assert learned.bands[0].eta_charge == pytest.approx(math.sqrt(0.8))
+
+
+def test_learned_standby_and_capacity_are_used_inside_bounds():
+    spec = _spec(battery_standby_w=40.0, battery_capacity_learned_kwh=9.0)
+    assert spec.standby_kw == pytest.approx(0.04)
+    assert spec.capacity_kwh == 9.0
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {"battery_standby_w": float("nan")},
+        {"battery_standby_w": 500.0},
+        {"battery_standby_w": -1.0},
+        {"battery_round_trip_learned": float("nan")},
+        {"battery_round_trip_learned": 0.5},
+        {"battery_round_trip_learned": 1.0},
+        {"battery_capacity_learned_kwh": 3.0},
+        {"battery_capacity_learned_kwh": 20.0},
+        {"battery_capacity_learned_kwh": float("inf")},
+    ],
+)
+def test_out_of_range_learned_values_fall_back(kw):
+    assert _spec(**kw) == _spec()
+
+
+def test_snapshot_reads_learned_battery_from_the_coordinator():
+    est = SimpleNamespace(standby_w=30.0, round_trip=0.9, capacity_kwh=9.5)
+    snap = b.snapshot_from_coordinator(SimpleNamespace(learned_battery=est), NOW)
+    assert (
+        snap.battery_standby_w,
+        snap.battery_round_trip_learned,
+        snap.battery_capacity_learned_kwh,
+    ) == (30.0, 0.9, 9.5)
+    none = b.snapshot_from_coordinator(SimpleNamespace(learned_battery=None), NOW)
+    assert none.battery_standby_w is None
+
+
+@pytest.mark.parametrize(
+    ("option", "steering", "expected"),
+    [
+        (False, "legacy_dp", False),
+        (False, "ems_lp", False),
+        (True, "legacy_dp", True),
+        (True, "alphaess_own", True),
+        (True, "ems_lp", False),
+        (True, "bogus", True),
+    ],
+)
+def test_curtail_follows_option_and_steering(option, steering, expected):
+    snap = _snap(pv_curtail_supported=option, steering=steering)
+    r = b.build_problem_inputs(snap)
+    assert r.inputs.problem.inverter.curtail_supported is expected
+
+
+def test_curtail_defaults_off_for_existing_constructions():
+    r = b.build_problem_inputs(_snap())
+    assert r.inputs.problem.inverter.curtail_supported is False
+
+
+def test_snapshot_reads_curtail_option_from_entry_options():
+    entry = SimpleNamespace(
+        data={}, options={"pv_curtail_supported": True, "steering": "legacy_dp"}
+    )
+    snap = b.snapshot_from_coordinator(SimpleNamespace(entry=entry), NOW)
+    assert snap.pv_curtail_supported is True
+    assert snap.steering == "legacy_dp"
+    bare = b.snapshot_from_coordinator(SimpleNamespace(), NOW)
+    assert bare.pv_curtail_supported is False
+    assert bare.steering == "legacy_dp"
+
+
+def test_legacy_dp_never_reads_the_option():
+    import pathlib
+
+    root = pathlib.Path(b.__file__).parent
+    readers = {
+        p.name
+        for p in root.rglob("*.py")
+        if "CONF_PV_CURTAIL_SUPPORTED" in p.read_text()
+        or "pv_curtail_supported" in p.read_text()
+    }
+    assert readers <= {
+        "const.py",
+        "config_flow.py",
+        "ems_bridge.py",
+        "ems_runner.py",
+        # Shadow-only insight replay (ems_runtime/missed.py), never the DP.
+        "missed.py",
+    }
+
+
+def test_a_supplied_load_series_reaches_the_problem_unchanged():
+    # The bridge adds nothing to the load: a series with the flexible roles
+    # already added back (runner side) is what the LP gets.
+    load = _fc(400, 0.37)
+    r = b.build_problem_inputs(_snap(load_forecast=load))
+    assert r.inputs is not None
+    n = r.inputs.problem.steps
+    assert list(r.inputs.problem.load_kwh) == list(load.p50[:n])
+
+
+def _mispriced():
+    imp = [0.30] * 400
+    exp = [0.04] * 400
+    off = (NOW - T0) // timedelta(minutes=15)
+    for k in (2, 5):
+        imp[off + k] = 0.10
+        exp[off + k] = 0.12
+    return tuple(imp), tuple(exp), off
+
+
+def _assert_clamped(res, off):
+    assert res.reason == "ok"
+    assert res.export_clamped_steps == 2
+    p = res.inputs.problem
+    for k in (2, 5):
+        assert p.export_price[k] == p.import_price[k]
+    plan = solve_plan(p)
+    assert all(not (s.import_kwh > 1e-6 and s.export_kwh > 1e-6) for s in plan.steps)
+
+
+def test_bridge_clamps_tariff_path():
+    # A very negative spot price drives import below export in two quarters.
+    market = [0.3] * 400
+    off = (NOW - T0) // timedelta(minutes=15)
+    for k in (2, 5):
+        market[off + k] = -0.6
+    snap = _snap(market_prices=tuple(market), tariff=TariffRules(energy_tax=0.0))
+    res = b.build_problem_inputs(snap)
+    p = res.inputs.problem
+    assert res.export_clamped_steps == 2
+    assert all(i >= e for i, e in zip(p.import_price, p.export_price, strict=True))
+    plan = solve_plan(p)
+    assert all(not (s.import_kwh > 1e-6 and s.export_kwh > 1e-6) for s in plan.steps)
+
+
+def test_bridge_clamps_final_prices_path():
+    imp, exp, off = _mispriced()
+    snap = _snap(market_prices=(), tariff=None, import_prices=imp, export_prices=exp)
+    _assert_clamped(b.build_problem_inputs(snap), off)
+
+
+def test_bridge_does_not_clamp_normal_series():
+    res = b.build_problem_inputs(_snap())
+    assert res.export_clamped_steps == 0
+
+
+def test_fingerprint_uses_clamped_exports():
+    imp, exp, off = _mispriced()
+
+    def run(e):
+        s = _snap(market_prices=(), tariff=None, import_prices=imp, export_prices=e)
+        return b.build_problem_inputs(s).inputs.price_set_id
+
+    assert run(exp) == run(exp)
+    other = list(exp)
+    other[off + 2] = 0.50  # still clamped to 0.10: same digest
+    assert run(tuple(other)) == run(exp)
+    other[off + 3] = 0.05  # unclamped step changes
+    assert run(tuple(other)) != run(exp)
+
+
+def test_missing_inverter_ac_limit_keeps_the_charge_plus_discharge_fallback():
+    p = b.build_problem_inputs(_snap(inverter_max_ac_kw=None)).inputs.problem
+    assert p.inverter.max_ac_kw == 10.0  # 5 kW charge + 5 kW discharge
+    p = b.build_problem_inputs(_snap(inverter_max_ac_kw=6.0)).inputs.problem
+    assert p.inverter.max_ac_kw == 6.0

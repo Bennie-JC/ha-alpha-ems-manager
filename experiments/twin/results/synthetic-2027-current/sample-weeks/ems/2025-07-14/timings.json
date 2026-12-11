@@ -1,0 +1,15 @@
+{
+  "no_battery": {
+    "total_s": 0.01
+  },
+  "ems_lp": {
+    "total_s": 6.6,
+    "solves": 672,
+    "solve_time_s": 5.04
+  },
+  "ems_lp_pessimistic": {
+    "total_s": 7.52,
+    "solves": 672,
+    "solve_time_s": 5.84
+  }
+}

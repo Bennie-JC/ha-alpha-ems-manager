@@ -1,0 +1,13 @@
+{
+  "no_battery": {
+    "total_s": 0.1
+  },
+  "self_consumption": {
+    "total_s": 0.2
+  },
+  "perfect_foresight_lp": {
+    "total_s": 4.27,
+    "solves": 1,
+    "solve_time_s": 3.93
+  }
+}

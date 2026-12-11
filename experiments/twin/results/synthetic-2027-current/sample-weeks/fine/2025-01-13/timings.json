@@ -1,0 +1,19 @@
+{
+  "no_battery": {
+    "total_s": 0.01
+  },
+  "perfect_foresight_lp": {
+    "total_s": 0.05,
+    "solves": 1,
+    "solve_time_s": 0.04
+  },
+  "current_integration": {
+    "total_s": 1909.61,
+    "solves": 168,
+    "solve_time_s": 1907.62,
+    "dp_calls": 168,
+    "dp_mean_ms": 11354.85,
+    "dp_p95_ms": 18183.83,
+    "dp_max_ms": 21925.89
+  }
+}

@@ -11,7 +11,12 @@
 target-version = "py312"
 line-length = 88
 
-exclude = ["custom_components/*/translations"]
+# experiments/ holds offline research (digital twin); it is not shipped code.
+exclude = [
+    "custom_components/*/translations",
+    "tests/fixtures/beta58",
+    "experiments",
+]
 
 [lint]
 select = [

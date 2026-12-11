@@ -1,0 +1,171 @@
+"""Typed plan on top of the raw LP solution.
+
+``stored_energy_value_eur_kwh`` is the dual of the SoC balance row: the
+marginal value (EUR per DC kWh) of one more kWh stored at that step. Duals
+are shadow prices of the final LP basis, not guarantees: at degenerate
+optima they are one of several valid values.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from .model import Problem, RawSolution, build_and_solve
+
+_TOL = 1e-6
+
+
+@dataclass(frozen=True)
+class ObjectiveBreakdown:
+    import_eur: float
+    export_eur: float
+    wear_eur: float
+    margin_eur: float
+    terminal_eur: float
+    spill_penalty_eur: float
+
+    @property
+    def total_eur(self) -> float:
+        return (
+            self.import_eur
+            + self.export_eur
+            + self.wear_eur
+            + self.margin_eur
+            + self.terminal_eur
+            + self.spill_penalty_eur
+        )
+
+
+@dataclass(frozen=True)
+class StepPlan:
+    step: int
+    import_kwh: float
+    export_kwh: float
+    charge_ac_kwh: float
+    discharge_ac_kwh: float
+    pv_used_kwh: float
+    curtailed_kwh: float
+    spill_kwh: float
+    soc_kwh: float
+    stored_energy_value_eur_kwh: float
+    binding: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class PlanResult:
+    status: str
+    objective_eur: float
+    breakdown: ObjectiveBreakdown
+    steps: tuple[StepPlan, ...]
+    end_soc_kwh: float
+    curtailed_kwh: float
+    forced_spill_kwh: float
+    simultaneous_steps: tuple[int, ...] = ()
+    # Planned kW per load and step, keyed by load name.
+    loads: dict[str, tuple[float, ...]] = field(default_factory=dict)
+    raw: RawSolution | None = field(default=None, compare=False, repr=False)
+
+    def to_dict(self) -> dict:
+        """JSON-safe dict; ``raw`` is left out."""
+        return {
+            "status": self.status,
+            "objective_eur": self.objective_eur,
+            "breakdown": {
+                "import_eur": self.breakdown.import_eur,
+                "export_eur": self.breakdown.export_eur,
+                "wear_eur": self.breakdown.wear_eur,
+                "margin_eur": self.breakdown.margin_eur,
+                "terminal_eur": self.breakdown.terminal_eur,
+                "spill_penalty_eur": self.breakdown.spill_penalty_eur,
+            },
+            "steps": [
+                {
+                    "step": s.step,
+                    "import_kwh": s.import_kwh,
+                    "export_kwh": s.export_kwh,
+                    "charge_ac_kwh": s.charge_ac_kwh,
+                    "discharge_ac_kwh": s.discharge_ac_kwh,
+                    "pv_used_kwh": s.pv_used_kwh,
+                    "curtailed_kwh": s.curtailed_kwh,
+                    "spill_kwh": s.spill_kwh,
+                    "soc_kwh": s.soc_kwh,
+                    "stored_energy_value_eur_kwh": s.stored_energy_value_eur_kwh,
+                    "binding": list(s.binding),
+                }
+                for s in self.steps
+            ],
+            "end_soc_kwh": self.end_soc_kwh,
+            "curtailed_kwh": self.curtailed_kwh,
+            "forced_spill_kwh": self.forced_spill_kwh,
+            "simultaneous_steps": list(self.simultaneous_steps),
+            "loads": {k: list(v) for k, v in self.loads.items()},
+        }
+
+
+def to_plan(problem: Problem, raw: RawSolution) -> PlanResult:
+    """Convert a raw solution of ``problem`` into a ``PlanResult``."""
+    b = problem.battery
+    soc_lo, soc_hi = b.capacity_kwh * b.min_soc_frac, b.capacity_kwh * b.max_soc_frac
+    inv_cap = problem.inverter.max_ac_kw * problem.step_h
+    exp_cap = (
+        None
+        if problem.max_export_kw is None
+        else problem.max_export_kw * problem.step_h
+    )
+    tv = raw.term_values
+    breakdown = ObjectiveBreakdown(
+        import_eur=tv.get("import", 0.0),
+        export_eur=tv.get("export", 0.0),
+        wear_eur=tv.get("wear", 0.0),
+        margin_eur=tv.get("margin", 0.0),
+        terminal_eur=tv.get("terminal", 0.0),
+        spill_penalty_eur=tv.get("spill", 0.0),
+    )
+    steps = []
+    for t in range(problem.steps):
+        soc = float(raw.soc_kwh[t])
+        binding = []
+        if soc >= soc_hi - _TOL:
+            binding.append("soc_max")
+        if soc <= soc_lo + _TOL:
+            binding.append("soc_min")
+        ac = float(
+            raw.pv_used_kwh[t] + raw.discharge_ac_kwh[t] - raw.forced_spill_kwh[t]
+        )
+        if ac >= inv_cap - _TOL:
+            binding.append("ac_limit")
+        if exp_cap is not None and raw.export_kwh[t] >= exp_cap - _TOL:
+            binding.append("export_limit")
+        steps.append(
+            StepPlan(
+                step=t,
+                import_kwh=float(raw.import_kwh[t]),
+                export_kwh=float(raw.export_kwh[t]),
+                charge_ac_kwh=float(raw.charge_ac_kwh[t]),
+                discharge_ac_kwh=float(raw.discharge_ac_kwh[t]),
+                pv_used_kwh=float(raw.pv_used_kwh[t]),
+                curtailed_kwh=float(raw.curtailed_kwh[t]),
+                spill_kwh=float(raw.forced_spill_kwh[t]),
+                soc_kwh=soc,
+                # d objective / d rhs: more stored energy lowers the cost.
+                stored_energy_value_eur_kwh=-float(raw.soc_balance_dual[t]),
+                binding=tuple(binding),
+            )
+        )
+    return PlanResult(
+        status=raw.status,
+        objective_eur=float(raw.objective),
+        breakdown=breakdown,
+        steps=tuple(steps),
+        end_soc_kwh=float(raw.end_soc_kwh),
+        curtailed_kwh=float(raw.curtailed_kwh.sum()),
+        forced_spill_kwh=float(raw.forced_spill_kwh.sum()),
+        simultaneous_steps=raw.simultaneous_steps,
+        loads={k: tuple(float(v) for v in a) for k, a in raw.load_kw.items()},
+        raw=raw,
+    )
+
+
+def solve_plan(problem: Problem, *, time_limit_s: float | None = None) -> PlanResult:
+    """Solve ``problem`` and return the typed plan (``SolveTimeout`` at the limit)."""
+    return to_plan(problem, build_and_solve(problem, time_limit_s=time_limit_s))

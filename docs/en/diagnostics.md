@@ -206,6 +206,17 @@ A day only counts once it is closed. If there are none yet, the sensor reads `un
 
 ---
 
+## What is the insight block?
+
+`insight` summarises the plan and its results: `active_strategy`, `fallback_reason`,
+`solve_time_ms`, `plan_horizon_h`, `plan_net_cost_eur`, `plan_terminal_value_eur`,
+`net_today_eur`, `net_month_eur`, a `comparison` (DP against LP: `delta_eur`,
+`soc_adjusted_delta_eur`, `dp_end_soc_kwh`, `lp_end_soc_kwh`), `forecast_quality`
+(`coverage`, `bias`, `n`, `calibrated`) and `missed` (`lost_eur`, `bound_label`).
+Unknown values are `null`. Only numbers and fixed labels appear: no entity ids and no series.
+
+---
+
 ## What is not in diagnostics
 
 No credentials, no full learning history, and no price series. The `price` block carries

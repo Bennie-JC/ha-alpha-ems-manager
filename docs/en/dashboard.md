@@ -1,0 +1,80 @@
+🇳🇱 [Nederlands](../nl/dashboard.md) | 🇬🇧 **English**
+
+# Dashboard example
+
+A copy-paste Lovelace example for the [insight sensors](entities.md#insight-sensors). It uses
+standard Home Assistant cards only; nothing needs a custom frontend build. One optional
+section at the end uses the community `custom:apexcharts-card`.
+
+## Finding your entity ids
+
+The examples write entity ids as `sensor.<device>_<slug>`, where `<slug>` is the English
+sensor name in lowercase with underscores (for example `sensor.<device>_next_action`).
+Replace `<device>` with the prefix of your installation. To find the real id, open
+**Settings > Devices & services**, pick the Alpha EMS device and click the entity: the id is
+shown under the settings (cog) of that entity. The entity can have been renamed, so always
+copy the id from there.
+
+## Standard cards used
+
+`entities`, `statistic` and `history-graph`.
+
+## Status
+
+```yaml
+type: entities
+title: Alpha EMS decisions
+entities:
+  - entity: sensor.<device>_next_action
+  - entity: sensor.<device>_decision_reason
+  - entity: sensor.<device>_active_strategy
+  - entity: sensor.<device>_fallback_reason
+```
+
+## Net return
+
+```yaml
+type: horizontal-stack
+cards:
+  - type: statistic
+    entity: sensor.<device>_net_return_today
+    stat_type: state
+    name: Net return today
+  - type: statistic
+    entity: sensor.<device>_net_return_this_month
+    stat_type: state
+    name: Net return this month
+```
+
+## Solve time and plan cost
+
+```yaml
+type: history-graph
+title: Planner
+hours_to_show: 48
+entities:
+  - entity: sensor.<device>_solve_time
+  - entity: sensor.<device>_plan_net_cost
+```
+
+## Optional: net return per day (ApexCharts)
+
+This section needs the community card `custom:apexcharts-card`, installed separately (for
+example through HACS). Its options change over time; check its own documentation if the
+card does not render. Skip it if you want standard cards only.
+
+```yaml optional
+type: custom:apexcharts-card
+header:
+  show: true
+  title: Net return per day
+graph_span: 14d
+span:
+  end: day
+series:
+  - entity: sensor.<device>_net_return_today
+    type: column
+    group_by:
+      func: max
+      duration: 1d
+```

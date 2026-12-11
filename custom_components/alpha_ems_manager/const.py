@@ -223,10 +223,27 @@ STORAGE_VERSION: Final = 2
 STORAGE_MINOR_VERSION: Final = 9
 STORAGE_KEY_TEMPLATE: Final = f"{DOMAIN}.{{entry_id}}.learning"
 
+#: Separate file for the EMS-NG learned parameters; the legacy stores are untouched.
+EMS_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ems"
+STORAGE_VERSION_EMS: Final = 1
+EMS_STORE_SAVE_DELAY: Final = 30
+EV_WRITE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ev_write"
+EMS_STORE_DATA_KEY: Final = f"{DOMAIN}_ems_store"
+
+#: Own file for the weekly shadow ledger (never shares a key with the EMS store).
+LEDGER_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ledger"
+LEDGER_STORAGE_VERSION: Final = 1
+LEDGER_STORE_SAVE_DELAY: Final = 30
+LEDGER_KEEP_WEEKS: Final = 30
+LEDGER_STORE_DATA_KEY: Final = f"{DOMAIN}_ledger_store"
+
 #: Config-entry schema version. v1 was the previous integration's source model,
 #: which shares no configuration keys with this one and cannot be mapped onto
 #: it. See ``async_migrate_entry``.
 CONFIG_ENTRY_VERSION: Final = 2
+#: Minor version within major 2. HA gives every existing entry minor 1.
+#: Minor 2 adds the defaulted ``steering`` option (EMS-NG).
+CONFIG_ENTRY_MINOR_VERSION: Final = 2
 
 #: A key that only ever existed in the v1 configuration model, used to identify
 #: a legacy entry precisely rather than by absence of the new keys.
@@ -660,6 +677,86 @@ CONF_DAILY_HOUSE_LOAD_ENTITY: Final = "daily_house_load_entity"
 #: flexible loads can be added later without another schema change.
 CONF_EV_POWER_ENTITY: Final = "ev_power_entity"
 
+#: Role per device-consumption statistic id (dict[str, str]); absent = unclassified.
+CONF_DEVICE_ROLES: Final = "device_roles"
+#: Allowed device roles, in display order.
+DEVICE_ROLES: Final = ("base", "airco", "boiler", "ev", "deferrable", "ignore")
+#: Static boolean on the energy options page. Off by default; when on, the grid,
+#: PV and battery sensors of the energy dashboard fill the *empty* source keys.
+CONF_ENERGY_PREFILL_SOURCES: Final = "energy_prefill_sources"
+
+#: EV planning options. All optional, all defaulted, and none is stored until the
+#: user saves the EV options page, so existing entries load unchanged and the
+#: entry version is not bumped. Planning is **off** by default.
+CONF_EV_PLANNING_ENABLED: Final = "ev_planning_enabled"
+CONF_EV_CHARGER_ENTITY: Final = "ev_charger_entity"
+CONF_EV_DEPARTURE_TIME: Final = "ev_departure_time"
+CONF_EV_REQUIRED_ENERGY_KWH: Final = "ev_required_energy_kwh"
+CONF_EV_POWER_MIN_W: Final = "ev_power_min_w"
+CONF_EV_POWER_MAX_W: Final = "ev_power_max_w"
+DEFAULT_EV_PLANNING_ENABLED: Final = False
+#: Release gate of the EV charger write path (``easee_write.py``). Shipped False:
+#: no charger command can be sent until a release flips it on purpose.
+EV_CONTROL_EXECUTION_AVAILABLE: Final = False
+#: ``time_to_live`` (minutes, the service accepts 0-1080) sent with every EV
+#: charger limit write: a few write intervals long, so a live integration keeps
+#: renewing the limit (at half this age) and a stopped one lets it expire on the
+#: charger circuit instead of leaving it in place indefinitely.
+EV_WRITE_TIME_TO_LIVE_MINUTES: Final = 30
+#: Reason of a charger write skipped because the battery owner is not automatic.
+EV_WRITE_REFUSED_OWNER_NOT_AUTOMATIC: Final = "owner_not_automatic"
+CONF_EV_CONTROL_ENABLED: Final = "ev_control_enabled"
+CONF_EV_CHARGER_DEVICE: Final = "ev_charger_device"
+CONF_EV_MAX_CURRENT_A: Final = "ev_max_current_a"
+DEFAULT_EV_CONTROL_ENABLED: Final = False
+#: Ceiling of each per-phase current written to the charger, in A.
+DEFAULT_EV_MAX_CURRENT_A: Final = 16.0
+MAX_EV_CURRENT_A: Final = 32.0
+DEFAULT_EV_DEPARTURE_TIME: Final = "07:00:00"
+DEFAULT_EV_REQUIRED_ENERGY_KWH: Final = 10.0
+DEFAULT_EV_POWER_MIN_W: Final = 1400.0
+DEFAULT_EV_POWER_MAX_W: Final = 11000.0
+MAX_EV_REQUIRED_ENERGY_KWH: Final = 200.0
+MAX_EV_POWER_W: Final = 22000.0
+
+#: Tariff options (economics page). ``tariff_rules_from`` is an ISO date, empty
+#: means off. Prices in EUR/kWh, excl. VAT; the refund is a flat amount per
+#: exported kWh. Not stored until the user saves the page, so existing entries
+#: load unchanged and the entry version is not bumped.
+CONF_TARIFF_RULES_FROM: Final = "tariff_rules_from"
+CONF_ENERGY_TAX_EUR_KWH: Final = "energy_tax_eur_kwh"
+CONF_EXPORT_TAX_REFUND_EUR_KWH: Final = "export_tax_refund_eur_kwh"
+#: Optional export price floor (EUR/kWh; empty = off) and a per-kWh feed-in fee
+#: (default 0). Both are read only when ``tariff_rules_from`` is set.
+CONF_EXPORT_FLOOR_EUR_KWH: Final = "export_floor_eur_kwh"
+CONF_FEED_IN_FEE_EUR_KWH: Final = "feed_in_fee_eur_kwh"
+DEFAULT_EXPORT_FLOOR_EUR_KWH: Final = ""
+DEFAULT_FEED_IN_FEE_EUR_KWH: Final = 0.0
+#: Optional dated energy tax table (JSON text, ``[["2026-01-01", 0.0916]]``),
+#: EUR/kWh excl. VAT; empty means none. The user's own assumption, no built-in.
+CONF_ENERGY_TAX_TABLE: Final = "energy_tax_table"
+DEFAULT_ENERGY_TAX_TABLE: Final = ""
+DEFAULT_TARIFF_RULES_FROM: Final = ""
+DEFAULT_ENERGY_TAX_EUR_KWH: Final = 0.0
+DEFAULT_EXPORT_TAX_REFUND_EUR_KWH: Final = 0.0
+
+#: Boiler as a forecast-only load. ``boiler_forecast_enabled`` (default off) is
+#: kept for stored options but has no effect and is not offered in the options
+#: form; nothing reads it. ``boiler_control_confirmed``
+#: is RESERVED: it defaults to false, nothing reads it and it has no effect; the
+#: boiler is never steered until its control path is confirmed.
+CONF_BOILER_FORECAST_ENABLED: Final = "boiler_forecast_enabled"
+CONF_BOILER_CONTROL_CONFIRMED: Final = "boiler_control_confirmed"
+DEFAULT_BOILER_FORECAST_ENABLED: Final = False
+DEFAULT_BOILER_CONTROL_CONFIRMED: Final = False
+#: Release gate of the boiler write path (``boiler_write.py``). Shipped False: no
+#: boiler command can be sent until a release flips it on purpose. A separate
+#: option from the reserved ``boiler_control_confirmed``, which nothing reads.
+BOILER_CONTROL_EXECUTION_AVAILABLE: Final = False
+CONF_BOILER_CONTROL_ENABLED: Final = "boiler_control_enabled"
+CONF_BOILER_DEVICE: Final = "boiler_device"
+DEFAULT_BOILER_CONTROL_ENABLED: Final = False
+
 CONF_HAS_PV: Final = "has_pv"
 CONF_PV_POWER_ENTITY: Final = "pv_power_entity"
 
@@ -922,6 +1019,113 @@ CONTROL_MODE_OPTIONS: Final = (
     CONTROL_MODE_OFF,
     CONTROL_MODE_SHADOW,
     CONTROL_MODE_ACTIVE,
+)
+
+#: Who steers the battery (the planner), a different axis from the control mode
+#: above, which is only the permission to send. An entry without the key means
+#: ``legacy_dp``.
+CONF_STEERING: Final = "steering"
+STEERING_LEGACY_DP: Final = "legacy_dp"
+STEERING_EMS_LP: Final = "ems_lp"
+STEERING_ALPHAESS_OWN: Final = "alphaess_own"
+DEFAULT_STEERING: Final = STEERING_LEGACY_DP
+
+#: The inverter can curtail PV. Read by the shadow LP only (through the bridge),
+#: never by the legacy DP. An entry without the key means off.
+CONF_PV_CURTAIL_SUPPORTED: Final = "pv_curtail_supported"
+DEFAULT_PV_CURTAIL_SUPPORTED: Final = False
+CONF_HORIZON_EXTENDED_ENABLED: Final = "horizon_extended_enabled"
+DEFAULT_HORIZON_EXTENDED_ENABLED: Final = False
+
+#: Airco planning (shadow LP only, never translated into commands). Default off.
+#: The outdoor temperature is read from a local entity: no external fetch. The
+#: airco heats below ``airco_heat_below_c``, cools above ``airco_cool_above_c``
+#: and is idle in between. Power is electrical, in kW.
+CONF_AIRCO_PLANNING_ENABLED: Final = "airco_planning_enabled"
+CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY: Final = "airco_outdoor_temperature_entity"
+CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY: Final = "airco_indoor_temperature_entity"
+CONF_AIRCO_POWER_MAX_KW: Final = "airco_power_max_kw"
+CONF_AIRCO_HEAT_BELOW_C: Final = "airco_heat_below_c"
+CONF_AIRCO_COOL_ABOVE_C: Final = "airco_cool_above_c"
+#: Release gate of the airco write path (`airco_write.py`). Shipped False: no
+#: airco command can be sent until a release flips it on purpose.
+AIRCO_CONTROL_EXECUTION_AVAILABLE: Final = False
+CONF_AIRCO_CONTROL_ENABLED: Final = "airco_control_enabled"
+CONF_AIRCO_DEVICE: Final = "airco_device"
+DEFAULT_AIRCO_CONTROL_ENABLED: Final = False
+
+#: Optional weather entities (``weather`` domain): the primary forecast source
+#: and a second one. Nothing reads them yet. The maximum forecast ages are fixed
+#: constants (hours), not options.
+CONF_WEATHER_ENTITY: Final = "weather_entity"
+CONF_WEATHER_FALLBACK_ENTITY: Final = "weather_fallback_entity"
+DEFAULT_WEATHER_MAX_AGE_HOURLY_H: Final = 3
+DEFAULT_WEATHER_MAX_AGE_DAILY_H: Final = 12
+
+#: The inverter's own charge/discharge time schedule, read-only. Off by default.
+#: The entity ids differ per installation, so the user names them (time or
+#: input_datetime entities). An active window is reported as a conflict.
+CONF_SCHEDULE_ENABLED: Final = "schedule_enabled"
+CONF_SCHEDULE_CHARGE_START: Final = "schedule_charge_start"
+CONF_SCHEDULE_CHARGE_STOP: Final = "schedule_charge_stop"
+CONF_SCHEDULE_DISCHARGE_START: Final = "schedule_discharge_start"
+CONF_SCHEDULE_DISCHARGE_STOP: Final = "schedule_discharge_stop"
+DEFAULT_AIRCO_PLANNING_ENABLED: Final = False
+CONF_WEATHER_LOAD_ENABLED: Final = "weather_load_enabled"
+DEFAULT_WEATHER_LOAD_ENABLED: Final = False
+DEFAULT_AIRCO_POWER_MAX_KW: Final = 2.0
+DEFAULT_AIRCO_HEAT_BELOW_C: Final = 14.0
+DEFAULT_AIRCO_COOL_ABOVE_C: Final = 18.0
+MIN_AIRCO_POWER_MAX_KW: Final = 0.5
+MAX_AIRCO_POWER_MAX_KW: Final = 10.0
+#: Indoor start temperature when no indoor entity is readable (band midpoint).
+AIRCO_DEFAULT_START_TEMP_C: Final = 22.0
+#: Rough synthetic thermal constants of the airco model (T[t+1] = A*T[t] +
+#: B*q - B*q_cool + C*T_out). An estimate, not calibrated: real values need
+#: calibration outside git.
+AIRCO_THERMAL_A: Final = 0.9
+AIRCO_THERMAL_B: Final = 0.5
+AIRCO_THERMAL_C: Final = 0.1
+#: Accepted range of a learned ``a``: below 0.5 the room loses over half its
+#: offset per step (unphysical), ``a >= 1`` is unstable.
+AIRCO_LEARNED_A_MIN: Final = 0.5
+AIRCO_LEARNED_A_MAX: Final = 0.999
+#: Plausible outdoor temperature range (deg C) accepted from the entity.
+AIRCO_OUTDOOR_RANGE_C: Final = (-40.0, 60.0)
+
+#: Boiler planning (shadow input only; nothing is ever sent to the boiler).
+#: Default off. All defaults below are rough synthetic estimates, not site data.
+CONF_BOILER_PLANNING_ENABLED: Final = "boiler_planning_enabled"
+CONF_BOILER_POWER_MAX_KW: Final = "boiler_power_max_kw"
+CONF_BOILER_VOLUME_L: Final = "boiler_volume_l"
+CONF_BOILER_T_MIN_C: Final = "boiler_t_min_c"
+CONF_BOILER_T_MAX_C: Final = "boiler_t_max_c"
+CONF_BOILER_TEMPERATURE_ENTITY: Final = "boiler_temperature_entity"
+DEFAULT_BOILER_PLANNING_ENABLED: Final = False
+DEFAULT_BOILER_POWER_MAX_KW: Final = 2.0
+DEFAULT_BOILER_VOLUME_L: Final = 200
+DEFAULT_BOILER_T_MIN_C: Final = 45
+DEFAULT_BOILER_T_MAX_C: Final = 65
+MIN_BOILER_POWER_MAX_KW: Final = 0.5
+MAX_BOILER_POWER_MAX_KW: Final = 10.0
+MIN_BOILER_VOLUME_L: Final = 50
+MAX_BOILER_VOLUME_L: Final = 1000
+MIN_BOILER_TEMP_C: Final = 30
+MAX_BOILER_TEMP_C: Final = 85
+#: Constants of the boiler input (not options). The bridge plans no legionella
+#: deadline, so ``legionella_by_step`` stays ``None``.
+BOILER_LEGIONELLA_MIN_C: Final = 60.0
+BOILER_LOSS_PER_STEP: Final = 0.002
+BOILER_AMBIENT_C: Final = 15.0
+#: Thermal energy drawn per day, spread evenly over the 96 quarters of a day.
+BOILER_DAILY_DRAW_KWH_TH: Final = 4.0
+BOILER_DEFAULT_START_TEMP_C: Final = 55.0
+#: Accepted range of a boiler temperature entity reading.
+BOILER_TEMP_RANGE_C: Final = (0.0, 100.0)
+STEERING_OPTIONS: Final = (
+    STEERING_LEGACY_DP,
+    STEERING_EMS_LP,
+    STEERING_ALPHAESS_OWN,
 )
 
 #: What the control pipeline actually did this refresh.
@@ -1317,6 +1521,11 @@ REFUSE_RESET_ACTION_UNKNOWN: Final = "reset_action_unknown"
 #: Releasing it there would assert an ownership conclusion nobody has, and leave a
 #: dispatch nothing can later prove or stop.
 REFUSE_MARKER_STILL_DISPATCHING: Final = "marker_still_dispatching"
+#: Someone else owns the battery (manual, external or returning).
+#:
+#: Refuses beginning *and* continuing a run; stops, resets and marker releases are
+#: never gated on it.
+REFUSE_OWNER_NOT_AUTOMATIC: Final = "owner_not_automatic"
 
 CONTROL_REFUSAL_REASONS: Final = (
     REFUSE_UNSAFE,
@@ -1325,6 +1534,7 @@ CONTROL_REFUSAL_REASONS: Final = (
     REFUSE_EXECUTION_UNAVAILABLE,
     REFUSE_COOLDOWN,
     REFUSE_NO_COMMANDS,
+    REFUSE_OWNER_NOT_AUTOMATIC,
 )
 
 # --- Consumed integration domains ---------------------------------------------
@@ -1356,6 +1566,7 @@ SENSOR_CONTROL_STATE: Final = "control_state"
 # Phase 3. Three, and only three: everything else the decision layer computes --
 # the reduced trajectory, the per-band split, the binding-constraint tally, the
 # what-if comparison and the PV-blind projection -- is diagnostics-only.
+SENSOR_BATTERY_OWNER: Final = "battery_owner"
 SENSOR_BATTERY_RECOMMENDATION: Final = "battery_recommendation"
 SENSOR_BATTERY_PLANNED_POWER: Final = "battery_planned_power"
 SENSOR_BATTERY_USABLE_ENERGY: Final = "battery_usable_energy"
@@ -1556,6 +1767,10 @@ SOLCAST_PERMITTED_SERVICES: Final = (
     SOLCAST_SERVICE_QUERY_FORECAST,
     SOLCAST_SERVICE_DIAGNOSTIC,
 )
+
+#: The weather domain and its one response-only forecast action. Read-only.
+WEATHER_DOMAIN: Final = "weather"
+WEATHER_SERVICE_GET_FORECASTS: Final = "get_forecasts"
 
 #: Every mutating Solcast action, named here so a structural test can prove none
 #: of them appears anywhere in this package. The same technique as the
@@ -2381,6 +2596,8 @@ ROI_UNAVAILABLE_REASONS: Final = (
 #: zero and forbids all charging. Absent means unconstrained, never zero -- the
 #: same rule the headroom constraint and the charge cutoff both obey.
 CONF_GRID_CHARGE_BUDGET_KWH: Final = "grid_charge_budget_kwh"
+#: Optional site export limit, in kW at the meter. Empty means no limit.
+CONF_MAX_EXPORT_KW: Final = "max_export_kw"
 DEFAULT_GRID_CHARGE_BUDGET_KWH: Final = 0.0
 MIN_GRID_CHARGE_BUDGET_KWH: Final = 0.0
 MAX_GRID_CHARGE_BUDGET_KWH: Final = 50.0
@@ -2453,6 +2670,43 @@ SENSOR_ECONOMIC_VALUE: Final = "economic_value"
 #:
 #: No ``state_class``, for the reason the other signed and derived figures omit one.
 SENSOR_BATTERY_ROI: Final = "battery_roi"
+
+#: Insight sensors (EMS next generation). They read ``coordinator.insight``.
+SENSOR_NG_NEXT_ACTION: Final = "ng_next_action"
+SENSOR_NG_DECISION_REASON: Final = "ng_decision_reason"
+SENSOR_NG_PLAN_HORIZON: Final = "ng_plan_horizon"
+SENSOR_NG_PLAN_NET_COST: Final = "ng_plan_net_cost"
+SENSOR_NG_SOLVE_TIME: Final = "ng_solve_time"
+SENSOR_NG_ACTIVE_STRATEGY: Final = "ng_active_strategy"
+SENSOR_NG_FALLBACK_REASON: Final = "ng_fallback_reason"
+SENSOR_NG_NET_RETURN_TODAY: Final = "ng_net_return_today"
+SENSOR_NG_NET_RETURN_MONTH: Final = "ng_net_return_month"
+SENSOR_NG_START_ADVICE_TIME: Final = "ng_start_advice_time"
+SENSOR_NG_THROUGHPUT_TODAY: Final = "ng_throughput_today"
+SENSOR_NG_EQUIVALENT_CYCLES_TODAY: Final = "ng_equivalent_cycles_today"
+
+#: The four values of the insight ``Action``. Its own tuple on purpose:
+#: ``ECONOMIC_ACTION_OPTIONS`` has a larger vocabulary and stays untouched.
+NG_ACTION_OPTIONS: Final = ("charge", "discharge", "hold", "curtail")
+NG_STRATEGY_OPTIONS: Final = ("lp", "dp", "native", "off")
+NG_FALLBACK_REASON_OPTIONS: Final = (
+    "solver_failed",
+    "solver_timeout",
+    "inputs_missing",
+    "not_configured",
+    "stale_prices",
+    "stale_pv_forecast",
+    "modelled_prices_only",
+)
+
+#: Oldest price data (minutes since the supplier price source last wrote its
+#: state) that ``ems_lp`` still steers on: three missed hourly refreshes. Older
+#: data skips LP steering for the cycle (reason ``stale_prices``).
+EMS_MAX_PRICE_AGE_MINUTES: Final = 180
+#: Oldest PV forecast (minutes since it was issued) that ``ems_lp`` still steers
+#: on: fits a forecast that refreshes a few times a day. Older data skips LP
+#: steering for the cycle (reason ``stale_pv_forecast``).
+EMS_MAX_PV_FORECAST_AGE_MINUTES: Final = 360
 
 SENSOR_CURRENT_CAMPAIGN: Final = "current_campaign"
 SENSOR_LAST_CAMPAIGN_RESULT: Final = "last_campaign_result"
@@ -3915,9 +4169,33 @@ EXECUTION_STOP_CAMPAIGN_COMPLETE: Final = "campaign_objective_reached"
 #: keeps executing, and the reason is published rather than acted on.
 EXECUTION_STOP_NO_BATTERY_PLAN: Final = "no_battery_plan"
 
+#: **The battery owner left ``automatic``, and the reason says who took over.** A
+#: user taking the battery by hand and another writer taking it are things that
+#: happen *to* the dispatch, so both are aborts and neither is a withdrawal. The
+#: campaign closes ``partial``: energy that already moved stays reported.
+EXECUTION_STOP_MANUAL_TAKEOVER: Final = "manual_takeover"
+EXECUTION_STOP_EXTERNAL_WRITER: Final = "external_writer"
+
+#: The two reasons above. ``_close_campaign`` and ``_recovered_outcome`` both key
+#: one rung on this tuple, so the live and the recovered ladders cannot diverge.
+EXECUTION_OWNER_STOP_REASONS: Final = (
+    EXECUTION_STOP_MANUAL_TAKEOVER,
+    EXECUTION_STOP_EXTERNAL_WRITER,
+)
+
+#: **Which stop reasons are an interruption, and what the lifecycle events call
+#: it.** Derived at fire time from the stop reason the mark already persists, so no
+#: second key can disagree with it after a restart.
+INTERRUPTION_BY_STOP_REASON: Final = {
+    EXECUTION_STOP_MANUAL_TAKEOVER: "manual_takeover",
+    EXECUTION_STOP_EXTERNAL_WRITER: "external_writer",
+}
+
 EXECUTION_STOP_REASONS: Final = (
     EXECUTION_STOP_CAMPAIGN_COMPLETE,
     EXECUTION_STOP_NO_BATTERY_PLAN,
+    EXECUTION_STOP_MANUAL_TAKEOVER,
+    EXECUTION_STOP_EXTERNAL_WRITER,
     # **beta.36 admits three more reasons the code has always produced.** Each is
     # assigned in the controller and none was in this tuple, so the partition below
     # could not see them, the teardown path treated them all as hazards, and the
@@ -4055,6 +4333,9 @@ EXECUTION_ABORT_STOP_REASONS: Final = (
     # continuing would be a claim the integration cannot support.
     EXECUTION_STOP_COHERENCE_LOST,
     EXECUTION_STOP_CONFLICTING_FAMILY,
+    # The battery owner left ``automatic``: a user or another writer took over.
+    EXECUTION_STOP_MANUAL_TAKEOVER,
+    EXECUTION_STOP_EXTERNAL_WRITER,
 )
 
 #: Every stop reason belongs to exactly one of the three, and the partition is
@@ -5165,3 +5446,36 @@ REFUSED_RUN_VALUE_BASIS: Final = "advantage_over_idle_counterfactual"
 #: decisions on the reference installation, and the full horizon remains available
 #: in ``execution_targets`` for anyone auditing rather than reading.
 MAX_UPCOMING_CAMPAIGNS_PUBLISHED: Final = 8
+
+#: Battery owner model (``battery_owner.py``). The owner state names are a public
+#: contract for later sensors and events; they are final.
+BATTERY_OWNER_AUTOMATIC: Final = "automatic"
+BATTERY_OWNER_MANUAL: Final = "manual"
+BATTERY_OWNER_EXTERNAL: Final = "external"
+BATTERY_OWNER_RETURNING: Final = "returning"
+BATTERY_OWNER_OPTIONS: Final = (
+    BATTERY_OWNER_AUTOMATIC,
+    BATTERY_OWNER_MANUAL,
+    BATTERY_OWNER_EXTERNAL,
+    BATTERY_OWNER_RETURNING,
+)
+
+#: Consecutive clear readings needed before ``external`` may leave to ``returning``.
+BATTERY_OWNER_CLEAR_READINGS: Final = 2
+#: Seconds between the first clear reading and leaving ``external``.
+BATTERY_OWNER_CLEAR_SECONDS: Final = 60.0
+#: Bounds (seconds) on a ``manual`` takeover duration.
+BATTERY_OWNER_MIN_TAKEOVER_SECONDS: Final = 60.0
+BATTERY_OWNER_MAX_TAKEOVER_SECONDS: Final = 86400.0
+#: Failed return attempts before one warning is logged (retries go on silently).
+OWNER_RETURN_MAX_ATTEMPTS: Final = 5
+
+#: Admin services that take over / release the battery owner model.
+SERVICE_TAKE_OVER: Final = "take_over"
+SERVICE_RELEASE: Final = "release"
+ATTR_DURATION: Final = "duration"
+ATTR_ENTRY_ID: Final = "entry_id"
+
+#: Range (°C) for the owner's boiler setpoint pair (``ems/execution/boiler.py``).
+BOILER_SETPOINT_MIN_C: Final = 35.0
+BOILER_SETPOINT_MAX_C: Final = 60.0

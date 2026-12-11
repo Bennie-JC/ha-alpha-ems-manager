@@ -1,0 +1,293 @@
+name: EMS-NG CI
+
+# Pull requests into the development branch. Light jobs only; the full suite
+# in ci.yml targets main. Concurrency is per job so that the heavy job added
+# later is never cancelled by an unrelated label event.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    branches: [agent/ems-next-generation]
+  # The nightly branch and the base-check mirror branch (the manager force-pushes
+  # the program base head there) get the full suite on every push, without a label.
+  push:
+    branches: [agent/ems-ng-nightly, agent/ems-ng-base-check]
+
+permissions:
+  contents: read
+
+env:
+  PYTHONHASHSEED: "0"
+
+jobs:
+  impact:
+    name: Impact
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
+    timeout-minutes: 5
+    concurrency:
+      group: ems-ng-light-${{ github.event.pull_request.number || github.ref_name == 'agent/ems-ng-base-check' && 'basecheck' || 'nightly' }}-impact
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    outputs:
+      code: ${{ steps.impact.outputs.code }}
+      twin: ${{ steps.impact.outputs.twin }}
+      tests: ${{ steps.impact.outputs.tests }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - id: impact
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            # Nightly push: no base to diff against, run everything. An empty
+            # tests output makes the targeted job skip.
+            {
+              echo "code=true"
+              echo "twin=true"
+              echo "tests="
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          python scripts/ems_impact.py origin/${{ github.base_ref }}
+
+  lint:
+    name: Lint
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
+    timeout-minutes: 10
+    concurrency:
+      group: ems-ng-light-${{ github.event.pull_request.number || github.ref_name == 'agent/ems-ng-base-check' && 'basecheck' || 'nightly' }}-lint
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-test.txt
+      - name: Install Ruff
+        run: pip install "$(grep -E '^ruff==' requirements-test.txt)"
+      # experiments/twin is not part of the shipped integration and has its own
+      # tooling; it is excluded here on purpose.
+      - run: ruff check --output-format=github custom_components tests scripts tools
+      - run: ruff format --check custom_components tests scripts tools
+
+  targeted:
+    name: Targeted tests
+    needs: [impact, lint]
+    if: github.event.action != 'labeled' && needs.impact.outputs.tests != ''
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
+    # Home Assistant pins lru-dict==1.3.0, which has no wheel for Python 3.13, so
+    # pip compiles it. The pool runners have no gcc and cannot install one, so the
+    # job runs in the full Python image (gcc and headers; not -slim), by digest.
+    container: python:3.13-bookworm@sha256:24350ce1cdf71fde4eb3d42047cb2e822b461d9ec32308138e0fec7d450c4135
+    # pip and actions/cache must use one absolute path; `~` differs between them
+    # in a container job. /github/home is the job container's mounted HOME.
+    env:
+      PIP_CACHE_DIR: /github/home/.cache/pip
+    timeout-minutes: 20
+    concurrency:
+      group: ems-ng-light-${{ github.event.pull_request.number || github.ref_name == 'agent/ems-ng-base-check' && 'basecheck' || 'nightly' }}-targeted
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - uses: actions/checkout@v5
+      # The container runs as another uid than the checkout's owner, so git
+      # refuses the repository (dubious ownership) without this.
+      - name: Trust the checkout inside the container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      # setup-python is not used here: Python 3.13 comes from the container image.
+      # The pip cache keeps the compiled lru-dict wheel between runs.
+      - uses: actions/cache@v4
+        with:
+          path: /github/home/.cache/pip
+          key: pip-${{ runner.os }}-py3.13-bookworm-${{ hashFiles('requirements-test.txt') }}
+          restore-keys: |
+            pip-${{ runner.os }}-py3.13-bookworm-
+      - run: pip install -r requirements-test.txt
+      - run: python -m pytest -q -n 4 ${{ needs.impact.outputs.tests }}
+
+  guard-checks:
+    name: Guard checks
+    needs: impact
+    if: github.event.action != 'labeled' && needs.impact.outputs.code == 'true'
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
+    # Static guard and fence tests that otherwise run only in the label-gated
+    # heavy shards. The list lives in tests/guard_tests.txt. Same container,
+    # cache and install as the targeted job.
+    container: python:3.13-bookworm@sha256:24350ce1cdf71fde4eb3d42047cb2e822b461d9ec32308138e0fec7d450c4135
+    env:
+      PIP_CACHE_DIR: /github/home/.cache/pip
+    timeout-minutes: 10
+    concurrency:
+      group: ems-ng-light-${{ github.event.pull_request.number || github.ref_name == 'agent/ems-ng-base-check' && 'basecheck' || 'nightly' }}-guard-checks
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Trust the checkout inside the container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/cache@v4
+        with:
+          path: /github/home/.cache/pip
+          key: pip-${{ runner.os }}-py3.13-bookworm-${{ hashFiles('requirements-test.txt') }}
+          restore-keys: |
+            pip-${{ runner.os }}-py3.13-bookworm-
+      - run: pip install -r requirements-test.txt
+      - run: python -m pytest -q -n 4 $(grep -vE '^\s*(#|$)' tests/guard_tests.txt)
+
+  twin:
+    name: Twin tests
+    needs: impact
+    if: github.event.action != 'labeled' && needs.impact.outputs.twin == 'true'
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
+    timeout-minutes: 15
+    concurrency:
+      group: ems-ng-light-${{ github.event.pull_request.number || github.ref_name == 'agent/ems-ng-base-check' && 'basecheck' || 'nightly' }}-twin
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: experiments/twin/requirements.txt
+      - run: pip install -r experiments/twin/requirements.txt
+      - run: python -m pytest -q
+        working-directory: experiments/twin
+
+  hassfest:
+    name: Hassfest
+    needs: impact
+    if: github.event.action != 'labeled' && needs.impact.outputs.code == 'true'
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
+    timeout-minutes: 10
+    concurrency:
+      group: ems-ng-light-${{ github.event.pull_request.number || github.ref_name == 'agent/ems-ng-base-check' && 'basecheck' || 'nightly' }}-hassfest
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: home-assistant/actions/hassfest@master
+
+  hacs:
+    name: HACS
+    needs: impact
+    if: github.event.action != 'labeled' && needs.impact.outputs.code == 'true'
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
+    timeout-minutes: 10
+    concurrency:
+      group: ems-ng-light-${{ github.event.pull_request.number || github.ref_name == 'agent/ems-ng-base-check' && 'basecheck' || 'nightly' }}-hacs
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: hacs/action@main
+        with:
+          category: integration
+
+  # Full suite in 8 shards, only for PRs labelled ci:heavy. A skipped job does
+  # not enter its concurrency group, so an unrelated label event can never
+  # cancel a running heavy shard. Unlike ci.yml, no JUnit file and no timings
+  # artifact is produced: the shard manifest is rebalanced from main runs only.
+  heavy:
+    name: Heavy tests (shard ${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: [impact, lint]
+    if: >-
+      (github.event_name == 'push' && (github.ref == 'refs/heads/agent/ems-ng-nightly' || github.ref == 'refs/heads/agent/ems-ng-base-check')) ||
+      (needs.impact.outputs.code == 'true' &&
+      ((github.event.action == 'labeled' && github.event.label.name == 'ci:heavy') ||
+      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'ci:heavy'))))
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
+    # Home Assistant pins lru-dict==1.3.0, which has no wheel for Python 3.13, so
+    # pip compiles it. The pool runners have no gcc and cannot install one, so the
+    # job runs in the full Python image (gcc and headers; not -slim), by digest.
+    container: python:3.13-bookworm@sha256:24350ce1cdf71fde4eb3d42047cb2e822b461d9ec32308138e0fec7d450c4135
+    timeout-minutes: 60
+    concurrency:
+      group: ems-ng-heavy-${{ github.event.pull_request.number || github.ref_name == 'agent/ems-ng-base-check' && 'basecheck' || 'nightly' }}-${{ matrix.shard }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    # pip and actions/cache must use one absolute path; `~` differs between them
+    # in a container job. /github/home is the job container's mounted HOME.
+    env:
+      PIP_CACHE_DIR: /github/home/.cache/pip
+      PYTHONHASHSEED: "0"
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      # The container runs as another uid than the checkout's owner, so git
+      # refuses the repository (dubious ownership) without this.
+      - name: Trust the checkout inside the container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      # setup-python is not used here: Python 3.13 comes from the container image.
+      # The pip cache keeps the compiled lru-dict wheel between runs.
+      - uses: actions/cache@v4
+        with:
+          path: /github/home/.cache/pip
+          key: pip-${{ runner.os }}-py3.13-bookworm-${{ hashFiles('requirements-test.txt') }}
+          restore-keys: |
+            pip-${{ runner.os }}-py3.13-bookworm-
+      - run: pip install -r requirements-test.txt
+
+      - name: Select this shard
+        id: select
+        run: |
+          if [ -f tools/shards.json ]; then
+            files=$(python scripts/shard_plan.py --manifest tools/shards.json \
+                      --shard ${{ matrix.shard }})
+          else
+            files=""
+          fi
+          echo "files=$files" >> "$GITHUB_OUTPUT"
+
+      - name: Run this shard
+        run: |
+          python -m pytest -q -n 4 --maxschedchunk=1 \
+            --durations=25 \
+            ${{ steps.select.outputs.files }}
+
+  # Clean-install proof for the HACS path: a fresh virtualenv with only the
+  # Home Assistant test stack plus exactly the manifest requirements, in which
+  # the config entry must load. Same label gate as the heavy shards.
+  install:
+    name: Clean install
+    needs: [impact, lint]
+    if: >-
+      (github.event_name == 'push' && (github.ref == 'refs/heads/agent/ems-ng-nightly' || github.ref == 'refs/heads/agent/ems-ng-base-check')) ||
+      (needs.impact.outputs.code == 'true' &&
+      ((github.event.action == 'labeled' && github.event.label.name == 'ci:heavy') ||
+      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'ci:heavy'))))
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
+    # Same image as the heavy shards: lru-dict needs gcc, which the pool lacks.
+    container: python:3.13-bookworm@sha256:24350ce1cdf71fde4eb3d42047cb2e822b461d9ec32308138e0fec7d450c4135
+    timeout-minutes: 20
+    concurrency:
+      group: ems-ng-heavy-${{ github.event.pull_request.number || github.ref_name == 'agent/ems-ng-base-check' && 'basecheck' || 'nightly' }}-install
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    # pip and actions/cache must use one absolute path (see the heavy job).
+    env:
+      PIP_CACHE_DIR: /github/home/.cache/pip
+      PYTHONHASHSEED: "0"
+    steps:
+      - uses: actions/checkout@v5
+      - name: Trust the checkout inside the container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      # Only the download/wheel cache is shared; the virtualenv itself is fresh.
+      - uses: actions/cache@v4
+        with:
+          path: /github/home/.cache/pip
+          key: pip-${{ runner.os }}-py3.13-bookworm-${{ hashFiles('requirements-test.txt') }}
+          restore-keys: |
+            pip-${{ runner.os }}-py3.13-bookworm-
+      - name: Create a fresh virtualenv
+        run: python -m venv "$RUNNER_TEMP/venv"
+      - name: Install the Home Assistant test stack
+        run: |
+          "$RUNNER_TEMP/venv/bin/pip" install \
+            "$(grep -E '^pytest-homeassistant-custom-component==' requirements-test.txt)"
+      - name: Install the manifest requirements and prove the import
+        run: '"$RUNNER_TEMP/venv/bin/python" scripts/ems_install_check.py'
+      - name: Load the config entry
+        run: '"$RUNNER_TEMP/venv/bin/python" -m pytest -q tests/install/test_clean_install.py'

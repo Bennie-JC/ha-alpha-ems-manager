@@ -1,0 +1,437 @@
+"""Base LP for battery, PV and grid over quarter-hour steps (HiGHS).
+
+Charge and discharge are split into one column per efficiency segment
+(``BatterySpec.charge_segments`` / ``discharge_segments``), each bounded by
+its band width and carrying its own efficiency in the SoC equation. Because
+efficiency only falls with power (concave), the LP fills the lower, more
+efficient band first without binary variables.
+
+Wear is the only wear term: ``wear_eur_per_dc_kwh`` per DC kWh taken out of
+the battery, i.e. ``wear / eta_discharge`` per AC kWh on each discharge
+segment column. Charging carries no wear, so wear is counted once. Per AC kWh
+charged, the later discharge therefore carries ``eta_charge * wear``, and the
+break-even later price of a single-band battery is
+``breakeven_later_price(source, eta_c * eta_d, eta_c * wear)``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from ..assets.battery import BatterySpec
+from ..assets.load import LoadModule
+from ..assets.pv import InverterSpec
+from .terminal import TerminalValue
+
+# Single-column blocks, each of length ``steps``, in column order. The
+# charge and discharge segment blocks follow them (see ``_index``).
+_BLOCKS = ("import", "export", "pv_used", "soc", "curtail", "spill", "grid_charge")
+
+# Penalty on ``spill`` (EUR per kWh). It must stay far above any realistic
+# price so spill only occurs when energy physically has nowhere to go.
+SPILL_PENALTY_EUR_KWH = 10.0
+
+
+class SolveError(RuntimeError):
+    """The solver did not return an optimal solution."""
+
+
+class SolveTimeout(SolveError):
+    """The solver stopped at its time limit without proving optimality."""
+
+
+# Slack for the import >= export check (float noise on derived prices).
+_PRICE_ORDER_TOL = 1e-9
+
+
+def clamp_exports(
+    imports: Sequence[float], exports: Sequence[float]
+) -> tuple[list[float], int]:
+    """Lower every export price above its import price to that import price.
+
+    Returns the new export list and the number of changed steps. Ties and
+    normal steps are untouched. Every code path that builds a ``Problem`` from
+    market prices must apply this first.
+    """
+    if len(imports) != len(exports):
+        raise ValueError("imports and exports must have the same length")
+    out: list[float] = []
+    clamped = 0
+    for i, e in zip(imports, exports, strict=True):
+        if e > i:
+            out.append(i)
+            clamped += 1
+        else:
+            out.append(e)
+    return out, clamped
+
+
+@dataclass(frozen=True)
+class Problem:
+    """Inputs of one optimisation run (energies in kWh per step, prices in EUR/kWh).
+
+    ``import_price >= export_price`` must hold at every step (see
+    ``clamp_exports``): then no step gains from buying and selling at once, so
+    the invariant is the exclusivity mechanism and no binaries are needed.
+    Battery charge/discharge simultaneity is only a diagnosis afterwards.
+    """
+
+    steps: int
+    step_h: float
+    import_price: Sequence[float]
+    export_price: Sequence[float]
+    load_kwh: Sequence[float]
+    pv_kwh: Sequence[float]
+    battery: BatterySpec
+    inverter: InverterSpec
+    soc0_kwh: float
+    # Grid export limit in kW; None means unlimited.
+    max_export_kw: float | None = None
+    # Value of the DC energy above the minimum SoC at the horizon end; None
+    # means no terminal term (the end SoC is then only limited by its bounds).
+    terminal: TerminalValue | None = None
+    # Effective trade hurdle (EUR per AC kWh charged from the grid, see
+    # ``margins.effective_hurdle``); PV-sourced charging carries none.
+    hurdle_eur_kwh: float = 0.0
+    # False: grid_charge is fixed at 0 and charge_ac <= pv_used, so the battery
+    # charges from PV only.
+    allow_grid_charging: bool = True
+    # Flexible loads joined into the one shared LP (columns after the base
+    # columns, a signed term in each step's energy balance). Empty means the
+    # base problem, unchanged.
+    loads: Sequence[LoadModule] = ()
+
+
+@dataclass(frozen=True)
+class RawSolution:
+    """Solver output: per-step AC energies (kWh) and DC SoC at the end of each step."""
+
+    status: str
+    objective: float
+    import_kwh: np.ndarray
+    export_kwh: np.ndarray
+    charge_ac_kwh: np.ndarray
+    discharge_ac_kwh: np.ndarray
+    pv_used_kwh: np.ndarray
+    soc_kwh: np.ndarray
+    end_soc_kwh: float
+    # PV curtailed on purpose (needs InverterSpec.curtail_supported) and
+    # energy that physically cannot go anywhere (a warning for the planner).
+    curtailed_kwh: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    forced_spill_kwh: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    term_values: dict[str, float] = field(default_factory=dict)
+    # Steps with both charge and discharge above 1e-6 kWh. A diagnostic, not
+    # an error: with negative import prices and no wear, burning energy
+    # through losses can be optimal.
+    simultaneous_steps: tuple[int, ...] = ()
+    # Dual of the SoC balance row per step (EUR per kWh of DC energy added
+    # at that step). A shadow price of the final LP basis, not a guarantee.
+    soc_balance_dual: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    # Planned power per load in kW per step, keyed by ``LoadSpec.name``.
+    load_kw: dict[str, np.ndarray] = field(default_factory=dict)
+    # Raw variable values per load (aligned with ``LoadModule.variables``).
+    load_values: dict[str, np.ndarray] = field(default_factory=dict)
+
+
+def _index(problem: Problem) -> dict[str, np.ndarray]:
+    """Column indices: 1-D per single block, (segments, steps) for the AC flows."""
+    n = problem.steps
+    idx = {name: np.arange(i * n, (i + 1) * n) for i, name in enumerate(_BLOCKS)}
+    start = len(_BLOCKS) * n
+    for name, segs in (
+        ("charge_ac", problem.battery.charge_segments(problem.step_h)),
+        ("discharge_ac", problem.battery.discharge_segments(problem.step_h)),
+    ):
+        k = len(segs)
+        idx[name] = start + np.arange(k * n).reshape(k, n)
+        start += k * n
+    idx["terminal"] = np.array([start])  # the epigraph variable v
+    start += 1
+    # Load columns come last, so the base column order never shifts. They are
+    # keyed by load name (``load:<name>``); read results by name, not position.
+    for load in problem.loads:
+        k = len(load.variables(n))
+        idx[_load_key(load)] = start + np.arange(k)
+        start += k
+    return idx
+
+
+def _load_key(load: LoadModule) -> str:
+    return f"load:{load.spec.name}"
+
+
+def _load_coeffs(load: LoadModule, n: int) -> np.ndarray:
+    """Per-variable energy coefficients (kWh per unit), shape (variables, steps).
+
+    ``contribution_kwh`` is linear in the load's variables, so unit vectors
+    give the coefficient of each variable in each step's energy balance.
+    """
+    k = len(load.variables(n))
+    out = np.zeros((k, n))
+    for j in range(k):
+        unit = [0.0] * k
+        unit[j] = 1.0
+        out[j] = np.asarray(load.contribution_kwh(unit), dtype=float)
+    return out
+
+
+def _total(index: dict[str, np.ndarray]) -> int:
+    return int(max(a.max() for a in index.values())) + 1
+
+
+def _validate(problem: Problem) -> None:
+    n = problem.steps
+    if n <= 0 or problem.step_h <= 0:
+        raise ValueError("steps and step_h must be > 0")
+    for name in ("import_price", "export_price", "load_kwh", "pv_kwh"):
+        if len(getattr(problem, name)) != n:
+            raise ValueError(f"{name} must have length {n}")
+    for k, (i, e) in enumerate(
+        zip(problem.import_price, problem.export_price, strict=True)
+    ):
+        if i < e - _PRICE_ORDER_TOL:
+            raise ValueError(
+                f"import_price must be >= export_price at every step (step {k})"
+            )
+    if problem.max_export_kw is not None and not problem.max_export_kw >= 0:
+        raise ValueError("max_export_kw must be >= 0 or None")
+    b = problem.battery
+    lo, hi = b.capacity_kwh * b.min_soc_frac, b.capacity_kwh * b.max_soc_frac
+    if not lo - 1e-9 <= problem.soc0_kwh <= hi + 1e-9:
+        raise ValueError(f"soc0_kwh must lie within [{lo}, {hi}]")
+    if not problem.hurdle_eur_kwh >= 0:
+        raise ValueError("hurdle_eur_kwh must be >= 0")
+    t = problem.terminal
+    if t is not None and abs(t.usable_kwh - b.usable_kwh) > 1e-9:
+        raise ValueError("terminal.usable_kwh must equal battery.usable_kwh")
+    names: set[str] = set()
+    for load in problem.loads:
+        name = load.spec.name
+        if name in names:
+            raise ValueError(f"duplicate load name {name!r}")
+        names.add(name)
+        if load.spec.steps != n:
+            raise ValueError(f"load {name!r} has {load.spec.steps} steps, need {n}")
+        if abs(load.spec.step_hours - problem.step_h) > 1e-12:
+            raise ValueError(f"load {name!r} step_hours must equal step_h")
+        k = len(load.variables(n))
+        if k != len(load.bounds(n)):
+            raise ValueError(f"load {name!r}: variables and bounds differ in length")
+        if len(load.contribution_kwh([0.0] * k)) != n:
+            raise ValueError(f"load {name!r}: contribution must have length {n}")
+
+
+def _objective(problem: Problem, index: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+    """Named full-length cost vectors; the LP cost is their sum."""
+    total = _total(index)
+    imp = np.zeros(total)
+    exp = np.zeros(total)
+    wear = np.zeros(total)
+    spill = np.zeros(total)
+    spill[index["spill"]] = SPILL_PENALTY_EUR_KWH
+    margin = np.zeros(total)
+    margin[index["grid_charge"]] = problem.hurdle_eur_kwh
+    terminal = np.zeros(total)
+    if problem.terminal is not None:
+        terminal[index["terminal"]] = -1.0
+    imp[index["import"]] = np.asarray(problem.import_price, dtype=float)
+    exp[index["export"]] = -np.asarray(problem.export_price, dtype=float)
+    segs = problem.battery.discharge_segments(problem.step_h)
+    for k, seg in enumerate(segs):
+        wear[index["discharge_ac"][k]] = (
+            problem.battery.wear_eur_per_dc_kwh / seg.eta_discharge
+        )
+    return {
+        "import": imp,
+        "export": exp,
+        "wear": wear,
+        "spill": spill,
+        "margin": margin,
+        "terminal": terminal,
+    }
+
+
+def _model_status(h) -> str:
+    return h.modelStatusToString(h.getModelStatus())
+
+
+def build_and_solve(
+    problem: Problem, *, time_limit_s: float | None = None
+) -> RawSolution:
+    """Solve the LP; ValueError on bad input, SolveError if not optimal.
+
+    With ``time_limit_s`` HiGHS stops at that limit and ``SolveTimeout`` is raised.
+    """
+    _validate(problem)
+    import highspy
+
+    n, dt, b = problem.steps, problem.step_h, problem.battery
+    idx = _index(problem)
+    total = _total(idx)
+    csegs = b.charge_segments(dt)
+    dsegs = b.discharge_segments(dt)
+    soc_lo, soc_hi = b.capacity_kwh * b.min_soc_frac, b.capacity_kwh * b.max_soc_frac
+    inf = highspy.kHighsInf
+
+    lb = np.zeros(total)
+    ub = np.full(total, inf)
+    for k, seg in enumerate(csegs):
+        ub[idx["charge_ac"][k]] = seg.max_ac_kwh
+    for k, seg in enumerate(dsegs):
+        ub[idx["discharge_ac"][k]] = seg.max_ac_kwh
+    pv = np.maximum(np.asarray(problem.pv_kwh, dtype=float), 0.0)
+    ub[idx["pv_used"]] = pv
+    ub[idx["curtail"]] = pv if problem.inverter.curtail_supported else 0.0
+    if problem.max_export_kw is not None:
+        ub[idx["export"]] = problem.max_export_kw * dt
+    if not problem.allow_grid_charging:
+        ub[idx["grid_charge"]] = 0.0
+    lb[idx["soc"]] = soc_lo
+    ub[idx["soc"]] = soc_hi
+    # v is only free when a terminal value is present; otherwise fixed at 0.
+    lb[idx["terminal"]] = -inf if problem.terminal is not None else 0.0
+    ub[idx["terminal"]] = inf if problem.terminal is not None else 0.0
+    load_coeffs: list[np.ndarray] = []
+    for load in problem.loads:
+        cols = idx[_load_key(load)]
+        for c, (lo_kw, hi_kw) in zip(cols, load.bounds(n), strict=True):
+            lb[c], ub[c] = lo_kw, hi_kw
+        load_coeffs.append(_load_coeffs(load, n))
+
+    terms = _objective(problem, idx)
+    cost = np.array(sum(terms.values()), dtype=float)
+    # Optional hook: a load may price its own columns (EUR per unit), e.g. a
+    # comfort-slack penalty; plain loads have none and cost only their energy.
+    for load in problem.loads:
+        price = getattr(load, "costs", None)
+        if price is not None:
+            cost[idx[_load_key(load)]] += np.asarray(price(n), dtype=float)
+
+    h = highspy.Highs()
+    h.setOptionValue("output_flag", False)
+    if time_limit_s is not None:
+        h.setOptionValue("time_limit", float(time_limit_s))
+    h.addVars(total, lb, ub)
+    h.changeColsCost(total, np.arange(total, dtype=np.int32), cost)
+
+    soc_rows: list[int] = []
+    load = np.asarray(problem.load_kwh, dtype=float)
+    inv_cap = problem.inverter.max_ac_kw * dt
+    for t in range(n):
+        # load + charge + export + spill - import - pv_used - discharge = 0
+        # (spill is a penalised sink for energy that cannot go anywhere)
+        ccols = [int(c) for c in idx["charge_ac"][:, t]]
+        dcols = [int(c) for c in idx["discharge_ac"][:, t]]
+        cols = [
+            *ccols,
+            int(idx["export"][t]),
+            int(idx["import"][t]),
+            int(idx["pv_used"][t]),
+            int(idx["spill"][t]),
+            *dcols,
+        ]
+        vals = [1.0] * len(ccols) + [1.0, -1.0, -1.0, 1.0] + [-1.0] * len(dcols)
+        # A load's energy is a grid-side sink like ``load_kwh`` (left-hand
+        # side, same sign as the charge columns).
+        for mod, coef in zip(problem.loads, load_coeffs, strict=True):
+            for j, c in enumerate(idx[_load_key(mod)]):
+                if coef[j, t] != 0.0:
+                    cols.append(int(c))
+                    vals.append(float(coef[j, t]))
+        h.addRow(-load[t], -load[t], len(cols), cols, vals)
+        if problem.hurdle_eur_kwh > 0 or not problem.allow_grid_charging:
+            # grid_charge >= charge_ac - pv_used (the part PV does not cover)
+            cols = [int(idx["grid_charge"][t]), int(idx["pv_used"][t]), *ccols]
+            h.addRow(0.0, inf, len(cols), cols, [1.0, 1.0] + [-1.0] * len(ccols))
+        # pv_used + curtail = pv
+        pair = [int(idx["pv_used"][t]), int(idx["curtail"][t])]
+        h.addRow(pv[t], pv[t], 2, pair, [1.0, 1.0])
+        # soc[t] - soc[t-1] - eta_c*charge + discharge/eta_d = -standby*dt
+        rhs = -b.standby_kw * dt
+        cols = [int(idx["soc"][t]), *ccols, *dcols]
+        vals = [
+            1.0,
+            *(-s.eta_charge for s in csegs),
+            *(1.0 / s.eta_discharge for s in dsegs),
+        ]
+        if t == 0:
+            rhs += problem.soc0_kwh
+        else:
+            cols.append(int(idx["soc"][t - 1]))
+            vals.append(-1.0)
+        soc_rows.append(h.getNumRow())
+        h.addRow(rhs, rhs, len(cols), cols, vals)
+        # AC limit: pv_used + discharge - spill <= inv_cap (excess is spilled)
+        h.addRow(
+            -inf,
+            inv_cap,
+            2 + len(dcols),
+            [int(idx["pv_used"][t]), int(idx["spill"][t]), *dcols],
+            [1.0, -1.0] + [1.0] * len(dcols),
+        )
+
+    if problem.terminal is not None:
+        # v <= a_i + s_i * (soc_end - soc_lo) for every segment i
+        for a, slope in zip(
+            problem.terminal.intercepts(),
+            problem.terminal.slopes_eur_kwh,
+            strict=True,
+        ):
+            h.addRow(
+                -inf,
+                a - slope * soc_lo,
+                2,
+                [int(idx["terminal"][0]), int(idx["soc"][-1])],
+                [1.0, -slope],
+            )
+    # Load linking rows join the same model: still exactly one ``run`` per cycle.
+    for load in problem.loads:
+        for row in load.rows(n, int(idx[_load_key(load)][0])):
+            h.addRow(
+                row.lower,
+                row.upper,
+                len(row.columns),
+                [int(c) for c in row.columns],
+                list(row.coeffs),
+            )
+    h.run()
+    status = _model_status(h)
+    if status == "Time limit reached":
+        raise SolveTimeout(f"solver status: {status}")
+    if status != "Optimal":
+        raise SolveError(f"solver status: {status}")
+
+    x = np.asarray(h.getSolution().col_value, dtype=float)
+    soc = x[idx["soc"]]
+    charge = x[idx["charge_ac"]].sum(axis=0)
+    discharge = x[idx["discharge_ac"]].sum(axis=0)
+    both = (charge > 1e-6) & (discharge > 1e-6)
+    return RawSolution(
+        status=status,
+        objective=float(h.getInfo().objective_function_value),
+        import_kwh=x[idx["import"]],
+        export_kwh=x[idx["export"]],
+        charge_ac_kwh=charge,
+        discharge_ac_kwh=discharge,
+        pv_used_kwh=x[idx["pv_used"]],
+        soc_kwh=soc,
+        end_soc_kwh=float(soc[-1]),
+        curtailed_kwh=x[idx["curtail"]],
+        forced_spill_kwh=x[idx["spill"]],
+        term_values={k: float(v @ x) for k, v in terms.items()},
+        simultaneous_steps=tuple(int(i) for i in np.flatnonzero(both)),
+        soc_balance_dual=np.asarray(h.getSolution().row_dual, dtype=float)[soc_rows],
+        load_kw={
+            load.spec.name: np.asarray(
+                load.contribution_kwh(list(x[idx[_load_key(load)]])), dtype=float
+            )
+            / dt
+            for load in problem.loads
+        },
+        load_values={
+            load.spec.name: x[idx[_load_key(load)]].copy() for load in problem.loads
+        },
+    )

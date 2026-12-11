@@ -1,0 +1,94 @@
+# Configuring EMS Next Generation
+
+All options are in **Settings → Devices & services → Alpha EMS Manager →
+Configure**. Labels below are the ones shown in the options form, with the
+option key in backticks. Entity ids are examples (`weather.test_primary`);
+use your own.
+
+## Everything is off by default
+
+An installation that has not changed any of these options behaves as before:
+
+| Option (label) | Key | Default |
+| --- | --- | --- |
+| Who steers | `steering` | `legacy_dp` ("Legacy DP planner (default)") |
+| Allow Alpha EMS to send commands | `control_execution_enabled` | off |
+| Plan EV charging | `ev_planning_enabled` | off |
+| Allow EV charger control | `ev_control_enabled` | off |
+| Plan the boiler (shadow) | `boiler_planning_enabled` | off |
+| Allow boiler control | `boiler_control_enabled` | off |
+| Plan the airco (shadow) | `airco_planning_enabled` | off |
+| Allow airco control | `airco_control_enabled` | off |
+| Weather-driven house load (shadow) | `weather_load_enabled` | off |
+| Extended planning horizon (96 h) | `horizon_extended_enabled` | off |
+| Tariff rules from (date) | `tariff_rules_from` | empty (off) |
+
+A test proves the first part of this: `tests/test_ems_ng_default_off_control.py`.
+
+## 1. Choose the weather source
+
+Two optional entities of the `weather` domain, on the Control page:
+
+- **Weather entity (optional)**, `weather_entity`: the primary forecast source,
+  for example `weather.test_primary`.
+- **Second weather entity (optional)**, `weather_fallback_entity`: used when the
+  primary has no fresh forecast, for example `weather.test_backup`.
+
+Test each entity before you select it. In **Developer tools → Actions** run
+`weather.get_forecasts` with `type: hourly` against the entity. A list of
+forecast entries must come back; an error or an empty list means the entity
+cannot serve as a source. A stale forecast is ignored (the hourly limit is 3 h,
+the daily limit 12 h).
+
+Selecting a weather entity does not change any behaviour by itself.
+
+## 2. Set the tariff start date
+
+On the Economics page, set **Tariff rules from (date)** (`tariff_rules_from`)
+to an ISO date such as `2027-01-01`. Empty means the tariff rules are off. Set
+prices and taxes on the same page.
+
+## 3. Watch shadow planning first
+
+Set the **Control Mode** entity to **Shadow**. The planner then computes plans
+and reports what it would have done, and sends nothing. Optional shadow
+features, each on its own switch and each independent of the others:
+
+- **Weather-driven house load (shadow)** (`weather_load_enabled`): needs a weather
+  entity from step 1.
+- **Plan the boiler (shadow)** (`boiler_planning_enabled`), **Plan the airco
+  (shadow)** (`airco_planning_enabled`) and **Plan EV charging**
+  (`ev_planning_enabled`): each needs its own entities and limits on its page.
+- **Extended planning horizon (96 h)** (`horizon_extended_enabled`).
+
+Compare the plans with what you expect for a few days (see the diagnostics
+documentation) before you go on.
+
+## 4. Switch steering
+
+**Who steers** (`steering`) has three values: `legacy_dp` (default),
+`ems_lp` ("EMS LP optimizer") and `alphaess_own`. Choose `ems_lp` to let the
+new optimizer plan the battery. This is a separate axis from the control mode:
+steering decides who plans, the control mode and the switches below decide
+whether anything is sent. You can go back to `legacy_dp` at any time.
+
+## 5. Enable control, one at a time
+
+Control needs two consents that do not imply each other: the **Control Mode**
+entity set to **Live**, and **Allow Alpha EMS to send commands**
+(`control_execution_enabled`). Enable them in this order, and watch a few
+planning cycles after each step:
+
+1. **Allow Alpha EMS to send commands** (`control_execution_enabled`), with the
+   Control Mode still on **Shadow**.
+2. Control Mode to **Live**.
+3. Only then, one device at a time, a device switch: **Allow EV charger
+   control** (`ev_control_enabled`), **Allow boiler control**
+   (`boiler_control_enabled`) or **Allow airco control**
+   (`airco_control_enabled`). The boiler and airco also need their device
+   chosen and a confirmation where the form asks for it.
+
+Whether a given release can actually write to a device is a release matter; see
+[`RELEASE_READINESS.md`](RELEASE_READINESS.md) and
+[`SAFETY_CHECKLIST.md`](SAFETY_CHECKLIST.md). To stop everything at once, set
+the Control Mode to **Off**.

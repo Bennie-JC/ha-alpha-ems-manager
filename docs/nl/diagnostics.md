@@ -208,6 +208,17 @@ Een dag telt pas mee als hij is afgesloten. Zijn dat er nog geen, dan staat de s
 
 ---
 
+## Wat is het insight-blok?
+
+`insight` vat het plan en de resultaten samen: `active_strategy`, `fallback_reason`,
+`solve_time_ms`, `plan_horizon_h`, `plan_net_cost_eur`, `plan_terminal_value_eur`,
+`net_today_eur`, `net_month_eur`, een `comparison` (DP tegenover LP: `delta_eur`,
+`soc_adjusted_delta_eur`, `dp_end_soc_kwh`, `lp_end_soc_kwh`), `forecast_quality`
+(`coverage`, `bias`, `n`, `calibrated`) en `missed` (`lost_eur`, `bound_label`).
+Onbekende waarden zijn `null`. Alleen getallen en vaste labels: geen entiteits-id's en geen reeksen.
+
+---
+
 ## Wat er níet in de diagnostiek staat
 
 Geen inloggegevens, geen volledige leergeschiedenis, en geen prijsreeksen. Het `price`-blok

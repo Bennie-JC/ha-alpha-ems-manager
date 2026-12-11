@@ -1,0 +1,7 @@
+# load derived from a grid meter (import positive, export negative) plus pv
+timezone: Europe/Amsterdam
+entities:
+  sensor.house_power:   {column: load_kw, unit: W}
+  sensor.house_power_b: {column: load_kw, unit: W, sign: -1}
+  sensor.pv_energy:     {column: pv_kw, unit: kWh, kind: cumulative}
+  sensor.spot:          {column: spot_eur_kwh, unit: ct/kWh}

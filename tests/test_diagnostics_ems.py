@@ -1,0 +1,183 @@
+"""The ``ems_shadow`` diagnostics section: synthetic timings, closed enums only."""
+
+from __future__ import annotations
+
+import dataclasses
+import re
+
+from homeassistant.core import HomeAssistant
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.alpha_ems_manager.diagnostics import (
+    async_get_config_entry_diagnostics,
+)
+from custom_components.alpha_ems_manager.ems.forecast.weather_fallback import (
+    WeatherStatus,
+)
+from custom_components.alpha_ems_manager.ems.insight.comparison import Comparison
+from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
+from custom_components.alpha_ems_manager.ems_runner import ShadowRunner
+
+ENTITY_ID = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
+CLOSED = {
+    "ok",
+    "timeout",
+    "error",
+    "infeasible",
+    "no_solver",
+    "idle",
+    "quarter",
+    "price_set",
+    "soc_deviation",
+    "forecast",
+    "initial",
+    "no_prices",
+    "no_soc",
+    "no_forecast",
+    "invalid_config",
+    "no_dp_plan",
+    "misaligned",
+    "shadow-estimate",
+    "measured",
+    "primary",
+    "secondary",
+    "stored",
+    "seasonal",
+    "current",
+    "default",
+}
+
+
+def _comparison(i: int) -> Comparison:
+    return Comparison(-1.0 - i, -1.5 - i, 0.5, 6.0, 5.0, 0.07, "shadow-estimate")
+
+
+def _ran_runner(n: int = 100) -> ShadowRunner:
+    runner = ShadowRunner()
+    for i in range(n):
+        runner.timings.record(10.0 + i, "ok")
+        runner.comparisons.append(_comparison(i))
+    runner.last_outcome = PlannerOutcome(None, "ok", 109.0, "quarter")
+    runner.last_trigger = "quarter"
+    runner.last_reason = "ok"
+    return runner
+
+
+def _strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for v in value.values():
+            yield from _strings(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from _strings(v)
+
+
+def test_section_absent_before_first_run() -> None:
+    assert ShadowRunner().diagnostics() is None
+
+
+def test_p95_and_status_after_a_run() -> None:
+    report = _ran_runner(3).diagnostics()
+    assert report["timings"]["p95_ms"] == 12.0
+    assert report["last_status"] == "ok"
+    assert report["last_trigger"] == "quarter"
+
+
+def test_ring_is_capped_at_96() -> None:
+    report = _ran_runner(100).diagnostics()
+    assert len(report["comparisons"]) == 96
+    # the oldest four were dropped
+    assert report["comparisons"][0]["dp_net_eur"] == -5.0
+
+
+def test_strings_are_closed_enums_never_entity_ids() -> None:
+    report = _ran_runner(5).diagnostics()
+    runner = _ran_runner(1)
+    runner.last_comparison_skip = "misaligned"
+    for r in (report, runner.diagnostics()):
+        for s in _strings(r):
+            assert s in CLOSED
+            assert not ENTITY_ID.match(s)
+
+
+async def test_diagnostics_include_the_section_only_after_a_run(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    before = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert "ems_shadow" not in before
+    coordinator.ems_shadow = _ran_runner(2)
+    after = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert after["ems_shadow"]["timings"]["p95_ms"] == 11.0
+    assert set(after) == set(before) | {"ems_shadow"}
+
+
+WEATHER_KEYS = {"step", "source", "age_h", "points", "partial", "sigma", "cop_status"}
+
+
+async def test_diagnostics_weather_section(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    coordinator.weather.status = None
+    before = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert "ems_weather" not in before
+    coordinator.weather.status = WeatherStatus(3, "stored", 2.5, 96, False)
+    after = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert after["ems_weather"] == {
+        "step": 3,
+        "source": "stored",
+        "age_h": 2.5,
+        "points": 96,
+        "partial": False,
+        "sigma": "default",
+        "cop_status": "default",
+    }
+    assert set(after) == set(before) | {"ems_weather"}
+
+
+async def test_cop_status_in_diagnostics(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    coordinator.weather.status = WeatherStatus(3, "stored", 2.5, 96, False)
+    saved = coordinator.ems_learned
+    try:
+        for status in ("default", "partial", "learned"):
+            coordinator.ems_learned = dataclasses.replace(
+                saved, thermal={"cop": {"status": status}}
+            )
+            block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+                "ems_weather"
+            ]
+            assert block["cop_status"] == status
+        for odd in (None, object(), "junk"):
+            coordinator.ems_learned = odd
+            block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+                "ems_weather"
+            ]
+            assert block["cop_status"] == "default"
+        del coordinator.ems_learned
+        block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+            "ems_weather"
+        ]
+        assert block["cop_status"] == "default"
+    finally:
+        coordinator.ems_learned = saved
+
+
+async def test_weather_block_has_no_entity_id(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    for source in ("primary", "secondary", "stored", "seasonal", "current"):
+        coordinator.weather.status = WeatherStatus(4, source, None, 10, True)
+        block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+            "ems_weather"
+        ]
+        assert set(block) == WEATHER_KEYS
+        for s in _strings(block):
+            assert s in CLOSED
+            assert not ENTITY_ID.match(s)

@@ -376,6 +376,30 @@ that disappeared.
 
 ---
 
+## Insight sensors
+
+Nine sensors that explain what the EMS planner intends and what it earned. They read the
+latest insight snapshot and are `unknown` until one exists; an unknown value is never `0`.
+
+| Sensor | Entity | Unit | Notes |
+|---|---|---|---|
+| Next action | `sensor.alpha_ems_next_action` | — | `charge`, `discharge`, `hold`, `curtail` |
+| Decision reason | `sensor.alpha_ems_decision_reason` | — | reason key; attributes `binding` and the explanation parameters |
+| Plan horizon | `sensor.alpha_ems_plan_horizon` | h | length of the current plan |
+| Plan net cost | `sensor.alpha_ems_plan_net_cost` | EUR | forecast over a moving horizon, no state class |
+| Solve time | `sensor.alpha_ems_solve_time` | ms | measurement |
+| Active strategy | `sensor.alpha_ems_active_strategy` | — | `lp`, `dp`, `native`, `off` |
+| Fallback reason | `sensor.alpha_ems_fallback_reason` | — | `unknown` when there is no fallback |
+| Net return today | `sensor.alpha_ems_net_return_today` | EUR | total, resets at local midnight |
+| Net return this month | `sensor.alpha_ems_net_return_this_month` | EUR | total, resets on the first of the month at local midnight |
+
+The two net-return sensors carry the components as attributes: `import_saving_eur`,
+`export_gain_eur`, `wear_eur`, `soc_adjust_eur`, `total_eur`.
+
+For a copy-paste Lovelace example, see [Dashboard example](dashboard.md).
+
+---
+
 ## Money
 
 ### Economic Value

@@ -1,0 +1,156 @@
+"""EV options: defaults off, existing settings preserved, no version bump."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import voluptuous as vol
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.alpha_ems_manager.const import (
+    CONF_BOILER_CONTROL_ENABLED,
+    CONF_BOILER_DEVICE,
+    CONF_EV_CHARGER_DEVICE,
+    CONF_EV_CHARGER_ENTITY,
+    CONF_EV_CONTROL_ENABLED,
+    CONF_EV_DEPARTURE_TIME,
+    CONF_EV_MAX_CURRENT_A,
+    CONF_EV_PLANNING_ENABLED,
+    CONF_EV_POWER_MAX_W,
+    CONF_EV_POWER_MIN_W,
+    CONF_EV_REQUIRED_ENERGY_KWH,
+    CONFIG_ENTRY_VERSION,
+    DEFAULT_EV_PLANNING_ENABLED,
+)
+
+EV_KEYS = {
+    CONF_EV_PLANNING_ENABLED,
+    CONF_BOILER_CONTROL_ENABLED,
+    CONF_BOILER_DEVICE,
+    CONF_EV_CHARGER_ENTITY,
+    CONF_EV_CHARGER_DEVICE,
+    CONF_EV_CONTROL_ENABLED,
+    CONF_EV_MAX_CURRENT_A,
+    CONF_EV_DEPARTURE_TIME,
+    CONF_EV_REQUIRED_ENERGY_KWH,
+    CONF_EV_POWER_MIN_W,
+    CONF_EV_POWER_MAX_W,
+}
+
+
+async def open_ev(hass: HomeAssistant, entry_id: str) -> dict[str, Any]:
+    result = await hass.config_entries.options.async_init(entry_id)
+    assert "ev" in result["menu_options"]
+    return await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "ev"}
+    )
+
+
+def test_planning_default_is_off_and_version_unchanged() -> None:
+    assert DEFAULT_EV_PLANNING_ENABLED is False
+    assert CONFIG_ENTRY_VERSION == 2
+
+
+async def test_the_form_shows_defaults_with_planning_off(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    assert not EV_KEYS & set(setup_integration.options)
+    result = await open_ev(hass, setup_integration.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "ev"
+    schema = result["data_schema"]
+    assert {str(k) for k in schema.schema} == EV_KEYS
+    defaults = {
+        str(k): k.default() for k in schema.schema if k.default is not vol.UNDEFINED
+    }
+    assert defaults[CONF_EV_PLANNING_ENABLED] is False
+    assert defaults[CONF_EV_CONTROL_ENABLED] is False
+    assert CONF_EV_CHARGER_DEVICE not in defaults
+    assert CONF_EV_CHARGER_ENTITY not in defaults
+
+
+async def test_saving_keeps_every_other_key(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, "future_option": "keep me"},
+    )
+    await hass.async_block_till_done()
+    before_options = dict(setup_integration.options)
+    before_data = dict(setup_integration.data)
+
+    result = await open_ev(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_EV_PLANNING_ENABLED: True,
+            CONF_EV_DEPARTURE_TIME: "06:30:00",
+            CONF_EV_REQUIRED_ENERGY_KWH: 12.5,
+            CONF_EV_POWER_MIN_W: 1400,
+            CONF_EV_POWER_MAX_W: 7400,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+
+    after = setup_integration.options
+    assert {k: v for k, v in after.items() if k not in EV_KEYS} == before_options
+    assert after[CONF_EV_PLANNING_ENABLED] is True
+    assert after[CONF_EV_CONTROL_ENABLED] is False
+    assert after[CONF_EV_POWER_MAX_W] == 7400
+    assert dict(setup_integration.data) == before_data
+    assert setup_integration.version == 2
+
+
+async def test_min_power_above_max_is_rejected(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await open_ev(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_EV_PLANNING_ENABLED: False,
+            CONF_EV_DEPARTURE_TIME: "07:00:00",
+            CONF_EV_REQUIRED_ENERGY_KWH: 10,
+            CONF_EV_POWER_MIN_W: 8000,
+            CONF_EV_POWER_MAX_W: 2000,
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_EV_POWER_MIN_W: "ev_power_min_above_max"}
+
+
+async def test_options_form_has_no_boiler_forecast_field(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await open_ev(hass, setup_integration.entry_id)
+    keys = {str(k) for k in result["data_schema"].schema}
+    assert "boiler_forecast_enabled" not in keys
+
+
+async def test_stored_boiler_forecast_key_survives_options_save(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, "boiler_forecast_enabled": True},
+    )
+    await hass.async_block_till_done()
+    result = await open_ev(hass, setup_integration.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_EV_PLANNING_ENABLED: False,
+            CONF_EV_DEPARTURE_TIME: "07:00:00",
+            CONF_EV_REQUIRED_ENERGY_KWH: 10,
+            CONF_EV_POWER_MIN_W: 1400,
+            CONF_EV_POWER_MAX_W: 7400,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert setup_integration.options["boiler_forecast_enabled"] is True

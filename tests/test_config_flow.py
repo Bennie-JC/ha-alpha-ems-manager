@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+import voluptuous as vol
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -55,6 +56,7 @@ from .conftest import (
     PV_POWER,
     set_sensor,
 )
+from .insight_entities import INSIGHT_ENTITIES, LEGACY_ENTITY_COUNT
 
 # An alternative grid meter, to prove HomeWizard is not special-cased.
 DSMR_GRID = "sensor.dsmr_power_delivered"
@@ -692,5 +694,88 @@ async def test_reload_after_options_creates_no_duplicate_entities(
         for entity in registry.entities.values()
         if entity.platform == DOMAIN
     ]
-    assert len(ours) == 18
+    assert set(ours) >= INSIGHT_ENTITIES
+    assert len(ours) == LEGACY_ENTITY_COUNT + len(INSIGHT_ENTITIES)
     assert not [entity_id for entity_id in ours if entity_id.endswith("_2")]
+
+
+async def test_control_step_offers_the_schedule_fields_and_keeps_other_options(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The schedule fields are optional, off by default, and saving keeps the rest."""
+    from custom_components.alpha_ems_manager.const import (
+        CONF_SCHEDULE_CHARGE_START,
+        CONF_SCHEDULE_CHARGE_STOP,
+        CONF_SCHEDULE_DISCHARGE_START,
+        CONF_SCHEDULE_DISCHARGE_STOP,
+        CONF_SCHEDULE_ENABLED,
+    )
+
+    before = dict(setup_integration.options)
+    assert CONF_SCHEDULE_ENABLED not in before
+
+    result = await open_options(hass, setup_integration.entry_id, "control")
+    markers = {str(m): m for m in result["data_schema"].schema}
+    for key in (
+        CONF_SCHEDULE_CHARGE_START,
+        CONF_SCHEDULE_CHARGE_STOP,
+        CONF_SCHEDULE_DISCHARGE_START,
+        CONF_SCHEDULE_DISCHARGE_STOP,
+    ):
+        assert isinstance(markers[key], vol.Optional)
+    assert markers[CONF_SCHEDULE_ENABLED].default() is False
+
+    form_defaults = {
+        str(m): m.default()
+        for m in result["data_schema"].schema
+        if m.default is not vol.UNDEFINED
+    }
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            **form_defaults,
+            CONF_SCHEDULE_ENABLED: True,
+            CONF_SCHEDULE_CHARGE_START: "input_datetime.test_charge_start",
+            CONF_SCHEDULE_CHARGE_STOP: "input_datetime.test_charge_stop",
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    options = setup_integration.options
+    assert options[CONF_SCHEDULE_ENABLED] is True
+    assert options[CONF_SCHEDULE_CHARGE_START] == "input_datetime.test_charge_start"
+    for key, old in before.items():
+        assert options[key] == old
+
+
+async def test_options_flow_max_export_kw_is_optional(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The export limit is offered without a default, saved, and clearable."""
+    from custom_components.alpha_ems_manager.const import CONF_MAX_EXPORT_KW
+
+    result = await open_options(hass, setup_integration.entry_id, "economics")
+    markers = {str(m): m for m in result["data_schema"].schema}
+    assert isinstance(markers[CONF_MAX_EXPORT_KW], vol.Optional)
+    assert markers[CONF_MAX_EXPORT_KW].default is vol.UNDEFINED
+
+    defaults = {
+        str(m): m.default()
+        for m in result["data_schema"].schema
+        if m.default is not vol.UNDEFINED
+    }
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {**defaults, CONF_MAX_EXPORT_KW: 4.5}
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options[CONF_MAX_EXPORT_KW] == 4.5
+
+    result = await open_options(hass, setup_integration.entry_id, "economics")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], dict(defaults)
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert CONF_MAX_EXPORT_KW not in setup_integration.options
