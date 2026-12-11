@@ -74,6 +74,7 @@ from .const import (
     CONF_ENERGY_PREFILL_SOURCES,
     CONF_ENERGY_TAX_EUR_KWH,
     CONF_ENERGY_TAX_TABLE,
+    CONF_ENTSOE_TOKEN,
     CONF_EV_CHARGER_DEVICE,
     CONF_EV_CHARGER_ENTITY,
     CONF_EV_CONTROL_ENABLED,
@@ -100,6 +101,9 @@ from .const import (
     CONF_MINIMUM_TRADE_GAIN_EUR,
     CONF_NAME,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
+    CONF_OWN_PRICE_SOURCE_ENABLED,
+    CONF_OWN_PRICE_SOURCE_ORDER,
+    CONF_PRICE_RETENTION_DAYS,
     CONF_PV_CURTAIL_SUPPORTED,
     CONF_PV_POWER_ENTITY,
     CONF_SCHEDULE_CHARGE_START,
@@ -154,6 +158,9 @@ from .const import (
     DEFAULT_HORIZON_EXTENDED_ENABLED,
     DEFAULT_INSTANCE_NAME,
     DEFAULT_MINIMUM_TRADE_GAIN_EUR,
+    DEFAULT_OWN_PRICE_SOURCE_ENABLED,
+    DEFAULT_OWN_PRICE_SOURCE_ORDER,
+    DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_PV_CURTAIL_SUPPORTED,
     DEFAULT_STEERING,
     DEFAULT_TARIFF_RULES_FROM,
@@ -179,6 +186,7 @@ from .const import (
     MAX_GRID_CHARGE_BUDGET_KWH,
     MAX_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     MAX_MINIMUM_TRADE_GAIN_EUR,
+    MAX_PRICE_RETENTION_DAYS,
     MIN_AIRCO_POWER_MAX_KW,
     MIN_BATTERY_CAPACITY_KWH,
     MIN_BATTERY_POWER_KW,
@@ -191,6 +199,7 @@ from .const import (
     MIN_GRID_CHARGE_BUDGET_KWH,
     MIN_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     MIN_MINIMUM_TRADE_GAIN_EUR,
+    PRICE_SOURCES,
     STEERING_OPTIONS,
 )
 from .ems.tariffs import parse_tax_table
@@ -798,12 +807,67 @@ def _economics_schema(
                 CONF_ENERGY_TAX_TABLE,
                 default=current(CONF_ENERGY_TAX_TABLE, DEFAULT_ENERGY_TAX_TABLE),
             ): selector.TextSelector(selector.TextSelectorConfig(multiline=True)),
+            # Own price source (default off; nothing reads these yet).
+            vol.Required(
+                CONF_OWN_PRICE_SOURCE_ENABLED,
+                default=current(
+                    CONF_OWN_PRICE_SOURCE_ENABLED, DEFAULT_OWN_PRICE_SOURCE_ENABLED
+                ),
+            ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_OWN_PRICE_SOURCE_ORDER,
+                default=list(
+                    current(CONF_OWN_PRICE_SOURCE_ORDER, DEFAULT_OWN_PRICE_SOURCE_ORDER)
+                ),
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=list(PRICE_SOURCES),
+                    multiple=True,
+                    mode=selector.SelectSelectorMode.LIST,
+                )
+            ),
+            # Optional secret; a cleared field vanishes from user_input.
+            vol.Optional(
+                CONF_ENTSOE_TOKEN,
+                description={"suggested_value": current(CONF_ENTSOE_TOKEN, None)},
+            ): selector.TextSelector(
+                selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+            ),
+            vol.Required(
+                CONF_PRICE_RETENTION_DAYS,
+                default=current(
+                    CONF_PRICE_RETENTION_DAYS, DEFAULT_PRICE_RETENTION_DAYS
+                ),
+            ): selector.NumberSelector(
+                selector.NumberSelectorConfig(
+                    min=0,
+                    max=MAX_PRICE_RETENTION_DAYS,
+                    step=1,
+                    mode=selector.NumberSelectorMode.BOX,
+                )
+            ),
         }
     )
 
 
+def _validate_price_source_order(user_input: dict[str, Any]) -> dict[str, str]:
+    """Reject an empty, unknown or duplicated own-price-source order."""
+    order = user_input.get(CONF_OWN_PRICE_SOURCE_ORDER)
+    if (
+        not isinstance(order, (list, tuple))
+        or not order
+        or len(set(order)) != len(order)
+        or any(item not in PRICE_SOURCES for item in order)
+    ):
+        return {"base": "invalid_price_source_order"}
+    return {}
+
+
 def _validate_tariff(user_input: dict[str, Any]) -> dict[str, str]:
     """Return form errors for the tariff fields, empty when they are valid."""
+    order_errors = _validate_price_source_order(user_input)
+    if order_errors:
+        return order_errors
     raw_date = str(user_input.get(CONF_TARIFF_RULES_FROM) or "").strip()
     if raw_date:
         try:
@@ -1450,6 +1514,17 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_MAX_EXPORT_KW not in user_input:
                     # Cleared field: no export limit.
                     data.pop(CONF_MAX_EXPORT_KW, None)
+                if CONF_ENTSOE_TOKEN not in user_input:
+                    # Cleared field: no token.
+                    data.pop(CONF_ENTSOE_TOKEN, None)
+                else:
+                    data[CONF_ENTSOE_TOKEN] = str(data[CONF_ENTSOE_TOKEN]).strip()
+                data[CONF_OWN_PRICE_SOURCE_ORDER] = list(
+                    user_input[CONF_OWN_PRICE_SOURCE_ORDER]
+                )
+                data[CONF_PRICE_RETENTION_DAYS] = int(
+                    user_input[CONF_PRICE_RETENTION_DAYS]
+                )
                 data[CONF_TARIFF_RULES_FROM] = str(
                     data.get(CONF_TARIFF_RULES_FROM) or ""
                 ).strip()

@@ -5480,3 +5480,27 @@ ATTR_ENTRY_ID: Final = "entry_id"
 #: Range (°C) for the owner's boiler setpoint pair (``ems/execution/boiler.py``).
 BOILER_SETPOINT_MIN_C: Final = 35.0
 BOILER_SETPOINT_MAX_C: Final = 60.0
+
+#: Own price source (default off, inert until a consumer is wired): the switch,
+#: the order in which the sources are tried, an optional user-requested ENTSO-E
+#: token (a secret: never logged, never put in diagnostics) and the number of
+#: days of price history to keep (0 = unlimited).
+CONF_OWN_PRICE_SOURCE_ENABLED: Final = "own_price_source_enabled"
+CONF_OWN_PRICE_SOURCE_ORDER: Final = "own_price_source_order"
+CONF_ENTSOE_TOKEN: Final = "entsoe_token"
+CONF_PRICE_RETENTION_DAYS: Final = "price_retention_days"
+PRICE_SOURCE_NORDPOOL: Final = "nordpool"
+PRICE_SOURCE_ENERGYCHARTS: Final = "energycharts"
+PRICE_SOURCE_ENTSOE: Final = "entsoe"
+PRICE_SOURCES: Final = (
+    PRICE_SOURCE_NORDPOOL,
+    PRICE_SOURCE_ENERGYCHARTS,
+    PRICE_SOURCE_ENTSOE,
+)
+DEFAULT_OWN_PRICE_SOURCE_ENABLED: Final = False
+DEFAULT_OWN_PRICE_SOURCE_ORDER: Final = (
+    PRICE_SOURCE_NORDPOOL,
+    PRICE_SOURCE_ENERGYCHARTS,
+)
+DEFAULT_PRICE_RETENTION_DAYS: Final = 400
+MAX_PRICE_RETENTION_DAYS: Final = 3650
