@@ -1,0 +1,23 @@
+take_over:
+  fields:
+    duration:
+      required: true
+      example: 3600
+      selector:
+        number:
+          min: 60
+          max: 86400
+          unit_of_measurement: s
+          mode: box
+    entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: alpha_ems_manager
+release:
+  fields:
+    entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: alpha_ems_manager
