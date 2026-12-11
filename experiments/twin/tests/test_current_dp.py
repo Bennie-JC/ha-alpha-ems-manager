@@ -13,7 +13,7 @@ def _info(frame, tariff, step):
 
 
 def _state(frame, step, soc=10.0):
-    return State(step, frame.index[step], soc, soc / 21.6)
+    return State(step, frame.index[step], soc, soc / 10.0)
 
 
 @pytest.fixture(scope="module")
@@ -238,5 +238,5 @@ def test_fine_bucket_used_without_global_leakage(battery, tariff):
     assert fine._bucket == 0.10 and fine._table.bucket_kwh == pytest.approx(0.10)
     prod = CurrentIntegration(_profile_params("production"))
     prod.reset(Context(battery, tariff, 96))
-    assert prod._bucket == pytest.approx(0.2635, abs=1e-3)
+    assert prod._bucket == pytest.approx(0.3953, abs=1e-3)  # 10 kWh example pack
     assert ec.select_bucket_kwh is sel and ec.build_physics_table is build

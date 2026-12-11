@@ -179,7 +179,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--mapping", help="YAML/JSON entity mapping (ha-stats / ha-history)")
     ap.add_argument("--year", type=int, default=2025)
     ap.add_argument("--seed", type=int, default=42)
-    ap.add_argument("--kwp", type=float, default=5.0)
+    ap.add_argument("--kwp", type=float, default=4.0)
     ap.add_argument("--pv-array", action="append", default=[], metavar="NAME:KWP:AZIMUTH_DEG:TILT_DEG",
                     help="repeatable (nl-real only): one PV array, azimuth 90 = east, 180 = south, 270 = west; "
                     "replaces --kwp and the calibration's pv_arrays")
