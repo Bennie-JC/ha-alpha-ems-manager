@@ -257,6 +257,7 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         "sensor.alpha_ems_battery_return": f"{entry_id}_battery_roi",
         "sensor.alpha_ems_current_campaign": f"{entry_id}_current_campaign",
         "sensor.alpha_ems_last_campaign_result": (f"{entry_id}_last_campaign_result"),
+        "sensor.alpha_ems_battery_owner": f"{entry_id}_battery_owner",
         # The insight sensors (EMS next generation) are additive.
         "sensor.alpha_ems_next_action": f"{entry_id}_ng_next_action",
         "sensor.alpha_ems_decision_reason": f"{entry_id}_ng_decision_reason",

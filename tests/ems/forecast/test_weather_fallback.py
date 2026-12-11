@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
 from custom_components.alpha_ems_manager.ems.forecast.weather_fallback import (
     SourceForecast,
+    StoredForecast,
+    build_seasonal_profile,
     select_weather,
 )
 from custom_components.alpha_ems_manager.ems.forecast.weather_merge import (
@@ -176,3 +178,138 @@ def test_rejects_naive_now_and_bad_steps():
         select_weather(datetime(2026, 1, 5, 10, 7), N, None, None, 1.0)
     with pytest.raises(ValueError, match=r"steps|timezone"):
         select_weather(NOW, 0, None, None, 1.0)
+
+
+def _stored(age_h=6.0, value=7.0, steps=N, missing=()):
+    return StoredForecast(
+        issued_at=NOW - timedelta(hours=age_h),
+        start=FIRST - timedelta(hours=age_h),
+        temperature_c=tuple(
+            None if i in missing else value for i in range(steps + int(age_h * 4) + 4)
+        ),
+    )
+
+
+def test_stored_forecast_used():
+    res = select_weather(NOW, N, None, None, 15.0, stored=_stored(6.0))
+    assert (res.status.step, res.status.source) == (3, "stored")
+    assert res.temperature_c == (7.0,) * N
+    assert res.status.age_h == pytest.approx(6.0)
+    assert res.status.partial is False
+
+
+def test_stored_forecast_only_future_part():
+    # Stored series ends after 4 future quarters; the rest falls through.
+    stored = StoredForecast(
+        issued_at=NOW - timedelta(hours=6),
+        start=FIRST - timedelta(hours=1),
+        temperature_c=(1.0,) * 8,
+    )
+    res = select_weather(NOW, N, None, None, 15.0, stored=stored)
+    assert res.status.source == "stored" and res.status.partial is True
+    assert res.temperature_c == (1.0,) * 4 + (15.0,) * (N - 4)
+
+
+def test_stored_forecast_expired():
+    res = select_weather(NOW, N, None, None, 15.0, stored=_stored(12.5))
+    assert res.status.source == "current"
+    assert res.temperature_c == (15.0,) * N
+
+
+def test_stored_after_secondary_before_seasonal():
+    profile = {(1, 10): 3.0, (1, 11): 3.0, (1, 12): 3.0}
+    res = select_weather(
+        NOW, N, None, _src(value=20.0), 15.0, stored=_stored(), profile=profile
+    )
+    assert res.status.source == "secondary"
+    res = select_weather(NOW, N, None, None, 15.0, stored=_stored(), profile=profile)
+    assert res.status.source == "stored"
+    res = select_weather(NOW, N, None, None, 15.0, profile=profile)
+    assert (res.status.step, res.status.source) == (4, "seasonal")
+    assert res.temperature_c == (3.0,) * N and res.status.age_h is None
+
+
+def test_seasonal_missing_key_falls_down_chain():
+    res = select_weather(NOW, N, None, None, 15.0, profile={(1, 10): 3.0})
+    assert res.status.source == "seasonal" and res.status.partial is True
+    assert res.temperature_c == (3.0,) * 3 + (15.0,) * (N - 3)
+    res = select_weather(NOW, N, None, None, 15.0, profile={(7, 3): 3.0})
+    assert res.status.source == "current"
+
+
+def test_seasonal_uses_local_hour():
+    tz = timezone(timedelta(hours=1))
+    res = select_weather(NOW, N, None, None, 15.0, profile={(1, 11): 4.0}, tz=tz)
+    assert res.status.source == "seasonal" and res.temperature_c[0] == 4.0
+
+
+def _obs(days, month=1, hour_values=None):
+    base = datetime(2026, month, 1, tzinfo=UTC)
+    return [
+        (base + timedelta(days=d, hours=h), 10.0 + h)
+        for d in range(days)
+        for h in range(24)
+    ]
+
+
+def test_seasonal_profile_requires_14_days():
+    assert build_seasonal_profile(_obs(13), UTC) is None
+    assert build_seasonal_profile(_obs(14), UTC) is not None
+    assert build_seasonal_profile(_obs(5), UTC, min_days=5) is not None
+    gaps = [(t, None) for t, _ in _obs(20)]
+    assert build_seasonal_profile(gaps, UTC) is None
+
+
+def test_seasonal_profile_month_hour():
+    obs = _obs(10, month=1) + _obs(10, month=7)
+    obs = [(t, v + (20 if t.month == 7 else 0)) for t, v in obs]
+    prof = build_seasonal_profile(obs, UTC)
+    assert prof[(1, 5)] == pytest.approx(15.0)
+    assert prof[(7, 5)] == pytest.approx(35.0)
+    local = build_seasonal_profile(obs, timezone(timedelta(hours=2)))
+    assert local[(1, 7)] == pytest.approx(15.0)
+    assert (1, 24) not in local and len(local) == 48
+
+
+def test_stored_forecast_roundtrip():
+    st = StoredForecast(NOW, FIRST, (1.5, None, 3.0))
+    assert StoredForecast.from_dict(st.to_dict()) == st
+    for bad in (
+        None,
+        {},
+        "x",
+        {"issued_at": "nope", "start": FIRST.isoformat(), "temperature_c": []},
+        {"issued_at": NOW.isoformat(), "start": FIRST.isoformat(), "temperature_c": 5},
+        {
+            "issued_at": NOW.isoformat(),
+            "start": FIRST.isoformat(),
+            "temperature_c": ["a"],
+        },
+        {
+            "issued_at": NOW.isoformat(),
+            "start": FIRST.isoformat(),
+            "temperature_c": [float("nan")],
+        },
+        {
+            "issued_at": "2026-01-05T10:00:00",
+            "start": FIRST.isoformat(),
+            "temperature_c": [],
+        },
+    ):
+        assert StoredForecast.from_dict(bad) is None
+
+
+def test_chain_backward_compatible():
+    a = select_weather(NOW, N, _src(age_h=4.0), _src(age_h=20.0), 15.0)
+    b = select_weather(
+        NOW,
+        N,
+        _src(age_h=4.0),
+        _src(age_h=20.0),
+        15.0,
+        stored=None,
+        profile=None,
+        tz=UTC,
+    )
+    assert a == b and a.status.source == "current"
+    assert select_weather(NOW, N, None, None, None) is None

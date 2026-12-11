@@ -1,0 +1,88 @@
+"""Learn the base and airco load models from the stored days (coordinator glue)."""
+
+from __future__ import annotations
+
+import dataclasses
+import logging
+from datetime import datetime, tzinfo
+from typing import Any
+
+from ..ems.forecast.device_roles import resolve_device_roles
+from ..ems.forecast.signature_features import daily_rows
+from ..ems.forecast.signature_roles import LoadDay, learn_load_models
+from ..ems.forecast.weather_obs import ObsBuffer
+from ..ems_bridge import entry_options
+from ..ems_history import base_quarter_kwh, flex_roles
+from ..storage import DayRecord, interval_start_utc
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def _day_sums(
+    record: DayRecord, flex: frozenset[str]
+) -> tuple[float | None, float | None]:
+    """Base and airco kWh of one day; ``None`` when any quarter lacks a sample."""
+    base: float | None = 0.0
+    airco: float | None = 0.0 if "airco" in flex else None
+    for i in range(record.interval_count):
+        roles = {r: _sample(record, r, i) for r in flex}
+        value = base_quarter_kwh(
+            record.measured[i], record.ev[i], record.ev_expected[i], roles, flex
+        )
+        base = None if value is None or base is None else base + value
+        if airco is not None:
+            sample = roles["airco"]
+            airco = None if sample is None else airco + sample
+    return base, airco
+
+
+def _sample(record: DayRecord, role: str, index: int) -> float | None:
+    series = record.role_kwh.get(role)
+    if series is None or not 0 <= index < len(series):
+        return None
+    return series[index]
+
+
+def load_days(
+    records: list[DayRecord],
+    obs: ObsBuffer,
+    now: datetime,
+    tz: tzinfo,
+    flex: frozenset[str],
+) -> list[LoadDay]:
+    """Daily temperature rows joined with the per-day base and airco kWh."""
+    quarters = [
+        (interval_start_utc(r.day, i, tz), r.measured[i])
+        for r in records
+        for i in range(r.interval_count)
+    ]
+    rows = {row.day: row for row in daily_rows(quarters, obs.hourly(), now, tz)}
+    by_day = {r.day: r for r in records}
+    out: list[LoadDay] = []
+    for day, row in sorted(rows.items()):
+        base, airco = _day_sums(by_day[day], flex)
+        out.append(LoadDay(row, base, airco))
+    return out
+
+
+def teach_load_models(coord: Any, now: datetime, tz: tzinfo) -> None:
+    """Refit the base and airco models once per new day; never raises."""
+    try:
+        flex = flex_roles(resolve_device_roles(entry_options(coord)))
+        thermal = coord.ems_learned.thermal
+        records = coord.store.learned_days(before=now.astimezone(tz).date())
+        if not records:
+            return
+        newest = records[-1].day.isoformat()
+        previous = thermal.get("base")
+        if isinstance(previous, dict) and previous.get("last_day") == newest:
+            return
+        obs = ObsBuffer.from_state(coord.ems_learned.weather.get("obs"))
+        days = load_days(records, obs, now, tz, flex)
+        updated = learn_load_models(days, flex, thermal)
+        if updated != thermal:
+            coord.ems_learned = dataclasses.replace(coord.ems_learned, thermal=updated)
+    except Exception as err:
+        _LOGGER.warning(
+            "EMS load model update failed (%s: %s)", type(err).__name__, err
+        )

@@ -34,8 +34,8 @@ attribute refreshes produce nothing, and a restart replays neither `created` nor
 | `planned` | announcement; `campaign_instance_id` is **always** `null` | not in this log |
 | `created` | the instance id, `planned_kwh` (creation snapshot, immutable), window | both creation lines |
 | `started` | `frozen_target_kwh`, `classification_at_start` (**beta.49**), `started_at` | the start line |
-| `stopped` | internal bookkeeping | nothing |
-| `removed` | `result`, `realised_kwh`, `shortfall_kwh`, `completion_reason` | result + terminal |
+| `stopped` | `interruption`, `owner_state` (see [the battery owner](ems-ng/BATTERY_OWNER.md)); otherwise internal bookkeeping | nothing |
+| `removed` | `result`, `realised_kwh`, `shortfall_kwh`, `completion_reason`, `interruption`, `owner_state` | result + terminal |
 | `plan_closed` | an announcement that never ran | optional |
 
 **Both creation lines come from `created`, and that is forced rather than chosen.** At
@@ -98,6 +98,8 @@ a target with any other intent is left unclassified.
 | `canceled` | — | `Campagne geannuleerd —> R / T —> <reason>` | **yes, since beta.56** |
 | `failed` | — | `Campagne mislukt —> R / T —> <reason>` | **only here** |
 | `not_executed` | — | `Campagne niet uitgevoerd` | no |
+
+A campaign stopped by a manual takeover or an external writer closes as `partial`.
 
 `failed` and `not_executed` are terminal on their own: no `Campagne geëindigd` follows
 either. And `superseded` is **not** a failure -- it means a newer authoritative plan

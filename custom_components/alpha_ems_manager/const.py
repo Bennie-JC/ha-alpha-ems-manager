@@ -703,6 +703,8 @@ EV_CONTROL_EXECUTION_AVAILABLE: Final = False
 #: renewing the limit (at half this age) and a stopped one lets it expire on the
 #: charger circuit instead of leaving it in place indefinitely.
 EV_WRITE_TIME_TO_LIVE_MINUTES: Final = 30
+#: Reason of a charger write skipped because the battery owner is not automatic.
+EV_WRITE_REFUSED_OWNER_NOT_AUTOMATIC: Final = "owner_not_automatic"
 CONF_EV_CONTROL_ENABLED: Final = "ev_control_enabled"
 CONF_EV_CHARGER_DEVICE: Final = "ev_charger_device"
 CONF_EV_MAX_CURRENT_A: Final = "ev_max_current_a"
@@ -1513,6 +1515,11 @@ REFUSE_RESET_ACTION_UNKNOWN: Final = "reset_action_unknown"
 #: Releasing it there would assert an ownership conclusion nobody has, and leave a
 #: dispatch nothing can later prove or stop.
 REFUSE_MARKER_STILL_DISPATCHING: Final = "marker_still_dispatching"
+#: Someone else owns the battery (manual, external or returning).
+#:
+#: Refuses beginning *and* continuing a run; stops, resets and marker releases are
+#: never gated on it.
+REFUSE_OWNER_NOT_AUTOMATIC: Final = "owner_not_automatic"
 
 CONTROL_REFUSAL_REASONS: Final = (
     REFUSE_UNSAFE,
@@ -1521,6 +1528,7 @@ CONTROL_REFUSAL_REASONS: Final = (
     REFUSE_EXECUTION_UNAVAILABLE,
     REFUSE_COOLDOWN,
     REFUSE_NO_COMMANDS,
+    REFUSE_OWNER_NOT_AUTOMATIC,
 )
 
 # --- Consumed integration domains ---------------------------------------------
@@ -1552,6 +1560,7 @@ SENSOR_CONTROL_STATE: Final = "control_state"
 # Phase 3. Three, and only three: everything else the decision layer computes --
 # the reduced trajectory, the per-band split, the binding-constraint tally, the
 # what-if comparison and the PV-blind projection -- is diagnostics-only.
+SENSOR_BATTERY_OWNER: Final = "battery_owner"
 SENSOR_BATTERY_RECOMMENDATION: Final = "battery_recommendation"
 SENSOR_BATTERY_PLANNED_POWER: Final = "battery_planned_power"
 SENSOR_BATTERY_USABLE_ENERGY: Final = "battery_usable_energy"
@@ -5438,6 +5447,12 @@ BATTERY_OWNER_AUTOMATIC: Final = "automatic"
 BATTERY_OWNER_MANUAL: Final = "manual"
 BATTERY_OWNER_EXTERNAL: Final = "external"
 BATTERY_OWNER_RETURNING: Final = "returning"
+BATTERY_OWNER_OPTIONS: Final = (
+    BATTERY_OWNER_AUTOMATIC,
+    BATTERY_OWNER_MANUAL,
+    BATTERY_OWNER_EXTERNAL,
+    BATTERY_OWNER_RETURNING,
+)
 
 #: Consecutive clear readings needed before ``external`` may leave to ``returning``.
 BATTERY_OWNER_CLEAR_READINGS: Final = 2
@@ -5446,6 +5461,12 @@ BATTERY_OWNER_CLEAR_SECONDS: Final = 60.0
 #: Bounds (seconds) on a ``manual`` takeover duration.
 BATTERY_OWNER_MIN_TAKEOVER_SECONDS: Final = 60.0
 BATTERY_OWNER_MAX_TAKEOVER_SECONDS: Final = 86400.0
+
+#: Admin services that take over / release the battery owner model.
+SERVICE_TAKE_OVER: Final = "take_over"
+SERVICE_RELEASE: Final = "release"
+ATTR_DURATION: Final = "duration"
+ATTR_ENTRY_ID: Final = "entry_id"
 
 #: Range (°C) for the owner's boiler setpoint pair (``ems/execution/boiler.py``).
 BOILER_SETPOINT_MIN_C: Final = 35.0

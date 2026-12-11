@@ -513,6 +513,7 @@ from .ems_runtime import (
 from .ems_runtime import (
     quality as insight_quality,
 )
+from .ems_runtime.load_models import teach_load_models
 from .ems_runtime.prices import update_price_history
 from .ems_runtime.roles import (
     build_role_accumulators,
@@ -520,6 +521,7 @@ from .ems_runtime.roles import (
     role_entities,
     sample_roles,
 )
+from .ems_runtime.weather_refresh import WeatherState, start_weather_refresh
 from .ems_store import EmsLearnedStore, EvWriteStore
 from .energy_balance import (
     COHERENCE_UNKNOWN,
@@ -2056,6 +2058,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Picks the LP's targets when steering is ``ems_lp``; data only.
         self.ems_live = LiveSelector()
         self.ems_fallback_notices = FallbackNotices()
+        self.weather: WeatherState = WeatherState()
         self._lp_ran_this_refresh = False
         #: Listener registries for EMS-NG code; see ``ems_runtime.hooks``.
         self.ems_hooks = EmsHooks()
@@ -2733,6 +2736,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         )
 
+        start_weather_refresh(self)
         self.entry.async_on_unload(
             async_track_time_interval(
                 self.hass,
@@ -9114,6 +9118,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     ) -> None:
         """Teach the EMS-NG load learner one realised quarter; never raises."""
         teach_load(self, result, ev_kwh, ev_expected, tz, role_kwh)
+        teach_load_models(self, result.start_utc, tz)
 
     def _ems_persist(self) -> None:
         """Hand the learned state to its store (debounced); never raises."""
@@ -17077,6 +17082,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # ``net_export`` unlocks the discharge direction and nothing else
                 # does.
                 intent=self._executing_intent(),
+                # A user or another automation owning the battery refuses both
+                # starting and continuing a run (stops stay allowed above).
+                owner_state=(
+                    None
+                    if getattr(self, "battery_owner", None) is None
+                    else self.battery_owner.state
+                ),
             )
 
         state = CONTROL_STATE_INHIBITED
