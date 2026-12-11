@@ -322,6 +322,9 @@ LEGACY_ATTRIBUTION_SHAS: frozenset[str] = frozenset(
         "32cf0b1d82efb9c2e9a9f0f94929881b3060539d",
         "0e3dae1a84e3eea34e7b6ffd74bcf1967d80ceb4",
         "55c2d8c4016ddf382934577c7dd67ffcbed0ea45",
+        # beta.59 release squash merge (#491): trailers copied from squashed
+        # program-branch commits; published history, cannot be rewritten
+        "3eab7b5fbb403093e0aab456aac3097660b241ae",
     }
 )
 
