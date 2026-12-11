@@ -114,6 +114,7 @@ from .const import (
     CONF_USE_PV_FORECAST,
     CONF_WEATHER_ENTITY,
     CONF_WEATHER_FALLBACK_ENTITY,
+    CONF_WEATHER_LOAD_ENABLED,
     CONFIG_ENTRY_MINOR_VERSION,
     CONFIG_ENTRY_VERSION,
     DEFAULT_AIRCO_CONTROL_ENABLED,
@@ -156,6 +157,7 @@ from .const import (
     DEFAULT_PV_CURTAIL_SUPPORTED,
     DEFAULT_STEERING,
     DEFAULT_TARIFF_RULES_FROM,
+    DEFAULT_WEATHER_LOAD_ENABLED,
     DEVICE_ROLES,
     DOMAIN,
     DOMAIN_FRANK,
@@ -442,6 +444,12 @@ def _control_schema(
                 CONF_AIRCO_COOL_ABOVE_C,
                 default=current(CONF_AIRCO_COOL_ABOVE_C, DEFAULT_AIRCO_COOL_ABOVE_C),
             ): _number_selector(minimum=-40.0, maximum=60.0, step=0.5, unit="°C"),
+            vol.Required(
+                CONF_WEATHER_LOAD_ENABLED,
+                default=bool(
+                    current(CONF_WEATHER_LOAD_ENABLED, DEFAULT_WEATHER_LOAD_ENABLED)
+                ),
+            ): selector.BooleanSelector(),
             vol.Required(
                 CONF_AIRCO_CONTROL_ENABLED,
                 default=bool(

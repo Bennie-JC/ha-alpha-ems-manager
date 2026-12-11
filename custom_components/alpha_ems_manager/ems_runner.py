@@ -16,6 +16,8 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
+import numpy as np
+
 from .const import (
     AIRCO_DEFAULT_START_TEMP_C,
     AIRCO_OUTDOOR_RANGE_C,
@@ -42,6 +44,7 @@ from .const import (
     CONF_PV_CURTAIL_SUPPORTED,
     CONF_STEERING,
     CONF_WEATHER_ENTITY,
+    CONF_WEATHER_LOAD_ENABLED,
     DEFAULT_AIRCO_COOL_ABOVE_C,
     DEFAULT_AIRCO_HEAT_BELOW_C,
     DEFAULT_AIRCO_POWER_MAX_KW,
@@ -77,6 +80,8 @@ from .ems.forecast.run_profile import learn_run_profile
 from .ems.forecast.signature_roles import VARIANT_AIRCO_BASE, select_load_models
 from .ems.forecast.types import ForecastSeries
 from .ems.forecast.weather_fallback import select_weather
+from .ems.forecast.weather_load import SLOTS_PER_DAY, weather_load_series
+from .ems.forecast.weather_sigma import sigma_k
 from .ems.insight.accounting import StepFlow, aggregate
 from .ems.insight.comparison import Comparison
 from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metrics
@@ -121,6 +126,7 @@ from .ems_bridge import (
 )
 from .ems_history import (
     add_back_flexible,
+    base_quarter_kwh,
     corrected_pv_series,
     flex_roles,
     history_from_days,
@@ -323,6 +329,7 @@ def airco_from_options(
 _STEP = timedelta(minutes=15)
 LOAD_SOURCE_LEARNED = "learned"
 LOAD_SOURCE_LEGACY = "legacy"
+LOAD_SOURCE_WEATHER = "weather"
 PV_SOURCE_CORRECTED = "corrected"
 PV_SOURCE_LEGACY = "legacy"
 PRICE_SOURCE_SUPPLIER = "supplier"
@@ -584,14 +591,110 @@ def _add_back(
     )
 
 
+class _BaseSignature:
+    """The stored base-load signature (``thermal["base"]``) as a daily-kWh model."""
+
+    def __init__(self, state: Mapping[str, Any]) -> None:
+        self.status = str(state["status"])
+        self._k0 = float(state["k0"])
+        self._k_h = float(state["k_h"])
+        self._k_c = float(state["k_c"])
+        self._t_heat = float(state["t_heat"])
+        self._t_cool = float(state["t_cool"])
+
+    def predict(self, temp_c: float) -> float:
+        return (
+            self._k0
+            + self._k_h * max(self._t_heat - temp_c, 0.0)
+            + self._k_c * max(temp_c - self._t_cool, 0.0)
+        )
+
+
+def _base_profile(coordinator: Any, view: RefreshView, flex: frozenset[str]) -> Any:
+    """Mean base kWh per wall-clock quarter slot of the learned days (NaN = none)."""
+    sums = [0.0] * SLOTS_PER_DAY
+    counts = [0] * SLOTS_PER_DAY
+    for record in coordinator.store.learned_days(before=view.today):
+        if record.interval_count != SLOTS_PER_DAY:
+            continue
+        for i in range(SLOTS_PER_DAY):
+            roles = {
+                r: (record.role_kwh.get(r) or [None] * SLOTS_PER_DAY)[i] for r in flex
+            }
+            value = base_quarter_kwh(
+                record.measured[i], record.ev[i], record.ev_expected[i], roles, flex
+            )
+            if value is not None:
+                sums[i] += value
+                counts[i] += 1
+    return np.array(
+        [s / c if c else math.nan for s, c in zip(sums, counts, strict=True)]
+    )
+
+
+def _weather_load(
+    coordinator: Any,
+    now: datetime,
+    view: RefreshView,
+    legacy: ForecastSeries | None,
+) -> ForecastSeries | None:
+    """The weather-driven house load, or ``None`` to use the next source.
+
+    ``None`` when the option is off, the airco is modelled (the series is a
+    whole-house total), an input is missing or anything raises.
+    """
+    options = entry_options(coordinator)
+    if options.get(CONF_WEATHER_LOAD_ENABLED, False) is not True:
+        return None
+    try:
+        if "airco" in _modelled_roles(coordinator, options):
+            _LOGGER.debug("Weather load skipped: the airco is modelled separately")
+            return None
+        weather = getattr(coordinator, "weather", None)
+        base = coordinator.ems_learned.thermal.get("base")
+        if weather is None or not isinstance(base, Mapping):
+            return None
+        steps = len(legacy.p50) if legacy is not None else MAX_STEPS
+        start = _quarter_floor(now)
+        selection = select_weather(
+            start,
+            steps,
+            current_c=observed_outdoor_c(coordinator, options),
+            **select_inputs(coordinator, weather, start),
+        )
+        if selection is None or len(selection.temperature_c) != steps:
+            return None
+        flex = flex_roles(resolve_device_roles(options))
+        series, _status = weather_load_series(
+            _BaseSignature(base),
+            _base_profile(coordinator, view, flex),
+            np.array(selection.temperature_c, dtype=float),
+            np.array([sigma_k(h) for h in selection.lead_h], dtype=float),
+            now,
+            start,
+            view.tz,
+        )
+    except Exception as err:
+        _LOGGER.warning(
+            "EMS weather load forecast failed, using the next source (%s: %s)",
+            type(err).__name__,
+            err,
+        )
+        return None
+    return series if len(series.p50) == steps else None
+
+
 def _load_series(
     coordinator: Any, now: datetime, view: RefreshView, legacy: ForecastSeries | None
 ) -> tuple[ForecastSeries | None, str]:
-    """Pick the LP load series: the learned one when usable, else the legacy one.
+    """Pick the LP load series: weather (opt-in), learned, else the legacy one.
 
     The learned series is a base-load series when flexible sub-meters are
     classified; their mean is then added back unless the Problem models them.
     """
+    weather_series = _weather_load(coordinator, now, view, legacy)
+    if weather_series is not None:
+        return weather_series, LOAD_SOURCE_WEATHER
     if legacy is None:
         return None, LOAD_SOURCE_LEGACY
     try:
