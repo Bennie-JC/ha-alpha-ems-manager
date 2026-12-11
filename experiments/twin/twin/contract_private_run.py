@@ -1,11 +1,13 @@
-"""Guarded wrapper for a contract comparison on PRIVATE data (the comparison itself is injected).
+"""Guarded wrapper for a contract comparison on PRIVATE data.
 
     run_guarded(compare, data, out, input_names)
 
-``out`` is refused before ``data`` is opened: it must lie outside any git work tree (symlinks resolved) and
-outside the data directory. The comparison result must match ``CONTRACT_ALLOWED_KEYS`` exactly and pass
-``private_run.check_output``; only that aggregate table is written. Errors name a path, never a value
-(lesson fd8e09e5). The comparison is a plain callable, so this module does not import the package.
+``out`` is refused before ``data`` is opened: it must lie outside any git work
+tree (symlinks resolved) and outside the data directory. The comparison result
+must match ``CONTRACT_ALLOWED_KEYS`` exactly and pass
+``private_run.check_output``; only that aggregate table is written. Errors name
+a path, never a value (lesson fd8e09e5). The comparison is an injected plain
+callable, so this module does not import the package.
 """
 
 from __future__ import annotations
@@ -48,10 +50,11 @@ def run_guarded(
     out: Path,
     inputs: dict[str, str] | None = None,
 ) -> Path:
-    """Run ``compare(data)`` and write the validated aggregates to ``out/contract_summary.json``.
+    """Run ``compare(data)``; write the validated aggregates to ``out/OUT_NAME``.
 
-    ``inputs`` maps a fixed input name (see ``INPUT_KEYS``) to a file below ``data``; their sha256 is recorded.
-    ``compare`` returns ``{"contracts": [...]}``; schema version and hashes are added here.
+    ``inputs`` maps a fixed input name (see ``INPUT_KEYS``) to a file below
+    ``data``; their sha256 is recorded. ``compare`` returns
+    ``{"contracts": [...]}``; schema version and hashes are added here.
     """
     data, out = Path(data), Path(out)
     reason = refuse_out(out, data)  # before anything below touches ``data``

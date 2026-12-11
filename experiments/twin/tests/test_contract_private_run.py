@@ -1,4 +1,7 @@
-"""Contract-comparison private-run guard: refusals before data is opened, allow-list, shape guards (SYNTHETIC values)."""
+"""Contract-comparison private-run guard (SYNTHETIC values only).
+
+Refusals before data is opened, the allow-list and the shape guards.
+"""
 
 import json
 import subprocess
@@ -94,7 +97,7 @@ def test_stub_runs_on_the_synthetic_fixture(tmp_path):
 
 
 def test_module_does_not_import_the_package_itself():
-    # The reused guards live in modules that load the package lazily or transitively; this module must not.
+    # The reused guard modules load the package transitively; this one must not.
     src = Path(cpr.__file__).read_text()
     assert "custom_components" not in src
     assert "integration_shim" not in src

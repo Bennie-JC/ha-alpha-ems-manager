@@ -69,7 +69,7 @@ def _is_hex64(v) -> bool:
 
 
 def walk_schema(obj, schema, trail: str) -> None:
-    """Refuse ``obj`` when its structure or keys differ from ``schema`` (recursive, exact); errors name only the path."""
+    """Refuse ``obj`` unless it matches ``schema`` exactly; errors name a path only."""
     if isinstance(schema, tuple):  # list of rows with exactly these keys
         if not isinstance(obj, list) or len(obj) > 12:
             raise ValueError(f"unexpected row list at {trail}")
