@@ -39,8 +39,22 @@ last section.
    contents after a program run are not verified as compatible with beta.58.
 4. Start Home Assistant.
 
-Beta.58 accepts a config entry at version 2, minor version 2 unchanged (see
-`tests/test_beta58_rollback_migration.py`), but restoring `core.config_entries`
-from the backup returns the entry to its pre-upgrade state anyway.
+## Learned data
 
-Beta.58 ignores the program-only `.ems` and `.ledger` files, so they may stay or be deleted.
+The learning store and the forecast history hold what the integration has
+learned about your installation. After a program run they may contain data that
+beta.58 has not verified, so a rollback restores the copies you made before the
+upgrade. Anything learned while the program build ran is lost; the integration
+learns it again.
+
+## Config entry version
+
+The program build writes the config entry as version 2, minor version 2
+(2.2); beta.58 wrote 2.1. Beta.58 accepts a 2.2 entry unchanged (see
+`tests/test_beta58_rollback_migration.py`): it keeps data and options as they
+are and does not downgrade the version. Restoring `core.config_entries` from
+the backup returns the entry to 2.1 anyway, which is the cleaner route.
+
+## Program-only files
+
+Beta.58 ignores the program-only `.ems` and `.ledger` files of the entry (`alpha_ems_manager.<entry_id>` plus that suffix), so they may stay or be deleted; if you go forward to the program build again, keeping them preserves its history.
