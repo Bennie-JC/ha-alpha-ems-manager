@@ -42,6 +42,7 @@ from .const import (
 )
 from .coordinator import AlphaEmsCoordinator, SourceConfig
 from .ems_ledger_store import LedgerStore
+from .ems_runtime import clear_owner_issues
 from .ems_store import EmsLearnedStore, EvWriteStore
 from .history_store import ForecastHistoryStore
 from .services import async_register_services, async_unregister_services
@@ -180,6 +181,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
         # declared 2025.1.0 floor a refresh debounced by the quarter-hour tick
         # could otherwise fire after teardown and run against a dead entry.
         await coordinator.async_shutdown()
+        clear_owner_issues(hass, entry.entry_id)
         # Flush before the entry goes away so a reload resumes from the last
         # finalised interval rather than from the last debounced write.
         await coordinator.async_shutdown_store()

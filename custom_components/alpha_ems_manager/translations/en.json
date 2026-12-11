@@ -494,6 +494,10 @@
       "title": "EMS fallback: AlphaESS own mode",
       "description": "The EMS planner cannot steer (reason: {reason}). No new plans are admitted and the AlphaESS device returns to its own mode once any active run has ended. This notice clears after the LP has steered again for 3 cycles."
     },
+    "battery_owner": {
+      "title": "Battery control is paused",
+      "description": "Automatic control is paused because the battery is under {state} control (source: {source}). It resumes by itself once that source has stopped writing, or when the manual takeover ends or is released."
+    },
     "weather_degraded": {
       "title": "Weather forecast degraded",
       "description": "The weather forecast is running on a fallback (a stored forecast or a seasonal profile) because the configured weather sources gave no fresh data. Plans stay valid but temperature-dependent estimates are less precise. This notice clears after 3 planning rounds on a live source."

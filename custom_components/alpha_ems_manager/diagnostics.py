@@ -93,6 +93,14 @@ from .storage import (
 )
 
 
+def _cop_status(coordinator: Any) -> str:
+    """Overall learned-COP status (``default``, ``partial`` or ``learned``)."""
+    thermal = getattr(getattr(coordinator, "ems_learned", None), "thermal", None)
+    cop = thermal.get("cop") if isinstance(thermal, dict) else None
+    status = cop.get("status") if isinstance(cop, dict) else None
+    return status if status in ("default", "partial", "learned") else "default"
+
+
 def _source_report(hass: HomeAssistant, entity_id: str | None) -> dict[str, Any]:
     """Summarise one configured source entity."""
     if not entity_id:
@@ -1745,6 +1753,7 @@ async def async_get_config_entry_diagnostics(
             "points": weather_status.points,
             "partial": weather_status.partial,
             "sigma": "default",
+            "cop_status": _cop_status(coordinator),
         }
     ev_shadow = getattr(ems_shadow, "ev_shadow", None)
     if ev_shadow is not None:

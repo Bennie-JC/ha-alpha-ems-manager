@@ -19,7 +19,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -46,6 +46,7 @@ from .ems.forecast.battery_learn import (
     ROUND_TRIP_RANGE,
     STANDBY_W_RANGE,
 )
+from .ems.forecast.thermal import CopParams
 from .ems.forecast.types import ForecastSeries
 from .ems.optimizer.margins import effective_hurdle, wear_dc_from_ac_option
 from .ems.optimizer.model import Problem, clamp_exports
@@ -82,6 +83,12 @@ class AircoInputs:
     power_max_kw: float
     heat_below_c: float
     cool_above_c: float
+    # Learned values; ``None`` keeps the constants / default COP priors.
+    thermal: Mapping[str, float] | None = None  # keys a, b, c
+    cop_heating: CopParams | None = None
+    cop_cooling: CopParams | None = None
+    # Solar gain: degrees C per step at peak PV; runtime default, nothing sets it.
+    solar_gain_c_per_step: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -498,7 +505,7 @@ def _make_problem(
             terminal = terminal_from_scenario_tail(
                 imports, exports, *scenario_bands, battery, STEP_H, steps
             )
-    airco = _airco_load(snap.airco, steps)
+    airco = _airco_load(snap.airco, steps, pv)
     boiler = _boiler_load(snap.boiler, steps)
     return Problem(
         steps=steps,
@@ -541,22 +548,44 @@ def _boiler_load(boiler: BoilerInputs | None, steps: int) -> BoilerBufferLoad | 
         return None
 
 
-def _airco_load(airco: AircoInputs | None, steps: int) -> AircoLoad | None:
+def _solar_gain(
+    pv: Sequence[float] | None, k: float, steps: int
+) -> tuple[float, ...] | None:
+    """``k * pv[t] / max(pv)`` per step; ``None`` when there is no usable gain."""
+    if pv is None or k == 0 or len(pv) < steps:
+        return None
+    peak = max(pv[:steps], default=0.0)
+    if not peak > 0:
+        return None
+    return tuple(k * pv[t] / peak for t in range(steps))
+
+
+def _airco_load(
+    airco: AircoInputs | None, steps: int, pv_kwh: Sequence[float] | None = None
+) -> AircoLoad | None:
     """One ``AircoLoad`` with heat/cool gated by the outdoor thresholds."""
     if airco is None or len(airco.t_out_c) < steps:
         return None
     t_out = tuple(airco.t_out_c[:steps])
+    th = airco.thermal
+    cop: dict[str, CopParams] = {}
+    if airco.cop_heating is not None:
+        cop["cop_heating_params"] = airco.cop_heating
+    if airco.cop_cooling is not None:
+        cop["cop_cooling_params"] = airco.cop_cooling
     return AircoLoad(
         steps=steps,
         t_out_c=t_out,
         start_temp_c=airco.start_temp_c,
-        a=AIRCO_THERMAL_A,
-        b=AIRCO_THERMAL_B,
-        c=AIRCO_THERMAL_C,
+        a=AIRCO_THERMAL_A if th is None else th["a"],
+        b=AIRCO_THERMAL_B if th is None else th["b"],
+        c=AIRCO_THERMAL_C if th is None else th["c"],
         power_max_kw=airco.power_max_kw,
         step_hours=STEP_H,
         heat_allowed=tuple(t < airco.heat_below_c for t in t_out),
         cool_allowed=tuple(t > airco.cool_above_c for t in t_out),
+        gain_c=_solar_gain(pv_kwh, airco.solar_gain_c_per_step, steps),
+        **cop,
     )
 
 
