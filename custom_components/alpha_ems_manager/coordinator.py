@@ -264,6 +264,7 @@ from .const import (
     INHIBIT_NO_PLAN,
     INHIBIT_PLAN_UNAVAILABLE,
     INHIBIT_WITHDRAWAL_REASONS,
+    INTERRUPTION_BY_STOP_REASON,
     LIFECYCLE_ADMITTED,
     LIFECYCLE_CLASS_COVERAGE_BUY,
     LIFECYCLE_CLASS_ECONOMIC_BUY,
@@ -12313,6 +12314,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.hass.bus.async_fire(EVENT_CAMPAIGN_LIFECYCLE, {"kind": kind, **data})
 
     @callback
+    def _owner_fields(self, stop_reason: str | None) -> dict[str, Any]:
+        """Return ``interruption`` and ``owner_state`` for a closing event.
+
+        ``interruption`` is derived from the stop reason alone, so it survives a
+        restart. ``owner_state`` is the battery owner's state right now, or ``None``.
+        """
+        return {
+            "interruption": INTERRUPTION_BY_STOP_REASON.get(stop_reason),
+            "owner_state": getattr(getattr(self, "battery_owner", None), "state", None),
+        }
+
+    @callback
     def _lifecycle_common(self) -> dict[str, Any]:
         """Return the fields every kind carries."""
         live = self._campaign_classification(self._campaign_id)
@@ -12774,6 +12787,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "started_at": mark.get("started_at"),
                 "stopped_at": mark["stopped_at"],
                 "stop_reason": reason,
+                **self._owner_fields(reason),
             },
         )
 
@@ -12829,6 +12843,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ),
             "success_tolerance_kwh": (
                 None if terminal is None else terminal.get("success_tolerance_kwh")
+            ),
+            **self._owner_fields(
+                (mark.get("stop_reason") if mark else None) or completion_reason
             ),
         }
         # **The physical context travels with the result. beta.56.** The event is
@@ -13087,6 +13104,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return EXECUTION_STOP_WINDOW_ENDED
         return None
 
+    def _recovered_owner_fields(self, mark: dict[str, Any]) -> dict[str, Any]:
+        """Derive ``interruption`` from the persisted reason; the owner is unknown."""
+        return {
+            **self._owner_fields(mark.get("stop_reason")),
+            "owner_state": None,
+        }
+
     @callback
     def _publish_recovered_terminal(
         self,
@@ -13134,6 +13158,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "started_at": mark.get("started_at"),
                     "stopped_at": now.isoformat(),
                     "stop_reason": completion_reason,
+                    **self._recovered_owner_fields(mark),
                 },
             )
         payload = {
@@ -13150,6 +13175,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "completion_reason": completion_reason,
             "objective_measurable": measurable,
             "success_tolerance_kwh": mark.get("success_tolerance_kwh"),
+            **self._recovered_owner_fields(mark),
         }
         self.store.note_lifecycle_closed(instance_id)
         self.store.campaign_lifecycle = None
