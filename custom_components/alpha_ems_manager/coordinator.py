@@ -17001,6 +17001,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # ``net_export`` unlocks the discharge direction and nothing else
                 # does.
                 intent=self._executing_intent(),
+                # A user or another automation owning the battery refuses both
+                # starting and continuing a run (stops stay allowed above).
+                owner_state=(
+                    None
+                    if getattr(self, "battery_owner", None) is None
+                    else self.battery_owner.state
+                ),
             )
 
         state = CONTROL_STATE_INHIBITED
