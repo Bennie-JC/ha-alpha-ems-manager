@@ -137,7 +137,7 @@ from .ems_history import (
     role_quarter_means,
 )
 from .storage import interval_start_utc
-from .weather_select import select_inputs
+from .weather_select import learned_sigma_table, select_inputs
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -726,6 +726,7 @@ def _weather_load(
             now,
             start,
             view.tz,
+            sigma_table=learned_sigma_table(coordinator),
         )
     except Exception as err:
         _LOGGER.warning(
