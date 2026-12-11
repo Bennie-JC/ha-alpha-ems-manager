@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import math
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from itertools import pairwise
 
@@ -40,6 +41,53 @@ def sigma_k(
         if lead_h <= l1:
             return float(s0 + (s1 - s0) * (lead_h - l0) / (l1 - l0))
     return float(table[-1][1])
+
+
+SIGMA_FLOOR_K = 0.5  # a learned sigma never claims more certainty than this
+
+
+def _learned_sigma(entry: object) -> float | None:
+    """The ``sigma_k`` of a filled bucket entry, else ``None``."""
+    from .weather_errors import MIN_PAIRS
+
+    if not isinstance(entry, Mapping):
+        return None
+    n, sigma = entry.get("n"), entry.get("sigma_k")
+    for value in (n, sigma):
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            return None
+    if n < MIN_PAIRS or not math.isfinite(sigma) or sigma < 0:
+        return None
+    return float(sigma)
+
+
+def sigma_table_from_learned(
+    error_table: object,
+) -> tuple[tuple[float, float], ...] | None:
+    """Sigma table for ``sigma_k`` from the learned ``error_table``.
+
+    One point per lead bucket at its mid lead: the learned sigma (floored at
+    ``SIGMA_FLOOR_K``) for a filled bucket, the default at that lead for an
+    empty one. The sigmas are made non-decreasing with a running maximum.
+    ``None`` when the table is missing or no bucket is filled.
+    """
+    from .weather_errors import BUCKETS
+
+    if not isinstance(error_table, Mapping):
+        return None
+    points: list[tuple[float, float]] = []
+    filled = False
+    peak = 0.0
+    for lower, mid in BUCKETS:
+        learned = _learned_sigma(error_table.get(str(int(lower))))
+        if learned is None:
+            sigma = sigma_k(mid)
+        else:
+            filled = True
+            sigma = max(SIGMA_FLOOR_K, learned)
+        peak = max(peak, sigma)
+        points.append((mid, peak))
+    return tuple(points) if filled else None
 
 
 def temperature_series(

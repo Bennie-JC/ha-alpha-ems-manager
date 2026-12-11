@@ -4177,6 +4177,14 @@ EXECUTION_OWNER_STOP_REASONS: Final = (
     EXECUTION_STOP_EXTERNAL_WRITER,
 )
 
+#: **Which stop reasons are an interruption, and what the lifecycle events call
+#: it.** Derived at fire time from the stop reason the mark already persists, so no
+#: second key can disagree with it after a restart.
+INTERRUPTION_BY_STOP_REASON: Final = {
+    EXECUTION_STOP_MANUAL_TAKEOVER: "manual_takeover",
+    EXECUTION_STOP_EXTERNAL_WRITER: "external_writer",
+}
+
 EXECUTION_STOP_REASONS: Final = (
     EXECUTION_STOP_CAMPAIGN_COMPLETE,
     EXECUTION_STOP_NO_BATTERY_PLAN,
@@ -5453,6 +5461,8 @@ BATTERY_OWNER_CLEAR_SECONDS: Final = 60.0
 #: Bounds (seconds) on a ``manual`` takeover duration.
 BATTERY_OWNER_MIN_TAKEOVER_SECONDS: Final = 60.0
 BATTERY_OWNER_MAX_TAKEOVER_SECONDS: Final = 86400.0
+#: Failed return attempts before one warning is logged (retries go on silently).
+OWNER_RETURN_MAX_ATTEMPTS: Final = 5
 
 #: Admin services that take over / release the battery owner model.
 SERVICE_TAKE_OVER: Final = "take_over"
