@@ -483,6 +483,7 @@
           "solver_failed": "Solver failed",
           "solver_timeout": "Solver timed out",
           "inputs_missing": "Inputs missing",
+          "dp_unavailable": "Legacy plan unavailable",
           "not_configured": "Not configured",
           "stale_prices": "Stale prices",
           "stale_pv_forecast": "Stale PV forecast",
@@ -494,7 +495,7 @@
   "issues": {
     "ems_fallback": {
       "title": "EMS fallback: AlphaESS own mode",
-      "description": "The EMS planner cannot steer (reason: {reason}). No new plans are admitted and the AlphaESS device returns to its own mode once any active run has ended. This notice clears after the LP has steered again for 3 cycles."
+      "description": "The EMS planner cannot steer (reason: {reason}). No new plans are admitted and the AlphaESS device returns to its own mode once any active run has ended. This notice clears after the planner has steered again for 3 cycles."
     },
     "battery_owner": {
       "title": "Battery control is paused",
