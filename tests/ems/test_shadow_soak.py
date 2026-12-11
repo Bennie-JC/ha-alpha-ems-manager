@@ -186,11 +186,38 @@ def _run(coord, count: int, first: int = 0) -> list:
     return seen
 
 
+class _FailureCounter(logging.Handler):
+    """Count planner failures without keeping the records.
+
+    A DEBUG record with ``exc_info`` keeps its traceback, and the traceback keeps
+    every frame local alive (view, plan, price forecasts). Held by caplog for the
+    whole soak that is measured as growth although the product retains nothing,
+    so the shadow logger is counted here and kept away from caplog.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(logging.DEBUG)
+        self.failures = 0
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if record.exc_info and "shadow planner failed" in record.getMessage():
+            self.failures += 1
+
+
 def test_seven_day_shadow_soak_is_harmless_and_bounded(caplog):
     coord, service_call = _rig()
     spies = _write_spies()
     mocks = [p.start() for p in spies.values()]
-    caplog.set_level(logging.DEBUG)
+    counter = _FailureCounter()
+    shadow_log = logging.getLogger(
+        "custom_components.alpha_ems_manager.ems_runtime.shadow"
+    )
+    old_level, old_propagate = shadow_log.level, shadow_log.propagate
+    shadow_log.setLevel(logging.DEBUG)
+    shadow_log.propagate = False
+    shadow_log.addHandler(counter)
+    # Only ERROR records are kept; the stale rig logs a DEBUG traceback per cycle.
+    caplog.set_level(logging.ERROR)
     try:
         _run(coord, WARM_UP)
         tracemalloc.start()
@@ -206,15 +233,16 @@ def test_seven_day_shadow_soak_is_harmless_and_bounded(caplog):
     finally:
         for p in spies.values():
             p.stop()
+        shadow_log.removeHandler(counter)
+        shadow_log.setLevel(old_level)
+        shadow_log.propagate = old_propagate
     growth = sum(s.size_diff for s in after.compare_to(before, "filename"))
 
     assert service_call.call_count == 0
     assert all(m.call_count == 0 for m in mocks)
     # _async_run_shadow swallows errors at DEBUG, so surface them explicitly.
     assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
-    assert not [
-        r for r in caplog.records if r.exc_info and "shadow planner failed" in r.message
-    ]
+    assert counter.failures == 0
     assert growth < MEMORY_BUDGET_BYTES
     assert peak_state < STATE_CAP_BYTES
     summary = coord.ems_shadow.timings.summary()
