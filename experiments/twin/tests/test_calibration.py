@@ -64,7 +64,7 @@ def test_battery_override_and_infinite_band_edge(tmp_path):
     cal = load_calibration(_write(tmp_path, battery={"capacity_kwh": 12.0, "charge_eff_bands": [[1.0, 0.9], [None, 0.95]]}))
     b = battery_params(cal)
     assert b.capacity_kwh == 12.0 and b.charge_eff_bands[-1] == (float("inf"), 0.95)
-    assert battery_params(None).capacity_kwh == 21.6
+    assert battery_params(None).capacity_kwh == 10.0
 
 
 def test_cli_records_calibration_and_refuses_real_calibration_inside_repo(tmp_path):

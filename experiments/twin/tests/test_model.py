@@ -15,8 +15,8 @@ def test_synthetic_is_deterministic_and_valid(year):
     validate_frame(year)
     assert len(year) == 365 * 96
     assert 3000 < year["load_kw"].sum() * 0.25 < 4000
-    assert 4000 < year["pv_kw"].sum() * 0.25 < 5000
-    assert year["pv_kw"].max() <= 5.0 + 1e-9
+    assert 3000 < year["pv_kw"].sum() * 0.25 < 4000
+    assert year["pv_kw"].max() <= 4.0 + 1e-9
 
 
 def test_synthetic_price_shape(year):
