@@ -31,6 +31,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir  # noqa: F401  (patched by tests)
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import (
     async_call_later,
     async_track_state_change_event,
@@ -500,6 +501,9 @@ from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
 from .ems_insight_inputs import capture_day_prices
 from .ems_ledger_store import LedgerStore
 from .ems_plan_view import PLAN_SOURCE_DP, LpPlanView, lp_plan_projection
+from .ems_price_client import PriceHttpClient
+from .ems_price_service import PriceService
+from .ems_price_store import PriceStore
 from .ems_runner import (
     SOURCE_LP,
     FallbackNotices,
@@ -2052,6 +2056,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.battery_owner, self.own_contexts.contains
         )
         self.config = SourceConfig.from_entry(entry)
+        #: Own price source; stay ``None`` unless the option is on.
+        self.price_store: PriceStore | None = None
+        self.price_service: PriceService | None = None
         self.store = LearningStore(hass, entry.entry_id)
         #: Phase-2 forecast evidence. Deliberately a separate document set from
         #: the learning history: the two have different retention horizons, and
@@ -2701,6 +2708,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         await self.store.async_load(str(dt_util.get_default_time_zone()))
         await self.history.async_load()
+        if self.config.own_price_source_enabled:
+            self.price_store = PriceStore(
+                self.hass, self.entry.entry_id, self.config.price_retention_days
+            )
+            await self.price_store.async_load()
+            self.price_service = PriceService(
+                self.price_store,
+                PriceHttpClient(async_get_clientsession(self.hass)),
+                source_order=self.config.own_price_source_order,
+                entsoe_token=self.config.entsoe_token or None,
+            )
         # Revisions survive a restart; progress deliberately does not. A revision
         # is a statement about what Stage A published and must be continuous,
         # whereas progress must be re-measured from evidence rather than trusted

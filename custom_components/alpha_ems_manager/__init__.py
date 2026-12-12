@@ -46,6 +46,7 @@ from .coordinator import AlphaEmsCoordinator, SourceConfig
 from .ems.planner.fallback import FallbackReason
 from .ems_flow_store import NetReturnStore
 from .ems_ledger_store import LedgerStore
+from .ems_price_store import PriceStore
 from .ems_runtime import clear_owner_issues
 from .ems_store import EmsLearnedStore, EvWriteStore
 from .history_store import ForecastHistoryStore
@@ -217,6 +218,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
         flow_store = getattr(coordinator, "net_return_store", None)
         if flow_store is not None:
             await flow_store.async_flush()
+        price_store = getattr(coordinator, "price_store", None)
+        if price_store is not None:
+            await price_store.async_flush()
         # The services are shared by every entry: drop them only with the last.
         others = [
             e
@@ -247,6 +251,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     # A fresh instance: unload already popped the live one from ``hass.data``.
     await LedgerStore(hass, entry.entry_id).async_remove()
     await NetReturnStore(hass, entry.entry_id).async_remove()
+    await PriceStore(hass, entry.entry_id).async_remove()
 
     history = ForecastHistoryStore(hass, entry.entry_id)
     await history.async_load()
