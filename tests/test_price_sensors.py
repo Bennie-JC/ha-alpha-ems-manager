@@ -19,6 +19,7 @@ import pytest
 
 from custom_components.alpha_ems_manager import sensor as sensor_module
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+from custom_components.alpha_ems_manager.ems_runner import _tariff_prices
 from custom_components.alpha_ems_manager.price_forecast import (
     PriceForecast,
     PriceInterval,
@@ -182,3 +183,54 @@ def test_past_quarters_are_not_listed(monkeypatch):
     prices = attrs_of("import_price", coord)["prices"]
     assert prices["start"] == (FIRST + STEP * 2).isoformat()
     assert prices["values"] == list(IMPORT_LITERALS[2:])
+
+
+# --- #552: the sensors equal the prices handed to the optimizer -------------
+
+
+def optimizer_input(config) -> tuple[list[float], list[float]]:
+    """The import and export lists the runner builds for the LP."""
+    starts = [FIRST + STEP * i for i in range(len(MARKET))]
+    by_start = {
+        s: SimpleNamespace(market_price_eur_kwh=m)
+        for s, m in zip(starts, MARKET, strict=True)
+    }
+    view = SimpleNamespace(tz=UTC)
+    zero = [0.0] * len(MARKET)
+    imports, exports = _tariff_prices(config, view, FIRST, by_start, zero, zero)
+    return list(imports), list(exports)
+
+
+def test_optimizer_input_equals_the_hand_computed_literals():
+    imports, exports = optimizer_input(make_config())
+    assert imports == pytest.approx(IMPORT_LITERALS)
+    assert exports == pytest.approx(EXPORT_LITERALS)
+
+
+def test_sensor_series_equals_optimizer_input_quarter_by_quarter():
+    coord = make_coordinator()
+    imports, exports = optimizer_input(make_config())
+    sensor_imp = attrs_of("import_price", coord)["prices"]["values"]
+    sensor_exp = attrs_of("export_price", coord)["prices"]["values"]
+    assert len(sensor_imp) == len(sensor_exp) == 8
+    assert sensor_imp == pytest.approx(imports)
+    assert sensor_exp == pytest.approx(exports)
+    assert state_of("import_price", coord) == pytest.approx(imports[0])
+    assert state_of("export_price", coord) == pytest.approx(exports[0])
+    # the feed-in fee quarter and the negative-price quarter
+    assert sensor_exp[5] == -0.0318 and sensor_exp[5] < 0
+
+
+def test_one_fee_change_moves_sensor_and_optimizer_by_the_same_amount():
+    base_imp, base_exp = optimizer_input(make_config(fee=0.02))
+    more_imp, more_exp = optimizer_input(make_config(fee=0.03))
+    coord = make_coordinator(config=make_config(fee=0.03))
+    sensor_exp = attrs_of("export_price", coord)["prices"]["values"]
+    sensor_imp = attrs_of("import_price", coord)["prices"]["values"]
+    for i in range(8):
+        # a hand-set +0.01 fee lowers each export price by exactly 0.01
+        assert more_exp[i] - base_exp[i] == pytest.approx(-0.01)
+        assert sensor_exp[i] - EXPORT_LITERALS[i] == pytest.approx(-0.01)
+        assert sensor_exp[i] == pytest.approx(more_exp[i])
+        assert sensor_imp[i] == pytest.approx(IMPORT_LITERALS[i])
+        assert more_imp[i] == pytest.approx(base_imp[i])
