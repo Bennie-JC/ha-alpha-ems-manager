@@ -84,6 +84,10 @@ invented household, not a prediction for yours.
 
 ## Limits
 
+- **Flexible loads.** The per-contract LP library (`run_contract_lp`) can carry
+  flexible loads (EV, boiler, airco) through `load_factories`, solved per window, so a
+  need that spans past a window is an approximation. The service does not pass any
+  loads yet: today's comparison includes battery, PV and base load only.
 - **2026 netting credit.** The credit for returned energy depends on your annual
   volume, which is only known at the end of the year. Pricing measured flows, scaled to
   one year, under the 2026 rules is therefore an approximation.

@@ -409,3 +409,20 @@ def test_net_return_sensors_expose_incomplete_minutes() -> None:
         ]
         == 0.0
     )
+
+
+def test_month_sensor_shows_no_campaign_result_without_a_campaign() -> None:
+    for coordinator in (
+        SimpleNamespace(insight=None, entry=SimpleNamespace(entry_id="e1", title="t")),
+        SimpleNamespace(
+            insight=_snapshot(),
+            _last_campaign_result=None,
+            entry=SimpleNamespace(entry_id="e1", title="t"),
+        ),
+    ):
+        attrs = NG["ng_net_return_month"].attributes_fn(coordinator)
+        assert attrs["last_campaign_trade_result_eur"] is None
+        assert attrs["last_campaign_ended_at"] is None
+    # The day sensor does not carry the campaign figure.
+    today = NG["ng_net_return_today"].attributes_fn(coordinator)
+    assert "last_campaign_trade_result_eur" not in today

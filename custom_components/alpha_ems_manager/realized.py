@@ -1367,6 +1367,10 @@ def realized_window(
                 # Priced at the same interval's rates as everything else here, and
                 # counted only where the interval was priced at all, so the
                 # comparison is like for like.
+                # NOTE: unlike ``ems.insight.accounting.baseline_step`` this does
+                # not curtail at a negative sell price, and a missing sell price
+                # adds kWh without revenue. Sealed; pinned in
+                # tests/test_beta53_energy_value.py.
                 spilled = max(0.0, produced - load)
                 no_battery_import += without_battery
                 no_battery_export += spilled

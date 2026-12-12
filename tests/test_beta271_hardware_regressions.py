@@ -181,24 +181,6 @@ async def test_a_quarter_is_actually_admitted_from_the_published_schedule(
     assert quarter.battery_target_kwh > 0.0 or quarter.grid_export_target_kwh > 0.0
 
 
-# Skipped: asserts the DP desired.intervals call site and quarter_schedule_source.
-@pytest.mark.skip(reason="DP-only, not ported to LP (#638)")
-def test_the_production_call_site_passes_the_solved_rows() -> None:
-    """Asserted structurally, because the omission *was* the defect.
-
-    Every behavioural test above would pass again if this call site dropped the
-    argument -- they would simply be testing the builder rather than the pipeline.
-    """
-    import inspect
-
-    from custom_components.alpha_ems_manager import coordinator as module
-
-    source = inspect.getsource(module)
-
-    assert "intervals=outcome.desired.intervals" in source
-    assert "moment=moment," in source
-
-
 # ===========================================================================
 # BUG B -- would_export must not preempt an admitted export
 # ===========================================================================

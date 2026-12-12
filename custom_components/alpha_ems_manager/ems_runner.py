@@ -1169,6 +1169,10 @@ class SealedDay:
         return cls(day, *numbers[:5], steps, numbers[5], complete)
 
 
+#: Days of per-quarter flows kept for the campaign trade result.
+LEDGER_DAYS = 7
+
+
 class NetReturnAccumulator:
     """Net-return totals from metered flows; persisted by ``NetReturnStore``.
 
@@ -1211,6 +1215,13 @@ class NetReturnAccumulator:
         #: Last seen local date (ISO); a change triggers the sealing.
         self._day: str | None = None
         self._sealed_days: list[SealedDay] = []
+        #: Per-quarter ledger for the campaign trade result:
+        #: ``{quarter_start: [import_kwh, export_kwh, import_price, export_price]}``
+        #: of the last ``LEDGER_DAYS`` days, the first moment it can vouch for
+        #: (``_ledger_since``) and the local days with incomplete minutes.
+        self._ledger: dict[datetime, list[float]] = {}
+        self._ledger_since: datetime | None = None
+        self._ledger_incomplete_days: set[str] = set()
         #: Reset moments and SoC revaluation of the last ``_totals`` call; they
         #: change in the same call as the values they belong to.
         self._last_reset_day: datetime | None = None
@@ -1232,6 +1243,13 @@ class NetReturnAccumulator:
             "last_reset_day": _iso(self._last_reset_day),
             "last_reset_month": _iso(self._last_reset_month),
             "sealed_days": [d.to_dict() for d in self._sealed_days],
+            "trade_ledger": {
+                "since": _iso(self._ledger_since),
+                "incomplete_days": sorted(self._ledger_incomplete_days),
+                "quarters": [
+                    [q.isoformat(), *vals] for q, vals in sorted(self._ledger.items())
+                ],
+            },
         }
 
     def snapshot_fields(self) -> dict[str, Any]:
@@ -1267,6 +1285,7 @@ class NetReturnAccumulator:
         try:
             if data.get("month") != now.astimezone(tz).strftime("%Y-%m"):
                 return False
+            ledger = self._ledger_from_dict(data.get("trade_ledger"))
             flows = [step_flow_from_dict(f) for f in data["flows"]]
             prices = []
             for pair in data["prices"]:
@@ -1298,6 +1317,8 @@ class NetReturnAccumulator:
             _LOGGER.warning("Net-return document unusable; starting empty")
             return False
         self._flows, self._prices = flows, prices
+        if ledger is not None:
+            self._ledger, self._ledger_since, self._ledger_incomplete_days = ledger
         self._soc_start = None if soc_start is None else float(soc_start)
         self._last_at = last_at
         self._incomplete_minutes = incomplete
@@ -1305,6 +1326,84 @@ class NetReturnAccumulator:
         self._last_reset_day, self._last_reset_month = reset_day, reset_month
         self._drop_old_months(now, tz)
         return True
+
+    @staticmethod
+    def _ledger_from_dict(
+        raw: Any,
+    ) -> tuple[dict[datetime, list[float]], datetime | None, set[str]] | None:
+        """Parse the optional ``trade_ledger`` key; missing or unusable is ``None``.
+
+        An unusable ledger never invalidates the rest of the document: the
+        trade result is then ``None`` (not computable), nothing else changes.
+        """
+        if not isinstance(raw, Mapping):
+            return None
+        try:
+            since = _aware(raw.get("since"))
+            days = {str(d) for d in raw.get("incomplete_days") or []}
+            for day_key in days:
+                date.fromisoformat(day_key)
+            quarters: dict[datetime, list[float]] = {}
+            for row in raw.get("quarters") or []:
+                start = datetime.fromisoformat(row[0])
+                if start.tzinfo is None:
+                    raise ValueError("quarter has no timezone")
+                vals = [float(v) for v in row[1:5]]
+                if len(vals) != 4 or not all(_finite(v) for v in vals):
+                    raise ValueError("ledger row is not valid")
+                quarters[start] = vals
+        except Exception:
+            _LOGGER.warning("Trade ledger unusable; campaign results unavailable")
+            return None
+        return quarters, since, days
+
+    def trade_result_eur(
+        self, start: datetime, end: datetime, tz: tzinfo
+    ) -> float | None:
+        """Money of the quarters from ``start`` to ``end``; ``None`` if not whole.
+
+        ``sum(export_price * export_kwh - import_price * import_kwh)``. Never a
+        partial sum: ``None`` when the ledger does not reach back to ``start``,
+        a quarter of the window is missing, or a local day the window spans
+        has incomplete minutes.
+        """
+        if end < start or self._ledger_since is None or self._ledger_since > start:
+            return None
+        day = start.astimezone(tz).date()
+        last_day = end.astimezone(tz).date()
+        while day <= last_day:
+            key = day.isoformat()
+            if key in self._ledger_incomplete_days or self._incomplete_minutes.get(key):
+                return None
+            day += timedelta(days=1)
+        total = 0.0
+        quarter = _quarter_floor(start)
+        while quarter < end or quarter == _quarter_floor(start):
+            row = self._ledger.get(quarter)
+            if row is None:
+                return None
+            imp, exp, imp_price, exp_price = row
+            total += exp_price * exp - imp_price * imp
+            quarter += timedelta(minutes=15)
+        return total
+
+    def _record_ledger(
+        self,
+        seg_start: datetime,
+        imp: float,
+        exp: float,
+        price: tuple[float, float],
+    ) -> None:
+        quarter = _quarter_floor(seg_start)
+        row = self._ledger.setdefault(quarter, [0.0, 0.0, 0.0, 0.0])
+        row[0] += imp
+        row[1] += exp
+        row[2], row[3] = price
+
+    def _trim_ledger(self, now: datetime) -> None:
+        horizon = _quarter_floor(now) - timedelta(days=LEDGER_DAYS)
+        for key in [k for k in self._ledger if k < horizon]:
+            del self._ledger[key]
 
     @staticmethod
     def _merge_sealed(
@@ -1384,6 +1483,8 @@ class NetReturnAccumulator:
         else ``price`` (the price at this refresh).
         """
         previous, self._last_at = self._last_at, now
+        if previous is not None and self._ledger_since is None:
+            self._ledger_since = previous
         if quarter_prices:
             self._known_prices.update(quarter_prices)
             horizon = _quarter_floor(now) - timedelta(hours=2)
@@ -1410,6 +1511,7 @@ class NetReturnAccumulator:
                 for seg_start, seg_end in _quarter_parts(previous, now):
                     key = seg_start.astimezone(tz).strftime("%Y-%m-%d")
                     minutes = (seg_end - seg_start).total_seconds() / 60.0
+                    self._ledger_incomplete_days.add(key)
                     self._incomplete_minutes[key] = (
                         self._incomplete_minutes.get(key, 0.0) + minutes
                     )
@@ -1430,11 +1532,17 @@ class NetReturnAccumulator:
                             discharge_dc_kwh=dis,
                         )
                     )
-                    self._prices.append(
-                        self._known_prices.get(_quarter_floor(seg_start), price)
-                    )
+                    seg_price = self._known_prices.get(_quarter_floor(seg_start), price)
+                    self._prices.append(seg_price)
+                    self._record_ledger(seg_start, imp, exp, seg_price)
         self._seal_finished_days(now, tz, wear_eur_per_dc_kwh, price)
         self._drop_old_months(now, tz)
+        self._trim_ledger(now)
+        keep_days = {
+            (now - timedelta(days=i)).astimezone(tz).strftime("%Y-%m-%d")
+            for i in range(LEDGER_DAYS + 2)
+        }
+        self._ledger_incomplete_days &= keep_days
         return self._totals(now, tz, wear_eur_per_dc_kwh, price)
 
     def _drop_old_months(self, now: datetime, tz: tzinfo) -> None:

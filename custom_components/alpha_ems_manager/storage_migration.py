@@ -32,6 +32,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import logging
 import os
 from datetime import datetime
 from pathlib import Path
@@ -61,6 +62,8 @@ BACKUP_SUFFIX = ".beta59.bak"
 MIGRATION_STORAGE_KEY = f"{DOMAIN}.{{entry_id}}.migration"
 MIGRATION_STORAGE_VERSION = 1
 MARKER_LAYOUT = 1
+_LOGGER = logging.getLogger(__name__)
+
 STEP_BACKUP = "backup"
 STEP_COMPLETE = "complete"
 #: Stores the new layout adds; removed together with the marker and backups.
@@ -175,6 +178,11 @@ def is_verified(marker: Any) -> bool:
         and STEP_VERIFIED in marker.get("steps", ())
         and marker.get("state") != STATE_FAILED
     )
+
+
+def is_refused(marker: Any) -> bool:
+    """True for a marker refused because a source is newer than known."""
+    return isinstance(marker, dict) and marker.get("state") == STATE_REFUSED
 
 
 def is_failed(marker: Any) -> bool:
@@ -545,3 +553,40 @@ async def async_verify_migration(hass: HomeAssistant, entry_id: str) -> dict[str
     marker["counts"] = counts
     await _async_save_marker(hass, entry_id, marker)
     return marker
+
+
+STATE_ERROR = "error"
+STATE_VERIFIED = "verified"
+
+
+async def async_activate_storage(
+    hass: HomeAssistant, entry_id: str, version: str, now: datetime
+) -> dict[str, Any]:
+    """Back up, run the steps, then verify; return ``{state, failed_checks}``.
+
+    ``state`` is ``verified``, ``failed``, ``refused``, ``complete`` or
+    ``error``. A refused, complete or already verified marker is returned
+    without further work, so a repeat writes nothing. An exception is logged
+    and reported as ``error``; the marker stays as saved (no ``verified``
+    step), so a half-done migration never reads as active. Passive: no caller
+    in setup yet.
+    """
+    try:
+        marker = await async_run_migration_steps(hass, entry_id, version, now)
+        if not (is_refused(marker) or is_complete(marker) or is_verified(marker)):
+            marker = await async_verify_migration(hass, entry_id)
+    except Exception as err:
+        _LOGGER.warning("Storage activation interrupted: %s", err)
+        return {"state": STATE_ERROR, "failed_checks": []}
+    if is_refused(marker):
+        state = "refused"
+    elif is_complete(marker):
+        state = "complete"
+    elif is_verified(marker):
+        state = STATE_VERIFIED
+    elif is_failed(marker):
+        state = STATE_FAILED
+    else:
+        state = STATE_ERROR
+    failed = list((marker.get("counts") or {}).get("failed_checks") or [])
+    return {"state": state, "failed_checks": failed}
