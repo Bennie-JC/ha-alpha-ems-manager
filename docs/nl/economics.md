@@ -376,4 +376,4 @@ Voorbeeld (verzonnen waarden): een marktprijs van 0,10, een bevestigde opslag va
 ## Verder lezen
 
 [Sensoren en entiteiten](entities.md) · [Hoe werkt Alpha EMS?](how-it-works.md) ·
-[Diagnostiek](diagnostics.md) · [Trading Log](../TRADING_LOG.md)
+[Contractvergelijking](contract-comparison.md) · [Diagnostiek](diagnostics.md) · [Trading Log](../TRADING_LOG.md)

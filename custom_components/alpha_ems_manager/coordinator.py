@@ -83,6 +83,7 @@ from .battery import INTERVAL_HOURS, BatteryLimits, sanitize_soc_percent
 from .battery_owner import BatteryOwner
 from .confidence import ConfidenceBreakdown, compute_confidence
 from .const import (
+    ACCOUNTING_BASIS_LP,
     ACCOUNTING_OPENING_ENERGY_TOLERANCE_KWH,
     ACCOUNTING_UNAVAILABLE_AVOIDANCE_BASIS,
     ACCOUNTING_UNAVAILABLE_HORIZON_SHORT_OF_MIDNIGHT,
@@ -494,15 +495,22 @@ from .ems.forecast.battery_learn import BatteryEstimate
 from .ems.forecast.load import (
     BiasCorrectedLoadForecaster,  # noqa: F401 (patched by tests)
 )
+from .ems.forecast.price_plausibility import price_plausibility
 from .ems.forecast.state import LearnedState
 from .ems.insight.snapshot import build_snapshot
 from .ems.prices.blocks import price_day_to_blocks
+from .ems.prices.quarters import market_day_quarters
 from .ems.tariffs import options_from_config, priced_intervals, prices_for_quarters
 from .ems_bridge import entry_options
 from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
 from .ems_insight_inputs import capture_day_prices
 from .ems_ledger_store import LedgerStore
-from .ems_plan_view import PLAN_SOURCE_DP, LpPlanView, lp_plan_projection
+from .ems_plan_view import (
+    PLAN_SOURCE_DP,
+    PLAN_SOURCE_LP,
+    LpPlanView,
+    lp_plan_projection,
+)
 from .ems_price_client import PriceHttpClient
 from .ems_price_service import PriceService, next_attempt
 from .ems_price_store import PriceStore
@@ -2700,6 +2708,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._day_prices: dict[date, dict[datetime, tuple[float, float]]] = {}
         self.price_capability = FrankCapability()
         self.price_options = FrankOptions(readable=False)
+        self.price_leading_source: dict[date, str] = {}
+        self.price_own_rejected: dict[date, str] = {}
         self._own_price_unsub: Callable[[], None] | None = None
 
     # -- lifecycle -------------------------------------------------------
@@ -13603,6 +13613,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # the total then computed once, over the period, rather than computed whole
         # and explained away afterwards.
         since = self._accounting_start(today)
+        # Steering, never ``lp_plan_view()``: the view can be absent for a cycle and
+        # the lifetime figure must not flip between DP and LP then.
+        if self.entry.options.get(CONF_STEERING, DEFAULT_STEERING) == STEERING_EMS_LP:
+            return self._battery_return_lp(today, since, gross, subsidy, credit, net)
         lifetime = self.lifetime_benefit(today, since=since)
         cumulative = lifetime["cumulative_realised_benefit_eur"]
         sample_days = lifetime["sealed_days"]
@@ -13900,6 +13914,76 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "sealed_evicted_through": lifetime["sealed_evicted_through"],
             "lifetime_history_complete": complete,
             "benefit_basis_version": lifetime["basis_version"],
+        }
+
+    @callback
+    def _battery_return_lp(
+        self,
+        today: date,
+        since: date | None,
+        gross: float,
+        subsidy: float,
+        credit: float,
+        net: float,
+    ) -> dict[str, Any]:
+        """Return the investment return from the LP sealed days (``ems_lp``).
+
+        The numerator is the sum of ``realized_eur`` (import saving, export gain
+        and wear, without the SoC revaluation) of the sealed days from the
+        accounting start on, so it matches ``economic_value``'s realised figure.
+        Unsealed and completeness facts come from the LP days themselves.
+        """
+        days = []
+        for sealed in self.ems_shadow.net_return.sealed_days():
+            try:
+                day = date.fromisoformat(sealed.date)
+            except ValueError:
+                continue
+            if day < today and (since is None or day >= since):
+                days.append((day, sealed))
+        known = {day for day, _ in days}
+        incomplete = sum(1 for _, sealed in days if sealed.incomplete_minutes > 0)
+        base: dict[str, Any] = {
+            "gross_investment_eur": gross,
+            "subsidy_eur": subsidy,
+            "other_one_time_credit_eur": credit,
+            "net_investment_eur": net,
+            "accounting_start_date": None if since is None else since.isoformat(),
+            "basis": ACCOUNTING_BASIS_LP,
+            "plan_source": PLAN_SOURCE_LP,
+            "lp_sealed_days": len(days),
+            "lp_incomplete_days": incomplete,
+        }
+        if not days:
+            return {
+                "available": False,
+                "unavailable_reason": ROI_UNAVAILABLE_NO_HISTORY,
+                **base,
+            }
+        first = min(known)
+        last = max(known)
+        unsealed_past = max(0, (today - last).days - 1)
+        gaps = sum(
+            1
+            for offset in range((today - first).days)
+            if (first + timedelta(days=offset)) not in known
+        )
+        cumulative = round(sum(sealed.realized_eur for _, sealed in days), 2)
+        return {
+            "available": True,
+            **base,
+            "cumulative_realised_benefit_eur": cumulative,
+            "remaining_to_recover_eur": round(max(0.0, net - cumulative), 2),
+            "recovered_percent": (
+                None if net <= 0.0 else round(100.0 * cumulative / net, 2)
+            ),
+            "average_realised_benefit_per_day_eur": round(cumulative / len(days), 4),
+            "sample_days": len(days),
+            "sealed_through": last.isoformat(),
+            "history_available_since": first.isoformat(),
+            "unsealed_past_days": unsealed_past,
+            "unsealed_days_in_accounting_period": gaps,
+            "lifetime_history_complete": gaps == 0 and incomplete == 0,
         }
 
     @callback
@@ -15910,11 +15994,26 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             provenance=provenance,
         )
 
-    def _own_price_forecast(self, day: date, tz: tzinfo) -> PriceForecast | None:
-        """Build one day from the own price store, or None when it lacks it."""
+    def _own_price_forecast(
+        self, day: date, tz: tzinfo, now: datetime
+    ) -> PriceForecast | None:
+        """Build one day from the own price store, or None when it lacks it.
+
+        A day that fails the plausibility check is rejected and the reason is
+        kept for the diagnostics block.
+        """
         stored = self.price_store.get_day(day) if self.price_store else None
         if stored is None or not stored.complete:
             return None
+        verdict = price_plausibility(
+            stored.prices,
+            now=now,
+            horizon=market_day_quarters(day)[-1] + timedelta(minutes=15),
+        )
+        if not verdict.ok:
+            self.price_own_rejected[day] = verdict.reason or "rejected"
+            return None
+        self.price_own_rejected.pop(day, None)
         forecast = build_price_forecast(
             (("today", price_day_to_blocks(stored)),),
             tz_key=str(tz),
@@ -15935,22 +16034,29 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         today: date,
         tz: tzinfo,
     ) -> dict[date, PriceForecast]:
-        """Fill days the Frank path could not price from the own store.
+        """Lead with the own store; Frank stays only as the fallback.
 
-        Frank stays authoritative: an available Frank day is never replaced.
+        A plausible own day replaces whatever the Frank path produced. A day the
+        own store cannot price (missing, incomplete, rejected) keeps the Frank
+        result, available or not.
         """
         merged = dict(forecasts)
         for day in (today, today + timedelta(days=1)):
-            current = merged.get(day)
-            if current is not None and current.available:
-                continue
             try:
-                own = self._own_price_forecast(day, tz)
+                own = self._own_price_forecast(day, tz, now)
             except Exception:
                 _LOGGER.debug("own price forecast failed", exc_info=True)
                 own = None
             if own is not None:
                 merged[day] = own
+                self.price_leading_source[day] = "own"
+            else:
+                current = merged.get(day)
+                self.price_leading_source[day] = (
+                    "frank"
+                    if current is not None and current.available
+                    else "unavailable"
+                )
         return merged
 
     def _seed_own_prices(self) -> None:

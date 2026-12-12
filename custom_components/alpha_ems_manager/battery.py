@@ -307,6 +307,22 @@ def static_reserve(configured_min_soc_percent: float) -> BatteryReserve:
     )
 
 
+def reserve_with_floor_at_least(
+    reserve: BatteryReserve, min_soc_percent: float
+) -> BatteryReserve:
+    """Return ``reserve`` with both floors raised to at least ``min_soc_percent``.
+
+    Raised here, beside the other factories, so no caller reads or writes either
+    floor itself: the result can only be at or above the floors it was given.
+    """
+    configured = max(reserve.configured_min_soc_percent, min_soc_percent)
+    return BatteryReserve(
+        configured_min_soc_percent=configured,
+        effective_min_soc_percent=max(reserve.effective_min_soc_percent, configured),
+        source=reserve.source,
+    )
+
+
 # -- state -------------------------------------------------------------------
 
 
