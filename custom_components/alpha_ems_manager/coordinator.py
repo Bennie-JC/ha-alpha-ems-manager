@@ -16252,6 +16252,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "helper was not armed"
             )
             return
+        if self.config.dry_run:
+            # Dry run: the refresh path stops before any claim is stored and any
+            # service call is made. Nothing is written, the ownership record and
+            # the last-write state stay as they were, and there is no readback.
+            dry_steps = (*self._pending_stage_one, *self._pending_stage_two)
+            self._dry_run_commands += len(dry_steps)
+            _LOGGER.info(
+                "Dry run: %d command steps not sent (%s)",
+                len(dry_steps),
+                ", ".join(str(step.service) for step in dry_steps),
+            )
+            return
         if claiming:
             self._write_execution_record(
                 claim, self._pending_command, self._pending_snapshot, now
