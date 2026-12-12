@@ -270,6 +270,9 @@ OPTIONS_ERRORS = (
     "invalid_price_source_order",
     "invalid_postcode",
     "invalid_emergency_targets",
+    "invalid_outage_selection",
+    "invalid_outage_policy",
+    "invalid_outage_assumption",
 )
 
 ABORTS = ("solcast_not_configured",)
@@ -425,6 +428,33 @@ async def test_every_error_and_abort_is_translated(
         message = config.get(f"component.{DOMAIN}.config.abort.{key}")
         assert message, f"abort {key} missing in {language}"
         assert message != key
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+async def test_the_outage_dropdown_choices_are_translated(
+    hass: HomeAssistant, language: str
+) -> None:
+    """Every outage dropdown choice shows prose, not its internal value."""
+    from custom_components.alpha_ems_manager.ems.outage.const import (
+        OUTAGE_ACTIONS,
+        OUTAGE_BALANCE_PROFILES,
+        OUTAGE_PRIORITIES,
+        OUTAGE_PROTECTED_BASE,
+        OUTAGE_PROTECTED_OPTIONAL,
+    )
+
+    selectors = await bundle(hass, language, "selector")
+    expected = {
+        "outage_target_priority": OUTAGE_PRIORITIES,
+        "outage_target_actions": OUTAGE_ACTIONS,
+        "outage_balance_profile": OUTAGE_BALANCE_PROFILES,
+        "outage_protected_extra": (*OUTAGE_PROTECTED_BASE, *OUTAGE_PROTECTED_OPTIONAL),
+    }
+    for key, values in expected.items():
+        for value in values:
+            text = selectors.get(f"component.{DOMAIN}.selector.{key}.options.{value}")
+            assert text, f"{key}.{value} missing in {language}"
+            assert text != value
 
 
 @pytest.mark.parametrize("language", LANGUAGES)

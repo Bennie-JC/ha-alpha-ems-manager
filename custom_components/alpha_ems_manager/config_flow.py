@@ -1617,12 +1617,18 @@ def _outage_priorities_schema(
 ) -> vol.Schema:
     """Return the priorities form: one target at a time, profile, assumptions."""
 
-    def select(options: list[str], multiple: bool = False) -> Any:
+    def select(
+        options: list[str],
+        translation_key: str | None = None,
+        multiple: bool = False,
+    ) -> Any:
+        extra = {"translation_key": translation_key} if translation_key else {}
         return selector.SelectSelector(
             selector.SelectSelectorConfig(
                 options=options,
                 multiple=multiple,
                 mode=selector.SelectSelectorMode.DROPDOWN,
+                **extra,
             )
         )
 
@@ -1639,13 +1645,19 @@ def _outage_priorities_schema(
         vol.Optional(CONF_OUTAGE_TARGET): select(
             [f"{t.kind}:{t.target_id}" for t in policy.targets]
         ),
-        vol.Optional(CONF_OUTAGE_TARGET_PRIORITY): select(list(OUTAGE_PRIORITIES)),
+        vol.Optional(CONF_OUTAGE_TARGET_PRIORITY): select(
+            list(OUTAGE_PRIORITIES), translation_key=CONF_OUTAGE_TARGET_PRIORITY
+        ),
         vol.Optional(CONF_OUTAGE_TARGET_ACTIONS, default=[]): select(
-            list(OUTAGE_ACTIONS), multiple=True
+            list(OUTAGE_ACTIONS),
+            multiple=True,
+            translation_key=CONF_OUTAGE_TARGET_ACTIONS,
         ),
         vol.Required(
             CONF_OUTAGE_BALANCE_PROFILE, default=policy.balance_profile
-        ): select(list(OUTAGE_BALANCE_PROFILES)),
+        ): select(
+            list(OUTAGE_BALANCE_PROFILES), translation_key=CONF_OUTAGE_BALANCE_PROFILE
+        ),
     }
     for key in _OUTAGE_ASSUMPTION_KEYS:
         fields[vol.Required(key, default=current(key, OUTAGE_DEFAULTS[key]))] = number(
@@ -1656,7 +1668,11 @@ def _outage_priorities_schema(
             CONF_OUTAGE_PROTECTED_EXTRA,
             default=_outage_protected(current(CONF_OUTAGE_PROTECTED_EXTRA, ())),
         )
-    ] = select([*OUTAGE_PROTECTED_BASE, *OUTAGE_PROTECTED_OPTIONAL], multiple=True)
+    ] = select(
+        [*OUTAGE_PROTECTED_BASE, *OUTAGE_PROTECTED_OPTIONAL],
+        multiple=True,
+        translation_key=CONF_OUTAGE_PROTECTED_EXTRA,
+    )
     return vol.Schema(fields)
 
 

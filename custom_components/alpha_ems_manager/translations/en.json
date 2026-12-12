@@ -441,7 +441,7 @@
           "outage_target": "Target",
           "outage_target_priority": "Priority",
           "outage_target_actions": "Allowed actions",
-          "outage_balance_profile": "Balance profile (max_comfort, intelligent or max_autonomy)",
+          "outage_balance_profile": "Balance profile",
           "outage_phase_limit_kw": "Limit per phase (kW)",
           "outage_voltage_threshold_v": "Outage voltage threshold (V)",
           "outage_duration_p50_hours": "Typical outage duration, P50 (hours)",
@@ -503,6 +503,41 @@
         "coteq": "Coteq",
         "rendo": "Rendo",
         "other": "Other"
+      }
+    },
+    "outage_target_priority": {
+      "options": {
+        "p0": "P0 - Critical (never switched off)",
+        "p1": "P1 - Essential",
+        "p2": "P2 - Important",
+        "p3": "P3 - Comfort",
+        "p4": "P4 - Optional (reduced first)"
+      }
+    },
+    "outage_target_actions": {
+      "options": {
+        "limit": "Limit power",
+        "pause": "Pause",
+        "off": "Switch off"
+      }
+    },
+    "outage_balance_profile": {
+      "options": {
+        "max_comfort": "Maximum comfort",
+        "intelligent": "Intelligent",
+        "max_autonomy": "Maximum autonomy"
+      }
+    },
+    "outage_protected_extra": {
+      "options": {
+        "medical": "Medical",
+        "refrigeration": "Refrigeration",
+        "network": "Network",
+        "security": "Security",
+        "water": "Water",
+        "heating_safety": "Heating safety",
+        "garage": "Garage",
+        "pets": "Pets"
       }
     }
   },
