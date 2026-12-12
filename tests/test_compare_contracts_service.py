@@ -197,3 +197,25 @@ async def test_service_is_unregistered_after_last_entry_unloads(
     assert not hass.services.has_service(DOMAIN, SERVICE_COMPARE_CONTRACTS)
     assert not hass.services.has_service(DOMAIN, SERVICE_TAKE_OVER)
     assert not hass.services.has_service(DOMAIN, SERVICE_RELEASE)
+
+
+async def test_tax_reduction_options_change_only_a_set_comparison(
+    hass: HomeAssistant, setup_integration
+) -> None:
+    """Empty amount, empty date or absent keys equal today; a set value differs."""
+    coordinator = setup_integration.runtime_data
+    _select(coordinator)
+    _seed(coordinator)
+    baseline = (await _report(hass, setup_integration))["contracts"]
+    for values in (
+        {"tax_reduction_eur_year": "", "tax_reduction_from": ""},
+        {"tax_reduction_eur_year": "", "tax_reduction_from": "2027-01-01"},
+        {"tax_reduction_eur_year": "900", "tax_reduction_from": ""},
+    ):
+        _configure(coordinator, **values)
+        assert (await _report(hass, setup_integration))["contracts"] == baseline
+    _configure(
+        coordinator, tax_reduction_eur_year="900", tax_reduction_from="2027-01-01"
+    )
+    changed = (await _report(hass, setup_integration))["contracts"]
+    assert changed != baseline

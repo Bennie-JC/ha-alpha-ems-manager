@@ -1,6 +1,8 @@
 import dataclasses
 from datetime import date
 
+import pytest
+
 from custom_components.alpha_ems_manager.ems.tariffs import rules
 
 
@@ -17,8 +19,9 @@ def test_2027_values_are_unconfirmed():
     assert y.tax_reduction_eur_year.value == 519.58
 
 
-def test_missing_value_is_none_not_zero():
-    assert rules.RULES_2026.tax_reduction_eur_year.value is None
+def test_unconfirmed_value_stays_unconfirmed_never_zero():
+    y = rules.RULES_2027.tax_reduction_eur_year
+    assert y.status == "unconfirmed" and y.value != 0
 
 
 def test_netting_end_and_vat():
@@ -48,7 +51,7 @@ def test_describe_lists_every_value_with_status_and_source():
         (None, "vat"),
     ]
     by_key = {(r["year"], r["name"]): r for r in rows}
-    assert by_key[(2026, "tax_reduction_eur_year")]["value"] is None
+    assert by_key[(2026, "tax_reduction_eur_year")]["value"] == 519.80
     assert by_key[(2027, "energy_tax_eur_kwh")]["status"] == "unconfirmed"
     assert by_key[(2027, "tax_reduction_eur_year")]["value"] == 519.58
 
@@ -94,6 +97,51 @@ def test_2026_energy_tax_cites_the_wbm_article():
     assert (tax.value, tax.status) == (0.09161, "confirmed")
     assert "BWBR0007168" in tax.source_url and "artikel=59" in tax.source_url
     assert "Wet belastingen op milieugrondslag" in tax.source
+
+
+def test_2026_tax_reduction_is_pinned_to_the_law():
+    tr = rules.RULES_2026.tax_reduction_eur_year
+    assert (tr.value, tr.status) == (519.80, "confirmed")
+    assert tr.source_url == "https://wetten.overheid.nl/BWBR0007168/2026-01-01"
+    assert "art. 63(1)" in tr.source and "BWBR0007168" in tr.source
+    assert rules.RULES_2027.tax_reduction_eur_year.status == "unconfirmed"
+
+
+def _reductions(rule_set):
+    return {y.year: y.tax_reduction_eur_year for y in rule_set.years}
+
+
+@pytest.mark.parametrize(
+    ("amount", "valid_from"),
+    [
+        ("", "2027-01-01"),
+        ("100", ""),
+        (None, None),
+        ("x", "2027-01-01"),
+        ("-5", "2027-01-01"),
+        ("100", "nope"),
+        ("nan", "2027-01-01"),
+    ],
+)
+def test_user_reduction_unusable_input_leaves_rules_unchanged(amount, valid_from):
+    assert rules.with_user_tax_reduction(rules.DUTCH_RULES, amount, valid_from) is (
+        rules.DUTCH_RULES
+    )
+
+
+def test_user_reduction_from_mid_year_covers_the_whole_year_and_later():
+    out = rules.with_user_tax_reduction(rules.DUTCH_RULES, "123.45", "2027-07-01")
+    red = _reductions(out)
+    assert red[2026] == rules.RULES_2026.tax_reduction_eur_year
+    assert red[2027] == rules.RuleValue(123.45, "confirmed", "User-configured", None)
+    assert out.years[0].energy_tax_eur_kwh == rules.RULES_2026.energy_tax_eur_kwh
+    assert out.vat == rules.DUTCH_RULES.vat
+
+
+def test_user_reduction_from_early_date_covers_every_year():
+    out = rules.with_user_tax_reduction(rules.DUTCH_RULES, 77.0, "2026-03-01")
+    assert {rv.value for rv in _reductions(out).values()} == {77.0}
+    assert {rv.status for rv in _reductions(out).values()} == {"confirmed"}
 
 
 def test_unset_energy_tax_is_none_unconfirmed_never_zero():

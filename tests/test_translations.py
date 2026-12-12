@@ -222,6 +222,8 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "export_floor_eur_kwh",
         "feed_in_fee_eur_kwh",
         "energy_tax_table",
+        "tax_reduction_eur_year",
+        "tax_reduction_from",
         # Opt-in supplier selection (empty means off).
         "supplier_id",
         "contract_id",

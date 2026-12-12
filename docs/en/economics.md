@@ -363,7 +363,7 @@ Leave "confirm" off and the profile stays unconfirmed and is not applied.
 | Value | Year | Status | Source |
 |---|---|---|---|
 | Energy tax 0.09161 EUR/kWh (up to 10,000 kWh) | 2026 | confirmed | [Wet belastingen op milieugrondslag, art. 59](https://wetten.overheid.nl/jci1.3:c:BWBR0007168&hoofdstuk=4&artikel=59&z=2026-01-01&g=2026-01-01) |
-| Tax reduction per connection | 2026 | unconfirmed (not known, empty) | none found |
+| Tax reduction 519.80 EUR/year per connection | 2026 | confirmed | [Wet belastingen op milieugrondslag, art. 63(1)](https://wetten.overheid.nl/BWBR0007168/2026-01-01) |
 | Energy tax 0.0880 EUR/kWh | 2027 | unconfirmed | passed the Tweede Kamer on 2026-11-12; no official page linked |
 | Tax reduction 519.58 EUR/year | 2027 | unconfirmed | secondary sources only; no official page linked |
 | VAT 21% | all | confirmed | [business.gov.nl](https://business.gov.nl/finance-and-taxes/vat/vat-rates-and-exemptions/) |

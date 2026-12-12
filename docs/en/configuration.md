@@ -570,7 +570,7 @@ Entering a different value works normally.
 
 ### Tariff rules and supplier (optional)
 
-**What is this?** The optional tariff fields on the economics page: "Tariff rules from" (`tariff_rules_from`), the energy tax (`energy_tax_eur_kwh`, `energy_tax_table`), `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, and the supplier choice (`supplier_id`, `contract_id`).
+**What is this?** The optional tariff fields on the economics page: "Tariff rules from" (`tariff_rules_from`), the energy tax (`energy_tax_eur_kwh`, `energy_tax_table`), `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, your own yearly tax reduction (`tax_reduction_eur_year` with `tax_reduction_from`: used by the contract comparison from the calendar year of that date; empty means the built-in value), and the supplier choice (`supplier_id`, `contract_id`).
 
 **Leave it empty?** Then nothing changes. The supplier choice only works when a date is set in "Tariff rules from"; supplier and contract must be chosen together or both left empty.
 

@@ -9,7 +9,8 @@ Belastingdienst tables once the Eerste Kamer has voted; until then they stay
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import math
+from dataclasses import dataclass, replace
 from datetime import date
 from typing import Literal
 
@@ -59,9 +60,12 @@ RULES_2026 = YearRules(
         "&z=2026-01-01&g=2026-01-01",
     ),
     tax_reduction_eur_year=RuleValue(
-        None,
-        UNCONFIRMED,
-        "2026 tax reduction per connection not found.",
+        519.80,
+        CONFIRMED,
+        "Tax reduction (heffingskorting) 2026 per connection: Wet belastingen "
+        "op milieugrondslag, art. 63(1), version valid from 2026-01-01 "
+        "(BWBR0007168).",
+        "https://wetten.overheid.nl/BWBR0007168/2026-01-01",
     ),
 )
 
@@ -143,3 +147,38 @@ def energy_tax_at(
 def netting_active_at(local_date: date, rules: RuleSet = DUTCH_RULES) -> bool:
     """True while net metering still applies (before ``netting_ends``)."""
     return local_date < rules.netting_ends
+
+
+def with_user_tax_reduction(
+    rules: RuleSet, amount: float | str | None, valid_from: date | str | None
+) -> RuleSet:
+    """Rules with the user's tax reduction from ``valid_from`` onwards.
+
+    Returns ``rules`` unchanged when the amount or the date is empty or not
+    usable. ``YearRules`` is per whole year, so every year >= the calendar year
+    of ``valid_from`` gets the user value (a ``valid_from`` of 2027-07-01 applies
+    to the whole of 2027); earlier years keep their own value. The user value
+    is ``CONFIRMED`` with source "User-configured".
+    """
+    raw_amount = str(amount if amount is not None else "").strip()
+    if not raw_amount or not valid_from:
+        return rules
+    try:
+        value = float(raw_amount)
+        start = (
+            valid_from
+            if isinstance(valid_from, date)
+            else date.fromisoformat(valid_from.strip())
+        )
+    except ValueError:
+        return rules
+    if not math.isfinite(value) or value < 0:
+        return rules
+    user = RuleValue(value, CONFIRMED, "User-configured", None)
+    return replace(
+        rules,
+        years=tuple(
+            replace(y, tax_reduction_eur_year=user) if y.year >= start.year else y
+            for y in rules.years
+        ),
+    )

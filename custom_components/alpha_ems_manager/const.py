@@ -763,6 +763,14 @@ DEFAULT_FEED_IN_FEE_EUR_KWH: Final = 0.0
 CONF_ENERGY_TAX_TABLE: Final = "energy_tax_table"
 DEFAULT_ENERGY_TAX_TABLE: Final = ""
 DEFAULT_TARIFF_RULES_FROM: Final = ""
+#: Optional user tax reduction (heffingskorting, EUR per year) and the ISO date
+#: from which it applies (whole calendar year of that date and later years).
+#: Both are text and stay ``""`` when empty, never None or 0; empty means the
+#: bundled rules value applies. Only the contract comparison reads them.
+CONF_TAX_REDUCTION_EUR_YEAR: Final = "tax_reduction_eur_year"
+CONF_TAX_REDUCTION_FROM: Final = "tax_reduction_from"
+DEFAULT_TAX_REDUCTION_EUR_YEAR: Final = ""
+DEFAULT_TAX_REDUCTION_FROM: Final = ""
 #: Opt-in supplier selection (economics page). Empty means off; nothing is
 #: stored until a supplier is chosen. ``CONF_USER_TERMS`` holds a ``UserTerms``
 #: dict with the user's confirmations and corrections.
