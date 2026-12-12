@@ -224,3 +224,47 @@ def test_balance_is_still_not_a_control_gate() -> None:
     authorize = authorize[: authorize.index("\n    @callback")]
     for forbidden in ("balance.pass_rate", "within_tolerance", "regime"):
         assert forbidden not in authorize, forbidden
+
+
+# ===========================================================================
+# 4. the persisted score is the steady-state rate
+# ===========================================================================
+def _drive(store_balance, monitor, *, elapsed_s, failing):
+    """Run one ``_sample_balance`` on a spec'd coordinator and return nothing."""
+    from datetime import timedelta
+    from unittest.mock import MagicMock
+
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    fake = MagicMock(spec=AlphaEmsCoordinator)
+    fake.balance = monitor
+    fake.store = MagicMock()
+    fake.store.balance = store_balance
+    fake._last_setpoint_write = dt_util.utcnow() - timedelta(seconds=elapsed_s)
+    fake._setpoint_delta_kw = 0.0
+    fake._source_coherence.return_value = None
+    fake._log = MagicMock()
+    fake.read_flows.return_value = flows(grid_import_w=2500.0) if failing else flows()
+    AlphaEmsCoordinator._sample_balance(fake)
+
+
+def test_transition_failures_do_not_lower_the_persisted_score() -> None:
+    from custom_components.alpha_ems_manager.storage import BalanceStats
+
+    store, monitor = BalanceStats(ok_samples=9, total_samples=10), BalanceMonitor()
+    before = store.to_dict()
+
+    for _ in range(5):
+        _drive(store, monitor, elapsed_s=10, failing=True)
+    # Only transition samples: the whole persisted object is unchanged...
+    assert store.to_dict() == before
+    # ...while the overall in-memory rate still counts them (unchanged series).
+    assert monitor.pass_rate == 0.0
+    assert monitor.pass_rate_steady_state is None
+
+    _drive(store, monitor, elapsed_s=600, failing=False)
+    _drive(store, monitor, elapsed_s=600, failing=True)
+    assert store.to_dict() == {"ok": 10, "total": 12}
+    assert store.score == pytest.approx(10 / 12)
