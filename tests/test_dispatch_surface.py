@@ -76,7 +76,7 @@ from custom_components.alpha_ems_manager.ems.planner.fallback import (
 )
 from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
 
-from .test_ems_live_steering import CHARGING, LEGACY
+from .test_ems_live_steering import CHARGING
 
 
 def arm(power_kw: float = -2.3, mode: int = 2) -> tuple[CommandStep, ...]:
@@ -446,7 +446,7 @@ def _drive(selector, outcomes):
     """Run one selector cycle per outcome; return the (chosen, reason) per cycle."""
     seen = []
     for outcome in outcomes:
-        targets = selector.select(STEERING_EMS_LP, outcome, LEGACY, _NOW)
+        targets = selector.select(STEERING_EMS_LP, outcome, _NOW)
         assert targets == () or selector.chosen == "lp"
         seen.append((selector.chosen, selector.reason))
     return seen
@@ -526,12 +526,12 @@ def test_fallback_table_native_at_negative_prices_is_documented_behaviour() -> N
     assert list(params) == ["steering", "lp", "ok_streak"]
     selector = ems_runner.LiveSelector()
     negative_price_plan = CHARGING  # grid charge quarters, i.e. cheap or negative
-    assert selector.select(STEERING_EMS_LP, _ERROR, LEGACY, _NOW) == ()
+    assert selector.select(STEERING_EMS_LP, _ERROR, _NOW) == ()
     assert (selector.chosen, selector.reason) == (_OWN, "lp_error")
     assert selector.own_mode_active
     # The same plan with a healthy LP is what would have steered.
     healthy = ems_runner.LiveSelector()
-    assert healthy.select(STEERING_EMS_LP, negative_price_plan, LEGACY, _NOW)
+    assert healthy.select(STEERING_EMS_LP, negative_price_plan, _NOW)
 
 
 def test_the_fallback_paths_write_no_flash_backed_helper() -> None:

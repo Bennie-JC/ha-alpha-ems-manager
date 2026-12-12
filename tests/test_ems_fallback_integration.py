@@ -205,7 +205,7 @@ def test_foreign_unproven_degraded_do_not_depend_on_own_mode(evidence, state):
     before = ownership_of(evidence)
     selector = ems_runner.LiveSelector()
     for steering in (STEERING_ALPHAESS_OWN, STEERING_EMS_LP):
-        selector.select(steering, None, (), NOW)
+        selector.select(steering, None, NOW)
         assert selector.own_mode_active
         assert ownership_of(evidence) == before == state
         assert not stale_marker(evidence)

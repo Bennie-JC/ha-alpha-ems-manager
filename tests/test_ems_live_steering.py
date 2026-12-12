@@ -753,7 +753,7 @@ def test_sub_minimum_quarter_becomes_a_hold_row_with_the_reason():
         return real(rows, *args, **kw)
 
     with patch.object(ems_runner, "lp_target", spy):
-        out = selector.select(STEERING_EMS_LP, outcome, LEGACY, NOW)
+        out = selector.select(STEERING_EMS_LP, outcome, NOW)
     assert selector.source == "lp" and len(out) == 1
     first = seen[0][0]
     assert first.action == "hold" and first.battery_kwh == 0.0
@@ -777,7 +777,7 @@ def test_rounding_changes_the_plan_value_by_a_small_amount():
 def test_without_capability_the_plan_is_untouched():
     selector = ems_runner.LiveSelector()
     outcome = _small_quarter_outcome()
-    out = selector.select(STEERING_EMS_LP, outcome, LEGACY, NOW)
+    out = selector.select(STEERING_EMS_LP, outcome, NOW)
     plan, reasons = selector._hold_rounded(outcome, outcome.plan)
     assert plan is outcome.plan and reasons == {}
     assert out[0]["battery_target_kwh"] == pytest.approx(0.94)
@@ -786,8 +786,8 @@ def test_without_capability_the_plan_is_untouched():
 def test_idle_cycle_reuses_the_rounding_of_the_fresh_solve():
     selector = _shared_selector(_invented_problem())
     outcome = _small_quarter_outcome()
-    selector.select(STEERING_EMS_LP, outcome, LEGACY, NOW)
+    selector.select(STEERING_EMS_LP, outcome, NOW)
     idle = PlannerOutcome(plan=None, status="idle", solve_ms=0.0, trigger=None)
     later = NOW + timedelta(minutes=1)
-    out = selector.select(STEERING_EMS_LP, idle, LEGACY, later)
+    out = selector.select(STEERING_EMS_LP, idle, later)
     assert out and out[0]["battery_target_kwh"] == pytest.approx(0.9)

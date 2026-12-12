@@ -453,7 +453,7 @@ def test_live_select_counts_a_check_plan_violation_after_a_shadow_run():
         "optimal", 0.0, ObjectiveBreakdown(0, 0, 0, 0, 0, 0), (step,), 5.0, 0.0, 0.0
     )
     outcome = PlannerOutcome(plan=plan, status="ok", solve_ms=1.0, trigger="x")
-    selector.select("ems_lp", outcome, (), NOW)
+    selector.select("ems_lp", outcome, NOW)
     assert selector.non_steerable.violations_by_code == {"battery_charge_limit": 1}
     assert selector.non_steerable.steerable_quarters == 0
 
