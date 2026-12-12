@@ -25,7 +25,6 @@ from custom_components.alpha_ems_manager.const import (
     LIFECYCLE_KIND_REMOVED,
     LIFECYCLE_KIND_STARTED,
     LIFECYCLE_KIND_STOPPED,
-    STEERING_LEGACY_DP,
 )
 from custom_components.alpha_ems_manager.ems.execution.translate import RowSpec
 from custom_components.alpha_ems_manager.ems_runner import (
@@ -33,6 +32,9 @@ from custom_components.alpha_ems_manager.ems_runner import (
     lp_campaign_id,
     lp_target,
 )
+
+#: The retired option value, spelled out for these tests.
+STEERING_LEGACY_DP = "legacy_dp"
 
 pytestmark = pytest.mark.usefixtures("control_surface")
 

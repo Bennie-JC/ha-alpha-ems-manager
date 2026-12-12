@@ -383,7 +383,6 @@
     },
     "steering": {
       "options": {
-        "legacy_dp": "Legacy DP planner (default)",
         "ems_lp": "EMS LP optimizer",
         "alphaess_own": "AlphaESS own mode"
       }

@@ -14,7 +14,7 @@ from custom_components.alpha_ems_manager.const import (
     BATTERY_OWNER_EXTERNAL,
     CONF_STEERING,
     DEFAULT_STEERING,
-    STEERING_LEGACY_DP,
+    STEERING_EMS_LP,
 )
 
 FAMILIES = (
@@ -112,11 +112,11 @@ async def test_unload_removes_the_listener(hass: HomeAssistant, listener_setup):
     assert coord.battery_owner.state == BATTERY_OWNER_AUTOMATIC
 
 
-async def test_legacy_dp_registers_and_makes_no_service_call(
+async def test_default_steering_registers_and_makes_no_service_call(
     hass: HomeAssistant, listener_setup
 ):
     entry, registrations = listener_setup
-    assert entry.options.get(CONF_STEERING, DEFAULT_STEERING) == STEERING_LEGACY_DP
+    assert entry.options.get(CONF_STEERING, DEFAULT_STEERING) == STEERING_EMS_LP
     coord = entry.runtime_data
     assert any(r[1] == coord._handle_family_change for r in registrations)
     calls: list[object] = []

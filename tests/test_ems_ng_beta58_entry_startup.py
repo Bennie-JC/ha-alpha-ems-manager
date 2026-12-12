@@ -90,7 +90,7 @@ NOT_CONF_KEYS: frozenset[str] = frozenset()
 
 #: The only option the 2.1 -> 2.2 handler adds (``_migrate_2_1_to_2_2`` sets
 #: ``steering`` and nothing else; ``git diff main -- __init__.py`` confirms it).
-MINOR2_NEW_OPTIONS = {"steering": "legacy_dp"}
+MINOR2_NEW_OPTIONS = {"steering": "ems_lp"}
 
 #: Ids of every entity beta.58 registers for this entry. Derived once by running
 #: this very test file's fixture against beta.58::
@@ -233,7 +233,7 @@ async def _assert_intact(
     expected: dict,
 ) -> None:
     assert entry.state is ConfigEntryState.LOADED
-    assert (entry.version, entry.minor_version) == (2, 2)
+    assert (entry.version, entry.minor_version) == (2, 3)
 
     # Every original key and value survived; the 2.2 options were added.
     stored = {**entry.data, **entry.options}
