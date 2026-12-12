@@ -16,6 +16,7 @@ from custom_components.alpha_ems_manager.const import (
 )
 from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
 from custom_components.alpha_ems_manager.ems_bridge import (
+    MIN_STEPS,
     BridgeSnapshot,
     snapshot_from_coordinator,
 )
@@ -28,11 +29,15 @@ FIRST = ems_runner._quarter_floor(NOW.astimezone(UTC))
 NEW_REASONS = ("stale_prices", "stale_pv_forecast", "modelled_prices_only")
 
 
-def _guard(modelled_steps=(), prices_age=None, pv_age=None):
+def _guard(
+    modelled_steps=(), prices_age=None, pv_age=None, prices_start=None, prices_count=0
+):
     return ems_runner.InputGuard(
         None if prices_age is None else NOW - timedelta(minutes=prices_age),
         None if pv_age is None else NOW - timedelta(minutes=pv_age),
         frozenset(FIRST + i * timedelta(minutes=15) for i in modelled_steps),
+        prices_start,
+        prices_count,
     )
 
 
@@ -160,3 +165,94 @@ def test_the_new_reasons_are_options_with_en_and_nl_translations():
         states = data["entity"]["sensor"]["ng_fallback_reason"]["state"]
         assert set(NG_FALLBACK_REASON_OPTIONS) <= set(states)
         assert all(states[r] for r in NEW_REASONS)
+
+
+_Q = timedelta(minutes=15)
+
+
+def test_covered_prices_fetched_10h_ago_are_not_stale():
+    guard = _guard(prices_age=600, prices_start=FIRST, prices_count=8)
+    assert ems_runner.stale_input_reason(guard, NOW) is None
+
+
+def test_covered_prices_with_a_33h_old_stamp_are_not_stale():
+    guard = _guard(prices_age=33 * 60, prices_start=FIRST - 20 * _Q, prices_count=96)
+    assert ems_runner.stale_input_reason(guard, NOW) is None
+
+
+def test_prices_starting_after_now_are_stale():
+    guard = _guard(prices_age=10, prices_start=FIRST + _Q, prices_count=40)
+    assert ems_runner.stale_input_reason(guard, NOW) == "stale_prices"
+
+
+def test_prices_that_ended_before_now_are_stale():
+    guard = _guard(prices_age=10, prices_start=FIRST - 40 * _Q, prices_count=10)
+    assert ems_runner.stale_input_reason(guard, NOW) == "stale_prices"
+
+
+def test_fewer_than_min_steps_ahead_is_stale():
+    short = _guard(prices_age=10, prices_start=FIRST, prices_count=MIN_STEPS - 1)
+    assert ems_runner.stale_input_reason(short, NOW) == "stale_prices"
+    edge = _guard(prices_age=10, prices_start=FIRST, prices_count=MIN_STEPS)
+    assert ems_runner.stale_input_reason(edge, NOW) is None
+
+
+def test_coverage_is_evaluated_at_selection_time_now():
+    guard = _guard(prices_age=60, prices_start=FIRST, prices_count=12)
+    assert ems_runner.stale_input_reason(guard, FIRST + _Q) is None
+    assert ems_runner.stale_input_reason(guard, FIRST + 6 * _Q) == "stale_prices"
+    # The same fetch stamp: only ``now`` moved.
+    assert ems_runner.prices_cover_horizon(guard, FIRST + 4 * _Q) is True
+    assert ems_runner.prices_cover_horizon(guard, FIRST + 5 * _Q) is False
+
+
+def test_unknown_coverage_falls_back_to_the_age_check():
+    limit = EMS_MAX_PRICE_AGE_MINUTES
+    assert ems_runner.prices_cover_horizon(_guard(prices_age=1), NOW) is None
+    assert ems_runner.stale_input_reason(_guard(prices_age=limit - 1), NOW) is None
+    assert (
+        ems_runner.stale_input_reason(_guard(prices_age=limit + 1), NOW)
+        == "stale_prices"
+    )
+    empty = _guard(prices_age=limit + 1, prices_start=FIRST, prices_count=0)
+    assert ems_runner.stale_input_reason(empty, NOW) == "stale_prices"
+
+
+def test_stamp_older_than_the_cap_is_stale_even_when_covered():
+    guard = _guard(
+        prices_age=EMS_MAX_PRICE_AGE_MINUTES + 1, prices_start=FIRST, prices_count=96
+    )
+    assert ems_runner.stale_input_reason(guard, NOW) == "stale_prices"
+    assert EMS_MAX_PRICE_AGE_MINUTES == 2400
+
+
+def test_pv_staleness_is_unchanged_by_price_coverage():
+    guard = _guard(
+        pv_age=EMS_MAX_PV_FORECAST_AGE_MINUTES + 1, prices_start=FIRST, prices_count=96
+    )
+    assert ems_runner.stale_input_reason(guard, NOW) == "stale_pv_forecast"
+
+
+def _snap(**kw):
+    return BridgeSnapshot(
+        now=NOW,
+        soc_kwh=1.0,
+        battery_capacity_kwh=10.0,
+        battery_min_soc_percent=10.0,
+        battery_max_charge_kw=5.0,
+        battery_max_discharge_kw=5.0,
+        battery_round_trip_efficiency_percent=90.0,
+        prices_start=FIRST,
+        prices_updated_at=NOW,
+        **kw,
+    )
+
+
+def test_input_guard_fills_the_coverage_from_both_snapshot_forms():
+    final = ems_runner.input_guard(
+        _snap(import_prices=(0.2,) * 12, export_prices=(0.1,) * 12)
+    )
+    assert (final.prices_start, final.prices_count) == (FIRST, 12)
+    market = ems_runner.input_guard(_snap(market_prices=(0.1,) * 9))
+    assert (market.prices_start, market.prices_count) == (FIRST, 9)
+    assert ems_runner.input_guard(_snap()).prices_count == 0
