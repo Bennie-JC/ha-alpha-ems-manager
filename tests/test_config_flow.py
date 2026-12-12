@@ -13,7 +13,7 @@ import pytest
 import voluptuous as vol
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -867,3 +867,146 @@ async def test_options_with_frank_offer_an_optional_field(
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert setup_integration.options[CONF_FRANK_ENTRY_ID] is None
+
+
+# --- Emergency reserve options step ---------------------------------------
+
+_EMERGENCY_FORM: dict[str, Any] = {
+    "emergency_reserve_enabled": True,
+    "emergency_has_backup": True,
+    "emergency_backup_max_kw": 5.0,
+    "emergency_critical_load_kw": 1.5,
+    "emergency_latitude": 52.0,
+    "emergency_longitude": 5.0,
+    "emergency_postcode": "1234",
+    "emergency_dso": "liander",
+    "emergency_knmi_api_key": "dummy-key",
+    "emergency_calendar_entity": "calendar.outages",
+    "emergency_target_normal": 30,
+    "emergency_target_winter": 40,
+    "emergency_target_elevated": 60,
+    "emergency_target_storm": 80,
+    "emergency_target_announced": 100,
+}
+
+
+async def _emergency_form(hass: HomeAssistant, entry_id: str) -> dict[str, Any]:
+    result = await hass.config_entries.options.async_init(entry_id)
+    return await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "emergency"}
+    )
+
+
+async def test_emergency_step_defaults_are_off_and_home_location(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The form defaults to disabled, the home location and 30/40/60/80/100."""
+    result = await _emergency_form(hass, setup_integration.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    defaults = {
+        str(k): k.default()
+        for k in result["data_schema"].schema
+        if k.default is not vol.UNDEFINED
+    }
+    assert defaults["emergency_reserve_enabled"] is False
+    assert defaults["emergency_has_backup"] is False
+    assert defaults["emergency_latitude"] == hass.config.latitude
+    assert defaults["emergency_longitude"] == hass.config.longitude
+    assert defaults["emergency_dso"] == "none"
+    assert [
+        defaults[f"emergency_target_{n}"]
+        for n in ("normal", "winter", "elevated", "storm", "announced")
+    ] == [30, 40, 60, 80, 100]
+    assert "emergency_reserve_enabled" not in setup_integration.options
+
+
+async def test_emergency_step_saves_all_fields(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Every field is stored flat; targets become fractions."""
+    result = await _emergency_form(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], dict(_EMERGENCY_FORM)
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    saved = result["data"]
+    for key, value in _EMERGENCY_FORM.items():
+        if key.startswith("emergency_target_"):
+            assert saved[key] == pytest.approx(value / 100)
+        else:
+            assert saved[key] == value
+
+
+async def test_emergency_step_clears_optional_fields(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """An emptied optional field is removed; other options survive."""
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            "emergency_postcode": "1234",
+            "emergency_knmi_api_key": "dummy-key",
+        },
+    )
+    before = dict(setup_integration.options)
+    form = {
+        k: v
+        for k, v in _EMERGENCY_FORM.items()
+        if k
+        not in (
+            "emergency_postcode",
+            "emergency_knmi_api_key",
+            "emergency_calendar_entity",
+        )
+    }
+    result = await _emergency_form(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], form)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert "emergency_postcode" not in result["data"]
+    assert "emergency_knmi_api_key" not in result["data"]
+    for key, value in before.items():
+        if not key.startswith("emergency_"):
+            assert result["data"][key] == value
+
+
+@pytest.mark.parametrize("postcode", ["123", "12345", "12a4", "١٢٣٤"])
+async def test_emergency_step_rejects_an_invalid_postcode(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, postcode: str
+) -> None:
+    result = await _emergency_form(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {**_EMERGENCY_FORM, "emergency_postcode": postcode}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"emergency_postcode": "invalid_postcode"}
+
+
+@pytest.mark.parametrize(
+    "override",
+    [{"emergency_target_winter": 20}, {"emergency_target_announced": 70}],
+)
+async def test_emergency_step_rejects_non_monotonic_targets(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, override: dict[str, Any]
+) -> None:
+    result = await _emergency_form(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {**_EMERGENCY_FORM, **override}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"emergency_target_normal": "invalid_emergency_targets"}
+
+
+@pytest.mark.parametrize(
+    "override",
+    [{"emergency_target_normal": -1}, {"emergency_target_announced": 101}],
+)
+async def test_emergency_step_rejects_out_of_range_targets(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, override: dict[str, Any]
+) -> None:
+    """The percent selector itself refuses values outside 0..100."""
+    result = await _emergency_form(hass, setup_integration.entry_id)
+    with pytest.raises(InvalidData):
+        await hass.config_entries.options.async_configure(
+            result["flow_id"], {**_EMERGENCY_FORM, **override}
+        )

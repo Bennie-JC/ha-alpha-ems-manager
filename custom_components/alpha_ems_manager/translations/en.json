@@ -116,7 +116,9 @@
       "supplier_incomplete": "Choose both a supplier and a contract, or leave both empty.",
       "supplier_unknown": "No bundled tariff profile exists for this supplier and contract today.",
       "airco_cool_below_heat": "The cooling temperature cannot be lower than the heating temperature.",
-      "boiler_t_min_above_t_max": "The minimum boiler temperature cannot be higher than the maximum."
+      "boiler_t_min_above_t_max": "The minimum boiler temperature cannot be higher than the maximum.",
+      "invalid_postcode": "Enter exactly four digits (PC4), or leave it empty.",
+      "invalid_emergency_targets": "Targets must be between 0 and 100 % and may not decrease from normal to winter, elevated, storm and announced interruption."
     },
     "step": {
       "init": {
@@ -128,7 +130,8 @@
           "control": "Control",
           "economics": "Economics",
           "ev": "EV charging",
-          "energy": "Energy dashboard"
+          "energy": "Energy dashboard",
+          "emergency": "Emergency reserve"
         }
       },
       "sources": {
@@ -365,6 +368,44 @@
         "data_description": {
           "energy_prefill_sources": "Off by default. When on, the grid, PV and battery power sensors of the energy dashboard are stored in source fields that are still empty. Existing values are never replaced."
         }
+      },
+      "emergency": {
+        "title": "Emergency backup reserve",
+        "description": "Optional. When enabled, the manual minimum reserve (minimum state of charge on the Battery planning page) is replaced by the automatic emergency reserve, which follows the risk level. The physical safety limits of the battery stay in force. Location, postcode and API key stay on this installation.",
+        "data": {
+          "emergency_reserve_enabled": "Enable the emergency reserve",
+          "emergency_has_backup": "Battery has backup (EPS) output",
+          "emergency_backup_max_kw": "Backup maximum power",
+          "emergency_critical_load_kw": "Critical load",
+          "emergency_latitude": "Latitude",
+          "emergency_longitude": "Longitude",
+          "emergency_postcode": "Postcode (PC4)",
+          "emergency_dso": "Grid operator",
+          "emergency_knmi_api_key": "KNMI API key",
+          "emergency_calendar_entity": "Interruption calendar",
+          "emergency_target_normal": "Target: normal",
+          "emergency_target_winter": "Target: winter",
+          "emergency_target_elevated": "Target: elevated risk",
+          "emergency_target_storm": "Target: storm",
+          "emergency_target_announced": "Target: announced interruption"
+        },
+        "data_description": {
+          "emergency_reserve_enabled": "Off by default. When on, the automatic emergency reserve replaces the manual minimum reserve.",
+          "emergency_has_backup": "Turn on if your system can power the house during an outage.",
+          "emergency_backup_max_kw": "The most power, in kW, the backup output can deliver. Optional.",
+          "emergency_critical_load_kw": "The load, in kW, you want to keep running during an outage. Optional.",
+          "emergency_latitude": "Defaults to the Home Assistant home location.",
+          "emergency_longitude": "Defaults to the Home Assistant home location.",
+          "emergency_postcode": "Four-digit postcode used to look up local outages. Optional.",
+          "emergency_dso": "Your grid operator, used for outage information.",
+          "emergency_knmi_api_key": "Key for KNMI weather warnings. Optional; stored only in this installation.",
+          "emergency_calendar_entity": "A calendar with interruptions announced by letter or SMS. Optional.",
+          "emergency_target_normal": "Reserve in % when there is no elevated risk.",
+          "emergency_target_winter": "Reserve in % in winter.",
+          "emergency_target_elevated": "Reserve in % at elevated risk.",
+          "emergency_target_storm": "Reserve in % when a storm is expected.",
+          "emergency_target_announced": "Reserve in % before an announced interruption. Targets may not decrease in this order."
+        }
       }
     }
   },
@@ -395,6 +436,18 @@
         "ev": "EV charger",
         "deferrable": "Deferrable load",
         "ignore": "Ignore"
+      }
+    },
+    "emergency_dso": {
+      "options": {
+        "none": "None / unknown",
+        "liander": "Liander",
+        "stedin": "Stedin",
+        "enexis": "Enexis",
+        "westland": "Westland Infra",
+        "coteq": "Coteq",
+        "rendo": "Rendo",
+        "other": "Other"
       }
     }
   },
