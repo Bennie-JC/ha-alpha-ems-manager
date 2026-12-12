@@ -85,6 +85,12 @@ from .storage import (
     elapsed_quarters_for,
     expected_quarters_for,
 )
+from .weather_select import learned_sigma_table
+
+
+def _sigma_source(coordinator: Any) -> str:
+    """``learned`` when the runner uses a learned sigma table, else ``default``."""
+    return "learned" if learned_sigma_table(coordinator) is not None else "default"
 
 
 def _cop_status(coordinator: Any) -> str:
@@ -1585,7 +1591,7 @@ async def async_get_config_entry_diagnostics(
             "age_h": weather_status.age_h,
             "points": weather_status.points,
             "partial": weather_status.partial,
-            "sigma": "default",
+            "sigma": _sigma_source(coordinator),
             "cop_status": _cop_status(coordinator),
         }
     ev_shadow = getattr(ems_shadow, "ev_shadow", None)
