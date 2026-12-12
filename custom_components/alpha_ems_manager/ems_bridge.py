@@ -34,6 +34,7 @@ from .const import (
     DEFAULT_ALLOW_GRID_CHARGING,
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     DEFAULT_STEERING,
+    EXECUTION_INTENT_GRID_CHARGE,
 )
 from .ems.assets.airco import AircoLoad
 from .ems.assets.battery import BatterySpec, EfficiencyBand
@@ -165,6 +166,9 @@ class BridgeSnapshot:
     # ``issued_at``. None: unknown, which the age check does not refuse.
     prices_updated_at: datetime | None = None
     pv_updated_at: datetime | None = None
+    # Control-path limits (``ActuatorCapability``). None (default) leaves the
+    # LP feasible set unchanged; when given, the LP respects them.
+    actuator_capability: Any = None
 
 
 @dataclass(frozen=True)
@@ -507,6 +511,15 @@ def _make_problem(
             )
     airco = _airco_load(snap.airco, steps, pv)
     boiler = _boiler_load(snap.boiler, steps)
+    cap = snap.actuator_capability
+    cap_fields: dict[str, Any] = {}
+    if cap is not None:
+        cap_fields = {
+            "max_battery_ac_kw": cap.max_power_kw,
+            "curtail_write_path": "curtail" not in cap.uncommandable_actions,
+            "grid_charge_write_path": EXECUTION_INTENT_GRID_CHARGE
+            in cap.executable_row_kinds,
+        }
     return Problem(
         steps=steps,
         step_h=STEP_H,
@@ -522,6 +535,7 @@ def _make_problem(
         max_export_kw=snap.max_export_kw,
         loads=tuple(x for x in (airco, boiler) if x is not None),
         terminal=terminal,
+        **cap_fields,
     )
 
 
