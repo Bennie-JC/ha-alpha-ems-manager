@@ -245,6 +245,10 @@ QUARTER_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.q.{{month}}"
 QUARTER_STORAGE_VERSION: Final = 1
 DEFAULT_QUARTER_RETENTION_DAYS: Final = 400
 QUARTER_STORE_SAVE_DELAY: Final = 30
+# Runtime store (balance, open integration, execution, ledger cursor): new key.
+RUNTIME_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.runtime"
+RUNTIME_STORAGE_VERSION: Final = 1
+RUNTIME_STORE_SAVE_DELAY: Final = 30
 #: Retention of stored price days; 0 keeps everything. Never below 14 days.
 DEFAULT_PRICE_RETENTION_DAYS: Final = 400
 PRICE_STORE_SAVE_DELAY: Final = 30
