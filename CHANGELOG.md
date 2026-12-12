@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.0.0-beta.60] - 2026-12-12
 
+Full release notes: [`docs/ems-beta60/RELEASE_NOTES.md`](docs/ems-beta60/RELEASE_NOTES.md).
+
 The LP is now the only optimizer and the integration builds its own day-ahead prices.
 Anything that writes to a device is still off by default. Two things are on by design:
 the LP steering and the own price engine.
@@ -26,8 +28,11 @@ the LP steering and the own price engine.
   `economic_action` and `next_planned_action` are gone) and the fallback reason
   `dp_unavailable` no longer exists. The runner and coordinator no longer compute a
   dynamic-programming outcome.
-- 197 Stage-B execution tests are temporarily skipped until they are ported to
-  LP-sourced targets in beta.61.
+- Test coverage: the tests that only asserted dynamic-programming behaviour were
+  removed. The live-execution safety tests (restart adoption, dead-man, stop order,
+  zero writes, 60 s correction, export, grid pace, ledger) were ported to LP-sourced
+  targets, and 180 previously skipped tests run again. 9 tests that assert
+  dynamic-programming-only behaviour stay skipped and are listed for beta.61.
 - The supplier profile is applied in the runner, with a repair issue when the profile
   changes.
 - Retired sensors: `battery_recommendation`, `current_campaign` and
@@ -112,7 +117,7 @@ the LP steering and the own price engine.
   documentation.
 - The per-campaign trade result.
 - The weather entity texts.
-- Porting the skipped Stage-B execution tests to LP-sourced targets.
+- Review the 9 remaining skipped tests that assert dynamic-programming-only behaviour.
 
 ### Documentation
 
