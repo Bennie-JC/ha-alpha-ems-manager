@@ -30,3 +30,4 @@ values or contract details, not even derived ones.
 ## Documents
 
 - [Frank-parity inventory for the own price source](PRICE_PARITY.md)
+- [DP and safety_buy removal inventory](DP_REMOVAL_INVENTORY.md)
