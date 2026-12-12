@@ -47,31 +47,56 @@ def test_approved_action_is_frozen():
         action.value = 5  # type: ignore[misc]
 
 
+def _references_token(source: str) -> bool:
+    for node in ast.walk(ast.parse(source)):
+        names = []
+        if isinstance(node, ast.Name):
+            names.append(node.id)
+        elif isinstance(node, ast.Attribute):
+            names.append(node.attr)
+        elif isinstance(node, ast.alias):
+            names.append(node.name)
+            if node.asname:
+                names.append(node.asname)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            names.append(node.value)
+        if any("_GATE_TOKEN" in n for n in names):
+            return True
+    return False
+
+
+def _offenders(directory: Path) -> list[str]:
+    return [
+        path.name
+        for path in sorted(directory.glob("*.py"))
+        if path.name not in ALLOWED and _references_token(path.read_text())
+    ]
+
+
 def test_only_gate_references_the_token():
-    offenders = []
-    for path in sorted(OUTAGE_DIR.glob("*.py")):
-        if path.name in ALLOWED:
-            continue
-        for node in ast.walk(ast.parse(path.read_text())):
-            names = []
-            if isinstance(node, ast.Name):
-                names.append(node.id)
-            elif isinstance(node, ast.Attribute):
-                names.append(node.attr)
-            elif isinstance(node, ast.alias):
-                names.append(node.name)
-            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-                names.append(node.value)
-            if any("_GATE_TOKEN" in n for n in names):
-                offenders.append(path.name)
-    assert offenders == []
+    assert _offenders(OUTAGE_DIR) == []
 
 
-def test_ast_check_detects_a_reference():
-    tree = ast.parse("from .actuators import _GATE_TOKEN")
-    assert any(
-        isinstance(n, ast.alias) and n.name == "_GATE_TOKEN" for n in ast.walk(tree)
-    )
+OFFENDING_SOURCES = {
+    "name": "x = _GATE_TOKEN\n",
+    "attribute": "import actuators\nx = actuators._GATE_TOKEN\n",
+    "import_from": "from .actuators import _GATE_TOKEN\n",
+    "import_as": "from .actuators import _GATE_TOKEN as t\n",
+    "string": "x = '_GATE_TOKEN'\n",
+}
+
+
+@pytest.mark.parametrize("kind", sorted(OFFENDING_SOURCES))
+def test_scan_flags_every_way_to_reference_the_token(tmp_path, kind):
+    (tmp_path / "sneaky.py").write_text(OFFENDING_SOURCES[kind])
+    (tmp_path / "clean.py").write_text("x = 1\n")
+    assert _offenders(tmp_path) == ["sneaky.py"]
+
+
+def test_scan_allows_gate_and_actuators(tmp_path):
+    for name in ALLOWED:
+        (tmp_path / name).write_text(OFFENDING_SOURCES["import_from"])
+    assert _offenders(tmp_path) == []
 
 
 def test_dry_run_records_every_action_with_reason():
