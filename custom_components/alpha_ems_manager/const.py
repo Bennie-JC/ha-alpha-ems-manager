@@ -2070,7 +2070,7 @@ RESERVE_HORIZON_TRUNCATED: Final = "truncated"
 RESERVE_BOUND_TRUNCATED: Final = "truncated"
 #: Why a planned grid charge exists. **A money-spending controller must be able
 #: to answer "why now, why this much, why not wait", and until beta.31 it could
-#: not**: ``safety_buy`` was a label applied after the fact by diffing two solves,
+#: not**: the old reserve label was a tag applied after the fact by diffing solves,
 #: so the payload could say a purchase was reserve-attributable without anything
 #: in the code having computed how much was actually unavoidable.
 #:
@@ -2262,7 +2262,6 @@ ECONOMIC_ACTION_CHARGE: Final = "charge"
 ECONOMIC_ACTION_DISCHARGE: Final = "discharge"
 ECONOMIC_ACTION_EXPORT: Final = "export"
 ECONOMIC_ACTION_CURTAIL: Final = "curtail_pv"
-ECONOMIC_ACTION_SAFETY_BUY: Final = "safety_buy"
 #: **One charge run with both a compulsory and a discretionary component.**
 #: beta.39.
 #:
@@ -2270,11 +2269,11 @@ ECONOMIC_ACTION_SAFETY_BUY: Final = "safety_buy"
 #: Physical reachability made some energy compulsory; the optimiser then found
 #: *additional* charging worth doing in the same run, independently and on price.
 #: The live evidence that named it: a campaign with ``battery_target_kwh: 8.06``,
-#: ``safety_buy_kwh: 0.83`` and ``economic_buy_kwh: 7.22``, published as
-#: ``purpose: safety_buy`` -- so seven of its eight kilowatt-hours read to a user
+#: a compulsory share of 0.83 and ``economic_buy_kwh: 7.22``, published as
+#: the compelled purpose -- so seven of its eight kilowatt-hours read to a user
 #: as compelled survival energy when they were a deliberate trade.
 #:
-#: It changes no quantity and initiates nothing. ``safety_buy_kwh`` and
+#: It changes no quantity and initiates nothing. the compulsory share and
 #: ``economic_buy_kwh`` remain the numerical source of truth and are unchanged;
 #: this is the word that stops one of them being invisible. The **economic
 #: component can never become safety energy**: only physical reachability may
@@ -2308,7 +2307,7 @@ ECONOMIC_ACTION_OPTIONS: Final = (
     # beta.39. Additive again, and it makes a run that was always mixed *say* so.
     # ``activity.category_of`` has classified this shape as ``mixed_buy`` since
     # beta.32 from the same attribution pair; the run's own ``purpose`` was the
-    # one surface still collapsing it to ``safety_buy``.
+    # one surface still collapsing it to the compelled purpose.
     ECONOMIC_ACTION_MIXED_BUY,
 )
 
@@ -2316,7 +2315,6 @@ ECONOMIC_ACTION_OPTIONS: Final = (
 #: reason space in this project.
 ECONOMIC_REASON_CHEAP_WINDOW: Final = "cheap_window"
 ECONOMIC_REASON_EXPENSIVE_WINDOW: Final = "expensive_window"
-ECONOMIC_REASON_SAFETY_BUY: Final = "safety_buy"
 ECONOMIC_REASON_MAKE_HEADROOM: Final = "make_headroom"
 ECONOMIC_REASON_NEGATIVE_EXPORT: Final = "negative_export"
 ECONOMIC_REASON_RESERVE_RECOVERY: Final = "reserve_recovery"
@@ -3118,10 +3116,9 @@ DAY_SPLIT_BASIS_INTERVAL_IDLE: Final = "per_interval_idle_counterfactual"
 
 #: Why the optimiser is doing what it is doing, for a dashboard. **Explanatory
 #: only.** Derived from the selected plan, the run covering the horizon head and the
-#: Safety-Buy classification -- never from a comparison of two prices, and never read
-#: by any decision path.
+#: compelled-purchase classification -- never from a comparison of two prices,
+#: and never read by any decision path.
 REASON_CODE_NO_MATERIAL_ACTION: Final = "no_material_economic_action"
-REASON_CODE_PHYSICAL_SAFETY_BUY: Final = "physical_safety_buy"
 REASON_CODE_RETAINED_ABOVE_EXPORT: Final = "retained_value_above_export_now"
 REASON_CODE_EXPORT_NOW_DOMINATES: Final = "export_now_has_highest_marginal_value"
 REASON_CODE_CHEAP_CHARGE_HELPS: Final = "cheap_charge_improves_future_value"
@@ -3134,7 +3131,6 @@ REASON_CODE_VALUE_UNDEFINED: Final = "value_undefined_at_this_state"
 REASON_CODE_AWAITING_PLANNED_ACTION: Final = "awaiting_planned_action"
 REASON_CODES: Final = (
     REASON_CODE_NO_MATERIAL_ACTION,
-    REASON_CODE_PHYSICAL_SAFETY_BUY,
     REASON_CODE_RETAINED_ABOVE_EXPORT,
     REASON_CODE_EXPORT_NOW_DOMINATES,
     REASON_CODE_CHEAP_CHARGE_HELPS,
@@ -4976,7 +4972,7 @@ ECONOMIC_EXECUTION_EVENT_KINDS: Final = (
 #: What kind of plan a lifecycle is, in the terms a person reads.
 #:
 #: **beta.31.** Activity used to render the optimizer's own action label, which is
-#: a Stage-A word: ``safety_buy``, ``charge``, ``export``. A reader does not want
+#: a Stage-A word: ``charge``, ``export``. A reader does not want
 #: to know which branch of the solver produced a run; they want to know whether
 #: their battery is about to buy something it had no choice about, buy something
 #: because it was cheap, or sell.

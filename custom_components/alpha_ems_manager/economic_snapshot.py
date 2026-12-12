@@ -29,7 +29,6 @@ from .const import (
     ECONOMIC_ACTION_EXPORT,
     ECONOMIC_ACTION_HOLD,
     ECONOMIC_ACTION_IDLE,
-    ECONOMIC_ACTION_SAFETY_BUY,
     ECONOMIC_BUCKET_KWH,
     ECONOMIC_BUCKET_RULE_CONSTANT,
     ECONOMIC_CHARGE_SOURCE_GRID,
@@ -53,7 +52,6 @@ from .const import (
     ECONOMIC_REASON_NEGATIVE_EXPORT,
     ECONOMIC_REASON_NO_ACTION,
     ECONOMIC_REASON_RESERVE_RECOVERY,
-    ECONOMIC_REASON_SAFETY_BUY,
     ECONOMIC_UNAVAILABLE_HORIZON_EMPTY,
     ECONOMIC_VALUE_UNAVAILABLE_EMPTY_HORIZON,
     ECONOMIC_VALUE_UNAVAILABLE_NO_PLAN,
@@ -66,7 +64,6 @@ from .const import (
     REASON_CODE_CHEAP_CHARGE_HELPS,
     REASON_CODE_EXPORT_NOW_DOMINATES,
     REASON_CODE_NO_MATERIAL_ACTION,
-    REASON_CODE_PHYSICAL_SAFETY_BUY,
     REASON_CODE_RETAINED_ABOVE_EXPORT,
     REASON_CODE_VALUE_UNDEFINED,
     STORED_VALUE_UNDEFINED_BOTTOM_BUCKET,
@@ -389,7 +386,7 @@ class EconomicRun:
         a curtailment is production declined. Reporting one number for all four
         would be wrong for three of them.
         """
-        if self.action in (ECONOMIC_ACTION_CHARGE, ECONOMIC_ACTION_SAFETY_BUY):
+        if self.action in (ECONOMIC_ACTION_CHARGE,):
             return self.battery_charge_ac_kwh
         if self.action == ECONOMIC_ACTION_DISCHARGE:
             return self.battery_discharge_ac_kwh
@@ -1119,8 +1116,7 @@ def anti_churn_buffer_kwh(
 
     **The floor is one lattice bucket**, because below one bucket the state space
     cannot represent a difference -- so a purchase flip driven by less than a
-    bucket is driven by noise the model cannot resolve. ``_safety_buy_runs``
-    already uses the bucket for the same judgement.
+    bucket is driven by noise the model cannot resolve.
 
     **The cap is the P50 load term, not the bridge.** Bounding it by the immediate
     bridge would defeat the point: the requirement is to cover the household until
@@ -1350,13 +1346,8 @@ class EconomicCampaign:
 
 
 def _direction_of(action: str) -> str:
-    """Return the battery direction an action represents.
-
-    ``safety_buy`` is a *reason* wearing an action's clothes: it is a charge, and
-    comparing it against a plain charge as though the two were different actions
-    is how a spurious capability gap appears.
-    """
-    return ECONOMIC_ACTION_CHARGE if action == ECONOMIC_ACTION_SAFETY_BUY else action
+    """Return the battery direction an action represents."""
+    return action
 
 
 @dataclass(frozen=True, slots=True)
@@ -1407,7 +1398,6 @@ class EconomicOutcome:
     #: Which rule chose the lattice. Two installations can legitimately differ:
     #: one where alignment regressed a direction keeps the beta.16 bucket.
     bucket_rule: str = ECONOMIC_BUCKET_RULE_CONSTANT
-    safety_buy_runs: tuple[int, ...] = ()
     #: The economic terms this outcome was solved under, published so a reader
     #: never has to guess which thresholds produced the plan -- and so a replay
     #: can reproduce it exactly. ``grid_charge_margin`` in particular spent a
@@ -1596,10 +1586,6 @@ class EconomicOutcome:
     #: property only ``build_outcome`` could check. With it, the bound is
     #: arithmetic a reader can do. Diagnostics only -- nothing reads it to decide.
     coverage_baseline_charge_ac_kwh: float = 0.0
-    #: Per charge run, ``(safety_buy_kwh, economic_buy_kwh)``, keyed by start
-    #: index. Diagnostics only: nothing in :func:`solve` reads it, and it is
-    #: derived from a solve that already happened rather than a new one.
-    safety_buy_attribution: dict[int, tuple[float, float]] = field(default_factory=dict)
 
     # -- what the entity reads --------------------------------------------
 
@@ -1615,12 +1601,10 @@ class EconomicOutcome:
 
     @property
     def action(self) -> str:
-        """Return the economically desired action, ``safety_buy`` where it applies."""
+        """Return the economically desired action."""
         run = self.desired.published_run
         if run is None:
             return ECONOMIC_ACTION_HOLD
-        if run.start_index in self.safety_buy_runs:
-            return ECONOMIC_ACTION_SAFETY_BUY
         return run.action
 
     @property
@@ -1640,8 +1624,6 @@ class EconomicOutcome:
         run = self.desired.current_run
         if run is None:
             return ECONOMIC_ACTION_IDLE
-        if run.start_index in self.safety_buy_runs:
-            return ECONOMIC_ACTION_SAFETY_BUY
         return run.action
 
     @property
@@ -1650,8 +1632,6 @@ class EconomicOutcome:
         run = self.desired.upcoming_run
         if run is None:
             return ECONOMIC_ACTION_IDLE
-        if run.start_index in self.safety_buy_runs:
-            return ECONOMIC_ACTION_SAFETY_BUY
         return run.action
 
     @property
@@ -1665,18 +1645,13 @@ class EconomicOutcome:
         run = self.capability.published_run
         if run is None:
             return ECONOMIC_ACTION_HOLD
-        if run.start_index in self.safety_buy_runs:
-            return ECONOMIC_ACTION_SAFETY_BUY
         return run.action
 
     @property
     def capability_gap_reason(self) -> str:
         """Return why the two differ, for diagnostics rather than the entity.
 
-        Compared on the underlying *direction*, with ``safety_buy`` normalised
-        back to the charge it is. Otherwise a desired charge attributed to the
-        reserve and a capability charge that was not would read as a capability
-        gap, when both plans are doing the same thing for the same reason.
+        Compared on the underlying *direction* of the two actions.
         """
         desired = _direction_of(self.action)
         capability = _direction_of(self.capability_action)
@@ -1700,8 +1675,6 @@ class EconomicOutcome:
             return ECONOMIC_REASON_NO_ACTION
         if self.desired.violation_kwh > 0.0:
             return ECONOMIC_REASON_RESERVE_RECOVERY
-        if run.start_index in self.safety_buy_runs:
-            return ECONOMIC_REASON_SAFETY_BUY
         if run.action == ECONOMIC_ACTION_CURTAIL:
             return ECONOMIC_REASON_NEGATIVE_EXPORT
         if run.action == ECONOMIC_ACTION_CHARGE:
@@ -1867,15 +1840,6 @@ class EconomicOutcome:
         bounded = sum(e.cost_eur for e in self.desired.intervals[:near])
         free = sum(e.cost_eur for e in self.unbounded.intervals[:near])
         return bounded - free
-
-    @property
-    def safety_buy_ac_kwh(self) -> float:
-        """Return the charging that exists because of the reserve."""
-        return sum(
-            run.battery_charge_ac_kwh
-            for run in self.desired.runs
-            if run.start_index in self.safety_buy_runs
-        )
 
 
 #: **Scoped to this module, since beta.33.** It read "no service call reaches the
@@ -2053,9 +2017,6 @@ def _reason_code(
     every economic reading, an immaterial advantage outranks a direction, and an
     undefined marginal value is stated rather than worked around.
     """
-    run = outcome.desired.current_run
-    if run is not None and run.start_index in outcome.safety_buy_runs:
-        return REASON_CODE_PHYSICAL_SAFETY_BUY
     if abs(advantage_eur) < material_eur:
         return REASON_CODE_NO_MATERIAL_ACTION
     if action == ECONOMIC_ACTION_CHARGE:
@@ -2254,7 +2215,6 @@ def economic_value_summary(
             "edge_value_eur": _round_eur(plan.edge_value_eur),
             "run_count": len(plan.runs),
             "campaign_count": len(plan.campaigns),
-            "safety_buy_ac_kwh": _round_kwh(outcome.safety_buy_ac_kwh),
             "coverage_buy_ac_kwh": _round_kwh(
                 sum(outcome.coverage_buy_attribution.values())
             ),
@@ -2447,7 +2407,6 @@ class EconomicSnapshot:
     reserve_protection_cost_eur: float | None
 
     violation_kwh: float
-    safety_buy_ac_kwh: float
     terminal_floor_kwh: float
     terminal_binding: bool
 
@@ -2558,7 +2517,6 @@ class EconomicSnapshot:
             "evcm": self.comparator_model,
             "evur": self.state_unavailable_reason,
             "vi": self.violation_kwh,
-            "sb": self.safety_buy_ac_kwh,
             "tf": self.terminal_floor_kwh,
             "tb": 1 if self.terminal_binding else 0,
             "n": self.horizon_intervals,
@@ -2651,7 +2609,6 @@ class EconomicSnapshot:
                 raw.get("evur") if isinstance(raw.get("evur"), str) else None
             ),
             violation_kwh=_finite(raw.get("vi")) or 0.0,
-            safety_buy_ac_kwh=_finite(raw.get("sb")) or 0.0,
             terminal_floor_kwh=_finite(raw.get("tf")) or 0.0,
             terminal_binding=bool(raw.get("tb")),
             horizon_intervals=(raw["n"] if isinstance(raw.get("n"), int) else 0),
@@ -2794,9 +2751,6 @@ def build_economic_snapshot(
         ),
         violation_kwh=(
             _round_kwh(outcome.desired.violation_kwh) or 0.0 if available else 0.0
-        ),
-        safety_buy_ac_kwh=(
-            _round_kwh(outcome.safety_buy_ac_kwh) or 0.0 if available else 0.0
         ),
         terminal_floor_kwh=(
             _round_kwh(outcome.desired.terminal_floor_kwh) or 0.0 if available else 0.0
