@@ -212,7 +212,7 @@ def assess_risk(
     return _apply_hysteresis(now, best, previous, expired, config)
 
 
-def _make(cand: _Candidate, since: datetime) -> RiskAssessment:
+def _make(cand: _Candidate, since: datetime, now: datetime) -> RiskAssessment:
     return RiskAssessment(
         level=cand.level,
         reason_code=cand.code,
@@ -221,6 +221,7 @@ def _make(cand: _Candidate, since: datetime) -> RiskAssessment:
         window_end=cand.end,
         expected_duration=cand.duration,
         since=since,
+        last_supported=now,
     )
 
 
@@ -232,18 +233,23 @@ def _apply_hysteresis(
     config: RiskConfig,
 ) -> RiskAssessment:
     if previous is None or cand.level > previous.level:
-        return _make(cand, now)
+        return _make(cand, now, now)
     if cand.level == previous.level:
-        return _make(cand, previous.since)
+        return _make(cand, previous.since, now)
     # Candidate is lower: hold unless the cause source expired, or the window
     # has ended and the level has been stable for the minimum dwell.
     cause = previous.reason_code.partition(":")[2]
     if cause and cause in expired:
-        return _make(cand, now)
+        return _make(cand, now, now)
     window_over = previous.window_end is None or now >= previous.window_end
-    dwelled = now - previous.since >= config.min_dwell
+    # The level must also have gone unsupported for the dwell, so a source that
+    # flaps on and off keeps pushing the drop back instead of toggling it.
+    supported = previous.last_supported or previous.since
+    dwelled = (
+        now - previous.since >= config.min_dwell and now - supported >= config.min_dwell
+    )
     if window_over and dwelled:
-        return _make(cand, now)
+        return _make(cand, now, now)
     base = previous.reason.partition("; holding")[0]
     return RiskAssessment(
         level=previous.level,
@@ -253,4 +259,5 @@ def _apply_hysteresis(
         window_end=previous.window_end,
         expected_duration=previous.expected_duration,
         since=previous.since,
+        last_supported=previous.last_supported,
     )
