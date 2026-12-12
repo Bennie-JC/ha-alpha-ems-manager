@@ -259,8 +259,10 @@ PRICE_STORE_MIN_KEEP_DAYS: Final = 14
 #: it. See ``async_migrate_entry``.
 CONFIG_ENTRY_VERSION: Final = 2
 #: Minor version within major 2. HA gives every existing entry minor 1.
-#: Minor 2 adds the defaulted ``steering`` option (EMS-NG).
-CONFIG_ENTRY_MINOR_VERSION: Final = 3
+#: Minor 2 adds the defaulted ``steering`` option (EMS-NG). Minor 3 retires
+#: ``legacy_dp`` steering. Minor 4 maps an FQP setup onto the own price engine
+#: and the Frank supplier profile (options are only added, never changed).
+CONFIG_ENTRY_MINOR_VERSION: Final = 4
 
 #: A key that only ever existed in the v1 configuration model, used to identify
 #: a legacy entry precisely rather than by absence of the new keys.
