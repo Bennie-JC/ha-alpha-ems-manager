@@ -415,3 +415,23 @@ def test_a_non_round_pack_gets_a_proportional_floor() -> None:
     plan = _drain(0.12, capacity=13.7)
     assert min(s.soc_kwh for s in plan.steps) == pytest.approx(1.644, abs=1e-6)
     assert _lowest_soc_frac(plan, 13.7) == pytest.approx(0.12, abs=1e-6)
+
+
+def test_pv_only_charge_flag_blocks_grid_charge_in_flagged_steps() -> None:
+    free = build_and_solve(_problem())
+    flagged = build_and_solve(_problem(pv_only_charge=[True] * 4))
+    assert free.import_kwh[:2].sum() > 1.0
+    assert flagged.import_kwh[:2].sum() == pytest.approx(0.0, abs=1e-6)
+    assert (flagged.charge_ac_kwh <= flagged.pv_used_kwh + 1e-6).all()
+
+
+def test_pv_only_charge_applies_per_step() -> None:
+    sol = build_and_solve(_problem(pv_only_charge=[True, False, False, False]))
+    # Step 0 is flagged (no PV there, so no charge); step 1 may use the grid.
+    assert sol.charge_ac_kwh[0] == pytest.approx(0.0, abs=1e-6)
+    assert sol.import_kwh[1] > 1.0
+
+
+def test_pv_only_charge_wrong_length_raises() -> None:
+    with pytest.raises(ValueError, match="pv_only_charge"):
+        build_and_solve(_problem(pv_only_charge=[True]))

@@ -192,6 +192,9 @@ class BridgeSnapshot:
     # Control-path limits (``ActuatorCapability``). None (default) leaves the
     # LP feasible set unchanged; when given, the LP respects them.
     actuator_capability: Any = None
+    # Result of the extended-dispatch gate (``extended_dispatch_gate().open``).
+    # False (default) keeps the LP free of the PV-only charge restriction.
+    extended_dispatch_open: bool = False
 
 
 @dataclass(frozen=True)
@@ -200,6 +203,11 @@ class BridgeResult:
     reason: str
     # Steps whose export price was lowered to the import price (mispriced input).
     export_clamped_steps: int = 0
+
+
+# Row kind the control path must be able to execute before the LP may be told
+# to charge from PV only (none lists it yet, so the bridge leaves it unset).
+PV_ONLY_CHARGE_ROW_KIND = "pv_only_charge"
 
 
 def _fin(x: Any) -> bool:
@@ -561,6 +569,10 @@ def _make_problem(
             "grid_charge_write_path": EXECUTION_INTENT_GRID_CHARGE
             in cap.executable_row_kinds,
         }
+        if snap.extended_dispatch_open and PV_ONLY_CHARGE_ROW_KIND in (
+            cap.executable_row_kinds
+        ):
+            cap_fields["pv_only_charge"] = (True,) * steps
     return Problem(
         steps=steps,
         step_h=STEP_H,

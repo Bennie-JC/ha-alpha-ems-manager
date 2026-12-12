@@ -119,6 +119,9 @@ class Problem:
     # physical floor have no effect. Where the start SoC cannot reach a floor
     # in time it is capped to the reachable trajectory (never infeasible).
     emergency_floor_frac: tuple[float, ...] | None = None
+    # One flag per step: True charges from PV only in that step (grid_charge
+    # fixed at 0, so charge_ac <= pv_used). None means no step is restricted.
+    pv_only_charge: Sequence[bool] | None = None
 
 
 @dataclass(frozen=True)
@@ -225,6 +228,7 @@ def _applied_floors(
     b = problem.battery
     lo, hi = b.capacity_kwh * b.min_soc_frac, b.capacity_kwh * b.max_soc_frac
     grid_charging = problem.allow_grid_charging and problem.grid_charge_write_path
+    pv_only = problem.pv_only_charge
     reach = float(problem.soc0_kwh)
     out: list[float] = []
     capped = False
@@ -234,7 +238,9 @@ def _applied_floors(
         capped = capped or applied < want - 1e-9
         out.append(applied)
         # Without grid charging, charge_ac <= pv_used <= pv.
-        ac_left = float("inf") if grid_charging else max(float(problem.pv_kwh[t]), 0.0)
+        # A pv_only_charge step is limited the same way.
+        step_grid = grid_charging and not (pv_only is not None and pv_only[t])
+        ac_left = float("inf") if step_grid else max(float(problem.pv_kwh[t]), 0.0)
         gain = 0.0
         if ("charge_ac", t) not in zeroed:
             for k, seg in enumerate(csegs):
@@ -273,6 +279,8 @@ def _validate(problem: Problem) -> None:
         len(problem.emergency_floor_frac) != n
     ):
         raise ValueError(f"emergency_floor_frac must have length {n}")
+    if problem.pv_only_charge is not None and len(problem.pv_only_charge) != n:
+        raise ValueError(f"pv_only_charge must have length {n}")
     t = problem.terminal
     if t is not None and abs(t.usable_kwh - b.usable_kwh) > 1e-9:
         raise ValueError("terminal.usable_kwh must equal battery.usable_kwh")
@@ -379,6 +387,11 @@ def build_and_solve(
     grid_charging = problem.allow_grid_charging and problem.grid_charge_write_path
     if not grid_charging:
         ub[idx["grid_charge"]] = 0.0
+    pv_only = problem.pv_only_charge
+    flagged = [bool(f) for f in pv_only] if pv_only is not None else [False] * n
+    for t in range(n):
+        if flagged[t]:
+            ub[idx["grid_charge"][t]] = 0.0
     floors, floor_capped = _applied_floors(problem, ub, idx, csegs, _zeroed)
     if floors is None:
         lb[idx["soc"]] = soc_lo
@@ -436,7 +449,7 @@ def build_and_solve(
                     cols.append(int(c))
                     vals.append(float(coef[j, t]))
         h.addRow(-load[t], -load[t], len(cols), cols, vals)
-        if problem.hurdle_eur_kwh > 0 or not grid_charging:
+        if problem.hurdle_eur_kwh > 0 or not grid_charging or flagged[t]:
             # grid_charge >= charge_ac - pv_used (the part PV does not cover)
             cols = [int(idx["grid_charge"][t]), int(idx["pv_used"][t]), *ccols]
             h.addRow(0.0, inf, len(cols), cols, [1.0, 1.0] + [-1.0] * len(ccols))
