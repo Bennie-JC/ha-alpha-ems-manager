@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import sys
 from collections import defaultdict
+from pathlib import Path
 
 import coverage
 
@@ -35,6 +36,10 @@ def ranges(lines: list[int], limit: int = 12) -> str:
     return ", ".join(out)
 
 
+def _norm(path: str) -> str:
+    return path.replace("\\", "/").removeprefix("./")
+
+
 def pct(stmts: int, miss: int) -> float:
     return 100.0 if stmts == 0 else 100.0 * (stmts - miss) / stmts
 
@@ -47,8 +52,16 @@ def main() -> int:
 
     cov = coverage.Coverage(data_file=args.data_file)
     cov.load()
+    # Measured files, plus every source file nothing ever imported (0%): the data
+    # file only lists files that ran, but "untested" is exactly what this is for.
+    files = {_norm(p) for p in cov.get_data().measured_files()}
+    for src in cov.config.source or []:
+        files.update(_norm(str(p)) for p in Path(src).rglob("*.py"))
+    prefixes = tuple(s.rstrip("/") + "/" for s in cov.config.source or [])
     rows = []
-    for path in sorted(cov.get_data().measured_files()):
+    for path in sorted(files):
+        if prefixes and not path.startswith(prefixes):
+            continue
         _, stmts, _, missing, _ = cov.analysis2(path)
         rows.append((path, len(stmts), len(missing), sorted(missing)))
     if args.xml:
