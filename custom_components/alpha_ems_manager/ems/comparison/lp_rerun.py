@@ -29,15 +29,21 @@ objective and then values the net change in stored energy (end SoC minus
 start SoC) at the fixed price ``STORED_ENERGY_PRICE_EUR_KWH``, so contracts
 that finish with more or less energy compare fairly. The objective is a cost:
 lower is better.
+
+Flexible loads (EV, boiler, airco): ``load_factories`` are called per window
+with ``(lo, hi)`` and return the ``LoadModule`` sized to that window; the
+caller owns the slicing. A load whose need spans past a window is solved per
+window (window bias): a labelled approximation, like the battery windows.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import date
 
 from ..assets.battery import BatterySpec
+from ..assets.load import LoadModule
 from ..assets.pv import InverterSpec
 from ..optimizer.model import Problem, clamp_exports
 from ..optimizer.result import StepPlan, solve_plan
@@ -81,6 +87,8 @@ class LpRerunResult:
     bound: str
     corrected_objective_eur: float
     note: str
+    #: Energy per flexible load (kWh, by load name) over all windows.
+    load_kwh: dict[str, float] = field(default_factory=dict)
 
 
 def stored_energy_correction_eur(
@@ -145,6 +153,7 @@ def run_contract_lp(
     same_physics: bool = False,
     time_limit_s: float | None = None,
     stored_energy_price_eur_kwh: float = STORED_ENERGY_PRICE_EUR_KWH,
+    load_factories: Sequence[Callable[[int, int], LoadModule]] = (),
 ) -> LpRerunResult:
     """Run the LP window by window for one contract's price series.
 
@@ -152,6 +161,8 @@ def run_contract_lp(
     the number of clamped quarters is reported. Without ``highspy`` the result
     has status ``unavailable`` and nothing raises. ``start_date`` (first day
     of the run) decides the approximation flag; without it the flag is False.
+    Each factory in ``load_factories`` is called per window ``[lo, hi)``; none
+    is called when the solver is unavailable.
     """
     n = len(import_prices)
     if not (len(export_prices) == len(load_kwh) == len(pv_kwh) == n):
@@ -170,6 +181,7 @@ def run_contract_lp(
     ends: list[float] = []
     steps: list[StepPlan] = []
     largest = 0
+    load_energy: dict[str, float] = {}
     for lo in range(0, n, window_steps):
         hi = min(lo + window_steps, n)
         problem = Problem(
@@ -184,6 +196,7 @@ def run_contract_lp(
             soc0_kwh=soc,
             max_export_kw=max_export_kw,
             terminal=terminal,
+            loads=tuple(f(lo, hi) for f in load_factories),
         )
         largest = max(largest, problem.steps)
         plan = solve_plan(problem, time_limit_s=time_limit_s)
@@ -191,6 +204,8 @@ def run_contract_lp(
         soc = plan.end_soc_kwh
         ends.append(soc)
         objective += plan.objective_eur
+        for name, kw in plan.loads.items():
+            load_energy[name] = load_energy.get(name, 0.0) + sum(kw) * step_h
         terminal_eur += plan.breakdown.terminal_eur
         steps.extend(_shift(s, lo) for s in plan.steps)
 
@@ -214,6 +229,7 @@ def run_contract_lp(
         bound=bound,
         corrected_objective_eur=corrected,
         note=_note(approximation, bound),
+        load_kwh=load_energy,
     )
 
 
