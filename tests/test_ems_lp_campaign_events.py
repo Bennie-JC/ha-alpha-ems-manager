@@ -16,10 +16,18 @@ import pytest
 from homeassistant.core import HomeAssistant, callback
 
 from custom_components.alpha_ems_manager.const import (
+    CAMPAIGN_BOUNDARY_BATTERY,
+    CAMPAIGN_BOUNDARY_METER,
     CONF_STEERING,
     EVENT_CAMPAIGN_LIFECYCLE,
+    EXECUTION_COMPLETION_STOP_REASONS,
+    EXECUTION_FAILED_STOP_REASONS,
+    EXECUTION_OWNER_STOP_REASONS,
     EXECUTION_STOP_CAMPAIGN_COMPLETE,
+    EXECUTION_STOP_EXECUTION_ERROR,
     EXECUTION_STOP_PLAN_REPLACED,
+    EXECUTION_STOP_WINDOW_ENDED,
+    EXECUTION_WITHDRAWAL_STOP_REASONS,
     LIFECYCLE_CLASS_ECONOMIC_BUY,
     LIFECYCLE_CLASS_ECONOMIC_EXPORT,
     LIFECYCLE_CLASS_UNKNOWN,
@@ -627,6 +635,9 @@ async def _closed_with(
     realised: float,
     stop_reason: str,
     measurable: bool = True,
+    soc: float | None = None,
+    measured: float | None = None,
+    boundary: str = CAMPAIGN_BOUNDARY_BATTERY,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Close the started LP campaign; return its latched terminal and event."""
     coordinator, events = await _started_campaign(hass, config_data)
@@ -635,6 +646,18 @@ async def _closed_with(
     coordinator._campaign_quarters_admitted = 3
     coordinator._campaign_objective_rows = 3
     coordinator._campaign_measurable = measurable
+    coordinator._campaign_boundary = boundary
+    coordinator._read_soc_percent = lambda: soc  # type: ignore[method-assign]
+    if measured is not None:
+        # Only ``realized_battery_kwh`` of the rows naming the campaign is read.
+        coordinator._completed_quarters.clear()
+        coordinator._completed_quarters.append(
+            {
+                "quarter_start": START.isoformat(),
+                "campaign_id": coordinator._campaign_id,
+                "realized_battery_kwh": measured,
+            }
+        )
     coordinator._close_campaign(START + timedelta(minutes=50), stop_reason)
     await hass.async_block_till_done()
 
@@ -694,3 +717,124 @@ async def test_an_unmeasurable_lp_campaign_outranks_a_withdrawal(
 
     assert terminal["outcome"] == "failed"
     assert removed["result"] == "failed"
+
+
+async def test_a_window_that_ended_short_is_partial_and_never_canceled(
+    hass: HomeAssistant, config_data: dict
+) -> None:
+    terminal, removed = await _closed_with(
+        hass,
+        config_data,
+        target=1.5,
+        realised=0.6,
+        stop_reason=EXECUTION_STOP_WINDOW_ENDED,
+    )
+
+    assert terminal["outcome"] == "partial"
+    assert removed["result"] == "partial"
+
+
+async def test_a_real_lp_failure_is_still_a_failure(
+    hass: HomeAssistant, config_data: dict
+) -> None:
+    terminal, _ = await _closed_with(
+        hass,
+        config_data,
+        target=1.5,
+        realised=0.6,
+        stop_reason=EXECUTION_STOP_EXECUTION_ERROR,
+        soc=100.0,
+        measured=0.6,
+    )
+
+    assert terminal["outcome"] == "failed"
+
+
+@pytest.mark.parametrize(
+    "stop_reason",
+    sorted(
+        {
+            *EXECUTION_FAILED_STOP_REASONS,
+            *EXECUTION_OWNER_STOP_REASONS,
+            *EXECUTION_COMPLETION_STOP_REASONS,
+            *EXECUTION_WITHDRAWAL_STOP_REASONS,
+        }
+    ),
+)
+async def test_the_live_and_recovered_ladders_agree_for_every_reason(
+    hass: HomeAssistant, config_data: dict, stop_reason: str
+) -> None:
+    """One piece of evidence closes the same way live and after a restart."""
+    for realised, measurable in ((0.6, True), (0.6, False), (1.5, True)):
+        coordinator, _ = await _started_campaign(hass, config_data)
+        coordinator._campaign_frozen_target_kwh = 1.5
+        coordinator._campaign_realized_kwh = realised
+        coordinator._campaign_quarters_admitted = 3
+        coordinator._campaign_objective_rows = 3
+        coordinator._campaign_measurable = measurable
+        coordinator._close_campaign(START + timedelta(minutes=50), stop_reason)
+        live = coordinator._closed_campaign
+        assert live is not None
+        recovered = coordinator._recovered_outcome(
+            measurable=measurable,
+            target_kwh=1.5,
+            realised_kwh=realised,
+            tolerance_kwh=live["success_tolerance_kwh"],
+            stop_reason=stop_reason,
+        )
+        assert live["outcome"] == recovered, (stop_reason, realised, measurable)
+
+
+async def test_a_short_campaign_on_a_full_pack_says_so(
+    hass: HomeAssistant, config_data: dict
+) -> None:
+    """The shortfall is absorbed sun, and the pack finished full: both published."""
+    terminal, _ = await _closed_with(
+        hass,
+        config_data,
+        target=1.5,
+        realised=1.0,
+        stop_reason=EXECUTION_STOP_WINDOW_ENDED,
+        soc=100.0,
+        measured=1.6,
+    )
+
+    assert terminal["outcome"] == "partial"
+    assert terminal["battery_full_at_close"] is True
+    assert terminal["battery_measured_total_kwh"] == pytest.approx(1.6)
+    assert terminal["absorbed_extra_kwh"] == pytest.approx(0.6)
+
+
+async def test_an_unreadable_pack_publishes_absence_and_not_a_denial(
+    hass: HomeAssistant, config_data: dict
+) -> None:
+    terminal, _ = await _closed_with(
+        hass,
+        config_data,
+        target=1.5,
+        realised=1.0,
+        stop_reason=EXECUTION_STOP_WINDOW_ENDED,
+        soc=None,
+        measured=1.6,
+    )
+
+    assert terminal["battery_full_at_close"] is None
+    assert terminal["headroom_at_close_kwh"] is None
+
+
+async def test_a_meter_bound_objective_withholds_the_absorbed_figure(
+    hass: HomeAssistant, config_data: dict
+) -> None:
+    terminal, _ = await _closed_with(
+        hass,
+        config_data,
+        target=1.5,
+        realised=1.0,
+        stop_reason=EXECUTION_STOP_WINDOW_ENDED,
+        soc=100.0,
+        measured=1.6,
+        boundary=CAMPAIGN_BOUNDARY_METER,
+    )
+
+    assert terminal["absorbed_extra_kwh"] is None
+    assert terminal["battery_measured_total_kwh"] == pytest.approx(1.6)

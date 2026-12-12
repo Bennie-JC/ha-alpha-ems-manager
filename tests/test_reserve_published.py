@@ -29,7 +29,10 @@ from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 from custom_components.alpha_ems_manager.diagnostics import (
     async_get_config_entry_diagnostics,
 )
-from custom_components.alpha_ems_manager.ems_plan_view import LpPlanView
+from custom_components.alpha_ems_manager.ems_plan_view import (
+    PROJECTION_UNAVAILABLE_NO_PLAN,
+    LpPlanView,
+)
 from custom_components.alpha_ems_manager.sensor import _minimum_soc_forecast_value
 
 from .forecast_helpers import NORMAL, history_before, local, refresh_at, seed
@@ -584,3 +587,98 @@ def test_the_projection_publishes_no_array_and_no_mapping() -> None:
     assert projection
     for key, value in projection.items():
         assert value is None or isinstance(value, str | int | float | bool), key
+
+
+def _window_target(intent: str, campaign: str, *quarters: int, refused=()) -> dict:
+    """Return a target whose rows start at ``MIDNIGHT`` plus the given quarters."""
+    rows = []
+    for quarter in quarters:
+        begins = MIDNIGHT + timedelta(minutes=15 * quarter)
+        rows.append(
+            {
+                "start": begins.isoformat(),
+                "end": (begins + timedelta(minutes=15)).isoformat(),
+                "not_executable": "refused" if quarter in refused else None,
+            }
+        )
+    return {"campaign_id": campaign, "intent": intent, "quarter_schedule": rows}
+
+
+def test_the_floor_is_reached_at_or_below_and_never_by_crossing() -> None:
+    # 2.5 -> 1.9 crosses the 2.0 floor inside step 2; the instant is that step's end.
+    projection = _fake_coordinator(_lp_view((4.0, 2.5, 1.9, 1.0))).plan_projection(HEAD)
+
+    assert projection["reserve_floor_reached_at"] == "2027-01-06T00:15:00+00:00"
+
+
+def test_a_pack_already_on_its_floor_reports_the_head_and_zero_minutes() -> None:
+    projection = _fake_coordinator(
+        _lp_view((1.5, 1.5), soc0=1.5), floor=2.0
+    ).plan_projection(HEAD)
+
+    assert projection["reserve_floor_reached_at"] == HEAD.isoformat()
+    assert projection["minutes_until_reserve_floor"] == 0
+
+
+def test_minutes_never_go_negative_when_the_head_is_behind_the_clock() -> None:
+    projection = _fake_coordinator(_lp_view((4.0, 1.0))).plan_projection(
+        HEAD + timedelta(hours=2)
+    )
+
+    assert projection["minutes_until_reserve_floor"] == 0
+
+
+def test_a_horizon_that_never_reaches_the_floor_names_why_and_no_zero() -> None:
+    projection = _fake_coordinator(_lp_view((4.0, 3.5, 3.0))).plan_projection(HEAD)
+
+    assert projection["reserve_floor_reached_at"] is None
+    assert projection["minutes_until_reserve_floor"] is None
+    assert projection["reserve_floor_reason"] == "not_reached_within_horizon"
+
+
+def test_an_empty_horizon_refuses_with_a_named_reason() -> None:
+    projection = _fake_coordinator(_lp_view(())).plan_projection(HEAD)
+
+    assert projection["projection_unavailable_reason"] == PROJECTION_UNAVAILABLE_NO_PLAN
+    assert projection["reserve_floor_reached_at"] is None
+
+
+def test_the_energy_before_the_first_row_is_the_plans_own_start_state() -> None:
+    view = _lp_view((4.5, 4.0), soc0=5.0)
+    target = _window_target("grid_charge", "c-head", -2)
+    # Row at HEAD itself (index 0): the energy before it is ``soc0_kwh``.
+    target["quarter_schedule"][0]["start"] = HEAD.isoformat()
+    projection = _fake_coordinator(view, (target,)).plan_projection(HEAD)
+
+    assert projection["battery_before_next_charge_dc_kwh"] == pytest.approx(5.0)
+
+
+def test_a_refused_first_quarter_moves_the_projection_to_the_armable_one() -> None:
+    view = _lp_view((4.5, 4.0, 3.5, 3.0))
+    target = _window_target("grid_charge", "c-armable", 0, 1, refused={0})
+    projection = _fake_coordinator(view, (target,)).plan_projection(HEAD)
+
+    assert (
+        projection["next_charge_projection_at"]
+        == (MIDNIGHT + timedelta(minutes=15)).isoformat()
+    )
+    # MIDNIGHT is index 2, so quarter 1 is index 3: the energy after step 2.
+    assert projection["battery_before_next_charge_dc_kwh"] == pytest.approx(3.5)
+
+
+def test_a_campaign_with_no_armable_row_is_not_projected_to() -> None:
+    view = _lp_view((4.5, 4.0, 3.5))
+    target = _window_target("grid_charge", "c-refused", 0, 1, refused={0, 1})
+    projection = _fake_coordinator(view, (target,)).plan_projection(HEAD)
+
+    assert projection["next_charge_projection_at"] is None
+    assert projection["next_charge_campaign_id"] is None
+
+
+def test_the_export_projection_is_the_same_read_at_the_meter_boundary() -> None:
+    view = _lp_view((4.5, 4.0, 3.5, 3.0))
+    target = _window_target("net_export", "e-1", 1)
+    projection = _fake_coordinator(view, (target,)).plan_projection(HEAD)
+
+    assert projection["next_export_campaign_id"] == "e-1"
+    assert projection["battery_before_next_export_dc_kwh"] == pytest.approx(3.5)
