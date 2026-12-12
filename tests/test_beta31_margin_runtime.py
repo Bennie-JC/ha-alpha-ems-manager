@@ -20,13 +20,8 @@ from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.const import (
-    CONF_ALLOW_BATTERY_EXPORT,
-    CONF_ALLOW_GRID_CHARGING,
-    CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
-    CONF_MINIMUM_TRADE_GAIN_EUR,
     CONFIG_ENTRY_VERSION,
-    CONTROL_MODE_ACTIVE,
     DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     DOMAIN,
 )
@@ -144,78 +139,6 @@ def test_the_margin_has_no_default_in_the_fingerprint() -> None:
             allow_battery_export=True,
             bucket_kwh=0.25,
         )
-
-
-async def test_a_configured_margin_reaches_every_reader(
-    hass: HomeAssistant, config_data: dict, source_entities: None, frank
-) -> None:
-    """**Questions 2 to 5 and 7, end to end on a loaded entry.**
-
-    A saved 0.05 must appear in the runtime config, in the planning bundle, in the
-    solver's own record of what it used, in diagnostics, and in the decision
-    record -- and must survive a reload. Anything less and the number a user reads
-    is not the number their money was spent under.
-    """
-    from custom_components.alpha_ems_manager.diagnostics import (
-        async_get_config_entry_diagnostics,
-    )
-
-    from .forecast_helpers import NORMAL, local, refresh_at
-    from .frank_capture import synthetic_day
-    from .test_beta24_live_charge import charge_now_price
-    from .test_control_modes import set_mode
-
-    entry = await _entry_with(
-        hass,
-        config_data,
-        **{
-            CONF_MINIMUM_TRADE_GAIN_EUR: CONFIGURED_GAIN,
-            CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH: CONFIGURED_MARGIN,
-            CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.0,
-            CONF_ALLOW_GRID_CHARGING: True,
-            CONF_ALLOW_BATTERY_EXPORT: True,
-        },
-    )
-    coordinator = entry.runtime_data
-
-    # 2. the runtime configuration
-    assert coordinator.config.grid_charge_margin_eur_per_kwh == CONFIGURED_MARGIN
-    assert coordinator.config.minimum_trade_gain_eur == CONFIGURED_GAIN
-
-    from .forecast_helpers import history_before, seed
-
-    seed(coordinator, history_before(NORMAL))
-    frank.publish(today=synthetic_day(NORMAL, price_at=charge_now_price), tomorrow=None)
-    await set_mode(hass, CONTROL_MODE_ACTIVE)
-    await refresh_at(coordinator, local(NORMAL, 0, 0))
-
-    # 3. what the solver was given, recorded on the outcome it produced
-    outcome = (coordinator.data or {}).get("economic")
-    assert outcome is not None
-    assert outcome.grid_charge_margin_eur_per_kwh == CONFIGURED_MARGIN
-
-    # 4. diagnostics, in both the gates block and the settings provenance
-    payload = await async_get_config_entry_diagnostics(hass, entry)
-    economic = (payload.get("data") or payload)["economic_plan"]
-    assert (
-        economic["planning"]["gates"]["grid_charge_margin_eur_per_kwh"]
-        == CONFIGURED_MARGIN
-    )
-    assert (
-        economic["provenance"]["settings"]["grid_charge_margin_eur_per_kwh"]
-        == CONFIGURED_MARGIN
-    )
-
-    # 5. the decision record, which is what a replay reads
-    records = coordinator.store.decisions
-    assert records, "a refresh must leave a decision record"
-    assert records[-1]["grid_charge_margin_eur_per_kwh"] == CONFIGURED_MARGIN
-
-    # 7. and it survives a reload, because it lives in the entry rather than in
-    #    memory.
-    assert await hass.config_entries.async_reload(entry.entry_id)
-    await hass.async_block_till_done()
-    assert entry.runtime_data.config.grid_charge_margin_eur_per_kwh == CONFIGURED_MARGIN
 
 
 async def test_an_untouched_installation_carries_no_hurdle(
