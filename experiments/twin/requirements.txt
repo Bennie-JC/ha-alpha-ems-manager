@@ -1,11 +1,11 @@
 # Exact pins (direct dependencies first, then their transitive ones) so an offline container
 # built from this file always gets the same versions.
-numpy==2.3.2
+numpy==2.5.5
 pandas==3.1.2
 highspy==1.16.1
-pytest==9.0.0
-PyYAML==6.0.3
-python-dateutil==2.9.0.post0
+pytest==9.2.0
+PyYAML==6.0.4
+python-dateutil==4.0.0
 tzdata==2026.6
 iniconfig==2.3.1
 packaging==26.4
