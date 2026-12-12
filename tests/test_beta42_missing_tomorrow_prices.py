@@ -30,7 +30,7 @@ from __future__ import annotations
 import pytest
 
 from custom_components.alpha_ems_manager.const import RESERVE_HORIZON_TRUNCATED
-from custom_components.alpha_ems_manager.economic import IntervalDemand
+from custom_components.alpha_ems_manager.economic import (IntervalDemand)
 from custom_components.alpha_ems_manager.reserve import build_reserve
 
 from .beta34_shape import (

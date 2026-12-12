@@ -23,9 +23,8 @@ import ast
 import pathlib
 
 import pytest
-from homeassistant.core import HomeAssistant
 
-from custom_components.alpha_ems_manager.economic import build_outcome, hold_cost
+from custom_components.alpha_ems_manager.economic import (build_outcome, hold_cost)
 from custom_components.alpha_ems_manager.economic_snapshot import economic_value_summary
 
 from .beta34_shape import solve_at
@@ -276,91 +275,6 @@ def test_the_summary_needs_no_table_and_no_price_series() -> None:
 # ===========================================================================
 # 3. the execution targets, through the real coordinator
 # ===========================================================================
-
-
-async def test_the_execution_targets_are_unchanged_by_the_instrumentation(
-    hass: HomeAssistant,
-    config_data: dict,
-    source_entities: None,
-    frank,
-) -> None:
-    """**The level Stage B consumes, byte for byte.**
-
-    A plan-level equality is necessary and not sufficient: what the physical
-    controller acts on is the published target and its ``quarter_schedule``. This
-    drives a real refresh, snapshots the targets, then reads the Economic Value
-    payload -- which is what the entity and the diagnostics download do -- and asserts
-    the targets are the same object graph afterwards.
-
-    Reading a sensor must not be able to move a setpoint. That sounds impossible; it
-    is exactly the kind of thing a lazily-computed property can do, and this is
-    cheaper than arguing about it.
-    """
-    from .forecast_helpers import NORMAL, history_before, local, refresh_at, seed
-    from .frank_capture import synthetic_day
-    from .test_beta24_live_charge import charge_now_price, live_coordinator
-    from .test_economic_published import allow_trading
-
-    coordinator = await live_coordinator(hass, config_data)
-    seed(coordinator, history_before(NORMAL))
-    frank.publish(today=synthetic_day(NORMAL, price_at=charge_now_price), tomorrow=None)
-    allow_trading(coordinator, allow_grid_charging=True, allow_battery_export=True)
-    await refresh_at(coordinator, local(NORMAL, 10, 45))
-
-    import copy
-
-    before = copy.deepcopy(list(coordinator.execution_targets))
-    assert before, "the witness: there is something to be unchanged"
-
-    payload = coordinator.economic_value()
-    for _ in range(3):
-        coordinator.economic_value()
-
-    after = list(coordinator.execution_targets)
-    assert after == before
-    # And every quarter row of every target, named so a shallow compare cannot pass.
-    for target_before, target_after in zip(before, after, strict=True):
-        assert target_before.get("quarter_schedule") == target_after.get(
-            "quarter_schedule"
-        )
-    assert isinstance(payload, dict)
-
-
-async def test_reading_the_sensor_moves_no_plan(
-    hass: HomeAssistant,
-    config_data: dict,
-    source_entities: None,
-    frank,
-) -> None:
-    """The same argument one layer up: the plan and the outcome are untouched."""
-    from .forecast_helpers import NORMAL, history_before, local, refresh_at, seed
-    from .frank_capture import synthetic_day
-    from .test_beta24_live_charge import charge_now_price, live_coordinator
-    from .test_economic_published import allow_trading
-
-    coordinator = await live_coordinator(hass, config_data)
-    seed(coordinator, history_before(NORMAL))
-    frank.publish(today=synthetic_day(NORMAL, price_at=charge_now_price), tomorrow=None)
-    allow_trading(coordinator, allow_grid_charging=True, allow_battery_export=True)
-    await refresh_at(coordinator, local(NORMAL, 10, 45))
-
-    outcome = (coordinator.data or {}).get("economic")
-    assert outcome is not None
-    before = (
-        outcome.desired.cost_eur,
-        outcome.desired.objective_eur,
-        outcome.solve_count,
-        tuple(entry.action for entry in outcome.desired.intervals),
-    )
-
-    coordinator.economic_value()
-
-    assert (
-        outcome.desired.cost_eur,
-        outcome.desired.objective_eur,
-        outcome.solve_count,
-        tuple(entry.action for entry in outcome.desired.intervals),
-    ) == before
 
 
 def test_build_outcome_does_not_accept_an_economic_value_argument() -> None:

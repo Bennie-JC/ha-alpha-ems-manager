@@ -39,7 +39,7 @@ from custom_components.alpha_ems_manager.const import (
     TERMINAL_WINDOW_STOP_PV_BLIND,
     TERMINAL_WINDOW_STOP_SURPLUS,
 )
-from custom_components.alpha_ems_manager.economic import post_horizon_window
+from custom_components.alpha_ems_manager.economic import (post_horizon_window)
 from custom_components.alpha_ems_manager.economic_snapshot import IntervalPrice
 from custom_components.alpha_ems_manager.simulation import IntervalDemand
 

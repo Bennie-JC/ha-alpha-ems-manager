@@ -35,11 +35,7 @@ from __future__ import annotations
 
 import pytest
 
-from custom_components.alpha_ems_manager.economic import (
-    RUN_STATE_CHARGE,
-    RUN_STATE_IDLE,
-    run_state_for_intent,
-)
+from custom_components.alpha_ems_manager.economic import (RUN_STATE_CHARGE, RUN_STATE_IDLE, run_state_for_intent)
 
 from .beta34_shape import solve_at
 

@@ -43,7 +43,7 @@ from custom_components.alpha_ems_manager.const import (
     HEADROOM_REASONS,
     HEADROOM_RULE,
 )
-from custom_components.alpha_ems_manager.economic import edge_creditable_energy_kwh
+from custom_components.alpha_ems_manager.economic import (edge_creditable_energy_kwh)
 from custom_components.alpha_ems_manager.economic_snapshot import RetentionGate
 
 from .beta34_shape import LIMITS, load_29aug, price_29aug

@@ -33,8 +33,10 @@ from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.const import (
+    CONF_STEERING,
     MIN_QUARTER_COVERAGE,
     QUARTER_SECONDS,
+    STEERING_ALPHAESS_OWN,
 )
 from custom_components.alpha_ems_manager.quarter import QuarterAccumulator
 
@@ -385,6 +387,12 @@ async def test_making_a_partition_reachable_advances_the_published_figures(
     from dataclasses import replace
 
     coordinator, plan, yesterday, today = sealable
+    # Since beta.60 ``ems_lp`` (the default) reports the LP ledger. This test
+    # pins the sealed-day lifetime figure, which is what ``alphaess_own`` reads.
+    coordinator.hass.config_entries.async_update_entry(
+        coordinator.entry,
+        options={**coordinator.entry.options, CONF_STEERING: STEERING_ALPHAESS_OWN},
+    )
     coordinator.config = replace(
         coordinator.config,
         battery_investment_eur=11000.0,

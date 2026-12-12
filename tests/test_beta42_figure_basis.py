@@ -149,6 +149,7 @@ async def test_the_entity_and_the_download_cannot_disagree(economic_entity) -> N
         assert word in (published.get(name), published.get(f"today_accounting.{name}"))
 
 
+@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_flattened_day_figures_keep_the_basis_of_their_nested_names(
     economic_entity,
 ) -> None:

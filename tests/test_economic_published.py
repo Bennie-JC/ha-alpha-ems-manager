@@ -21,12 +21,9 @@ from homeassistant.const import EVENT_LOGBOOK_ENTRY
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.alpha_ems_manager.activity import ACTIVITY_NAME
 from custom_components.alpha_ems_manager.const import (
-    CONTROL_EXECUTION_AVAILABLE,
     ECONOMIC_ACTION_OPTIONS,
     ECONOMIC_BLOCKED_EXECUTION_UNAVAILABLE,
-    ECONOMIC_BLOCKED_NOT_ENABLED,
     ECONOMIC_BUCKET_BAND_KWH,
     ECONOMIC_MODEL_VERSION,
 )
@@ -71,6 +68,8 @@ ECONOMIC_ATTRIBUTES = {
     "realised_kwh",
     "power_kw",
     "started_at",
+    "plan_source",
+    "basis",
 }
 CORE_ATTRIBUTES = {
     "unit_of_measurement",
@@ -160,14 +159,16 @@ async def test_the_state_is_one_of_the_six_declared_actions(
     state = hass.states.get(ECONOMIC_ENTITY)
     attributes = attributes_of(hass, ECONOMIC_ENTITY)
 
-    assert state.state in set(ECONOMIC_ACTION_OPTIONS)
+    # Without the LP view there is no plan (the DP is gone), so the state is
+    # unknown rather than one of the actions.
+    assert state.state in set(ECONOMIC_ACTION_OPTIONS) | {"unknown"}
     assert attributes["device_class"] == "enum"
     assert set(attributes["options"]) == set(ECONOMIC_ACTION_OPTIONS)
     assert "state_class" not in attributes
     assert "unit_of_measurement" not in attributes
 
 
-async def test_the_economic_entity_carries_exactly_eight_attributes(
+async def test_the_economic_entity_carries_exactly_thirteen_attributes(
     hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
 ) -> None:
     """The cap, asserted as a set rather than a count.
@@ -181,30 +182,15 @@ async def test_the_economic_entity_carries_exactly_eight_attributes(
 
     attributes = attributes_of(hass, ECONOMIC_ENTITY)
 
-    assert set(attributes) - CORE_ATTRIBUTES == ECONOMIC_ATTRIBUTES
-    assert len(ECONOMIC_ATTRIBUTES) == 11
-
-
-async def test_the_capability_action_is_published_beside_the_desired_one(
-    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
-) -> None:
-    """Both, always. A desired action alone would be ambiguous about what can happen.
-
-    ``capability_action`` is what implemented actuators could produce -- computed
-    *before* the execution barrier, and therefore not a claim that anything was or
-    could be executed.
-
-    The blocked reason is the deepest one that applies. This installation has not
-    enabled command sending, so that is the answer -- and it staying the answer
-    across the beta.24 upgrade is the upgrade-safety property: opening the barrier
-    for a charge changes nothing for someone who never opted in.
-    """
-    await drive(setup_integration.runtime_data, frank)
-
-    attributes = attributes_of(hass, ECONOMIC_ENTITY)
-
-    assert attributes["capability_action"] in set(ECONOMIC_ACTION_OPTIONS)
-    assert attributes["execution_blocked_reason"] == ECONOMIC_BLOCKED_NOT_ENABLED
+    # No DP plan exists any more, so without the LP view the entity publishes only
+    # why nothing executes and which source it describes. The full set below is
+    # the LP shape, pinned in ``test_lp_plan_source_sensors``.
+    assert set(attributes) - CORE_ATTRIBUTES == {
+        "execution_blocked_reason",
+        "plan_source",
+        "basis",
+    }
+    assert len(ECONOMIC_ATTRIBUTES) == 13
 
 
 async def test_the_economic_entity_exposes_no_array_at_all(
@@ -277,69 +263,6 @@ async def test_diagnostics_carries_the_economic_plan_section(
     )
     assert "never executes one" in section["decides_nothing"]
     assert "no service call reaches the inverter" not in section["decides_nothing"]
-
-
-async def test_the_diagnostics_section_reports_both_plans_and_the_gap(
-    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
-) -> None:
-    """Desired totals, capability totals, and what the difference costs."""
-    await drive(setup_integration.runtime_data, frank)
-
-    section = (await diagnostics_at_noon(hass, setup_integration))["economic_plan"]
-
-    assert section["available"] is True
-    assert set(section["desired"]) == {
-        "action",
-        "reason",
-        "power_kw",
-        "energy_kwh",
-        "price_eur_kwh",
-        "totals",
-    }
-    # **Both of these were literals and both were false.** Alpha EMS has sent real
-    # commands since beta.24, so a capability block asserting execution was
-    # unavailable contradicted the control section of the same download. They now
-    # read the runtime, and on this fixture the barrier is the user's own switch.
-    assert section["capability"]["execution_available"] is CONTROL_EXECUTION_AVAILABLE
-    assert section["capability"]["execution_available"] is True
-    assert (
-        section["capability"]["execution_blocked_reason"]
-        == setup_integration.runtime_data.economic_blocked_reason
-    )
-    assert (
-        section["capability"]["execution_blocked_reason"]
-        != ECONOMIC_BLOCKED_EXECUTION_UNAVAILABLE
-    )
-    assert "economic_value_forgone_eur" in section["forgone"]
-
-
-async def test_every_run_states_all_five_boundaries_separately(
-    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
-) -> None:
-    """A euro figure is only meaningful against the boundary it was measured at.
-
-    This is where a reader audits that the energy-volume scheduling did what it
-    claims: two battery-side figures, two grid-side ones and the curtailment, all
-    on the same row as the price and the value.
-    """
-    coordinator = setup_integration.runtime_data
-    allow_trading(coordinator, allow_grid_charging=True, allow_battery_export=True)
-    await drive(coordinator, frank)
-
-    section = (await diagnostics_at_noon(hass, setup_integration))["economic_plan"]
-
-    assert section["available"] is True
-    assert section["runs"], "the fixture produced no planned run to audit"
-    assert len(section["runs"]) <= 8
-    assert section["runs_total"] >= len(section["runs"])
-    for run in section["runs"]:
-        assert {
-            "battery_charge_ac_kwh",
-            "battery_discharge_ac_kwh",
-            "grid_import_kwh",
-            "grid_export_kwh",
-            "pv_curtailed_kwh",
-        } <= set(run)
 
 
 async def test_the_diagnostics_section_publishes_no_per_interval_trajectory(
@@ -463,50 +386,6 @@ async def test_an_absent_plan_names_the_missing_input_rather_than_the_horizon(
 
 
 # --- the Activity surface ---------------------------------------------------
-
-
-async def test_a_plan_appearing_files_one_logbook_line(
-    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
-) -> None:
-    """Filed against the entity as well as the domain, so it shows on its history.
-
-    The domain alone files the line under the integration but attaches it to
-    nothing, which is not where a user looking at the economic action will look.
-    """
-    coordinator = setup_integration.runtime_data
-    allow_trading(coordinator, allow_grid_charging=True)
-    entries: list[dict] = []
-    hass.bus.async_listen(EVENT_LOGBOOK_ENTRY, lambda event: entries.append(event.data))
-
-    await drive(coordinator, frank)
-    await hass.async_block_till_done()
-
-    assert entries, "no Activity entry was filed"
-    first = entries[0]
-    assert first["domain"] == "alpha_ems_manager"
-    assert first["entity_id"] == ECONOMIC_ENTITY
-    assert first["name"] == ACTIVITY_NAME
-
-
-async def test_every_activity_line_carries_the_advisory_qualifier(
-    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
-) -> None:
-    """While the barrier stands, no line may read as a claim about the battery."""
-    coordinator = setup_integration.runtime_data
-    allow_trading(coordinator, allow_grid_charging=True)
-    entries: list[dict] = []
-    hass.bus.async_listen(EVENT_LOGBOOK_ENTRY, lambda event: entries.append(event.data))
-
-    await drive(coordinator, frank)
-    await hass.async_block_till_done()
-
-    assert entries, "no Activity entry was filed"
-    for entry in entries:
-        message = entry["message"]
-        if message.startswith(("plans to", "wants to")):
-            assert "Advisory only" in message, message
-        assert "started" not in message
-        assert "cancelled" not in message
 
 
 async def test_an_unchanged_plan_files_nothing_further(

@@ -49,13 +49,7 @@ from custom_components.alpha_ems_manager.const import (
     ECONOMIC_BUCKET_KWH,
     ECONOMIC_UNAVAILABLE_HORIZON_EMPTY,
 )
-from custom_components.alpha_ems_manager.economic import (
-    PhysicsTable,
-    build_horizon,
-    build_physics_table,
-    hold_cost,
-    solve,
-)
+from custom_components.alpha_ems_manager.economic import (PhysicsTable, build_horizon, build_physics_table, hold_cost, solve)
 from custom_components.alpha_ems_manager.economic_snapshot import (
     EconomicHorizon,
     EconomicPlan,

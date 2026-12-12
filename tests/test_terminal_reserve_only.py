@@ -41,22 +41,16 @@ takes a flat reserve array.
 
 from __future__ import annotations
 
-import inspect
 import itertools
 import math
 
 import pytest
 
-from custom_components.alpha_ems_manager import coordinator as coordinator_module
 from custom_components.alpha_ems_manager.const import (
     ECONOMIC_ACTION_DISCHARGE,
     ECONOMIC_ACTION_EXPORT,
 )
-from custom_components.alpha_ems_manager.economic import (
-    build_horizon,
-    build_outcome,
-    solve,
-)
+from custom_components.alpha_ems_manager.economic import (build_horizon, build_outcome, solve)
 from custom_components.alpha_ems_manager.economic_snapshot import IntervalPrice
 from custom_components.alpha_ems_manager.reserve import build_reserve
 from custom_components.alpha_ems_manager.simulation import IntervalDemand
@@ -445,49 +439,9 @@ def test_a_published_tomorrow_changes_nothing_about_the_floor() -> None:
         assert plan.terminal_floor_kwh <= FLOOR + 1e-9
 
 
-def test_an_absent_tomorrow_invents_no_price_and_reads_no_clock() -> None:
-    """Unpriced intervals stay unpriced, and nothing consults the time of day.
-
-    The horizon truncates at the prices while the reserve keeps its longer
-    physical forecast -- which is exactly how a post-horizon requirement exists
-    without a price for it.
-    """
-    production, price, demand = world(pv_total=30.0, load=0.15, tail=1.20)
-    horizon = horizon_from(production, price, demand, step=80, priced_end=96)
-
-    assert horizon.limited_by == "prices"
-    assert horizon.intervals == 96 - 81
-    # The requirement at the boundary comes from beyond it, with no price.
-    assert horizon.planning_reserve_kwh[-1] > FLOOR + 3.0
-
-    source = inspect.getsource(
-        coordinator_module.AlphaEmsCoordinator._async_economic_outcome
-    )
-    for forbidden in ("13:", "publish", "hour ==", "utcnow"):
-        assert forbidden not in source
-
-
 # ===========================================================================
 # the caller contract
 # ===========================================================================
-
-
-def test_the_coordinator_asks_for_the_configured_floor_and_nothing_else() -> None:
-    """**Where the fix actually lives.**
-
-    ``solve`` still accepts a terminal floor, and given the idle endpoint it will
-    still enforce one -- the reachability clamp is a guard, not a policy. What
-    changed is what the coordinator supplies. This pins that, because a future
-    caller passing ``plan.reference.end_energy_kwh`` again would restore the whole
-    defect without touching the solver.
-    """
-    source = inspect.getsource(
-        coordinator_module.AlphaEmsCoordinator._async_economic_outcome
-    )
-
-    assert "terminal = floor_energy" in source
-    assert "reference.end_energy_kwh" not in source
-    assert "plan.state.energy_kwh\n            if plan.reference" not in source
 
 
 def test_the_binding_flag_reports_the_configured_floor_and_not_the_reserve() -> None:

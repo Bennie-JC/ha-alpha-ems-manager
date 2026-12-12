@@ -5582,3 +5582,10 @@ DEFAULT_OWN_PRICE_SOURCE_ORDER: Final = (
 )
 DEFAULT_PRICE_RETENTION_DAYS: Final = 400
 MAX_PRICE_RETENTION_DAYS: Final = 3650
+
+# Internal rollback switch for the storage migration (not an option, no config
+# flow field, no translation). While on, a finalized day and the runtime fields
+# are also written to the old ``.learning`` after the new-store write. It stays
+# off in this release: the new stores are passive and nothing calls the dual
+# write helper yet.
+STORAGE_LAYOUT_COMPAT: Final = False

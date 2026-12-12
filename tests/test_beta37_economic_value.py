@@ -390,7 +390,7 @@ def test_the_marginal_value_is_read_from_the_head_run_state_row() -> None:
     -- at the reference state rows 0 and 1 are identical, so a test there proves
     nothing about which row was read.
     """
-    from custom_components.alpha_ems_manager.economic import RUN_STATE_DISCHARGE
+    from custom_components.alpha_ems_manager.economic import (RUN_STATE_DISCHARGE)
 
     # **5.8 kWh, not the reference state, and the difference is the whole test.** At
     # the reference bucket the idle and discharge rows differ in *level* -- by the

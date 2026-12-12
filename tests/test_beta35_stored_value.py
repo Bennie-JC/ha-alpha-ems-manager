@@ -493,10 +493,7 @@ def test_a_running_campaign_is_not_abandoned_for_a_fee_it_already_paid() -> None
 
     *Mutation: force ``head_run_state`` back to idle and this fails.*
     """
-    from custom_components.alpha_ems_manager.economic import (
-        RUN_STATE_DISCHARGE,
-        RUN_STATE_IDLE,
-    )
+    from custom_components.alpha_ems_manager.economic import (RUN_STATE_DISCHARGE, RUN_STATE_IDLE)
 
     fresh = _hurdle_shape(gain=0.80, head_run_state=RUN_STATE_IDLE)
     running = _hurdle_shape(gain=0.80, head_run_state=RUN_STATE_DISCHARGE)
@@ -515,7 +512,7 @@ def test_starting_something_genuinely_new_still_pays_the_fee() -> None:
     cannot clear still suppresses it -- which is precisely the ``fresh`` plan
     above, and it is why the fix cannot be read as "export is now cheaper".
     """
-    from custom_components.alpha_ems_manager.economic import RUN_STATE_IDLE
+    from custom_components.alpha_ems_manager.economic import (RUN_STATE_IDLE)
 
     cheap = _hurdle_shape(gain=0.10, head_run_state=RUN_STATE_IDLE)
     dear = _hurdle_shape(gain=0.80, head_run_state=RUN_STATE_IDLE)
@@ -531,7 +528,7 @@ def test_seeding_the_head_cannot_conjure_a_trade_that_is_not_worth_taking() -> N
     nothing -- so the seed can only ever remove a double charge, never create a
     reason to trade.
     """
-    from custom_components.alpha_ems_manager.economic import RUN_STATE_DISCHARGE
+    from custom_components.alpha_ems_manager.economic import (RUN_STATE_DISCHARGE)
 
     flat = _hurdle_shape(
         gain=0.80,
@@ -540,30 +537,6 @@ def test_seeding_the_head_cannot_conjure_a_trade_that_is_not_worth_taking() -> N
     )
     assert flat.available
     assert flat.desired.planned_grid_export_kwh == pytest.approx(0.0, abs=1e-6)
-
-
-def test_the_head_run_state_is_read_from_physical_authority_only() -> None:
-    """Stage B may report what is running. It may not report what it would prefer.
-
-    ``_head_run_state`` returns idle unless there is an admitted open row *and* a
-    record naming the run that armed it -- so an unowned, unadmitted or merely
-    intended direction contributes nothing, which is what keeps this a measurement
-    rather than an opinion.
-    """
-    import inspect
-
-    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
-
-    source = inspect.getsource(AlphaEmsCoordinator._head_run_state)
-    body = source.split('"""')[-1]
-
-    # Read from the executing row and the persisted claim, and from nothing else.
-    assert "self._quarter" in body
-    assert "self._plan" in body
-    assert "_owned_run_id" in body
-    # No price, no plan preference, no Stage-A run anywhere in it.
-    for forbidden in ("price", "cost_eur", "desired", "outcome"):
-        assert forbidden not in body, forbidden
 
 
 def test_the_flat_terminal_liquidates_the_pack_and_the_new_one_does_not() -> None:

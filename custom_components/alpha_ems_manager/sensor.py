@@ -77,11 +77,8 @@ from .activity import (
     ActivityEntry,
     ActivityState,
     ExecutionView,
-    PlannedRun,
-    RunContent,
     RunIdentity,
     TerminalView,
-    category_of,
     direction_of,
     logbook_payload,
     next_activity,
@@ -109,7 +106,6 @@ from .const import (
     ECONOMIC_BLOCKED_EXECUTION_UNAVAILABLE,
     ECONOMIC_CHARGE_SOURCE_MIXED,
     ECONOMIC_CHARGE_SOURCE_NONE,
-    ECONOMIC_DIRECTION_CHARGE,
     ECONOMIC_EUR_PRECISION,
     EXECUTION_INTENT_GRID_CHARGE,
     EXECUTION_INTENT_NET_EXPORT,
@@ -165,7 +161,6 @@ from .const import (
     SENSOR_SOLAR_POWER,
 )
 from .coordinator import AlphaEmsCoordinator, grid_purchase_blocks
-from .economic_snapshot import IMPLEMENTED_ACTIONS, EconomicOutcome
 from .ems.execution.translate import (
     ACTION_CHARGE,
     ACTION_CURTAIL,
@@ -778,12 +773,6 @@ def _dynamic_reserve_value(coordinator: AlphaEmsCoordinator) -> float | None:
     return _round(required, BATTERY_KWH_PRECISION)
 
 
-def _economic_outcome(coordinator: AlphaEmsCoordinator) -> EconomicOutcome | None:
-    """Return this refresh's economic plan, or ``None``."""
-    outcome = (coordinator.data or {}).get("economic")
-    return outcome if isinstance(outcome, EconomicOutcome) else None
-
-
 def _executing_view(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Return what Stage B is acting on right now, or an empty mapping.
 
@@ -938,11 +927,7 @@ def _economic_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
             _executing_action(view) if view else _lp_current_row_action(coordinator)
         )
         return action if action in ECONOMIC_ACTION_OPTIONS else None
-    outcome = _economic_outcome(coordinator)
-    if outcome is None or not outcome.available:
-        return None
-    action = _executing_action(_executing_view(coordinator))
-    return action if action in ECONOMIC_ACTION_OPTIONS else None
+    return None
 
 
 def _economic_action_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
@@ -958,8 +943,7 @@ def _economic_action_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, A
     """
     meta = _plan_meta(coordinator)
     lp_active = coordinator.lp_plan_view() is not None
-    outcome = _economic_outcome(coordinator)
-    if not lp_active and (outcome is None or not outcome.available):
+    if not lp_active:
         return {
             "execution_blocked_reason": ECONOMIC_BLOCKED_EXECUTION_UNAVAILABLE,
             **meta,
@@ -975,45 +959,10 @@ def _economic_action_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, A
         "realised_kwh": _round(view.get("realised_kwh"), BATTERY_KWH_PRECISION),
         "power_kw": _round(view.get("power_kw"), BATTERY_KW_PRECISION),
         "started_at": view.get("started_at"),
-        "capability_action": None if lp_active else outcome.capability_action,
+        "capability_action": None,
         "execution_blocked_reason": _economic_blocked_reason(coordinator),
         **meta,
     }
-
-
-def _economic_run_instant(coordinator: AlphaEmsCoordinator, index: int) -> Any:
-    """Return the local instant a horizon index opens at, or ``None``."""
-    plan = _plan(coordinator)
-    if plan is None or plan.target_day is None or plan.forecast is None:
-        return None
-    return _economic_instant(
-        plan.target_day,
-        index,
-        _today_interval_count(plan),
-        dt_util.get_default_time_zone(),
-    )
-
-
-def _upcoming_target(coordinator: AlphaEmsCoordinator, run: Any) -> dict[str, Any]:
-    """Return the published execution target that describes ``run``.
-
-    Matched on the window's opening instant against
-    :attr:`AlphaEmsCoordinator.execution_targets` rather than rebuilt here. The
-    campaign identity is derived from a calendar the optimizer deliberately does
-    not have, and there must go on being exactly one place that owns that
-    conversion -- a second implementation living in a sensor is how two surfaces
-    come to disagree about which campaign a run belongs to.
-    """
-    if run is None:
-        return {}
-    start = _economic_run_instant(coordinator, run.start_index)
-    if start is None:
-        return {}
-    stamp = start.isoformat()
-    for target in coordinator.execution_targets or ():
-        if target.get("window_start") == stamp:
-            return target
-    return {}
 
 
 _LP_INTENT_ACTION = {
@@ -1027,44 +976,6 @@ def _plan_meta(coordinator: AlphaEmsCoordinator) -> dict[str, str]:
     if coordinator.lp_plan_view() is not None:
         return {"plan_source": PLAN_SOURCE_LP, "basis": PLAN_BASIS_LP}
     return {"plan_source": PLAN_SOURCE_DP, "basis": PLAN_BASIS_DP}
-
-
-def _next_planned_run(coordinator: AlphaEmsCoordinator) -> tuple[Any, dict[str, Any]]:
-    """Return the nearest run that has not started, and its published target.
-
-    **Two corrections, and they pull in opposite directions. beta.35.**
-
-    *It must not skip the nearest one.* beta.34 used ``upcoming_run``, which takes
-    the first run with ``start_index > head``. But the head is ``elapsed + 1`` --
-    it is the **next** interval, not the one in progress -- so a run beginning *at*
-    the head has not started either; it begins within fifteen minutes and it is
-    precisely the next planned action. Skipping it is why the entity read
-    ``charge`` at 19:30 while a Sell was about to start at 19:45: the Sell was the
-    run at the head, and the reading jumped over it to tomorrow's refill.
-
-    *It must not point at what is already running.* Once that Sell starts, its
-    remaining rows can still appear in the plan, and naming them would make "next"
-    mean "now". Excluded by campaign identity rather than by index, because the
-    identity is the thing that survives the head advancing.
-
-    Returns ``(None, {})`` when nothing is planned ahead.
-    """
-    outcome = _economic_outcome(coordinator)
-    if outcome is None or not outcome.available:
-        return None, {}
-    plan = outcome.desired
-    if not plan.intervals:
-        return None, {}
-    head = plan.intervals[0].index
-    executing = _executing_view(coordinator).get("campaign_id")
-    for run in plan.runs:
-        if run.start_index < head:
-            continue
-        target = _upcoming_target(coordinator, run)
-        if executing is not None and target.get("campaign_id") == executing:
-            continue
-        return run, target
-    return None, {}
 
 
 def _lp_next_target(
@@ -1475,101 +1386,6 @@ def _upcoming_campaigns(
     return upcoming[:MAX_UPCOMING_CAMPAIGNS_PUBLISHED]
 
 
-def _planned_runs(coordinator: AlphaEmsCoordinator) -> tuple[PlannedRun, ...]:
-    """Return every planned run with its instants resolved to absolute time.
-
-    This is the boundary where the calendar lives. The optimizer indexes a
-    continuous chronological run through today and on into tomorrow; only here is
-    the civil day and its real length -- 92, 96 or 100 intervals -- available to
-    turn an index into an instant. Handing ``activity`` plain instants is what
-    lets the whole announcement policy be exercised against values, with no plan
-    and no clock.
-
-    Every run is offered, not just the published one. The announcement policy
-    decides which is imminent; that is not a decision this function should
-    pre-empt by only showing it the first.
-    """
-    outcome = _economic_outcome(coordinator)
-    if outcome is None or not outcome.available:
-        return ()
-    plan = _plan(coordinator)
-    if plan is None or plan.target_day is None or plan.forecast is None:
-        return ()
-    count = _today_interval_count(plan)
-    if count <= 0:
-        return ()
-
-    tz = dt_util.get_default_time_zone()
-    # **Per run, computed inside the loop.** This was a single plan-wide verdict
-    # stamped onto every run, so a charge the capability solve executes perfectly
-    # well was labelled refused by a comparison it was never part of. A run whose
-    # own direction has an actuator is not refused, whatever the plan-level
-    # comparison concluded about some other run.
-    # **Campaigns, not label slices, since beta.32.** ``runs_from`` splits on the
-    # action label, and the label flips between ``discharge`` and ``export`` as
-    # house load rises and falls beneath one physical discharge -- so on the live
-    # 17:45 horizon the DP charged three switching fees and this loop produced
-    # fifteen announcements. Fifteen Planned lines, fifteen cancellations, for
-    # three decisions. Grouping on the DP's own run state reproduces exactly the
-    # transitions the fee was charged against.
-    #
-    # The economic runs are still published in diagnostics: the label slices remain
-    # the honest per-interval record. What changed is what gets *announced*.
-    runs: list[PlannedRun] = []
-    for run in outcome.desired.campaigns:
-        start = _economic_instant(plan.target_day, run.start_index, count, tz)
-        end = _economic_instant(plan.target_day, run.end_index + 1, count, tz)
-        if start is None or end is None:
-            continue
-        # **A campaign that sells nothing is not a Sell**, and the objective is
-        # what says so: a discharge campaign whose segments are all ``serve_load``
-        # has a meter objective of zero. It is self-consumption, which is inverter
-        # behaviour and not an event.
-        objective = run.objective_kwh
-        if not run.sell_announcement_material:
-            continue
-        action = _campaign_action(run)
-        category = category_of(
-            action,
-            # One category per campaign, decided by whether it sells. Derived from
-            # the label, this flipped mid-campaign and split one lifecycle in two.
-            sells=objective > 0.0,
-        )
-        executable = _campaign_action(run) in IMPLEMENTED_ACTIONS
-        runs.append(
-            PlannedRun(
-                identity=RunIdentity(
-                    direction=direction_of(action),
-                    start_utc=dt_util.as_utc(start),
-                ),
-                content=RunContent(
-                    category=category,
-                    # **The campaign's objective, at the boundary it is paid at**:
-                    # the meter for a sale, the battery for a purchase. beta.31
-                    # announced a battery figure and then tracked a meter one.
-                    energy_kwh=objective,
-                    end_utc=dt_util.as_utc(end),
-                    window=f"{start:%H:%M}-{end:%H:%M}",
-                    executable=executable,
-                ),
-            )
-        )
-    return tuple(runs)
-
-
-def _campaign_action(campaign: Any) -> str:
-    """Return the action label one campaign's direction implies.
-
-    A campaign is a *direction*, which is the DP's own unit; the action labels are
-    the slices inside it. A discharge campaign is labelled ``export`` because that
-    is the action an actuator would have to perform for the part of it that has an
-    objective -- the ``serve_load`` part needs no actuator and emits nothing.
-    """
-    if campaign.direction == ECONOMIC_DIRECTION_CHARGE:
-        return ECONOMIC_ACTION_CHARGE
-    return ECONOMIC_ACTION_EXPORT
-
-
 def _economic_activity(
     coordinator: AlphaEmsCoordinator, previous: ActivityState | None
 ) -> ActivityEntry | None:
@@ -1590,7 +1406,7 @@ def _economic_activity(
         return None
     return next_activity(
         previous=previous,
-        runs=_planned_runs(coordinator),
+        runs=(),
         now=dt_util.as_utc(issued),
         execution=_execution_view(coordinator),
         shadow=coordinator.control_mode != CONTROL_MODE_ACTIVE,
@@ -2100,7 +1916,7 @@ def _economic_value_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
         "basis": ACCOUNTING_BASIS_LP if lp_ledger else _ECONOMIC_VALUE_BASIS,
         "plan_source": PLAN_SOURCE_LP if lp_ledger else PLAN_SOURCE_DP,
     }
-    if not payload.get("available"):
+    if not payload.get("available") and not lp_ledger:
         attributes["unavailable_reason"] = payload.get("unavailable_reason")
         return attributes
     accounting = payload.get("today_accounting")

@@ -227,6 +227,50 @@ a fabricated zero.
 
 ## Plan and execution
 
+### Where each planning value comes from
+
+The LP plan (`ems_lp`) is the only optimizer. Every planning sensor below is sourced
+from the LP plan or from the LP ledger. Two attributes say which:
+
+- `plan_source` — always `lp`.
+- `basis` — `lp_plan` when the value is read from the current LP plan, `lp_ledger` when
+  it is read from the LP ledger of realised results.
+
+The former `dp`, `dp_plan` and `dp_ledger` values are retired in beta.60.
+
+| Sensor key | Attributes | Source |
+|---|---|---|
+| `next_planned_action` | `plan_source`, `basis` (`lp` / `lp_plan`), `starts_at`, `ends_at` | LP plan |
+| `battery_planned_power` | `plan_source`, `basis`, `sign_convention` (`lp` / `lp_plan`) | LP plan, current step |
+| `economic_action` | `plan_source`, `basis` (`lp` / `lp_plan`) | LP plan |
+| `economic_value` | `plan_source`, `basis` (`lp` / `lp_ledger`), `realised_export_value_eur`, `realised_self_consumption_value_eur`, `realised_energy_value_eur` | LP ledger |
+| `battery_roi` (entity `battery_return`) | `plan_source`, `basis` (`lp` / `lp_ledger`), `lp_sealed_days`, `lp_incomplete_days`, `daily_delta_eur` | LP ledger, sealed days only |
+| `minimum_soc_forecast` | `plan_source`, `basis` (`lp` / `lp_plan`), `reason`, `minutes_until` | LP plan; `reason` is the plan's reserve-floor reason |
+| `lp_plan_series` | `plan_source`, `basis` (`lp` / `lp_plan`), `quarters`, `step_minutes`, `battery_kw_sign` | LP plan, whole horizon |
+| `expected_house_load_today` | `plan_source`, `basis` (`lp` / `lp_plan`), `lp_house_load_kw`, `lp_house_load_total_kwh` | LP plan load series |
+| `expected_house_load_tomorrow` | `plan_source`, `basis` (`lp` / `lp_plan`), `lp_house_load_kw`, `lp_house_load_total_kwh` | LP plan load series |
+| `dynamic_battery_reserve` | no plan_source; own `basis` (not an LP value), `required_reserve_raw_percent` | Reserve calculation, not plan-sourced |
+
+Notes:
+
+- **`battery_kw` sign.** In the `quarters` of `lp_plan_series`, `battery_kw` is positive
+  when the battery charges and negative when it discharges. It is the AC energy of the
+  step (charge minus discharge, kWh) divided by the step length in hours. The same
+  convention applies to `planned_power_kw` on `battery_planned_power`; it is the plan's
+  own and is unrelated to the configured `battery_power_sign`.
+- **`quarters`** is a list with one entry per LP step over the full solver horizon, with
+  `start`, `soc_pct`, `soc_kwh`, `battery_kw`, `house_load_kw`, `pv_kw`, `import_kw`,
+  `export_kw`, `import_price`, `export_price` and `action`. It is not recorded in the
+  history database.
+- **Instants** such as `start` use a single ISO-8601 UTC format.
+- **`reason`** on `minimum_soc_forecast` is the reserve-floor reason of the plan
+  projection.
+- **`incomplete_minutes`** on the net-return sensors counts the minutes of a day for
+  which the ledger lacks data.
+- **`daily_delta_eur`** lists the newest sealed days as `date`, `delta_eur`, `sealed`.
+- **`required_reserve_raw_percent`** on `dynamic_battery_reserve` is the required reserve
+  before it is capped at 100 %.
+
 ### Economic Action
 
 `sensor.alpha_ems_economic_action` — `charge` · `export` · `safety_buy` · `mixed_buy` ·

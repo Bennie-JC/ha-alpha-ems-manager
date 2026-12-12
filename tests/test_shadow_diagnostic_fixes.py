@@ -444,12 +444,7 @@ def test_the_reserve_alignment_survives_a_horizon_that_does_not_start_at_zero() 
     answer, so the assertion has something to fail on.
     """
     from custom_components.alpha_ems_manager.battery import build_limits
-    from custom_components.alpha_ems_manager.economic import (
-        build_horizon,
-        build_outcome,
-        build_physics_table,
-        select_bucket_kwh,
-    )
+    from custom_components.alpha_ems_manager.economic import (build_horizon, build_outcome, build_physics_table, select_bucket_kwh)
     from custom_components.alpha_ems_manager.economic_snapshot import (
         IntervalPrice,
         economic_as_dict,

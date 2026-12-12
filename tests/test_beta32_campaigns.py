@@ -203,7 +203,7 @@ def test_a_charge_below_the_actuator_resolution_is_not_announceable() -> None:
     nothing to tell a person about. This is *not* a second economic Buy gate --
     the optimiser's decision is not second-guessed, only its executability.
     """
-    from custom_components.alpha_ems_manager.economic import campaigns_from
+    from custom_components.alpha_ems_manager.economic import (campaigns_from)
     from custom_components.alpha_ems_manager.economic_snapshot import EconomicInterval
 
     tiny = EconomicInterval(
@@ -238,7 +238,7 @@ def test_a_sell_artefact_below_the_trade_gain_is_not_announceable() -> None:
     charged it. Constructed, because the deadband now removes most of these at
     source -- which is the point of doing Phase A first.
     """
-    from custom_components.alpha_ems_manager.economic import campaigns_from
+    from custom_components.alpha_ems_manager.economic import (campaigns_from)
     from custom_components.alpha_ems_manager.economic_snapshot import EconomicInterval
 
     thin = EconomicInterval(

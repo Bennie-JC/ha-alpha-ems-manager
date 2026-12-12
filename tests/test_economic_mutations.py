@@ -62,13 +62,8 @@ from custom_components.alpha_ems_manager.const import (
     ECONOMIC_GAP_NO_PRIMITIVE,
     ECONOMIC_GAP_NONE,
 )
-from custom_components.alpha_ems_manager.economic import (
-    build_horizon,
-    build_physics_table,
-    hold_cost,
-    select_bucket_kwh,
-)
-from custom_components.alpha_ems_manager.economic import solve as economic_solve
+from custom_components.alpha_ems_manager.economic import (build_horizon, build_physics_table, hold_cost, select_bucket_kwh)
+from custom_components.alpha_ems_manager.economic import (solve as economic_solve)
 from custom_components.alpha_ems_manager.economic_snapshot import (
     IntervalPrice,
     economic_as_dict,
@@ -995,11 +990,7 @@ def test_letting_absorption_reset_a_charge_run_is_caught() -> None:
     second campaign and paid ``minimum_trade_gain_eur`` again. One decision, two
     fees, on any partly-sunny cheap afternoon.
     """
-    from custom_components.alpha_ems_manager.economic import (
-        _RUN_ABSORB,
-        _RUN_CHARGE,
-        _resolved_run_state,
-    )
+    from custom_components.alpha_ems_manager.economic import (_RUN_ABSORB, _RUN_CHARGE, _resolved_run_state)
     from custom_components.alpha_ems_manager.economic_snapshot import _RUN_IDLE
 
     from .test_economic_model import reference_table
@@ -1043,11 +1034,7 @@ def test_letting_absorption_continue_a_discharge_run_is_caught() -> None:
     is a charge; letting it continue a discharge would claim the battery kept
     discharging while it charged, and would suppress the fee a real reversal owes.
     """
-    from custom_components.alpha_ems_manager.economic import (
-        _RUN_ABSORB,
-        _RUN_DISCHARGE,
-        _resolved_run_state,
-    )
+    from custom_components.alpha_ems_manager.economic import (_RUN_ABSORB, _RUN_DISCHARGE, _resolved_run_state)
     from custom_components.alpha_ems_manager.economic_snapshot import _RUN_IDLE
 
     assert _resolved_run_state(_RUN_ABSORB, _RUN_DISCHARGE) == _RUN_IDLE

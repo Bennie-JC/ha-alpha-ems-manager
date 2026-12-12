@@ -29,7 +29,7 @@ from custom_components.alpha_ems_manager.const import (
     CAP_FROZEN,
     ECONOMIC_ACTION_CHARGE,
 )
-from custom_components.alpha_ems_manager.economic import _safety_buy_runs, solve
+from custom_components.alpha_ems_manager.economic import (_safety_buy_runs, solve)
 from custom_components.alpha_ems_manager.economic_snapshot import IntervalPrice
 from custom_components.alpha_ems_manager.execution import (
     ForwardAuthorisation,

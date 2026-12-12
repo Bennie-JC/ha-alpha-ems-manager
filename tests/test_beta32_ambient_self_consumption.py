@@ -51,7 +51,7 @@ from custom_components.alpha_ems_manager.const import (
     COUNTERFACTUAL_IDLE_IMPORT,
     ECONOMIC_ACTION_EXPORT,
 )
-from custom_components.alpha_ems_manager.economic import _ac_by_delta
+from custom_components.alpha_ems_manager.economic import (_ac_by_delta)
 
 from .beta32_harness import FLOOR, LIMITS, flat, solve_shape
 

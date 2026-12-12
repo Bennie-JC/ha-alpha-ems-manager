@@ -210,3 +210,35 @@ def test_a_bare_coordinator_is_a_noop(spies):
 def test_malformed_terms_fall_back_to_the_plain_path(at):
     at(date(2027, 2, 1), _registry())
     assert resolve_supplier(_cfg(user_terms={"overrides": "x"})) is None
+
+
+async def test_bundled_registry_is_never_read_inside_the_event_loop(monkeypatch):
+    """Priming loads off the loop; afterwards resolving reads only the cache."""
+    import threading
+    from pathlib import Path
+
+    loop_thread = threading.get_ident()
+    real = Path.read_text
+    reads: list[int] = []
+
+    def spy(self, *a, **kw):
+        if self.name == "registry.json":
+            reads.append(threading.get_ident())
+        return real(self, *a, **kw)
+
+    class _Hass:
+        async def async_add_executor_job(self, func, *args):
+            import asyncio
+
+            return await asyncio.to_thread(func, *args)
+
+    monkeypatch.setattr(registry_notice, "_BUNDLED", None)
+    monkeypatch.setattr(Path, "read_text", spy)
+    with pytest.raises(OSError, match="not loaded"):
+        registry_notice._registry()  # unprimed: no disk read in the loop
+    assert reads == []
+    await registry_notice.async_prime_registry(_Hass())
+    assert len(reads) == 1 and reads[0] != loop_thread
+    registry_notice._registry()
+    await registry_notice.async_prime_registry(_Hass())
+    assert len(reads) == 1  # cached

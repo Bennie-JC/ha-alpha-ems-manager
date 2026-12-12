@@ -100,48 +100,6 @@ def test_the_carry_state_machine_still_reads_no_price() -> None:
     assert not (imported & forbidden), sorted(imported & forbidden)
 
 
-def test_the_new_accounting_helpers_reach_no_decision() -> None:
-    """The six coordinator helpers beta.39 adds, read for what they can call.
-
-    An import test alone would miss a helper reaching a decision through
-    ``self``. These are small enough to check by name, and small enough that
-    checking by name means something: a publishing helper that can admit a plan,
-    claim a dispatch, stop one or tear one down is not publish-only whatever its
-    docstring says.
-    """
-    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
-
-    forbidden = (
-        "_async_send_locked",
-        "_async_stop_dispatch",
-        "_async_dispatch",
-        "_abandon_execution",
-        "_claim_authority",
-        "_clear_execution_record",
-        "admit_plan",
-        "carry_forward",
-        "solve_economic",
-        "build_physics_table",
-    )
-    for name in (
-        "_today_accounting",
-        "_remaining_expected_eur",
-        "_forecast_revaluation_eur",
-        "_open_quarter_value_eur",
-        "_note_opening_valuation",
-        "_settle_execution_payload",
-    ):
-        source = inspect.getsource(getattr(AlphaEmsCoordinator, name))
-        # **The docstring is stripped first.** These functions explain themselves
-        # by naming the sites they were separated from -- ``_async_dispatch`` is
-        # the whole reason ``_settle_execution_payload`` exists -- and a check
-        # that could not tell prose from a call would force the explanation out
-        # of the code, which is the wrong trade.
-        body = source[source.index('"""', source.index('"""') + 3) + 3 :]
-        for symbol in forbidden:
-            assert symbol not in body, (name, symbol)
-
-
 def test_the_lifecycle_helpers_name_no_price() -> None:
     """The projection decides a diagnostics string, not an economic question."""
     tree = ast.parse((PACKAGE / "coordinator.py").read_text(encoding="utf-8"))

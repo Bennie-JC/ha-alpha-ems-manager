@@ -24,12 +24,7 @@ from custom_components.alpha_ems_manager.const import (
     MAX_ECONOMIC_RUN_INTERVALS_REPORTED,
     MAX_ECONOMIC_RUNS_REPORTED,
 )
-from custom_components.alpha_ems_manager.economic import (
-    build_horizon,
-    build_outcome,
-    build_physics_table,
-    select_bucket_kwh,
-)
+from custom_components.alpha_ems_manager.economic import (build_horizon, build_outcome, build_physics_table, select_bucket_kwh)
 from custom_components.alpha_ems_manager.economic_snapshot import (
     IntervalPrice,
     economic_as_dict,

@@ -15,7 +15,6 @@ import asyncio
 import hashlib
 import logging
 import math
-import time
 from collections import deque
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
@@ -79,22 +78,11 @@ from .alphaess_device import (
     plan_release_marker,
 )
 from .api import load_forecast_from
-from .battery import INTERVAL_HOURS, BatteryLimits, sanitize_soc_percent
+from .battery import INTERVAL_HOURS, sanitize_soc_percent
 from .battery_owner import BatteryOwner
 from .confidence import ConfidenceBreakdown, compute_confidence
 from .const import (
     ACCOUNTING_BASIS_LP,
-    ACCOUNTING_OPENING_ENERGY_TOLERANCE_KWH,
-    ACCOUNTING_UNAVAILABLE_AVOIDANCE_BASIS,
-    ACCOUNTING_UNAVAILABLE_HORIZON_SHORT_OF_MIDNIGHT,
-    ACCOUNTING_UNAVAILABLE_NO_DAY_RECORD,
-    ACCOUNTING_UNAVAILABLE_NO_OPEN_QUARTER_MEASUREMENT,
-    ACCOUNTING_UNAVAILABLE_NO_OPENING_VALUATION,
-    ACCOUNTING_UNAVAILABLE_NO_PLAN,
-    ACCOUNTING_UNAVAILABLE_NO_POSITION_VALUE,
-    ACCOUNTING_UNAVAILABLE_NO_STORED_PRICES,
-    ACCOUNTING_UNAVAILABLE_OPENING_ENERGY_MISMATCH,
-    ACCOUNTING_UNAVAILABLE_VALUATION_REFERENCE_MOVED,
     ACTION_DISCHARGE,
     AMBIENT_SELF_CONSUMPTION_NO_SUPPRESSING_FEATURE,
     AMBIENT_SELF_CONSUMPTION_PEAK_SHAVING,
@@ -109,7 +97,6 @@ from .const import (
     AUTHORITY_BASIS_ADMITTED_PLAN,
     AUTHORITY_BASIS_CARRIED_RUN,
     AUTHORITY_BASIS_NONE,
-    AVOIDANCE_BASIS_NO_BATTERY,
     BATTERY_MAX_SOC_PERCENT,
     BATTERY_OWNER_EXTERNAL,
     BATTERY_OWNER_MANUAL,
@@ -131,8 +118,6 @@ from .const import (
     CAMPAIGN_UNREACHABLE_WINDOW,
     CAP_NONE,
     CLAIM_SCHEMA_VERSION,
-    COMPARATOR_MODEL_AMBIENT_ABSORB_ONLY,
-    COMPARATOR_MODEL_AMBIENT_WALK,
     CONF_ALLOW_BATTERY_EXPORT,
     CONF_ALLOW_GRID_CHARGING,
     CONF_BATTERY_CAPACITY_KWH,
@@ -186,7 +171,6 @@ from .const import (
     CONF_TARIFF_RULES_FROM,
     CONF_USE_PV_FORECAST,
     CONF_USER_TERMS,
-    CONTROL_EXECUTABLE_ACTIONS,
     CONTROL_EXECUTION_AVAILABLE,
     CONTROL_HORIZON_MINUTES,
     CONTROL_LIVE_DISPATCH_INTENTS,
@@ -195,7 +179,6 @@ from .const import (
     CONTROL_MODE_ACTIVE,
     CONTROL_MODE_OFF,
     CONTROL_MODE_OPTIONS,
-    CONTROL_MODE_SHADOW,
     CONTROL_REFUSE_MARKER_NOT_VERIFIED,
     CONTROL_REFUSE_NO_CLAIMABLE_RUN,
     CONTROL_REFUSE_STOP_NOT_VERIFIED,
@@ -228,16 +211,11 @@ from .const import (
     DISPATCH_POWER_DEADBAND_KW,
     DOMAIN,  # noqa: F401  (patched by tests)
     ECONOMIC_ACTION_CHARGE,
-    ECONOMIC_ACTION_CURTAIL,
-    ECONOMIC_ACTION_EXPORT,
     ECONOMIC_ACTION_MIXED_BUY,
     ECONOMIC_ANNOUNCE_LEAD_MINUTES,
     ECONOMIC_BLOCKED_ACTION_NOT_EXECUTABLE,
     ECONOMIC_BLOCKED_EXECUTION_UNAVAILABLE,
-    ECONOMIC_BLOCKED_EXPORT_NOT_PERMITTED,
     ECONOMIC_BLOCKED_MODE_NOT_ACTIVE,
-    ECONOMIC_BLOCKED_NO_PRIMITIVE_CURTAIL,
-    ECONOMIC_BLOCKED_NONE,
     ECONOMIC_BLOCKED_NOT_ENABLED,
     EV_ABSENCE_GRACE_REFRESHES,
     EVENT_CAMPAIGN_LIFECYCLE,
@@ -263,16 +241,11 @@ from .const import (
     EXECUTION_STOP_SWITCHED_OFF,
     EXECUTION_STOP_TIMER_NOT_REFRESHED,
     EXECUTION_STOP_WINDOW_ENDED,
-    EXECUTION_TARGET_STALE_MINUTES,
     EXECUTION_VERIFY_DISPATCH_INACTIVE,
     EXECUTION_VERIFY_DISPATCH_SETPOINT,
     EXECUTION_VERIFY_MARKER_ON,
     EXECUTION_VERIFY_NO_FAMILY_ACTIVE,
     EXECUTION_WITHDRAWAL_STOP_REASONS,
-    HEADROOM_REASON_CONSTRAINED,
-    HEADROOM_REASON_NO_CEILING,
-    HEADROOM_REASON_NO_LANDING_ENERGY,
-    HEADROOM_REASON_NO_LATER_ABSORPTION,
     HOLD_REASON_QUARTER_SATISFIED,
     HOLD_REASON_RATE_BELOW_RESOLUTION,
     HOLD_WRITE_FAILURE_LIMIT,
@@ -314,7 +287,6 @@ from .const import (
     LOG_THROTTLE_SECONDS,
     MAX_ABORTED_CAMPAIGNS_REMEMBERED,
     MAX_ARM_MEASUREMENTS_REPORTED,
-    MAX_ARM_PLAN_ENTRIES_PUBLISHED,
     MAX_CATCHUP_SECONDS,
     MAX_COMPLETED_QUARTERS_REPORTED,
     MAX_CONTROL_EVENTS_REPORTED,
@@ -405,7 +377,6 @@ from .const import (
     REASON_VOCABULARY_QUARTER_COMPLETION,
     REASON_VOCABULARY_RUN_STOP,
     REFUSE_MODE_NOT_ACTIVE,
-    REFUSED_RUN_VALUE_BASIS,
     RETENTION_GATE_NO_PV,
     ROI_MIN_SAMPLE_DAYS,
     ROI_PAYBACK_UNAVAILABLE_INSUFFICIENT_HISTORY,
@@ -463,36 +434,8 @@ from .dispatch import (
     tick_energy_cap_kw,
 )
 from .dispatch import decide as decide_setpoint
-from .economic import (
-    RUN_STATE_IDLE,
-    build_horizon,
-    build_outcome,
-    build_physics_table,
-    campaign_identity,
-    campaign_instance_identity,
-    day_block_for,
-    desired_grid_kw_at,
-    edge_creditable_energy_kwh,
-    floor_reached_index,
-    post_horizon_window,
-    run_state_for_intent,
-    select_bucket_kwh,
-    start_energy_at_index,
-)
-from .economic_evidence_store import async_record_economic_evidence
-from .economic_snapshot import (
-    EconomicOutcome,
-    ForecastRisk,
-    IntervalPrice,
-    RetentionGate,
-    TerminalValue,
-    actionable_intervals,
-    bucket_at_or_below_kwh,
-    economic_value_summary,
-    edge_value_eur_per_kwh,
-    execution_revision,
-    execution_target,
-)
+from .economic_snapshot import (economic_value_summary)
+from .economic import (campaign_instance_identity, floor_reached_index, start_energy_at_index)
 from .ems.execution.external_writes import ExternalWriteTracker
 from .ems.forecast.battery_learn import BatteryEstimate
 from .ems.forecast.load import (
@@ -661,20 +604,13 @@ from .quarter import (
     sanitize_pv_w,
 )
 from .realized import (
-    closing_inventory_kwh,
-    day_accounting,
-    day_partition,
-    open_quarter_value_eur,
-    opening_inventory_kwh,
     realized_window,
     soc_series_to_energy,
 )
 from .reserve import (
     ReserveProjection,
-    build_reserve_reachable,
     build_reserve_snapshot,
     fingerprint_battery_config,
-    uncertainty_margin,
 )
 from .safety import (
     ControlContext,
@@ -691,7 +627,6 @@ from .safety import (
     evaluate,
     safe_discharge_power_kw,
 )
-from .simulation import IntervalDemand
 from .soc_coherence import SocCoherenceMonitor
 from .solcast_source import SolcastCapability, SolcastFacts, read_facts, read_forecast
 from .solcast_source import discover as discover_solcast
@@ -1237,175 +1172,6 @@ def _capacity_total(values: Iterable[float | None]) -> float | None:
     if not present:
         return None
     return round(sum(present), 4)
-
-
-#: Chosen lattice per battery configuration. The search builds up to eighty
-#: candidate transition tables and costs about 195 ms, which is fine once and
-#: absurd every quarter-hour -- so it is memoised on the only two inputs that can
-#: change it. Keyed rather than cached on the coordinator because the solve runs
-#: in an executor and must not read coordinator state from another thread. A
-#: benign race writes the same answer twice.
-_BUCKET_CHOICE: dict[tuple[BatteryLimits, int], tuple[float, str]] = {}
-
-
-def _bucket_for(limits: BatteryLimits, floor_energy_kwh: float) -> tuple[float, str]:
-    """Return the lattice for this configuration, choosing it at most once."""
-    key = (limits, round(floor_energy_kwh * 1000.0))
-    chosen = _BUCKET_CHOICE.get(key)
-    if chosen is None:
-        chosen = select_bucket_kwh(limits, floor_energy_kwh=floor_energy_kwh)
-        _BUCKET_CHOICE[key] = chosen
-    return chosen
-
-
-@dataclass(frozen=True, slots=True)
-class PlanningInputs:
-    """Everything beta.31 added to the planning decision, computed in one place.
-
-    **A bundle rather than six more positional arguments**, because
-    ``async_add_executor_job`` passes positionally and a list that long is a
-    silently-shifted argument waiting to happen -- which is exactly the fault
-    ``test_the_executor_call_passes_every_parameter_it_declares`` exists to catch.
-
-    It also keeps the seam. ``_solve_economic`` stays a pure function of its
-    inputs: a caller may hand it any reserve curve and any edge value, which is
-    what lets a suite vary one economic term at a time. ``None`` at the call site
-    means *the pre-beta.31 question* -- enforce the curve you were given, value
-    the horizon edge at nothing -- so every existing test still describes the
-    behaviour it was written for, and the production switch is one argument.
-    """
-
-    #: The curve the solver must obey. Reachability in production; whatever the
-    #: caller supplies in a test.
-    enforced_reserve: tuple[float | None, ...]
-    #: The autonomy curve, carried for diagnostics and consumed by no solve.
-    autonomy_reserve: tuple[float | None, ...]
-    reachability: Any
-    uncertainty: Any
-    actionable_intervals: int
-    edge_value_eur_per_kwh: float
-    edge_creditable_kwh: float
-    #: Whether to also solve the problem under beta.30's economics, for reading.
-    #:
-    #: **Shadow only, and temporary.** It doubles the solve to publish something no
-    #: decision consumes, which is worth it exactly once: while the change of
-    #: architecture is being watched against live inputs before it is trusted with
-    #: money. Never in Live, where the plan is executing and the payload is not
-    #: being read.
-    compare_legacy: bool = False
-    #: The measured forecast-quality evidence the export permission may use, or
-    #: ``None`` to leave the permission off -- which is what every pre-beta.32 test
-    #: gets, so each still describes the behaviour it was written for.
-    forecast_risk: Any = None
-    #: Whether the inverter covers residual house load from the battery when
-    #: nothing is dispatched. **Unknown means not modelled**, so the default is the
-    #: pre-beta.32 counterfactual: an idle interval imports at full price.
-    ambient_self_consumption: bool = False
-    #: What energy left at the horizon's end is worth. ``None`` keeps the beta.34
-    #: flat credit, so every pre-beta.35 caller solves the problem it always did.
-    terminal_value: Any = None
-    #: The run state the head is already in, reported by Stage B as a fact. See
-    #: ``solve``'s own parameter for why continuing must not pay a second fee.
-    head_run_state: int = RUN_STATE_IDLE
-
-
-def _solve_economic(
-    limits: BatteryLimits,
-    floor_energy_kwh: float,
-    start_energy_kwh: float,
-    terminal_floor_kwh: float,
-    demands: tuple[IntervalDemand, ...],
-    prices: tuple[IntervalPrice, ...],
-    raw_reserve: tuple[float | None, ...],
-    reserve_above_capacity_kwh: float,
-    minimum_trade_gain_eur: float,
-    grid_charge_margin_eur_per_kwh: float,
-    battery_throughput_cost_eur_per_kwh: float,
-    planning: PlanningInputs | None,
-    allow_grid_charging: bool,
-    allow_battery_export: bool,
-) -> EconomicOutcome | None:
-    """Build the physics table and run the four solves. Executor-side.
-
-    Positional rather than keyword because ``async_add_executor_job`` passes
-    positionally, and a module-level function rather than a method so nothing
-    about the coordinator's state can be read from another thread.
-
-    **Both** economic settings are parameters, and that is the whole of the
-    beta.21 fix. ``grid_charge_margin_eur_per_kwh`` was read into the config and
-    accepted by ``solve``, and this signature was the gap between them: the
-    executor call passes positionally, so a parameter that is not here is a
-    setting that silently does nothing. Stock installs were unaffected because
-    the default is zero, which is exactly why it went unnoticed.
-    """
-    started = time.perf_counter()
-    bucket_kwh, bucket_rule = _bucket_for(limits, floor_energy_kwh)
-    table = build_physics_table(
-        limits, floor_energy_kwh=floor_energy_kwh, bucket_kwh=bucket_kwh
-    )
-    if table is None:  # pragma: no cover - build_limits precludes it
-        return None
-    table_ms = (time.perf_counter() - started) * 1000.0
-
-    # **What the solver obeys, and it is decided by the caller.**
-    #
-    # ``raw_reserve`` used to be handed straight in, and it is the **autonomy**
-    # curve: the minimum stored energy if the grid is never used again, over the
-    # whole forecast. As a hard lexicographic floor that demanded 73 % state of
-    # charge against a 20 % physical floor on the reference installation --
-    # immobilising 96.9 % of the usable pack and making purchases compulsory at
-    # any price.
-    #
-    # Since beta.31 production passes a ``PlanningInputs`` carrying the
-    # **reachability** curve instead: can the pack hold the floor given
-    # replenishment that is physically possible and actionable? No bundle means
-    # the older question, which is what keeps every pre-beta.31 suite meaningful.
-    enforced_reserve = raw_reserve if planning is None else planning.enforced_reserve
-    compare_legacy = planning is not None and planning.compare_legacy
-    edge_value = 0.0 if planning is None else planning.edge_value_eur_per_kwh
-    edge_creditable = float("inf") if planning is None else planning.edge_creditable_kwh
-    terminal_value = None if planning is None else planning.terminal_value
-    head_run_state = RUN_STATE_IDLE if planning is None else planning.head_run_state
-
-    horizon = build_horizon(
-        demands=demands,
-        prices=prices,
-        required_reserve_kwh=enforced_reserve,
-        table=table,
-    )
-    if not horizon.intervals:
-        return None
-
-    return build_outcome(
-        table=table,
-        horizon=horizon,
-        start_energy_kwh=start_energy_kwh,
-        terminal_floor_kwh=terminal_floor_kwh,
-        floor_energy_kwh=floor_energy_kwh,
-        minimum_trade_gain_eur=minimum_trade_gain_eur,
-        grid_charge_margin_eur_per_kwh=grid_charge_margin_eur_per_kwh,
-        battery_throughput_cost_eur_per_kwh=battery_throughput_cost_eur_per_kwh,
-        allow_grid_charging=allow_grid_charging,
-        allow_battery_export=allow_battery_export,
-        terminal_value=terminal_value,
-        head_run_state=head_run_state,
-        reserve_above_capacity_kwh=reserve_above_capacity_kwh,
-        table_ms=table_ms,
-        bucket_rule=bucket_rule,
-        edge_value_eur_per_kwh=edge_value,
-        edge_creditable_kwh=edge_creditable,
-        compare_legacy=compare_legacy,
-        autonomy=raw_reserve if planning is None else planning.autonomy_reserve,
-        reachability=None if planning is None else planning.reachability,
-        uncertainty=None if planning is None else planning.uncertainty,
-        actionable_interval_count=(
-            0 if planning is None else planning.actionable_intervals
-        ),
-        forecast_risk=None if planning is None else planning.forecast_risk,
-        ambient_self_consumption=(
-            False if planning is None else planning.ambient_self_consumption
-        ),
-    )
 
 
 def _execution_block(report: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -5026,315 +4792,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         execution["published_at"] = dt_util.now().isoformat()
 
     @callback
-    def _record_decision(
-        self,
-        outcome: Any,
-        *,
-        now: datetime,
-        plan: Any,
-        planning: Any,
-    ) -> None:
-        """Persist one compact, replayable record of this Stage-A decision.
-
-        **Scalars and fingerprints, never the series.** The forecast and price
-        evidence layers already retain their own inputs for a year, so duplicating
-        them here would cost megabytes to store what is already on disk. What was
-        genuinely unrecoverable is the pack energy at the instant of the decision
-        and the settings it was made under -- and both are here.
-
-        **beta.34 adds the export-permission head, because the rule above turned
-        out to have a hole in it.** On 2026-08-29 the plan collapsed at 13:00 --
-        five runs to none, cost_eur -0.546 to +0.544, 9.3 kWh of export gone -- and
-        the record of that refresh could not say why. The evidence layers do hold
-        the prices, but the *gate* is computed from them by a two-pass solve whose
-        intermediate quantities existed only for the length of one refresh: the
-        survival window, the protection price it implies, and which intervals were
-        free to export under it. Two adjacent records were therefore
-        indistinguishable across the largest single-refresh economic change the
-        installation has produced.
-
-        Bounded to the first ``_RECORD_HEAD_INTERVALS`` intervals and a digest.
-        The head is where every gate decision that matters is made -- an export is
-        vetoed at the interval it would happen in -- and the digest is what lets an
-        offline replay prove it is holding the same prices the decision saw.
-
-        Nothing reads this except diagnostics and the offline replay harness. It is
-        written after the plan exists, so a record can never describe a decision
-        that was not made.
-        """
-        state = None if plan is None else plan.state
-        desired = None if outcome is None else outcome.desired
-        relaxed = None if outcome is None else outcome.relaxed
-        config = self.config
-        uncertainty = None if outcome is None else outcome.uncertainty
-        self.store.record_decision(
-            {
-                "decision_at": now.isoformat(),
-                # **What this refresh cost, persisted. beta.42.**
-                #
-                # ``solve_ms`` existed only as an instantaneous reading in the live
-                # diagnostics payload and was never stored, so "what is the typical
-                # solve cost, and has it moved?" was structurally unanswerable from
-                # inside the codebase -- which is why it had to be measured from
-                # outside. Two floats on a two-day ring, and the ring already exists.
-                #
-                # There is no timing *guard* here and this does not become one. The
-                # measured duty cycle is 2.85 s against a 900 s period, so a warning
-                # threshold would be a number invented well before any evidence
-                # justified it. What this buys is the evidence.
-                "solve_ms": None if outcome is None else round(outcome.solve_ms, 1),
-                "solves": None if outcome is None else outcome.solve_count,
-                "start_energy_kwh": None if state is None else state.energy_kwh,
-                "start_soc_percent": None if state is None else state.soc_percent,
-                # The gates in force. Published *and* fingerprinted since beta.31:
-                # until then the digest omitted both per-kWh terms, so two
-                # installations differing by a whole margin looked identical and no
-                # recorded decision could be reproduced.
-                "minimum_trade_gain_eur": config.minimum_trade_gain_eur,
-                "grid_charge_margin_eur_per_kwh": (
-                    config.grid_charge_margin_eur_per_kwh
-                ),
-                "battery_throughput_cost_eur_per_kwh": (
-                    config.battery_throughput_cost_eur_per_kwh
-                ),
-                "allow_grid_charging": config.allow_grid_charging,
-                "allow_battery_export": config.allow_battery_export,
-                "floor_energy_kwh": (
-                    None if planning is None else self._floor_energy_for_record(plan)
-                ),
-                "actionable_intervals": (
-                    None if planning is None else planning.actionable_intervals
-                ),
-                "reachability_now_dc_kwh": (
-                    None
-                    if planning is None or planning.reachability is None
-                    else planning.reachability.required_now_dc_kwh
-                ),
-                "autonomy_now_dc_kwh": (
-                    None
-                    if plan is None or plan.reserve_projection is None
-                    else plan.reserve_projection.required_now_dc_kwh
-                ),
-                "bridge_kwh_now": (None if outcome is None else outcome.bridge_kwh_now),
-                "uncertainty_total_dc_kwh": (
-                    None if uncertainty is None else uncertainty.total_dc_kwh
-                ),
-                "uncertainty_blind_dc_kwh": (
-                    None if uncertainty is None else uncertainty.blind_dc_kwh
-                ),
-                "uncertainty_statistical_dc_kwh": (
-                    None if uncertainty is None else uncertainty.statistical_dc_kwh
-                ),
-                "uncertainty_binding": (
-                    None if uncertainty is None else uncertainty.binding
-                ),
-                "edge_value_eur_kwh": (
-                    None if outcome is None else outcome.edge_value_eur_per_kwh
-                ),
-                "edge_energy_kwh": None if desired is None else desired.edge_energy_kwh,
-                "edge_value_eur": None if desired is None else desired.edge_value_eur,
-                "action": None if desired is None else desired.action,
-                "cost_eur": None if desired is None else desired.cost_eur,
-                "hold_cost_eur": None if desired is None else desired.hold_cost_eur,
-                # **The counterfactual, and it is the number that matters.** The
-                # same solver, the same horizon, the same prices, with the reserve
-                # relaxed to the hard floor. Its difference from ``cost_eur`` is
-                # what the reserve is costing -- and it was already being computed
-                # every refresh before beta.31 published it.
-                "relaxed_cost_eur": None if relaxed is None else relaxed.cost_eur,
-                "grid_import_kwh": (
-                    None if desired is None else desired.planned_grid_import_kwh
-                ),
-                "grid_export_kwh": (
-                    None if desired is None else desired.planned_grid_export_kwh
-                ),
-                "battery_throughput_kwh": (
-                    None if desired is None else desired.battery_throughput_kwh
-                ),
-                "violation_kwh": None if desired is None else desired.violation_kwh,
-                "run_count": 0 if desired is None else len(desired.runs),
-                # Fingerprints, so the series behind the decision can be found in
-                # the evidence layers that already keep them for a year.
-                "tomorrow_prices_available": self._tomorrow_prices_available(),
-                "tomorrow_prices_available_at": self._tomorrow_prices_available_at,
-                **self._price_evidence(outcome),
-                **self._gate_evidence(outcome),
-                # **What the optimiser believed it was worth, at the moment it
-                # chose. beta.37.** The decision-time half of a comparison a later
-                # release can complete against measured outcomes, and the half that
-                # is irrecoverable afterwards: prices are revised, forecasts are
-                # replaced, and the state of charge moves. Scalars and an existing
-                # fingerprint only -- the series themselves are already retained for
-                # a year by the evidence layers, and duplicating them here would
-                # make this a database.
-                **self._economic_value_evidence(outcome, plan, now),
-            }
-        )
-
-    @callback
-    def _economic_value_evidence(
-        self, outcome: Any, plan: Any, now: datetime
-    ) -> dict[str, Any]:
-        """Return the Economic Value scalars for one persisted record.
-
-        A flat projection of :meth:`_economic_value_for`, because a record is read by
-        a replay harness rather than a dashboard and nested blocks would make every
-        field a two-step lookup. Prefixed ``ev_`` so a reader can tell at a glance
-        which figures arrived in beta.37 and which were already there -- and so a
-        name can never collide with one of the twenty-odd keys already in the record.
-        """
-        summary = self._economic_value_for(outcome, plan, now)
-        if not summary.get("available"):
-            return {
-                "ev_available": False,
-                "ev_state_unavailable_reason": summary.get("unavailable_reason"),
-            }
-        stored = summary.get("stored_value") or {}
-        energy = summary.get("energy") or {}
-        return {
-            "ev_available": True,
-            "ev_state_unavailable_reason": None,
-            "ev_selected_plan_cost_eur": (summary.get("plan") or {}).get(
-                "selected_plan_cost_eur"
-            ),
-            "ev_counterfactual_cost_eur": (summary.get("plan") or {}).get(
-                "counterfactual_cost_eur"
-            ),
-            "ev_decision_advantage_eur": summary.get("decision_advantage_eur"),
-            "ev_advantage_cash_eur": summary.get("advantage_cash_eur"),
-            "ev_stored_energy_marginal_value_eur_kwh": summary.get(
-                "stored_energy_marginal_value_eur_kwh"
-            ),
-            "ev_marginal_value_unavailable_reason": summary.get(
-                "marginal_value_unavailable_reason"
-            ),
-            "ev_terminal_edge_value_eur_kwh": summary.get(
-                "terminal_edge_value_eur_kwh"
-            ),
-            "ev_stored_energy_dc_kwh": summary.get("stored_energy_kwh"),
-            "ev_head_run_state": stored.get("head_run_state"),
-            "ev_selected_action": summary.get("current_action"),
-            "ev_reason_code": summary.get("reason_code"),
-            "ev_expected_grid_import_kwh": energy.get("expected_grid_import_kwh"),
-            "ev_expected_grid_export_kwh": energy.get("expected_grid_export_kwh"),
-            "ev_expected_battery_throughput_kwh": energy.get(
-                "expected_battery_throughput_kwh"
-            ),
-            "ev_today_interval_value_eur": summary.get("today_interval_value_eur"),
-            "ev_tomorrow_interval_value_eur": summary.get(
-                "tomorrow_interval_value_eur"
-            ),
-            "ev_tomorrow_prices_known": summary.get("tomorrow_prices_known"),
-            "ev_actionable_intervals": summary.get("actionable_intervals"),
-            "ev_comparator_model": summary.get("comparator_model"),
-        }
-
-    @callback
-    def _terminal_value(
-        self,
-        *,
-        demands: tuple[IntervalDemand, ...],
-        prices: tuple[IntervalPrice, ...],
-        horizon_intervals: int,
-        limits: Any,
-        edge_value_eur_per_kwh: float,
-        edge_creditable_kwh: float,
-        today_interval_count: int,
-    ) -> Any:
-        """Return what energy left at the end of the horizon is worth.
-
-        **Every input already existed. Nothing new is forecast here.**
-
-        Three quantities:
-
-        * **how much** the household will take before the pack refills for free,
-          and **at what price**. Both come from :func:`post_horizon_window`, which
-          owns the bound and its provenance.
-
-          This method used to compute them from ``demands[horizon_intervals:]``
-          directly, on the stated assumption that the demand and production
-          forecasts "already run a full day further" than the prices. They do
-          not. The price series is built one entry per demand, so the moment
-          tomorrow day-ahead publishes, the priced horizon and the forecast series
-          end at the same instant, that slice is empty, and the demand-bounded
-          segment of the terminal value collapses to zero width. On the reference
-          installation that fired every afternoon from roughly 13:00 and pinned
-          the worth of stored energy at ``eta_discharge * export_price``, which put
-          the break-even import price below any quarter the market has offered.
-        * **what the rest could fetch**, which is the export price at the horizon
-          edge, or nothing at all where the user has not permitted export.
-        """
-        eta = getattr(limits, "discharge_efficiency", 1.0) or 1.0
-        window = post_horizon_window(
-            demands,
-            prices,
-            horizon_intervals=horizon_intervals,
-            today_interval_count=today_interval_count,
-        )
-        export_edge = 0.0
-        if self.config.allow_battery_export:
-            for price in reversed(prices[:horizon_intervals]):
-                if price.export_eur_kwh is not None:
-                    export_edge = max(0.0, price.export_eur_kwh)
-                    break
-        return TerminalValue(
-            demand_ac_kwh=window.demand_ac_kwh,
-            displaced_price_eur_kwh=window.displaced_price_eur_kwh,
-            export_price_eur_kwh=export_edge,
-            discharge_efficiency=eta,
-            edge_value_eur_per_kwh=edge_value_eur_per_kwh,
-            edge_creditable_kwh=edge_creditable_kwh,
-            window_basis=window.basis,
-            window_intervals=window.intervals,
-            window_stopped_by=window.stopped_by,
-        )
-
-    @callback
-    def _position_value_eur(
-        self, outcome: Any, energy_kwh: float | None
-    ) -> float | None:
-        """Return what holding ``energy_kwh`` is worth, on *this refresh's* curve.
-
-        ``V(floor) - V(energy)`` from the head layer of the current solve.
-        Planner-derived, an opportunity value from now, never a purchase cost.
-
-        **Extracted in beta.38 so the two ends of the ledger share one curve.** The
-        realised position identity is ``realised + closing - opening``, and that
-        subtraction only means anything if both terms come from the same value
-        function. Differencing two *different* curves would fold a revaluation --
-        prices moved, the forecast moved, the horizon shortened -- into a figure
-        labelled as what operating the battery achieved. Valuing both ends here, on
-        the curve this refresh has already computed, makes the difference purely
-        operational and costs no solve at all.
-
-        ``None`` where the optimiser could not state it, never zero.
-        """
-        if not isinstance(outcome, EconomicOutcome) or not outcome.available:
-            return None
-        if energy_kwh is None:
-            return None
-        plan = outcome.desired
-        bucket_kwh = outcome.bucket_kwh
-        if not bucket_kwh:
-            return None
-        # Against the floor the plan is actually held to, which is the only
-        # reference point that makes "above the floor" mean anything.
-        #
-        # **``bucket_at_or_below_kwh``, not ``int(e / bucket_kwh)``. beta.37.** The
-        # bare division mis-floors an exact multiple to ``n - 1``, because
-        # ``start_energy_dc_kwh`` is the float product ``n * bucket_kwh`` and need not
-        # divide cleanly -- roughly four per cent of bucket sizes in the live
-        # 0.15--0.40 band. When it happens this figure is short by one bucket's worth.
-        floor_bucket = bucket_at_or_below_kwh(
-            plan.terminal_floor_kwh, bucket_kwh=bucket_kwh
-        )
-        bucket = bucket_at_or_below_kwh(energy_kwh, bucket_kwh=bucket_kwh)
-        value, _reason = plan.stored_value_eur(
-            floor_bucket=floor_bucket, current_bucket=bucket
-        )
-        return value
-
-    @callback
     def current_prices(self, now: datetime) -> tuple[float | None, float | None]:
         """Return the import and export price of the interval **in progress**.
 
@@ -5365,85 +4822,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def economic_value(self, now: datetime | None = None) -> dict[str, Any]:
         """Return the Economic Value payload for this refresh. Publish-only.
 
-        The entity's reader. It takes the outcome from the published refresh, which
-        is what an entity is allowed to see.
+        No economic (DP) outcome is computed any more, so the plan-based figures
+        (state, stored value, ``today_accounting``) are unavailable by
+        construction. The realised figures come from the LP ledger in the sensor.
         """
-        outcome = (self.data or {}).get("economic")
-        if not isinstance(outcome, EconomicOutcome):
-            outcome = None
-        return self._economic_value_for(outcome, self.battery_plan, now)
-
-    @callback
-    def _economic_value_for(
-        self, outcome: Any, plan: Any, now: datetime | None = None
-    ) -> dict[str, Any]:
-        """Return the Economic Value payload for one outcome. **One derivation.**
-
-        Assembled here because this is where the calendar and the prices are, and
-        computed in :func:`economic.economic_value_summary` because that is where the
-        plan is -- so the entity, the diagnostics payload and the persisted evidence
-        are three readers of one derivation rather than three derivations that have
-        to agree.
-
-        Takes the outcome as an argument rather than reading ``self.data``, because
-        the decision record is written *before* the refresh publishes: a persisted
-        figure and the entity's figure must describe the same solve, and the only way
-        to guarantee that is to hand both the same object.
-        """
-        moment = dt_util.now() if now is None else now
-        import_price, export_price = self.current_prices(moment)
-        today_count = 0
-        if plan is not None:
-            today = plan.forecast.get("today") or {}
-            count = today.get("interval_count")
-            today_count = count if isinstance(count, int) else 0
-        # **Known, not merely requested.** A forecast that exists but carries no
-        # usable series is not knowledge, and publishing ``true`` for it would tell a
-        # reader the horizon reaches tomorrow when it does not.
-        tomorrow_forecast = self.price_forecasts.get(moment.date() + timedelta(days=1))
-        tomorrow_known = bool(
-            tomorrow_forecast is not None and tomorrow_forecast.available
-        )
-        summary = economic_value_summary(
-            outcome,
-            today_interval_count=today_count,
-            import_price_eur_kwh=import_price,
-            export_price_eur_kwh=export_price,
-            comparator_model=(
-                COMPARATOR_MODEL_AMBIENT_WALK
-                if self._ambient_self_consumption()[0]
-                else COMPARATOR_MODEL_AMBIENT_ABSORB_ONLY
-            ),
-            tomorrow_prices_known=tomorrow_known,
-        )
-        if not summary.get("available"):
-            return summary
-        # The calendar half, added here rather than in the pure layer: an interval
-        # index becomes an instant only against a civil day and its real length.
-        target_day = None if plan is None else plan.target_day
-        tz = dt_util.get_default_time_zone()
-
-        def instant(index: int) -> str | None:
-            """Return the local instant a chronological index begins at."""
-            if target_day is None or today_count <= 0:
-                return None
-            if index < today_count:
-                start = interval_start_utc(target_day, index, tz)
-            else:
-                start = interval_start_utc(
-                    target_day + timedelta(days=1), index - today_count, tz
-                )
-            return dt_util.as_local(start).isoformat()
-
-        summary["horizon_from"] = instant(summary["first_interval_index"])
-        # The instant the horizon stops covering, not the start of its last quarter.
-        summary["horizon_to"] = instant(summary["last_interval_index"] + 1)
-        # **The civil day's position, on the same entity. beta.39.** Assembled here
-        # rather than in the pure layer for the same reason the instants are: it
-        # needs the calendar, the persisted history and the stored prices, and none
-        # of those belong to the solver.
-        summary["today_accounting"] = self._today_accounting(outcome, plan, moment)
-        return summary
+        return economic_value_summary(None)
 
     @callback
     def priced_quarters(
@@ -5497,7 +4880,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         executability come from that trajectory. Reading the capability plan here
         would describe a different future from the campaign rendered beside it.
         """
-        outcome = (self.data or {}).get("economic")
         plan = self.battery_plan
         view = self.lp_plan_view()
         if view is not None:
@@ -5510,227 +4892,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 dt_util.now() if now is None else now,
                 purchase_blocks=grid_purchase_blocks(self.execution_targets),
             )
-        if (
-            not isinstance(outcome, EconomicOutcome)
-            or not outcome.available
-            or plan is None
-            or plan.target_day is None
-        ):
-            return plan_projection(
-                intervals=(),
-                plan_end_energy_dc_kwh=0.0,
-                floor_energy_kwh=0.0,
-                limits=None,
-                targets=(),
-                moment=lambda _index: None,
-                now=dt_util.now() if now is None else now,
-            )
-        day = plan.target_day
-        tz = dt_util.get_default_time_zone()
-        today = plan.forecast.get("today") or {}
-        count = today.get("interval_count")
-        today_count = count if isinstance(count, int) else 0
-
-        def moment(index: int) -> datetime | None:
-            """Return the local instant a chronological index opens at."""
-            if today_count <= 0 or index < 0:
-                return None
-            if index < today_count:
-                return dt_util.as_local(interval_start_utc(day, index, tz))
-            return dt_util.as_local(
-                interval_start_utc(day + timedelta(days=1), index - today_count, tz)
-            )
-
-        state = plan.state
+        # Without the LP view there is no plan to project: the DP trajectory is gone.
         return plan_projection(
-            intervals=outcome.desired.intervals,
-            plan_end_energy_dc_kwh=outcome.desired.end_energy_dc_kwh,
-            # **The configured minimum, which is the number the planning layer was
-            # handed.** ``terminal_floor_kwh`` bounds where the plan may end and the
-            # reachability floor is the hard floor plus an uncertainty margin --
-            # either would answer a different question, and both are close enough to
-            # have been picked by mistake.
-            floor_energy_kwh=(0.0 if state is None else state.floor_energy_kwh),
-            limits=(None if state is None else state.limits),
-            targets=self.execution_targets,
-            moment=moment,
+            intervals=(),
+            plan_end_energy_dc_kwh=0.0,
+            floor_energy_kwh=0.0,
+            limits=None,
+            targets=(),
+            moment=lambda _index: None,
             now=dt_util.now() if now is None else now,
-        )
-
-    @callback
-    def _head_run_state(self, now: datetime | None = None) -> int:
-        """Return the run state Stage B is physically in, as a fact.
-
-        **Not Stage B inventing economics.** It expresses no preference and asks
-        for nothing; it reports which direction the inverter is being driven in, so
-        that Stage A stops charging a fresh run-start fee to continue a campaign it
-        is already executing and has already paid for. Starting anything new still
-        pays, because only the head state is seeded.
-
-        Read from the admitted open row -- the authority that actually produces the
-        command -- and only while it is owned. An unowned state is idle, which is
-        what every solve did before beta.35.
-
-        **beta.36 stops the bookkeeping from lying about the physics.** The row was
-        the *only* source, so whenever ``self._plan`` went missing -- which on
-        2026-08-30 was every refresh for five and a half hours -- this reported
-        ``IDLE`` while the inverter was demonstrably charging under a live claim, and
-        every Stage-A solve paid a fresh run-start fee to continue a campaign it was
-        already running. That silently reverted beta.35's own correction.
-
-        The carried run is now the fallback, and it is a fact of the same kind: a run
-        Stage B is carrying, whose window covers this instant, under an ownership
-        record Alpha EMS wrote itself. It is **not** a licence to invent a direction
-        -- a genuinely idle or torn-down execution still seeds ``IDLE``, because
-        without a record there is nothing to read.
-        """
-        # Bound before it is compared: Phase 4 forbids a comparison whose text
-        # contains "owned", since that is the shape an ownership derivation takes.
-        # ``ownership_of`` is still the only thing that decides ownership; this is
-        # a read of the identity in a record Alpha EMS wrote itself.
-        recorded = self._owned_run_id()
-        if recorded is None:
-            return RUN_STATE_IDLE
-        if self._quarter is not None and self._plan is not None:
-            return run_state_for_intent(self._quarter.intent)
-        carried = self._carried
-        # ``now`` is optional because the solve site does not carry one -- it runs in
-        # the executor, several layers below the refresh that has the instant. It
-        # defaults to the wall clock, which is what every other unparameterised
-        # derivation here does, and exists so a caller that *does* hold the refresh's
-        # own instant can ask about that one instead of a second reading of the clock.
-        moment = dt_util.now() if now is None else now
-        if carried is not None and carried.actionable_at(moment):
-            return run_state_for_intent(carried.target.intent)
-        return RUN_STATE_IDLE
-
-    @callback
-    def _price_evidence(self, outcome: Any) -> dict[str, Any]:
-        """Return the price head and its digest, for offline replay.
-
-        The digest covers the **whole** horizon while the head is truncated, so a
-        replay can prove it reconstructed the right series even though the record
-        only shows the start of it.
-        """
-        if outcome is None or not outcome.desired.available:
-            return {}
-        intervals = outcome.desired.intervals
-        if not intervals:
-            return {}
-        digest = hashlib.sha256(
-            "|".join(
-                f"{_price_text(row.import_price_eur_kwh)},"
-                f"{_price_text(row.export_price_eur_kwh)}"
-                for row in intervals
-            ).encode()
-        ).hexdigest()[:16]
-        head = intervals[:_RECORD_HEAD_INTERVALS]
-        return {
-            "price_fingerprint": digest,
-            "horizon_intervals": len(intervals),
-            "first_interval_index": intervals[0].index,
-            "import_price_head_eur_kwh": [
-                _rounded_price(row.import_price_eur_kwh) for row in head
-            ],
-            "export_price_head_eur_kwh": [
-                _rounded_price(row.export_price_eur_kwh) for row in head
-            ],
-        }
-
-    @callback
-    def _gate_evidence(self, outcome: Any) -> dict[str, Any]:
-        """Return the export-permission head, so a veto can be replayed.
-
-        Every field here is already computed each refresh and was already
-        published live; none of it was ever *recorded*, which is why the 13:00
-        collapse could be seen and not explained.
-        """
-        if outcome is None:
-            return {}
-        floor = outcome.export_floor_kwh
-        raw = outcome.export_floor_raw_kwh
-        protect = outcome.protect_price_eur_per_kwh
-        free = outcome.export_free
-        return {
-            "survival_window_quarters": outcome.survival_window_end,
-            "survival_window_basis": outcome.survival_window_basis,
-            "export_floor_head_dc_kwh": [
-                round(value, 3) for value in floor[:_RECORD_HEAD_INTERVALS]
-            ],
-            "export_floor_raw_head_dc_kwh": [
-                round(value, 3) for value in raw[:_RECORD_HEAD_INTERVALS]
-            ],
-            "protect_price_head_eur_kwh": [
-                None if value is None else round(value, 5)
-                for value in protect[:_RECORD_HEAD_INTERVALS]
-            ],
-            "export_free_head": list(free[:_RECORD_HEAD_INTERVALS]),
-            "export_gate_cost_eur": outcome.export_gate_cost_eur,
-            "export_gate_withheld_kwh": outcome.export_gate_withheld_kwh,
-            "export_gate_retained_kwh": outcome.export_gate_retained_kwh,
-        }
-
-    @callback
-    def _floor_energy_for_record(self, plan: Any) -> float | None:
-        """Return the configured hard floor as energy, for the decision record."""
-        projection = None if plan is None else plan.reserve_projection
-        return None if projection is None else projection.floor_energy_kwh
-
-    @callback
-    def _tomorrow_prices_available(self) -> bool | None:
-        """Return whether tomorrow is priceable, from the source's own signal.
-
-        Read, never predicted. The publication *time* is deliberately not modelled
-        anywhere in this integration -- day-ahead can publish early or late -- so
-        the transition instant is **observed** and recorded instead. That is the
-        measurement the unknown-price policy needs and nobody has ever taken.
-        """
-        forecast = self.price_forecasts.get(self._tomorrow_date())
-        return None if forecast is None else forecast.available
-
-    @callback
-    def _tomorrow_date(self) -> Any:
-        """Return tomorrow's civil date in the configured zone."""
-        return (dt_util.now() + timedelta(days=1)).date()
-
-    @callback
-    def _forecast_risk(
-        self, horizon_intervals: int, today_interval_count: int
-    ) -> ForecastRisk | None:
-        """Return the measured forecast-quality evidence, or ``None``.
-
-        **Every field is a quantity the learning stack already computed and, before
-        beta.32, published to nobody who could act on it**: the signed bias, the
-        absolute error split by provenance, the newly-measured error persistence,
-        and today's adaptation ratio. No distribution is invented and no price is
-        forecast.
-
-        ``None`` when there is no rolling window at all, which leaves the export
-        permission off and the plan exactly as beta.31 would have made it. That is
-        the same doctrine ``_forecast_mae_kwh_per_interval`` already follows: a
-        figure that cannot be established honestly is absent, never zero.
-        """
-        record = self.last_record
-        window = None if record is None else getattr(record, "window", None)
-        if window is None:
-            return None
-        # Adaptation is meaningless beyond the day it measured, and
-        # ``today_interval_count`` is already the count of leading horizon
-        # intervals belonging to today -- the same split ``_economic_prices`` uses
-        # to decide which calendar day an interval's price comes from.
-        adaptation = None
-        today = (self.data or {}).get("today")
-        if today is not None:
-            adaptation = getattr(today, "adaptation_ratio", None)
-        return ForecastRisk(
-            bias_kwh=getattr(window, "bias_kwh", None),
-            mae_kwh=getattr(window, "mae_kwh", None),
-            mae_modelled_kwh=getattr(window, "mae_modelled_kwh", None),
-            mae_filled_kwh=getattr(window, "mae_filled_kwh", None),
-            mae_by_band=getattr(window, "mae_by_band", None),
-            error_persistence=getattr(window, "error_persistence", None),
-            adaptation_ratio=adaptation,
-            today_interval_count=min(max(0, today_interval_count), horizon_intervals),
         )
 
     @callback
@@ -5808,19 +4978,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # same reason the absorption vocabulary names both.
             return True, AMBIENT_SELF_CONSUMPTION_NO_SUPPRESSING_FEATURE
         return True, AMBIENT_SELF_CONSUMPTION_SELF_CONSUMPTION
-
-    @callback
-    def _forecast_mae_kwh_per_interval(self) -> float | None:
-        """Return the load forecast's mean absolute error, or ``None``.
-
-        The **only** forecast-quality figure that reaches a planning decision, and
-        it reaches exactly one: the statistical half of the uncertainty margin.
-        ``None`` when there is not yet enough history to compare, which the margin
-        reads as "no statistical claim" rather than as "no error".
-        """
-        record = self.last_record
-        window = None if record is None else getattr(record, "window", None)
-        return None if window is None else getattr(window, "mae_kwh", None)
 
     @callback
     def _executing_intent(self) -> str | None:
@@ -9890,33 +9047,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             absorption_reason=absorption_reason,
         )
 
-        economic = await self._async_economic_outcome_safely(
-            plan=plan,
-            today=today,
-            tomorrow=tomorrow,
-            tz=tz,
-            today_interval_count=baseline_today.interval_count,
-            price_forecasts=price_forecasts,
-            ambient_self_consumption=ambient_modelled,
-        )
-
-        await self._async_record_economic_evidence_safely(
-            outcome=economic,
-            plan=plan,
-            now=now,
-            today=today,
-            tz=tz,
-        )
-
-        # **Written once per civil day, and only here. beta.39.**
-        #
-        # The one datum a forecast revaluation needs is what the energy the day
-        # opened with was worth *on the curve that existed then*, and nothing
-        # retained it. It is written from the refresh rather than from the
-        # publishing path on purpose: an entity read must never write storage, and
-        # the Economic Value attributes are read on every state update.
-        self._note_opening_valuation(outcome=economic, plan=plan, now=now, today=today)
-
         # **Written once per past day, and only here. beta.42.**
         #
         # Same reasoning as the line above and the same seam: an entity read must
@@ -9939,13 +9069,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # describe. Found by walking twelve refreshes and noticing the window it
         # was working to had not started yet.
         published_before = self.execution_targets
-        self.execution_targets = self._execution_targets(
-            outcome=economic,
-            plan=plan,
-            today_interval_count=baseline_today.interval_count,
-            tz=tz,
-            issued_at=now,
-        )
         shadow_view = RefreshView(
             plan=plan,
             today=today,
@@ -10012,7 +9135,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "forecast_yesterday_error": record.yesterday,
             "forecast_error_window": record.window,
             "battery_plan": plan,
-            "economic": economic,
             "execution_targets": self.execution_targets,
             "plan_source": self.ems_live.source,
             # The instant this refresh describes. Published so a consumer that
@@ -10040,199 +9162,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "price_today": price_forecasts.get(today),
             "price_tomorrow": price_forecasts.get(tomorrow),
         }
-
-    async def _async_economic_outcome_safely(
-        self,
-        *,
-        plan: BatteryPlan | None,
-        today: date,
-        tomorrow: date,
-        tz: tzinfo,
-        today_interval_count: int,
-        price_forecasts: dict[date, PriceForecast],
-        ambient_self_consumption: bool = False,
-    ) -> EconomicOutcome | None:
-        """Solve the economic plan, or say nothing and keep the refresh.
-
-        Wrapped like every additive layer since Phase 2, with its own throttle
-        key: the optimizer is the newest and least proven thing in the refresh,
-        and a fault in it must not cost the learning history, the forecasts, the
-        reserve or the control report.
-        """
-        try:
-            return await self._async_economic_outcome(
-                plan=plan,
-                today=today,
-                tomorrow=tomorrow,
-                tz=tz,
-                today_interval_count=today_interval_count,
-                price_forecasts=price_forecasts,
-                ambient_self_consumption=ambient_self_consumption,
-            )
-        except Exception:
-            self._log.warning(
-                _ECONOMIC_LOG,
-                (
-                    "The economic plan could not be built this refresh. Every "
-                    "other layer is unaffected, and nothing was going to be "
-                    "executed in any case"
-                ),
-            )
-            _LOGGER.debug("economic plan failed", exc_info=True)
-            return None
-
-    async def _async_economic_outcome(
-        self,
-        *,
-        plan: BatteryPlan | None,
-        today: date,
-        tomorrow: date,
-        tz: tzinfo,
-        today_interval_count: int,
-        price_forecasts: dict[date, PriceForecast],
-        ambient_self_consumption: bool = False,
-    ) -> EconomicOutcome | None:
-        """Return this refresh's economic plan, or ``None``.
-
-        Runs in the executor. The solve is pure and CPU-bound -- three backward
-        inductions over a lattice -- and Home Assistant's event loop must not wait
-        on it, however fast it is on this machine.
-        """
-        if plan is None or plan.state is None or plan.reserve_projection is None:
-            return None
-        limits = plan.state.limits
-        floor_energy = limits.energy_for_soc(plan.reserve.configured_min_soc_percent)
-        demands = tuple(plan.reserve_projection.demands)
-        if not demands:
-            return None
-
-        prices = self._economic_prices(
-            demands=demands,
-            today=today,
-            tomorrow=tomorrow,
-            tz=tz,
-            today_interval_count=today_interval_count,
-            price_forecasts=price_forecasts,
-        )
-        raw_reserve = tuple(
-            entry.required_dc_kwh for entry in plan.reserve_projection.intervals
-        )
-        ceiling = plan.reserve_projection.ceiling_energy_kwh
-        above_capacity = max(
-            (value - ceiling for value in raw_reserve if value is not None),
-            default=0.0,
-        )
-        # ============ the beta.31 switch, and it is these lines ============
-        #
-        # Everything above still computes the **autonomy** requirement, and it is
-        # still reported. What changes is which curve the solver is made to obey.
-        #
-        # Two passes over the reachability recursion, and they are exact rather
-        # than iterative: the uncertainty margin depends on the demands and on the
-        # distance to the first replenishment, neither of which moves when the
-        # floor does. The first pass locates that distance; the second applies the
-        # margin as the recursion's own floor.
-        actionable = actionable_intervals(demands, prices)
-        probe = build_reserve_reachable(
-            limits=limits,
-            floor_energy_kwh=floor_energy,
-            demands=demands,
-            grid_credit_intervals=actionable,
-        )
-        margin = uncertainty_margin(
-            probe,
-            mae_kwh_per_interval=self._forecast_mae_kwh_per_interval(),
-            usable_capacity_kwh=limits.capacity_kwh,
-        )
-        reachability = build_reserve_reachable(
-            limits=limits,
-            # The hard floor plus a bounded margin, and nothing else. The floor is
-            # enforced by the clamp regardless of anything decided here, so a
-            # planning error is an expensive import rather than battery harm.
-            floor_energy_kwh=floor_energy + margin.total_dc_kwh,
-            demands=demands,
-            grid_credit_intervals=actionable,
-        )
-
-        # **What a kWh still in the pack is worth when the prices run out.**
-        # Neither a wall nor a cliff -- see ``edge_value_eur_per_kwh``. Withdrawn
-        # to the extent forecast production needs the room, so terminal value can
-        # never pay for displacing free energy.
-        planning = PlanningInputs(
-            enforced_reserve=tuple(
-                entry.required_dc_kwh for entry in reachability.intervals
-            ),
-            autonomy_reserve=raw_reserve,
-            reachability=reachability,
-            uncertainty=margin,
-            actionable_intervals=actionable,
-            forecast_risk=self._forecast_risk(len(demands), today_interval_count),
-            ambient_self_consumption=ambient_self_consumption,
-            edge_value_eur_per_kwh=edge_value_eur_per_kwh(
-                prices[:actionable],
-                discharge_efficiency=limits.discharge_efficiency,
-            ),
-            compare_legacy=self.control_mode == CONTROL_MODE_SHADOW,
-            edge_creditable_kwh=edge_creditable_energy_kwh(
-                ceiling_kwh=limits.energy_for_soc(limits.max_soc_percent),
-                forecast_surplus_kwh=sum(
-                    demand.surplus_kwh for demand in demands[:actionable]
-                ),
-            ),
-            terminal_value=self._terminal_value(
-                demands=demands,
-                prices=prices,
-                horizon_intervals=actionable,
-                limits=limits,
-                edge_value_eur_per_kwh=edge_value_eur_per_kwh(
-                    prices[:actionable],
-                    discharge_efficiency=limits.discharge_efficiency,
-                ),
-                edge_creditable_kwh=edge_creditable_energy_kwh(
-                    ceiling_kwh=limits.energy_for_soc(limits.max_soc_percent),
-                    forecast_surplus_kwh=sum(
-                        demand.surplus_kwh for demand in demands[:actionable]
-                    ),
-                ),
-                today_interval_count=today_interval_count,
-            ),
-            head_run_state=self._head_run_state(),
-        )
-
-        # The configured physical floor, and nothing else.
-        #
-        # Until beta.18 this was the hold trajectory's end energy, on the reading
-        # that a plan should never leave the battery worse off than doing nothing
-        # would have. That duplicated what the dynamic reserve already says, and
-        # on a horizon with no surplus production ahead the idle trajectory is
-        # flat -- so the requirement became "end no lower than you are now",
-        # forbidding net discharge and ratcheting upward every time the pack
-        # charged. The reserve is the authoritative requirement, it is enforced at
-        # every interval, and its own forecast outlives the price horizon.
-        terminal = floor_energy
-
-        outcome = await self.hass.async_add_executor_job(
-            _solve_economic,
-            limits,
-            floor_energy,
-            plan.state.energy_kwh,
-            terminal,
-            demands,
-            prices,
-            raw_reserve,
-            max(0.0, above_capacity),
-            self.config.minimum_trade_gain_eur,
-            self.config.grid_charge_margin_eur_per_kwh,
-            self.config.battery_throughput_cost_eur_per_kwh,
-            planning,
-            self.config.allow_grid_charging,
-            self.config.allow_battery_export,
-        )
-        # **Written after the plan exists**, so a record can never describe a
-        # decision that was not made. This is the only thing standing between a
-        # money-spending optimiser and an unauditable one.
-        self._record_decision(outcome, now=dt_util.now(), plan=plan, planning=planning)
-        return outcome
 
     @callback
     def _remember_execution_revisions(self) -> None:
@@ -11553,329 +10482,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
 
     @callback
-    def _execution_targets(
-        self,
-        *,
-        outcome: EconomicOutcome | None,
-        plan: Any,
-        today_interval_count: int,
-        tz: tzinfo,
-        issued_at: datetime,
-    ) -> tuple[dict[str, Any], ...]:
-        """Return the machine-readable targets the Stage B controller consumes.
-
-        Built here because this is where the calendar is: a run is indexed by the
-        plan's continuous chronological position, and turning that into an instant
-        needs the civil day and its real length -- 92, 96 or 100 intervals. The
-        optimizer deliberately has no calendar, which is why
-        ``economic.execution_target`` takes instants rather than indices.
-
-        Since beta.19 this also projects, for a charge, the window's energy
-        balance and the headroom the plan needs preserved. **Both are readings of
-        the trajectory the solve already chose** -- the per-interval production and
-        baseline the horizon was built from, and the stored energy the plan lands
-        on -- so publishing them cannot change a plan. A mutation test holds that.
-        """
-        if outcome is None or not outcome.available or plan is None:
-            return ()
-        day = plan.target_day
-        if day is None or today_interval_count <= 0:
-            return ()
-
-        projection = plan.reserve_projection
-        # **The enforced curve, not the autonomy one.** ``planning_reserve_kwh`` is
-        # the reserve the recursion actually obeyed: aligned with
-        # ``horizon.demands``, already quantised up to a bucket and capped at the
-        # ceiling. What used to be read here was ``plan.reserve_projection`` -- the
-        # *autonomy* curve, which ``reserve_as_dict`` labels
-        # ``consumed_by: diagnostics_only`` and which has enforced nothing since
-        # beta.31, having demanded 73 percent state of charge against a 20 percent
-        # physical floor. Freezing that figure into a claim payload whose own field
-        # comment reads "physical limits Stage B must honour" named the wrong
-        # curve. Nothing downstream compares it today -- every consumer is a
-        # declaration, a pass-through or a serialisation -- so this is a
-        # provenance correction, made before some future reader starts trusting it.
-        required = {
-            demand.index: value
-            for demand, value in zip(
-                outcome.horizon.demands,
-                outcome.horizon.planning_reserve_kwh,
-                strict=False,
-            )
-        }
-        hard_floor = projection.floor_energy_kwh if projection is not None else 0.0
-        ceiling = projection.ceiling_energy_kwh if projection is not None else None
-        previous = dict(self._execution_revisions)
-        previous.update({item.get("plan_id"): item for item in self.execution_targets})
-
-        # The horizon the solve actually ran over, and the trajectory it chose.
-        # Keyed by chronological index, which is what a run carries.
-        demands = {entry.index: entry for entry in outcome.horizon.demands}
-        landed = {
-            entry.index: entry.start_energy_dc_kwh + entry.battery_delta_dc_kwh
-            for entry in outcome.desired.intervals
-        }
-
-        def moment(index: int) -> datetime | None:
-            if index < 0:
-                return None
-            if index < today_interval_count:
-                return interval_start_utc(day, index, tz)
-            return interval_start_utc(
-                day + timedelta(days=1), index - today_interval_count, tz
-            )
-
-        def window_totals(run: Any) -> tuple[float | None, float | None]:
-            """Return forecast production and baseline across the run's window."""
-            production = 0.0
-            baseline = 0.0
-            seen = False
-            for index in range(run.start_index, run.end_index + 1):
-                demand = demands.get(index)
-                if demand is None:
-                    continue
-                seen = True
-                production += demand.pv_kwh or 0.0
-                baseline += demand.baseline_kwh or 0.0
-            if not seen:
-                return None, None
-            return production, baseline
-
-        def headroom_of(
-            run: Any,
-        ) -> tuple[float | None, float | None, int | None, str]:
-            """Return the headroom this plan needs preserved after ``run``, and why.
-
-            The plan's own landing energy is the constraint. Stage A chose to hold
-            that much and no more, and it chose it knowing what production was
-            forecast afterwards -- so capping the pack there is exactly "do not
-            fill early and displace the production this plan means to absorb".
-
-            The deadline is the next interval at which the plan absorbs surplus
-            production, because that is the first moment the headroom is spent.
-            Absent when the plan absorbs nothing further: then nothing is being
-            protected and the constraint would be noise.
-
-            **What this is not, stated here because the published rule string used
-            to claim otherwise. beta.56.** There is no price, no forecast and no
-            comparison in this function. It is arithmetic on the ceiling and on the
-            optimiser's *own* solved trajectory, so it can only restate a decision
-            already taken -- a Stage B faithfulness bound, which is a real and
-            useful job and a different one from deciding how much room is worth
-            keeping. That decision is ``edge_creditable_energy_kwh``, which caps
-            creditable terminal energy at ``ceiling - forecast_surplus`` inside the
-            objective's cost term, together with the per-interval pricing that
-            charges every absorbed kWh its foregone export. On the audited
-            2026-09-10 refresh that term was live and binding at
-            ``21.6 - 3.2 = 18.4`` while all three fields here were null.
-
-            Which is the fourth return value's whole purpose. The three figures
-            flip together, so ``null`` was one silence over three different facts,
-            and the one a reader most needed to distinguish -- "the plan absorbs
-            nothing later, so there is nothing to protect" -- looks identical to
-            "no ceiling is known". The constrained case is named too: a reason
-            field that is itself null on the interesting branch would repeat the
-            defect it exists to close.
-            """
-            if ceiling is None:
-                return None, None, None, HEADROOM_REASON_NO_CEILING
-            end_energy = landed.get(run.end_index)
-            if end_energy is None:
-                return None, None, None, HEADROOM_REASON_NO_LANDING_ENERGY
-            absorbs_at: int | None = None
-            for entry in outcome.desired.intervals:
-                if entry.index <= run.end_index:
-                    continue
-                if entry.absorbing and entry.battery_delta_dc_kwh > 0.0:
-                    absorbs_at = entry.index
-                    break
-            if absorbs_at is None:
-                return None, None, None, HEADROOM_REASON_NO_LATER_ABSORPTION
-            return (
-                max(0.0, ceiling - end_energy),
-                end_energy,
-                absorbs_at,
-                HEADROOM_REASON_CONSTRAINED,
-            )
-
-        # **The retention gate, built once per refresh. beta.40.**
-        #
-        # Purely economic: does the tariff prefer keeping one more free kWh to
-        # selling it. Nothing physical enters it, because how much production the
-        # plant can take is bounded by the one clamp that owns every physical
-        # limit, and Stage B applies that clamp to every charge it commands.
-        #
-        # ``None`` publishes the pre-beta.40 row shape and is what a site with no
-        # readable limits or no value curve gets -- absent rather than zero, on
-        # the same terms as every other optional figure in this contract.
-        retention: RetentionGate | None = None
-        limits = None if plan is None or plan.state is None else plan.state.limits
-        if (
-            limits is not None
-            and outcome.bucket_kwh > 0.0
-            and outcome.desired.intervals
-        ):
-            # The optimiser's own dual at the head of this solve, which is the
-            # layer whose value has the whole horizon still ahead. ``None`` with a
-            # reason is a defined answer and becomes a published refusal.
-            marginal, _reason = outcome.desired.marginal_value_eur_per_kwh(
-                bucket_at_or_below_kwh(
-                    outcome.desired.intervals[0].start_energy_dc_kwh,
-                    bucket_kwh=outcome.bucket_kwh,
-                ),
-                bucket_kwh=outcome.bucket_kwh,
-            )
-            # **The whole curve, not just the head value.** The verdict answers
-            # for the level the pack stands at; the ceiling needs every level a row
-            # could reach, because the dual falls as the pack fills and a boolean
-            # cannot express where it stops paying.
-            current = bucket_at_or_below_kwh(
-                outcome.desired.intervals[0].start_energy_dc_kwh,
-                bucket_kwh=outcome.bucket_kwh,
-            )
-            curve = tuple(
-                outcome.desired.marginal_value_eur_per_kwh(
-                    bucket, bucket_kwh=outcome.bucket_kwh
-                )[0]
-                for bucket in range(len(outcome.desired.head_value))
-            )
-            retention = RetentionGate(
-                marginal_value_eur_kwh=marginal,
-                round_trip_efficiency=(
-                    limits.charge_efficiency * limits.discharge_efficiency
-                ),
-                marginal_curve_eur_kwh=curve,
-                current_bucket=current,
-                bucket_dc_kwh=outcome.bucket_kwh,
-            )
-
-        # **Which campaign each run belongs to, resolved to absolute time here.**
-        #
-        # This is the wiring beta.32 shipped without, and its absence starved the
-        # whole campaign layer: every published target carried ``campaign_id:
-        # null``, so ``_note_campaign_progress`` never opened a campaign, the
-        # realised accumulator never advanced, the target never froze and no
-        # campaign terminal ever fired. The machinery was all present and simply
-        # never fed.
-        #
-        # It has to be built *here* because the optimiser deliberately has no
-        # calendar: a campaign is a span of horizon indices, and only this layer
-        # knows which civil day each index falls in. See ``campaign_identity`` for
-        # why the identity is anchored on the **end** instant.
-        #
-        # Keyed by every index the campaign spans -- not just its first -- because
-        # a campaign's *runs* are label slices inside it and any of them may be the
-        # one being turned into a target. That is what gives a ``serve_load``
-        # segment the same identity as the export segments either side of it, which
-        # is what keeps one lifecycle open across the gap. It does not make
-        # ``serve_load`` executable: intent still decides that, and Stage B admits
-        # only the intents in ``executable_intents``.
-        campaign_of: dict[int, tuple[str, datetime]] = {}
-        for campaign in outcome.desired.campaigns:
-            closes_at = moment(campaign.end_index + 1)
-            if closes_at is None:
-                continue
-            identity = campaign_identity(campaign.direction, closes_at)
-            for index in range(campaign.start_index, campaign.end_index + 1):
-                campaign_of[index] = (identity, closes_at)
-
-        # **The lifecycle classification, resolved on the same wiring. beta.42.**
-        #
-        # Read straight off the planner's own purchase attribution, and never from
-        # ``category_of()``. That helper is not observability-only: the category is a
-        # hash input to ``plan_id_for``, an exact-match key in ``ActivityState.find``,
-        # the trigger for the retraction path and a dict lookup selecting battery
-        # direction -- and it defaults an unknown category to ``economic``, which
-        # publishes "this purchase was entirely a choice" about a coverage buy. Being
-        # a hash input is the sharp end: a campaign reclassified between refreshes
-        # would get a new plan id, file a cancellation for the old line and open a
-        # fresh Planned one, which is the churn that surface was rewritten to kill.
-        #
-        # Attribution is *allowed to move* under a surviving instance -- nothing
-        # freezes the split, and a campaign spanning two admitted plans can legitimately
-        # read one thing then another. So this is recomputed every refresh and the
-        # lifecycle publishes both what it was at creation and what it finally was.
-        self._campaign_classifications = self._classify_campaigns(outcome, campaign_of)
-
-        targets: list[dict[str, Any]] = []
-        runs_by_plan: dict[str, Any] = {}
-        for run in outcome.desired.runs:
-            opens = moment(run.start_index)
-            closes = moment(run.end_index + 1)
-            if opens is None or closes is None:
-                continue
-            floor = required.get(run.start_index)
-            production, baseline = window_totals(run)
-            headroom, max_end, absorbs_at, headroom_reason = headroom_of(run)
-            until = None if absorbs_at is None else moment(absorbs_at)
-            target = execution_target(
-                run,
-                window_start=opens,
-                window_end=closes,
-                reserve_floor_kwh=(
-                    hard_floor if floor is None else max(floor, hard_floor)
-                ),
-                # Anchored to this refresh, not to a window that may be a day
-                # away. Command freshness cannot depend on when the command is for.
-                issued_at=issued_at,
-                stale_after=issued_at
-                + timedelta(minutes=EXECUTION_TARGET_STALE_MINUTES),
-                margin_passed=True,
-                expected_pv_production_kwh=production,
-                expected_house_load_kwh=baseline,
-                required_headroom_kwh=headroom,
-                max_end_energy_kwh=max_end,
-                headroom_until=until,
-                headroom_reason=headroom_reason,
-                # **beta.56: the pack ceiling, for one published bound.** The
-                # retention level is walked in whole lattice buckets, whose top
-                # sits up to one bucket above the battery, so beta.55 published
-                # 21.61 kWh as an authorisation bound on a 21.6 kWh pack. The
-                # ceiling is supplied from here because this is the layer that
-                # holds physical facts; the beta.40 gate deliberately holds none.
-                ceiling_dc_kwh=ceiling,
-                # **The meter target for the quarter the window opens on**, read
-                # off the solved plan own per-interval grid energies. The run
-                # first interval, matching ``first_power_kw`` beside it: a run
-                # legitimately varies quarter to quarter, and Stage B freezes the
-                # figure for the quarter it is executing rather than averaging a
-                # run it has not reached the end of.
-                desired_grid_kw=desired_grid_kw_at(
-                    outcome.desired.intervals, run.start_index
-                ),
-                # beta.54: the compulsory half, so a row can pursue the objective
-                # reachability compelled even when forecast production fails.
-                coverage_buy_kwh=outcome.coverage_buy_attribution.get(run.start_index),
-                # **The solved rows, so the per-quarter schedule can be built.**
-                # Omitting these is what published an empty ``quarter_schedule``
-                # for every run in beta.27: the parameter was an optional prebuilt
-                # list, this call site never passed it, and Stage B consequently
-                # admitted no quarter on real hardware while the contract's own
-                # rule string sat beside the empty list describing what should
-                # have been in it.
-                intervals=outcome.desired.intervals,
-                moment=moment,
-                campaign_id=campaign_of.get(run.start_index, (None, None))[0],
-                campaign_end=campaign_of.get(run.start_index, (None, None))[1],
-                retention=retention,
-            )
-            target["revision"] = execution_revision(
-                previous.get(target["plan_id"]), target
-            )
-            # **Kept privately, not published. beta.44.** The arm plan needs each
-            # target's solved interval range to price it against the idle
-            # counterfactual, and a horizon index is exactly the kind of internal
-            # object the published contract deliberately addresses by instant
-            # instead. So the mapping lives here rather than on the target.
-            runs_by_plan[target["plan_id"]] = run
-            targets.append(target)
-        self._runs_by_plan_id = runs_by_plan
-        # **Built here, where the solve is still in scope, and kept as a finished
-        # dict rather than a reference to the outcome. beta.44.**
-        self._arm_plan = self._arm_plan_block(outcome, targets, runs_by_plan)
-        return tuple(targets)
-
-    @callback
     def _observe_arm(self, snapshot: Any, now: datetime) -> None:
         """Measure one physical arm, from evidence this tick already read. beta.44.
 
@@ -12386,144 +10992,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if first is not None:
             spans.append((first, len(rows) - 1))
         return spans
-
-    @callback
-    def _advantage_eur(self, run: Any, intervals: dict[int, Any]) -> float:
-        """Return one index range's advantage over leaving the battery alone."""
-        if run is None:
-            return 0.0
-        total = 0.0
-        for index in range(run.start_index, run.end_index + 1):
-            entry = intervals.get(index)
-            if entry is not None:
-                total -= entry.marginal_cost_eur
-        return total
-
-    @callback
-    def _arm_entry(
-        self,
-        target: dict[str, Any],
-        span: tuple[int, int],
-        arm_index: int,
-        run: Any,
-        intervals: dict[int, Any],
-    ) -> dict[str, Any]:
-        """Return one planned arm, at the boundary its objective is paid at."""
-        rows = target.get("quarter_schedule") or ()
-        first, last = span
-        export = target.get("intent") == EXECUTION_INTENT_NET_EXPORT
-        key = "grid_export_target_kwh" if export else "battery_kwh"
-        objective = sum(float(rows[i].get(key) or 0.0) for i in range(first, last + 1))
-        value = 0.0
-        if run is not None:
-            for offset in range(first, last + 1):
-                entry = intervals.get(run.start_index + offset)
-                if entry is not None:
-                    value -= entry.marginal_cost_eur
-        return {
-            "arm_index": arm_index,
-            "campaign_id": target.get("campaign_id"),
-            "intent": target.get("intent"),
-            "starts_at": rows[first].get("start"),
-            "ends_at": rows[last].get("end"),
-            "row_count": last - first + 1,
-            "objective_kwh": round(objective, 3),
-            "objective_boundary": (
-                CAMPAIGN_BOUNDARY_METER if export else CAMPAIGN_BOUNDARY_BATTERY
-            ),
-            "marginal_value_eur": round(value, 4),
-        }
-
-    @callback
-    def _arm_plan_block(
-        self,
-        outcome: Any,
-        targets: list[dict[str, Any]],
-        runs_by_plan: dict[str, Any],
-    ) -> dict[str, Any]:
-        """Return how many physical arms this plan asks for, and what each buys.
-
-        **beta.44, and it exists because no published figure answered it.** The DP
-        prices a campaign as one uninterrupted run and charges one fee for it, while
-        Stage B may arm, stop and re-arm several times inside that same campaign: a
-        ``serve_load`` gap between two exports, or a PV-only ``hold`` inside a
-        charge, each force a stop and a fresh claim. On the 2026-09-05 horizon that
-        was **eleven arms against two direction changes**.
-
-        Nothing here decides anything. Every figure is derived from targets already
-        published and a trajectory already final.
-        """
-        desired = getattr(outcome, "desired", None)
-        intervals: dict[int, Any] = (
-            {}
-            if desired is None
-            else {entry.index: entry for entry in desired.intervals}
-        )
-        arms: list[dict[str, Any]] = []
-        arm_count = 0
-        refused = 0
-        refused_energy = 0.0
-        refused_value = 0.0
-        published = 0
-        for target in targets:
-            if target.get("intent") not in CONTROL_LIVE_DISPATCH_INTENTS:
-                # ``serve_load`` carries the campaign identity across a gap and
-                # commands nothing. It is not a run Stage B could ever have armed,
-                # so counting it as refused would inflate the very figure this
-                # block exists to measure.
-                continue
-            published += 1
-            run = runs_by_plan.get(target.get("plan_id"))
-            spans = self._armable_stretches(target)
-            if not spans:
-                export = target.get("intent") == EXECUTION_INTENT_NET_EXPORT
-                key = "grid_export_target_kwh" if export else "battery_kwh"
-                rows = target.get("quarter_schedule") or ()
-                refused += 1
-                refused_energy += sum(float(row.get(key) or 0.0) for row in rows)
-                refused_value += self._advantage_eur(run, intervals)
-                continue
-            for span in spans:
-                arm_count += 1
-                if len(arms) < MAX_ARM_PLAN_ENTRIES_PUBLISHED:
-                    arms.append(
-                        self._arm_entry(target, span, arm_count, run, intervals)
-                    )
-
-        campaigns = () if desired is None else desired.campaigns
-        return {
-            "arm_count": arm_count,
-            "campaign_count": len(campaigns),
-            "segment_count": sum(len(c.segments) for c in campaigns),
-            "executable_segment_count": sum(
-                1 for c in campaigns for segment in c.segments if segment.executable
-            ),
-            "direction_changes": (
-                None if desired is None else desired.direction_changes
-            ),
-            "runs_total": 0 if desired is None else len(desired.runs),
-            "runs_published": published,
-            "runs_refused_nothing_armable": refused,
-            "energy_planned_on_refused_runs_kwh": round(refused_energy, 3),
-            "value_planned_on_refused_runs_eur": round(refused_value, 4),
-            "refused_run_value_basis": REFUSED_RUN_VALUE_BASIS,
-            "arms": arms,
-            "arms_truncated": max(0, arm_count - len(arms)),
-            "rule": (
-                "one arm is one maximal contiguous stretch of executable rows, "
-                "because a non-executable row makes the tick stop the dispatch and "
-                "the next executable row claim the marker again. direction_changes "
-                "counts what the DP charged a fee for and is a different question: "
-                "the objective's run state does not distinguish exporting from "
-                "serving load, nor charging from absorbing, so one campaign can ask "
-                "for several arms and pay one fee. a refused run is one Stage B can "
-                "never arm because no row of it is executable, and its value is the "
-                "advantage over leaving the battery alone -- ambient production and "
-                "unavoidable import sit inside the idle counterfactual on both "
-                "sides of that difference, so neither is counted as dispatch-caused "
-                "value. nothing here decides anything"
-            ),
-        }
 
     @callback
     def realized_today(self, plan: Any) -> dict[str, Any]:
@@ -14736,419 +13204,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
 
     @callback
-    def _note_opening_valuation(
-        self, *, outcome: Any, plan: Any, now: datetime, today: date
-    ) -> bool:
-        """Value the energy this civil day opened with, once. Returns whether it wrote.
-
-        **beta.39, and it is the only new persistence in the release.**
-
-        Timing is the whole of the design. The opening energy the ledger reports is
-        ``opening_inventory_kwh`` -- the *first recorded* state of charge of the day
-        -- and a state of charge is sampled when a quarter closes, so at 00:00 there
-        is nothing to value. This therefore fires at the first refresh of the day
-        that has a recorded level, which is normally 00:15 or 00:30, and
-        ``valued_at`` records exactly when. Valuing the live head energy at midnight
-        instead would have been available sooner and wrong: the revaluation is a
-        difference between two valuations of **one** energy, and that energy has to
-        be the one the ledger publishes.
-
-        Idempotent through ``DayRecord.note_opening_valuation``, whose guard is the
-        field's own absence -- so a reload, a restart or an extra refresh cannot
-        re-open a day and move the reference the whole day is measured from.
-
-        **The write-once rule lives in exactly one place, deliberately.** An early
-        return here as well would read as defence in depth and behave as a
-        blindfold: with two guards in series, breaking either one on purpose
-        changes nothing observable, so neither can be tested and both rot. The
-        guard is on the record, where the field is.
-
-        The floor and the bucket pitch are stored beside the value because
-        ``V(floor) - V(e)`` is only comparable across refreshes if the lattice it
-        was integrated over is the same one; see ``_forecast_revaluation_eur``.
-        """
-        record = self.store.days.get(today)
-        if record is None:
-            return False
-        if not isinstance(outcome, EconomicOutcome) or not outcome.available:
-            return False
-        bucket_kwh = outcome.bucket_kwh
-        if not bucket_kwh:
-            return False
-        limits = (
-            plan.state.limits if plan is not None and plan.state is not None else None
-        )
-        energies = soc_series_to_energy(
-            [record.soc_at(index) for index in range(record.interval_count)],
-            capacity_kwh=None if limits is None else limits.capacity_kwh,
-        )
-        opening = opening_inventory_kwh(list(energies))
-        if opening is None:
-            return False
-        value = self._position_value_eur(outcome, opening)
-        if value is None:
-            return False
-        wrote = record.note_opening_valuation(
-            valued_at=now.isoformat(),
-            stored_energy_kwh=opening,
-            position_value_eur=value,
-            floor_kwh=outcome.desired.terminal_floor_kwh,
-            bucket_kwh=bucket_kwh,
-        )
-        if wrote:
-            self.store.schedule_save()
-        return wrote
-
-    @callback
-    def _forecast_revaluation_eur(
-        self, *, outcome: Any, record: Any, opening_kwh: float | None
-    ) -> tuple[float | None, str | None, float | None, str | None]:
-        """Return the revaluation, why not, and the persisted valuation behind it.
-
-        ``V[now](e_open) - V[open](e_open)``: what the energy the day opened with is
-        worth on this refresh's curve, less what it was worth on the curve that
-        existed when the day opened. **Required rather than convenient**, and the
-        proof is a subtraction: the position total less beta.38's operational
-        identity is exactly this quantity, so without it forecast movement is
-        silently attributed to today's operation. On the 2026-09-02 captures the
-        *same* 12.269 kWh was worth 2.3001 EUR at 20:45 and 2.3659 EUR at 21:00 --
-        6.6 cents of pure curve movement in one quarter.
-
-        It is read from persistence and never reconstructed. The tempting shortcut
-        -- marginal value times stored energy -- is a slope where this is an
-        integral, over a curve the model itself reports as kinked, and on the same
-        capture it gives 2.30 EUR against an actual 3.0942 EUR.
-
-        Three refusals, each with its own reason and never a zero:
-
-        * no record for the day yet, a day whose first refresh had no usable level,
-          or a session in which writes are suspended -- ``no_opening_valuation``;
-        * the bucket pitch has moved, so the two integrals were taken over
-          different lattices and their difference is not a revaluation --
-          ``valuation_reference_moved``;
-        * the persisted energy and the level the ledger now reports disagree by
-          more than one state-of-charge quantum, so the two valuations are not of
-          the same energy -- ``opening_energy_mismatch``.
-
-        **The reserve floor is deliberately not a refusal.** It moves with the load
-        and production forecasts, and its effect on what the position is worth is
-        forecast revaluation in the plainest sense. Both floors are published
-        beside the figure so a reader can see how much of the movement is which.
-        """
-        stored = None if record is None else record.open_value
-        if not isinstance(stored, dict):
-            return None, ACCOUNTING_UNAVAILABLE_NO_OPENING_VALUATION, None, None
-        valued_at = stored.get("at")
-        persisted = stored.get("v")
-        if persisted is None:  # pragma: no cover - validated on load
-            return None, ACCOUNTING_UNAVAILABLE_NO_OPENING_VALUATION, None, None
-        if not isinstance(outcome, EconomicOutcome) or not outcome.available:
-            return None, ACCOUNTING_UNAVAILABLE_NO_PLAN, persisted, valued_at
-        bucket_kwh = outcome.bucket_kwh
-        # **Compared at the precision it is stored at, not at float precision.**
-        # The document rounds to six decimals for compactness, so an exact test
-        # against the live figure fails by ~3e-7 on an entirely unchanged lattice --
-        # and did, publishing ``valuation_reference_moved`` on every refresh of a
-        # stable installation. The pitch is ``quarter_dc / k`` for integer ``k`` and
-        # depends only on the configured limits, so at six decimals a difference is
-        # a genuinely different lattice: a reconfigured pack, a changed power limit,
-        # or a state budget that flipped ``k``. Across one of those the two value
-        # functions are not valuations of the same system.
-        if not bucket_kwh or round(bucket_kwh, 6) != round(float(stored["b"]), 6):
-            return (
-                None,
-                ACCOUNTING_UNAVAILABLE_VALUATION_REFERENCE_MOVED,
-                persisted,
-                valued_at,
-            )
-        if opening_kwh is None:
-            return None, ACCOUNTING_UNAVAILABLE_NO_POSITION_VALUE, persisted, valued_at
-        if (
-            abs(float(stored["e"]) - opening_kwh)
-            > ACCOUNTING_OPENING_ENERGY_TOLERANCE_KWH
-        ):
-            return (
-                None,
-                ACCOUNTING_UNAVAILABLE_OPENING_ENERGY_MISMATCH,
-                persisted,
-                valued_at,
-            )
-        # **Valued at the persisted energy, not at the level read again here.** The
-        # two agree within a quantum by the guard above, and using the persisted
-        # figure is what makes the subtraction a difference of one energy on two
-        # curves rather than of two energies on two curves.
-        current = self._position_value_eur(outcome, float(stored["e"]))
-        if current is None:
-            return None, ACCOUNTING_UNAVAILABLE_NO_POSITION_VALUE, persisted, valued_at
-        return current - float(persisted), None, persisted, valued_at
-
-    def _accounting_prices_at(self, now: datetime) -> tuple[float | None, float | None]:
-        """``current_prices(now)`` priced like the LP when options are set.
-
-        Falls back to the ``current_prices`` pair without options, without an
-        interval at ``now`` or when the interval has no market price.
-        """
-        buy, sell = self.current_prices(now)
-        options = options_from_config(self.config)
-        if options is None:
-            return buy, sell
-        for forecast in self.price_forecasts.values():
-            interval = forecast.interval_at(now)
-            if interval is not None:
-                priced_buy, priced_sell = priced_intervals(
-                    [interval.market_price_eur_kwh],
-                    [interval.start_utc],
-                    options,
-                    dt_util.get_default_time_zone(),
-                    [buy],
-                    [sell],
-                )
-                return priced_buy[0], priced_sell[0]
-        return buy, sell
-
-    @callback
-    def _open_quarter_value_eur(
-        self, now: datetime
-    ) -> tuple[float | None, float | None]:
-        """Return what the quarter in flight has realised so far, and its coverage.
-
-        **Measured, from the live integrators, and it has to be.** Storage does not
-        hold this interval: a quarter is persisted when it closes, so the realised
-        slice structurally cannot contain it -- which is why the 2026-09-02 captures
-        had one quarter in neither the realised window nor the plan's remaining
-        slice, and at 20:45 the missing index was the Sell row that delivered the
-        1.437 kWh.
-
-        The arithmetic is :func:`realized.open_quarter_value_eur`, shared with the
-        closed intervals so a partial quarter and the history it becomes cannot rest
-        on different rules. Coverage is published beside it because a term computed
-        two seconds into a quarter is honestly near zero and a reader has to be able
-        to tell that from nothing having happened.
-        """
-        if (
-            self._grid_import_accumulator is None
-            or self._grid_export_accumulator is None
-            or self._pv_accumulator is None
-        ):
-            return None, None
-        buy, sell = self._accounting_prices_at(now)
-        house = self._accumulator.open_energy_kwh
-        flexible = (
-            0.0
-            if self._ev_accumulator is None
-            else self._ev_accumulator.open_energy_kwh
-        )
-        # The same baseline the ledger prices: house load less the flexible load,
-        # never the raw meter reading. ``DayRecord.baseline_at`` subtracts it for
-        # every closed interval and an open one must not be the exception.
-        value = open_quarter_value_eur(
-            grid_import_kwh=self._grid_import_accumulator.open_energy_kwh,
-            grid_export_kwh=self._grid_export_accumulator.open_energy_kwh,
-            load_kwh=max(0.0, house - flexible),
-            production_kwh=self._pv_accumulator.open_energy_kwh,
-            import_price_eur_kwh=buy,
-            export_price_eur_kwh=sell,
-        )
-        return value, round(self._accumulator.open_coverage, 4)
-
-    @callback
-    def _sliced_series(
-        self, series: dict[str, list[Any]], stop: int
-    ) -> dict[str, list[Any]]:
-        """Return the same series truncated to the first ``stop`` intervals.
-
-        **Truncated rather than blanked.** Setting the excluded intervals to
-        ``None`` would count every one of them in ``intervals_skipped``, and a
-        reader comparing that against the partition would see a day full of gaps
-        that are simply the future.
-        """
-        limit = max(0, stop)
-        return {key: list(values)[:limit] for key, values in series.items()}
-
-    @callback
-    def _today_accounting(
-        self, outcome: Any, plan: Any, now: datetime
-    ) -> dict[str, Any]:
-        """Return the civil day's economic position, as four terms and a total.
-
-        **Publish-only and diagnostic-only.** Nothing here solves, nothing here
-        writes, and no optimiser, reserve, policy, safety or control path reads it.
-        The one write the release adds is ``_note_opening_valuation``, which runs on
-        the refresh and not on this path.
-
-        The partition is the plan's own: ``h`` is ``plan.intervals[0].index`` -- the
-        first interval Stage A is still planning -- so the closed part of the day is
-        ``[0, h-1)``, the quarter in flight is ``h-1`` and what remains is
-        ``[h, N)``. Disjoint and exhaustive by construction on a 92, 96 or
-        100-interval day, because it is defined by ``h`` and not by which intervals
-        happen to carry data.
-        """
-        if plan is None or plan.target_day is None:
-            return day_accounting(
-                realised=None,
-                in_progress_eur=None,
-                in_progress_index=None,
-                in_progress_coverage=None,
-                remaining_expected_eur=None,
-                forecast_revaluation_eur=None,
-                unavailable_reason=ACCOUNTING_UNAVAILABLE_NO_PLAN,
-            ).as_dict()
-        record = self.store.days.get(plan.target_day)
-        if record is None:
-            return day_accounting(
-                realised=None,
-                in_progress_eur=None,
-                in_progress_index=None,
-                in_progress_coverage=None,
-                remaining_expected_eur=None,
-                forecast_revaluation_eur=None,
-                unavailable_reason=ACCOUNTING_UNAVAILABLE_NO_DAY_RECORD,
-            ).as_dict()
-        forecast = (self.price_forecasts or {}).get(plan.target_day)
-        if forecast is None:
-            return day_accounting(
-                realised=None,
-                in_progress_eur=None,
-                in_progress_index=None,
-                in_progress_coverage=None,
-                remaining_expected_eur=None,
-                forecast_revaluation_eur=None,
-                unavailable_reason=ACCOUNTING_UNAVAILABLE_NO_STORED_PRICES,
-            ).as_dict()
-
-        count = record.interval_count
-        head = count
-        if isinstance(outcome, EconomicOutcome) and outcome.desired.intervals:
-            head = outcome.desired.intervals[0].index
-        # **One rule, and it lives in the pure layer.** See ``day_partition``: the
-        # three slices are defined by the plan's own head index and not by which
-        # intervals happen to carry data, which is what makes them exhaustive on a
-        # 92, 96 or 100-interval day.
-        closed, in_progress_index, remaining_slice = day_partition(
-            head=head, interval_count=count
-        )
-
-        limits = plan.state.limits if plan.state is not None else None
-        resolved = self._prices_for_day(record.day, count)
-        if resolved is None:  # pragma: no cover - the guard above already returned
-            return day_accounting(
-                realised=None,
-                in_progress_eur=None,
-                in_progress_index=None,
-                in_progress_coverage=None,
-                remaining_expected_eur=None,
-                forecast_revaluation_eur=None,
-                unavailable_reason=ACCOUNTING_UNAVAILABLE_NO_STORED_PRICES,
-            ).as_dict()
-        series = self._realized_series(record, (resolved[0], resolved[1]), limits)
-        realised = self._realized_window_for(
-            self._sliced_series(series, len(closed)), limits
-        )
-
-        in_progress, coverage = (
-            self._open_quarter_value_eur(now)
-            if in_progress_index is not None
-            else (0.0, None)
-        )
-
-        remaining, remaining_count, remaining_reason = self._remaining_expected_eur(
-            outcome, count
-        )
-        # **A day with a hole in it has no day total.**
-        #
-        # The plan's priced horizon is not guaranteed to reach local midnight: the
-        # source publishes a *market* day and the plan is a local civil day, and on
-        # a household whose Home Assistant runs outside the market's timezone one
-        # published day cannot span the other -- the documented partial-coverage
-        # case. Those intervals are then neither realised nor planned, and adding
-        # up what is left would publish a figure that looks like the day and is not.
-        # Counted in the partition and named, never quietly dropped.
-        if remaining_count is not None and remaining_count != len(remaining_slice):
-            remaining = None
-            remaining_reason = ACCOUNTING_UNAVAILABLE_HORIZON_SHORT_OF_MIDNIGHT
-        revaluation, reval_reason, persisted, valued_at = (
-            self._forecast_revaluation_eur(
-                outcome=outcome,
-                record=record,
-                opening_kwh=realised.opening_inventory_kwh,
-            )
-        )
-        reason = remaining_reason or reval_reason
-        if in_progress is None and reason is None:
-            reason = ACCOUNTING_UNAVAILABLE_NO_OPEN_QUARTER_MEASUREMENT
-        return day_accounting(
-            realised=realised,
-            in_progress_eur=in_progress,
-            in_progress_index=in_progress_index,
-            in_progress_coverage=coverage,
-            remaining_expected_eur=remaining,
-            forecast_revaluation_eur=revaluation,
-            opening_valuation_eur=persisted,
-            opening_valued_at=valued_at,
-            opening_floor_kwh=(record.open_value or {}).get("f"),
-            opening_bucket_kwh=(record.open_value or {}).get("b"),
-            current_floor_kwh=(
-                outcome.desired.terminal_floor_kwh
-                if isinstance(outcome, EconomicOutcome) and outcome.desired.available
-                else None
-            ),
-            current_bucket_kwh=(
-                outcome.bucket_kwh if isinstance(outcome, EconomicOutcome) else None
-            ),
-            interval_count=count,
-            realised_interval_count=len(closed),
-            remaining_interval_count=len(remaining_slice),
-            remaining_planned_interval_count=remaining_count,
-            unavailable_reason=reason,
-        ).as_dict()
-
-    @callback
-    def _remaining_expected_eur(
-        self, outcome: Any, today_interval_count: int
-    ) -> tuple[float | None, int | None, str | None]:
-        """Return what the plan still expects today, on the **no-battery** basis.
-
-        ``export_revenue - grid_import_cost + avoided_import_no_battery``, summed
-        over the plan's own today slice. Term for term the construction
-        ``realized.realized_net_value_eur`` uses on measured flows, which is what
-        makes the two addable -- and the reason the avoidance is recomputed rather
-        than taken from ``avoided_import_eur``, which rests on the per-interval idle
-        counterfactual and is a different and smaller number wherever the inverter
-        would have served the house by itself.
-
-        ``switching_cost_eur`` is excluded. It is a hurdle rate with
-        ``is_cash: False``, and the four model terms and the terminal credit are not
-        in ``cost_eur`` either. Neither ``decision_advantage_eur`` nor
-        ``today_interval_value_eur`` is used: the first is the plan against one
-        whole-horizon ambient walk and the second is each interval against its own
-        idle baseline, and the project already asserts that neither may be added to
-        a realised figure.
-
-        An empty slice returns ``0.0`` and not ``None``: late in the evening there
-        genuinely is nothing left to expect, and that is an answer.
-        """
-        if not isinstance(outcome, EconomicOutcome) or not outcome.desired.available:
-            return None, None, ACCOUNTING_UNAVAILABLE_NO_PLAN
-        block = day_block_for(
-            outcome.desired, today_interval_count=today_interval_count
-        )
-        intervals = block.get("intervals") or 0
-        if not intervals:
-            return 0.0, 0, None
-        value = block.get("no_battery_value_eur")
-        if value is None:  # pragma: no cover - the block computes it whenever priced
-            return None, intervals, ACCOUNTING_UNAVAILABLE_AVOIDANCE_BASIS
-        if block.get("avoidance_basis") != AVOIDANCE_BASIS_NO_BATTERY:
-            # **Fail closed on a basis change.** If a later release re-bases the
-            # day block, this figure stops being addable to a measured one and the
-            # honest answer is no total rather than a mixed one.
-            return None, intervals, ACCOUNTING_UNAVAILABLE_AVOIDANCE_BASIS
-        return float(value), intervals, None
-
-    @callback
     def _realized_window_for(self, series: dict[str, list[Any]], limits: Any) -> Any:
         """Price an assembled set of series, with this refresh's planner terms."""
-        outcome = (self.data or {}).get("economic")
         return realized_window(
             grid_import_kwh=series["grid_import_kwh"],
             grid_export_kwh=series["grid_export_kwh"],
@@ -15164,149 +13221,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ),
             battery_charge_kwh=series["battery_charge_kwh"],
             battery_discharge_kwh=series["battery_discharge_kwh"],
-            # **Valued at the level the ledger itself reports, not at the plan
-            # head. beta.38.** Through beta.37 this was ``_stored_value_eur`` -- the
-            # *head* position -- while the kWh beside it was the last recorded
-            # level. In production the two are within a bucket of each other and the
-            # discrepancy was invisible; inside an identity it is not, and a
-            # difference between two ends priced at two different energies is not a
-            # position change at all. Both ends now use one rule and one curve.
-            closing_inventory_value_eur=self._position_value_eur(
-                outcome, closing_inventory_kwh(series["stored_energy_kwh"])
-            ),
-            # **The term that was simply never passed. beta.38.**
-            #
-            # ``realized_window`` has accepted it since beta.35 and no caller ever
-            # supplied one, so ``opening_inventory_value_eur`` was ``None`` in
-            # production and ``realised_plus_remaining_value_eur`` was ``None`` with
-            # it -- a total missing one of its terms, which is a different number
-            # wearing the same name. Nothing was wrong with the arithmetic; the
-            # caller was the incomplete half.
-            #
-            # Valued on **this refresh's curve**, the same one the closing figure
-            # uses, so their difference is what operating the battery achieved and
-            # carries no revaluation. And valued at the energy the ledger itself
-            # reports, through the one shared rule, so the number priced is provably
-            # the number published. Revaluation -- what the *opening* position was
-            # worth under the curve that existed *then* -- needs a persisted historic
-            # value and is beta.39 work. It is not approximated here.
-            opening_inventory_value_eur=self._position_value_eur(
-                outcome, opening_inventory_kwh(series["stored_energy_kwh"])
-            ),
-            model_switching_cost_eur=(
-                None
-                if not isinstance(outcome, EconomicOutcome)
-                else outcome.desired.switching_cost_eur
-            ),
-            model_grid_charge_margin_eur=(
-                None
-                if not isinstance(outcome, EconomicOutcome)
-                else outcome.desired.grid_charge_margin_eur
-            ),
-            model_throughput_cost_eur=(
-                None
-                if not isinstance(outcome, EconomicOutcome)
-                else outcome.desired.battery_throughput_cost_eur
-            ),
-        )
-
-    @callback
-    def _economic_prices(
-        self,
-        *,
-        demands: tuple[IntervalDemand, ...],
-        today: date,
-        tomorrow: date,
-        tz: tzinfo,
-        today_interval_count: int,
-        price_forecasts: dict[date, PriceForecast],
-    ) -> tuple[IntervalPrice, ...]:
-        """Align the price series onto the plan's own interval identity.
-
-        By absolute instant, never by position. The plan indexes a continuous
-        chronological run through today and on into tomorrow, while the source
-        files prices under a *market* day that need not share either boundary --
-        so an interval is priced by looking up the instant it begins, and an
-        instant nobody priced yields an unknown rather than a neighbour's figure.
-        """
-        by_start: dict[datetime, IntervalPrice] = {}
-        options = options_from_config(self.config)
-        for forecast in price_forecasts.values():
-            intervals = list(forecast.intervals)
-            priced_buy, priced_sell = priced_intervals(
-                [i.market_price_eur_kwh for i in intervals],
-                [i.start_utc for i in intervals],
-                options,
-                tz,
-                [i.import_price_eur_kwh for i in intervals],
-                [i.export_price_eur_kwh for i in intervals],
-            )
-            for interval, b, s in zip(intervals, priced_buy, priced_sell, strict=True):
-                by_start[interval.start_utc] = IntervalPrice(
-                    import_eur_kwh=b, export_eur_kwh=s
-                )
-
-        aligned: list[IntervalPrice] = []
-        for demand in demands:
-            if demand.index < today_interval_count:
-                start = interval_start_utc(today, demand.index, tz)
-            else:
-                start = interval_start_utc(
-                    tomorrow, demand.index - today_interval_count, tz
-                )
-            aligned.append(by_start.get(start, IntervalPrice()))
-        return tuple(aligned)
-
-    async def _async_record_economic_evidence_safely(
-        self,
-        *,
-        outcome: EconomicOutcome | None,
-        plan: BatteryPlan | None,
-        now: datetime,
-        today: date,
-        tz: tzinfo,
-    ) -> None:
-        """Record what Phase 8 believed, or say why it could not be recorded."""
-        try:
-            await self._async_record_economic_evidence(
-                outcome=outcome, plan=plan, now=now, today=today, tz=tz
-            )
-        except Exception:
-            self._log.warning(
-                _ECONOMIC_LOG,
-                (
-                    "Economic evidence could not be recorded this refresh. The "
-                    "plan itself and every other layer are unaffected; the "
-                    "record for this issuance is simply not stored"
-                ),
-            )
-            _LOGGER.debug("economic evidence recording failed", exc_info=True)
-
-    async def _async_record_economic_evidence(
-        self,
-        *,
-        outcome: EconomicOutcome | None,
-        plan: BatteryPlan | None,
-        now: datetime,
-        today: date,
-        tz: tzinfo,
-    ) -> None:
-        """Delegate to :mod:`economic_evidence_store` (a pure move)."""
-        economic_value = (
-            None
-            if outcome is None or plan is None
-            else self._economic_value_for(outcome, plan, now)
-        )
-        await async_record_economic_evidence(
-            self.history,
-            self.config,
-            outcome=outcome,
-            plan=plan,
-            now=now,
-            today=today,
-            tz=tz,
-            blocked_reason=self.economic_blocked_reason,
-            economic_value=economic_value,
+            # The DP curve that valued the inventory and the model terms is gone:
+            # these stay ``None``, never zero.
+            closing_inventory_value_eur=None,
+            opening_inventory_value_eur=None,
+            model_switching_cost_eur=None,
+            model_grid_charge_margin_eur=None,
+            model_throughput_cost_eur=None,
         )
 
     async def _async_record_reserve_evidence_safely(
@@ -18107,21 +16028,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return ECONOMIC_BLOCKED_NOT_ENABLED
         if self.control_mode != CONTROL_MODE_ACTIVE:
             return ECONOMIC_BLOCKED_MODE_NOT_ACTIVE
-        outcome = (self.data or {}).get("economic")
-        if isinstance(outcome, EconomicOutcome):
-            if outcome.action == ECONOMIC_ACTION_EXPORT:
-                # Executable since beta.27, so the only thing that can stand in the
-                # way is the user's own permission -- which is theirs to change.
-                if not self.config.allow_battery_export:
-                    return ECONOMIC_BLOCKED_EXPORT_NOT_PERMITTED
-                return ECONOMIC_BLOCKED_NONE
-            if outcome.action == ECONOMIC_ACTION_CURTAIL:
-                # Genuinely absent: no release commands the inverter to decline
-                # production.
-                return ECONOMIC_BLOCKED_NO_PRIMITIVE_CURTAIL
-            if outcome.action in CONTROL_EXECUTABLE_ACTIONS:
-                return ECONOMIC_BLOCKED_NONE
-            return ECONOMIC_BLOCKED_ACTION_NOT_EXECUTABLE
         return ECONOMIC_BLOCKED_ACTION_NOT_EXECUTABLE
 
     @property

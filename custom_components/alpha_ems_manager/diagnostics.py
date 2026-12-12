@@ -21,13 +21,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from . import AlphaEmsConfigEntry
-from .battery import INTERVAL_HOURS
 from .const import (
     BATTERY_KW_PRECISION,
     CONFIG_ENTRY_VERSION,
     ECONOMIC_MODEL_VERSION,
-    ECONOMIC_TOMORROW_ABSENT,
-    ECONOMIC_TOMORROW_PRESENT,
     ECONOMIC_UNAVAILABLE_HORIZON_EMPTY,
     ECONOMIC_UNAVAILABLE_NO_PRICES,
     ECONOMIC_UNAVAILABLE_NO_RESERVE,
@@ -40,7 +37,6 @@ from .const import (
     FORECAST_RAW_RETENTION_DAYS,
     FORECAST_STORAGE_VERSION,
     FORECAST_SUMMARY_RETENTION_DAYS,
-    LEDGER_DEFAULT_WINDOW_DAYS,
     MAX_DECISION_RECORDS_PUBLISHED,
     MAX_HISTORY_DAYS,
     MIN_DAY_COMPLETENESS,
@@ -48,7 +44,6 @@ from .const import (
     PRICE_MAPPING_VERSION,
     PV_REMAINING_CROSS_CHECK_FLOOR_KWH,
     PV_REMAINING_CROSS_CHECK_FRACTION,
-    QUARTER_MINUTES,
     RESERVE_REPLENISHMENT_ASSUMPTION,
     RESERVE_UNAVAILABLE_FORECAST,
     SLOTS_PER_DAY,
@@ -59,8 +54,6 @@ from .coordinator import AlphaEmsCoordinator
 from .easee_write import EvWriteState
 from .economic_snapshot import (
     ECONOMIC_DECIDES_NOTHING,
-    EconomicOutcome,
-    economic_as_dict,
 )
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.report import insight_report
@@ -84,15 +77,13 @@ from .plan import plan_as_dict
 from .policy import DEFAULT_POLICY, SHIPPED_POLICIES
 from .price_forecast import PriceForecast
 from .pv_forecast import PvForecast, pv_error_metrics
-from .reserve import build_reserve, reserve_as_dict
-from .simulation import IntervalDemand
+from .reserve import reserve_as_dict
 from .solcast_source import SolcastFacts
 from .solcast_source import discover as discover_solcast
 from .storage import (
     DayRecord,
     elapsed_quarters_for,
     expected_quarters_for,
-    interval_start_utc,
 )
 
 
@@ -652,159 +643,17 @@ def _weekly_ledger(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
 
 
 def _economic_report(coordinator: AlphaEmsCoordinator, tz: Any) -> dict[str, Any]:
-    """Summarise the Phase-8 economic plan, and everything it rests on.
+    """Report that the economic (DP) plan is no longer computed.
 
-    A dict rather than a list entry, as Phases 5, 6 and 7 each were, so the
-    nineteen-section list ceiling is untouched.
-
-    Bounded by construction. ``economic_as_dict`` publishes counts, totals, edges,
-    status and at most eight planned runs -- never the per-interval trajectory,
-    which would be a hundred and ninety-two rows against a sixteen-entry ceiling.
+    The section stays so the diagnostics layout is unchanged. The LP plan and its
+    ledger are published in their own sections.
     """
-    outcome = (coordinator.data or {}).get("economic")
-    plan = coordinator.battery_plan
-    if not isinstance(outcome, EconomicOutcome):
-        return {
-            "available": False,
-            "unavailable_reason": _economic_absence(coordinator, plan),
-            "model_version": ECONOMIC_MODEL_VERSION,
-            "decides_nothing": ECONOMIC_DECIDES_NOTHING,
-        }
-
-    start, end = _economic_edges(coordinator, outcome, tz)
-    window = coordinator.last_record.window
-    config = coordinator.config
-    bridge, basis = _economic_bridge(coordinator, plan)
-    return economic_as_dict(
-        outcome,
-        # **The real runtime reason, not a constant.** Through beta.32 this was
-        # hardcoded to ``execution_unavailable`` -- a release-level claim that no
-        # command reaches the battery, untrue since beta.24. A user downloading
-        # diagnostics during a Live charge was told execution was unavailable while
-        # the same download showed the dispatch running.
-        execution_blocked_reason=coordinator.economic_blocked_reason,
-        table_max_power_kw=outcome.max_representable_power_kw,
-        table_max_charge_kw=outcome.max_representable_charge_kw,
-        table_max_discharge_kw=outcome.max_representable_discharge_kw,
-        configured_charge_kw=outcome.configured_charge_kw,
-        configured_discharge_kw=outcome.configured_discharge_kw,
-        bucket_rule=outcome.bucket_rule,
-        tomorrow_prices=_economic_tomorrow(coordinator, plan),
-        reserve_basis=basis,
-        # **What the planner obeyed, and what it valued.** Every one of these was
-        # computed at the same instant as the plan and is carried rather than
-        # recomputed here, so the payload cannot disagree with the decision.
-        reachability=outcome.reachability,
-        uncertainty=outcome.uncertainty,
-        bridge_kwh_now=(
-            None
-            if outcome.reachability is None or plan is None or plan.state is None
-            else outcome.reachability.bridge_kwh(plan.state.energy_kwh)
-        ),
-        actionable_interval_count=outcome.actionable_interval_count,
-        edge_value_eur_per_kwh=outcome.edge_value_eur_per_kwh,
-        edge_creditable_kwh=outcome.edge_creditable_kwh,
-        minimum_trade_gain_eur=config.minimum_trade_gain_eur,
-        # **Published for the first time in beta.31.** It was absent from the
-        # payload *and* from the settings fingerprint, so two installations
-        # differing by a whole per-kWh margin produced the same digest and no
-        # recorded decision could be reproduced.
-        grid_charge_margin_eur_per_kwh=config.grid_charge_margin_eur_per_kwh,
-        battery_throughput_cost_eur_per_kwh=(
-            config.battery_throughput_cost_eur_per_kwh
-        ),
-        floor_energy_kwh=(
-            0.0
-            if plan is None or plan.reserve_projection is None
-            else plan.reserve_projection.floor_energy_kwh
-        ),
-        bridge_requirement_kwh=bridge,
-        # **The two inputs the surplus figures need**, carried from the same plan
-        # the decision was made against rather than re-read here. See
-        # surplus_rule: the floor is contained in reachability_now already, and
-        # a second reading of the pack could disagree with the plan beside it.
-        stored_dc_kwh=(
-            None if plan is None or plan.state is None else plan.state.energy_kwh
-        ),
-        discharge_efficiency=(
-            1.0
-            if plan is None or plan.state is None
-            else plan.state.limits.discharge_efficiency
-        ),
-        pack_ceiling_kwh=(
-            None
-            if plan is None or plan.reserve_projection is None
-            else plan.reserve_projection.ceiling_energy_kwh
-        ),
-        horizon_start=start,
-        horizon_end=end,
-        execution_targets=list(coordinator.execution_targets),
-        realized=coordinator.realized_today(plan),
-        realized_multi_day=coordinator.realized_days(
-            plan, days=LEDGER_DEFAULT_WINDOW_DAYS
-        ),
-        # **beta.42.** The lifetime accounting and the investment return, published
-        # here as well as on their entity, because the coverage of a lifetime figure
-        # -- which days it seals, which past days it does not cover, and which price
-        # basis each leg used -- is the kind of question a support download is read
-        # for and a dashboard is not.
-        battery_return=coordinator.battery_return(dt_util.now(tz).date()),
-        provenance={
-            "settings": {
-                "minimum_trade_gain_eur": config.minimum_trade_gain_eur,
-                # Both per-kWh terms, published so the plan is reproducible from
-                # its own evidence. See the fingerprint note above.
-                "grid_charge_margin_eur_per_kwh": (
-                    config.grid_charge_margin_eur_per_kwh
-                ),
-                "battery_throughput_cost_eur_per_kwh": (
-                    config.battery_throughput_cost_eur_per_kwh
-                ),
-                "allow_grid_charging": config.allow_grid_charging,
-                "allow_battery_export": config.allow_battery_export,
-                "threshold_rule": (
-                    "minimum expected economic value required to justify "
-                    "starting a new discretionary battery-action run. "
-                    "Reserve-protection charging may still occur below it, "
-                    "because reserve feasibility has lexicographic priority"
-                ),
-            },
-            "grid_limits": {
-                "connection_limit_kw": None,
-                "connection_limit_source": "unknown",
-                "export_limit_percent": _max_feed_percent(coordinator),
-                "export_limit_honoured_by_dispatch": False,
-                "advisory_peak_import_kw": _round_kw(
-                    _economic_peak(outcome, export=False)
-                ),
-                "advisory_peak_export_kw": _round_kw(
-                    _economic_peak(outcome, export=True)
-                ),
-                "basis": (
-                    "advisory grid flows are bounded by the inverter and the "
-                    "battery only, and every figure comes from the one grid "
-                    "residual model, so production is included. No grid "
-                    "connection or contractual limit is known to this "
-                    "integration, so a reported peak may exceed what the "
-                    "connection can carry. beta.25 executes a charge, so a "
-                    "peak here can describe a real import -- the grid limit is "
-                    "applied as a final Stage-B reduction and is never fed back "
-                    "into the plan, which would make the residual a fixed point"
-                ),
-            },
-            # Read by nothing. Reported because the plan carries no margin for
-            # forecast error, and a negative bias means the load model is
-            # under-predicting -- which biases a charge decision late and a
-            # discharge decision early.
-            "forecast_bias_kwh_per_interval": window.as_dict()["bias_kwh_per_interval"],
-            "forecast_days_compared": window.days_compared,
-            "forecast_basis": (
-                "the plan is a point estimate over the published price, load "
-                "and production series. No forecast-error margin is applied, "
-                "and nothing here is consumed by the optimizer"
-            ),
-        },
-    )
+    return {
+        "available": False,
+        "unavailable_reason": _economic_absence(coordinator, coordinator.battery_plan),
+        "model_version": ECONOMIC_MODEL_VERSION,
+        "decides_nothing": ECONOMIC_DECIDES_NOTHING,
+    }
 
 
 def _economic_absence(coordinator: AlphaEmsCoordinator, plan: Any) -> str:
@@ -856,112 +705,6 @@ def _pv_remaining(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
             "when the production arrives"
         ),
     }
-
-
-def _economic_tomorrow(coordinator: AlphaEmsCoordinator, plan: Any) -> str:
-    """Return whether tomorrow's prices are in the horizon at all.
-
-    From what the source has published, never from a clock. There is no
-    publication time anywhere in this integration and there must not be: the
-    question "can I see tomorrow?" is answered by the data, and answering it from
-    the hour of the day would turn a fact into an assumption that breaks the day
-    the source is late.
-    """
-    prices = coordinator.price_forecasts or {}
-    if plan is None or plan.target_day is None:
-        return ECONOMIC_TOMORROW_ABSENT
-    forecast = prices.get(plan.target_day + timedelta(days=1))
-    known = forecast is not None and forecast.available
-    return ECONOMIC_TOMORROW_PRESENT if known else ECONOMIC_TOMORROW_ABSENT
-
-
-def _economic_bridge(
-    coordinator: AlphaEmsCoordinator, plan: Any
-) -> tuple[float | None, str | None]:
-    """Return the bridge requirement at the horizon's end, and the reserve basis.
-
-    **Measured, consumed by nothing.** The Phase-7 requirement is a *within-
-    horizon* figure: its backward recursion starts from zero deficit at the last
-    interval, so it decays to the configured floor plus one interval's demand at
-    whatever point the forecast stops -- and it says so itself, by reporting
-    ``horizon_basis = truncated``. That is exactly why the reserve alone cannot
-    serve as a terminal condition.
-
-    This asks the *same* recursion what it would require at tonight's end if the
-    forecast ran a day longer. It is physics only -- forecast load less usable
-    production, through the same clamp -- and it invents no price. It is
-    published to be read, not obeyed: on synthetic shapes it runs 15.7 kWh in
-    summer and 33-61 kWh in winter against a 22 kWh pack, so it cannot be a bound
-    without making most of the year infeasible. beta.17 measures it so beta.18
-    can decide from live evidence instead of from synthetic curves.
-    """
-    if plan is None or plan.reserve_projection is None or plan.state is None:
-        return None, None
-    projection = plan.reserve_projection
-    demands = tuple(projection.demands)
-    if not demands:
-        return None, projection.horizon_basis
-    # Extend by one civil day of the same shape. The learned baseline is a
-    # diurnal profile, so repeating the horizon's own demands is the closest
-    # honest statement about a day we have no forecast for -- and it is only ever
-    # read, never enforced.
-    extension = tuple(
-        IntervalDemand(
-            index=demands[-1].index + 1 + position,
-            baseline_kwh=demand.baseline_kwh,
-            pv_kwh=demand.pv_kwh,
-        )
-        for position, demand in enumerate(demands)
-    )
-    extended = build_reserve(
-        limits=projection.limits,
-        floor_energy_kwh=projection.floor_energy_kwh,
-        demands=demands + extension,
-    )
-    if len(extended.intervals) <= len(demands) - 1:  # pragma: no cover
-        return None, projection.horizon_basis
-    return (
-        extended.intervals[len(demands) - 1].required_dc_kwh,
-        projection.horizon_basis,
-    )
-
-
-def _economic_edges(
-    coordinator: AlphaEmsCoordinator, outcome: EconomicOutcome, tz: Any
-) -> tuple[Any, Any]:
-    """Return the absolute instants the economic horizon spans."""
-    plan = coordinator.battery_plan
-    if plan is None or plan.target_day is None or not outcome.horizon.demands:
-        return None, None
-    today = (plan.forecast or {}).get("today") or {}
-    count = today.get("interval_count")
-    if not isinstance(count, int) or count <= 0:
-        return None, None
-
-    def moment(index: int) -> Any:
-        if index < count:
-            return interval_start_utc(plan.target_day, index, tz)
-        return interval_start_utc(
-            plan.target_day + timedelta(days=1), index - count, tz
-        )
-
-    first = outcome.horizon.demands[0].index
-    last = outcome.horizon.demands[-1].index
-    return moment(first), moment(last) + timedelta(minutes=QUARTER_MINUTES)
-
-
-def _economic_peak(outcome: EconomicOutcome, *, export: bool) -> float:
-    """Return the plan's peak grid flow in kW, in one direction.
-
-    Derived from the plan's own per-interval residuals, which come from the one
-    grid residual model -- so production is in them by construction and the peak
-    cannot be understated by a formula that forgot it.
-    """
-    energies = [
-        entry.grid_export_kwh if export else entry.grid_import_kwh
-        for entry in outcome.desired.intervals
-    ]
-    return (max(energies) / INTERVAL_HOURS) if energies else 0.0
 
 
 def _max_feed_percent(coordinator: AlphaEmsCoordinator) -> float | None:
