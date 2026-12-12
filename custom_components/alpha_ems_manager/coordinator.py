@@ -1965,6 +1965,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.boiler_write_store: BoilerWriteStore | None = None
         self.airco_write_store: AircoWriteStore | None = None
         self.ems_learned: LearnedState = LearnedState()
+        self.ems_cop_samples: tuple = ()
         #: Migration marker document, loaded read-only at setup (None = none).
         self.storage_marker: dict[str, Any] | None = None
         # Legacy baseline P50 per quarter start (UTC) as issued; lets a closed
