@@ -1,0 +1,178 @@
+"""EmsRuntimeStore and convert_runtime: cursor, replay guard, round trip, corrupt."""
+
+from __future__ import annotations
+
+import copy
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+from homeassistant.core import HomeAssistant
+from homeassistant.util.dt import utcnow
+from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+from custom_components.alpha_ems_manager.ems_runtime_store import EmsRuntimeStore
+from custom_components.alpha_ems_manager.storage_layout import convert_runtime
+
+KEY = "alpha_ems_manager.entry1.runtime"
+T0 = datetime(2026, 3, 2, 10, 0, tzinfo=UTC)
+
+LEARNING: dict[str, Any] = {
+    "days": {},
+    "balance": {"n": 7, "sum_abs": 1.234567891},
+    "last_finalized": "2026-03-02T09:45:00+00:00",
+    "open_integration": {"quarter": "2026-03-02T10:00:00+00:00", "kwh": 0.0123456789},
+    "execution": {
+        "revisions": {"plan-a": {"revision": 3}},
+        "record": {"run_id": "run-1", "target_kw": 2.5},
+    },
+}
+LEDGER: dict[str, Any] = {
+    "version": 1,
+    "last_slot_start": {
+        "dp": "2026-03-02T09:45:00+00:00",
+        "lp": "2026-03-02T09:30:00+00:00",
+        "baseline": "2026-03-02T09:30:00+00:00",
+    },
+    "weeks": {},
+}
+
+
+def test_converted_cursor_equals_old_last_slot_start() -> None:
+    out = convert_runtime(LEARNING, LEDGER)
+    assert out["cursor"] == LEDGER["last_slot_start"]
+
+
+def test_converter_is_pure_and_copies() -> None:
+    before = copy.deepcopy((LEARNING, LEDGER))
+    out = convert_runtime(LEARNING, LEDGER)
+    out["execution"]["record"]["run_id"] = "changed"
+    assert before == (LEARNING, LEDGER)
+    assert convert_runtime(LEARNING, LEDGER) == convert_runtime(LEARNING, LEDGER)
+
+
+def test_converter_leaves_absent_sections_absent() -> None:
+    out = convert_runtime({"days": {}}, {})
+    assert out == {"cursor": {}}
+
+
+async def test_replay_at_or_before_cursor_adds_nothing(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    store = EmsRuntimeStore(hass, "entry1")
+    await store.async_load()
+    store.load_converted(convert_runtime(LEARNING, LEDGER))
+    cursor = datetime.fromisoformat(LEDGER["last_slot_start"]["lp"])
+    assert store.commit_slot("lp", cursor) is False
+    assert store.commit_slot("lp", cursor - timedelta(minutes=15)) is False
+    assert store.cursor()["lp"] == cursor
+    assert store.commit_slot("lp", cursor + timedelta(minutes=15)) is True
+    assert store.cursor()["lp"] == cursor + timedelta(minutes=15)
+
+
+async def test_cursor_survives_flush_and_reload(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    store = EmsRuntimeStore(hass, "entry1")
+    await store.async_load()
+    store.load_converted(convert_runtime(LEARNING, LEDGER))
+    await store.async_flush()
+    reloaded = EmsRuntimeStore(hass, "entry1")
+    await reloaded.async_load()
+    assert reloaded.commit_slot("dp", datetime(2026, 3, 2, 9, 45, tzinfo=UTC)) is False
+
+
+async def test_execution_and_balance_round_trip_exactly(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    store = EmsRuntimeStore(hass, "entry1")
+    await store.async_load()
+    store.load_converted(convert_runtime(LEARNING, LEDGER))
+    await store.async_flush()
+    assert hass_storage[KEY]["data"]["execution"] == LEARNING["execution"]
+    reloaded = EmsRuntimeStore(hass, "entry1")
+    await reloaded.async_load()
+    assert reloaded.get("execution") == LEARNING["execution"]
+    assert reloaded.get("balance") == LEARNING["balance"]
+    assert reloaded.get("open_integration") == LEARNING["open_integration"]
+    assert reloaded.get("last_finalized") == LEARNING["last_finalized"]
+    assert reloaded.execution_record() == LEARNING["execution"]["record"]
+
+
+async def test_live_claim_is_not_reset_by_reload(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    hass_storage[KEY] = {
+        "version": 1,
+        "key": KEY,
+        "data": {"execution": LEARNING["execution"], "cursor": {}},
+    }
+    store = EmsRuntimeStore(hass, "entry1")
+    await store.async_load()
+    assert store.execution_record() == {"run_id": "run-1", "target_kw": 2.5}
+    assert store.read_only is False
+
+
+async def test_set_section_saves_after_delay(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    store = EmsRuntimeStore(hass, "entry1")
+    await store.async_load()
+    assert store.set_section("last_finalized", "2026-03-02T10:00:00+00:00")
+    assert KEY not in hass_storage
+    async_fire_time_changed(hass, utcnow() + timedelta(seconds=31))
+    await hass.async_block_till_done()
+    assert hass_storage[KEY]["data"]["last_finalized"] == "2026-03-02T10:00:00+00:00"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"cursor": {"lp": "not a date"}},
+        {"cursor": {"lp": "2026-03-02T09:30:00"}},
+        {"cursor": []},
+        {"execution": "x", "cursor": {}},
+        {"last_finalized": 5, "cursor": {}},
+        [],
+    ],
+)
+async def test_corrupt_document_is_empty_read_only_and_untouched(
+    hass: HomeAssistant, hass_storage: dict[str, Any], bad: Any
+) -> None:
+    hass_storage[KEY] = {"version": 1, "key": KEY, "data": bad}
+    snapshot = copy.deepcopy(hass_storage[KEY])
+    store = EmsRuntimeStore(hass, "entry1")
+    await store.async_load()
+    assert store.read_only is True
+    assert store.document() == {"cursor": {}}
+    assert store.commit_slot("lp", T0) is False
+    assert store.set_section("balance", {"n": 1}) is False
+    assert store.load_converted(convert_runtime(LEARNING, LEDGER)) is False
+    await store.async_flush()
+    async_fire_time_changed(hass, utcnow() + timedelta(seconds=60))
+    await hass.async_block_till_done()
+    assert hass_storage[KEY] == snapshot
+
+
+async def test_remove_deletes_the_file(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    store = EmsRuntimeStore(hass, "entry1")
+    await store.async_load()
+    store.set_section("balance", {"n": 1})
+    await store.async_flush()
+    assert KEY in hass_storage
+    await store.async_remove()
+    assert KEY not in hass_storage
+
+
+def test_store_is_not_wired_into_the_integration() -> None:
+    import pathlib
+
+    root = pathlib.Path(__file__).parent.parent / "custom_components/alpha_ems_manager"
+    users = [
+        p.name
+        for p in root.rglob("*.py")
+        if "EmsRuntimeStore" in p.read_text() or "convert_runtime" in p.read_text()
+    ]
+    assert sorted(users) == ["ems_runtime_store.py", "storage_layout.py"]
