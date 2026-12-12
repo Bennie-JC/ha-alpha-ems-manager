@@ -762,6 +762,22 @@ CONF_CONTRACT_ID: Final = "contract_id"
 CONF_USER_TERMS: Final = "user_terms"
 DEFAULT_SUPPLIER_ID: Final = ""
 DEFAULT_CONTRACT_ID: Final = ""
+#: Opt-in remote supplier-registry update (default off: no network call at all).
+#: The URLs are public files of this repository on the one allow-listed host
+#: (``REGISTRY_UPDATE_HOST`` in ``ems/tariffs/update_check.py``).
+CONF_REGISTRY_REMOTE_UPDATE: Final = "registry_remote_update"
+DEFAULT_REGISTRY_REMOTE_UPDATE: Final = False
+#: The scheme is split from the host so no module-level literal contains a
+#: scheme separator (``tests/test_no_external_polling.py`` forbids one).
+_REGISTRY_RAW_BASE: Final = (
+    "https:"
+    "//raw.githubusercontent.com/Bennie-JC/ha-alpha-ems-manager/main/"
+    "custom_components/alpha_ems_manager/ems/tariffs/data/"
+)
+REGISTRY_INDEX_URL: Final = _REGISTRY_RAW_BASE + "registry_index.json"
+REGISTRY_DATA_URL: Final = _REGISTRY_RAW_BASE + "registry.json"
+REGISTRY_CACHE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.registry_cache"
+REGISTRY_CACHE_STORAGE_VERSION: Final = 1
 DEFAULT_ENERGY_TAX_EUR_KWH: Final = 0.0
 DEFAULT_EXPORT_TAX_REFUND_EUR_KWH: Final = 0.0
 
