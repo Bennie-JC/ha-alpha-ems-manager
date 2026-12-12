@@ -53,6 +53,9 @@ ems_quarter_store.py::EmsQuarterStore.async_flush::async_save storage writes our
 ems_quarter_store.py::EmsQuarterStore.async_prune::async_remove storage deletes expired month partitions of our own quarter store
 ems_quarter_store.py::EmsQuarterStore.async_remove::async_remove storage deletes all our own quarter-measurement partitions on entry removal
 ems_quarter_store.py::EmsQuarterStore.schedule_save::async_delay_save storage delayed write of the dirty month partitions of our own quarter store
+ems_runtime_store.py::EmsRuntimeStore.async_flush::async_save storage writes our own runtime store (balance, execution, ledger cursor) on unload; no actuator effect
+ems_runtime_store.py::EmsRuntimeStore.async_remove::async_remove storage method sharing the name; deletes our own runtime store on entry removal
+ems_runtime_store.py::EmsRuntimeStore.schedule_save::async_delay_save storage delayed write of our own runtime store
 history_store.py::ForecastHistoryStore.async_drop_empty_months::async_remove storage deletes empty history partitions of our own store
 history_store.py::ForecastHistoryStore.async_remove::async_remove storage deletes our own history store on entry removal
 history_store.py::ForecastHistoryStore.async_save_now::async_save storage immediate write of our own history store
@@ -68,7 +71,7 @@ weather_source.py::_get_forecasts::async_call service read-only query action wit
 -->
 
 `ems/`, `ems_runtime/` and `ems_runner.py` have no `service` site. A `Store` import is allowed
-only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`, `ems_flow_store.py`, `ems_price_store.py` and `ems_quarter_store.py`.
+only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`, `ems_flow_store.py`, `ems_price_store.py`, `ems_quarter_store.py` and `ems_runtime_store.py`.
 
 ## 2. Default-off flags
 

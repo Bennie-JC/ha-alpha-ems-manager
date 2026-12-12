@@ -520,3 +520,98 @@ def test_the_battery_sensor_vocabulary_is_unchanged():
     assert BATTERY_ACTION_OPTIONS == ("hold", "charge", "discharge")
     power = _description("battery_planned_power")
     assert power.native_unit_of_measurement == "kW"
+
+
+# --- economic_action under the LP (#534) ------------------------------------
+
+
+def _row_step(i: int, **kw):
+    base = {
+        "step": i,
+        "import_kwh": 0.0,
+        "export_kwh": 0.0,
+        "charge_ac_kwh": 0.0,
+        "discharge_ac_kwh": 0.0,
+        "curtailed_kwh": 0.0,
+        "soc_kwh": 3.0,
+    }
+    return SimpleNamespace(**{**base, **kw})
+
+
+def _row_view(*steps) -> LpPlanView:
+    n = len(steps)
+    return LpPlanView(
+        anchor=ANCHOR,
+        step_h=0.25,
+        plan=SimpleNamespace(steps=steps),
+        import_price=(0.3,) * n,
+        export_price=(0.05,) * n,
+        load_kwh=(0.2,) * n,
+        pv_kwh=(0.0,) * n,
+        soc0_kwh=3.0,
+    )
+
+
+_ROW_CASES = {
+    "charge": ({"charge_ac_kwh": 1.0, "import_kwh": 1.0}, ECONOMIC_ACTION_CHARGE),
+    "export": (
+        {"discharge_ac_kwh": 1.0, "export_kwh": 1.0},
+        ECONOMIC_ACTION_EXPORT,
+    ),
+    "curtail": ({"curtailed_kwh": 0.5}, "curtail_pv"),
+    "hold": ({}, ECONOMIC_ACTION_IDLE),
+    "self_consume": ({"discharge_ac_kwh": 0.5}, ECONOMIC_ACTION_IDLE),
+}
+
+
+@pytest.mark.parametrize("name", list(_ROW_CASES))
+def test_economic_action_falls_back_to_the_current_lp_step(monkeypatch, name):
+    kwargs, expected = _ROW_CASES[name]
+    coord = fake_coordinator(source="lp", view=_row_view(_row_step(0, **kwargs)))
+    monkeypatch.setattr(sensor_module, "_plan", lambda _c: None)
+    _at(monkeypatch, ANCHOR + timedelta(minutes=5))
+    value = sensor_module._economic_action_value(coord)
+    assert value == expected
+    assert value in ECONOMIC_ACTION_OPTIONS
+
+
+def test_every_row_action_maps_to_an_economic_option():
+    from custom_components.alpha_ems_manager.ems.execution import translate
+
+    actions = {getattr(translate, n) for n in dir(translate) if n.startswith("ACTION_")}
+    assert actions <= set(sensor_module._LP_ROW_ACTION_TO_ECONOMIC)
+    assert set(sensor_module._LP_ROW_ACTION_TO_ECONOMIC.values()) <= set(
+        ECONOMIC_ACTION_OPTIONS
+    )
+
+
+def test_economic_action_follows_the_execution_view_over_the_lp_step(monkeypatch):
+    coord = fake_coordinator(
+        source="lp",
+        view=_row_view(_row_step(0, charge_ac_kwh=1.0, import_kwh=1.0)),
+    )
+    monkeypatch.setattr(sensor_module, "_plan", lambda _c: None)
+    monkeypatch.setattr(
+        sensor_module, "_executing_view", lambda _c: {"intent": "net_export"}
+    )
+    monkeypatch.setattr(sensor_module, "_executing_action", lambda _v: "export")
+    _at(monkeypatch, ANCHOR + timedelta(minutes=5))
+    assert sensor_module._economic_action_value(coord) == ECONOMIC_ACTION_EXPORT
+
+
+def test_economic_action_attributes_carry_the_lp_meta(monkeypatch):
+    coord = fake_coordinator(source="lp", view=_row_view(_row_step(0)))
+    monkeypatch.setattr(sensor_module, "_plan", lambda _c: None)
+    coord.economic_blocked_reason = "none"
+    attrs = sensor_module._economic_action_attributes(coord)
+    assert attrs["plan_source"] == "lp" and attrs["basis"] == "lp_plan"
+    assert attrs["capability_action"] is None
+
+
+def test_economic_action_under_dp_is_gated_and_tagged_dp(monkeypatch):
+    coord = fake_coordinator(source="dp", view=_row_view(_row_step(0)))
+    monkeypatch.setattr(sensor_module, "_plan", lambda _c: None)
+    assert sensor_module._economic_action_value(coord) is None
+    attrs = sensor_module._economic_action_attributes(coord)
+    assert attrs["plan_source"] == "dp"
+    assert "execution_blocked_reason" in attrs

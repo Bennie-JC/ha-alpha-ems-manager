@@ -7,6 +7,7 @@ rewritten after a crash is byte-identical and replaces the file whole.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 from collections.abc import Mapping
@@ -22,6 +23,10 @@ S1_SCALAR_KEYS = ("tz", "n")
 S2_TOTAL_SOURCES = {"load": "m", "pv": "p", "import": "gi", "export": "gx"}
 #: Ledger sources converted to week aggregates (``dp`` is dropped).
 LEDGER_SOURCES = ("lp", "baseline")
+#: Ledger sources whose replay cursor moves to the runtime store (``dp`` included).
+CURSOR_SOURCES = ("dp", "lp", "baseline")
+#: Top-level ``.learning`` keys copied verbatim into the runtime document.
+RUNTIME_LEARNING_KEYS = ("balance", "open_integration", "last_finalized", "execution")
 
 
 def canonical_bytes(document: Any) -> bytes:
@@ -131,4 +136,29 @@ def convert_ledger(document: Mapping[str, Any]) -> dict[str, Any]:
             else:
                 agg[key] = values
         out[source] = _round_floats(agg)
+    return out
+
+
+def convert_runtime(
+    learning: Mapping[str, Any], ledger: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Build the runtime document from old ``.learning`` and ``.ledger`` documents.
+
+    Pure and deterministic. ``balance``, ``open_integration``, ``last_finalized``
+    and ``execution`` are deep-copied unchanged (no rounding, so they round-trip
+    exactly); keys absent in the old document stay absent. ``cursor`` maps each
+    ledger source to its old ``last_slot_start`` string, so a replay after the
+    migration cannot count a committed slot twice.
+    """
+    out: dict[str, Any] = {
+        key: copy.deepcopy(learning[key])
+        for key in RUNTIME_LEARNING_KEYS
+        if key in learning
+    }
+    last = ledger.get("last_slot_start") or {}
+    out["cursor"] = {
+        source: last[source]
+        for source in CURSOR_SOURCES
+        if isinstance(last.get(source), str)
+    }
     return out
