@@ -34,6 +34,7 @@ STORE_MODULES = {
     "ems_ledger_store.py",
     "ems_flow_store.py",
     "ems_price_store.py",
+    "ems_quarter_store.py",
 }
 BLOCK_RE = re.compile(r"<!-- write-sites\n(.*?)-->", re.S)
 RELEASE_GATE = (

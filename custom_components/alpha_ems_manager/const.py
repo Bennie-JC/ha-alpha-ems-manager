@@ -240,6 +240,11 @@ LEDGER_STORE_DATA_KEY: Final = f"{DOMAIN}_ledger_store"
 #: Own file for the published day-ahead price days (one document per entry).
 PRICE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.prices"
 PRICE_STORAGE_VERSION: Final = 1
+# Quarter-measurement store: one partition per month, new keys (old files stay).
+QUARTER_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.q.{{month}}"
+QUARTER_STORAGE_VERSION: Final = 1
+DEFAULT_QUARTER_RETENTION_DAYS: Final = 400
+QUARTER_STORE_SAVE_DELAY: Final = 30
 #: Retention of stored price days; 0 keeps everything. Never below 14 days.
 DEFAULT_PRICE_RETENTION_DAYS: Final = 400
 PRICE_STORE_SAVE_DELAY: Final = 30
