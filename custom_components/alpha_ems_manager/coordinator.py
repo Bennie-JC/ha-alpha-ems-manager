@@ -2790,9 +2790,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.entry.async_on_unload(
             async_at_started(self.hass, self._handle_hass_started)
         )
-        if self.price_service is not None:
-            self.entry.async_on_unload(self._cancel_own_price_timer)
-            self._arm_own_price_timer(dt_util.utcnow())
+        self._start_own_price_timer()
 
         watched = [
             entity_id
@@ -15934,6 +15932,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.price_forecasts = seeded
         except Exception:
             _LOGGER.debug("own price seeding failed", exc_info=True)
+
+    def _start_own_price_timer(self) -> None:
+        """Arm the own-price refresh, only when the own source is enabled."""
+        if self.price_service is not None:
+            self.entry.async_on_unload(self._cancel_own_price_timer)
+            self._arm_own_price_timer(dt_util.utcnow())
 
     def _cancel_own_price_timer(self) -> None:
         if self._own_price_unsub is not None:

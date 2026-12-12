@@ -136,20 +136,29 @@ async def test_refresh_updates_forecasts_saves_and_rearms() -> None:
     assert when.astimezone(MARKET_TZ).date() == TOMORROW
 
 
-def test_timer_arms_only_with_a_service() -> None:
-    """Prove arming happens when on, then that nothing arms when off."""
-    on = _coordinator(_FakeStore(), _FakeService(_FakeStore()))
-    when = datetime(2026, 6, 10, 9, 0, tzinfo=UTC)
+def test_start_arms_timer_and_registers_unload_with_a_service() -> None:
+    c = _coordinator(_FakeStore(), _FakeService(_FakeStore()))
+    c.entry = MagicMock()
     with patch.object(coord_mod, "async_track_point_in_utc_time") as track:
-        on._arm_own_price_timer(when)
+        c._start_own_price_timer()
     track.assert_called_once()
-    assert on._own_price_unsub is track.return_value
+    c.entry.async_on_unload.assert_called_once_with(c._cancel_own_price_timer)
+    assert c._own_price_unsub is track.return_value
 
-    off = _coordinator()
-    entry = MagicMock()
-    off.entry = entry
+
+def test_start_arms_nothing_when_the_option_is_off() -> None:
+    c = _coordinator()
+    c.entry = MagicMock()
     with patch.object(coord_mod, "async_track_point_in_utc_time") as track:
-        off._cancel_own_price_timer()
-        assert off._with_own_prices({}, when, TODAY, MARKET_TZ) == {}
+        c._start_own_price_timer()
     track.assert_not_called()
-    assert off._own_price_unsub is None
+    c.entry.async_on_unload.assert_not_called()
+    assert c._own_price_unsub is None
+
+
+def test_async_start_calls_the_start_hook() -> None:
+    import inspect
+
+    assert "self._start_own_price_timer()" in inspect.getsource(
+        AlphaEmsCoordinator.async_start
+    )
