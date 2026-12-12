@@ -17,6 +17,7 @@ from custom_components.alpha_ems_manager.ems.tariffs.registry import load_regist
 from custom_components.alpha_ems_manager.ems_runtime import registry_notice
 from custom_components.alpha_ems_manager.ems_runtime.registry_notice import (
     ISSUE_ID,
+    ProfileTerms,
     profile_terms_excl_vat,
     resolve_supplier,
     sync_registry_issue,
@@ -111,17 +112,20 @@ def test_resolved_profile_sets_margin_and_adjustment(at):
     at(date(2027, 2, 1), _registry())
     opts = ems_runner._tariff_options(_cfg())
     assert opts.purchase_margin_eur_kwh == 0.0
-    # 0.1 bonus minus the 0.02 per-kWh fee; the energy tax stays the user's.
-    assert opts.export_adjustment_eur_kwh == pytest.approx(0.08)
+    # Compensation (the 0.1 bonus) and the 0.02 per-kWh fee stay separate; the
+    # energy tax stays the user's.
+    assert opts.export_adjustment_eur_kwh == pytest.approx(0.1)
+    assert opts.feed_in_fee_profile_eur_kwh == pytest.approx(0.02)
+    assert opts.feed_in_fee_fixed_month_eur == 0.0
     assert opts.energy_tax_eur_kwh == 0.1
 
 
 def test_a_bonus_without_a_confirmed_condition_never_counts(at):
     at(date(2027, 2, 1), _registry())
     cfg = _cfg(user_terms={"confirmed_profile_version": 1})
-    assert ems_runner._tariff_options(cfg).export_adjustment_eur_kwh == (
-        pytest.approx(-0.02)
-    )
+    opts = ems_runner._tariff_options(cfg)
+    assert opts.export_adjustment_eur_kwh == pytest.approx(0.0)
+    assert opts.feed_in_fee_profile_eur_kwh == pytest.approx(0.02)
 
 
 def test_tax_and_vat_applied_once(at):
@@ -147,7 +151,76 @@ def test_unresolved_profile_keeps_the_plain_path(at):
 
 def test_unconfirmed_components_are_not_priced():
     profile = _registry(confirmed=False).profiles[0]
-    assert profile_terms_excl_vat(profile) == (0.0, 0.0)
+    assert profile_terms_excl_vat(profile) == ProfileTerms(0.0, 0.0, 0.0, 0.0)
+
+
+def test_fixed_monthly_fee_is_separate_and_never_per_kwh(at):
+    from dataclasses import replace
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.ems.tariffs.from_options import (
+        prices_for_quarters,
+    )
+
+    reg = _registry()
+    prof = reg.profiles[0]
+    fixed = replace(prof.components[0], kind="feed_in_fee_fixed_month", value=1.5)
+    prof = replace(prof, components=(*prof.components, fixed))
+    terms = profile_terms_excl_vat(prof)
+    assert terms.feed_in_fee_fixed_month_eur == pytest.approx(1.5)
+    assert terms.feed_in_fee_per_kwh == pytest.approx(0.02)
+    assert terms.feed_in_compensation == pytest.approx(0.1)
+    start = datetime(2027, 2, 1, 12, tzinfo=ZoneInfo("UTC"))
+    tz = ZoneInfo("Europe/Amsterdam")
+    base = ems_runner.options_from_config(_cfg())
+    with_fixed = replace(base, feed_in_fee_fixed_month_eur=1.5)
+    assert prices_for_quarters([0.1], [start], with_fixed, tz) == prices_for_quarters(
+        [0.1], [start], base, tz
+    )
+
+
+def test_resolution_exposes_the_fixed_monthly_fee(at):
+    at(date(2027, 2, 1), _registry())
+    assert resolve_supplier(_cfg()).feed_in_fee_fixed_month_eur == 0.0
+
+
+def test_bundled_profiles_price_like_the_folded_adjustment():
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.ems.tariffs.from_options import (
+        TariffOptions,
+        prices_for_quarters,
+    )
+
+    doc = json.loads(BUNDLED.read_text(encoding="utf-8"))
+    reg = load_registry(doc)
+    market = [-0.05, 0.0, 0.1, 0.3]
+    tz = ZoneInfo("Europe/Amsterdam")
+    starts = [datetime(2027, 2, 1, 12, 15 * i, tzinfo=tz) for i in range(4)]
+    for prof in reg.profiles:
+        t = profile_terms_excl_vat(prof)
+        for user_fee, floor in ((0.0, None), (0.01, None), (0.01, 0.0)):
+            common = {
+                "rules_from": date(2027, 1, 1),
+                "energy_tax_eur_kwh": 0.1,
+                "export_floor_eur_kwh": floor,
+                "feed_in_fee_eur_kwh": user_fee,
+                "purchase_margin_eur_kwh": t.purchase_margin,
+            }
+            new = TariffOptions(
+                **common,
+                export_adjustment_eur_kwh=t.feed_in_compensation,
+                feed_in_fee_profile_eur_kwh=t.feed_in_fee_per_kwh,
+            )
+            old = TariffOptions(
+                **common,
+                export_adjustment_eur_kwh=t.feed_in_compensation
+                - t.feed_in_fee_per_kwh,
+            )
+            ni, ne = prices_for_quarters(market, starts, new, tz)
+            oi, oe = prices_for_quarters(market, starts, old, tz)
+            assert ni == oi
+            assert ne == pytest.approx(oe, abs=1e-12)
 
 
 def test_changed_version_keeps_old_profile_and_raises_one_issue(at, spies):
@@ -157,7 +230,7 @@ def test_changed_version_keeps_old_profile_and_raises_one_issue(at, spies):
     res = resolve_supplier(cfg)
     assert res.needs_confirmation and res.profile.version == 1
     assert ems_runner._tariff_options(cfg).export_adjustment_eur_kwh == pytest.approx(
-        0.08
+        0.1
     )
     coord = _coord(cfg)
     sync_registry_issue(coord)

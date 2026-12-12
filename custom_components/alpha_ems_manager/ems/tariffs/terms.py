@@ -114,6 +114,17 @@ class Resolution:
     needs_confirmation: bool
     reasons: tuple[str, ...]
 
+    @property
+    def feed_in_fee_fixed_month_eur(self) -> float:
+        """Confirmed fixed monthly feed-in fee (EUR); read-only, never per kWh."""
+        if self.profile is None:
+            return 0.0
+        return sum(
+            c.value
+            for c in self.profile.components
+            if c.confirmed and c.kind == "feed_in_fee_fixed_month"
+        )
+
 
 def _profile_version(
     registry: Registry, supplier_id: str, contract_id: str, version: int

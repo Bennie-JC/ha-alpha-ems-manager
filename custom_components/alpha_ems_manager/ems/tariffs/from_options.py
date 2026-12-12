@@ -50,10 +50,14 @@ class TariffOptions:
     energy_tax_table: tuple[tuple[date, float], ...] = ()
     #: Supplier profile terms, excl. VAT. ``None`` keeps the ``TariffRules``
     #: default; set only when a confirmed supplier profile is applied. The
-    #: export adjustment already holds the profile's feed-in markup, fee and
-    #: bonus, so ``feed_in_fee_eur_kwh`` is not charged a second time.
+    #: export adjustment holds the profile's feed-in compensation (markup plus
+    #: bonus) only; its per-kWh fee is ``feed_in_fee_profile_eur_kwh`` and adds to
+    #: the user's ``feed_in_fee_eur_kwh``. The fixed monthly fee is informational:
+    #: it is never part of a per-kWh price.
     purchase_margin_eur_kwh: float | None = None
     export_adjustment_eur_kwh: float | None = None
+    feed_in_fee_profile_eur_kwh: float | None = None
+    feed_in_fee_fixed_month_eur: float | None = None
 
 
 def parse_tax_table(raw: Any) -> tuple[tuple[date, float], ...]:
@@ -227,7 +231,8 @@ def prices_for_quarters(
                 netting=False,
                 export_tax_refund=options.export_tax_refund_eur_kwh,
                 export_floor=options.export_floor_eur_kwh,
-                feed_in_fee=options.feed_in_fee_eur_kwh,
+                feed_in_fee=options.feed_in_fee_eur_kwh
+                + (options.feed_in_fee_profile_eur_kwh or 0.0),
                 **extra,
             )
         else:
