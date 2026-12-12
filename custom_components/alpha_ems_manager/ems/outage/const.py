@@ -1,0 +1,94 @@
+"""Constants for outage management.
+
+All values here are tunable defaults and unconfirmed starting values. They
+are kept apart from the shared ``const.py`` and must never reuse the existing
+``CONF_EMERGENCY_*`` or ``EMERGENCY_STOP_*`` keys.
+"""
+
+from __future__ import annotations
+
+from types import MappingProxyType
+from typing import Any, Final
+
+# --- Option keys -----------------------------------------------------------
+CONF_OUTAGE_ENABLED: Final = "outage_enabled"
+CONF_OUTAGE_SHADOW_MODE: Final = "outage_shadow_mode"
+CONF_OUTAGE_AUTOMATIC_CONTROL: Final = "outage_automatic_control"
+CONF_OUTAGE_BALANCE_PROFILE: Final = "outage_balance_profile"
+CONF_OUTAGE_DETECT_PHASE_VOLTAGES: Final = "outage_detect_phase_voltages"
+CONF_OUTAGE_DETECT_INVERTER_WORK_MODE: Final = "outage_detect_inverter_work_mode"
+CONF_OUTAGE_DETECT_UPS_BYPASS: Final = "outage_detect_ups_bypass"
+CONF_OUTAGE_VOLTAGE_THRESHOLD_V: Final = "outage_voltage_threshold_v"
+CONF_OUTAGE_CONFIRM_SECONDS: Final = "outage_confirm_seconds"
+CONF_OUTAGE_PHASE_LIMIT_KW: Final = "outage_phase_limit_kw"
+CONF_OUTAGE_DURATION_P50_HOURS: Final = "outage_duration_p50_hours"
+CONF_OUTAGE_DURATION_P90_HOURS: Final = "outage_duration_p90_hours"
+CONF_OUTAGE_DURATION_MARGIN: Final = "outage_duration_margin"
+CONF_OUTAGE_MIN_DWELL_MINUTES: Final = "outage_min_dwell_minutes"
+CONF_OUTAGE_STEP_UP_MINUTES: Final = "outage_step_up_minutes"
+CONF_OUTAGE_SOLAR_CREDIT: Final = "outage_solar_credit"
+CONF_OUTAGE_PROTECTED_EXTRA: Final = "outage_protected_extra"
+CONF_OUTAGE_NETWORK_ALLOW_LIST: Final = "outage_network_allow_list"
+CONF_OUTAGE_VITAL_DEVICES: Final = "outage_vital_devices"
+
+# --- Modes -----------------------------------------------------------------
+OUTAGE_MODE_NORMAL: Final = "normal"
+OUTAGE_MODE_COMFORT: Final = "comfort"
+OUTAGE_MODE_SAVING: Final = "saving"
+OUTAGE_MODE_SURVIVAL: Final = "survival"
+OUTAGE_MODE_VITAL: Final = "vital"
+OUTAGE_MODES: Final = (
+    OUTAGE_MODE_NORMAL,
+    OUTAGE_MODE_COMFORT,
+    OUTAGE_MODE_SAVING,
+    OUTAGE_MODE_SURVIVAL,
+    OUTAGE_MODE_VITAL,
+)
+
+# --- Priorities ------------------------------------------------------------
+PRIORITY_P0: Final = "p0"
+PRIORITY_P1: Final = "p1"
+PRIORITY_P2: Final = "p2"
+PRIORITY_P3: Final = "p3"
+PRIORITY_P4: Final = "p4"
+OUTAGE_PRIORITIES: Final = (
+    PRIORITY_P0,
+    PRIORITY_P1,
+    PRIORITY_P2,
+    PRIORITY_P3,
+    PRIORITY_P4,
+)
+
+# --- Allowed actions (an empty set of allowed actions means "never act") ----
+ACTION_LIMIT: Final = "limit"
+ACTION_PAUSE: Final = "pause"
+ACTION_OFF: Final = "off"
+OUTAGE_ACTIONS: Final = (ACTION_LIMIT, ACTION_PAUSE, ACTION_OFF)
+
+# --- Balance profiles ------------------------------------------------------
+BALANCE_MAX_COMFORT: Final = "max_comfort"
+BALANCE_INTELLIGENT: Final = "intelligent"
+BALANCE_MAX_AUTONOMY: Final = "max_autonomy"
+OUTAGE_BALANCE_PROFILES: Final = (
+    BALANCE_MAX_COMFORT,
+    BALANCE_INTELLIGENT,
+    BALANCE_MAX_AUTONOMY,
+)
+
+# --- Defaults (tunable, unconfirmed starting values) -----------------------
+DEFAULTS: Final[MappingProxyType[str, Any]] = MappingProxyType(
+    {
+        CONF_OUTAGE_SHADOW_MODE: True,
+        CONF_OUTAGE_AUTOMATIC_CONTROL: False,
+        CONF_OUTAGE_BALANCE_PROFILE: BALANCE_INTELLIGENT,
+        CONF_OUTAGE_VOLTAGE_THRESHOLD_V: 150.0,
+        CONF_OUTAGE_CONFIRM_SECONDS: 30,
+        CONF_OUTAGE_PHASE_LIMIT_KW: 3.3,
+        CONF_OUTAGE_DURATION_P50_HOURS: 4.0,
+        CONF_OUTAGE_DURATION_P90_HOURS: 16.0,
+        CONF_OUTAGE_DURATION_MARGIN: 0.15,
+        CONF_OUTAGE_MIN_DWELL_MINUTES: 20,
+        CONF_OUTAGE_STEP_UP_MINUTES: 60,
+        CONF_OUTAGE_SOLAR_CREDIT: 0.0,
+    }
+)
