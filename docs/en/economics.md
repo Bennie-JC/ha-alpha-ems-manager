@@ -358,6 +358,16 @@ Leave "confirm" off and the profile stays unconfirmed and is not applied.
 
 **When a profile changes.** If the registry gets a new version of your profile, or a component is unconfirmed, Home Assistant shows a repair issue "Supplier profile needs confirmation". Until you confirm the new version, prices **keep using the last confirmed profile** (or no profile if you never confirmed one). Open the options, go to the economics page and confirm the supplier terms to apply the new version.
 
+**Rule values, status and source.** Values as shipped (money in EUR, excl. VAT). A source link is only given where an official page was read; the others have none.
+
+| Value | Year | Status | Source |
+|---|---|---|---|
+| Energy tax 0.09161 EUR/kWh (up to 10,000 kWh) | 2026 | confirmed | [Wet belastingen op milieugrondslag, art. 59](https://wetten.overheid.nl/jci1.3:c:BWBR0007168&hoofdstuk=4&artikel=59&z=2026-01-01&g=2026-01-01) |
+| Tax reduction per connection | 2026 | unconfirmed (not known, empty) | none found |
+| Energy tax 0.0880 EUR/kWh | 2027 | unconfirmed | passed the Tweede Kamer on 2026-11-12; no official page linked |
+| Tax reduction 519.58 EUR/year | 2027 | unconfirmed | secondary sources only; no official page linked |
+| VAT 21% | all | confirmed | [business.gov.nl](https://business.gov.nl/finance-and-taxes/vat/vat-rates-and-exemptions/) |
+
 **Energy tax and VAT are applied once.** The profile supplies the markup excluding VAT; energy tax and VAT are added once by the price builder, not a second time on top of the supplier value. On the export side from the rules date there is no energy tax or VAT on the feed-in. Negative market prices behave as described under [Export](#export) above.
 
 Example (invented values): a market price of 0.10, a confirmed markup of 0.02 excl. VAT and an energy tax of 0.09 give an import price of (0.10 + 0.02 + 0.09) x 1.21.

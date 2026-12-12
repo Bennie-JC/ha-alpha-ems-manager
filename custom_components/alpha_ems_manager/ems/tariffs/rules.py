@@ -26,6 +26,7 @@ class RuleValue:
     value: float | None
     status: Status
     source: str
+    source_url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -51,7 +52,11 @@ RULES_2026 = YearRules(
     energy_tax_eur_kwh=RuleValue(
         0.09161,
         CONFIRMED,
-        "Energy tax on electricity 2026, excl. VAT; matches a supplier tariff capture.",
+        "Energy tax on electricity 2026, excl. VAT, up to 10,000 kWh per "
+        "connection: Wet belastingen op milieugrondslag, art. 59(1)(c), "
+        "version valid from 2026-01-01 (Stcrt. 2025-40375).",
+        "https://wetten.overheid.nl/jci1.3:c:BWBR0007168&hoofdstuk=4&artikel=59"
+        "&z=2026-01-01&g=2026-01-01",
     ),
     tax_reduction_eur_year=RuleValue(
         None,
@@ -77,9 +82,41 @@ RULES_2027 = YearRules(
 
 DUTCH_RULES = RuleSet(
     years=(RULES_2026, RULES_2027),
-    vat=RuleValue(0.21, CONFIRMED, "Dutch standard VAT rate."),
+    vat=RuleValue(
+        0.21,
+        CONFIRMED,
+        "Dutch standard VAT rate.",
+        "https://business.gov.nl/finance-and-taxes/vat/vat-rates-and-exemptions/",
+    ),
     netting_ends=date(2027, 1, 1),
 )
+
+
+def describe(rules: RuleSet = DUTCH_RULES) -> list[dict[str, object]]:
+    """Read-only list of every rule value with its status and source.
+
+    One row per value: ``year`` (None for values that hold for all years),
+    ``name``, ``value``, ``status``, ``source`` and ``source_url``.
+    """
+    rows: list[dict[str, object]] = []
+
+    def add(year: int | None, name: str, rv: RuleValue) -> None:
+        rows.append(
+            {
+                "year": year,
+                "name": name,
+                "value": rv.value,
+                "status": rv.status,
+                "source": rv.source,
+                "source_url": rv.source_url,
+            }
+        )
+
+    for y in rules.years:
+        add(y.year, "energy_tax_eur_kwh", y.energy_tax_eur_kwh)
+        add(y.year, "tax_reduction_eur_year", y.tax_reduction_eur_year)
+    add(None, "vat", rules.vat)
+    return rows
 
 
 def rules_for(local_date: date, rules: RuleSet = DUTCH_RULES) -> YearRules:

@@ -63,3 +63,22 @@ def test_frank_migration_doc_present_and_linked() -> None:
             assert needle in text, (lang, needle)
         entities = (DOCS / lang / "entities.md").read_text(encoding="utf-8")
         assert "migration-frank-quarter-prices.md" in entities
+
+
+def test_rule_values_listed_with_status_and_source_in_both_languages() -> None:
+    from custom_components.alpha_ems_manager.ems.tariffs import rules
+
+    for lang, heading, end, confirmed in (
+        ("en", "## Supplier registry, 2027 rules", "## Further reading", "confirmed"),
+        (
+            "nl",
+            "## Leveranciersregister, regels voor 2027",
+            "## Verder lezen",
+            "bevestigd",
+        ),
+    ):
+        text = _section(DOCS / lang / "economics.md", heading, end)
+        assert confirmed in text
+        for row in rules.describe():
+            if row["source_url"]:
+                assert row["source_url"] in text
