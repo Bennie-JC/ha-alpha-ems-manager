@@ -1817,6 +1817,9 @@ class ShadowRunner:
     #: Where the shadow count of non-steerable quarters is read from (the live
     #: selector); ``None`` leaves it out of the diagnostics.
     non_steerable_source: Any = None
+    #: Result of the extended-dispatch gate, set by the owner of the gate. Closed
+    #: by default; it only adds ``pv_only_charge`` to the capability.
+    extended_dispatch_open: bool = False
     #: Running net-return totals for the insight snapshot; in memory only.
     net_return: NetReturnAccumulator = field(default_factory=NetReturnAccumulator)
     #: Emergency reserve sources and floors; inert while the feature is off.
@@ -2430,7 +2433,10 @@ class ShadowRunner:
             target = self.non_steerable_source
             if target is not None:
                 capability = ActuatorCapability.from_specs(
-                    problem.battery, problem.inverter, problem.max_export_kw
+                    problem.battery,
+                    problem.inverter,
+                    problem.max_export_kw,
+                    extended_dispatch_open=self.extended_dispatch_open,
                 )
                 target.capability = capability
                 target.problem = problem

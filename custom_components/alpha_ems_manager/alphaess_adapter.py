@@ -720,8 +720,12 @@ async def async_execute(
     *,
     intent: str | None = None,
     context_registry: OwnContextRegistry | None = None,
+    extended_open: bool = False,
 ) -> int:
     """Send a planned command, and return how many steps were sent.
+
+    ``extended_open`` is the result of :func:`extended_dispatch_gate`; it defaults
+    to closed, and only while it is true may mode 1 (PV-only charge) be sent.
 
     **Never reached in this release.** The pipeline refuses first, and this
     refuses again: the barrier is checked here so that the only way to command an
@@ -758,7 +762,7 @@ async def async_execute(
         raise ControlActionNotPermitted(CONTROL_REFUSE_ACTION_NOT_EXECUTABLE, outside)
     # The value half of the same boundary: a positive dispatch power or a mode
     # outside the executable set, refused here whatever built the list.
-    refusal = dispatch_refusal(intent, steps)
+    refusal = dispatch_refusal(intent, steps, extended_open=extended_open)
     if refusal is not None:
         raise ControlActionNotPermitted(
             refusal, tuple(step.entity_id for step in steps)

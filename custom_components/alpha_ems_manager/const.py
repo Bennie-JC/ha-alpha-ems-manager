@@ -1406,6 +1406,7 @@ CONTROL_MIN_DWELL_STEPS: Final = 2
 BATTERY_STATE_HOLD: Final = "hold"
 BATTERY_STATE_CHARGE: Final = "charge"
 BATTERY_STATE_DISCHARGE: Final = "discharge"
+BATTERY_STATE_PV_ONLY_CHARGE: Final = "pv_only_charge"
 
 # --- Phase 4: why control was inhibited ---------------------------------------
 #
@@ -3249,6 +3250,9 @@ EXECUTION_INTENT_GRID_CHARGE: Final = "grid_charge"
 EXECUTION_INTENT_SERVE_LOAD: Final = "serve_load"
 EXECUTION_INTENT_NET_EXPORT: Final = "net_export"
 EXECUTION_INTENT_HOLD: Final = "hold"
+#: Charge from PV only (dispatch mode 1). Never part of the static intent sets:
+#: it is executable only while the extended-dispatch gate is open.
+EXECUTION_INTENT_PV_ONLY_CHARGE: Final = "pv_only_charge"
 
 #: Which battery action each Stage-B intent becomes, where one exists.
 #:
@@ -4119,6 +4123,18 @@ CONTROL_REFUSE_CONFLICTING_FAMILY: Final = "conflicting_family_active"
 #: two loose facts. beta.25 may command mode 2 with a **negative** power and
 #: nothing else; the sign is part of the barrier, not a downstream check.
 CONTROL_EXECUTABLE_DISPATCH_MODES: Final = frozenset({2})
+
+#: Modes that may be sent **only** while the extended-dispatch gate is open
+#: (``alphaess_adapter.extended_dispatch_gate``). Deliberately a separate set: the
+#: static executable set above must not change with the gate.
+CONTROL_GATED_DISPATCH_MODES: Final = frozenset({1})
+
+#: Permitted signed direction of the gate-conditional intents. Kept apart from
+#: :data:`CONTROL_EXECUTABLE_DISPATCH_SIGNS` so the static table stays what it was
+#: with the gate closed. Charging is negative on the Dispatch surface.
+CONTROL_GATED_DISPATCH_SIGNS: Final = {
+    EXECUTION_INTENT_PV_ONLY_CHARGE: -1,
+}
 
 #: The permitted signed direction **per admitted intent**, and the gate is keyed on
 #: the intent rather than on a single scalar for one reason: beta.27 executes two

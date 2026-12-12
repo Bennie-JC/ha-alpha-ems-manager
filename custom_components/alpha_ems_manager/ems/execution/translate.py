@@ -25,6 +25,7 @@ from ...const import (
     BATTERY_STATE_CHARGE,
     BATTERY_STATE_DISCHARGE,
     BATTERY_STATE_HOLD,
+    BATTERY_STATE_PV_ONLY_CHARGE,
     CONTROL_MIN_DWELL_STEPS,
 )
 from ..optimizer.result import PlanResult, StepPlan
@@ -58,9 +59,13 @@ DWELL_SMOOTHED = "battery_dwell_smoothed"
 #: pass through hold. Extend this table (and the state constants in ``const``)
 #: for a new state; ``battery_transition_issues`` reads only the table.
 ALLOWED_DIRECT_TRANSITIONS: dict[str, frozenset[str]] = {
-    BATTERY_STATE_HOLD: frozenset({BATTERY_STATE_CHARGE, BATTERY_STATE_DISCHARGE}),
-    BATTERY_STATE_CHARGE: frozenset({BATTERY_STATE_HOLD}),
+    BATTERY_STATE_HOLD: frozenset(
+        {BATTERY_STATE_CHARGE, BATTERY_STATE_DISCHARGE, BATTERY_STATE_PV_ONLY_CHARGE}
+    ),
+    BATTERY_STATE_CHARGE: frozenset({BATTERY_STATE_HOLD, BATTERY_STATE_PV_ONLY_CHARGE}),
+    # Coming from discharge, PV-only charge passes through hold.
     BATTERY_STATE_DISCHARGE: frozenset({BATTERY_STATE_HOLD}),
+    BATTERY_STATE_PV_ONLY_CHARGE: frozenset({BATTERY_STATE_HOLD, BATTERY_STATE_CHARGE}),
 }
 
 ISSUE_DWELL = "dwell"
