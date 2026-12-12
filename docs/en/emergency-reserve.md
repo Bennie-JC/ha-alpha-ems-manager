@@ -1,0 +1,176 @@
+🇳🇱 [Nederlands](../nl/emergency-reserve.md) | 🇬🇧 **English**
+
+# Emergency backup reserve
+
+An optional feature for homes where the battery can power the house during a grid outage.
+When enabled, Alpha EMS holds back part of the battery as an **emergency reserve** that
+grows with the risk of a power cut and is released again when the risk has passed.
+
+The feature is **off by default**. Nothing in this page changes behaviour until you enable
+it in the options (**Emergency backup reserve** page).
+
+## Three different limits
+
+| Limit | What it is | Who sets it |
+|---|---|---|
+| **Physical floor** | The lowest state of charge the battery or inverter allows | The hardware and your safety settings |
+| **Economic reserve** | Energy kept for the coming evening because it is worth more than selling now ([the reserve](how-it-works.md#the-reserve)) | The planner, from prices and forecasts |
+| **Emergency reserve** | Energy kept so the house can ride out a grid outage | This feature, from the risk level |
+
+They are separate on purpose. The planner never goes below the physical floor, and it keeps
+the larger of the economic and the emergency reserve; they are not added together.
+
+When the emergency reserve is enabled it **replaces the manual minimum reserve** (the
+minimum state of charge on the Battery planning page). The **physical safety limits of the
+battery stay in force** in all cases.
+
+## Risk levels and default targets
+
+The risk level decides the target state of charge. Defaults (all configurable):
+
+| Level | When | Default target |
+|---|---|---|
+| Normal | No elevated risk | 30 % |
+| Winter | Mean forecast outdoor temperature below 5 °C | 40 % |
+| Elevated | Wind, storm, thunderstorm or ice warning, or an unplanned outage ongoing | 60 % |
+| Storm | Severe weather warning | 80 % |
+| Announced | A planned interruption of the grid that starts within 48 hours or is ongoing | 100 % |
+
+The highest applicable level wins. Raising the level is immediate; lowering waits until the
+risk window has ended plus a minimum dwell time of two hours, so the reserve does not
+flap.
+
+### How much is actually reserved
+
+The target is a ceiling, not a fixed amount. The EMS sizes the reserve from the energy the
+house is expected to need during the risk window (default: about 4 hours when no window is
+known), limited by your critical load and backup maximum power when you entered them. It
+**never reserves more than needed**, and never more than the target of the current level.
+
+### Without backup
+
+If you switch **Battery has backup (EPS) output** off, the battery cannot power the house
+in an outage, so there is nothing to hold back for. The sensors still show the risk, but
+no emergency reserve is applied and the backup duration is unavailable.
+
+## Sources
+
+| Source | What it gives | What leaves your home |
+|---|---|---|
+| KNMI / MeteoAlarm warning feed (keyless) | Weather warnings | Nothing personal; your location is matched **locally** against the warning areas |
+| KNMI Open Data (optional personal key) | Fallback for the weather warnings | Only the request with your own key |
+| Liander open outage feed | Planned and unplanned outages | Only the 4-digit postcode |
+| Home Assistant calendar | Announced interruptions you add yourself | Nothing |
+
+Other grid operators do not publish a machine-readable outage feed. For them, choose the
+operator in the options and add the announcement as an event in a Home Assistant
+calendar; select that calendar in the same form.
+
+### Stale or unavailable sources
+
+Every source reports a status, its last fetch time and a detail text, shown on the
+**Emergency sources healthy** sensor. A source that is stale or unavailable keeps counting
+for twice its normal freshness window. After that it is dropped and the reason names the
+source (for example `stale_source:<name>`), so a failing feed never silently looks like
+"no risk". The season-based level (normal or winter) always remains as a floor of the risk.
+
+## Configuration fields
+
+All fields are on the **Emergency backup reserve** options page; see also
+[Configuration](configuration.md#emergency-backup-reserve).
+
+| Field | Meaning |
+|---|---|
+| Enable the emergency reserve | Master switch (default off) |
+| Battery has backup (EPS) output | Whether the battery can power the house in an outage |
+| Backup maximum power | Optional, kW; caps the energy the reserve is sized for |
+| Critical load | Optional, kW; the load you want to keep powered |
+| Latitude / Longitude | Default to the Home Assistant home location; stay on this installation |
+| Postcode (PC4) | Optional, 4 digits only; used for the outage feed |
+| Grid operator | None, Liander, Stedin, Enexis, Westland, Coteq, Rendo or other |
+| KNMI API key | Optional fallback key; stored on this installation only |
+| Calendar | Optional Home Assistant calendar with announced interruptions |
+| Targets (normal, winter, elevated, storm, announced) | Whole percentages, defaults 30 / 40 / 60 / 80 / 100 |
+
+Targets must not decrease from normal up to announced; otherwise the form shows an error.
+
+## Sensors
+
+Nine optional sensors show the state of the feature. Entity ids below use the placeholder
+`sensor.<device>_<key>`; see [Finding your entity ids](dashboard.md#finding-your-entity-ids).
+
+| Key | What it shows |
+|---|---|
+| `emergency_reserve_percent` | Current reserve, % |
+| `emergency_reserve_kwh` | Current reserve, kWh |
+| `emergency_backup_hours` | How long the reserve can power the critical load |
+| `emergency_reserve_reason` | Risk level and reason (attributes: level, reason code, window) |
+| `emergency_weather_warnings` | Number of active warnings (attributes list them) |
+| `emergency_interruptions` | Number of known interruptions (attributes list them) |
+| `emergency_next_change` | When the reserve is expected to change next |
+| `emergency_reserve_cost` | Estimated cost of holding the reserve, euro |
+| `emergency_sources` | Number of healthy sources (attributes: status and age per source) |
+
+## Dashboard cards
+
+Copy-paste Lovelace examples with standard cards. Replace `<device>` with your device prefix.
+
+```yaml
+type: entities
+title: Emergency reserve
+entities:
+  - entity: sensor.<device>_emergency_reserve_reason
+  - entity: sensor.<device>_emergency_reserve_next_change
+  - entity: sensor.<device>_emergency_sources
+```
+
+```yaml
+type: horizontal-stack
+cards:
+  - type: gauge
+    entity: sensor.<device>_emergency_reserve_percent
+    min: 0
+    max: 100
+  - type: statistic
+    entity: sensor.<device>_emergency_reserve_kwh
+    stat_type: state
+  - type: statistic
+    entity: sensor.<device>_emergency_backup_hours
+    stat_type: state
+```
+
+```yaml
+type: entities
+title: Warnings and outages
+entities:
+  - entity: sensor.<device>_emergency_weather_warnings
+  - entity: sensor.<device>_emergency_interruptions
+  - entity: sensor.<device>_emergency_reserve_cost
+```
+
+```yaml
+type: markdown
+title: Source health
+content: >-
+  {% for id, s in (state_attr('sensor.<device>_emergency_sources', 'sources') or {}).items() %}
+  - {{ id }}: {{ s.status }}, {{ s.age_s }} s old
+  {% endfor %}
+```
+
+## Financial impact and backup hours
+
+Holding energy back means it cannot be sold or used for load shifting. **Emergency reserve
+cost** estimates that opportunity cost in euro; it is an estimate from current prices, not a
+bill. A higher risk level usually costs more, which is the price of the extra protection.
+
+**Backup hours** is the reserve energy divided by your critical load (or the expected house
+load when you did not enter one), limited by the backup maximum power. It is an estimate:
+real consumption during an outage can differ.
+
+## Privacy
+
+- Location, postcode and API key stay on this installation and are not written to
+  diagnostics or logs.
+- The weather feeds are matched locally; no coordinates are sent.
+- The outage feed receives only the 4-digit postcode, nothing else.
+- The calendar is read locally from Home Assistant.

@@ -589,6 +589,16 @@ Nadat je een leverancier en contract kiest en opslaat, volgt de stap **Confirm y
 
 ---
 
+## Noodreserve voor back-up
+
+Optionele optiepagina, standaard uit. Wanneer ingeschakeld vervangt een automatische reserve
+die het risico op een stroomstoring volgt de handmatige minimumreserve; de fysieke
+veiligheidsgrenzen blijven gelden. Locatie, postcode en API-sleutel blijven op deze
+installatie. Alle velden, bronnen, standaardwaarden en dashboardkaarten staan beschreven in
+[Noodreserve voor back-up](emergency-reserve.md).
+
+---
+
 ## De twee sign conventions
 
 Dit is de instelling waar het vaakst iets misgaat, en de gevolgen zijn groot: met een

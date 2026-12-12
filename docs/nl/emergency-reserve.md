@@ -1,0 +1,181 @@
+🇳🇱 **Nederlands** | 🇬🇧 [English](../en/emergency-reserve.md)
+
+# Noodreserve voor back-up
+
+Een optionele functie voor woningen waar de batterij het huis tijdens een stroomstoring van
+stroom kan voorzien. Wanneer ingeschakeld houdt Alpha EMS een deel van de batterij vast als
+**noodreserve**. Die groeit mee met het risico op een stroomuitval en wordt weer
+vrijgegeven als het risico voorbij is.
+
+De functie staat **standaard uit**. Niets op deze pagina verandert het gedrag totdat je haar
+inschakelt in de opties (pagina **Noodreserve voor back-up**).
+
+## Drie verschillende grenzen
+
+| Grens | Wat het is | Wie het bepaalt |
+|---|---|---|
+| **Fysieke ondergrens** | De laagste laadtoestand die batterij of omvormer toestaat | De hardware en je veiligheidsinstellingen |
+| **Economische reserve** | Energie die je bewaart voor de komende avond omdat die meer waard is dan nu verkopen ([de reserve](how-it-works.md#de-reserve)) | De planner, uit prijzen en voorspellingen |
+| **Noodreserve** | Energie die je bewaart zodat het huis een stroomstoring kan overbruggen | Deze functie, uit het risiconiveau |
+
+Ze zijn bewust gescheiden. De planner gaat nooit onder de fysieke ondergrens en houdt de
+grootste van economische reserve en noodreserve aan; ze worden niet opgeteld.
+
+Als de noodreserve is ingeschakeld, **vervangt ze de handmatige minimumreserve** (de
+minimale laadtoestand op de pagina Batterijplanning). De **fysieke veiligheidsgrenzen van de
+batterij blijven altijd gelden**.
+
+## Risiconiveaus en standaarddoelen
+
+Het risiconiveau bepaalt de doel-laadtoestand. Standaardwaarden (allemaal instelbaar):
+
+| Niveau | Wanneer | Standaarddoel |
+|---|---|---|
+| Normaal | Geen verhoogd risico | 30 % |
+| Winter | Gemiddelde voorspelde buitentemperatuur onder 5 °C | 40 % |
+| Verhoogd | Waarschuwing voor wind, storm, onweer of ijzel, of een lopende ongeplande storing | 60 % |
+| Storm | Ernstige weerswaarschuwing | 80 % |
+| Aangekondigd | Een geplande onderbreking van het net die binnen 48 uur begint of loopt | 100 % |
+
+Het hoogste geldende niveau wint. Verhogen gaat direct; verlagen wacht tot het risicovenster
+voorbij is plus een minimale wachttijd van twee uur, zodat de reserve niet heen en weer
+springt.
+
+### Hoeveel er echt wordt vastgehouden
+
+Het doel is een plafond, geen vast bedrag. Het EMS bepaalt de reserve uit de energie die het
+huis naar verwachting nodig heeft in het risicovenster (standaard ongeveer 4 uur als er geen
+venster bekend is), begrensd door je kritieke belasting en het maximale back-upvermogen als
+je die hebt ingevuld. Het houdt **nooit meer vast dan nodig** en nooit meer dan het doel van
+het huidige niveau.
+
+### Zonder back-up
+
+Zet je **Batterij heeft back-up (EPS)-uitgang** uit, dan kan de batterij het huis bij een
+storing niet voeden en is er niets om voor vast te houden. De sensoren tonen het risico nog
+wel, maar er wordt geen noodreserve toegepast en de back-upduur is niet beschikbaar.
+
+## Bronnen
+
+| Bron | Wat het levert | Wat je huis verlaat |
+|---|---|---|
+| KNMI / MeteoAlarm-waarschuwingsfeed (zonder sleutel) | Weerswaarschuwingen | Niets persoonlijks; je locatie wordt **lokaal** vergeleken met de waarschuwingsgebieden |
+| KNMI Open Data (optionele persoonlijke sleutel) | Terugval voor de weerswaarschuwingen | Alleen het verzoek met je eigen sleutel |
+| Open storingsfeed van Liander | Geplande en ongeplande storingen | Alleen de postcode van 4 cijfers |
+| Home Assistant-agenda | Aangekondigde onderbrekingen die je zelf toevoegt | Niets |
+
+Andere netbeheerders publiceren geen machineleesbare storingsfeed. Kies voor die gevallen de
+netbeheerder in de opties en zet de aankondiging als afspraak in een Home Assistant-agenda;
+kies die agenda in hetzelfde formulier.
+
+### Verouderde of onbereikbare bronnen
+
+Elke bron meldt een status, het laatste ophaalmoment en een detailtekst, zichtbaar op de
+sensor **Emergency sources healthy**. Een verouderde of onbereikbare bron blijft nog twee
+keer zijn normale versheidsvenster meetellen. Daarna wordt hij genegeerd en de reden noemt de
+bron (bijvoorbeeld `stale_source:<naam>`), zodat een falende feed nooit stilletjes als
+"geen risico" overkomt. Het seizoensniveau (normaal of winter) blijft altijd als ondergrens
+van het risico gelden.
+
+## Configuratievelden
+
+Alle velden staan op de optiepagina **Noodreserve voor back-up**; zie ook
+[Configuratie](configuration.md#noodreserve-voor-back-up).
+
+| Veld | Betekenis |
+|---|---|
+| Noodreserve inschakelen | Hoofdschakelaar (standaard uit) |
+| Batterij heeft back-up (EPS)-uitgang | Of de batterij het huis bij een storing kan voeden |
+| Maximaal back-upvermogen | Optioneel, kW; begrenst de energie waarvoor de reserve wordt bepaald |
+| Kritieke belasting | Optioneel, kW; de belasting die je wilt blijven voeden |
+| Breedtegraad / Lengtegraad | Standaard de thuislocatie van Home Assistant; blijven op deze installatie |
+| Postcode (PC4) | Optioneel, alleen 4 cijfers; gebruikt voor de storingsfeed |
+| Netbeheerder | Geen, Liander, Stedin, Enexis, Westland, Coteq, Rendo of anders |
+| KNMI API-sleutel | Optionele terugvalsleutel; alleen op deze installatie opgeslagen |
+| Agenda | Optionele Home Assistant-agenda met aangekondigde onderbrekingen |
+| Doelen (normaal, winter, verhoogd, storm, aangekondigd) | Hele procenten, standaard 30 / 40 / 60 / 80 / 100 |
+
+De doelen mogen van normaal tot aangekondigd niet dalen; anders toont het formulier een fout.
+
+## Sensoren
+
+Negen optionele sensoren tonen de toestand van de functie. De entiteit-ids hieronder gebruiken
+de plaatsaanduiding `sensor.<device>_<key>`; zie
+[Je entiteit-ids vinden](dashboard.md#je-entiteit-ids-vinden).
+
+| Sleutel | Wat het toont |
+|---|---|
+| `emergency_reserve_percent` | Huidige reserve, % |
+| `emergency_reserve_kwh` | Huidige reserve, kWh |
+| `emergency_backup_hours` | Hoe lang de reserve de kritieke belasting kan voeden |
+| `emergency_reserve_reason` | Risiconiveau en reden (attributen: niveau, redencode, venster) |
+| `emergency_weather_warnings` | Aantal actieve waarschuwingen (attributen noemen ze) |
+| `emergency_interruptions` | Aantal bekende onderbrekingen (attributen noemen ze) |
+| `emergency_next_change` | Wanneer de reserve naar verwachting weer verandert |
+| `emergency_reserve_cost` | Geschatte kosten van het vasthouden van de reserve, euro |
+| `emergency_sources` | Aantal gezonde bronnen (attributen: status en leeftijd per bron) |
+
+## Dashboardkaarten
+
+Voorbeelden om te kopiëren, met standaardkaarten. Vervang `<device>` door het voorvoegsel van je apparaat.
+
+```yaml
+type: entities
+title: Noodreserve
+entities:
+  - entity: sensor.<device>_emergency_reserve_reason
+  - entity: sensor.<device>_emergency_reserve_next_change
+  - entity: sensor.<device>_emergency_sources
+```
+
+```yaml
+type: horizontal-stack
+cards:
+  - type: gauge
+    entity: sensor.<device>_emergency_reserve_percent
+    min: 0
+    max: 100
+  - type: statistic
+    entity: sensor.<device>_emergency_reserve_kwh
+    stat_type: state
+  - type: statistic
+    entity: sensor.<device>_emergency_backup_hours
+    stat_type: state
+```
+
+```yaml
+type: entities
+title: Waarschuwingen en storingen
+entities:
+  - entity: sensor.<device>_emergency_weather_warnings
+  - entity: sensor.<device>_emergency_interruptions
+  - entity: sensor.<device>_emergency_reserve_cost
+```
+
+```yaml
+type: markdown
+title: Bronstatus
+content: >-
+  {% for id, s in (state_attr('sensor.<device>_emergency_sources', 'sources') or {}).items() %}
+  - {{ id }}: {{ s.status }}, {{ s.age_s }} s oud
+  {% endfor %}
+```
+
+## Financiële impact en back-uptijd
+
+Energie vasthouden betekent dat ze niet verkocht of voor verschuiving van verbruik gebruikt
+kan worden. **Emergency reserve cost** schat die gemiste opbrengst in euro; het is een
+schatting op basis van de huidige prijzen, geen rekening. Een hoger risiconiveau kost meestal
+meer, en dat is de prijs van de extra bescherming.
+
+**Back-uptijd** is de reserve-energie gedeeld door je kritieke belasting (of het verwachte
+huisverbruik als je geen waarde invulde), begrensd door het maximale back-upvermogen. Het is
+een schatting: het echte verbruik tijdens een storing kan afwijken.
+
+## Privacy
+
+- Locatie, postcode en API-sleutel blijven op deze installatie en komen niet in
+  diagnostiek of logs.
+- De weerfeeds worden lokaal vergeleken; er worden geen coördinaten verstuurd.
+- De storingsfeed krijgt alleen de postcode van 4 cijfers, verder niets.
+- De agenda wordt lokaal uit Home Assistant gelezen.
