@@ -9,6 +9,7 @@ Opt-in: without a selected supplier nothing here does anything.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -98,25 +99,44 @@ def resolve_supplier(cfg: Any) -> Resolution | None:
         return None
 
 
-def profile_terms_excl_vat(profile: Profile) -> tuple[float, float]:
-    """``(purchase_margin, export_adjustment)`` of the confirmed components.
+@dataclass(frozen=True)
+class ProfileTerms:
+    """Confirmed profile terms, each kept as its own value (EUR, excl. VAT).
 
-    The margin is excl. VAT (the price builder adds VAT once); the adjustment is
-    feed-in markup minus per-kWh fee plus bonus, with no VAT on feed-in.
+    ``feed_in_compensation`` is feed-in markup plus bonus (per kWh);
+    ``feed_in_fee_per_kwh`` is a cost, kept positive. ``feed_in_fee_fixed_month_eur``
+    is a fixed monthly amount and is never part of a per-kWh price.
+    """
+
+    purchase_margin: float = 0.0
+    feed_in_compensation: float = 0.0
+    feed_in_fee_per_kwh: float = 0.0
+    feed_in_fee_fixed_month_eur: float = 0.0
+
+
+def profile_terms_excl_vat(profile: Profile) -> ProfileTerms:
+    """The confirmed components of ``profile`` as separate values.
+
+    The margin is excl. VAT (the price builder adds VAT once). Feed-in
+    components carry no VAT in the live path: they are taken as stored, whatever
+    ``incl_vat`` says. ``simulator._incl`` (comparison path) does add VAT to a
+    feed-in value stored excl. VAT; that difference is known and left as is.
+    Bonus gating happens in ``terms.resolve``; only confirmed components count.
     """
     vat = TariffRules(energy_tax=0.0).vat
-    margin = 0.0
-    adjustment = 0.0
+    margin = compensation = fee = fixed = 0.0
     for comp in profile.components:
         if not comp.confirmed:
             continue
         if comp.kind == "purchase_markup":
             margin += comp.value / (1.0 + vat) if comp.incl_vat else comp.value
         elif comp.kind in ("feed_in_markup", "feed_in_bonus"):
-            adjustment += comp.value
+            compensation += comp.value
         elif comp.kind == "feed_in_fee_per_kwh":
-            adjustment -= comp.value
-    return margin, adjustment
+            fee += comp.value
+        elif comp.kind == "feed_in_fee_fixed_month":
+            fixed += comp.value
+    return ProfileTerms(margin, compensation, fee, fixed)
 
 
 def sync_registry_issue(coord: Any) -> None:

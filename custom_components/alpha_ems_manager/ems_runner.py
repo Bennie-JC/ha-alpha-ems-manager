@@ -542,8 +542,9 @@ def _tariff_options(cfg: Any) -> TariffOptions | None:
 
     Opt-in: with no ``supplier_id`` this is the plain option path. With a
     supplier whose profile resolves, the profile's terms replace the default
-    margin and export adjustment; the energy tax stays the user's own option and
-    is applied once by the shared price builder.
+    margin and feed-in terms (compensation and per-kWh fee
+    kept apart); the energy tax stays the user's own option and is applied once
+    by the shared price builder.
     """
     base = options_from_config(cfg)
     if base is None or not getattr(cfg, "supplier_id", ""):
@@ -556,9 +557,13 @@ def _tariff_options(cfg: Any) -> TariffOptions | None:
     resolution = resolve_supplier(cfg)
     if resolution is None or resolution.profile is None:
         return base
-    margin, adjustment = profile_terms_excl_vat(resolution.profile)
+    terms = profile_terms_excl_vat(resolution.profile)
     return replace(
-        base, purchase_margin_eur_kwh=margin, export_adjustment_eur_kwh=adjustment
+        base,
+        purchase_margin_eur_kwh=terms.purchase_margin,
+        export_adjustment_eur_kwh=terms.feed_in_compensation,
+        feed_in_fee_profile_eur_kwh=terms.feed_in_fee_per_kwh,
+        feed_in_fee_fixed_month_eur=terms.feed_in_fee_fixed_month_eur,
     )
 
 
