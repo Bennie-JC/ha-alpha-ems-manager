@@ -566,6 +566,16 @@
           "description": "Config entry to act on; optional when only one entry is loaded."
         }
       }
+    },
+    "compare_contracts": {
+      "name": "Compare contracts",
+      "description": "Return an indicative annual cost range per contract with the confirmation status of every component and the disclaimer. Reads data only; nothing is written.",
+      "fields": {
+        "entry_id": {
+          "name": "Entry ID",
+          "description": "Config entry to act on; optional when only one entry is loaded."
+        }
+      }
     }
   }
 }

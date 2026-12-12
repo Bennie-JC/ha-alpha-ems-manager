@@ -566,6 +566,16 @@
           "description": "Te gebruiken config-entry; optioneel als maar één entry geladen is."
         }
       }
+    },
+    "compare_contracts": {
+      "name": "Contracten vergelijken",
+      "description": "Geef per contract een indicatieve jaarkostenbandbreedte terug met de bevestigingsstatus van elk onderdeel en de disclaimer. Leest alleen gegevens; er wordt niets geschreven.",
+      "fields": {
+        "entry_id": {
+          "name": "Entry ID",
+          "description": "Config entry om op uit te voeren; optioneel als er maar één entry geladen is."
+        }
+      }
     }
   }
 }
