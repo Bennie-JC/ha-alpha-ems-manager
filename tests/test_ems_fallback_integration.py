@@ -460,3 +460,157 @@ def test_pv_only_reset_is_not_refused_and_ends_with_the_pv_switch_on():
     assert len(pv) == 1 and pv[0].service == "turn_on"
     # Idempotent: the plans are pure, so a second reset sends the same steps.
     assert plan_dispatch_cleanup() == cleanup
+
+
+# -- coordinator level: every trigger ends in stop, then PV on, then the marker ----
+
+
+def _pv_only_coordinator(sent, *, stop_lands=True):
+    """Return a coordinator that holds a PV-only record and records every send."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.const import (
+        EXECUTION_INTENT_PV_ONLY_CHARGE,
+    )
+
+    coord = object.__new__(coord_mod.AlphaEmsCoordinator)
+    # The record as an older release wrote it: the intent, and no action.
+    coord.store = SimpleNamespace(
+        execution_record={"intent": EXECUTION_INTENT_PV_ONLY_CHARGE, "action": None}
+    )
+    results = iter([stop_lands, True] if stop_lands else [False])
+
+    async def send(steps, *, now, verify):
+        sent.append((tuple((s.entity_id, s.service) for s in steps), verify))
+        return next(results, True)
+
+    coord._async_send_locked = send
+    coord._note_lifecycle = MagicMock()
+    coord._abandon_execution = MagicMock()
+    coord._note_release_receipt = MagicMock()
+    coord._clear_execution_record = MagicMock()
+    coord._lifecycle_stopped = MagicMock()
+    coord._close_campaign = MagicMock()
+    coord._reset_quarter_progress = MagicMock()
+    return coord
+
+
+@pytest.mark.parametrize(
+    "reason_name",
+    [
+        "EXECUTION_STOP_WINDOW_ENDED",
+        "EXECUTION_STOP_EXECUTION_ERROR",
+        "EXECUTION_STOP_SAFETY",
+    ],
+)
+def test_pv_only_run_stops_then_restores_pv_then_releases_the_marker(reason_name):
+    """Window end, a failed write or readback, and an unavailable device or helper.
+
+    The last two reach the stop through the error and safety reasons.
+    """
+    from custom_components.alpha_ems_manager import const
+    from custom_components.alpha_ems_manager.alphaess_device import (
+        DISPATCH_ENABLE,
+        DISPATCH_PV_SWITCH,
+    )
+
+    sent = []
+    coord = _pv_only_coordinator(sent)
+    asyncio.run(
+        coord._async_stop_dispatch(
+            NOW,
+            MagicMock(),
+            getattr(const, reason_name),
+            scope=const.STOP_SCOPE_ABORT,
+        )
+    )
+    # Exactly two sends: the stop, then the cleanup. The cleanup runs once.
+    assert len(sent) == 2
+    stop, cleanup = sent[0][0], sent[1][0]
+    assert stop == ((DISPATCH_ENABLE, "turn_off"),)
+    assert cleanup.count((DISPATCH_PV_SWITCH, "turn_on")) == 1
+    assert cleanup[-1] == (const.BOOLEAN_EXECUTION_OWNER, "turn_off")
+    # No flash-backed register, and no PV-off write, in either stage.
+    assert not any(e.endswith("max_feed_to_grid") for e, _ in stop + cleanup)
+    assert (DISPATCH_PV_SWITCH, "turn_off") not in stop + cleanup
+    coord._abandon_execution.assert_called_once()
+
+
+def test_a_failed_stop_withholds_the_cleanup_and_the_retry_sends_it_once():
+    """A write or readback failure keeps the evidence; the retry cleans up once."""
+    from custom_components.alpha_ems_manager import const
+    from custom_components.alpha_ems_manager.alphaess_device import DISPATCH_PV_SWITCH
+
+    sent = []
+    failing = _pv_only_coordinator(sent, stop_lands=False)
+    asyncio.run(
+        failing._async_stop_dispatch(
+            NOW,
+            MagicMock(),
+            const.EXECUTION_STOP_EXECUTION_ERROR,
+            scope=const.STOP_SCOPE_ABORT,
+        )
+    )
+    # Only the stop was sent: no cleanup, no teardown, evidence kept.
+    assert len(sent) == 1
+    assert all(e != DISPATCH_PV_SWITCH for e, _ in sent[0][0])
+    failing._abandon_execution.assert_not_called()
+
+    retry = _pv_only_coordinator(sent)
+    asyncio.run(
+        retry._async_stop_dispatch(
+            NOW,
+            MagicMock(),
+            const.EXECUTION_STOP_EXECUTION_ERROR,
+            scope=const.STOP_SCOPE_ABORT,
+        )
+    )
+    pv_on = [
+        1
+        for steps, _ in sent[1:]
+        for step in steps
+        if step == (DISPATCH_PV_SWITCH, "turn_on")
+    ]
+    assert len(pv_on) == 1
+
+
+def test_the_reset_reads_a_pv_only_record_as_a_charge_and_does_not_refuse():
+    """The reset path (``_owned_run_action`` + ``action_refusal``) accepts the run."""
+    from custom_components.alpha_ems_manager.alphaess_device import (
+        action_refusal,
+        plan_dispatch_cleanup,
+        plan_dispatch_stop,
+    )
+    from custom_components.alpha_ems_manager.const import ACTION_CHARGE
+
+    coord = _pv_only_coordinator([])
+    action = coord._owned_run_action()
+    assert action == ACTION_CHARGE
+    assert (
+        action_refusal(action, plan_dispatch_stop() + plan_dispatch_cleanup()) is None
+    )
+
+
+def test_quarter_intent_for_still_builds_no_command_for_a_pv_only_quarter():
+    """Widening the action map must not open a command route for the gated intent."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.const import (
+        EXECUTION_INTENT_PV_ONLY_CHARGE,
+    )
+    from custom_components.alpha_ems_manager.execution import quarter_intent_for
+
+    quarter = SimpleNamespace(intent=EXECUTION_INTENT_PV_ONLY_CHARGE)
+    assert (
+        quarter_intent_for(
+            quarter,
+            battery_power_kw=3.0,
+            floor_soc_percent=10.0,
+            ceiling_soc_percent=90.0,
+            horizon_minutes=15,
+            target_day=NOW.date(),
+            start_index=0,
+            built_at=NOW,
+        )
+        is None
+    )
