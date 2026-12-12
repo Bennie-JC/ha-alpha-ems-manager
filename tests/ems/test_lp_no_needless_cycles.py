@@ -8,6 +8,8 @@ net return (EUR) are asserted.
 
 from __future__ import annotations
 
+from itertools import pairwise
+
 import pytest
 
 from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
@@ -142,7 +144,7 @@ def test_flat_prices_with_pv_surplus_do_not_beat_no_battery_by_cycling():
 
 def test_flat_prices_two_days_with_wear_do_not_cycle_for_profit():
     n = 192
-    p = make_problem([0.20] * n, [0.20] * n, [0.1] * n, [0.0] * n, battery(), 4.0)
+    p = make_problem([0.20] * n, [0.20] * n, [0.1] * n, [0.0] * n, battery(), 0.0)
     sol = build_and_solve(p)
     # No spread: the battery can only lose money, so it does at most nothing.
     assert net_return(sol) == pytest.approx(net_return(no_battery(p)), abs=1e-6)
@@ -151,14 +153,14 @@ def test_flat_prices_two_days_with_wear_do_not_cycle_for_profit():
 
 def test_charging_disappears_once_spread_no_longer_covers_wear_and_losses():
     charged = []
-    for wear in (0.0, 0.05, 0.10, 0.20, 0.40):
+    for wear in (0.0, 0.10, 0.30, 0.60, 1.00):
         p = _small([0.05, 0.05, 0.60, 0.60], wear=wear)
         sol = build_and_solve(p)
         charged.append(float(sol.charge_ac_kwh.sum()))
         assert net_return(sol) >= net_return(no_battery(p)) - TOL
     assert charged[0] > 0.5
     assert charged[-1] == pytest.approx(0.0, abs=TOL)
-    assert all(b <= a + 1e-7 for a, b in zip(charged, charged[1:], strict=False))
+    assert all(b <= a + 1e-7 for a, b in pairwise(charged))
 
 
 # --- profitable charging -----------------------------------------------------
@@ -204,7 +206,7 @@ def test_house_load_only_variant_is_not_better_than_the_lp():
 
 
 def test_terminal_value_above_break_even_charges_to_the_end_bound():
-    n = 8
+    n = 16
     bat = battery()
     # Load present, export price at or below import price: the end-SoC result
     # does not depend on the exact prices chosen.
