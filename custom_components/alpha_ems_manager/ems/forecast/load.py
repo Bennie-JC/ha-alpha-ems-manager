@@ -71,6 +71,10 @@ class BiasCorrectedLoadForecaster:
             return 1.0
         return self._ratio[bucket]
 
+    def correction_for(self, ts: datetime) -> float:
+        """Bias correction of the bucket of ``ts`` (local time), 1.0 when unlearned."""
+        return self._correction(_bucket(ts, self._is_holiday))
+
     def record(self, ts: datetime, actual_kwh: float, forecast_kwh: float) -> None:
         """Learn from one realised quarter; ``forecast_kwh`` is the base forecast."""
         if not (math.isfinite(actual_kwh) and math.isfinite(forecast_kwh)):
