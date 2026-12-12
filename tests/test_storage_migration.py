@@ -156,6 +156,11 @@ def test_migration_module_is_not_wired_into_the_integration() -> None:
         "plan_steps",
         "read_sources",
         "CONVERSION_STEPS",
+        "verify_migration",
+        "async_verify_migration",
+        "is_verified",
+        "is_failed",
+        "VERIFY_TOLERANCE",
     )
     users = [
         p.name for p in root.rglob("*.py") if any(n in p.read_text() for n in names)
@@ -418,3 +423,162 @@ async def test_net_return_merge_keeps_foreign_keys(
     assert data["acc"] == {"x": 1}
     assert data["daily"]["extra"] == 7
     assert {"days", "weeks", "sealed"} <= set(data["daily"])
+
+
+# --- verification and failed state (invented seed data) ----------------------
+
+import copy  # noqa: E402
+
+
+def _net_key() -> str:
+    return f"alpha_ems_manager.net_return.{SEED_ENTRY}"
+
+
+async def _migrated(
+    hass: HomeAssistant, tmp_path: pathlib.Path
+) -> tuple[pathlib.Path, dict]:
+    storage_dir = _world(hass, tmp_path)
+    return storage_dir, await _run(hass)
+
+
+def _backups(storage_dir: pathlib.Path) -> dict[str, bytes]:
+    return {p.name: p.read_bytes() for p in storage_dir.glob("*" + sm.BACKUP_SUFFIX)}
+
+
+async def test_healthy_ends_verified(
+    hass: HomeAssistant, hass_storage: dict, tmp_path: pathlib.Path
+) -> None:
+    await _migrated(hass, tmp_path)
+    marker = await sm.async_verify_migration(hass, SEED_ENTRY)
+    assert "verified" in marker["steps"]
+    assert marker["state"] == "steps_done"
+    assert "failed_checks" not in marker["counts"]
+    assert sm.is_verified(marker) and not sm.is_failed(marker)
+
+
+async def test_unverified_marker_does_not_let_readers_switch(
+    hass: HomeAssistant, hass_storage: dict, tmp_path: pathlib.Path
+) -> None:
+    _, marker = await _migrated(hass, tmp_path)
+    assert not sm.is_verified(marker)
+
+
+def _mutate_dropped_day(net: dict) -> None:
+    del net["daily"]["days"][sorted(net["daily"]["days"])[5]]
+
+
+def _mutate_kwh(net: dict) -> None:
+    day = sorted(net["daily"]["days"])[5]
+    net["daily"]["days"][day]["tot"]["load"] += 0.01
+
+
+def _mutate_through(net: dict) -> None:
+    net["daily"]["sealed"]["through"] = "2000-01-01"
+
+
+def _mutate_bf(net: dict) -> None:
+    for record in net["daily"]["days"].values():
+        if "bf" in record:
+            record["bf"]["v"] += 0.5
+            break
+
+
+@pytest.mark.parametrize(
+    ("mutate", "check"),
+    [
+        (_mutate_dropped_day, "days"),
+        (_mutate_kwh, "kwh"),
+        (_mutate_through, "sealed"),
+        (_mutate_bf, "bf"),
+    ],
+)
+async def test_mismatch_fails_names_the_check_and_sets_no_verified(
+    hass: HomeAssistant,
+    hass_storage: dict,
+    tmp_path: pathlib.Path,
+    mutate,
+    check: str,
+) -> None:
+    await _migrated(hass, tmp_path)
+    mutate(hass_storage[_net_key()]["data"])
+    marker = await sm.async_verify_migration(hass, SEED_ENTRY)
+    assert marker["state"] == "failed"
+    assert check in marker["counts"]["failed_checks"]
+    assert "verified" not in marker["steps"]
+    assert sm.is_failed(marker) and not sm.is_verified(marker)
+    stored = hass_storage[sm.MIGRATION_STORAGE_KEY.format(entry_id=SEED_ENTRY)]["data"]
+    assert stored["state"] == "failed"
+
+
+async def test_failed_keeps_backups_and_old_files_untouched(
+    hass: HomeAssistant, hass_storage: dict, tmp_path: pathlib.Path
+) -> None:
+    storage_dir, _ = await _migrated(hass, tmp_path)
+    old = {p.name: p.read_bytes() for p in storage_dir.glob("alpha_ems_manager.*")}
+    _mutate_kwh(hass_storage[_net_key()]["data"])
+    await sm.async_verify_migration(hass, SEED_ENTRY)
+    assert _backups(storage_dir)
+    assert {
+        p.name: p.read_bytes() for p in storage_dir.glob("alpha_ems_manager.*")
+    } == old
+
+
+async def test_restart_after_failed_reverifies_without_steps(
+    hass: HomeAssistant, hass_storage: dict, tmp_path: pathlib.Path
+) -> None:
+    storage_dir, _ = await _migrated(hass, tmp_path)
+    good = copy.deepcopy(hass_storage[_net_key()]["data"])
+    _mutate_kwh(hass_storage[_net_key()]["data"])
+    await sm.async_verify_migration(hass, SEED_ENTRY)
+    backups = _backups(storage_dir)
+    # A restart runs the engine again: it must not run a step or write a target.
+    with patch.object(sm, "_async_save_target", AsyncMock()) as target_save:
+        marker = await _run(hass)
+    target_save.assert_not_called()
+    assert marker["state"] == "failed"
+    assert marker["steps"] == ["backup", *STEPS]
+    # The verification runs again; with a repaired target it now passes.
+    hass_storage[_net_key()]["data"] = good
+    marker = await sm.async_verify_migration(hass, SEED_ENTRY)
+    assert "verified" in marker["steps"] and marker["state"] == "steps_done"
+    assert "failed_checks" not in marker["counts"]
+    assert _backups(storage_dir) == backups
+
+
+async def test_still_failing_after_restart_stays_failed(
+    hass: HomeAssistant, hass_storage: dict, tmp_path: pathlib.Path
+) -> None:
+    await _migrated(hass, tmp_path)
+    _mutate_dropped_day(hass_storage[_net_key()]["data"])
+    await sm.async_verify_migration(hass, SEED_ENTRY)
+    marker = await sm.async_verify_migration(hass, SEED_ENTRY)
+    assert marker["state"] == "failed"
+    assert "days" in marker["counts"]["failed_checks"]
+
+
+async def test_verified_is_not_rewritten_on_rerun(
+    hass: HomeAssistant, hass_storage: dict, tmp_path: pathlib.Path
+) -> None:
+    await _migrated(hass, tmp_path)
+    await sm.async_verify_migration(hass, SEED_ENTRY)
+    before = _snapshot(hass_storage)
+    with patch.object(sm, "_async_save_marker", AsyncMock()) as save:
+        await sm.async_verify_migration(hass, SEED_ENTRY)
+    save.assert_not_called()
+    assert _snapshot(hass_storage) == before
+
+
+def test_tolerance_is_one_shared_constant() -> None:
+    assert sm.VERIFY_TOLERANCE == 1e-4
+    learning = {"days": {"2030-01-01": {"m": [1.0], "n": 1}}}
+    daily = {
+        "days": {
+            "2030-01-01": {
+                "tot": {"load": 1.00005, "pv": 0, "import": 0, "export": 0, "n": 1}
+            }
+        }
+    }
+    parts = {"2030-01": {"days": {"2030-01-01": {"m": [1.0]}}}}
+    assert sm.verify_migration(learning, daily, parts) == []
+    daily["days"]["2030-01-01"]["tot"]["load"] = 1.0002
+    assert sm.verify_migration(learning, daily, parts) == ["kwh"]
