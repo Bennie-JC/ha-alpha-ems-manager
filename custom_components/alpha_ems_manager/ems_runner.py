@@ -67,6 +67,8 @@ from .const import (
 )
 from .easee_write import EvWriteState, async_write_ev_limit
 from .ems.execution.ev import EvIntent, ev_intent
+from .ems.execution.executability import PlanLimits
+from .ems.execution.steerability import NonSteerableStats, count_non_steerable
 from .ems.execution.steering import Steering, parse_steering
 from .ems.execution.translate import (
     ACTION_CHARGE,
@@ -97,7 +99,7 @@ from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metri
 from .ems.insight.plan_execution import PlanExecutionTrace
 from .ems.insight.snapshot import build_snapshot
 from .ems.insight.start_advice import StartAdvice, best_start_window
-from .ems.optimizer.result import solve_plan
+from .ems.optimizer.result import PlanResult, solve_plan
 from .ems.planner.committed import (
     CommittedInputs,
     SequencedSample,
@@ -138,6 +140,7 @@ from .ems_bridge import (
     AircoInputs,
     BoilerInputs,
     BridgeSnapshot,
+    LaterOutlook,
     build_problem_inputs,
     entry_options,
 )
@@ -919,6 +922,40 @@ def _source_updated_at(forecasts: Iterable[Any]) -> datetime | None:
     return min(stamps).astimezone(UTC) if stamps else None
 
 
+def _later_outlook(
+    view: RefreshView,
+    load: ForecastSeries | None,
+    imports: list[float],
+    exports: list[float],
+    extended: bool,
+) -> LaterOutlook | None:
+    """Outlook for the day after the horizon, ``None`` unless the data exists.
+
+    Only without the extended horizon (it plans days +2 and +3 itself). The
+    expected surplus is the day +2 PV total minus the expected load, floored at
+    0 (P50 only). The expected load repeats tomorrow's last 96 quarters, like
+    ``_extended_load``. No supplier prices exist beyond the horizon: the last 96
+    import and export quarters stand in, as in ``terminal_for_horizon``.
+    """
+    if extended or load is None or len(load.p50) < 96:
+        return None
+    if len(imports) < 96 or len(exports) < 96:
+        return None
+    values = _day_values(view.pv_forecasts.get(view.today + timedelta(days=2)))
+    if values is None or any(v is None for v in values):
+        return None
+    pv_kwh = float(sum(values))
+    load_kwh = float(sum(load.p50[-96:]))
+    if not (math.isfinite(pv_kwh) and math.isfinite(load_kwh)):
+        return None
+    return LaterOutlook(
+        import_prices=tuple(imports[-96:]),
+        export_prices=tuple(exports[-96:]),
+        expected_load_kwh=load_kwh,
+        expected_surplus_kwh=max(0.0, pv_kwh - load_kwh),
+    )
+
+
 def snapshot_from_refresh(
     coordinator: Any,
     now: datetime,
@@ -1024,6 +1061,7 @@ def snapshot_from_refresh(
             weather=getattr(coordinator, "weather", None),
         ),
         boiler=boiler_from_options(coordinator, options, horizon_steps),
+        later_outlook=_later_outlook(view, load, imports, exports, extended),
         horizon_steps=horizon_steps,
         price_low_confidence=tuple(i >= supplier_steps for i in range(len(imports))),
         prices_updated_at=_source_updated_at(view.price_forecasts.values()),
@@ -1615,6 +1653,9 @@ class ShadowRunner:
     price_fill: dict[str, Any] | None = None
     #: Input ages and modelled quarters of the last run, read by ``LiveSelector``.
     input_guard: InputGuard | None = None
+    #: Where the shadow count of non-steerable quarters is read from (the live
+    #: selector); ``None`` leaves it out of the diagnostics.
+    non_steerable_source: Any = None
     #: Running net-return totals for the insight snapshot; in memory only.
     net_return: NetReturnAccumulator = field(default_factory=NetReturnAccumulator)
     _sequence: int = field(default=0, init=False)
@@ -1664,6 +1705,7 @@ class ShadowRunner:
             self.ev_shadow = None
             return None
         inputs = self._with_ev(coordinator, now, result.inputs)
+        self._share_plan_limits(result.inputs.problem)
         outcome = await coordinator.hass.async_add_executor_job(
             self.loop.step, now, inputs
         )
@@ -1833,6 +1875,8 @@ class ShadowRunner:
                     now,
                     getattr(flows, "battery_charge_w", None),
                     getattr(flows, "battery_discharge_w", None),
+                    getattr(flows, "grid_import_w", None),
+                    getattr(flows, "grid_export_w", None),
                 )
             except Exception:
                 _LOGGER.debug("Plan-execution sample failed", exc_info=True)
@@ -2106,7 +2150,23 @@ class ShadowRunner:
                 for c in self.comparisons
             ],
             "plan_execution": self.plan_execution.summary(),
+            "non_steerable": self._non_steerable_block(),
         }
+
+    def _share_plan_limits(self, problem: Any) -> None:
+        """Hand the limits of this run's problem to the shadow count; never raises."""
+        try:
+            target = self.non_steerable_source
+            if target is not None:
+                target.plan_limits = PlanLimits.from_specs(
+                    problem.battery, problem.inverter, problem.max_export_kw
+                )
+        except Exception:  # pragma: no cover - measurement must not affect the run
+            _LOGGER.debug("plan limits for the shadow count failed", exc_info=True)
+
+    def _non_steerable_block(self) -> dict[str, Any] | None:
+        stats = getattr(self.non_steerable_source, "non_steerable", None)
+        return stats.as_dict() if stats is not None else None
 
 
 SOURCE_LP = "lp"
@@ -2378,6 +2438,16 @@ class FallbackNotices:
         return create, delete
 
 
+def _commanded_kw(plan: Any, anchor: datetime, now: datetime) -> float | None:
+    """Battery AC power (kW, charge positive) of the plan step covering ``now``."""
+    try:
+        index = int((now - anchor) / timedelta(minutes=15))
+        step = plan.steps[index]
+        return (step.charge_ac_kwh - step.discharge_ac_kwh) * 4.0
+    except Exception:
+        return None
+
+
 class LiveSelector:
     """Chooses between the LP's targets and the native mode, never sends anything.
 
@@ -2400,14 +2470,32 @@ class LiveSelector:
         #: Charge rows of the last ``select`` left out of the steered target
         #: because their quarter is priced by the local forecast.
         self.skipped_modelled_quarters: int = 0
+        #: Battery power (kW, charge positive) of the LP step of the last
+        #: ``select``; ``None`` unless the LP was chosen. Diagnostics only.
+        self.commanded_battery_kw: float | None = None
         #: Last ``ok`` outcome with its solve time, reused on idle cycles.
         self._last_ok: tuple[PlannerOutcome, datetime] | None = None
+        #: Shadow count of the non-steerable quarters of the last LP plan.
+        self.non_steerable: NonSteerableStats | None = None
+        #: Limits for ``check_plan`` in the shadow count; ``None`` skips it.
+        self.plan_limits: PlanLimits | None = None
 
     def _own_mode(self, reason: str) -> None:
         """Hand the battery to the native AlphaESS mode for this cycle."""
         self.own_mode_active = True
         self.source, self.reason = SOURCE_OWN, reason
         self.chosen = SOURCE_OWN
+
+    def _measure_non_steerable(
+        self, plan: PlanResult, rows: tuple[RowSpec, ...], anchor: datetime
+    ) -> None:
+        """Measurement only: never raises, never changes plan, rows or targets."""
+        try:
+            self.non_steerable = count_non_steerable(
+                plan, rows, self.plan_limits, anchor
+            )
+        except Exception:  # pragma: no cover - measurement must not affect steering
+            _LOGGER.debug("non-steerable measurement failed", exc_info=True)
 
     def _plan_source(
         self, outcome: PlannerOutcome | None, now: datetime
@@ -2488,6 +2576,7 @@ class LiveSelector:
         self.source, self.reason, self.chosen = SOURCE_OWN, None, SOURCE_OWN
         self.own_mode_active = False
         self.skipped_modelled_quarters = 0
+        self.commanded_battery_kw = None
         try:
             mode = parse_steering(steering)
             if mode is Steering.EMS_LP:
@@ -2522,6 +2611,7 @@ class LiveSelector:
                 guard.modelled_starts if guard is not None else frozenset(),
             )
             self.skipped_modelled_quarters = skipped
+            self._measure_non_steerable(outcome.plan, rows, anchor)
             targets = [
                 t
                 for t in (
@@ -2543,6 +2633,7 @@ class LiveSelector:
             # The LP chose itself: a rest (no executable charge or export row)
             # publishes nothing and nothing else may charge against it.
             self.source = SOURCE_LP
+            self.commanded_battery_kw = _commanded_kw(outcome.plan, anchor, now)
             if revision is not None:
                 for target in targets:
                     target["revision"] = revision(
