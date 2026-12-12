@@ -7,7 +7,12 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
-from custom_components.alpha_ems_manager.ems_runner import NetReturnAccumulator
+from custom_components.alpha_ems_manager.ems.insight.accounting import aggregate
+from custom_components.alpha_ems_manager.ems_runner import (
+    SEALED_DAYS_KEPT,
+    NetReturnAccumulator,
+    SealedDay,
+)
 
 TZ = ZoneInfo("Europe/Amsterdam")
 NOW = datetime(2027, 3, 10, 9, 0, tzinfo=TZ)
@@ -71,3 +76,154 @@ def test_restored_accumulator_keeps_the_day_value_within_the_day() -> None:
     after, _ = fresh.add(at + timedelta(minutes=10), pv, 5.0, (0.3, 0.1), TZ, 0.0)
     assert before is not None and after is not None
     assert after >= before
+
+
+PRICE = (0.3, 0.1)
+WEAR = 0.02
+BUSY = SimpleNamespace(
+    house_load_w=1000.0,
+    pv_w=400.0,
+    grid_import_w=300.0,
+    grid_export_w=0.0,
+    battery_charge_w=0.0,
+    battery_discharge_w=300.0,
+)
+
+
+def _drive(acc: NetReturnAccumulator, start: datetime, count: int) -> datetime:
+    """``count`` refreshes, 10 minutes apart from ``start``; returns the last."""
+    at = start
+    for i in range(count):
+        at = start + timedelta(minutes=10 * i)
+        acc.add(at, BUSY, 5.0, PRICE, TZ, WEAR)
+    return at
+
+
+def _day_total(acc: NetReturnAccumulator, day: str) -> float:
+    days = aggregate(acc._flows, acc._prices, WEAR, acc._soc_start, 0.1, TZ, "day")
+    return days[day].net.total_eur
+
+
+def _cross(acc: NetReturnAccumulator, at: datetime, day: str, monkeypatch) -> float:
+    """Add the refresh at ``at``; return the day's aggregate total at that moment.
+
+    The total is taken just before the old months are dropped, i.e. from the
+    same flows the sealing sees (the crossing refresh adds the day's last flow).
+    """
+    seen: list[float] = []
+    original = acc._drop_old_months
+
+    def spy(now: datetime, tz) -> None:
+        seen.append(_day_total(acc, day))
+        original(now, tz)
+
+    monkeypatch.setattr(acc, "_drop_old_months", spy)
+    acc.add(at, BUSY, 5.0, PRICE, TZ, WEAR)
+    return seen[0]
+
+
+def test_midnight_seals_the_previous_day_once(monkeypatch) -> None:
+    acc = NetReturnAccumulator()
+    last = _drive(acc, datetime(2027, 3, 10, 22, 0, tzinfo=TZ), 12)  # to 23:50
+    assert acc.sealed_days() == ()
+    expected = _cross(acc, last + timedelta(minutes=10), "2027-03-10", monkeypatch)
+    acc.add(last + timedelta(minutes=20), BUSY, 5.0, PRICE, TZ, WEAR)
+    (sealed,) = acc.sealed_days()
+    assert sealed.date == "2027-03-10" and sealed.complete is True
+    assert sealed.incomplete_minutes == 0.0 and sealed.steps > 0
+    assert abs(sealed.total_eur - expected) < 1e-9
+    parts = sealed.import_saving_eur + sealed.export_gain_eur + sealed.wear_eur
+    assert abs(parts + sealed.soc_adjust_eur - sealed.total_eur) < 1e-9
+
+
+def test_month_end_seals_the_31st_before_the_flows_are_dropped(monkeypatch) -> None:
+    acc = NetReturnAccumulator()
+    last = _drive(acc, datetime(2027, 3, 31, 22, 0, tzinfo=TZ), 12)
+    expected = _cross(acc, last + timedelta(minutes=10), "2027-03-31", monkeypatch)
+    (sealed,) = acc.sealed_days()
+    assert sealed.date == "2027-03-31"
+    assert abs(sealed.total_eur - expected) < 1e-9
+    assert all(f.start.month == 4 for f in acc._flows)
+
+
+def test_sealed_days_survive_a_round_trip_in_another_month() -> None:
+    acc = NetReturnAccumulator()
+    last = _drive(acc, datetime(2027, 3, 31, 22, 0, tzinfo=TZ), 13)
+    doc = json.loads(json.dumps(acc.to_dict(last, TZ)))
+    later = datetime(2027, 5, 2, 9, 0, tzinfo=TZ)  # another month than the doc
+    fresh = NetReturnAccumulator()
+    assert fresh.restore(doc, later, TZ) is False
+    assert fresh.sealed_days() == acc.sealed_days() != ()
+    assert fresh.to_dict(later, TZ)["flows"] == []
+
+
+def test_more_than_400_days_are_trimmed_oldest_first() -> None:
+    days = [
+        SealedDay(
+            (datetime(2026, 1, 1) + timedelta(days=i)).strftime("%Y-%m-%d"),
+            0.1,
+            0.2,
+            -0.05,
+            0.0,
+            0.25,
+            96,
+            0.0,
+            True,
+        )
+        for i in range(SEALED_DAYS_KEPT + 5)
+    ]
+    doc = {"version": 1, "month": "2027-03", "sealed_days": [d.to_dict() for d in days]}
+    acc = NetReturnAccumulator()
+    acc.restore(doc, NOW, TZ)
+    kept = acc.sealed_days()
+    assert len(kept) == SEALED_DAYS_KEPT
+    assert kept[0] == days[5] and kept[-1] == days[-1]
+
+
+def test_restart_with_an_unsealed_earlier_day_seals_it_once() -> None:
+    acc = NetReturnAccumulator()
+    last = _drive(acc, datetime(2027, 3, 10, 22, 0, tzinfo=TZ), 12)
+    expected = _day_total(acc, "2027-03-10")
+    doc = json.loads(json.dumps(acc.to_dict(last, TZ)))
+    assert doc["sealed_days"] == [] and doc["day"] == "2027-03-10"
+    morning = datetime(2027, 3, 11, 8, 0, tzinfo=TZ)
+    fresh = NetReturnAccumulator()
+    assert fresh.restore(doc, morning, TZ) is True
+    fresh.add(morning, BUSY, 5.0, PRICE, TZ, WEAR)
+    fresh.add(morning + timedelta(minutes=10), BUSY, 5.0, PRICE, TZ, WEAR)
+    (sealed,) = fresh.sealed_days()
+    assert sealed.date == "2027-03-10"
+    assert abs(sealed.total_eur - expected) < 1e-9
+
+
+def test_old_document_without_sealed_days_loads() -> None:
+    acc, later = _with_gap()
+    doc = acc.to_dict(later, TZ)
+    del doc["sealed_days"], doc["day"]
+    fresh = NetReturnAccumulator()
+    assert fresh.restore(doc, later, TZ) is True
+    assert fresh.sealed_days() == ()
+
+
+def test_corrupt_sealed_days_start_empty() -> None:
+    acc, later = _with_gap()
+    doc = acc.to_dict(later, TZ)
+    doc["sealed_days"] = [{"date": "2027-03-09"}]
+    fresh = NetReturnAccumulator()
+    assert fresh.restore(doc, later, TZ) is False
+    assert fresh.sealed_days() == ()
+
+
+def test_a_day_with_incomplete_minutes_is_flagged() -> None:
+    acc = NetReturnAccumulator()
+    acc.add(datetime(2027, 3, 10, 22, 0, tzinfo=TZ), BUSY, 5.0, PRICE, TZ, WEAR)
+    _drive(acc, datetime(2027, 3, 10, 22, 10, tzinfo=TZ), 3)
+    gap = datetime(2027, 3, 10, 23, 20, tzinfo=TZ)  # 50 min gap: not integrated
+    acc.add(gap, BUSY, 5.0, PRICE, TZ, WEAR)
+    acc.add(gap + timedelta(minutes=10), BUSY, 5.0, PRICE, TZ, WEAR)  # 23:30
+    acc.add(gap + timedelta(minutes=20), BUSY, 5.0, PRICE, TZ, WEAR)  # 23:40
+    acc.add(gap + timedelta(minutes=30), BUSY, 5.0, PRICE, TZ, WEAR)  # 23:50
+    acc.add(gap + timedelta(minutes=40), BUSY, 5.0, PRICE, TZ, WEAR)  # 00:00
+    (sealed,) = acc.sealed_days()
+    assert sealed.complete is False
+    assert sealed.incomplete_minutes == 50.0
