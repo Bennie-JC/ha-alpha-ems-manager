@@ -94,6 +94,15 @@ _LP_PROJECTION_KEYS: Final = (
 )
 
 
+def iso_utc(moment: datetime | None) -> str | None:
+    """Return ``moment`` as ISO 8601 in UTC with an offset (output edge only)."""
+    if moment is None:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC).isoformat()
+
+
 def _instant(value: Any) -> datetime | None:
     """Return a published instant as an aware datetime, or ``None``."""
     if not isinstance(value, str):
@@ -183,17 +192,15 @@ def lp_plan_projection(
         payload[f"battery_before_next_{word}_soc_percent"] = round(
             limits.soc_for_energy(energy), 1
         )
-        payload[f"next_{word}_projection_at"] = opened.isoformat()
-        payload[f"next_{word}_projection_end_at"] = (
-            None if closes is None else closes.isoformat()
-        )
+        payload[f"next_{word}_projection_at"] = iso_utc(opened)
+        payload[f"next_{word}_projection_end_at"] = iso_utc(closes)
         payload[f"next_{word}_campaign_id"] = campaign_id
 
     purchase = tuple(purchase_blocks)
     if purchase:
         opens, ends = purchase[0]
-        payload["next_grid_purchase_at"] = opens.isoformat()
-        payload["next_grid_purchase_end_at"] = ends.isoformat()
+        payload["next_grid_purchase_at"] = iso_utc(opens)
+        payload["next_grid_purchase_end_at"] = iso_utc(ends)
 
     reached_at: datetime | None = None
     if view.soc0_kwh <= floor_energy_kwh:
@@ -206,7 +213,7 @@ def lp_plan_projection(
     if reached_at is None:
         payload["reserve_floor_reason"] = PROJECTION_REASON_NOT_REACHED
     else:
-        payload["reserve_floor_reached_at"] = reached_at.isoformat()
+        payload["reserve_floor_reached_at"] = iso_utc(reached_at)
         payload["minutes_until_reserve_floor"] = max(
             0, round((reached_at - now).total_seconds() / 60.0)
         )
@@ -252,7 +259,7 @@ def lp_series_rows(
         soc = float(step.soc_kwh)
         out.append(
             {
-                "start": (view.anchor + timedelta(hours=h * k)).isoformat(),
+                "start": iso_utc(view.anchor + timedelta(hours=h * k)),
                 "soc_pct": (
                     None if limits is None else round(limits.soc_for_energy(soc), 3)
                 ),

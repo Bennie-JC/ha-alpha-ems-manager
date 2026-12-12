@@ -511,6 +511,7 @@ from .ems_plan_view import (
     PLAN_SOURCE_DP,
     PLAN_SOURCE_LP,
     LpPlanView,
+    iso_utc,
     lp_plan_projection,
 )
 from .ems_price_client import PriceHttpClient
@@ -1890,10 +1891,8 @@ def plan_projection(
         payload[f"battery_before_next_{word}_soc_percent"] = round(
             limits.soc_for_energy(energy), 1
         )
-        payload[f"next_{word}_projection_at"] = opened.isoformat()
-        payload[f"next_{word}_projection_end_at"] = (
-            None if closes is None else closes.isoformat()
-        )
+        payload[f"next_{word}_projection_at"] = iso_utc(opened)
+        payload[f"next_{word}_projection_end_at"] = iso_utc(closes)
         payload[f"next_{word}_campaign_id"] = campaign_id
 
     # **The next contiguous block of actual buying. beta.55.**
@@ -1908,8 +1907,8 @@ def plan_projection(
     purchase = grid_purchase_blocks(targets)
     if purchase:
         opens, closes = purchase[0]
-        payload["next_grid_purchase_at"] = opens.isoformat()
-        payload["next_grid_purchase_end_at"] = closes.isoformat()
+        payload["next_grid_purchase_at"] = iso_utc(opens)
+        payload["next_grid_purchase_end_at"] = iso_utc(closes)
 
     reached = floor_reached_index(
         intervals,
@@ -1919,7 +1918,7 @@ def plan_projection(
     if reached is not None:
         at = moment(reached)
         if at is not None:
-            payload["reserve_floor_reached_at"] = at.isoformat()
+            payload["reserve_floor_reached_at"] = iso_utc(at)
             # **Never negative.** The horizon's head is the *next* interval, so the
             # clock can already be past an instant the plan still describes, and a
             # countdown running backwards is an artefact of two clocks rather than a
