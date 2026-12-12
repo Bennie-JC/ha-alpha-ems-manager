@@ -46,3 +46,20 @@ def test_price_source_docs_state_terms_and_token_field() -> None:
             "own_price_source_order",
         ):
             assert needle in text, (lang, needle)
+
+
+def test_frank_migration_doc_present_and_linked() -> None:
+    for lang in ("en", "nl"):
+        text = (DOCS / lang / "migration-frank-quarter-prices.md").read_text(
+            encoding="utf-8"
+        )
+        for needle in (
+            "sensor.alpha_ems_import_price",
+            "sensor.alpha_ems_export_price",
+            "fqp_no_longer_needed",
+            "own_price_source_enabled",
+            "frank_entry_id",
+        ):
+            assert needle in text, (lang, needle)
+        entities = (DOCS / lang / "entities.md").read_text(encoding="utf-8")
+        assert "migration-frank-quarter-prices.md" in entities

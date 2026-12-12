@@ -2700,6 +2700,7 @@ SENSOR_SOLAR_POWER: Final = "solar_power"
 SENSOR_GRID_POWER: Final = "grid_power"
 SENSOR_BATTERY_POWER: Final = "battery_power"
 SENSOR_BATTERY_SOC: Final = "battery_soc"
+SENSOR_BATTERY_THROUGHPUT: Final = "battery_throughput"
 
 #: Entity key. **The only EUR-valued entity in the integration, and it stays the
 #: only one.** beta.37.

@@ -526,6 +526,14 @@
       "title": "Batterijsturing is gepauzeerd",
       "description": "De automatische sturing is gepauzeerd omdat de batterij onder {state} beheer staat (bron: {source}). De sturing hervat vanzelf zodra die bron niet meer schrijft, of wanneer de handmatige overname afloopt of wordt vrijgegeven."
     },
+    "deprecated_sensor": {
+      "title": "Sensor {sensor} is verouderd",
+      "description": "De sensor {sensor} is verouderd en verdwijnt in een latere versie. Gebruik in plaats daarvan {replacement}. Tot die tijd blijft hij werken."
+    },
+    "deprecated_sensor_energy": {
+      "title": "Sensor {sensor} is verouderd als energiebron",
+      "description": "De sensor {sensor} meet de DC-doorvoer van de batterij en is geen meter, dus gebruik hem niet als energiebron. Hij verdwijnt in een latere versie. Gebruik in plaats daarvan {replacement}. Tot die tijd blijft hij werken."
+    },
     "weather_degraded": {
       "title": "Weersverwachting verminderd",
       "description": "De weersverwachting draait op een terugval (een opgeslagen verwachting of een seizoensprofiel) omdat de ingestelde weerbronnen geen verse data gaven. Plannen blijven geldig maar temperatuurafhankelijke schattingen zijn minder nauwkeurig. Deze melding verdwijnt na 3 planningsrondes met een live bron."

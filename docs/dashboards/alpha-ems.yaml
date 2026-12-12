@@ -1,0 +1,230 @@
+# Generic Alpha EMS dashboard (6 views). Copy the whole file into a Home Assistant
+# dashboard in raw configuration mode.
+#
+# Line convention in the charts:
+#   measured = thick solid line, forecast = dashed line, planned = translucent fill.
+#
+# Entity ids are the integration defaults. If your entities were renamed, replace
+# them. Views 1-5 use custom:apexcharts-card (install it separately, for example via
+# HACS); the apexcharts options are NOT verified against a specific card version.
+# View 6 uses core cards only. Not tested in a running Home Assistant.
+title: Alpha EMS
+views:
+  - title: Now
+    path: now
+    cards:
+      - type: entities
+        title: Control
+        entities:
+          - select.alpha_ems_control_mode
+          - sensor.alpha_ems_control_state
+          - sensor.alpha_ems_next_action
+          - sensor.alpha_ems_decision_reason
+          - binary_sensor.alpha_ems_problem
+      - type: custom:apexcharts-card
+        header:
+          show: true
+          title: Power now (measured)
+        graph_span: 6h
+        series:
+          - entity: sensor.alpha_ems_solar_power
+            name: Solar
+            stroke_width: 4
+          - entity: sensor.alpha_ems_house_load_power
+            name: House
+            stroke_width: 4
+          - entity: sensor.alpha_ems_battery_power
+            name: Battery
+            stroke_width: 4
+          - entity: sensor.alpha_ems_grid_power
+            name: Grid
+            stroke_width: 4
+      - type: horizontal-stack
+        cards:
+          - type: gauge
+            entity: sensor.alpha_ems_battery_soc
+            name: Battery SoC
+            min: 0
+            max: 100
+          - type: statistic
+            entity: sensor.alpha_ems_usable_battery_energy
+            stat_type: state
+            name: Usable energy
+  - title: Plan
+    path: plan
+    cards:
+      - type: custom:apexcharts-card
+        header:
+          show: true
+          title: Planned battery power (kW) and forecasts
+        graph_span: 24h
+        span:
+          start: hour
+        series:
+          - entity: sensor.alpha_ems_lp_plan_series
+            name: Planned battery power
+            type: area
+            opacity: 0.3
+            data_generator: |
+              return entity.attributes.quarters.map((q) => [new Date(q.start).getTime(), q.battery_kw]);
+          - entity: sensor.alpha_ems_lp_plan_series
+            name: Forecast solar
+            type: line
+            stroke_width: 2
+            stroke_dash: 4
+            data_generator: |
+              return entity.attributes.quarters.map((q) => [new Date(q.start).getTime(), q.pv_kw]);
+          - entity: sensor.alpha_ems_lp_plan_series
+            name: Forecast house load
+            type: line
+            stroke_width: 2
+            stroke_dash: 4
+            data_generator: |
+              return entity.attributes.quarters.map((q) => [new Date(q.start).getTime(), q.house_load_kw]);
+      - type: custom:apexcharts-card
+        header:
+          show: true
+          title: Planned state of charge (%)
+        graph_span: 24h
+        span:
+          start: hour
+        series:
+          - entity: sensor.alpha_ems_lp_plan_series
+            name: Planned SoC
+            type: area
+            opacity: 0.3
+            data_generator: |
+              return entity.attributes.quarters.map((q) => [new Date(q.start).getTime(), q.soc_pct]);
+      - type: entities
+        title: Plan summary
+        entities:
+          - sensor.alpha_ems_lp_plan_series
+          - sensor.alpha_ems_planned_battery_power
+          - sensor.alpha_ems_minimum_soc_forecast
+          - sensor.alpha_ems_plan_horizon
+          - sensor.alpha_ems_plan_net_cost
+  - title: Financial
+    path: financial
+    cards:
+      - type: custom:apexcharts-card
+        header:
+          show: true
+          title: Prices (forecast, EUR/kWh)
+        graph_span: 24h
+        span:
+          start: hour
+        series:
+          - entity: sensor.alpha_ems_import_price
+            name: Import price
+            type: line
+            stroke_width: 2
+            stroke_dash: 4
+            data_generator: |
+              const p = entity.attributes.prices;
+              if (!p) return [];
+              const t0 = new Date(p.start).getTime();
+              return p.values.map((v, i) => [t0 + i * p.step_minutes * 60000, v]);
+          - entity: sensor.alpha_ems_export_price
+            name: Export price
+            type: line
+            stroke_width: 2
+            stroke_dash: 4
+            data_generator: |
+              const p = entity.attributes.prices;
+              if (!p) return [];
+              const t0 = new Date(p.start).getTime();
+              return p.values.map((v, i) => [t0 + i * p.step_minutes * 60000, v]);
+      - type: horizontal-stack
+        cards:
+          - type: statistic
+            entity: sensor.alpha_ems_net_return_today
+            stat_type: state
+            name: Net return today
+          - type: statistic
+            entity: sensor.alpha_ems_net_return_this_month
+            stat_type: state
+            name: Net return this month
+      - type: entities
+        title: Economics
+        entities:
+          - sensor.alpha_ems_economic_value
+          - sensor.alpha_ems_battery_return
+          - sensor.alpha_ems_start_advice
+  - title: Learning
+    path: learning
+    cards:
+      - type: entities
+        title: Load learning
+        entities:
+          - sensor.alpha_ems_learning_confidence
+          - sensor.alpha_ems_expected_house_load_today
+          - sensor.alpha_ems_expected_house_load_tomorrow
+          - sensor.alpha_ems_forecast_error_7_days
+      - type: custom:apexcharts-card
+        header:
+          show: true
+          title: Forecast error, 7 days
+        graph_span: 14d
+        series:
+          - entity: sensor.alpha_ems_forecast_error_7_days
+            type: line
+            stroke_width: 4
+            group_by:
+              func: avg
+              duration: 1d
+  - title: Diagnostics
+    path: diagnostics
+    cards:
+      - type: entities
+        title: Health
+        entities:
+          - binary_sensor.alpha_ems_problem
+          - sensor.alpha_ems_active_strategy
+          - sensor.alpha_ems_fallback_reason
+          - sensor.alpha_ems_solve_time
+          - sensor.alpha_ems_battery_owner
+          - sensor.alpha_ems_dynamic_battery_reserve
+      - type: entities
+        title: Battery wear
+        entities:
+          - sensor.alpha_ems_battery_throughput
+          - sensor.alpha_ems_equivalent_cycles_today
+      - type: custom:apexcharts-card
+        header:
+          show: true
+          title: Solve time
+        graph_span: 48h
+        series:
+          - entity: sensor.alpha_ems_solve_time
+            type: line
+            stroke_width: 4
+  - title: Plan (core cards only)
+    path: plan-core
+    cards:
+      - type: entities
+        title: Plan
+        entities:
+          - sensor.alpha_ems_next_planned_action
+          - sensor.alpha_ems_economic_action
+          - sensor.alpha_ems_planned_battery_power
+          - sensor.alpha_ems_minimum_soc_forecast
+          - sensor.alpha_ems_plan_horizon
+          - sensor.alpha_ems_plan_net_cost
+      - type: history-graph
+        title: Battery and prices
+        hours_to_show: 48
+        entities:
+          - entity: sensor.alpha_ems_battery_soc
+          - entity: sensor.alpha_ems_battery_power
+          - entity: sensor.alpha_ems_import_price
+          - entity: sensor.alpha_ems_export_price
+      - type: horizontal-stack
+        cards:
+          - type: statistic
+            entity: sensor.alpha_ems_net_return_today
+            stat_type: state
+            name: Net return today
+          - type: statistic
+            entity: sensor.alpha_ems_throughput_today
+            stat_type: state
+            name: Throughput today

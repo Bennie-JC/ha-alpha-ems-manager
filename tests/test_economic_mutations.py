@@ -1383,9 +1383,11 @@ def test_the_structural_contracts_are_unchanged_by_beta16() -> None:
     # beta.16's structural change added none of its own.
     # 19 -> 20 with the minimum-SoC forecast sensor (#529), 20 -> 21 with the
     # LP plan series sensor (#530), 21 -> 23 with the import and export price
-    # sensors (#551), 23 -> 28 with the five measured mirror sensors (#553).
-    # 29 -> 26 with the retired battery recommendation and campaign sensors (#637).
-    assert len(CONTRACT) == 26
+    # sensors (#551), 23 -> 28 with the five measured mirror sensors (#553),
+    # 28 -> 30 with the problem binary sensor (#554) and the battery throughput
+    # sensor (#556).
+    # 30 -> 27 with the retired battery recommendation and campaign sensors (#637).
+    assert len(CONTRACT) == 27
     assert_charge_only_capability()
     assert len(PERMITTED_SERVICES) == 4
     assert set(FAMILIES) == {ACTION_DISCHARGE, ACTION_CHARGE}
