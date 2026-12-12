@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -129,3 +130,72 @@ async def test_learn_battery_identical_on_old_and_new_store():
     assert seen[0] == seen[1]
     assert today in {d for d, _ in seen[0]}
     assert results[0] == results[1] and results[0][1] == 1
+
+
+# --- coordinator readers behind storage_reader (issue #594) ---------------------
+
+
+def _reader_pair():
+    from tests.test_storage_reader import VERIFIED, _coord_for, _healthy
+
+    today = date(2027, 1, 7)
+    records = _healthy(today)
+    for record in records[1:3]:
+        record.final_benefit = {
+            "at": "2027-01-09T00:00:00+00:00",
+            "bv": "b1",
+            "v": 0.25,
+        }
+    old = _coord_for(records, None)
+    new = _coord_for(records, VERIFIED)
+    for each in (old, new):
+        each.store.sealed_benefit_eur = 1.5
+        each.store.sealed_day_count = 3
+        each.store.sealed_through = date(2026, 12, 31)
+    return today, old, new
+
+
+def test_learned_day_dates_equal_on_both_paths_and_skip_in_progress_day() -> None:
+    from unittest.mock import patch
+
+    from custom_components.alpha_ems_manager import coordinator as module
+
+    today, old, new = _reader_pair()
+    with patch.object(module.dt_util, "now") as now:
+        now.return_value = datetime(2027, 1, 7, 12, tzinfo=UTC)
+        dates_old = module.AlphaEmsCoordinator.learned_day_dates(old)
+        dates_new = module.AlphaEmsCoordinator.learned_day_dates(new)
+    assert dates_old == dates_new
+    assert today not in dates_new
+    assert date(2026, 3, 29) in dates_new and date(2026, 10, 25) in dates_new
+
+
+def test_lifetime_benefit_equal_on_both_paths() -> None:
+    from custom_components.alpha_ems_manager import coordinator as module
+
+    today, old, new = _reader_pair()
+    for since in (None, date(2027, 1, 2)):
+        a = module.AlphaEmsCoordinator.lifetime_benefit(old, today, since=since)
+        b = module.AlphaEmsCoordinator.lifetime_benefit(new, today, since=since)
+        assert a == b
+        if since is None:
+            assert a["sealed_days"] == 5
+            assert a["cumulative_realised_benefit_eur"] == 2.0
+
+
+def test_coordinator_readers_fall_back_when_the_marker_is_not_verified() -> None:
+    from custom_components.alpha_ems_manager import coordinator as module
+
+    today, old, _ = _reader_pair()
+    old.quarter_store = None  # a new-layout read would raise
+    assert module.AlphaEmsCoordinator.lifetime_benefit(old, today)["sealed_days"] > 0
+
+
+def test_update_data_reads_learning_days_through_the_adapter() -> None:
+    import inspect
+
+    from custom_components.alpha_ems_manager import coordinator as module
+
+    source = inspect.getsource(module.AlphaEmsCoordinator._async_update_data)
+    assert "_storage_reader.learned_days(self, before=today)" in source
+    assert "self.store.learned_days(" not in source
