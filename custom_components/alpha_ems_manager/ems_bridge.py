@@ -40,6 +40,7 @@ from .ems.assets.airco import AircoLoad
 from .ems.assets.battery import BatterySpec, EfficiencyBand
 from .ems.assets.boiler_buffer import BoilerBufferLoad
 from .ems.assets.pv import InverterSpec
+from .ems.emergency_reserve.runtime import physical_floor_percent
 from .ems.execution.steering import Steering, parse_steering
 from .ems.execution.translate import ACTION_CHARGE, RowSpec
 from .ems.forecast.battery_learn import (
@@ -692,7 +693,9 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         battery_capacity_learned_kwh=getattr(learned, "capacity_kwh", None),
         soc_kwh=g("soc_kwh"),
         battery_capacity_kwh=c("battery_capacity_kwh"),
-        battery_min_soc_percent=c("battery_min_soc_percent", 0.0),
+        battery_min_soc_percent=physical_floor_percent(
+            c("battery_min_soc_percent", 0.0), options
+        ),
         battery_max_charge_kw=c("battery_max_charge_kw"),
         battery_max_discharge_kw=c("battery_max_discharge_kw"),
         battery_round_trip_efficiency_percent=c(

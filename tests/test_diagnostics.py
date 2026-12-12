@@ -71,6 +71,9 @@ async def test_diagnostics_report_every_documented_section(
         # structural reasons it changes nothing.
         "price",
         "consumed_integrations",
+        # Emergency backup reserve: level, reason, percent, kWh, hours, cost,
+        # next change and per-source health; no postcode, key or coordinates.
+        "emergency_reserve",
     }
 
 
@@ -738,6 +741,64 @@ async def test_the_privacy_scan_fails_on_an_injected_leak(
     node[where[-1]] = value
 
     assert _privacy_findings(payload, allowed)
+
+
+async def test_emergency_reserve_section_reports_the_live_decision(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Off: a bare section. With a decision on the coordinator: its figures."""
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager.ems.emergency_reserve.types import (
+        ReserveDecision,
+        RiskAssessment,
+        RiskLevel,
+        SourceReport,
+        SourceStatus,
+    )
+
+    off = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert off["emergency_reserve"] == {"enabled": False}
+
+    now = dt_util.utcnow()
+    setup_integration.runtime_data.emergency_reserve = ReserveDecision(
+        enabled=True,
+        has_backup=True,
+        risk=RiskAssessment(
+            level=RiskLevel.ANNOUNCED,
+            reason_code="planned_interruption",
+            reason="planned",
+            window_start=now,
+            window_end=now + timedelta(hours=4),
+            expected_duration=timedelta(hours=4),
+            since=now,
+        ),
+        floor_frac_per_step=(1.0,),
+        current_reserve_frac=1.0,
+        current_reserve_kwh=10.0,
+        backup_hours=5.5,
+        next_change_at=now + timedelta(hours=4),
+        next_change_frac=0.3,
+        cost_eur=0.42,
+        sources=(
+            SourceReport(
+                source_id="calendar",
+                status=SourceStatus.OK,
+                fetched_at=now,
+                max_age=timedelta(hours=6),
+            ),
+        ),
+    )
+    on = await async_get_config_entry_diagnostics(hass, setup_integration)
+    section = on["emergency_reserve"]
+    assert section["level"] == "announced"
+    assert section["percent"] == 100.0 and section["kwh"] == 10.0
+    assert section["backup_hours"] == 5.5 and section["cost_eur"] == 0.42
+    assert section["next_change_percent"] == 30.0
+    assert section["sources"][0]["source"] == "calendar"
+    assert section["sources"][0]["status"] == "ok"
 
 
 async def test_the_control_block_reports_the_extended_dispatch_gate(

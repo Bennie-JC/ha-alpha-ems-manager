@@ -71,6 +71,10 @@ from .const import (
     NG_FALLBACK_REASON_OPTIONS,
 )
 from .easee_write import EvWriteState, async_write_ev_limit
+from .ems.emergency_reserve.runtime import (
+    EmergencyReserveRuntime,
+    physical_floor_percent,
+)
 from .ems.execution.airco import (
     BASE_SETPOINT_MAX_C,
     BASE_SETPOINT_MIN_C,
@@ -1057,7 +1061,9 @@ def snapshot_from_refresh(
         now=now,
         soc_kwh=soc,
         battery_capacity_kwh=cfg.battery_capacity_kwh,
-        battery_min_soc_percent=cfg.battery_min_soc_percent,
+        battery_min_soc_percent=physical_floor_percent(
+            cfg.battery_min_soc_percent, entry_options(coordinator)
+        ),
         battery_max_charge_kw=cfg.battery_max_charge_kw,
         battery_max_discharge_kw=cfg.battery_max_discharge_kw,
         battery_round_trip_efficiency_percent=(
@@ -1803,6 +1809,10 @@ class ShadowRunner:
     non_steerable_source: Any = None
     #: Running net-return totals for the insight snapshot; in memory only.
     net_return: NetReturnAccumulator = field(default_factory=NetReturnAccumulator)
+    #: Emergency reserve sources and floors; inert while the feature is off.
+    _emergency: EmergencyReserveRuntime = field(
+        default_factory=EmergencyReserveRuntime, init=False
+    )
     _sequence: int = field(default=0, init=False)
     _ev_spec: Any = None
     _ev_cycles: int = 0
@@ -1862,11 +1872,15 @@ class ShadowRunner:
             self.ev_shadow = None
             return None
         inputs = self._with_ev(coordinator, now, result.inputs)
+        inputs = await self._emergency.async_prepare(
+            coordinator, entry_options(coordinator), now, inputs
+        )
         self._share_plan_limits(result.inputs.problem)
         outcome = await coordinator.hass.async_add_executor_job(
             self.loop.step, now, inputs
         )
         self.last_outcome = outcome
+        await self._emergency.async_finish(coordinator, inputs, outcome)
         if outcome.status == STATUS_OK and outcome.plan is not None:
             self.last_plan_view = build_plan_view(
                 outcome.plan, result.inputs.problem, now
