@@ -47,6 +47,12 @@ class TariffOptions:
     export_floor_eur_kwh: float | None = None
     feed_in_fee_eur_kwh: float = 0.0
     energy_tax_table: tuple[tuple[date, float], ...] = ()
+    #: Supplier profile terms, excl. VAT. ``None`` keeps the ``TariffRules``
+    #: default; set only when a confirmed supplier profile is applied. The
+    #: export adjustment already holds the profile's feed-in markup, fee and
+    #: bonus, so ``feed_in_fee_eur_kwh`` is not charged a second time.
+    purchase_margin_eur_kwh: float | None = None
+    export_adjustment_eur_kwh: float | None = None
 
 
 def parse_tax_table(raw: Any) -> tuple[tuple[date, float], ...]:
@@ -206,16 +212,22 @@ def prices_for_quarters(
         while j < n and segment(j) == key:
             j += 1
         is_post, tax = key
+        extra: dict[str, float] = {}
+        if options.purchase_margin_eur_kwh is not None:
+            extra["purchase_margin"] = options.purchase_margin_eur_kwh
         if is_post:
+            if options.export_adjustment_eur_kwh is not None:
+                extra["export_adjustment"] = options.export_adjustment_eur_kwh
             rules = TariffRules(
                 energy_tax=tax,
                 netting=False,
                 export_tax_refund=options.export_tax_refund_eur_kwh,
                 export_floor=options.export_floor_eur_kwh,
                 feed_in_fee=options.feed_in_fee_eur_kwh,
+                **extra,
             )
         else:
-            rules = TariffRules(energy_tax=tax, netting=True)
+            rules = TariffRules(energy_tax=tax, netting=True, **extra)
         imp, exp = quarter_prices(market[i:j], rules)
         imports.extend(imp)
         exports.extend(exp)

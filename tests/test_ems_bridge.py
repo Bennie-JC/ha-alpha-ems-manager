@@ -245,9 +245,7 @@ def test_snapshot_reads_learned_battery_from_the_coordinator():
 @pytest.mark.parametrize(
     ("option", "steering", "expected"),
     [
-        (False, "legacy_dp", False),
         (False, "ems_lp", False),
-        (True, "legacy_dp", True),
         (True, "alphaess_own", True),
         (True, "ems_lp", False),
         (True, "bogus", False),  # unknown parses to the default, ems_lp
@@ -266,11 +264,11 @@ def test_curtail_defaults_off_for_existing_constructions():
 
 def test_snapshot_reads_curtail_option_from_entry_options():
     entry = SimpleNamespace(
-        data={}, options={"pv_curtail_supported": True, "steering": "legacy_dp"}
+        data={}, options={"pv_curtail_supported": True, "steering": "alphaess_own"}
     )
     snap = b.snapshot_from_coordinator(SimpleNamespace(entry=entry), NOW)
     assert snap.pv_curtail_supported is True
-    assert snap.steering == "legacy_dp"
+    assert snap.steering == "alphaess_own"
     bare = b.snapshot_from_coordinator(SimpleNamespace(), NOW)
     assert bare.pv_curtail_supported is False
     assert bare.steering == "ems_lp"

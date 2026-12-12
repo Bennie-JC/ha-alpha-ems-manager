@@ -67,6 +67,8 @@ from .const import (
 )
 from .easee_write import EvWriteState, async_write_ev_limit
 from .ems.execution.ev import EvIntent, ev_intent
+from .ems.execution.executability import PlanLimits
+from .ems.execution.steerability import NonSteerableStats, count_non_steerable
 from .ems.execution.steering import Steering, parse_steering
 from .ems.execution.translate import (
     ACTION_CHARGE,
@@ -97,7 +99,7 @@ from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metri
 from .ems.insight.plan_execution import PlanExecutionTrace
 from .ems.insight.snapshot import build_snapshot
 from .ems.insight.start_advice import StartAdvice, best_start_window
-from .ems.optimizer.result import solve_plan
+from .ems.optimizer.result import PlanResult, solve_plan
 from .ems.planner.committed import (
     CommittedInputs,
     SequencedSample,
@@ -113,7 +115,12 @@ from .ems.planner.compare import (
     window_summary,
 )
 from .ems.planner.ev_inputs import EvState, ev_spec_from_state
-from .ems.planner.fallback import RECOVERY_CYCLES, FallbackChain, choose
+from .ems.planner.fallback import (
+    RECOVERY_CYCLES,
+    FallbackChain,
+    FallbackReason,
+    choose,
+)
 from .ems.planner.loop import PlannerLoop, PlannerOutcome
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
 from .ems.tariffs.from_options import (
@@ -128,10 +135,12 @@ from .ems.tariffs.from_options import (
 from .ems_bridge import (
     MAX_STEPS,
     MAX_STEPS_EXTENDED,
+    MIN_STEPS,
     OK,
     AircoInputs,
     BoilerInputs,
     BridgeSnapshot,
+    LaterOutlook,
     build_problem_inputs,
     entry_options,
 )
@@ -528,8 +537,28 @@ def _day_values(forecast: Any) -> list[float | None] | None:
 
 
 def _tariff_options(cfg: Any) -> TariffOptions | None:
-    """The tariff options of the config, ``None`` when not configured."""
-    return options_from_config(cfg)
+    """The tariff options of the config, ``None`` when not configured.
+
+    Opt-in: with no ``supplier_id`` this is the plain option path. With a
+    supplier whose profile resolves, the profile's terms replace the default
+    margin and export adjustment; the energy tax stays the user's own option and
+    is applied once by the shared price builder.
+    """
+    base = options_from_config(cfg)
+    if base is None or not getattr(cfg, "supplier_id", ""):
+        return base
+    from .ems_runtime.registry_notice import (
+        profile_terms_excl_vat,
+        resolve_supplier,
+    )
+
+    resolution = resolve_supplier(cfg)
+    if resolution is None or resolution.profile is None:
+        return base
+    margin, adjustment = profile_terms_excl_vat(resolution.profile)
+    return replace(
+        base, purchase_margin_eur_kwh=margin, export_adjustment_eur_kwh=adjustment
+    )
 
 
 def _extend_prices(
@@ -893,6 +922,40 @@ def _source_updated_at(forecasts: Iterable[Any]) -> datetime | None:
     return min(stamps).astimezone(UTC) if stamps else None
 
 
+def _later_outlook(
+    view: RefreshView,
+    load: ForecastSeries | None,
+    imports: list[float],
+    exports: list[float],
+    extended: bool,
+) -> LaterOutlook | None:
+    """Outlook for the day after the horizon, ``None`` unless the data exists.
+
+    Only without the extended horizon (it plans days +2 and +3 itself). The
+    expected surplus is the day +2 PV total minus the expected load, floored at
+    0 (P50 only). The expected load repeats tomorrow's last 96 quarters, like
+    ``_extended_load``. No supplier prices exist beyond the horizon: the last 96
+    import and export quarters stand in, as in ``terminal_for_horizon``.
+    """
+    if extended or load is None or len(load.p50) < 96:
+        return None
+    if len(imports) < 96 or len(exports) < 96:
+        return None
+    values = _day_values(view.pv_forecasts.get(view.today + timedelta(days=2)))
+    if values is None or any(v is None for v in values):
+        return None
+    pv_kwh = float(sum(values))
+    load_kwh = float(sum(load.p50[-96:]))
+    if not (math.isfinite(pv_kwh) and math.isfinite(load_kwh)):
+        return None
+    return LaterOutlook(
+        import_prices=tuple(imports[-96:]),
+        export_prices=tuple(exports[-96:]),
+        expected_load_kwh=load_kwh,
+        expected_surplus_kwh=max(0.0, pv_kwh - load_kwh),
+    )
+
+
 def snapshot_from_refresh(
     coordinator: Any,
     now: datetime,
@@ -998,6 +1061,7 @@ def snapshot_from_refresh(
             weather=getattr(coordinator, "weather", None),
         ),
         boiler=boiler_from_options(coordinator, options, horizon_steps),
+        later_outlook=_later_outlook(view, load, imports, exports, extended),
         horizon_steps=horizon_steps,
         price_low_confidence=tuple(i >= supplier_steps for i in range(len(imports))),
         prices_updated_at=_source_updated_at(view.price_forecasts.values()),
@@ -1028,23 +1092,155 @@ def _plain_number(raw: Any) -> float | None:
 
 #: Longest gap between two refreshes that is still integrated into the totals.
 _MAX_FLOW_GAP_H = 0.5
-_SOURCE_TO_STRATEGY = {"lp": "lp", "dp": "dp", "alphaess_own": "native"}
+_SOURCE_TO_STRATEGY = {"lp": "lp", "alphaess_own": "native"}
+
+
+def _quarter_parts(start: datetime, end: datetime) -> list[tuple[datetime, datetime]]:
+    """Split ``[start, end]`` at quarter-hour boundaries (aware datetimes)."""
+    parts = []
+    cursor = start
+    while cursor < end:
+        boundary = min(end, _quarter_floor(cursor) + _STEP)
+        parts.append((cursor, boundary))
+        cursor = boundary
+    return parts
+
+
+def _iso(moment: datetime | None) -> str | None:
+    return None if moment is None else moment.isoformat()
+
+
+def _aware(raw: Any) -> datetime | None:
+    """Parse a saved ISO moment; ``None`` stays ``None``, naive is an error."""
+    if raw is None:
+        return None
+    moment = datetime.fromisoformat(raw)
+    if moment.tzinfo is None:
+        raise ValueError("moment has no timezone")
+    return moment
+
+
+#: Number of sealed LP days kept in the net-return document.
+SEALED_DAYS_KEPT = 400
+
+
+@dataclass(frozen=True)
+class SealedDay:
+    """One finished local day of the LP net return, sealed in the store.
+
+    Persisted form (one entry of the optional ``sealed_days`` list of the
+    net-return document, version 1): ``date`` (local ``YYYY-MM-DD``), the four
+    components ``import_saving_eur``, ``export_gain_eur``, ``wear_eur`` and
+    ``soc_adjust_eur``, ``total_eur`` (their sum, as ``aggregate(..., "day")``
+    returns it), ``steps`` (flow steps of the day), ``incomplete_minutes`` and
+    ``complete``. ``complete`` is ``False`` when ``incomplete_minutes > 0``:
+    the day then misses flows that could not be integrated. A day is sealed
+    once, with the wear rate and stored-energy value of the sealing refresh.
+    """
+
+    date: str
+    import_saving_eur: float
+    export_gain_eur: float
+    wear_eur: float
+    soc_adjust_eur: float
+    total_eur: float
+    steps: int
+    incomplete_minutes: float
+    complete: bool
+
+    @property
+    def realized_eur(self) -> float:
+        """The realized part of ``total_eur`` (without the SoC revaluation)."""
+        return self.import_saving_eur + self.export_gain_eur + self.wear_eur
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "date": self.date,
+            "import_saving_eur": self.import_saving_eur,
+            "export_gain_eur": self.export_gain_eur,
+            "wear_eur": self.wear_eur,
+            "soc_adjust_eur": self.soc_adjust_eur,
+            "total_eur": self.total_eur,
+            "steps": self.steps,
+            "incomplete_minutes": self.incomplete_minutes,
+            "complete": self.complete,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Any) -> SealedDay:
+        """Rebuild a sealed day; raise ``ValueError`` or ``TypeError`` if invalid."""
+        if not isinstance(data, Mapping):
+            raise TypeError("sealed day must be a mapping")
+        day = data["date"]
+        if date.fromisoformat(day).isoformat() != day:
+            raise ValueError("sealed day date is not ISO")
+        numbers = []
+        for name in (
+            "import_saving_eur",
+            "export_gain_eur",
+            "wear_eur",
+            "soc_adjust_eur",
+            "total_eur",
+            "incomplete_minutes",
+        ):
+            if not _finite(data[name]):
+                raise ValueError(f"sealed day {name} is not a finite number")
+            numbers.append(float(data[name]))
+        steps, complete = data["steps"], data["complete"]
+        if isinstance(steps, bool) or not isinstance(steps, int) or steps < 0:
+            raise ValueError("sealed day steps is not valid")
+        if not isinstance(complete, bool) or numbers[5] < 0:
+            raise ValueError("sealed day completeness is not valid")
+        return cls(day, *numbers[:5], steps, numbers[5], complete)
 
 
 class NetReturnAccumulator:
     """Net-return totals from metered flows; persisted by ``NetReturnStore``.
 
-    One ``StepFlow`` per refresh is appended (power at the refresh times the
-    time since the previous one) and the totals are aggregated by the
-    accounting module. Only the current local month is kept, so the day total
-    resets at local midnight and the month total on the first of the month.
+    The interval since the previous refresh is split at quarter-hour
+    boundaries; each part becomes one ``StepFlow`` (power at the refresh times
+    the part's duration) priced with its own quarter's price. An interval that
+    cannot be integrated (a missing value or a long gap) is not invented: its
+    minutes are recorded per local day in ``incomplete_minutes``. The totals
+    are aggregated by the accounting module. Only the current local month is
+    kept, so the day total resets at local midnight and the month total on the
+    first of the month.
+
+    Persisted document (``to_dict``/``from_dict``-style ``restore``), version 1:
+    ``month``, ``flows``, ``prices``, ``soc_start``, ``last_at`` and
+    ``last_reset_day`` / ``last_reset_month`` (ISO local start of the day and
+    month of the last totals, timezone-aware; absent in older documents) and
+    ``incomplete_minutes`` (``{"YYYY-MM-DD": float}``, local days of the
+    current month; absent in older documents and then read as empty), ``day``
+    (the last seen local date) and ``sealed_days`` (see ``SealedDay``; absent
+    in older documents and then read as empty).
+
+    When the local day changes, every finished day that is still present in
+    the flows is sealed (once, newest ``SEALED_DAYS_KEPT`` kept) BEFORE
+    ``_drop_old_months`` discards the earlier months, so the last day of a
+    month is sealed too. ``sealed_days`` are restored even when the saved
+    month is not the current one (only the flows are dropped then); the SoC
+    chain restarts per month. A day whose flows were gone before it could be
+    sealed (a restart across a month change) is not sealed.
     """
 
     def __init__(self) -> None:
         self._flows: list[StepFlow] = []
         self._prices: list[tuple[float, float]] = []
+        self._incomplete_minutes: dict[str, float] = {}
+        #: Quarter prices seen so far (in memory only), so a refresh that
+        #: started in an earlier quarter finds that quarter's price.
+        self._known_prices: dict[datetime, tuple[float, float]] = {}
         self._soc_start: float | None = None
         self._last_at: datetime | None = None
+        #: Last seen local date (ISO); a change triggers the sealing.
+        self._day: str | None = None
+        self._sealed_days: list[SealedDay] = []
+        #: Reset moments and SoC revaluation of the last ``_totals`` call; they
+        #: change in the same call as the values they belong to.
+        self._last_reset_day: datetime | None = None
+        self._last_reset_month: datetime | None = None
+        self._soc_revaluation: tuple[float | None, float | None] = (None, None)
         self.restored = False
 
     def to_dict(self, now: datetime, tz: tzinfo) -> dict[str, Any]:
@@ -1056,7 +1252,25 @@ class NetReturnAccumulator:
             "prices": [[p[0], p[1]] for p in self._prices],
             "soc_start": self._soc_start,
             "last_at": self._last_at.isoformat() if self._last_at else None,
+            "incomplete_minutes": dict(self._incomplete_minutes),
+            "day": self._day,
+            "last_reset_day": _iso(self._last_reset_day),
+            "last_reset_month": _iso(self._last_reset_month),
+            "sealed_days": [d.to_dict() for d in self._sealed_days],
         }
+
+    def snapshot_fields(self) -> dict[str, Any]:
+        """Insight-snapshot fields of the last totals: resets, SoC revaluation."""
+        return {
+            "soc_revaluation_today_eur": self._soc_revaluation[0],
+            "soc_revaluation_month_eur": self._soc_revaluation[1],
+            "net_today_reset": self._last_reset_day,
+            "net_month_reset": self._last_reset_month,
+        }
+
+    def sealed_days(self) -> tuple[SealedDay, ...]:
+        """The sealed LP days, oldest first."""
+        return tuple(self._sealed_days)
 
     def restore(self, data: Any, now: datetime, tz: tzinfo) -> bool:
         """Load a saved document of the current local month; never raises.
@@ -1070,6 +1284,12 @@ class NetReturnAccumulator:
         try:
             if not isinstance(data, Mapping) or data.get("version") != 1:
                 raise ValueError("unknown version")
+            sealed = [SealedDay.from_dict(d) for d in data.get("sealed_days") or []]
+        except Exception:
+            _LOGGER.warning("Net-return document unusable; starting empty")
+            return False
+        self._sealed_days = self._merge_sealed([], sealed)
+        try:
             if data.get("month") != now.astimezone(tz).strftime("%Y-%m"):
                 return False
             flows = [step_flow_from_dict(f) for f in data["flows"]]
@@ -1088,14 +1308,89 @@ class NetReturnAccumulator:
             last_at = datetime.fromisoformat(last_raw) if last_raw else None
             if last_at is not None and last_at.tzinfo is None:
                 raise ValueError("last_at has no timezone")
+            day = data.get("day")
+            if day is not None:
+                date.fromisoformat(day)
+            reset_day = _aware(data.get("last_reset_day"))
+            reset_month = _aware(data.get("last_reset_month"))
+            incomplete = {}
+            for day_key, minutes in (data.get("incomplete_minutes") or {}).items():
+                date.fromisoformat(day_key)
+                if not _finite(minutes) or minutes < 0:
+                    raise ValueError("incomplete minutes are not valid")
+                incomplete[day_key] = float(minutes)
         except Exception:
             _LOGGER.warning("Net-return document unusable; starting empty")
             return False
         self._flows, self._prices = flows, prices
         self._soc_start = None if soc_start is None else float(soc_start)
         self._last_at = last_at
+        self._incomplete_minutes = incomplete
+        self._day = day
+        self._last_reset_day, self._last_reset_month = reset_day, reset_month
         self._drop_old_months(now, tz)
         return True
+
+    @staticmethod
+    def _merge_sealed(
+        current: list[SealedDay], new: Iterable[SealedDay]
+    ) -> list[SealedDay]:
+        """Sort by date, unique by date (``current`` wins), newest kept."""
+        by_date = {d.date: d for d in (*new, *current)}
+        ordered = [by_date[k] for k in sorted(by_date)]
+        return ordered[-SEALED_DAYS_KEPT:]
+
+    def _seal_finished_days(
+        self, now: datetime, tz: tzinfo, wear: float, price: tuple[float, float]
+    ) -> None:
+        """Seal each unsealed day before today that the flows still hold."""
+        today = now.astimezone(tz).strftime("%Y-%m-%d")
+        if self._day == today:
+            return
+        self._day = today
+        if self._soc_start is None or not self._flows:
+            return
+        sealed = {d.date for d in self._sealed_days}
+        days = aggregate(
+            self._flows,
+            self._prices,
+            wear,
+            self._soc_start,
+            max(0.0, price[1]),
+            tz,
+            "day",
+        )
+        new = []
+        for key, period in days.items():
+            if key >= today or key in sealed:
+                continue
+            missing = self._incomplete_minutes.get(key, 0.0)
+            net = period.net
+            new.append(
+                SealedDay(
+                    key,
+                    net.import_saving_eur,
+                    net.export_gain_eur,
+                    net.wear_eur,
+                    net.soc_adjust_eur,
+                    net.total_eur,
+                    period.steps,
+                    missing,
+                    missing <= 0,
+                )
+            )
+        if new:
+            self._sealed_days = self._merge_sealed(self._sealed_days, new)
+
+    def incomplete_minutes(self, now: datetime, tz: tzinfo) -> tuple[float, float]:
+        """``(today, month)`` minutes that could not be integrated."""
+        local = now.astimezone(tz)
+        today = self._incomplete_minutes.get(local.strftime("%Y-%m-%d"), 0.0)
+        prefix = local.strftime("%Y-%m")
+        month = sum(
+            v for k, v in self._incomplete_minutes.items() if k.startswith(prefix)
+        )
+        return float(today), float(month)
 
     def add(
         self,
@@ -1105,9 +1400,20 @@ class NetReturnAccumulator:
         price: tuple[float, float],
         tz: tzinfo,
         wear_eur_per_dc_kwh: float,
+        quarter_prices: Mapping[datetime, tuple[float, float]] | None = None,
     ) -> tuple[float | None, float | None]:
-        """Record one refresh and return ``(today_eur, month_eur)``."""
+        """Record one refresh and return ``(today_eur, month_eur)``.
+
+        ``quarter_prices`` maps a quarter start to its ``(import, export)``
+        price; a quarter missing there uses the price seen for it earlier and
+        else ``price`` (the price at this refresh).
+        """
         previous, self._last_at = self._last_at, now
+        if quarter_prices:
+            self._known_prices.update(quarter_prices)
+            horizon = _quarter_floor(now) - timedelta(hours=2)
+            for key in [k for k in self._known_prices if k < horizon]:
+                del self._known_prices[key]
         if soc_kwh is not None and self._soc_start is None:
             self._soc_start = soc_kwh
         if previous is not None and soc_kwh is not None:
@@ -1123,22 +1429,36 @@ class NetReturnAccumulator:
                     "battery_discharge_w",
                 )
             ]
-            if 0 < dt_h <= _MAX_FLOW_GAP_H and all(_finite(v) for v in values):
-                load, pv, imp, exp, chg, dis = (v / 1000.0 * dt_h for v in values)
-                self._flows.append(
-                    StepFlow(
-                        previous,
-                        dt_h,
-                        load,
-                        pv,
-                        imp,
-                        exp,
-                        chg + dis,
-                        soc_kwh,
-                        discharge_dc_kwh=dis,
+            if dt_h > 0 and not (
+                dt_h <= _MAX_FLOW_GAP_H and all(_finite(v) for v in values)
+            ):
+                for seg_start, seg_end in _quarter_parts(previous, now):
+                    key = seg_start.astimezone(tz).strftime("%Y-%m-%d")
+                    minutes = (seg_end - seg_start).total_seconds() / 60.0
+                    self._incomplete_minutes[key] = (
+                        self._incomplete_minutes.get(key, 0.0) + minutes
                     )
-                )
-                self._prices.append(price)
+            elif dt_h > 0:
+                for seg_start, seg_end in _quarter_parts(previous, now):
+                    seg_h = (seg_end - seg_start).total_seconds() / 3600.0
+                    load, pv, imp, exp, chg, dis = (v / 1000.0 * seg_h for v in values)
+                    self._flows.append(
+                        StepFlow(
+                            seg_start,
+                            seg_h,
+                            load,
+                            pv,
+                            imp,
+                            exp,
+                            chg + dis,
+                            soc_kwh,
+                            discharge_dc_kwh=dis,
+                        )
+                    )
+                    self._prices.append(
+                        self._known_prices.get(_quarter_floor(seg_start), price)
+                    )
+        self._seal_finished_days(now, tz, wear_eur_per_dc_kwh, price)
         self._drop_old_months(now, tz)
         return self._totals(now, tz, wear_eur_per_dc_kwh, price)
 
@@ -1152,6 +1472,8 @@ class NetReturnAccumulator:
         if keep:
             self._soc_start = self._flows[keep - 1].soc_end_kwh
             del self._flows[:keep], self._prices[:keep]
+        for day_key in [k for k in self._incomplete_minutes if not k.startswith(month)]:
+            del self._incomplete_minutes[day_key]
 
     def _totals(
         self,
@@ -1160,16 +1482,30 @@ class NetReturnAccumulator:
         wear: float,
         price: tuple[float, float],
     ) -> tuple[float | None, float | None]:
+        """Realized ``(today_eur, month_eur)``; ``None`` for a period without data.
+
+        Realized means import saving, export gain and wear. The revaluation of
+        the stored energy is not part of the value: it is kept apart in
+        ``snapshot_fields``. The reset moments are set in this same call.
+        """
+        local = now.astimezone(tz)
+        midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
+        self._last_reset_day = midnight
+        self._last_reset_month = midnight.replace(day=1)
+        self._soc_revaluation = (None, None)
         if self._soc_start is None:
             return None, None
-        local = now.astimezone(tz)
         # Stored energy is valued at the export price, never below zero.
         args = (self._prices, wear, self._soc_start, max(0.0, price[1]), tz)
         day = aggregate(self._flows, *args, "day").get(local.strftime("%Y-%m-%d"))
         month = aggregate(self._flows, *args, "month").get(local.strftime("%Y-%m"))
+        self._soc_revaluation = (
+            None if day is None else day.net.soc_adjust_eur,
+            None if month is None else month.net.soc_adjust_eur,
+        )
         return (
-            0.0 if day is None else day.net.total_eur,
-            0.0 if month is None else month.net.total_eur,
+            None if day is None else day.net.realized_eur,
+            None if month is None else month.net.realized_eur,
         )
 
 
@@ -1177,7 +1513,7 @@ def strategy_fields(live: Any) -> tuple[str, str | None]:
     """``(active_strategy, fallback_reason)`` from the live selector's choice."""
     source = getattr(live, "chosen", None)
     reason = getattr(live, "reason", None)
-    return _SOURCE_TO_STRATEGY.get(source, "dp"), reason
+    return _SOURCE_TO_STRATEGY.get(source, "native"), reason
 
 
 def apply_strategy(
@@ -1196,13 +1532,26 @@ def apply_strategy(
         _LOGGER.debug("Insight strategy update failed", exc_info=True)
 
 
-def _apply_totals(coordinator: Any, today: float | None, month: float | None) -> None:
+def _apply_totals(
+    coordinator: Any,
+    today: float | None,
+    month: float | None,
+    incomplete: tuple[float, float] = (0.0, 0.0),
+    extra: Mapping[str, Any] | None = None,
+) -> None:
     current = getattr(coordinator, "insight", None)
     if current is None:
         return
-    if current.net_today_eur == today and current.net_month_eur == month:
+    changes = {
+        "net_today_eur": today,
+        "net_month_eur": month,
+        "incomplete_minutes_today": incomplete[0],
+        "incomplete_minutes_month": incomplete[1],
+        **(extra or {}),
+    }
+    if all(getattr(current, key) == value for key, value in changes.items()):
         return  # nothing changed: keep the same snapshot object
-    coordinator.insight = replace(current, net_today_eur=today, net_month_eur=month)
+    coordinator.insight = replace(current, **changes)
 
 
 #: A quarter of the deferrable sub-meter above this many kWh counts as running.
@@ -1304,6 +1653,9 @@ class ShadowRunner:
     price_fill: dict[str, Any] | None = None
     #: Input ages and modelled quarters of the last run, read by ``LiveSelector``.
     input_guard: InputGuard | None = None
+    #: Where the shadow count of non-steerable quarters is read from (the live
+    #: selector); ``None`` leaves it out of the diagnostics.
+    non_steerable_source: Any = None
     #: Running net-return totals for the insight snapshot; in memory only.
     net_return: NetReturnAccumulator = field(default_factory=NetReturnAccumulator)
     _sequence: int = field(default=0, init=False)
@@ -1328,6 +1680,9 @@ class ShadowRunner:
         from .ems_runtime.weather_notice import sync_weather_issue
 
         sync_weather_issue(coordinator)
+        from .ems_runtime.registry_notice import sync_registry_issue
+
+        sync_registry_issue(coordinator)
         source = sources.get("load")
         if source != self.load_source:
             _LOGGER.info("EMS shadow load series source: %s", source)
@@ -1350,6 +1705,7 @@ class ShadowRunner:
             self.ev_shadow = None
             return None
         inputs = self._with_ev(coordinator, now, result.inputs)
+        self._share_plan_limits(result.inputs.problem)
         outcome = await coordinator.hass.async_add_executor_job(
             self.loop.step, now, inputs
         )
@@ -1449,11 +1805,32 @@ class ShadowRunner:
         try:
             problem = inputs.problem
             price = (problem.import_price[0], problem.export_price[0])
+            anchor = _quarter_floor(now)
+            step = timedelta(hours=problem.step_h)
+            quarter_prices = {
+                anchor + i * step: (imp, exp)
+                for i, (imp, exp) in enumerate(
+                    zip(problem.import_price, problem.export_price, strict=False)
+                )
+                if _finite(imp) and _finite(exp)
+            }
             today, month = self._net_totals(
-                coordinator, now, price, view, problem.battery.wear_eur_per_dc_kwh
+                coordinator,
+                now,
+                price,
+                view,
+                problem.battery.wear_eur_per_dc_kwh,
+                quarter_prices,
             )
+            incomplete = self.net_return.incomplete_minutes(now, view.tz)
             if outcome.plan is None:
-                _apply_totals(coordinator, today, month)
+                _apply_totals(
+                    coordinator,
+                    today,
+                    month,
+                    incomplete,
+                    self.net_return.snapshot_fields(),
+                )
                 return
             strategy, reason = strategy_fields(getattr(coordinator, "ems_live", None))
             coordinator.insight = build_snapshot(
@@ -1467,7 +1844,10 @@ class ShadowRunner:
                 solve_time_ms=outcome.solve_ms,
                 net_today_eur=today,
                 net_month_eur=month,
+                incomplete_minutes_today=incomplete[0],
+                incomplete_minutes_month=incomplete[1],
                 start_advice=_start_advice(coordinator, problem.import_price),
+                **self.net_return.snapshot_fields(),
             )
         except Exception:
             _LOGGER.debug("Insight snapshot failed", exc_info=True)
@@ -1479,6 +1859,7 @@ class ShadowRunner:
         price: tuple[float, float],
         view: Any,
         wear: float,
+        quarter_prices: Mapping[datetime, tuple[float, float]] | None = None,
     ) -> tuple[float | None, float | None]:
         """Add this refresh's metered flows; ``(None, None)`` when unreadable.
 
@@ -1494,6 +1875,8 @@ class ShadowRunner:
                     now,
                     getattr(flows, "battery_charge_w", None),
                     getattr(flows, "battery_discharge_w", None),
+                    getattr(flows, "grid_import_w", None),
+                    getattr(flows, "grid_export_w", None),
                 )
             except Exception:
                 _LOGGER.debug("Plan-execution sample failed", exc_info=True)
@@ -1504,6 +1887,7 @@ class ShadowRunner:
                 price,
                 view.tz,
                 wear if _finite(wear) else 0.0,
+                quarter_prices,
             )
             if store is not None:
                 store.schedule_save(self.net_return.to_dict(now, view.tz))
@@ -1766,11 +2150,26 @@ class ShadowRunner:
                 for c in self.comparisons
             ],
             "plan_execution": self.plan_execution.summary(),
+            "non_steerable": self._non_steerable_block(),
         }
+
+    def _share_plan_limits(self, problem: Any) -> None:
+        """Hand the limits of this run's problem to the shadow count; never raises."""
+        try:
+            target = self.non_steerable_source
+            if target is not None:
+                target.plan_limits = PlanLimits.from_specs(
+                    problem.battery, problem.inverter, problem.max_export_kw
+                )
+        except Exception:  # pragma: no cover - measurement must not affect the run
+            _LOGGER.debug("plan limits for the shadow count failed", exc_info=True)
+
+    def _non_steerable_block(self) -> dict[str, Any] | None:
+        stats = getattr(self.non_steerable_source, "non_steerable", None)
+        return stats.as_dict() if stats is not None else None
 
 
 SOURCE_LP = "lp"
-SOURCE_DP = "dp"
 #: Same intent the legacy publication uses for a grid charge.
 LP_INTENT = "grid_charge"
 LP_STALE_MINUTES = 30
@@ -1805,6 +2204,10 @@ class InputGuard:
     pv_updated_at: datetime | None = None
     #: UTC starts of the quarters priced by the local forecast, not the supplier.
     modelled_starts: frozenset[datetime] = frozenset()
+    #: UTC start and length of the price series the bridge plans on; the quarter
+    #: of price ``i`` starts at ``prices_start + i * 15 min``. Unknown: ``None``/0.
+    prices_start: datetime | None = None
+    prices_count: int = 0
 
 
 def input_guard(snapshot: BridgeSnapshot) -> InputGuard:
@@ -1823,16 +2226,39 @@ def input_guard(snapshot: BridgeSnapshot) -> InputGuard:
     if pv_stamp is None and snapshot.pv_forecast is not None:
         issued = snapshot.pv_forecast.issued_at
         pv_stamp = issued if issued.tzinfo is not None else None
-    return InputGuard(snapshot.prices_updated_at, pv_stamp, modelled)
+    final = snapshot.import_prices is not None and snapshot.export_prices is not None
+    series = snapshot.import_prices if final else snapshot.market_prices
+    return InputGuard(
+        snapshot.prices_updated_at,
+        pv_stamp,
+        modelled,
+        start,
+        len(series or ()),
+    )
+
+
+def prices_cover_horizon(guard: InputGuard, now: datetime) -> bool | None:
+    """Whether priced quarters cover ``now`` and at least ``MIN_STEPS`` from it on.
+
+    ``now`` is the selection time. ``None`` when the coverage is unknown.
+    """
+    if guard.prices_start is None or guard.prices_count <= 0:
+        return None
+    offset = (_quarter_floor(now) - guard.prices_start.astimezone(UTC)) // _STEP
+    return offset >= 0 and guard.prices_count - offset >= MIN_STEPS
 
 
 def stale_input_reason(guard: InputGuard | None, now: datetime) -> str | None:
     """``stale_prices`` / ``stale_pv_forecast`` when an input is too old, else ``None``.
 
-    An unknown timestamp is not refused: only a known old one is.
+    An unknown timestamp is not refused: only a known old one is. Prices are
+    judged by coverage of the planned quarters when known; their fetch age is only
+    a sanity cap (day-ahead data is fetched once or twice a day).
     """
     if guard is None:
         return None
+    if prices_cover_horizon(guard, now) is False:
+        return "stale_prices"
     for stamp, limit, reason in (
         (guard.prices_updated_at, EMS_MAX_PRICE_AGE_MINUTES, "stale_prices"),
         (guard.pv_updated_at, EMS_MAX_PV_FORECAST_AGE_MINUTES, "stale_pv_forecast"),
@@ -2012,8 +2438,18 @@ class FallbackNotices:
         return create, delete
 
 
+def _commanded_kw(plan: Any, anchor: datetime, now: datetime) -> float | None:
+    """Battery AC power (kW, charge positive) of the plan step covering ``now``."""
+    try:
+        index = int((now - anchor) / timedelta(minutes=15))
+        step = plan.steps[index]
+        return (step.charge_ac_kwh - step.discharge_ac_kwh) * 4.0
+    except Exception:
+        return None
+
+
 class LiveSelector:
-    """Chooses between the legacy targets and the LP's, never sends anything.
+    """Chooses between the LP's targets and the native mode, never sends anything.
 
     Only data goes in and out: the result is fed by the coordinator to the same
     publication and admission path the legacy plan uses.
@@ -2021,12 +2457,11 @@ class LiveSelector:
 
     def __init__(self) -> None:
         self.chain = FallbackChain()
-        self.source: str = SOURCE_DP
+        self.source: str = SOURCE_OWN
         self.reason: str | None = None
-        #: The chain's own choice (``lp``, ``dp`` or ``alphaess_own``) of the last
-        #: ``select``, also when the LP chose itself but had no charge row to
-        #: publish (``source`` is then ``dp``). Read by the insight snapshot.
-        self.chosen: str = SOURCE_DP
+        #: The chain's own choice (``lp`` or ``alphaess_own``) of the last
+        #: ``select``. Read by the insight snapshot.
+        self.chosen: str = SOURCE_OWN
         #: ``chosen`` as of the last logged (or first stored) ``select``.
         self._logged_choice: str | None = None
         #: Read-only for the publish site: True while the chosen strategy is
@@ -2035,8 +2470,32 @@ class LiveSelector:
         #: Charge rows of the last ``select`` left out of the steered target
         #: because their quarter is priced by the local forecast.
         self.skipped_modelled_quarters: int = 0
+        #: Battery power (kW, charge positive) of the LP step of the last
+        #: ``select``; ``None`` unless the LP was chosen. Diagnostics only.
+        self.commanded_battery_kw: float | None = None
         #: Last ``ok`` outcome with its solve time, reused on idle cycles.
         self._last_ok: tuple[PlannerOutcome, datetime] | None = None
+        #: Shadow count of the non-steerable quarters of the last LP plan.
+        self.non_steerable: NonSteerableStats | None = None
+        #: Limits for ``check_plan`` in the shadow count; ``None`` skips it.
+        self.plan_limits: PlanLimits | None = None
+
+    def _own_mode(self, reason: str) -> None:
+        """Hand the battery to the native AlphaESS mode for this cycle."""
+        self.own_mode_active = True
+        self.source, self.reason = SOURCE_OWN, reason
+        self.chosen = SOURCE_OWN
+
+    def _measure_non_steerable(
+        self, plan: PlanResult, rows: tuple[RowSpec, ...], anchor: datetime
+    ) -> None:
+        """Measurement only: never raises, never changes plan, rows or targets."""
+        try:
+            self.non_steerable = count_non_steerable(
+                plan, rows, self.plan_limits, anchor
+            )
+        except Exception:  # pragma: no cover - measurement must not affect steering
+            _LOGGER.debug("non-steerable measurement failed", exc_info=True)
 
     def _plan_source(
         self, outcome: PlannerOutcome | None, now: datetime
@@ -2109,42 +2568,42 @@ class LiveSelector:
         allow_grid_charging: bool = True,
         guard: InputGuard | None = None,
     ) -> tuple[dict[str, Any], ...]:
-        """Return the targets to publish; the legacy ones on any doubt."""
-        self.source, self.reason = SOURCE_DP, None
-        self.skipped_modelled_quarters = 0
-        self.chosen = SOURCE_DP
+        """Return the targets to publish; none, in own mode, on any doubt.
+
+        ``legacy`` stays in the signature (P-373 removes it) but is never
+        returned: when the LP cannot steer, the native AlphaESS mode runs.
+        """
+        self.source, self.reason, self.chosen = SOURCE_OWN, None, SOURCE_OWN
         self.own_mode_active = False
+        self.skipped_modelled_quarters = 0
+        self.commanded_battery_kw = None
         try:
             mode = parse_steering(steering)
             if mode is Steering.EMS_LP:
-                choice = self.chain.update(steering, outcome, bool(legacy))
+                choice = self.chain.update(steering, outcome)
             else:
                 # The chain's LP hysteresis is untouched outside ``ems_lp``.
-                choice = choose(mode, None, bool(legacy), RECOVERY_CYCLES)
+                choice = choose(mode, None, RECOVERY_CYCLES)
             self.chosen = choice.source
-            if choice.source == SOURCE_OWN:
+            if choice.source != SOURCE_LP:
                 # Own mode: nothing new is admitted. A run in progress ends
                 # through the existing executor and ownership logic.
-                self.own_mode_active = True
-                self.source, self.reason = SOURCE_OWN, str(choice.reason)
+                self._own_mode(str(choice.reason))
                 return ()
-            if mode is not Steering.EMS_LP:
-                return legacy
             self.reason = str(choice.reason)
-            if choice.source != SOURCE_LP:
-                return legacy
             outcome, anchor = self._plan_source(outcome, now)
             if outcome is None or outcome.plan is None:
-                return legacy
+                self._own_mode(str(FallbackReason.LP_MISSING))
+                return ()
             stale = stale_input_reason(guard, now)
             if stale is not None:
-                self.reason = stale
-                return legacy
+                self._own_mode(stale)
+                return ()
             simultaneous = simultaneous_battery_reason(outcome.plan)
             if simultaneous is not None:
                 # Never execute a plan that charges and discharges at once.
-                self.reason = simultaneous
-                return legacy
+                self._own_mode(simultaneous)
+                return ()
             rows, skipped = mark_modelled_rows(
                 _rows_from(
                     now, plan_to_quarter_rows(outcome.plan, anchor, allow_grid_charging)
@@ -2152,6 +2611,7 @@ class LiveSelector:
                 guard.modelled_starts if guard is not None else frozenset(),
             )
             self.skipped_modelled_quarters = skipped
+            self._measure_non_steerable(outcome.plan, rows, anchor)
             targets = [
                 t
                 for t in (
@@ -2166,13 +2626,14 @@ class LiveSelector:
                 if t is not None
             ]
             if not targets and skipped:
-                # Only modelled-price charge rows: no LP target, the fallback
-                # chain (legacy DP) takes over.
-                self.reason = "modelled_prices_only"
-                return legacy
+                # Only modelled-price charge rows: no LP target, the native
+                # AlphaESS mode takes over.
+                self._own_mode("modelled_prices_only")
+                return ()
             # The LP chose itself: a rest (no executable charge or export row)
-            # publishes nothing, the legacy DP targets must not charge against it.
+            # publishes nothing and nothing else may charge against it.
             self.source = SOURCE_LP
+            self.commanded_battery_kw = _commanded_kw(outcome.plan, anchor, now)
             if revision is not None:
                 for target in targets:
                     target["revision"] = revision(
@@ -2180,8 +2641,6 @@ class LiveSelector:
                     )
             return tuple(targets)
         except Exception:
-            _LOGGER.debug("live selector failed; legacy targets stay", exc_info=True)
-            self.source, self.reason = SOURCE_DP, "selector_error"
-            self.chosen = SOURCE_DP
-            self.own_mode_active = False
-            return legacy
+            _LOGGER.debug("live selector failed; native mode runs", exc_info=True)
+            self._own_mode("selector_error")
+            return ()

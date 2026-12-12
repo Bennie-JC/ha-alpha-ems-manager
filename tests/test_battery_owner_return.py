@@ -32,6 +32,7 @@ def _fake(steering: str = STEERING_LEGACY_DP, *, plan: object | None = None):
     coord.entry = MagicMock()
     coord.entry.options = {CONF_STEERING: steering}
     coord.hass = MagicMock()
+    coord.ems_live = MagicMock(own_mode_active=False)
     coord.async_update_listeners = MagicMock()
     coord.last_update_success = True
     coord.last_refresh_at = None
@@ -339,3 +340,11 @@ async def test_the_old_plan_is_not_reused(
     assert coord._plan is not old_plan
     assert coord._plan.admission_key != old_key
     assert coord._campaign_instance_id not in (None, old_instance)
+
+
+async def test_lp_outage_hands_over_to_the_native_mode_without_a_plan() -> None:
+    coord = _fake(STEERING_EMS_LP)
+    coord.ems_live.own_mode_active = True  # the LP cannot steer this cycle
+    with _with_plan(None):
+        await coord._async_complete_owner_return()
+    assert coord.battery_owner.state == "automatic"

@@ -1,4 +1,4 @@
-"""Fallback chain decision table and recovery hysteresis."""
+"""Fallback chain decision table and recovery hysteresis (LP -> native mode)."""
 
 from __future__ import annotations
 
@@ -29,89 +29,84 @@ FAIL = {
     "no_solver": R.NO_SOLVER,
 }
 
+OWN = "alphaess_own"
 
-def _expected(steering, status, dp, streak):
+
+def _expected(steering, status, streak):
     if steering == "alphaess_own":
-        return Choice("alphaess_own", R.STEERING_OWN)
-    if steering == "legacy_dp":
-        if dp:
-            return Choice("dp", R.STEERING_LEGACY)
-        return Choice("alphaess_own", R.DP_UNAVAILABLE)
+        return Choice(OWN, R.STEERING_OWN)
     if status == "ok" and streak >= 3:
         return Choice("lp", R.LP_OK)
-    if not dp:
-        return Choice("alphaess_own", R.DP_UNAVAILABLE)
     if status == "ok":
-        return Choice("dp", R.LP_RECOVERING)
+        return Choice(OWN, R.LP_RECOVERING)
     if status is None:
-        return Choice("dp", R.LP_MISSING)
-    return Choice("dp", FAIL[status])
+        return Choice(OWN, R.LP_MISSING)
+    return Choice(OWN, FAIL[status])
 
 
 CASES = list(
-    itertools.product(
-        ["legacy_dp", "ems_lp", "alphaess_own"],
-        [None, "ok", *FAIL],
-        [True, False],
-        [0, 2, 3],
-    )
+    itertools.product(["ems_lp", "alphaess_own"], [None, "ok", *FAIL], [0, 2, 3])
 )
 
 
-@pytest.mark.parametrize(("steering", "status", "dp", "streak"), CASES)
-def test_decision_table(steering, status, dp, streak):
+@pytest.mark.parametrize(("steering", "status", "streak"), CASES)
+def test_decision_table(steering, status, streak):
     lp = None if status is None else _lp(status)
-    assert choose(Steering(steering), lp, dp, streak) == _expected(
-        steering, status, dp, streak
-    )
+    assert choose(Steering(steering), lp, streak) == _expected(steering, status, streak)
 
 
-def test_no_solver_with_dp_gives_dp_in_same_call():
+def test_every_failure_has_a_distinct_reason_and_never_a_dp_source():
+    reasons = {choose("ems_lp", _lp(s), 3).reason for s in FAIL}
+    reasons.add(choose("ems_lp", None, 3).reason)
+    assert len(reasons) == len(FAIL) + 1
+    assert all(choose("ems_lp", _lp(s), 3).source == OWN for s in FAIL)
+    assert not hasattr(Steering, "LEGACY_DP")
+    assert not hasattr(R, "DP_UNAVAILABLE")
+
+
+def test_no_solver_gives_native_mode_in_same_call():
     chain = FallbackChain()
-    assert chain.update(Steering.EMS_LP, _lp("no_solver"), True) == Choice(
-        "dp", R.NO_SOLVER
-    )
+    assert chain.update(Steering.EMS_LP, _lp("no_solver")) == Choice(OWN, R.NO_SOLVER)
 
 
 def test_recovery_hysteresis():
     chain = FallbackChain()
-    assert chain.update(Steering.EMS_LP, _lp("ok"), True).source == "lp"
-    assert chain.update(Steering.EMS_LP, _lp("timeout"), True).source == "dp"
-    recovering = Choice("dp", R.LP_RECOVERING)
-    assert chain.update(Steering.EMS_LP, _lp("ok"), True) == recovering
-    assert chain.update(Steering.EMS_LP, _lp("ok"), True) == recovering
-    assert chain.update(Steering.EMS_LP, _lp("ok"), True) == Choice("lp", R.LP_OK)
+    assert chain.update(Steering.EMS_LP, _lp("ok")).source == "lp"
+    assert chain.update(Steering.EMS_LP, _lp("timeout")).source == OWN
+    recovering = Choice(OWN, R.LP_RECOVERING)
+    assert chain.update(Steering.EMS_LP, _lp("ok")) == recovering
+    assert chain.update(Steering.EMS_LP, _lp("ok")) == recovering
+    assert chain.update(Steering.EMS_LP, _lp("ok")) == Choice("lp", R.LP_OK)
 
 
 def test_none_resets_streak():
     chain = FallbackChain()
-    chain.update(Steering.EMS_LP, None, True)
+    chain.update(Steering.EMS_LP, None)
     assert chain.ok_streak == 0
 
 
-@pytest.mark.parametrize("raw", [None, "bogus", 5, ""])
+@pytest.mark.parametrize("raw", [None, "bogus", 5, "", "legacy_dp"])
 def test_malformed_steering_is_the_default_lp(raw):
-    assert choose(raw, None, True, 0) == Choice("dp", R.LP_MISSING)
-    assert choose(raw, None, False, 0) == Choice("alphaess_own", R.DP_UNAVAILABLE)
-    assert FallbackChain().update(raw, _lp("ok"), True) == FallbackChain().update(
-        "ems_lp", _lp("ok"), True
+    assert choose(raw, None, 0) == Choice(OWN, R.LP_MISSING)
+    assert FallbackChain().update(raw, _lp("ok")) == FallbackChain().update(
+        "ems_lp", _lp("ok")
     )
 
 
 def test_unknown_status_does_not_raise():
-    assert choose("ems_lp", _lp("weird"), True, 3) == Choice("dp", R.LP_ERROR)
+    assert choose("ems_lp", _lp("weird"), 3) == Choice(OWN, R.LP_ERROR)
 
 
 def test_choose_idle_follows_the_streak():
-    assert choose("ems_lp", _lp("idle"), True, 3) == Choice("lp", R.LP_OK)
-    assert choose("ems_lp", _lp("idle"), True, 0) == Choice("dp", R.LP_RECOVERING)
+    assert choose("ems_lp", _lp("idle"), 3) == Choice("lp", R.LP_OK)
+    assert choose("ems_lp", _lp("idle"), 0) == Choice(OWN, R.LP_RECOVERING)
 
 
 def test_idle_keeps_lp_choice_and_streak():
     chain = FallbackChain()
     for _ in range(3):
-        chain.update("ems_lp", _lp("ok"), True)
-    assert chain.update("ems_lp", _lp("idle"), True) == Choice("lp", R.LP_OK)
+        chain.update("ems_lp", _lp("ok"))
+    assert chain.update("ems_lp", _lp("idle")) == Choice("lp", R.LP_OK)
     assert chain.ok_streak == 3
 
 
@@ -122,12 +117,12 @@ def test_error_after_idle_still_falls_back():
         ("error", R.LP_ERROR),
     ):
         chain = FallbackChain()
-        chain.update("ems_lp", _lp("ok"), True)
-        chain.update("ems_lp", _lp("idle"), True)
-        assert chain.update("ems_lp", _lp(status), True) == Choice("dp", reason)
+        chain.update("ems_lp", _lp("ok"))
+        chain.update("ems_lp", _lp("idle"))
+        assert chain.update("ems_lp", _lp(status)) == Choice(OWN, reason)
         assert chain.ok_streak == 0
 
 
 def test_idle_without_prior_ok_is_lp_missing():
     chain = FallbackChain()
-    assert chain.update("ems_lp", _lp("idle"), True) == Choice("dp", R.LP_MISSING)
+    assert chain.update("ems_lp", _lp("idle")) == Choice(OWN, R.LP_MISSING)

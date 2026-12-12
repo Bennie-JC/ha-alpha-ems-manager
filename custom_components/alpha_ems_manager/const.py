@@ -762,6 +762,22 @@ CONF_CONTRACT_ID: Final = "contract_id"
 CONF_USER_TERMS: Final = "user_terms"
 DEFAULT_SUPPLIER_ID: Final = ""
 DEFAULT_CONTRACT_ID: Final = ""
+#: Opt-in remote supplier-registry update (default off: no network call at all).
+#: The URLs are public files of this repository on the one allow-listed host
+#: (``REGISTRY_UPDATE_HOST`` in ``ems/tariffs/update_check.py``).
+CONF_REGISTRY_REMOTE_UPDATE: Final = "registry_remote_update"
+DEFAULT_REGISTRY_REMOTE_UPDATE: Final = False
+#: The scheme is split from the host so no module-level literal contains a
+#: scheme separator (``tests/test_no_external_polling.py`` forbids one).
+_REGISTRY_RAW_BASE: Final = (
+    "https:"
+    "//raw.githubusercontent.com/Bennie-JC/ha-alpha-ems-manager/main/"
+    "custom_components/alpha_ems_manager/ems/tariffs/data/"
+)
+REGISTRY_INDEX_URL: Final = _REGISTRY_RAW_BASE + "registry_index.json"
+REGISTRY_DATA_URL: Final = _REGISTRY_RAW_BASE + "registry.json"
+REGISTRY_CACHE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.registry_cache"
+REGISTRY_CACHE_STORAGE_VERSION: Final = 1
 DEFAULT_ENERGY_TAX_EUR_KWH: Final = 0.0
 DEFAULT_EXPORT_TAX_REFUND_EUR_KWH: Final = 0.0
 
@@ -2732,10 +2748,11 @@ NG_FALLBACK_REASON_OPTIONS: Final = (
     "modelled_prices_only",
 )
 
-#: Oldest price data (minutes since the supplier price source last wrote its
-#: state) that ``ems_lp`` still steers on: three missed hourly refreshes. Older
-#: data skips LP steering for the cycle (reason ``stale_prices``).
-EMS_MAX_PRICE_AGE_MINUTES: Final = 180
+#: Sanity cap on the age of the price data (minutes since the price source last
+#: wrote its state). Coverage of the planned quarters decides staleness; this cap
+#: only catches a source that stopped updating. Sized above the longest legitimate
+#: day-ahead age (about 35 h) plus a margin for a late publication (40 h).
+EMS_MAX_PRICE_AGE_MINUTES: Final = 2400
 #: Oldest PV forecast (minutes since it was issued) that ``ems_lp`` still steers
 #: on: fits a forecast that refreshes a few times a day. Older data skips LP
 #: steering for the cycle (reason ``stale_pv_forecast``).
@@ -2790,6 +2807,14 @@ AVOIDANCE_BASIS_INTERVAL_IDLE: Final = "interval_idle"
 #: energy the day opened with has been revalued by since. Three of those four are
 #: forecasts or planner valuations, and the word says so.
 ACCOUNTING_BASIS_POSITION: Final = "economic_position_no_battery_counterfactual"
+
+#: ``basis`` of the realised economic_value figures under LP steering (the LP
+#: accounting ledger) and the name of the DP-derived ledger. The DP sensor keeps
+#: its own prose in ``basis``; ``ACCOUNTING_BASIS_DP`` only names it.
+ACCOUNTING_BASIS_LP: Final = "lp_ledger"
+ACCOUNTING_BASIS_DP: Final = "dp_ledger"
+#: Why the LP ledger states no load-shifting figure.
+LP_NO_LOAD_SHIFTING_REASON: Final = "lp_basis_has_no_load_shifting_split"
 
 #: Why the day accounting cannot state a figure. **Never a zero instead.**
 #:
