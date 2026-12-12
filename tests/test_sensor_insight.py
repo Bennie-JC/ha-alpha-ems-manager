@@ -67,6 +67,19 @@ def _sensor(key: str, insight, plan=None) -> AlphaEmsSensor:
     return AlphaEmsSensor(coordinator, NG[key])
 
 
+@pytest.mark.parametrize(("extended", "maximum"), [(None, 48.0), (True, 96.0)])
+def test_plan_horizon_attribute_follows_the_extended_option(extended, maximum) -> None:
+    options = {} if extended is None else {"horizon_extended_enabled": extended}
+    coordinator = SimpleNamespace(
+        insight=_snapshot(),
+        last_update_success=True,
+        entry=SimpleNamespace(entry_id="e1", title="t", data={}, options=options),
+    )
+    sensor = AlphaEmsSensor(coordinator, NG["ng_plan_horizon"])
+    assert sensor.native_value == 24.0
+    assert sensor.extra_state_attributes["max_horizon_h"] == maximum
+
+
 def test_twelve_unique_sensors() -> None:
     assert len(NG) == 12
     ids = {_sensor(k, None).unique_id for k in NG}

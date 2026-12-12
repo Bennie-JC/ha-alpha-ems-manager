@@ -452,8 +452,10 @@ is still forecast by Solcast; a weather entity never replaces it.
 
 ### The 48 h planning horizon
 
-The planner looks 48 hours ahead. Temperature forecasts beyond that horizon are not
-used for the plan. How good the temperature forecast is per lead time, and how much
+The planner looks up to 48 hours ahead (up to 96 hours with the extended horizon
+option), depending on how far the prices cover. The Plan horizon sensor shows the
+planned length; its `max_horizon_h` attribute shows the maximum. Temperature
+forecasts beyond the planned horizon are not used for the plan. How good the temperature forecast is per lead time, and how much
 weather improves the load model, is published as `weather_quality` in the insight
 block of the diagnostics download (see [Diagnostics](diagnostics.md)). The load
 R² is an in-sample figure and therefore an upper estimate.

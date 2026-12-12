@@ -93,6 +93,7 @@ from .const import (
     CAMPAIGN_BOUNDARY_BATTERY,
     CAMPAIGN_BOUNDARY_METER,
     CAMPAIGN_OUTCOMES,
+    CONF_HORIZON_EXTENDED_ENABLED,
     CONTROL_MODE_ACTIVE,
     CONTROL_STATE_OPTIONS,
     DOMAIN,
@@ -173,6 +174,7 @@ from .ems.execution.translate import (
 )
 from .ems.insight.accounting import equivalent_cycles
 from .ems.insight.explain import REASON_KEYS
+from .ems_bridge import MAX_STEPS, MAX_STEPS_EXTENDED, STEP_H, entry_options
 from .ems_plan_view import (
     PLAN_BASIS_DP,
     PLAN_BASIS_LP,
@@ -257,6 +259,13 @@ def _ng_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     if reason is None:
         return {}
     return {"binding": list(reason.binding), **dict(reason.params)}
+
+
+def _ng_plan_horizon_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """The longest horizon the current options allow; the state is the planned one."""
+    extended = entry_options(coordinator).get(CONF_HORIZON_EXTENDED_ENABLED) is True
+    steps = MAX_STEPS_EXTENDED if extended else MAX_STEPS
+    return {"max_horizon_h": steps * STEP_H}
 
 
 def last_campaign_trade_fields(coordinator: Any) -> dict[str, Any]:
@@ -2389,6 +2398,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         device_class=SensorDeviceClass.DURATION,
         native_unit_of_measurement=UnitOfTime.HOURS,
         value_fn=_ng_field("plan_horizon_h"),
+        attributes_fn=_ng_plan_horizon_attributes,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_NG_PLAN_NET_COST,
