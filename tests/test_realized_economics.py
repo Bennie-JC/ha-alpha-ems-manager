@@ -319,6 +319,7 @@ def test_no_decision_module_imports_the_realised_layer() -> None:
     package = pathlib.Path(realized_module.__file__).parent
     for name in (
         "economic.py",
+        "economic_snapshot.py",
         "reserve.py",
         "policy.py",
         "safety.py",
@@ -343,7 +344,7 @@ def test_only_the_payload_builder_can_even_name_a_realised_figure() -> None:
     the sunk-cost mistake would be one line away.
     """
     package = pathlib.Path(realized_module.__file__).parent
-    tree = ast.parse((package / "economic.py").read_text(encoding="utf-8"))
+    tree = ast.parse((package / "economic_snapshot.py").read_text(encoding="utf-8"))
     touching = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef):

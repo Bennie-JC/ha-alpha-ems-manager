@@ -401,8 +401,8 @@ def test_no_decision_path_reads_the_stored_value() -> None:
 
     # Named, not counted: every caller must be a function whose job is to publish.
     permitted = {
-        "economic.py:_stored_value_as_dict",
-        "economic.py:_value_curve",
+        "economic_snapshot.py:_stored_value_as_dict",
+        "economic_snapshot.py:_value_curve",
         # **beta.38 renamed this one, and by name.** ``_stored_value_eur`` valued
         # exactly one position -- the plan head -- and the realised ledger needs two,
         # the window's opening and closing levels, on the *same* curve: without that
@@ -419,7 +419,7 @@ def test_no_decision_path_reads_the_stored_value() -> None:
         # from the entity, the diagnostics report and the decision record. The
         # ``forbidden`` set below is what actually holds the invariant, and it is
         # unchanged.
-        "economic.py:economic_value_summary",
+        "economic_snapshot.py:economic_value_summary",
         # **beta.40, and this one is not a publisher. Argued rather than added.**
         #
         # This is the first entry that reads the curve in order to *decide*
