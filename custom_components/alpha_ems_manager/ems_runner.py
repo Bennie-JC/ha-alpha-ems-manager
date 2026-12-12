@@ -128,6 +128,7 @@ from .ems.tariffs.from_options import (
 from .ems_bridge import (
     MAX_STEPS,
     MAX_STEPS_EXTENDED,
+    MIN_STEPS,
     OK,
     AircoInputs,
     BoilerInputs,
@@ -1828,6 +1829,10 @@ class InputGuard:
     pv_updated_at: datetime | None = None
     #: UTC starts of the quarters priced by the local forecast, not the supplier.
     modelled_starts: frozenset[datetime] = frozenset()
+    #: UTC start and length of the price series the bridge plans on; the quarter
+    #: of price ``i`` starts at ``prices_start + i * 15 min``. Unknown: ``None``/0.
+    prices_start: datetime | None = None
+    prices_count: int = 0
 
 
 def input_guard(snapshot: BridgeSnapshot) -> InputGuard:
@@ -1846,16 +1851,39 @@ def input_guard(snapshot: BridgeSnapshot) -> InputGuard:
     if pv_stamp is None and snapshot.pv_forecast is not None:
         issued = snapshot.pv_forecast.issued_at
         pv_stamp = issued if issued.tzinfo is not None else None
-    return InputGuard(snapshot.prices_updated_at, pv_stamp, modelled)
+    final = snapshot.import_prices is not None and snapshot.export_prices is not None
+    series = snapshot.import_prices if final else snapshot.market_prices
+    return InputGuard(
+        snapshot.prices_updated_at,
+        pv_stamp,
+        modelled,
+        start,
+        len(series or ()),
+    )
+
+
+def prices_cover_horizon(guard: InputGuard, now: datetime) -> bool | None:
+    """Whether priced quarters cover ``now`` and at least ``MIN_STEPS`` from it on.
+
+    ``now`` is the selection time. ``None`` when the coverage is unknown.
+    """
+    if guard.prices_start is None or guard.prices_count <= 0:
+        return None
+    offset = (_quarter_floor(now) - guard.prices_start.astimezone(UTC)) // _STEP
+    return offset >= 0 and guard.prices_count - offset >= MIN_STEPS
 
 
 def stale_input_reason(guard: InputGuard | None, now: datetime) -> str | None:
     """``stale_prices`` / ``stale_pv_forecast`` when an input is too old, else ``None``.
 
-    An unknown timestamp is not refused: only a known old one is.
+    An unknown timestamp is not refused: only a known old one is. Prices are
+    judged by coverage of the planned quarters when known; their fetch age is only
+    a sanity cap (day-ahead data is fetched once or twice a day).
     """
     if guard is None:
         return None
+    if prices_cover_horizon(guard, now) is False:
+        return "stale_prices"
     for stamp, limit, reason in (
         (guard.prices_updated_at, EMS_MAX_PRICE_AGE_MINUTES, "stale_prices"),
         (guard.pv_updated_at, EMS_MAX_PV_FORECAST_AGE_MINUTES, "stale_pv_forecast"),
