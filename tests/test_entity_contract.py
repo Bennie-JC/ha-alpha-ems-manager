@@ -212,6 +212,15 @@ CONTRACT: dict[str, dict[str, object]] = {
         "state_class": None,
         "icon": "mdi:battery-arrow-down",
     },
+    # #530: the per-quarter LP plan for charts; the series is unrecorded.
+    "sensor.alpha_ems_lp_plan_series": {
+        "unique_id_suffix": "lp_plan_series",
+        "name": "Alpha EMS LP Plan Series",
+        "unit": None,
+        "device_class": None,
+        "state_class": None,
+        "icon": "mdi:chart-timeline-variant",
+    },
     "sensor.alpha_ems_control_state": {
         "unique_id_suffix": "control_state",
         "name": "Alpha EMS Control State",
@@ -244,8 +253,9 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
         if entity.platform == DOMAIN
     }
     assert created == set(CONTRACT) | INSIGHT_ENTITIES
-    # 31 -> 32 with the minimum-SoC forecast sensor (#529).
-    assert len(created) == len(CONTRACT) + len(INSIGHT_ENTITIES) == 32
+    # 31 -> 32 with the minimum-SoC forecast sensor (#529), 32 -> 33 with the
+    # LP plan series sensor (#530).
+    assert len(created) == len(CONTRACT) + len(INSIGHT_ENTITIES) == 33
 
 
 #: The entity surface, phase by phase. Named rather than counted, so a new
@@ -318,6 +328,8 @@ PHASE_EIGHT_ENTITIES = {
     "sensor.alpha_ems_next_planned_action",
     # #529: the minimum-SoC forecast timestamp.
     "sensor.alpha_ems_minimum_soc_forecast",
+    # #530: the per-quarter LP plan series.
+    "sensor.alpha_ems_lp_plan_series",
     # The battery owner (who controls the battery) is one enum sensor.
     "sensor.alpha_ems_battery_owner",
     *BETA_THIRTY_SEVEN_ENTITIES,
