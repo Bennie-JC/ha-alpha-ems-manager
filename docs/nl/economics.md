@@ -372,7 +372,7 @@ Laat je "bevestigen" uit, dan blijft het profiel onbevestigd en wordt het niet t
 | Waarde | Jaar | Status | Bron |
 |---|---|---|---|
 | Energiebelasting 0,09161 EUR/kWh (tot 10.000 kWh) | 2026 | bevestigd | [Wet belastingen op milieugrondslag, art. 59](https://wetten.overheid.nl/jci1.3:c:BWBR0007168&hoofdstuk=4&artikel=59&z=2026-01-01&g=2026-01-01) |
-| Belastingvermindering per aansluiting | 2026 | onbevestigd (onbekend, leeg) | niets gevonden |
+| Belastingvermindering 519,80 EUR/jaar per aansluiting | 2026 | bevestigd | [Wet belastingen op milieugrondslag, art. 63(1)](https://wetten.overheid.nl/BWBR0007168/2026-01-01) |
 | Energiebelasting 0,0880 EUR/kWh | 2027 | onbevestigd | door de Tweede Kamer op 2026-11-12; geen officiële pagina gelinkt |
 | Belastingvermindering 519,58 EUR/jaar | 2027 | onbevestigd | alleen secundaire bronnen; geen officiële pagina gelinkt |
 | Btw 21% | alle | bevestigd | [business.gov.nl](https://business.gov.nl/finance-and-taxes/vat/vat-rates-and-exemptions/) |
