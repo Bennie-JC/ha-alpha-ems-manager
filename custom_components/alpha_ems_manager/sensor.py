@@ -148,6 +148,7 @@ from .const import (
     SENSOR_LAST_CAMPAIGN_RESULT,
     SENSOR_LEARNING_CONFIDENCE,
     SENSOR_LEARNING_DAYS,
+    SENSOR_MINIMUM_SOC_FORECAST,
     SENSOR_NEXT_PLANNED_ACTION,
     SENSOR_NG_ACTIVE_STRATEGY,
     SENSOR_NG_DECISION_REASON,
@@ -1093,6 +1094,31 @@ def _next_planned_action_attributes(
         return {**_lp_next_action(coordinator, view)[1], **_plan_meta(coordinator)}
     return {
         **_dp_next_planned_action_attributes(coordinator),
+        **_plan_meta(coordinator),
+    }
+
+
+def _minimum_soc_forecast_value(coordinator: AlphaEmsCoordinator) -> datetime | None:
+    """Return when the active plan reaches the minimum SoC, or None (#529)."""
+    raw = (coordinator.plan_projection() or {}).get("reserve_floor_reached_at")
+    if not raw:
+        return None
+    parsed = dt_util.parse_datetime(str(raw))
+    if parsed is None:
+        return None
+    if parsed.tzinfo is None:
+        parsed = dt_util.as_utc(parsed)
+    return parsed
+
+
+def _minimum_soc_forecast_attributes(
+    coordinator: AlphaEmsCoordinator,
+) -> dict[str, Any]:
+    """Return the countdown and the reason beside the minimum-SoC instant (#529)."""
+    projection = coordinator.plan_projection() or {}
+    return {
+        "minutes_until": projection.get("minutes_until_reserve_floor"),
+        "reason": projection.get("reserve_floor_reason"),
         **_plan_meta(coordinator),
     }
 
@@ -2348,6 +2374,15 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         options=list(ECONOMIC_ACTION_OPTIONS),
         value_fn=_next_planned_action_value,
         attributes_fn=_next_planned_action_attributes,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_MINIMUM_SOC_FORECAST,
+        name="Minimum SoC Forecast",
+        icon="mdi:battery-arrow-down",
+        # An instant, not a measurement: no state class and no unit.
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_fn=_minimum_soc_forecast_value,
+        attributes_fn=_minimum_soc_forecast_attributes,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_CONTROL_STATE,

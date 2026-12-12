@@ -2654,6 +2654,11 @@ SENSOR_ECONOMIC_ACTION: Final = "economic_action"
 #: the run it describes is routinely on the following day.
 SENSOR_NEXT_PLANNED_ACTION: Final = "next_planned_action"
 
+#: Entity key. The instant the active plan reaches the configured minimum SoC,
+#: published as an entity of its own (#529) instead of only as an attribute of
+#: ``next_planned_action``. Unknown when the plan never reaches the floor.
+SENSOR_MINIMUM_SOC_FORECAST: Final = "minimum_soc_forecast"
+
 #: Entity key. **The only EUR-valued entity in the integration, and it stays the
 #: only one.** beta.37.
 #:
