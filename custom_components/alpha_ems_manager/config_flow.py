@@ -70,6 +70,7 @@ from .const import (
     CONF_CONTROL_EXECUTION_ENABLED,
     CONF_CONTROL_EXPORT_MARGIN_PERCENT,
     CONF_DAILY_HOUSE_LOAD_ENTITY,
+    CONF_DEVICE_POWER_ENTITIES,
     CONF_DEVICE_ROLES,
     CONF_ENERGY_PREFILL_SOURCES,
     CONF_ENERGY_TAX_EUR_KWH,
@@ -208,6 +209,7 @@ from .energy_adapter import async_read_energy_prefs
 from .solcast_source import discover as discover_solcast
 from .solcast_source import read_facts
 from .validation import (
+    is_power_sensor,
     validate_energy_entity,
     validate_percentage_entity,
     validate_power_entity,
@@ -1386,6 +1388,12 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             errors=errors,
         )
 
+    def _is_usable_power(self, entity_id: str) -> bool:
+        """Return whether ``entity_id`` is a real power sensor, not a kWh counter."""
+        return validate_power_entity(self.hass, entity_id) is None and is_power_sensor(
+            self.hass, entity_id
+        )
+
     async def async_step_energy(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -1406,14 +1414,19 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             if proposal is None:
                 return self.async_create_entry(title="", data=dict(entry.options))
             roles = dict(stored)
+            stored_power = entry.options.get(CONF_DEVICE_POWER_ENTITIES)
+            device_power = dict(stored_power) if isinstance(stored_power, dict) else {}
             for index, device in enumerate(devices):
                 role = user_input.get(f"device_{index}")
                 if role in DEVICE_ROLES:
                     roles[device.stat_consumption] = role
+                if device.stat_rate and self._is_usable_power(device.stat_rate):
+                    device_power[device.stat_consumption] = device.stat_rate
             prefill = bool(user_input.get(CONF_ENERGY_PREFILL_SOURCES, False))
             data = {
                 **entry.options,
                 CONF_DEVICE_ROLES: roles,
+                CONF_DEVICE_POWER_ENTITIES: device_power,
                 CONF_ENERGY_PREFILL_SOURCES: prefill,
             }
             if prefill:
@@ -1425,6 +1438,8 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 }
                 for key, flow in found.items():
                     if flow is None or not flow.power:
+                        continue
+                    if not self._is_usable_power(flow.power):
                         continue
                     if not entry.options.get(key) and not entry.data.get(key):
                         data[key] = flow.power

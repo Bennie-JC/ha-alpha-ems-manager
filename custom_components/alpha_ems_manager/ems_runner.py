@@ -93,6 +93,7 @@ from .ems.insight.accounting import (
 )
 from .ems.insight.comparison import Comparison
 from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metrics
+from .ems.insight.plan_execution import PlanExecutionTrace
 from .ems.insight.snapshot import build_snapshot
 from .ems.insight.start_advice import StartAdvice, best_start_window
 from .ems.optimizer.result import solve_plan
@@ -1283,6 +1284,8 @@ class ShadowRunner:
     #: Trigger of the last replan that actually ran (closed set, see loop.py).
     last_trigger: str | None = None
     comparisons: deque[Comparison] = field(default_factory=lambda: deque(maxlen=96))
+    #: Planned versus measured battery energy per closed quarter (96 = 24 h).
+    plan_execution: PlanExecutionTrace = field(default_factory=PlanExecutionTrace)
     #: ``no_dp_plan``, ``misaligned``, ``error`` or ``None``.
     last_comparison_skip: str | None = None
     #: Why the last cycle had no EV (closed set, see ev_inputs.py) or ``None``.
@@ -1379,6 +1382,14 @@ class ShadowRunner:
                 self._record_committed(inputs, outcome.plan, now, view)
             except Exception:
                 _LOGGER.debug("Committed-step samples failed", exc_info=True)
+        if outcome.status == STATUS_OK and outcome.plan is not None:
+            try:
+                step = outcome.plan.steps[0]
+                self.plan_execution.plan(
+                    _quarter_floor(now), step.charge_ac_kwh - step.discharge_ac_kwh
+                )
+            except Exception:
+                _LOGGER.debug("Plan-execution plan failed", exc_info=True)
         self._record_ev_shadow(coordinator, now, outcome)
         await self._write_ev(coordinator)
         if outcome.status == STATUS_OK and outcome.plan is not None:
@@ -1476,9 +1487,18 @@ class ShadowRunner:
             store = getattr(coordinator, "net_return_store", None)
             if not self.net_return.restored:
                 self.net_return.restore(getattr(store, "loaded", None), now, view.tz)
+            flows = coordinator.read_flows()
+            try:
+                self.plan_execution.sample(
+                    now,
+                    getattr(flows, "battery_charge_w", None),
+                    getattr(flows, "battery_discharge_w", None),
+                )
+            except Exception:
+                _LOGGER.debug("Plan-execution sample failed", exc_info=True)
             totals = self.net_return.add(
                 now,
-                coordinator.read_flows(),
+                flows,
                 getattr(coordinator, "soc_kwh", None),
                 price,
                 view.tz,
@@ -1744,6 +1764,7 @@ class ShadowRunner:
                 }
                 for c in self.comparisons
             ],
+            "plan_execution": self.plan_execution.summary(),
         }
 
 
