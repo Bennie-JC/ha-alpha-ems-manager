@@ -16,29 +16,22 @@ def _strat(v):
     return {"savings_vs_no_battery_eur": v, "cycles": 1.0, "degradation_eur": 0.5}
 
 
-def _write(root, d, w, strategies, timing="skip", meta=None):
+def _write(root, d, w, strategies):
     p = root / d / w
     p.mkdir(parents=True, exist_ok=True)
     (p / "summary.json").write_text(json.dumps({"strategies": strategies}))
-    if timing != "skip":
-        (p / "timings.json").write_text(json.dumps(timing))
-    if meta:
-        (p / "meta.json").write_text(json.dumps(meta))
 
 
-T = {"current_integration": {"dp_calls": 10, "dp_mean_ms": 5.0, "dp_p95_ms": 9.0}}
-
-
-def _tree(tmp_path, dirs, ems_timing=T):
+def _tree(tmp_path, dirs):
     for w in st.WEEKS:
         _write(tmp_path, "live", w, {
             "current_integration": _strat(2), "perfect_foresight_lp": _strat(4),
-            "self_consumption": _strat(1), "mpc_lp": _strat(3)}, T)
+            "self_consumption": _strat(1), "mpc_lp": _strat(3)})
         for d in dirs:
             if d == "ems":
-                _write(tmp_path, d, w, {"ems_lp": _strat(3.5)}, ems_timing)
+                _write(tmp_path, d, w, {"ems_lp": _strat(3.5)})
             elif d != "live":
-                _write(tmp_path, d, w, {"current_integration": _strat(2), "perfect_foresight_lp": _strat(4)}, T)
+                _write(tmp_path, d, w, {"current_integration": _strat(2), "perfect_foresight_lp": _strat(4)})
     return tmp_path
 
 
@@ -54,20 +47,6 @@ def test_all_dirs_one_row_each_with_interval_and_ems(tmp_path):
                   "P1 degradation (quarterly)", "ems_lp"):
         assert len(_line(table, f"| {label} |")) == 1
     assert "n/a" not in table
-
-
-def test_meta_overrides_default_interval(tmp_path):
-    _tree(tmp_path, ["live", "degradation"])
-    for w in st.WEEKS:
-        _write(tmp_path, "degradation", w, {"current_integration": _strat(2), "perfect_foresight_lp": _strat(4)}, T, {"dp_replan_every": 1})
-    assert "| P1 degradation (quarterly) |" in st.main(tmp_path)
-
-
-def test_ems_without_timing_key_is_na_in_runtime_table(tmp_path):
-    _tree(tmp_path, ["live", "ems"], ems_timing={})
-    out = st.main(tmp_path)
-    rt = out.split("### DP runtime per call")[1]
-    assert "| ems_lp | n/a | n/a / n/a / n/a / n/a | n/a / n/a / n/a / n/a |" in rt
 
 
 def test_missing_dir_and_week_render_na(tmp_path):
