@@ -9341,6 +9341,52 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     @callback
+    def _ended_run_record(self) -> dict[str, Any] | None:
+        """Return ``_last_ended`` with its quarter figures from the completed row.
+
+        The latest ``_completed_quarters`` row starting inside the ended run's
+        window supplies target, realized, remaining and the quarter window. When
+        that row has not been recorded yet, the run's own target stands and
+        nothing is recorded yet, so realized is 0.0 (``figures_source`` says so).
+        """
+        if self._last_ended is None:
+            return None
+        record = dict(self._last_ended)
+        try:
+            start = datetime.fromisoformat(record["window_start"])
+            end = datetime.fromisoformat(record["window_end"])
+        except (KeyError, TypeError, ValueError):
+            start = end = None
+        row = None
+        if start is not None and end is not None:
+            for candidate in reversed(self._completed_quarters):
+                try:
+                    row_start = datetime.fromisoformat(candidate["quarter_start"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if start <= row_start < end:
+                    row = candidate
+                    break
+        if row is None:
+            record["battery_realized_kwh"] = 0.0
+            record["remaining_battery_kwh"] = record["battery_target_kwh"]
+            record["figures_source"] = "pending_completed_quarters_row"
+            return record
+        target = float(row["planned_battery_kwh"])
+        realized = float(row["realized_battery_kwh"])
+        record.update(
+            {
+                "battery_target_kwh": round(target, 3),
+                "battery_realized_kwh": round(realized, 3),
+                "remaining_battery_kwh": round(max(0.0, target - realized), 3),
+                "window_start": row["quarter_start"],
+                "window_end": row["quarter_end"],
+                "figures_source": "completed_quarters",
+            }
+        )
+        return record
+
+    @callback
     def _remember_ended_run(
         self, reason: str, run: Any, plan: Any, now: datetime
     ) -> None:
@@ -9350,22 +9396,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         publication, a prepared state or an ordinary armed refresh -- so the record
         always describes a real lifecycle event rather than the latest refresh.
 
-        The progress figures are read for the *ended* run's own key, which is still
-        the accumulator's key at this moment, so they are its closing figures and
-        not the next run's opening ones.
+        The closing row may not have reached ``_completed_quarters`` yet (it is
+        recorded after the terminal), so the figures are resolved at publication.
         """
-        progress = self._execution_progress(run.run_id, plan)
-        realized = max(0.0, float(progress.realized_kwh))
-        target = float(run.target.battery_target_kwh)
+        # Lifecycle facts only. The quarter figures (realized, remaining, window)
+        # are not computed here: ``_ended_run_record`` takes them from the matching
+        # ``_completed_quarters`` row when it is published, so the two bookkeepings
+        # cannot disagree. The target is the run's own, a plan fact.
         self._last_ended = {
             "reason": reason,
             "run_id": run.run_id,
             "plan_id": run.plan_id,
             "intent": run.intent,
             "ended_at": now.isoformat(),
-            "battery_target_kwh": round(target, 3),
-            "battery_realized_kwh": round(realized, 3),
-            "remaining_battery_kwh": round(max(0.0, target - realized), 3),
+            "battery_target_kwh": round(float(run.target.battery_target_kwh), 3),
             "window_start": run.window_start.isoformat(),
             "window_end": run.window_end.isoformat(),
             # What the lifecycle machine observed, restated in one token.
@@ -10471,7 +10515,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "ended_reason": outcome.ended,
             # Truthful on the ending refresh only, which is why ``last_ended``
             # exists beside it.
-            "last_ended": self._last_ended,
+            "last_ended": self._ended_run_record(),
             "window_open": None if carried is None else carried.actionable_at(now),
             "rule": (
                 "a published target always opens one interval from now, so the run "
