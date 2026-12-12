@@ -551,6 +551,146 @@ def test_the_battery_sensor_vocabulary_is_unchanged():
     assert power.native_unit_of_measurement == "kW"
 
 
+# ---- LP house-load series on expected_house_load_today/tomorrow (#542) ----
+
+
+def _load_coord(view, *, source="lp"):
+    coord = fake_coordinator(source=source, view=view)
+    coord.today_forecast = SimpleNamespace(
+        forecast_total_kwh=12.3,
+        actual_so_far_kwh=1.0,
+        forecast_remaining_kwh=11.3,
+        adapted=False,
+        adaptation_ratio=1.0,
+    )
+    coord.tomorrow_forecast = SimpleNamespace(
+        available=True,
+        total_kwh=14.5,
+        source_days=5,
+        day_type="weekday",
+        day_type_pooled=False,
+        windows_used=(),
+        interval_count=96,
+    )
+    coord.confidence = None
+    coord.ev_configured = False
+    coord.data = {
+        "today_baseline": SimpleNamespace(
+            available=True, source_days=5, day_type="weekday", interval_count=96
+        )
+    }
+    return coord
+
+
+def _load_view(anchor: datetime, steps: int, tz) -> LpPlanView:
+    base = make_view(anchor)
+    return LpPlanView(
+        anchor=anchor,
+        step_h=0.25,
+        plan=SimpleNamespace(steps=()),
+        import_price=(0.3,) * steps,
+        export_price=(0.05,) * steps,
+        load_kwh=tuple(0.1 + 0.001 * i for i in range(steps)),
+        pv_kwh=(0.0,) * steps,
+        soc0_kwh=base.soc0_kwh,
+    )
+
+
+@pytest.fixture
+def local_clock(monkeypatch):
+    """A fixed local 'now' of 2030-01-10 11:00 in a +1 zone."""
+    from homeassistant.util import dt as dt_util
+
+    tz = dt_util.get_time_zone("Europe/Amsterdam")
+    original = dt_util.get_default_time_zone()
+    dt_util.set_default_time_zone(tz)
+    now = datetime(2030, 1, 10, 11, 0, tzinfo=tz)
+    monkeypatch.setattr(dt_util, "now", lambda *a, **k: now)
+    yield tz, now
+    dt_util.set_default_time_zone(original)
+
+
+def test_load_series_today_counts_the_remaining_local_quarters(local_clock):
+    tz, now = local_clock
+    view = _load_view(now.astimezone(UTC), 96 + 52, tz)
+    attrs = sensor_module._today_attributes(_load_coord(view))
+    # From 11:00 to local midnight: 52 quarters.
+    assert len(attrs["lp_house_load_kw"]) == 52
+    assert attrs["lp_house_load_total_kwh"] == pytest.approx(
+        sum(view.load_kwh[:52]), abs=0.001
+    )
+    assert attrs["lp_house_load_kw"][0] == round(view.load_kwh[0] / 0.25, 3)
+    assert attrs["plan_source"] == "lp"
+    assert attrs["basis"] == "lp_plan"
+
+
+def test_load_series_tomorrow_is_the_whole_next_day(local_clock):
+    tz, now = local_clock
+    view = _load_view(now.astimezone(UTC), 52 + 96, tz)
+    attrs = sensor_module._tomorrow_attributes(_load_coord(view))
+    assert len(attrs["lp_house_load_kw"]) == 96
+    assert attrs["lp_house_load_total_kwh"] == pytest.approx(
+        sum(view.load_kwh[52:]), abs=0.001
+    )
+
+
+def test_load_series_tomorrow_is_partial_when_the_horizon_ends(local_clock):
+    tz, now = local_clock
+    view = _load_view(now.astimezone(UTC), 52 + 40, tz)
+    attrs = sensor_module._tomorrow_attributes(_load_coord(view))
+    assert len(attrs["lp_house_load_kw"]) == 40
+
+
+def test_load_series_follows_local_dates_on_a_dst_day(monkeypatch):
+    from homeassistant.util import dt as dt_util
+
+    tz = dt_util.get_time_zone("Europe/Amsterdam")
+    original = dt_util.get_default_time_zone()
+    dt_util.set_default_time_zone(tz)
+    try:
+        # 2030-03-31 is the spring-forward day: 92 local quarters.
+        now = datetime(2030, 3, 31, 0, 0, tzinfo=tz)
+        monkeypatch.setattr(dt_util, "now", lambda *a, **k: now)
+        view = _load_view(now.astimezone(UTC), 92 + 96, tz)
+        attrs = sensor_module._today_attributes(_load_coord(view))
+        assert len(attrs["lp_house_load_kw"]) == 92
+        tomorrow = sensor_module._tomorrow_attributes(_load_coord(view))
+        assert len(tomorrow["lp_house_load_kw"]) == 96
+    finally:
+        dt_util.set_default_time_zone(original)
+
+
+def test_state_stays_the_legacy_forecast_under_lp(local_clock):
+    _tz, now = local_clock
+    coord = _load_coord(_load_view(now.astimezone(UTC), 148, _tz))
+    assert sensor_module._today_value(coord) == 12.3
+    assert sensor_module._tomorrow_value(coord) == 14.5
+
+
+def test_load_attributes_are_absent_without_an_lp_view(local_clock):
+    coord = _load_coord(None, source="dp")
+    for attrs in (
+        sensor_module._today_attributes(coord),
+        sensor_module._tomorrow_attributes(coord),
+    ):
+        assert not any(k.startswith("lp_") for k in attrs)
+        assert "plan_source" not in attrs
+        assert "basis" not in attrs
+    assert "forecast_total_kwh" in sensor_module._today_attributes(coord)
+
+
+def test_load_series_is_unrecorded_on_both_sensors():
+    from custom_components.alpha_ems_manager.const import (
+        SENSOR_EXPECTED_LOAD_TODAY,
+        SENSOR_EXPECTED_LOAD_TOMORROW,
+    )
+
+    assert "lp_house_load_kw" in sensor_module.UNRECORDED_ATTRIBUTES
+    by_key = {d.key: d for d in sensor_module.SENSORS}
+    assert by_key[SENSOR_EXPECTED_LOAD_TODAY].unrecorded is True
+    assert by_key[SENSOR_EXPECTED_LOAD_TOMORROW].unrecorded is True
+
+
 # --- economic_action under the LP (#534) ------------------------------------
 
 

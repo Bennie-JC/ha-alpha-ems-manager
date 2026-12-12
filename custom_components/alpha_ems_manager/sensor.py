@@ -383,6 +383,32 @@ def _today_value(coordinator: AlphaEmsCoordinator) -> float | None:
     return _round(forecast.forecast_total_kwh)
 
 
+def _lp_load_attributes(
+    coordinator: AlphaEmsCoordinator, day_offset: int
+) -> dict[str, Any]:
+    """Return the LP house-load series of one local day, empty without an LP view.
+
+    The sensor state stays the legacy forecast total; these ``lp_`` attributes are
+    the load the LP planned on (#542). The day is a local date, so a DST day
+    yields 92 or 100 quarters, and today starts at the plan anchor.
+    """
+    view = coordinator.lp_plan_view()
+    if view is None:
+        return {}
+    day = dt_util.now().date() + timedelta(days=day_offset)
+    step = timedelta(hours=view.step_h)
+    energy = [
+        kwh
+        for k, kwh in enumerate(view.load_kwh)
+        if dt_util.as_local(view.anchor + step * k).date() == day
+    ]
+    return {
+        "lp_house_load_kw": [round(kwh / view.step_h, 3) for kwh in energy],
+        "lp_house_load_total_kwh": round(sum(energy), 3),
+        **_plan_meta(coordinator),
+    }
+
+
 def _today_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Return the small attribute set for today's forecast."""
     forecast = coordinator.today_forecast
@@ -419,6 +445,7 @@ def _today_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         "adaptation_ratio": round(forecast.adaptation_ratio, 3),
         "day_type": baseline.day_type,
         "intervals_today": baseline.interval_count,
+        **_lp_load_attributes(coordinator, 0),
     }
 
 
@@ -453,6 +480,7 @@ def _tomorrow_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         "confidence_percent": (
             None if confidence is None else round(confidence.percent, 1)
         ),
+        **_lp_load_attributes(coordinator, 1),
     }
 
 
@@ -2563,6 +2591,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         # Energy dashboard entry built on a prediction would be misleading.
         value_fn=_today_value,
         attributes_fn=_today_attributes,
+        unrecorded=True,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_EXPECTED_LOAD_TOMORROW,
@@ -2572,6 +2601,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         value_fn=_tomorrow_value,
         attributes_fn=_tomorrow_attributes,
+        unrecorded=True,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_LEARNING_CONFIDENCE,
@@ -3092,8 +3122,9 @@ class AlphaEmsSensor(CoordinatorEntity[AlphaEmsCoordinator], SensorEntity):
 #: ``today_accounting`` and ``plan``: the two
 #: largest nested blocks of ``economic_value`` (#531); both stay in the
 #: diagnostics download, and the flat ``realised_*`` projections stay recorded.
+#: ``lp_house_load_kw``: the LP load series on the expected-load sensors (#542).
 UNRECORDED_ATTRIBUTES: frozenset[str] = frozenset(
-    {"quarters", "today_accounting", "plan", "prices"}
+    {"quarters", "today_accounting", "plan", "prices", "lp_house_load_kw"}
 )
 
 
