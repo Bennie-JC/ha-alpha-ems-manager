@@ -1,0 +1,258 @@
+"""Own import and export price sensors, pinned to the tariffs the LP uses (#551, #552).
+
+All data is invented. The expected prices are literals worked out by hand from
+the invented tariff below, never produced by the production pricing function.
+
+Tariff: rules from 2027-01-01 (the quarters sit in 2030), energy tax 0.10,
+purchase margin 0.015, VAT 21 %, export adjustment 0.0182, feed-in fee 0.02.
+    import = (m + 0.015 + 0.10) * 1.21
+    export = m + 0.0182 - 0.02 = m - 0.0018
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+
+from custom_components.alpha_ems_manager import sensor as sensor_module
+from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+from custom_components.alpha_ems_manager.ems.prices.types import PriceDay
+from custom_components.alpha_ems_manager.ems_runner import _tariff_prices
+from custom_components.alpha_ems_manager.sensor import (
+    SENSORS,
+    UNRECORDED_ATTRIBUTES,
+    AlphaEmsSensor,
+    AlphaEmsUnrecordedSensor,
+)
+
+FIRST = datetime(2030, 1, 10, 12, 0, tzinfo=UTC)
+NOW = FIRST + timedelta(minutes=7)
+STEP = timedelta(minutes=15)
+
+# Market prices of 8 quarters: a negative one (-0.03) and a zero one included.
+MARKET = (0.10, 0.08, 0.05, 0.02, 0.00, -0.03, 0.12, 0.20)
+# (m + 0.115) * 1.21, worked out by hand:
+#   0.215*1.21  0.195*1.21  0.165*1.21  0.135*1.21
+#   0.115*1.21  0.085*1.21  0.235*1.21  0.315*1.21
+IMPORT_LITERALS = (
+    0.26015,
+    0.23595,
+    0.19965,
+    0.16335,
+    0.13915,
+    0.10285,
+    0.28435,
+    0.38115,
+)
+# m - 0.0018 (adjustment 0.0182 minus feed-in fee 0.02); negative without a floor.
+EXPORT_LITERALS = (0.0982, 0.0782, 0.0482, 0.0182, -0.0018, -0.0318, 0.1182, 0.1982)
+
+
+class FakeStore:
+    """The two reads of the own price store that the accessor uses."""
+
+    def __init__(self, days: dict[date, PriceDay]) -> None:
+        self._days = days
+
+    def days(self) -> list[date]:
+        return sorted(self._days)
+
+    def get_day(self, day: date) -> PriceDay | None:
+        return self._days.get(day)
+
+
+def make_config(fee: float = 0.02) -> SimpleNamespace:
+    return SimpleNamespace(
+        tariff_rules_from="2027-01-01",
+        energy_tax_eur_kwh=0.10,
+        feed_in_fee_eur_kwh=fee,
+    )
+
+
+def make_store(market=MARKET) -> FakeStore:
+    """One invented market day holding the given quarters from FIRST on.
+
+    A ``None`` market price is a missing quarter: the store simply has no entry.
+    """
+    prices = tuple((FIRST + STEP * i, m) for i, m in enumerate(market) if m is not None)
+    day = PriceDay(
+        day=date(2030, 1, 10), source="invented", prices=prices, complete=False
+    )
+    return FakeStore({day.day: day})
+
+
+def make_coordinator(market=MARKET, config=None, own_source: bool = True) -> MagicMock:
+    """A coordinator whose ``priced_quarters`` is the real method.
+
+    ``own_source=False`` is the state with ``own_price_source_enabled`` off: the
+    coordinator then has no price store at all.
+    """
+    state = SimpleNamespace(
+        price_store=make_store(market) if own_source else None,
+        config=config or make_config(),
+    )
+    coord = MagicMock(spec=AlphaEmsCoordinator)
+    coord.priced_quarters.side_effect = lambda: AlphaEmsCoordinator.priced_quarters(
+        state
+    )
+    return coord
+
+
+def description(key: str):
+    return next(d for d in SENSORS if d.key == key)
+
+
+def state_of(key: str, coord) -> float | None:
+    return description(key).value_fn(coord)
+
+
+def attrs_of(key: str, coord) -> dict:
+    return description(key).attributes_fn(coord)
+
+
+@pytest.fixture(autouse=True)
+def fixed_now(monkeypatch):
+    monkeypatch.setattr(sensor_module.dt_util, "utcnow", lambda: NOW)
+
+
+def test_descriptions_have_unit_state_class_and_are_unrecorded():
+    for key in ("import_price", "export_price"):
+        d = description(key)
+        assert d.state_class == "measurement"
+        assert d.unrecorded is True
+    assert "prices" in UNRECORDED_ATTRIBUTES
+    assert issubclass(AlphaEmsUnrecordedSensor, AlphaEmsSensor)
+
+
+def test_unit_is_the_ha_currency_per_kwh():
+    entity = object.__new__(AlphaEmsSensor)
+    entity.entity_description = description("import_price")
+    entity.hass = SimpleNamespace(config=SimpleNamespace(currency="SEK"))
+    assert entity.native_unit_of_measurement == "SEK/kWh"
+
+
+def test_state_is_the_current_quarter_all_in_price():
+    coord = make_coordinator()
+    assert state_of("import_price", coord) == IMPORT_LITERALS[0]
+    assert state_of("export_price", coord) == EXPORT_LITERALS[0]
+
+
+def test_prices_cover_every_quarter_up_to_known_until():
+    coord = make_coordinator()
+    imp = attrs_of("import_price", coord)
+    exp = attrs_of("export_price", coord)
+    until = (FIRST + STEP * 8).isoformat()
+    assert imp["known_until"] == exp["known_until"] == until
+    assert imp["prices"]["known_until"] == until
+    assert imp["prices"]["start"] == FIRST.isoformat()
+    assert imp["prices"]["step_minutes"] == 15
+    assert imp["prices"]["values"] == list(IMPORT_LITERALS)
+    assert exp["prices"]["values"] == list(EXPORT_LITERALS)
+    assert imp["market_eur_kwh"] == MARKET[0]
+    assert "market_eur_kwh" not in exp
+
+
+def test_known_until_is_the_end_of_the_last_known_quarter_not_the_hole():
+    coord = make_coordinator(market=(*MARKET, None, None))
+    imp = attrs_of("import_price", coord)
+    assert imp["known_until"] == (FIRST + STEP * 8).isoformat()
+    assert len(imp["prices"]["values"]) == 8
+
+
+def test_a_hole_inside_the_series_is_none_never_zero():
+    market = (0.10, None, 0.05)
+    coord = make_coordinator(market=market)
+    assert attrs_of("import_price", coord)["prices"]["values"][1] is None
+    assert attrs_of("export_price", coord)["prices"]["values"][1] is None
+
+
+def test_an_unknown_current_quarter_is_unknown_not_zero():
+    coord = make_coordinator(market=(None, 0.10))
+    assert state_of("import_price", coord) is None
+    assert state_of("export_price", coord) is None
+    # the series starts at the first stored quarter, not at the missing one
+    assert (
+        attrs_of("import_price", coord)["prices"]["start"] == (FIRST + STEP).isoformat()
+    )
+
+
+def test_own_source_off_everything_is_unknown_never_zero():
+    coord = make_coordinator(own_source=False)
+    assert state_of("import_price", coord) is None
+    assert attrs_of("export_price", coord) == {"known_until": None, "prices": None}
+    assert attrs_of("import_price", coord)["market_eur_kwh"] is None
+
+
+def test_past_quarters_are_not_listed(monkeypatch):
+    coord = make_coordinator()
+    later = NOW + STEP * 2
+    monkeypatch.setattr(sensor_module.dt_util, "utcnow", lambda: later)
+    prices = attrs_of("import_price", coord)["prices"]
+    assert prices["start"] == (FIRST + STEP * 2).isoformat()
+    assert prices["values"] == list(IMPORT_LITERALS[2:])
+
+
+# --- #552: the sensors equal the prices handed to the optimizer -------------
+
+
+def optimizer_input(config) -> tuple[list[float], list[float]]:
+    """The import and export lists the runner builds for the LP."""
+    starts = [FIRST + STEP * i for i in range(len(MARKET))]
+    by_start = {
+        s: SimpleNamespace(market_price_eur_kwh=m)
+        for s, m in zip(starts, MARKET, strict=True)
+    }
+    view = SimpleNamespace(tz=UTC)
+    zero = [0.0] * len(MARKET)
+    imports, exports = _tariff_prices(config, view, FIRST, by_start, zero, zero)
+    return list(imports), list(exports)
+
+
+def test_optimizer_input_equals_the_hand_computed_literals():
+    imports, exports = optimizer_input(make_config())
+    assert imports == pytest.approx(IMPORT_LITERALS)
+    assert exports == pytest.approx(EXPORT_LITERALS)
+
+
+def test_sensor_series_equals_optimizer_input_quarter_by_quarter():
+    coord = make_coordinator()
+    imports, exports = optimizer_input(make_config())
+    sensor_imp = attrs_of("import_price", coord)["prices"]["values"]
+    sensor_exp = attrs_of("export_price", coord)["prices"]["values"]
+    assert len(sensor_imp) == len(sensor_exp) == 8
+    assert sensor_imp == pytest.approx(imports)
+    assert sensor_exp == pytest.approx(exports)
+    assert state_of("import_price", coord) == pytest.approx(imports[0])
+    assert state_of("export_price", coord) == pytest.approx(exports[0])
+    # the feed-in fee quarter and the negative-price quarter
+    assert sensor_exp[5] == -0.0318 and sensor_exp[5] < 0
+
+
+def test_one_fee_change_moves_sensor_and_optimizer_by_the_same_amount():
+    base_imp, base_exp = optimizer_input(make_config(fee=0.02))
+    more_imp, more_exp = optimizer_input(make_config(fee=0.03))
+    coord = make_coordinator(config=make_config(fee=0.03))
+    sensor_exp = attrs_of("export_price", coord)["prices"]["values"]
+    sensor_imp = attrs_of("import_price", coord)["prices"]["values"]
+    for i in range(8):
+        # a hand-set +0.01 fee lowers each export price by exactly 0.01
+        assert more_exp[i] - base_exp[i] == pytest.approx(-0.01)
+        assert sensor_exp[i] - EXPORT_LITERALS[i] == pytest.approx(-0.01)
+        assert sensor_exp[i] == pytest.approx(more_exp[i])
+        assert sensor_imp[i] == pytest.approx(IMPORT_LITERALS[i])
+        assert more_imp[i] == pytest.approx(base_imp[i])
+
+
+def test_no_tariff_options_means_unknown_not_a_market_price():
+    coord = make_coordinator(config=SimpleNamespace(tariff_rules_from=""))
+    assert state_of("import_price", coord) is None
+    assert state_of("export_price", coord) is None
+    assert attrs_of("import_price", coord)["prices"] is None
+
+
+def test_an_empty_store_is_unknown():
+    coord = make_coordinator(market=())
+    assert state_of("import_price", coord) is None

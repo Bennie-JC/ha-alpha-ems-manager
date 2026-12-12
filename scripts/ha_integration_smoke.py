@@ -35,8 +35,6 @@ from tests.fixtures import beta58_seed as seed  # noqa: E402
 
 DOMAIN = "alpha_ems_manager"
 LOADED_TIMEOUT_S = 60
-#: The version the 2.1 -> 2.2 migration ends on.
-EXPECTED_VERSION = (2, 2)
 #: Lower bound: beta.58 registered 18 entities; later releases only add.
 MIN_ENTITIES = 18
 
@@ -60,6 +58,22 @@ READ_SERVICES: tuple[tuple[str, str], ...] = (
 )
 
 CHECKS: list[dict[str, Any]] = []
+
+
+def expected_version() -> tuple[int, int]:
+    """Return the config-entry ``(version, minor_version)`` the migration ends on.
+
+    Read from the integration's own constants, never a literal here, so adding a
+    migration step cannot leave this smoke pinned to an older minor version. The
+    import is lazy because the package needs Home Assistant, which the smoke
+    runner has but a bare import of this module may not.
+    """
+    from custom_components.alpha_ems_manager.const import (
+        CONFIG_ENTRY_MINOR_VERSION,
+        CONFIG_ENTRY_VERSION,
+    )
+
+    return (CONFIG_ENTRY_VERSION, CONFIG_ENTRY_MINOR_VERSION)
 
 
 def check(name: str, ok: bool, **detail: Any) -> None:
@@ -246,7 +260,13 @@ async def _drive(hass, entry_id, config_dir, ServiceCall, SupportsResponse, er) 
     state = entry.state.value
     check("entry_loaded", state == "loaded", state=state)
     version = [entry.version, entry.minor_version]
-    check("entry_version", tuple(version) == EXPECTED_VERSION, version=version)
+    want = expected_version()
+    check(
+        "entry_version",
+        tuple(version) == want,
+        version=version,
+        expected=list(want),
+    )
     ids = sorted(
         e.entity_id
         for e in er.async_entries_for_config_entry(er.async_get(hass), entry_id)
