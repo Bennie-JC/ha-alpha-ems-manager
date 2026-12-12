@@ -18,6 +18,7 @@ from typing import Any
 
 import numpy as np
 
+from .airco_write import AircoWriteState, async_write_airco_setpoint
 from .boiler_write import BoilerWriteState, async_write_boiler_setpoint
 from .const import (
     AIRCO_DEFAULT_START_TEMP_C,
@@ -68,6 +69,12 @@ from .const import (
     NG_FALLBACK_REASON_OPTIONS,
 )
 from .easee_write import EvWriteState, async_write_ev_limit
+from .ems.execution.airco import (
+    BASE_SETPOINT_MAX_C,
+    BASE_SETPOINT_MIN_C,
+    AircoIntent,
+    airco_intent,
+)
 from .ems.execution.boiler import BoilerIntent, boiler_intent
 from .ems.execution.capability import ActuatorCapability
 from .ems.execution.ev import EvIntent, ev_intent
@@ -1810,6 +1817,10 @@ class ShadowRunner:
     boiler_write: BoilerWriteState = field(default_factory=BoilerWriteState)
     boiler_ownership: OwnershipState = field(default_factory=OwnershipState)
     _boiler_intent: BoilerIntent | None = None
+    #: Last-written airco setpoint, the yield window (memory only) and intent.
+    airco_write: AircoWriteState = field(default_factory=AircoWriteState)
+    airco_ownership: OwnershipState = field(default_factory=OwnershipState)
+    _airco_intent: AircoIntent | None = None
 
     async def async_run(
         self, coordinator: Any, now: datetime, view: RefreshView
@@ -1888,6 +1899,7 @@ class ShadowRunner:
         self._record_ev_shadow(coordinator, now, outcome)
         await self._write_ev(coordinator)
         await self._write_boiler(coordinator, now, inputs, outcome)
+        await self._write_airco(coordinator, now, inputs, outcome)
         if outcome.status == STATUS_OK and outcome.plan is not None:
             self._record_ev_week(inputs, outcome.plan, snapshot.prices_start or now)
         return outcome
@@ -2177,6 +2189,84 @@ class ShadowRunner:
             )
         except Exception:
             _LOGGER.debug("Boiler write failed", exc_info=True)
+
+    def _airco_intent_for(
+        self, now: datetime, outcome: Any, inputs: Any
+    ) -> AircoIntent | None:
+        """Intent for this quarter from the fresh plan's airco row, or None.
+
+        The plan carries only the total electrical kW. The mode is derived with
+        the same predicates the bridge uses for the LP gating (step 0): the
+        total goes to the allowed mode, 0 to the other. Both or neither allowed
+        gives an ``off`` intent.
+        """
+        airco = getattr(inputs, "airco", None)
+        plan = getattr(outcome, "plan", None)
+        loads = getattr(plan, "loads", None)
+        t_out = getattr(airco, "t_out_c", None)
+        if (
+            airco is None
+            or not t_out
+            or getattr(outcome, "status", None) != STATUS_OK
+            or not isinstance(loads, Mapping)
+            or "airco" not in loads
+            or not len(loads["airco"])
+        ):
+            return None
+        heat_allowed = t_out[0] < airco.heat_below_c
+        cool_allowed = t_out[0] > airco.cool_above_c
+        kw = float(loads["airco"][0])
+        intent = airco_intent(
+            kw if heat_allowed else 0.0,
+            kw if cool_allowed else 0.0,
+            self._airco_intent,
+            now=now,
+            heat_allowed=heat_allowed,
+            cool_allowed=cool_allowed,
+        )
+        self._airco_intent = intent
+        return intent
+
+    async def _write_airco(
+        self, coordinator: Any, now: datetime, inputs: Any, outcome: Any
+    ) -> None:
+        """Pass the airco intent to the gated write path; never raises.
+
+        The asset ``AircoPlan`` is not part of the outcome, so ``check_airco``
+        is not run and no violations are passed. No option holds the owner's
+        base setpoint: the start temperature, clamped to the allowed range, is a
+        stand-in until a real source is confirmed. There is no airco read-back,
+        so a yield happens only while a yield window is open.
+        """
+        try:
+            airco = getattr(inputs, "airco", None)
+            if airco is None:
+                return
+            intent = self._airco_intent_for(now, outcome, inputs)
+            decision, self.airco_ownership = decide(
+                self.airco_ownership,
+                None,
+                None,
+                now,
+                tolerance=0.5,
+            )
+            base_c = min(
+                max(float(airco.start_temp_c), BASE_SETPOINT_MIN_C),
+                BASE_SETPOINT_MAX_C,
+            )
+            await async_write_airco_setpoint(
+                coordinator.hass,
+                intent,
+                ev_options(coordinator),
+                control_mode=coordinator.control_mode,
+                ownership=decision,
+                state=self.airco_write,
+                now=now,
+                base_c=base_c,
+                violations=(),
+            )
+        except Exception:
+            _LOGGER.debug("Airco write failed", exc_info=True)
 
     async def _persist_ev_write(self, coordinator: Any) -> None:
         """Store the last written limit so a restart can still clear it."""
