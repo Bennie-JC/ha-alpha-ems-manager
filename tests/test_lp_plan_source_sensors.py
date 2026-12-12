@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -294,6 +294,123 @@ def test_economic_value_under_dp_keeps_the_dp_ledger_and_prose_basis():
     assert attrs["realised_self_consumption_value_eur"] == 7.0
     assert attrs["realised_load_shifting_value_eur"] == 5.0
     assert attrs["realised_energy_value_eur"] == 4.0
+
+
+# --- battery_return under ems_lp (#540); invented data only -------------------
+
+ROI_TODAY = date(2030, 1, 10)
+_DP_MARK = {"available": False, "unavailable_reason": "dp_branch_used"}
+
+
+def _sealed_day(
+    day: date, realized: float, *, soc: float = 0.0, incomplete: float = 0.0
+):
+    from custom_components.alpha_ems_manager.ems_runner import SealedDay
+
+    return SealedDay(
+        date=day.isoformat(),
+        import_saving_eur=realized,
+        export_gain_eur=0.0,
+        wear_eur=0.0,
+        soc_adjust_eur=soc,
+        total_eur=realized + soc,
+        steps=96,
+        incomplete_minutes=incomplete,
+        complete=incomplete <= 0,
+    )
+
+
+def _roi_coord(steering: str, sealed, *, view=None, dp_total: float = 99.0):
+    coord = SimpleNamespace()
+    coord.config = SimpleNamespace(
+        battery_investment_eur=600.0,
+        battery_subsidy_eur=0.0,
+        other_one_time_credit_eur=0.0,
+        battery_investment_date=None,
+    )
+    coord.entry = SimpleNamespace(options={"steering": steering})
+    coord.ems_shadow = SimpleNamespace(
+        net_return=SimpleNamespace(sealed_days=lambda: tuple(sealed))
+    )
+    coord.lp_plan_view = lambda: view
+    coord._accounting_start = lambda today: None
+    coord.lifetime_benefit = lambda today, since=None: {
+        "cumulative_realised_benefit_eur": dp_total,
+        "sealed_days": 0,
+        "sealed_days_before_accounting_start": 0,
+        "benefit_before_accounting_start_eur": 0.0,
+    }
+    coord._roi_provenance = lambda lifetime, today: {"dp_provenance": True}
+    coord._seal_pass_report = lambda: {}
+    coord._battery_return_lp = AlphaEmsCoordinator._battery_return_lp.__get__(coord)
+    return coord
+
+
+def _roi(coord):
+    return AlphaEmsCoordinator.battery_return(coord, ROI_TODAY)
+
+
+def _three_days(**kw):
+    return [
+        _sealed_day(ROI_TODAY - timedelta(days=3), 1.0, **kw),
+        _sealed_day(ROI_TODAY - timedelta(days=2), 2.0),
+        _sealed_day(ROI_TODAY - timedelta(days=1), 3.0),
+    ]
+
+
+def test_lp_roi_sums_realised_sealed_days_to_one_percent():
+    sealed = _three_days(soc=50.0)  # SoC revaluation must not enter the numerator
+    out = _roi(_roi_coord("ems_lp", sealed))
+    assert out["available"] is True
+    assert out["cumulative_realised_benefit_eur"] == 6.0
+    assert out["recovered_percent"] == 1.0
+    assert out["basis"] == "lp_ledger" and out["plan_source"] == "lp"
+    assert out["lp_sealed_days"] == 3 and out["lp_incomplete_days"] == 0
+    assert out["lifetime_history_complete"] is True
+    assert out["unsealed_past_days"] == 0
+
+
+def test_dp_record_is_ignored_under_lp_and_used_under_dp():
+    sealed = _three_days()
+    lp = _roi(_roi_coord("ems_lp", sealed, dp_total=123.0))
+    assert lp["cumulative_realised_benefit_eur"] == 6.0
+    assert "dp_provenance" not in lp
+    dp = _roi(_roi_coord("alphaess_own", sealed, dp_total=123.0))
+    assert dp.get("dp_provenance") is True and "basis" not in dp
+
+
+def test_lp_numerator_does_not_flip_when_the_plan_view_is_absent():
+    sealed = _three_days()
+    absent = _roi(_roi_coord("ems_lp", sealed, view=None))
+    assert absent["recovered_percent"] == 1.0
+    # A non-LP steering with an LP view present still uses the existing path.
+    non_lp = _roi(_roi_coord("alphaess_own", sealed, view=make_view()))
+    assert non_lp.get("dp_provenance") is True and "basis" not in non_lp
+
+
+def test_lp_gap_day_makes_the_history_incomplete():
+    sealed = [
+        _sealed_day(ROI_TODAY - timedelta(days=4), 1.0),
+        _sealed_day(ROI_TODAY - timedelta(days=2), 1.0),
+    ]
+    out = _roi(_roi_coord("ems_lp", sealed))
+    assert out["lifetime_history_complete"] is False
+    assert out["unsealed_days_in_accounting_period"] == 2  # day -3 and day -1
+    assert out["unsealed_past_days"] == 1  # day -1 lies after the last sealed day
+
+
+def test_lp_incomplete_day_is_counted_and_flags_history():
+    sealed = _three_days(incomplete=15.0)
+    out = _roi(_roi_coord("ems_lp", sealed))
+    assert out["lp_incomplete_days"] == 1
+    assert out["lifetime_history_complete"] is False
+
+
+def test_lp_without_sealed_days_is_unavailable_no_history():
+    out = _roi(_roi_coord("ems_lp", []))
+    assert out["available"] is False
+    assert out["unavailable_reason"] == "no_finalised_days"
+    assert out["basis"] == "lp_ledger" and out["lp_sealed_days"] == 0
 
 
 # ---- battery_planned_power / battery_recommendation from the LP step (#532) ----
