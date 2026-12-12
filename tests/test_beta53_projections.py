@@ -541,6 +541,7 @@ def test_an_empty_horizon_refuses_with_a_named_reason() -> None:
         "battery_before_next_export_dc_kwh",
         "minutes_until_reserve_floor",
         "reserve_floor_reached_at",
+        "reserve_floor_reason",
     ):
         assert payload[name] is None, name
 
@@ -705,6 +706,7 @@ PROJECTION_KEYS = (
     "next_export_campaign_id",
     "minutes_until_reserve_floor",
     "reserve_floor_reached_at",
+    "reserve_floor_reason",
     "projection_basis",
     "projection_unavailable_reason",
 )
@@ -975,3 +977,60 @@ def test_the_dp_projection_is_tagged_and_the_coordinator_branches_on_the_lp_view
     source = inspect.getsource(coordinator_module.AlphaEmsCoordinator.plan_projection)
     assert "self.lp_plan_view()" in source
     assert "lp_plan_projection" in source
+
+
+def test_lp_floor_reached_at_the_end_of_step_five() -> None:
+    from custom_components.alpha_ems_manager.ems_plan_view import lp_plan_projection
+
+    socs = (9.0, 8.0, 6.0, 5.0, 4.0, 2.0, 1.0)
+    now = MIDNIGHT.replace(tzinfo=UTC)
+    payload = lp_plan_projection(_lp_view(socs, soc0=10.0), (), FakeLimits(), 2.0, now)
+
+    reached = (now + timedelta(minutes=90)).isoformat()
+    assert payload["reserve_floor_reached_at"] == reached
+    assert payload["minutes_until_reserve_floor"] == 90
+    assert payload["reserve_floor_reason"] is None
+
+
+def test_lp_floor_never_reached_names_the_reason() -> None:
+    from custom_components.alpha_ems_manager.ems_plan_view import lp_plan_projection
+
+    payload = lp_plan_projection(
+        _lp_view((9.0, 8.0, 7.0), soc0=10.0),
+        (),
+        FakeLimits(),
+        2.0,
+        MIDNIGHT.replace(tzinfo=UTC),
+    )
+
+    assert payload["reserve_floor_reached_at"] is None
+    assert payload["minutes_until_reserve_floor"] is None
+    assert payload["reserve_floor_reason"] == "not_reached_within_horizon"
+
+
+def test_lp_floor_already_reached_at_the_anchor_is_zero_minutes() -> None:
+    from custom_components.alpha_ems_manager.ems_plan_view import lp_plan_projection
+
+    now = MIDNIGHT.replace(tzinfo=UTC)
+    payload = lp_plan_projection(
+        _lp_view((3.0, 2.5), soc0=2.0), (), FakeLimits(), 2.0, now
+    )
+
+    assert payload["minutes_until_reserve_floor"] == 0
+    assert payload["reserve_floor_reached_at"] == now.isoformat()
+    assert payload["reserve_floor_reason"] is None
+
+
+def test_dp_projection_without_a_floor_crossing_names_the_reason() -> None:
+    payload = plan_projection(
+        intervals=tuple(interval(index, start=7.0) for index in range(4)),
+        plan_end_energy_dc_kwh=7.0,
+        floor_energy_kwh=2.0,
+        limits=FakeLimits(),
+        targets=(),
+        moment=moment_of,
+        now=moment_of(0),
+    )
+
+    assert payload["reserve_floor_reached_at"] is None
+    assert payload["reserve_floor_reason"] == "not_reached_within_horizon"
