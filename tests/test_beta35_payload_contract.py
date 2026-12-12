@@ -92,7 +92,6 @@ def _reads(module: str, receivers: frozenset[str]) -> set[tuple[str, int]]:
     return found
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_every_key_a_surface_reads_is_a_key_the_payload_writes(
     hass: HomeAssistant,
     config_data: dict,

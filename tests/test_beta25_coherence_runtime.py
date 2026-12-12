@@ -78,7 +78,6 @@ async def running(hass, config_data, frank, surface):
 # == the hold ================================================================
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_one_bad_tick_holds_the_last_setpoint(
     hass: HomeAssistant,
     config_data: dict,
@@ -111,7 +110,6 @@ async def test_one_bad_tick_holds_the_last_setpoint(
     assert coordinator._carried.target.desired_grid_kw == target_before
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_recovery_inside_the_grace_period_resumes_control(
     hass: HomeAssistant,
     config_data: dict,
@@ -136,7 +134,6 @@ async def test_recovery_inside_the_grace_period_resumes_control(
     assert hass.states.get(DISPATCH_ENABLE).state == "on", "the run continues"
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_hold_never_rearms_the_dead_man(
     hass: HomeAssistant,
     config_data: dict,
@@ -174,7 +171,6 @@ async def test_the_grace_period_is_shorter_than_the_dead_man() -> None:
     assert grace * 6 <= 20 * 60
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_bound_expires_and_stops_the_owned_run(
     hass: HomeAssistant,
     config_data: dict,
@@ -205,7 +201,6 @@ async def test_the_bound_expires_and_stops_the_owned_run(
     assert hass.states.get(DISPATCH_ENABLE).state == "off"
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_expiry_stop_writes_no_power_or_duration_first(
     hass: HomeAssistant,
     config_data: dict,
@@ -237,7 +232,6 @@ async def test_the_expiry_stop_writes_no_power_or_duration_first(
     assert all(index > 0 for index in powers + durations), written
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_run_is_released_once_the_stop_is_verified(
     hass: HomeAssistant,
     config_data: dict,
@@ -262,7 +256,6 @@ async def test_the_run_is_released_once_the_stop_is_verified(
     assert coordinator._coherence is None
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_a_foreign_dispatch_is_untouched_during_a_sensor_failure(
     hass: HomeAssistant,
     config_data: dict,
@@ -296,7 +289,6 @@ async def test_a_foreign_dispatch_is_untouched_during_a_sensor_failure(
 # == diagnostics =============================================================
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_coherence_state_is_published(
     hass: HomeAssistant,
     config_data: dict,

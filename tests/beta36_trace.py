@@ -125,6 +125,7 @@ lifecycle tests, all built on ``step_once``, could not see any of this.
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -132,8 +133,10 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from custom_components.alpha_ems_manager import economic
-from custom_components.alpha_ems_manager.const import EXECUTION_INTENT_GRID_CHARGE
+from custom_components.alpha_ems_manager.const import (
+    ECONOMIC_FINGERPRINT_CHARS,
+    EXECUTION_INTENT_GRID_CHARGE,
+)
 from custom_components.alpha_ems_manager.execution import (
     AdmittedPlan,
     QuarterRow,
@@ -144,6 +147,7 @@ from custom_components.alpha_ems_manager.execution import (
 
 from .conftest import BATTERY_POWER, GRID_POWER, HOUSE_LOAD, PV_POWER, set_sensor
 from .forecast_helpers import NORMAL, local
+from .lp_targets import inject_targets
 
 QUARTER = timedelta(minutes=15)
 TICK = timedelta(minutes=1)
@@ -212,13 +216,12 @@ def campaign_end() -> datetime:
 def campaign_id() -> str:
     """Return the campaign identity, from production.
 
-    **Never a hand-written string.** A fixture that invented an id would prove that
-    the coordinator copies a field, not that it agrees with the optimiser about what
-    a campaign *is* -- and the whole 2026-08-30 failure turns on that agreement.
+    Derived from the direction and the end instant at minute resolution, the same
+    way the LP plan identity is, never a hand-written string.
     """
-    return economic.campaign_identity(
-        CAMPAIGN_DIRECTION, dt_util.as_utc(campaign_end())
-    )
+    stamp = dt_util.as_utc(campaign_end()).strftime("%Y-%m-%dT%H:%M")
+    digest = hashlib.sha256(f"{CAMPAIGN_DIRECTION}|{stamp}".encode()).hexdigest()
+    return digest[:ECONOMIC_FINGERPRINT_CHARS]
 
 
 CAMPAIGN_ID = campaign_id()
@@ -330,7 +333,7 @@ def publishing(coordinator, monkeypatch) -> None:
     candidate whose first row opened more than ``PLAN_ADMISSION_LOOKBACK_SECONDS``
     ago, so a static payload stops being admissible partway through the replay and
     the fixture would then be measuring a lookback refusal. The hook is installed on
-    ``_execution_targets``, which already receives ``issued_at=now``.
+    the LP live-steering hook, which receives ``now``.
 
     Both plans carry the same ``campaign_id`` and the same ``campaign_end``, which is
     what makes this one campaign spanning two runs rather than two campaigns -- the
@@ -339,13 +342,13 @@ def publishing(coordinator, monkeypatch) -> None:
     the continuation while the run gap at row 5 has nothing to execute.
     """
 
-    def targets(self, *, issued_at: datetime, **_kwargs):
+    def targets(issued_at: datetime):
         return (
             published_target(PLAN_A, issued_at=issued_at),
             published_target(PLAN_B, issued_at=issued_at),
         )
 
-    monkeypatch.setattr(type(coordinator), "_execution_targets", targets)
+    inject_targets(coordinator, monkeypatch, targets)
 
 
 def charging_site(

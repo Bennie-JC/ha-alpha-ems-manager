@@ -66,6 +66,7 @@ from custom_components.alpha_ems_manager.execution import (
 )
 
 from .forecast_helpers import NORMAL, local
+from .lp_targets import inject_targets
 
 #: The identities the live capture published, kept verbatim.
 PLAN_ID = "5a4f54a741429531"
@@ -229,16 +230,12 @@ def moved_the_plan_away(coordinator, monkeypatch, *, quarters_after: int = 4) ->
         "campaign_id": "a-different-campaign",
         "quarter_schedule": [],
     }
-    monkeypatch.setattr(
-        type(coordinator), "_execution_targets", lambda self, **kwargs: (target,)
-    )
+    inject_targets(coordinator, monkeypatch, (target,))
 
 
 def withdraw_everything(coordinator, monkeypatch) -> None:
     """Publish nothing at all -- the strongest form of the same condition."""
-    monkeypatch.setattr(
-        type(coordinator), "_execution_targets", lambda self, **kwargs: ()
-    )
+    inject_targets(coordinator, monkeypatch, ())
 
 
 def zero_objective_plan() -> AdmittedPlan:

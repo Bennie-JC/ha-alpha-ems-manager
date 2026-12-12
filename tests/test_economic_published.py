@@ -30,7 +30,6 @@ from custom_components.alpha_ems_manager.const import (
 from custom_components.alpha_ems_manager.diagnostics import (
     async_get_config_entry_diagnostics,
 )
-from custom_components.alpha_ems_manager.economic import TERMINAL_BASIS
 
 from .conftest import FakeFrank
 from .forecast_helpers import NORMAL, history_before, local, refresh_at, seed
@@ -317,7 +316,6 @@ async def test_the_reserve_and_terminal_rules_are_stated_in_the_payload(
     )
     low, high = ECONOMIC_BUCKET_BAND_KWH
     assert low <= section["solver"]["bucket_kwh"] <= high
-    assert section["terminal"]["basis"] == TERMINAL_BASIS
     # Not a tautology: the basis must name the *configured floor*, because since
     # beta.18 that is what is enforced. Naming the hold trajectory here would be a
     # false statement about a number the dashboard shows.

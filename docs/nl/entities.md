@@ -21,7 +21,7 @@ opgaf, is de apparaatnaam, en Home Assistant leidt daar de ID's uit af. Met de s
 `Alpha EMS` krijg je `sensor.alpha_ems_economic_action`. Noemde je het `Thuis`, dan is het
 `sensor.thuis_economic_action`. Alle ID's op deze pagina gaan uit van de standaardnaam.
 
-**2. Keuzesensoren tonen ruwe waarden.** Je ziet `safety_buy`, `mixed_buy`, `eligible` en
+**2. Keuzesensoren tonen ruwe waarden.** Je ziet `charge`, `mixed_buy`, `eligible` en
 `not_executed` — niet een nette Nederlandse of Engelse omschrijving. Dat is expres: de
 namen worden niet vertaald, omdat Home Assistant de entiteit-ID uit de vertaalde naam
 afleidt en je anders bij elke taalwissel andere ID's zou krijgen. Wil je nette labels op
@@ -278,7 +278,7 @@ Toelichting:
 
 ### Economic Action
 
-`sensor.alpha_ems_economic_action` — `charge` · `export` · `safety_buy` · `mixed_buy` ·
+`sensor.alpha_ems_economic_action` — `charge` · `export` · `mixed_buy` ·
 `idle` (en `hold`, `discharge`, `curtail_pv` als mogelijke waarden)
 
 Wat er **op dit moment** economisch gebeurt.

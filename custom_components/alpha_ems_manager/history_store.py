@@ -59,7 +59,7 @@ from .const import (
     FORECAST_STORE_SAVE_DELAY,
     FORECAST_SUMMARY_RETENTION_DAYS,
 )
-from .economic import EconomicSnapshot
+from .economic_snapshot import EconomicSnapshot
 from .forecast_history import DayOutcome, ForecastSnapshot
 from .price_forecast import PriceSnapshot
 from .pv_forecast import PvOutcome, PvSnapshot
