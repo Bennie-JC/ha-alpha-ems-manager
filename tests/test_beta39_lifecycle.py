@@ -732,6 +732,61 @@ async def test_the_stop_and_its_cleanup_are_two_published_transitions(
 
 
 @pytest.mark.parametrize("intent", BOTH_INTENTS)
+async def test_a_failed_stop_readback_publishes_no_cleanup_transition(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+    intent: str,
+) -> None:
+    """The degraded row of the LP-to-native fallback: stop sent, nothing after it.
+
+    When the stop cannot be read back, neither ``stopped`` nor
+    ``cleanup_complete`` is published, the claim is kept for the retry, and the
+    marker stays on, because the cleanup is what would release it.
+
+    *Mutation: send the cleanup after an unverified stop and this fails.*
+    """
+    from custom_components.alpha_ems_manager.alphaess_adapter import read_snapshot
+    from custom_components.alpha_ems_manager.const import (
+        EXECUTION_STOP_QUARTER_PROGRESS_UNKNOWN,
+        STOP_SCOPE_ABORT,
+    )
+
+    from .beta36_trace import tick_at
+
+    coordinator = await admitted_before_open(
+        hass, config_data, frank, live_surface, monkeypatch, intent=intent
+    )
+    await open_the_row(hass, coordinator, live_surface, monkeypatch, intent=intent)
+    await tick_at(hass, coordinator, live_surface, opens_at(0) + _minutes(1))
+    assert coordinator._lifecycle == LIFECYCLE_EXECUTING
+    before = list(trail_of(coordinator))
+
+    monkeypatch.setattr(coordinator, "_staged_write_landed", lambda verify: False)
+    moment = opens_at(0) + _minutes(2)
+    live_surface.at(moment)
+    mark = len(live_surface.calls)
+    await coordinator._async_stop_dispatch(
+        moment,
+        read_snapshot(hass),
+        EXECUTION_STOP_QUARTER_PROGRESS_UNKNOWN,
+        scope=STOP_SCOPE_ABORT,
+    )
+    await hass.async_block_till_done()
+
+    trail = trail_of(coordinator)
+    assert trail == before, trail
+    assert LIFECYCLE_STOPPED not in trail[len(before) :]
+    assert LIFECYCLE_CLEANUP_COMPLETE not in trail
+    assert coordinator.store.execution_record is not None, "the claim is kept"
+    assert hass.states.get(BOOLEAN_EXECUTION_OWNER).state == "on"
+    assert len(live_surface.calls) == mark + 1, "only the stop was sent"
+
+
+@pytest.mark.parametrize("intent", BOTH_INTENTS)
 async def test_cleanup_complete_is_not_a_sticky_between_campaign_state(
     hass: HomeAssistant,
     config_data: dict,
