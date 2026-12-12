@@ -529,6 +529,10 @@
     }
   },
   "issues": {
+    "fqp_no_longer_needed": {
+      "title": "Frank Quarter Prices is no longer needed",
+      "description": "Alpha EMS Manager now fetches day-ahead prices itself and treats the Frank Quarter Prices integration only as a fallback. Your Frank setup was mapped to the Frank Energie supplier profile. You may now remove the Frank Quarter Prices integration; this notice clears when you do. To confirm the supplier terms: open Alpha EMS Manager, choose Configure, go to the economics page and confirm or correct the components of the Frank Energie profile."
+    },
     "ems_fallback": {
       "title": "EMS fallback: AlphaESS own mode",
       "description": "The EMS planner cannot steer (reason: {reason}). No new plans are admitted and the AlphaESS device returns to its own mode once any active run has ended. This notice clears after the planner has steered again for 3 cycles."

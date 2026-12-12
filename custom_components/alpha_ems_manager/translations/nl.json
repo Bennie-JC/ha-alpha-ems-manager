@@ -529,6 +529,10 @@
     }
   },
   "issues": {
+    "fqp_no_longer_needed": {
+      "title": "Frank Quarter Prices is niet meer nodig",
+      "description": "Alpha EMS Manager haalt de day-ahead prijzen nu zelf op en gebruikt de Frank Quarter Prices-integratie alleen nog als terugval. Je Frank-instelling is omgezet naar het leveranciersprofiel Frank Energie. Je kunt de Frank Quarter Prices-integratie nu verwijderen; deze melding verdwijnt dan vanzelf. Leveranciersvoorwaarden bevestigen: open Alpha EMS Manager, kies Configureren, ga naar de pagina Economie en bevestig of corrigeer de onderdelen van het profiel Frank Energie."
+    },
     "ems_fallback": {
       "title": "EMS-terugval: eigen modus van AlphaESS",
       "description": "De EMS-planner kan niet sturen (reden: {reason}). Er worden geen nieuwe plannen toegelaten en het AlphaESS-apparaat keert terug naar zijn eigen modus zodra een lopende run is afgelopen. Deze melding verdwijnt nadat de planner weer 3 cycli heeft gestuurd."

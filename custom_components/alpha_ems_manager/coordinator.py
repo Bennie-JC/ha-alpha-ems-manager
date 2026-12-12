@@ -502,7 +502,7 @@ from .ems.forecast.state import LearnedState
 from .ems.insight.snapshot import build_snapshot
 from .ems.prices.blocks import price_day_to_blocks
 from .ems.prices.quarters import market_day_quarters
-from .ems.tariffs import options_from_config, priced_intervals
+from .ems.tariffs import options_from_config, priced_intervals, prices_for_quarters
 from .ems_bridge import entry_options
 from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
 from .ems_insight_inputs import capture_day_prices
@@ -525,6 +525,7 @@ from .ems_runner import (
     ev_options,
     observed_outdoor_c,
 )
+from .ems_runner import _tariff_options as _runner_tariff_options
 from .ems_runtime import (
     EmsHooks,
     feed_weekly_ledger,
@@ -2029,6 +2030,27 @@ class _ThrottledLogger:
         earlier, already-resolved episode.
         """
         self._suppressed.pop(key, None)
+
+
+BATTERY_RETURN_DELTA_DAYS = 31
+
+
+def _daily_delta_attrs(pairs: Iterable[tuple[date, float]]) -> dict[str, Any]:
+    """Return the bounded per-day delta list of ``battery_return``.
+
+    ``pairs`` are (day, euro) of sealed days only, from the same source as the
+    cumulative figure. The newest ``BATTERY_RETURN_DELTA_DAYS`` are kept,
+    ascending by date.
+    """
+    window = sorted(pairs, key=lambda pair: pair[0])[-BATTERY_RETURN_DELTA_DAYS:]
+    return {
+        "daily_delta_eur": [
+            {"date": day.isoformat(), "delta_eur": round(value, 2), "sealed": True}
+            for day, value in window
+        ],
+        "daily_delta_through": window[-1][0].isoformat() if window else None,
+        "daily_delta_unit": "EUR",
+    }
 
 
 class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -5418,6 +5440,37 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # of those belong to the solver.
         summary["today_accounting"] = self._today_accounting(outcome, plan, moment)
         return summary
+
+    @callback
+    def priced_quarters(
+        self,
+    ) -> list[tuple[datetime, float | None, float | None, float | None]]:
+        """Return ``(start_utc, market, import, export)`` per stored quarter (#551).
+
+        Reads the own price store and prices it with ``prices_for_quarters`` and
+        the runner's ``_tariff_options`` (supplier profile included), the pair the
+        LP uses. Empty, so the sensors are unknown, when the own price source is
+        off (no store) or no tariff options are configured: a market price is
+        never shown as an all-in price.
+        """
+        store = self.price_store
+        options = _runner_tariff_options(self.config)
+        if store is None or options is None:
+            return []
+        quarters = sorted(
+            quarter
+            for day in store.days()
+            if (stored := store.get_day(day)) is not None
+            for quarter in stored.prices
+        )
+        if not quarters:
+            return []
+        starts = [start for start, _ in quarters]
+        market = [price for _, price in quarters]
+        buy, sell = prices_for_quarters(
+            market, starts, options, dt_util.get_default_time_zone()
+        )
+        return list(zip(starts, market, buy, sell, strict=True))
 
     @callback
     def lp_plan_view(self) -> LpPlanView | None:
@@ -13673,6 +13726,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "average_realised_benefit_per_day_eur": (
                 round(cumulative / sample_days, 4) if sample_days else None
             ),
+            **_daily_delta_attrs(
+                (day, record.benefit_eur_final)
+                for day, record in self.store.days.items()
+                if record.benefit_eur_final is not None
+                and day < today
+                and (since is None or day >= since)
+            ),
             "trailing_30d_eur": short["total_eur"],
             "trailing_30d_days": short["days"],
             "trailing_90d_eur": long["total_eur"],
@@ -13968,6 +14028,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 None if net <= 0.0 else round(100.0 * cumulative / net, 2)
             ),
             "average_realised_benefit_per_day_eur": round(cumulative / len(days), 4),
+            **_daily_delta_attrs((day, sealed.realized_eur) for day, sealed in days),
             "sample_days": len(days),
             "sealed_through": last.isoformat(),
             "history_available_since": first.isoformat(),
