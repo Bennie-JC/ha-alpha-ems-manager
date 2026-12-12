@@ -224,9 +224,10 @@ async def test_the_planned_action_prints_full_instants(
     assert "T" in starts, starts
     assert starts > "2000-01-01", starts
     assert attributes["ends_at"] > starts
-    # And the campaign it belongs to, so a line and an entity can be tied
-    # together without either re-deriving the calendar.
-    assert "campaign_id" in attributes
+    # DP campaigns are retired; the LP plan names its basis and source instead.
+    assert attributes["basis"] == "lp_plan"
+    assert attributes["plan_source"] == "lp"
+    assert "campaign_id" not in attributes
 
 
 # ===========================================================================
