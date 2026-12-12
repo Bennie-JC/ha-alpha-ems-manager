@@ -22,6 +22,7 @@ the size of the reconstructed leg, not a reason to call it bounded.
 from __future__ import annotations
 
 from datetime import date, timedelta
+from types import MappingProxyType
 from typing import Any
 
 import pytest
@@ -32,6 +33,7 @@ from custom_components.alpha_ems_manager.const import (
     CONF_BATTERY_INVESTMENT_EUR,
     CONF_BATTERY_SUBSIDY_EUR,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
+    CONF_STEERING,
     PRICE_LEG_ALL_IN_CASH,
     REALIZED_BENEFIT_BASIS_VERSION,
     ROI_MIN_SAMPLE_DAYS,
@@ -77,6 +79,14 @@ async def invested(hass, setup_integration, source_entities, frank):
     from .test_beta33_campaign_wiring import planning_coordinator
 
     coordinator = await planning_coordinator(hass, setup_integration, frank)
+    # The default steering is ems_lp, which reads the LP sealed days; these tests
+    # pin the existing (non-LP) computation. Swapped in place, not through the
+    # options flow, for the reload reason above.
+    object.__setattr__(
+        setup_integration,
+        "options",
+        MappingProxyType({**setup_integration.options, CONF_STEERING: "alphaess_own"}),
+    )
     coordinator.config = replace(
         coordinator.config,
         battery_investment_eur=11000.0,

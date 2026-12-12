@@ -618,7 +618,7 @@ def test_the_next_planned_action_entity_does_not_overwrite_the_mixed_word() -> N
     target = _target(safety_kwh=0.83, economic_kwh=7.22)
     outcome = types.SimpleNamespace(available=True, safety_buy_runs={run.start_index})
 
-    stub = types.SimpleNamespace()
+    stub = types.SimpleNamespace(lp_plan_view=lambda: None)
     original_outcome = module._economic_outcome
     original_next = module._next_planned_run
     try:

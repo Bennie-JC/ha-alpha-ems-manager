@@ -367,4 +367,4 @@ Example (invented values): a market price of 0.10, a confirmed markup of 0.02 ex
 ## Further reading
 
 [Sensors and entities](entities.md) · [How Alpha EMS works](how-it-works.md) ·
-[Diagnostics](diagnostics.md) · [Trading Log](../TRADING_LOG.md)
+[Contract comparison](contract-comparison.md) · [Diagnostics](diagnostics.md) · [Trading Log](../TRADING_LOG.md)
