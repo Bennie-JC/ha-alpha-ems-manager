@@ -151,6 +151,7 @@ from .const import (
     CONF_CONTROL_EXECUTION_ENABLED,
     CONF_CONTROL_EXPORT_MARGIN_PERCENT,
     CONF_DAILY_HOUSE_LOAD_ENTITY,
+    CONF_DRY_RUN,
     CONF_ENERGY_TAX_EUR_KWH,
     CONF_ENERGY_TAX_TABLE,
     CONF_ENTSOE_TOKEN,
@@ -214,6 +215,7 @@ from .const import (
     DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
+    DEFAULT_DRY_RUN,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     DEFAULT_GRID_POWER_SIGN,
@@ -1049,6 +1051,8 @@ class SourceConfig:
     entsoe_token: str = field(default="", repr=False)
     #: Days of price history to keep; 0 means unlimited.
     price_retention_days: int = DEFAULT_PRICE_RETENTION_DAYS
+    #: Log and count the command list at the send site instead of writing.
+    dry_run: bool = DEFAULT_DRY_RUN
 
     @classmethod
     def from_entry(cls, entry: ConfigEntry) -> SourceConfig:
@@ -1170,6 +1174,7 @@ class SourceConfig:
             ),
             entsoe_token=str(value(CONF_ENTSOE_TOKEN) or "").strip(),
             price_retention_days=_retention_days(value(CONF_PRICE_RETENTION_DAYS)),
+            dry_run=bool(value(CONF_DRY_RUN, DEFAULT_DRY_RUN)),
         )
 
 
@@ -2298,6 +2303,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: so beta.20 flips a barrier rather than also discovering that the
         #: cooldown gate had never had anything to read.
         self._last_control_write: datetime | None = None
+        #: Commands the send site would have written while dry run is on.
+        self._dry_run_commands = 0
         self._last_control_power_kw: float | None = None
         #: What this refresh would send, held only for the single send site.
         self._pending_commands: tuple[Any, ...] = ()
@@ -8234,6 +8241,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         if not steps:
             return True
+        if self.config.dry_run:
+            # The one switch: nothing below this line runs, so no write of any
+            # kind (activation, stop or cleanup) leaves the integration. The
+            # last-write marker stays unchanged and there is no readback.
+            self._dry_run_commands += len(steps)
+            _LOGGER.info(
+                "Dry run: %d command steps not sent (%s)",
+                len(steps),
+                ", ".join(str(step.service) for step in steps),
+            )
+            return True
         try:
             await async_execute(
                 self.hass,
@@ -11487,6 +11505,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "else withdraws it. this is an inference from instants, not a "
                 "cancellation signal, because the contract carries none"
             ),
+        }
+        report["dry_run"] = {
+            "enabled": self.config.dry_run,
+            "dry_run_commands": self._dry_run_commands,
         }
         report["last_successful_write"] = (
             None
@@ -16504,6 +16526,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "A dispatch activation was refused because neither a carried run "
                 "nor an admitted plan could claim it. Nothing was written; the "
                 "helper was not armed"
+            )
+            return
+        if self.config.dry_run:
+            # Dry run: the refresh path stops before any claim is stored and any
+            # service call is made. Nothing is written, the ownership record and
+            # the last-write state stay as they were, and there is no readback.
+            dry_steps = (*self._pending_stage_one, *self._pending_stage_two)
+            self._dry_run_commands += len(dry_steps)
+            _LOGGER.info(
+                "Dry run: %d command steps not sent (%s)",
+                len(dry_steps),
+                ", ".join(str(step.service) for step in dry_steps),
             )
             return
         if claiming:
