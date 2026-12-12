@@ -411,3 +411,32 @@ def test_lp_without_sealed_days_is_unavailable_no_history():
     assert out["available"] is False
     assert out["unavailable_reason"] == "no_finalised_days"
     assert out["basis"] == "lp_ledger" and out["lp_sealed_days"] == 0
+
+
+def test_lp_daily_delta_is_read_from_the_lp_sealed_days_ascending_and_bounded():
+    sealed = [
+        _sealed_day(ROI_TODAY - timedelta(days=offset), 1.0 + offset / 100, soc=9.0)
+        for offset in range(45, 0, -1)
+    ]
+    sealed.reverse()  # newest first: the list must still come out ascending
+    out = _roi(_roi_coord("ems_lp", sealed))
+    rows = out["daily_delta_eur"]
+    dates = [row["date"] for row in rows]
+    assert len(rows) == 31 and dates == sorted(dates)
+    assert out["daily_delta_through"] == "2030-01-09" == dates[-1]
+    assert out["daily_delta_unit"] == "EUR"
+    assert rows[-1] == {"date": "2030-01-09", "delta_eur": 1.01, "sealed": True}
+    # the SoC revaluation never enters the per-day delta
+
+
+def test_lp_daily_delta_sums_to_the_cumulative_figure_and_skips_gaps():
+    sealed = [
+        _sealed_day(ROI_TODAY - timedelta(days=4), 1.25),
+        _sealed_day(ROI_TODAY - timedelta(days=2), 2.5),
+    ]
+    out = _roi(_roi_coord("ems_lp", sealed))
+    rows = out["daily_delta_eur"]
+    assert [row["date"] for row in rows] == ["2030-01-06", "2030-01-08"]
+    assert sum(row["delta_eur"] for row in rows) == pytest.approx(
+        out["cumulative_realised_benefit_eur"], abs=0.01
+    )
