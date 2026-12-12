@@ -1,0 +1,167 @@
+"""Size the emergency reserve per LP step (pure Python, no I/O)."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from datetime import datetime, timedelta
+
+from .types import ReserveTargets, RiskAssessment, RiskLevel
+
+DEFAULT_COVERED_HOURS = 4.0
+_DEFAULT_STEP = timedelta(hours=1)
+
+
+def _target_for(level: RiskLevel, targets: ReserveTargets) -> float:
+    return {
+        RiskLevel.NORMAL: targets.normal,
+        RiskLevel.WINTER: targets.winter,
+        RiskLevel.ELEVATED: targets.elevated,
+        RiskLevel.STORM: targets.storm,
+        RiskLevel.ANNOUNCED: targets.announced,
+    }[level]
+
+
+def _step_ends(step_starts: Sequence[datetime]) -> list[datetime]:
+    """End of every step; the last step repeats the previous step length."""
+    ends = list(step_starts[1:])
+    last_len = (
+        step_starts[-1] - step_starts[-2] if len(step_starts) > 1 else _DEFAULT_STEP
+    )
+    ends.append(step_starts[-1] + last_len)
+    return ends
+
+
+def _expected_load_kwh(
+    step_starts: Sequence[datetime],
+    step_ends: Sequence[datetime],
+    load_kwh_per_step: Sequence[float],
+    start: datetime,
+    end: datetime,
+) -> float:
+    """Expected load in ``[start, end)``.
+
+    Time outside the horizon is an estimate: it uses the mean load rate of the
+    horizon.
+    """
+    total_h = (step_ends[-1] - step_starts[0]).total_seconds() / 3600.0
+    mean_rate = sum(load_kwh_per_step) / total_h if total_h > 0 else 0.0
+    kwh = 0.0
+    covered_h = 0.0
+    for s, e, load in zip(step_starts, step_ends, load_kwh_per_step, strict=True):
+        lo, hi = max(s, start), min(e, end)
+        if hi <= lo:
+            continue
+        step_h = (e - s).total_seconds() / 3600.0
+        part_h = (hi - lo).total_seconds() / 3600.0
+        covered_h += part_h
+        if step_h > 0:
+            kwh += load * part_h / step_h
+    window_h = (end - start).total_seconds() / 3600.0
+    return kwh + max(0.0, window_h - covered_h) * mean_rate
+
+
+def _needed_frac(
+    needed_kwh: float,
+    hours: float,
+    *,
+    capacity_kwh: float,
+    physical_floor_frac: float,
+    backup_max_kw: float | None,
+    critical_load_kw: float | None,
+    discharge_efficiency: float,
+) -> float:
+    """Reserve fraction needed to cover ``needed_kwh`` over ``hours``."""
+    if critical_load_kw is not None and critical_load_kw > 0:
+        needed_kwh = min(needed_kwh, critical_load_kw * hours)
+    if backup_max_kw is not None and backup_max_kw > 0:
+        needed_kwh = min(needed_kwh, backup_max_kw * hours)
+    if capacity_kwh <= 0:
+        return physical_floor_frac
+    eff = discharge_efficiency if discharge_efficiency > 0 else 1.0
+    return physical_floor_frac + max(0.0, needed_kwh) / eff / capacity_kwh
+
+
+def size_reserve(
+    assessment: RiskAssessment,
+    targets: ReserveTargets,
+    *,
+    step_starts: Sequence[datetime],
+    load_kwh_per_step: Sequence[float],
+    capacity_kwh: float,
+    physical_floor_frac: float,
+    max_soc_frac: float,
+    has_backup: bool,
+    backup_max_kw: float | None,
+    critical_load_kw: float | None,
+    discharge_efficiency: float,
+    covered_hours: float = DEFAULT_COVERED_HOURS,
+    season_level: RiskLevel = RiskLevel.NORMAL,
+) -> tuple[float, ...]:
+    """Return the emergency floor fraction per LP step.
+
+    Without a backup every step is 0.0 (the LP keeps its physical floor only).
+    The reserve is the smaller of the level target and what the expected load
+    over the risk window needs, never below ``physical_floor_frac`` and never
+    above ``max_soc_frac``. Inside the window the assessed level applies;
+    before and after it the season level (normal or winter) applies, so the LP
+    picks the cheapest moments to pre-charge. Load beyond the horizon is an
+    estimate (mean of the horizon).
+    """
+    n = len(step_starts)
+    if n == 0:
+        return ()
+    if not has_backup:
+        return (0.0,) * n
+    if len(load_kwh_per_step) != n:
+        raise ValueError("load_kwh_per_step must match step_starts")
+
+    ends = _step_ends(step_starts)
+    horizon_start = step_starts[0]
+
+    def clamp(value: float) -> float:
+        return max(physical_floor_frac, min(value, max_soc_frac))
+
+    def fraction(level: RiskLevel, start: datetime, hours: float) -> float:
+        end = start + timedelta(hours=hours)
+        needed_kwh = _expected_load_kwh(
+            step_starts, ends, load_kwh_per_step, start, end
+        )
+        needed = _needed_frac(
+            needed_kwh,
+            hours,
+            capacity_kwh=capacity_kwh,
+            physical_floor_frac=physical_floor_frac,
+            backup_max_kw=backup_max_kw,
+            critical_load_kw=critical_load_kw,
+            discharge_efficiency=discharge_efficiency,
+        )
+        return clamp(min(_target_for(level, targets), needed))
+
+    season = (
+        assessment.level
+        if assessment.level in (RiskLevel.NORMAL, RiskLevel.WINTER)
+        else season_level
+    )
+    season_frac = fraction(season, horizon_start, covered_hours)
+
+    if assessment.level in (RiskLevel.NORMAL, RiskLevel.WINTER):
+        return (season_frac,) * n
+
+    win_start = assessment.window_start or horizon_start
+    win_end = assessment.window_end
+    if win_end is None and assessment.expected_duration is not None:
+        win_end = win_start + assessment.expected_duration
+    hours = (
+        (win_end - win_start).total_seconds() / 3600.0
+        if win_end is not None
+        else covered_hours
+    )
+    if hours <= 0:
+        return (season_frac,) * n
+    window_frac = fraction(assessment.level, win_start, hours)
+
+    result = []
+    for s, e in zip(step_starts, ends, strict=True):
+        in_window = e > win_start and (win_end is None or s < win_end)
+        result.append(window_frac if in_window else season_frac)
+    return tuple(result)

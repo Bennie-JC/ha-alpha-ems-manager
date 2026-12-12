@@ -551,6 +551,24 @@ Zie [Veiligheid en bediening](control-and-safety.md).
 
 ---
 
+## Noodreserve (optioneel)
+
+Deze negen sensoren bestaan alleen als de noodreserve in de opties aan staat. Staat die uit, dan worden ze niet aangemaakt en verandert het aantal hierboven niet. Een sensor is niet beschikbaar (nooit 0) tot de eerste reservebeslissing er is. Geen postcode, coördinaten of API-sleutel staat in een attribuut.
+
+| Naam | Entiteit | Eenheid | Attributen |
+|---|---|---|---|
+| Noodreserve | `sensor.alpha_ems_emergency_reserve_percent` | % | — |
+| Noodreserve energie | `sensor.alpha_ems_emergency_reserve_kwh` | kWh | — |
+| Noodstroomduur | `sensor.alpha_ems_emergency_backup_hours` | h | — |
+| Reden noodreserve | `sensor.alpha_ems_emergency_reserve_reason` | text | level, reason_code, window_start, window_end |
+| Weerwaarschuwingen | `sensor.alpha_ems_emergency_weather_warnings` | count | warnings (phenomenon, level, valid_from, valid_to) |
+| Stroomonderbrekingen | `sensor.alpha_ems_emergency_interruptions` | count | interruptions (start, end, planned, source) |
+| Volgende wijziging reserve | `sensor.alpha_ems_emergency_next_change` | timestamp | next_percent |
+| Kosten noodreserve | `sensor.alpha_ems_emergency_reserve_cost` | EUR | — |
+| Gezonde bronnen | `sensor.alpha_ems_emergency_sources` | count | sources (status, fetched_at, age_s, detail) |
+
+---
+
 ## Migratie- en vervangingstabel
 
 **Er wordt nog niets verwijderd.** Elke entiteit op deze pagina bestaat nog. Verouderde

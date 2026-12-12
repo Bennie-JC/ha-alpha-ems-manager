@@ -533,6 +533,50 @@
             }
           }
         }
+      },
+      "emergency_reserve_reason": {
+        "state_attributes": {
+          "level": {
+            "name": "Risk level"
+          },
+          "reason_code": {
+            "name": "Reason code"
+          },
+          "window_start": {
+            "name": "Window start"
+          },
+          "window_end": {
+            "name": "Window end"
+          }
+        }
+      },
+      "emergency_weather_warnings": {
+        "state_attributes": {
+          "warnings": {
+            "name": "Warnings"
+          }
+        }
+      },
+      "emergency_interruptions": {
+        "state_attributes": {
+          "interruptions": {
+            "name": "Interruptions"
+          }
+        }
+      },
+      "emergency_next_change": {
+        "state_attributes": {
+          "next_percent": {
+            "name": "Next reserve"
+          }
+        }
+      },
+      "emergency_sources": {
+        "state_attributes": {
+          "sources": {
+            "name": "Sources"
+          }
+        }
       }
     }
   },

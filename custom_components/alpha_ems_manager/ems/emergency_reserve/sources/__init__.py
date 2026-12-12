@@ -1,1 +1,1 @@
-"""Information sources of the emergency reserve."""
+"""Emergency reserve information sources."""

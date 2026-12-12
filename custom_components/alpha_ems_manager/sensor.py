@@ -93,9 +93,11 @@ from .const import (
     CAMPAIGN_BOUNDARY_BATTERY,
     CAMPAIGN_BOUNDARY_METER,
     CAMPAIGN_OUTCOMES,
+    CONF_EMERGENCY_RESERVE_ENABLED,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONTROL_MODE_ACTIVE,
     CONTROL_STATE_OPTIONS,
+    DEFAULT_EMERGENCY_RESERVE_ENABLED,
     DOMAIN,
     ECONOMIC_ACTION_CHARGE,
     ECONOMIC_ACTION_CURTAIL,
@@ -135,6 +137,15 @@ from .const import (
     SENSOR_DYNAMIC_RESERVE,
     SENSOR_ECONOMIC_ACTION,
     SENSOR_ECONOMIC_VALUE,
+    SENSOR_EMERGENCY_BACKUP_HOURS,
+    SENSOR_EMERGENCY_INTERRUPTIONS,
+    SENSOR_EMERGENCY_NEXT_CHANGE,
+    SENSOR_EMERGENCY_RESERVE_COST,
+    SENSOR_EMERGENCY_RESERVE_KWH,
+    SENSOR_EMERGENCY_RESERVE_PERCENT,
+    SENSOR_EMERGENCY_RESERVE_REASON,
+    SENSOR_EMERGENCY_SOURCES,
+    SENSOR_EMERGENCY_WEATHER_WARNINGS,
     SENSOR_EXPECTED_LOAD_TODAY,
     SENSOR_EXPECTED_LOAD_TOMORROW,
     SENSOR_EXPORT_PRICE,
@@ -2501,6 +2512,217 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
 )
 
 
+def _reserve(coordinator: AlphaEmsCoordinator) -> Any:
+    """Return the emergency reserve decision, or ``None`` when there is none."""
+    return getattr(coordinator, "emergency_reserve", None)
+
+
+def _reserve_field(
+    name: str, transform: Callable[[Any], Any] | None = None
+) -> Callable[[AlphaEmsCoordinator], Any]:
+    """Build a value function over one ``ReserveDecision`` field."""
+
+    def value(coordinator: AlphaEmsCoordinator) -> Any:
+        decision = _reserve(coordinator)
+        raw = None if decision is None else getattr(decision, name, None)
+        return raw if raw is None or transform is None else transform(raw)
+
+    return value
+
+
+def _reserve_available(coordinator: AlphaEmsCoordinator) -> bool:
+    return _reserve(coordinator) is not None
+
+
+def _iso(value: datetime | None) -> str | None:
+    return None if value is None else value.isoformat()
+
+
+def _reserve_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    decision = _reserve(coordinator)
+    if decision is None:
+        return {}
+    risk = decision.risk
+    return {
+        "level": risk.level.name.lower(),
+        "reason_code": risk.reason_code,
+        "window_start": _iso(risk.window_start),
+        "window_end": _iso(risk.window_end),
+    }
+
+
+def _reserve_warnings(decision: Any) -> list[Any]:
+    return [w for report in decision.sources for w in report.warnings]
+
+
+def _reserve_interruptions(decision: Any) -> list[Any]:
+    return [i for report in decision.sources for i in report.interruptions]
+
+
+def _reserve_warning_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    decision = _reserve(coordinator)
+    if decision is None:
+        return {}
+    return {
+        "warnings": [
+            {
+                "phenomenon": w.phenomenon,
+                "level": w.level.name.lower(),
+                "valid_from": _iso(w.valid_from),
+                "valid_to": _iso(w.valid_to),
+            }
+            for w in _reserve_warnings(decision)
+        ]
+    }
+
+
+def _reserve_interruption_attributes(
+    coordinator: AlphaEmsCoordinator,
+) -> dict[str, Any]:
+    decision = _reserve(coordinator)
+    if decision is None:
+        return {}
+    return {
+        "interruptions": [
+            {
+                "start": _iso(i.start),
+                "end": _iso(i.end),
+                "planned": i.planned,
+                "source": i.source_id,
+            }
+            for i in _reserve_interruptions(decision)
+        ]
+    }
+
+
+def _reserve_next_change_attributes(
+    coordinator: AlphaEmsCoordinator,
+) -> dict[str, Any]:
+    decision = _reserve(coordinator)
+    if decision is None or decision.next_change_frac is None:
+        return {}
+    return {"next_percent": round(decision.next_change_frac * 100.0, 1)}
+
+
+def _reserve_sources_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    decision = _reserve(coordinator)
+    if decision is None:
+        return {}
+    now = dt_util.utcnow()
+    sources: dict[str, Any] = {}
+    for report in decision.sources:
+        age = (
+            None
+            if report.fetched_at is None
+            else max(0, round((now - report.fetched_at).total_seconds()))
+        )
+        sources[report.source_id] = {
+            "status": str(report.status),
+            "fetched_at": _iso(report.fetched_at),
+            "age_s": age,
+            "detail": report.detail,
+        }
+    return {"sources": sources}
+
+
+EMERGENCY_RESERVE_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
+    AlphaEmsSensorDescription(
+        key=SENSOR_EMERGENCY_RESERVE_PERCENT,
+        name="Emergency reserve",
+        icon="mdi:battery-heart-variant",
+        native_unit_of_measurement=PERCENTAGE,
+        suggested_display_precision=0,
+        value_fn=_reserve_field("current_reserve_frac", lambda f: round(f * 100.0, 1)),
+        available_fn=_reserve_available,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_EMERGENCY_RESERVE_KWH,
+        name="Emergency reserve energy",
+        icon="mdi:battery-heart-variant",
+        device_class=SensorDeviceClass.ENERGY_STORAGE,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=2,
+        value_fn=_reserve_field("current_reserve_kwh", lambda v: round(v, 3)),
+        available_fn=_reserve_available,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_EMERGENCY_BACKUP_HOURS,
+        name="Emergency backup duration",
+        icon="mdi:timer-sand",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.HOURS,
+        suggested_display_precision=1,
+        value_fn=_reserve_field("backup_hours", lambda v: round(v, 2)),
+        available_fn=_reserve_available,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_EMERGENCY_RESERVE_REASON,
+        translation_key=SENSOR_EMERGENCY_RESERVE_REASON,
+        name="Emergency reserve reason",
+        icon="mdi:text-box-outline",
+        value_fn=_reserve_field("risk", lambda risk: risk.reason),
+        attributes_fn=_reserve_reason_attributes,
+        available_fn=_reserve_available,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_EMERGENCY_WEATHER_WARNINGS,
+        translation_key=SENSOR_EMERGENCY_WEATHER_WARNINGS,
+        name="Emergency weather warnings",
+        icon="mdi:weather-lightning-rainy",
+        native_unit_of_measurement="warnings",
+        value_fn=_reserve_field(
+            "sources", lambda reports: sum(len(r.warnings) for r in reports)
+        ),
+        attributes_fn=_reserve_warning_attributes,
+        available_fn=_reserve_available,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_EMERGENCY_INTERRUPTIONS,
+        translation_key=SENSOR_EMERGENCY_INTERRUPTIONS,
+        name="Emergency grid interruptions",
+        icon="mdi:transmission-tower-off",
+        native_unit_of_measurement="interruptions",
+        value_fn=_reserve_field(
+            "sources", lambda reports: sum(len(r.interruptions) for r in reports)
+        ),
+        attributes_fn=_reserve_interruption_attributes,
+        available_fn=_reserve_available,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_EMERGENCY_NEXT_CHANGE,
+        translation_key=SENSOR_EMERGENCY_NEXT_CHANGE,
+        name="Emergency reserve next change",
+        icon="mdi:calendar-clock",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_fn=_reserve_field("next_change_at"),
+        attributes_fn=_reserve_next_change_attributes,
+        available_fn=_reserve_available,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_EMERGENCY_RESERVE_COST,
+        name="Emergency reserve cost",
+        icon="mdi:cash-lock",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement=CURRENCY_EURO,
+        suggested_display_precision=2,
+        value_fn=_reserve_field("cost_eur", lambda v: round(v, 2)),
+        available_fn=_reserve_available,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_EMERGENCY_SOURCES,
+        translation_key=SENSOR_EMERGENCY_SOURCES,
+        name="Emergency sources healthy",
+        icon="mdi:database-check",
+        native_unit_of_measurement="sources",
+        value_fn=_reserve_field(
+            "sources", lambda reports: sum(1 for r in reports if str(r.status) == "ok")
+        ),
+        attributes_fn=_reserve_sources_attributes,
+        available_fn=_reserve_available,
+    ),
+)
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: AlphaEmsConfigEntry,
@@ -2512,7 +2734,13 @@ async def async_setup_entry(
         (AlphaEmsUnrecordedSensor if description.unrecorded else AlphaEmsSensor)(
             coordinator, description
         )
-        for description in SENSORS
+        for description in (
+            SENSORS + EMERGENCY_RESERVE_SENSORS
+            if entry_options(coordinator).get(
+                CONF_EMERGENCY_RESERVE_ENABLED, DEFAULT_EMERGENCY_RESERVE_ENABLED
+            )
+            else SENSORS
+        )
     )
 
 

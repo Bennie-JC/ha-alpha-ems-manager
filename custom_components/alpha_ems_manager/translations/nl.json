@@ -533,6 +533,50 @@
             }
           }
         }
+      },
+      "emergency_reserve_reason": {
+        "state_attributes": {
+          "level": {
+            "name": "Risiconiveau"
+          },
+          "reason_code": {
+            "name": "Redencode"
+          },
+          "window_start": {
+            "name": "Begin venster"
+          },
+          "window_end": {
+            "name": "Einde venster"
+          }
+        }
+      },
+      "emergency_weather_warnings": {
+        "state_attributes": {
+          "warnings": {
+            "name": "Waarschuwingen"
+          }
+        }
+      },
+      "emergency_interruptions": {
+        "state_attributes": {
+          "interruptions": {
+            "name": "Onderbrekingen"
+          }
+        }
+      },
+      "emergency_next_change": {
+        "state_attributes": {
+          "next_percent": {
+            "name": "Volgende reserve"
+          }
+        }
+      },
+      "emergency_sources": {
+        "state_attributes": {
+          "sources": {
+            "name": "Bronnen"
+          }
+        }
       }
     }
   },
