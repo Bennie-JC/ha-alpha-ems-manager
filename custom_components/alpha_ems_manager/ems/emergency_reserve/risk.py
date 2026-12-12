@@ -1,0 +1,256 @@
+"""Risk-level model of the emergency reserve (pure, no I/O, injected ``now``).
+
+Levels (highest wins): announced > storm > elevated > winter > normal.
+Raising is immediate; lowering waits for the end of the risk window plus a
+minimum dwell. A stale source keeps counting for ``stale_factor`` times its
+``max_age`` and is then dropped with an explicit reason.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from .types import (
+    Interruption,
+    RiskAssessment,
+    RiskLevel,
+    SourceReport,
+    SourceStatus,
+    WarningLevel,
+    WeatherWarning,
+)
+
+#: Phenomena that can take the grid down (matched as lower-case substrings).
+RISK_PHENOMENA: tuple[str, ...] = ("wind", "storm", "thunderstorm", "ice")
+
+
+@dataclass(frozen=True)
+class RiskConfig:
+    """Thresholds of the risk model (defaults, all configurable)."""
+
+    lookahead: timedelta = timedelta(hours=48)
+    warning_lookahead: timedelta = timedelta(hours=12)
+    default_duration: timedelta = timedelta(hours=4)
+    winter_threshold_c: float = 5.0
+    min_dwell: timedelta = timedelta(hours=2)
+    stale_factor: float = 2.0
+
+
+@dataclass(frozen=True)
+class _Candidate:
+    level: RiskLevel
+    code: str
+    reason: str
+    source_id: str | None
+    start: datetime | None = None
+    end: datetime | None = None
+    duration: timedelta | None = None
+
+
+def _fmt(moment: datetime | None) -> str:
+    return "unknown" if moment is None else moment.strftime("%Y-%m-%d %H:%M")
+
+
+def _is_risk_phenomenon(phenomenon: str) -> bool:
+    name = phenomenon.lower()
+    return any(key in name for key in RISK_PHENOMENA)
+
+
+def _interruption_window(
+    item: Interruption, config: RiskConfig
+) -> tuple[datetime, datetime, timedelta, bool]:
+    """Return start, end, duration and whether the default duration was used."""
+    if item.end is not None:
+        return item.start, item.end, item.end - item.start, False
+    if item.expected_duration is not None:
+        duration = item.expected_duration
+        return item.start, item.start + duration, duration, False
+    duration = config.default_duration
+    return item.start, item.start + duration, duration, True
+
+
+def _interruption_candidate(
+    item: Interruption, now: datetime, config: RiskConfig
+) -> _Candidate | None:
+    start, end, duration, defaulted = _interruption_window(item, config)
+    if end <= now:
+        return None
+    ongoing = start <= now
+    if not ongoing and start - now > config.lookahead:
+        return None
+    if ongoing and not item.planned:
+        level, code = RiskLevel.ELEVATED, "unplanned_outage"
+        kind = "ongoing unplanned outage"
+    else:
+        level, code = RiskLevel.ANNOUNCED, "interruption"
+        kind = "ongoing interruption" if ongoing else "announced interruption"
+    reason = f"{kind} from {item.source_id}, window {_fmt(start)} to {_fmt(end)}"
+    if defaulted:
+        reason += f" (end unknown, default duration {duration} used)"
+    return _Candidate(
+        level, f"{code}:{item.source_id}", reason, item.source_id, start, end, duration
+    )
+
+
+def _warning_candidate(
+    item: WeatherWarning, source_id: str, now: datetime, config: RiskConfig
+) -> _Candidate | None:
+    if not _is_risk_phenomenon(item.phenomenon):
+        return None
+    if item.valid_to is not None and item.valid_to <= now:
+        return None
+    if item.valid_from - now > config.warning_lookahead:
+        return None
+    level = RiskLevel.STORM if item.level >= WarningLevel.ORANGE else RiskLevel.ELEVATED
+    colour = WarningLevel(item.level).name.lower()
+    reason = (
+        f"{colour} {item.phenomenon} warning from {source_id}, "
+        f"window {_fmt(item.valid_from)} to {_fmt(item.valid_to)}"
+    )
+    duration = None if item.valid_to is None else item.valid_to - item.valid_from
+    return _Candidate(
+        level,
+        f"warning_{colour}:{source_id}",
+        reason,
+        source_id,
+        item.valid_from,
+        item.valid_to,
+        duration,
+    )
+
+
+def _season(temps: Sequence[float] | None, config: RiskConfig) -> _Candidate:
+    if temps:
+        mean = sum(temps) / len(temps)
+        if mean < config.winter_threshold_c:
+            return _Candidate(
+                RiskLevel.WINTER,
+                "winter",
+                (
+                    f"mean outdoor forecast {mean:.1f} C below "
+                    f"{config.winter_threshold_c:.1f} C"
+                ),
+                None,
+            )
+    return _Candidate(RiskLevel.NORMAL, "normal", "no elevated risk", None)
+
+
+def _source_state(report: SourceReport, now: datetime, config: RiskConfig) -> str:
+    """Return ``ignore``, ``use`` or ``expired`` for one report."""
+    if report.status is SourceStatus.NOT_CONFIGURED:
+        return "ignore"
+    if report.status is SourceStatus.OK and report.is_fresh(now):
+        return "use"
+    if report.fetched_at is None:
+        return "expired"
+    if now - report.fetched_at <= report.max_age * config.stale_factor:
+        return "use"
+    return "expired"
+
+
+def assess_risk(
+    now: datetime,
+    reports: Sequence[SourceReport],
+    outdoor_temp_forecast_c: Sequence[float] | None,
+    previous: RiskAssessment | None,
+    config: RiskConfig | None = None,
+) -> RiskAssessment:
+    """Assess the outage risk at ``now``.
+
+    ``outdoor_temp_forecast_c`` holds the forecast outdoor temperatures of the
+    next 24 h. An unplanned outage that is ongoing counts as ``elevated``; a
+    planned interruption, or one that starts within the look-ahead, as
+    ``announced``.
+    """
+    config = config or RiskConfig()
+    candidates: list[_Candidate] = []
+    expired: list[str] = []
+    for report in reports:
+        state = _source_state(report, now, config)
+        if state == "ignore":
+            continue
+        if state == "expired":
+            expired.append(report.source_id)
+            continue
+        for interruption in report.interruptions:
+            cand = _interruption_candidate(interruption, now, config)
+            if cand:
+                candidates.append(cand)
+        for warning in report.warnings:
+            cand = _warning_candidate(warning, report.source_id, now, config)
+            if cand:
+                candidates.append(cand)
+
+    season = _season(outdoor_temp_forecast_c, config)
+    best = max(candidates, key=lambda c: c.level, default=None)
+    if best is None or best.level < season.level:
+        best = season
+    stale_note = ""
+    if expired:
+        names = ", ".join(sorted(expired))
+        stale_note = f"; source stale or unavailable beyond grace: {names}"
+        if best is season:
+            best = _Candidate(
+                season.level,
+                f"stale_source:{expired[0] if len(expired) == 1 else 'multiple'}",
+                season.reason + stale_note,
+                None,
+            )
+        else:
+            best = _Candidate(
+                best.level,
+                best.code,
+                best.reason + stale_note,
+                best.source_id,
+                best.start,
+                best.end,
+                best.duration,
+            )
+
+    return _apply_hysteresis(now, best, previous, expired, config)
+
+
+def _make(cand: _Candidate, since: datetime) -> RiskAssessment:
+    return RiskAssessment(
+        level=cand.level,
+        reason_code=cand.code,
+        reason=cand.reason,
+        window_start=cand.start,
+        window_end=cand.end,
+        expected_duration=cand.duration,
+        since=since,
+    )
+
+
+def _apply_hysteresis(
+    now: datetime,
+    cand: _Candidate,
+    previous: RiskAssessment | None,
+    expired: list[str],
+    config: RiskConfig,
+) -> RiskAssessment:
+    if previous is None or cand.level > previous.level:
+        return _make(cand, now)
+    if cand.level == previous.level:
+        return _make(cand, previous.since)
+    # Candidate is lower: hold unless the cause source expired, or the window
+    # has ended and the level has been stable for the minimum dwell.
+    cause = previous.reason_code.partition(":")[2]
+    if cause and cause in expired:
+        return _make(cand, now)
+    window_over = previous.window_end is None or now >= previous.window_end
+    dwelled = now - previous.since >= config.min_dwell
+    if window_over and dwelled:
+        return _make(cand, now)
+    base = previous.reason.partition("; holding")[0]
+    return RiskAssessment(
+        level=previous.level,
+        reason_code=previous.reason_code,
+        reason=f"{base}; holding until window end and minimum dwell passed",
+        window_start=previous.window_start,
+        window_end=previous.window_end,
+        expected_duration=previous.expected_duration,
+        since=previous.since,
+    )
