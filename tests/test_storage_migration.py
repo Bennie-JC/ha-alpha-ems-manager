@@ -162,9 +162,26 @@ def test_migration_module_is_not_wired_into_the_integration() -> None:
         "is_failed",
         "VERIFY_TOLERANCE",
     )
-    users = [
-        p.name for p in root.rglob("*.py") if any(n in p.read_text() for n in names)
-    ]
+    # #592: storage_reader.py may import and call the read-only marker predicates
+    # (it only checks the marker and never runs a step). Nothing else is allowed:
+    # once that one import and the two predicate names are removed, the reader
+    # must reference no migration name at all.
+    reader_import = "from .storage_migration import is_failed, is_verified"
+    reader_ok = {"is_verified", "is_failed"}
+
+    def _uses(path: pathlib.Path) -> bool:
+        text = path.read_text()
+        check = names
+        if path.name == "storage_reader.py":
+            text = text.replace(reader_import, "")
+            check = tuple(
+                n for n in names if n not in reader_ok and n != "storage_migration"
+            )
+            if "storage_migration" in text:
+                return True
+        return any(n in text for n in check)
+
+    users = [p.name for p in root.rglob("*.py") if _uses(p)]
     assert users == ["storage_migration.py"]
 
 

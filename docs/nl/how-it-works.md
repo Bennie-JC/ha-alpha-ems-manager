@@ -133,13 +133,13 @@ Dit uur:    NIET het goedkoopste van de dag
 
 **Beslissing:** Alpha EMS koopt tóch, nu.
 
-**Wat je ziet:** `safety_buy`.
+**Wat je ziet:** `charge`.
 
 > Alpha EMS koopt hier niet omdat dit het goedkoopste kwartier is, maar omdat de
 > batterij anders later niet genoeg reserve kan houden.
 
 **Dit is het voorbeeld dat je moet onthouden.** Zie je een aankoop op een duur moment,
-kijk dan eerst of het een safety buy is voordat je het als storing meldt. Voor deze
+kijk dan eerst of het een aankoop voor de reserve is voordat je het als storing meldt. Voor deze
 aankoop gelden geen prijsdrempels — een reserve die niet gehaald wordt is geen bedrag
 waar je tegen kunt afwegen.
 

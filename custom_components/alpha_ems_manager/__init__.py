@@ -123,7 +123,7 @@ def _migrate_2_1_to_2_2(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
 
 
 def _migrate_2_2_to_2_3(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
-    """Rewrite a stored ``legacy_dp`` steering to ``ems_lp``; nothing else changes."""
+    """Rewrite the former default steering option to ``ems_lp``; nothing else."""
     options = dict(entry.options)
     # The only place that still names the retired value.
     if options.get(CONF_STEERING) == "legacy_dp":

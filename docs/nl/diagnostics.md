@@ -55,7 +55,6 @@ Per campagne staat de opsplitsing naar reden:
 
 | Veld | Betekenis |
 |---|---|
-| `safety_buy_ac_kwh` | Verplicht om de reserve te halen — geen prijsdrempel |
 | `coverage_buy_ac_kwh` | Je huis verbruikt het later toch; nu goedkoper |
 | `economic_buy_ac_kwh` | Een handel die Alpha EMS zelf koos |
 
