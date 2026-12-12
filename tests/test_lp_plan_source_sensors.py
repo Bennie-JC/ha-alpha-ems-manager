@@ -18,6 +18,7 @@ from custom_components.alpha_ems_manager.const import (
     ECONOMIC_EUR_PRECISION,
 )
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+from custom_components.alpha_ems_manager.economic_snapshot import EconomicInterval
 from custom_components.alpha_ems_manager.ems_plan_view import (
     LpPlanView,
     build_plan_view,
@@ -714,6 +715,44 @@ def _local_targets(first: int, last: int, intent: str, cid: str) -> dict:
     }
 
 
+class FakeLimits:
+    """The two conversions the projection needs, and nothing else."""
+
+    capacity_kwh = 20.0
+
+    def soc_for_energy(self, energy_kwh: float) -> float:
+        return energy_kwh / self.capacity_kwh * 100.0
+
+
+def interval(
+    index: int,
+    *,
+    start: float,
+    delta: float = 0.0,
+    service: float = 0.0,
+    action: str = "hold",
+    charge_ac: float = 0.0,
+    export: float = 0.0,
+) -> EconomicInterval:
+    """Return one solved interval with only the fields this feature reads."""
+    return EconomicInterval(
+        index=index,
+        action=action,
+        start_energy_dc_kwh=start,
+        battery_delta_dc_kwh=delta,
+        battery_charge_ac_kwh=charge_ac,
+        battery_discharge_ac_kwh=0.0,
+        grid_import_kwh=0.0,
+        grid_export_kwh=export,
+        pv_curtailed_kwh=0.0,
+        cost_eur=0.0,
+        import_price_eur_kwh=0.25,
+        export_price_eur_kwh=0.08,
+        run_start=False,
+        battery_state_service_dc_kwh=service,
+    )
+
+
 def _assert_all_utc(payload: dict, keys=INSTANT_KEYS) -> None:
     for key in keys:
         assert payload[key] is not None, key
@@ -722,8 +761,6 @@ def _assert_all_utc(payload: dict, keys=INSTANT_KEYS) -> None:
 
 def test_dp_projection_instants_are_utc_with_offset():
     from custom_components.alpha_ems_manager.coordinator import plan_projection
-
-    from .test_beta53_projections import FakeLimits, interval
 
     base = datetime(2030, 1, 10, 0, 0, tzinfo=LOCAL_TZ)
     intervals = (
@@ -753,8 +790,6 @@ def test_dp_projection_instants_are_utc_with_offset():
 
 def test_lp_projection_instants_are_utc_with_offset():
     from custom_components.alpha_ems_manager.ems_plan_view import lp_plan_projection
-
-    from .test_beta53_projections import FakeLimits
 
     anchor = datetime(2030, 1, 10, 0, 0, tzinfo=LOCAL_TZ)
     view = LpPlanView(

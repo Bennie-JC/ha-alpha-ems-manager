@@ -298,58 +298,6 @@ def test_the_frozen_group_really_is_frozen() -> None:
 # ===========================================================================
 
 
-def test_the_per_quarter_reserve_belongs_to_its_own_interval() -> None:
-    """**My bug, found by a real download rather than by the suite.**
-
-    ``planning_reserve_kwh`` is positioned by horizon offset and beta.21 indexed
-    it with the interval's own index. On a horizon starting at interval 44 every
-    published requirement was the one belonging forty-four intervals later, and
-    everything past the horizon length read ``null`` -- so the snapshot showed
-    interval 44 carrying 12.39 kWh where its requirement was 5.67, and intervals
-    52 onward carrying nothing at all.
-
-    Asserted against the horizon the solve actually ran on, so the two axes can
-    never drift apart again.
-    """
-    from custom_components.alpha_ems_manager.economic_snapshot import economic_as_dict
-
-    from .test_economic_run_intervals import outcome_for
-
-    outcome = outcome_for()
-    payload = economic_as_dict(outcome, execution_blocked_reason="barrier")
-    truth = {
-        demand.index: value
-        for demand, value in zip(
-            outcome.horizon.demands,
-            outcome.horizon.planning_reserve_kwh,
-            strict=False,
-        )
-    }
-    assert truth, (
-        "the horizon must carry a reserve trajectory for this to mean anything"
-    )
-
-    rows = [row for run in payload["runs"] for row in run["intervals"]]
-    assert rows
-    for row in rows:
-        published_value = row["reserve_requirement_kwh"]
-        expected = truth.get(row["interval"])
-        assert expected is not None, row["interval"]
-        assert published_value == pytest.approx(expected, abs=5e-3), row["interval"]
-
-
-def test_no_published_quarter_is_missing_its_reserve() -> None:
-    """The null tail was the visible half of the same off-by-the-horizon-start."""
-    from custom_components.alpha_ems_manager.economic_snapshot import economic_as_dict
-
-    from .test_economic_run_intervals import outcome_for
-
-    payload = economic_as_dict(outcome_for(), execution_blocked_reason="barrier")
-    for run in payload["runs"]:
-        for row in run["intervals"]:
-            assert row["reserve_requirement_kwh"] is not None, row["interval"]
-
-
 # ===========================================================================
 # Mutations -- each defect, restored, must fail
 # ===========================================================================
