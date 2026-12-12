@@ -749,6 +749,14 @@ DEFAULT_FEED_IN_FEE_EUR_KWH: Final = 0.0
 CONF_ENERGY_TAX_TABLE: Final = "energy_tax_table"
 DEFAULT_ENERGY_TAX_TABLE: Final = ""
 DEFAULT_TARIFF_RULES_FROM: Final = ""
+#: Opt-in supplier selection (economics page). Empty means off; nothing is
+#: stored until a supplier is chosen. ``CONF_USER_TERMS`` holds a ``UserTerms``
+#: dict with the user's confirmations and corrections.
+CONF_SUPPLIER_ID: Final = "supplier_id"
+CONF_CONTRACT_ID: Final = "contract_id"
+CONF_USER_TERMS: Final = "user_terms"
+DEFAULT_SUPPLIER_ID: Final = ""
+DEFAULT_CONTRACT_ID: Final = ""
 DEFAULT_ENERGY_TAX_EUR_KWH: Final = 0.0
 DEFAULT_EXPORT_TAX_REFUND_EUR_KWH: Final = 0.0
 
