@@ -1,6 +1,6 @@
 """Emergency reserve in the planning cycle (sources, risk, sizing, cost).
 
-No Home Assistant imports: ``hass`` is only handed to the sources. Every
+Home Assistant is only imported lazily, for the shared HTTP session. Every
 failure here is contained, so a broken source or a sizing error never breaks the
 planning cycle: the cycle then simply plans without an emergency floor.
 """
@@ -18,7 +18,12 @@ from ...const import (
     CONF_EMERGENCY_BACKUP_MAX_KW,
     CONF_EMERGENCY_CALENDAR_ENTITY,
     CONF_EMERGENCY_CRITICAL_LOAD_KW,
+    CONF_EMERGENCY_DSO,
     CONF_EMERGENCY_HAS_BACKUP,
+    CONF_EMERGENCY_KNMI_API_KEY,
+    CONF_EMERGENCY_LATITUDE,
+    CONF_EMERGENCY_LONGITUDE,
+    CONF_EMERGENCY_POSTCODE,
     CONF_EMERGENCY_RESERVE_ENABLED,
     CONF_EMERGENCY_TARGET_ANNOUNCED,
     CONF_EMERGENCY_TARGET_ELEVATED,
@@ -42,6 +47,8 @@ from .duration import backup_hours, expected_backup_load_kw
 from .risk import assess_risk
 from .sizing import size_reserve
 from .sources.calendar import CalendarSource
+from .sources.outages import GridOutageSource
+from .sources.weather_warnings import WeatherWarningsSource
 from .types import (
     EmergencyReserveSource,
     ReserveDecision,
@@ -122,19 +129,68 @@ def targets_from_options(options: Mapping[str, Any]) -> ReserveTargets:
     return targets
 
 
+def _text(value: Any) -> str | None:
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def _location(hass: Any, options: Mapping[str, Any]) -> tuple[float, float] | None:
+    """Latitude and longitude: the options, else the Home Assistant home."""
+    config = getattr(hass, "config", None)
+    lat = _number(options.get(CONF_EMERGENCY_LATITUDE), None)
+    lon = _number(options.get(CONF_EMERGENCY_LONGITUDE), None)
+    if lat is None:
+        lat = _number(getattr(config, "latitude", None), None)
+    if lon is None:
+        lon = _number(getattr(config, "longitude", None), None)
+    if lat is None or lon is None:
+        return None
+    return lat, lon
+
+
 def build_sources(
     hass: Any, options: Mapping[str, Any], session: Any
 ) -> list[EmergencyReserveSource]:
-    """The configured sources. The calendar now; weather and outage later.
+    """The configured sources: calendar, weather warnings and grid outages.
 
-    ``session`` is for the network sources added later; the calendar source
-    reads Home Assistant state only.
+    ``session`` is Home Assistant's shared aiohttp session. Without one the
+    network sources are left out. The weather source works without a KNMI key;
+    the outage source reports not_configured without a postcode and DSO.
     """
     sources: list[EmergencyReserveSource] = []
     entity = options.get(CONF_EMERGENCY_CALENDAR_ENTITY)
     if isinstance(entity, str) and entity.strip():
         sources.append(CalendarSource(hass, entity))
+    if session is None:
+        return sources
+    place = _location(hass, options)
+    if place is not None:
+        sources.append(
+            WeatherWarningsSource(
+                session,
+                place[0],
+                place[1],
+                _text(options.get(CONF_EMERGENCY_KNMI_API_KEY)),
+            )
+        )
+    sources.append(
+        GridOutageSource(
+            session,
+            _text(options.get(CONF_EMERGENCY_DSO)),
+            _text(options.get(CONF_EMERGENCY_POSTCODE)),
+        )
+    )
     return sources
+
+
+def _shared_session(hass: Any) -> Any:
+    """Home Assistant's shared aiohttp session, or None when unavailable."""
+    try:
+        from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+        return async_get_clientsession(hass)
+    except Exception:
+        _LOGGER.debug("Emergency reserve: no shared HTTP session", exc_info=True)
+        return None
 
 
 class SourceRefresher:
@@ -143,10 +199,10 @@ class SourceRefresher:
     def __init__(
         self,
         sources: Sequence[EmergencyReserveSource],
-        timeout_s: float = SOURCE_TIMEOUT_S,
+        timeout_s: float | None = None,
     ) -> None:
         self._sources = list(sources)
-        self._timeout_s = timeout_s
+        self._timeout_s = SOURCE_TIMEOUT_S if timeout_s is None else timeout_s
         self._cache: dict[str, SourceReport] = {}
 
     async def async_refresh(self, now: datetime) -> tuple[SourceReport, ...]:
@@ -209,9 +265,18 @@ class EmergencyReserveRuntime:
         self._starts: list[datetime] = []
 
     def _sources_for(self, hass: Any, options: Mapping[str, Any]) -> SourceRefresher:
-        key = (options.get(CONF_EMERGENCY_CALENDAR_ENTITY),)
+        key = (
+            options.get(CONF_EMERGENCY_CALENDAR_ENTITY),
+            options.get(CONF_EMERGENCY_KNMI_API_KEY),
+            options.get(CONF_EMERGENCY_LATITUDE),
+            options.get(CONF_EMERGENCY_LONGITUDE),
+            options.get(CONF_EMERGENCY_POSTCODE),
+            options.get(CONF_EMERGENCY_DSO),
+        )
         if self._refresher is None or key != self._key:
-            self._refresher = SourceRefresher(build_sources(hass, options, None))
+            self._refresher = SourceRefresher(
+                build_sources(hass, options, _shared_session(hass))
+            )
             self._key = key
         return self._refresher
 
