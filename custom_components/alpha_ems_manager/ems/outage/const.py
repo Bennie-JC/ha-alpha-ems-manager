@@ -99,6 +99,26 @@ DEFAULTS: Final[MappingProxyType[str, Any]] = MappingProxyType(
     }
 )
 
+# --- Protected categories ---------------------------------------------------
+# Always protected, never removable. The options form can only add categories
+# from OUTAGE_PROTECTED_OPTIONAL on top (CONF_OUTAGE_PROTECTED_EXTRA); a stored
+# extra category is never dropped again.
+OUTAGE_PROTECTED_BASE: Final = ("medical", "refrigeration", "network", "security")
+OUTAGE_PROTECTED_OPTIONAL: Final = ("water", "heating_safety", "garage", "pets")
+
+# --- Assumption ranges (min, max) for the options form ---------------------
+OUTAGE_ASSUMPTION_RANGES: Final[MappingProxyType[str, tuple[float, float]]] = (
+    MappingProxyType(
+        {
+            CONF_OUTAGE_PHASE_LIMIT_KW: (0.5, 25.0),
+            CONF_OUTAGE_VOLTAGE_THRESHOLD_V: (50.0, 230.0),
+            CONF_OUTAGE_DURATION_P50_HOURS: (0.5, 72.0),
+            CONF_OUTAGE_DURATION_P90_HOURS: (1.0, 240.0),
+            CONF_OUTAGE_MIN_DWELL_MINUTES: (1.0, 240.0),
+        }
+    )
+)
+
 # --- Detection source defaults (tunable, unconfirmed starting values) -------
 DEFAULT_DETECTION_MAX_AGE_S: Final = 120.0
 DEFAULT_OUTAGE_WORK_MODES: Final = ("backup", "off_grid", "ups", "eps")
