@@ -40,8 +40,9 @@ PLANNING_SENSORS: dict[str, dict[str, tuple[str, ...]]] = {
         ),
         "dp_only_attributes": ("requested_mode", "dp_provenance"),
     },
+    # The projection's ``reserve_floor_reason`` is published as ``reason``.
     "minimum_soc_forecast": {
-        "lp_attributes": ("plan_source", "basis"),
+        "lp_attributes": ("plan_source", "basis", "reason", "minutes_until"),
         "dp_only_attributes": ("requested_mode",),
     },
     "lp_plan_series": {
@@ -66,7 +67,9 @@ PLANNING_SENSORS: dict[str, dict[str, tuple[str, ...]]] = {
         ),
         "dp_only_attributes": ("requested_mode",),
     },
-    # The reserve is not plan-sourced: it publishes no plan_source at all.
+    # The reserve is not plan-sourced: it publishes no plan_source at all. Unlike
+    # the issue table, ``basis`` is not DP-only here: the reserve publishes its own
+    # (non-LP) basis, which the guard checks separately.
     "dynamic_battery_reserve": {
         "lp_attributes": (),
         "dp_only_attributes": ("plan_source",),

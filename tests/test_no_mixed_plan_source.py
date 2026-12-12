@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 from homeassistant.util import dt as dt_util
 
+from custom_components.alpha_ems_manager import coordinator as coordinator_module
 from custom_components.alpha_ems_manager import sensor as sensor_module
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 from custom_components.alpha_ems_manager.ems_plan_view import LpPlanView
@@ -37,7 +38,9 @@ LP_BASES = {"lp_plan", "lp_ledger"}
 # A sentinel number as a whole token (never a substring of another number).
 SENTINEL = re.compile(rf"(?<![\d.])({DP_KWH}|{DP_PRICE})(?![\d])|{DP_TEXT}")
 STEPS = 100
-# Known gap, reported with the PR: economic_value still publishes the DP summary's
+# Known gap (DP-removal follow-up, tracking issue number to be confirmed by the
+# manager; see #638 onward). Reported with the PR: economic_value still publishes
+# the DP summary's
 # nested ``today_accounting`` block verbatim under ems_lp (the DP outcome is computed
 # every refresh), so its four realised figures differ from the LP flat attributes.
 # Only that block is excluded from the sentinel scan; every flat field is scanned.
@@ -117,11 +120,10 @@ def _lp_coordinator():
     coord.data = {"battery_plan": _dp_battery_plan()}
     coord.battery_plan = _dp_battery_plan()
     coord.economic_blocked_reason = "none"
-    coord.plan_projection.return_value = {
-        "reserve_floor_reached_at": (ANCHOR + timedelta(hours=3)).isoformat(),
-        "minutes_until_reserve_floor": 175,
-        "reserve_floor_reason": None,
-    }
+    # The real coordinator method (LP branch) runs against the fake's LP view.
+    coord.plan_projection.side_effect = lambda now=None: (
+        AlphaEmsCoordinator.plan_projection(coord, now)
+    )
     coord.insight = SimpleNamespace(
         net_today=SimpleNamespace(
             import_saving_eur=1.2, export_gain_eur=0.8, realized_eur=1.9
@@ -174,7 +176,9 @@ def check_sensor(key: str, coord) -> None:
     spec = PLANNING_SENSORS[key]
     attrs = _description(key).attributes_fn(coord)
     if key in NO_PLAN_SOURCE:
+        # The reserve legitimately publishes its own ``basis``, never an LP one.
         assert "plan_source" not in attrs, key
+        assert attrs.get("basis") not in LP_BASES, key
     else:
         assert attrs.get("plan_source") == "lp", (key, attrs.get("plan_source"))
         assert attrs.get("basis") in LP_BASES, (key, attrs.get("basis"))
@@ -254,15 +258,75 @@ def test_mutation_economic_value_reads_a_dp_ledger(clock, monkeypatch):
         check_sensor("economic_value", _lp_coordinator())
 
 
-def test_mutation_projection_returns_a_dp_branch(clock):
-    coord = _lp_coordinator()
-    coord.plan_projection.return_value = {
-        "reserve_floor_reached_at": None,
-        "minutes_until_reserve_floor": DP_KWH,
-        "reserve_floor_reason": DP_TEXT,
-    }
+def test_mutation_projection_returns_a_dp_branch(clock, monkeypatch):
+    """The real coordinator.plan_projection method returns a DP-sourced result."""
+    monkeypatch.setattr(
+        coordinator_module,
+        "lp_plan_projection",
+        lambda *a, **k: {
+            "reserve_floor_reached_at": None,
+            "minutes_until_reserve_floor": DP_KWH,
+            "reserve_floor_reason": DP_TEXT,
+        },
+    )
     with pytest.raises(AssertionError):
-        check_sensor("minimum_soc_forecast", coord)
+        check_sensor("minimum_soc_forecast", _lp_coordinator())
+
+
+def _dp_outcome():
+    return SimpleNamespace(
+        available=True,
+        capability_action=DP_TEXT,
+        planned_kwh=DP_KWH,
+        desired=SimpleNamespace(intervals=()),
+    )
+
+
+def test_lp_sensors_do_not_consult_the_dp_read_paths(clock, monkeypatch):
+    """No LP sensor calls ``_next_planned_run``; a DP outcome is fetched but unused."""
+
+    def boom(*_a, **_k):
+        raise AssertionError("a DP read path was consulted under ems_lp")
+
+    monkeypatch.setattr(sensor_module, "_next_planned_run", boom)
+    monkeypatch.setattr(sensor_module, "_economic_outcome", lambda _c: _dp_outcome())
+    _all(_lp_coordinator())
+
+
+def test_mutation_next_planned_run_is_read_again(clock, monkeypatch):
+    """A later edit that reads the DP run into next_planned_action is caught."""
+    monkeypatch.setattr(
+        sensor_module, "_next_planned_run", lambda _c: (None, _dp_target())
+    )
+    monkeypatch.setattr(
+        sensor_module,
+        "_lp_next_target",
+        lambda c, _v: sensor_module._next_planned_run(c)[1],
+    )
+    with pytest.raises(AssertionError):
+        check_sensor("next_planned_action", _lp_coordinator())
+
+
+def test_mutation_economic_outcome_gate_is_read_again(clock, monkeypatch):
+    """A later edit that feeds the DP outcome into economic_action is caught."""
+    monkeypatch.setattr(sensor_module, "_economic_outcome", lambda _c: _dp_outcome())
+    monkeypatch.setattr(
+        sensor_module,
+        "_executing_view",
+        lambda c: {"planned_kwh": sensor_module._economic_outcome(c).planned_kwh},
+    )
+    with pytest.raises(AssertionError):
+        check_sensor("economic_action", _lp_coordinator())
+
+
+def test_known_gap_economic_value_today_accounting_is_still_dp(clock):
+    """Pins the carve-out: fails once the DP block is gone, forcing its removal.
+
+    When economic_value stops publishing the DP ``today_accounting`` block under
+    the LP, delete this test and ``KNOWN_DP_BLOCKS``.
+    """
+    attrs = _description("economic_value").attributes_fn(_lp_coordinator())
+    assert SENTINEL.search(json.dumps(attrs["today_accounting"], default=str))
 
 
 def test_mutation_plan_meta_forced_to_dp(clock, monkeypatch):
