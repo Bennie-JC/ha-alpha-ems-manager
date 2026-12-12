@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
+import re
+from datetime import UTC, date, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -535,6 +536,278 @@ def test_the_battery_sensor_vocabulary_is_unchanged():
     assert BATTERY_ACTION_OPTIONS == ("hold", "charge", "discharge")
     power = _description("battery_planned_power")
     assert power.native_unit_of_measurement == "kW"
+
+
+# ---- LP house-load series on expected_house_load_today/tomorrow (#542) ----
+
+
+def _load_coord(view, *, source="lp"):
+    coord = fake_coordinator(source=source, view=view)
+    coord.today_forecast = SimpleNamespace(
+        forecast_total_kwh=12.3,
+        actual_so_far_kwh=1.0,
+        forecast_remaining_kwh=11.3,
+        adapted=False,
+        adaptation_ratio=1.0,
+    )
+    coord.tomorrow_forecast = SimpleNamespace(
+        available=True,
+        total_kwh=14.5,
+        source_days=5,
+        day_type="weekday",
+        day_type_pooled=False,
+        windows_used=(),
+        interval_count=96,
+    )
+    coord.confidence = None
+    coord.ev_configured = False
+    coord.data = {
+        "today_baseline": SimpleNamespace(
+            available=True, source_days=5, day_type="weekday", interval_count=96
+        )
+    }
+    return coord
+
+
+def _load_view(anchor: datetime, steps: int, tz) -> LpPlanView:
+    base = make_view(anchor)
+    return LpPlanView(
+        anchor=anchor,
+        step_h=0.25,
+        plan=SimpleNamespace(steps=()),
+        import_price=(0.3,) * steps,
+        export_price=(0.05,) * steps,
+        load_kwh=tuple(0.1 + 0.001 * i for i in range(steps)),
+        pv_kwh=(0.0,) * steps,
+        soc0_kwh=base.soc0_kwh,
+    )
+
+
+@pytest.fixture
+def local_clock(monkeypatch):
+    """A fixed local 'now' of 2030-01-10 11:00 in a +1 zone."""
+    from homeassistant.util import dt as dt_util
+
+    tz = dt_util.get_time_zone("Europe/Amsterdam")
+    original = dt_util.get_default_time_zone()
+    dt_util.set_default_time_zone(tz)
+    now = datetime(2030, 1, 10, 11, 0, tzinfo=tz)
+    monkeypatch.setattr(dt_util, "now", lambda *a, **k: now)
+    yield tz, now
+    dt_util.set_default_time_zone(original)
+
+
+def test_load_series_today_counts_the_remaining_local_quarters(local_clock):
+    tz, now = local_clock
+    view = _load_view(now.astimezone(UTC), 96 + 52, tz)
+    attrs = sensor_module._today_attributes(_load_coord(view))
+    # From 11:00 to local midnight: 52 quarters.
+    assert len(attrs["lp_house_load_kw"]) == 52
+    assert attrs["lp_house_load_total_kwh"] == pytest.approx(
+        sum(view.load_kwh[:52]), abs=0.001
+    )
+    assert attrs["lp_house_load_kw"][0] == round(view.load_kwh[0] / 0.25, 3)
+    assert attrs["plan_source"] == "lp"
+    assert attrs["basis"] == "lp_plan"
+
+
+def test_load_series_tomorrow_is_the_whole_next_day(local_clock):
+    tz, now = local_clock
+    view = _load_view(now.astimezone(UTC), 52 + 96, tz)
+    attrs = sensor_module._tomorrow_attributes(_load_coord(view))
+    assert len(attrs["lp_house_load_kw"]) == 96
+    assert attrs["lp_house_load_total_kwh"] == pytest.approx(
+        sum(view.load_kwh[52:]), abs=0.001
+    )
+
+
+def test_load_series_tomorrow_is_partial_when_the_horizon_ends(local_clock):
+    tz, now = local_clock
+    view = _load_view(now.astimezone(UTC), 52 + 40, tz)
+    attrs = sensor_module._tomorrow_attributes(_load_coord(view))
+    assert len(attrs["lp_house_load_kw"]) == 40
+
+
+def test_load_series_follows_local_dates_on_a_dst_day(monkeypatch):
+    from homeassistant.util import dt as dt_util
+
+    tz = dt_util.get_time_zone("Europe/Amsterdam")
+    original = dt_util.get_default_time_zone()
+    dt_util.set_default_time_zone(tz)
+    try:
+        # 2030-03-31 is the spring-forward day: 92 local quarters.
+        now = datetime(2030, 3, 31, 0, 0, tzinfo=tz)
+        monkeypatch.setattr(dt_util, "now", lambda *a, **k: now)
+        view = _load_view(now.astimezone(UTC), 92 + 96, tz)
+        attrs = sensor_module._today_attributes(_load_coord(view))
+        assert len(attrs["lp_house_load_kw"]) == 92
+        tomorrow = sensor_module._tomorrow_attributes(_load_coord(view))
+        assert len(tomorrow["lp_house_load_kw"]) == 96
+    finally:
+        dt_util.set_default_time_zone(original)
+
+
+def test_state_stays_the_legacy_forecast_under_lp(local_clock):
+    _tz, now = local_clock
+    coord = _load_coord(_load_view(now.astimezone(UTC), 148, _tz))
+    assert sensor_module._today_value(coord) == 12.3
+    assert sensor_module._tomorrow_value(coord) == 14.5
+
+
+def test_load_attributes_are_absent_without_an_lp_view(local_clock):
+    coord = _load_coord(None, source="dp")
+    for attrs in (
+        sensor_module._today_attributes(coord),
+        sensor_module._tomorrow_attributes(coord),
+    ):
+        assert not any(k.startswith("lp_") for k in attrs)
+        assert "plan_source" not in attrs
+        assert "basis" not in attrs
+    assert "forecast_total_kwh" in sensor_module._today_attributes(coord)
+
+
+def test_load_series_is_unrecorded_on_both_sensors():
+    from custom_components.alpha_ems_manager.const import (
+        SENSOR_EXPECTED_LOAD_TODAY,
+        SENSOR_EXPECTED_LOAD_TOMORROW,
+    )
+
+    assert "lp_house_load_kw" in sensor_module.UNRECORDED_ATTRIBUTES
+    by_key = {d.key: d for d in sensor_module.SENSORS}
+    assert by_key[SENSOR_EXPECTED_LOAD_TODAY].unrecorded is True
+    assert by_key[SENSOR_EXPECTED_LOAD_TOMORROW].unrecorded is True
+
+
+# ---------------------------------------------------------------------------
+# One instant format across the planning sensors (#543)
+# ---------------------------------------------------------------------------
+
+UTC_INSTANT = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?\+00:00$")
+LOCAL_TZ = timezone(timedelta(hours=2))
+INSTANT_KEYS = (
+    "next_charge_projection_at",
+    "next_charge_projection_end_at",
+    "next_export_projection_at",
+    "next_export_projection_end_at",
+    "next_grid_purchase_at",
+    "next_grid_purchase_end_at",
+    "reserve_floor_reached_at",
+)
+
+
+def _local_targets(first: int, last: int, intent: str, cid: str) -> dict:
+    """Campaign rows whose instants carry a +02:00 offset (the solver's zone)."""
+    base = datetime(2030, 1, 10, 0, 0, tzinfo=LOCAL_TZ)
+    rows = [
+        {
+            "start": (base + timedelta(minutes=15 * i)).isoformat(),
+            "end": (base + timedelta(minutes=15 * (i + 1))).isoformat(),
+            "not_executable": None,
+        }
+        for i in range(first, last + 1)
+    ]
+    return {
+        "campaign_id": cid,
+        "intent": intent,
+        "window_start": rows[0]["start"],
+        "quarter_schedule": rows,
+    }
+
+
+def _assert_all_utc(payload: dict, keys=INSTANT_KEYS) -> None:
+    for key in keys:
+        assert payload[key] is not None, key
+        assert UTC_INSTANT.match(payload[key]), (key, payload[key])
+
+
+def test_dp_projection_instants_are_utc_with_offset():
+    from custom_components.alpha_ems_manager.coordinator import plan_projection
+
+    from .test_beta53_projections import FakeLimits, interval
+
+    base = datetime(2030, 1, 10, 0, 0, tzinfo=LOCAL_TZ)
+    intervals = (
+        interval(0, start=7.0, delta=-3.0),
+        interval(1, start=4.0, delta=-3.0),
+        interval(2, start=2.0, delta=2.0, action="charge", charge_ac=2.0),
+        interval(3, start=3.0, delta=-0.5),
+    )
+    targets = (
+        _local_targets(2, 2, "grid_charge", "c1"),
+        _local_targets(3, 3, "net_export", "e1"),
+    )
+    payload = plan_projection(
+        intervals=intervals,
+        plan_end_energy_dc_kwh=2.5,
+        floor_energy_kwh=3.0,
+        limits=FakeLimits(),
+        targets=targets,
+        moment=lambda i: base + timedelta(minutes=15 * i),
+        now=base,
+    )
+    keys = tuple(k for k in INSTANT_KEYS if "grid_purchase" not in k)
+    _assert_all_utc(payload, keys)
+    # 00:30 at +02:00 is 22:30 UTC on the previous day.
+    assert payload["next_charge_projection_at"] == "2030-01-09T22:30:00+00:00"
+
+
+def test_lp_projection_instants_are_utc_with_offset():
+    from custom_components.alpha_ems_manager.ems_plan_view import lp_plan_projection
+
+    from .test_beta53_projections import FakeLimits
+
+    anchor = datetime(2030, 1, 10, 0, 0, tzinfo=LOCAL_TZ)
+    view = LpPlanView(
+        anchor=anchor,
+        step_h=0.25,
+        plan=SimpleNamespace(
+            steps=tuple(
+                SimpleNamespace(step=i, import_kwh=0.0, export_kwh=0.0, soc_kwh=s)
+                for i, s in enumerate((6.0, 4.0, 2.0, 5.0))
+            )
+        ),
+        import_price=(),
+        export_price=(),
+        load_kwh=(),
+        pv_kwh=(),
+        soc0_kwh=8.0,
+    )
+    targets = (
+        _local_targets(3, 3, "grid_charge", "c1"),
+        _local_targets(1, 1, "net_export", "e1"),
+    )
+    purchase = ((anchor + timedelta(minutes=45), anchor + timedelta(minutes=60)),)
+    payload = lp_plan_projection(
+        view, targets, FakeLimits(), 3.0, anchor, purchase_blocks=purchase
+    )
+    _assert_all_utc(payload)
+
+
+def test_next_planned_action_starts_at_matches_the_projection_instant():
+    start = datetime(2030, 1, 10, 2, 0, tzinfo=LOCAL_TZ)
+    end = start + timedelta(minutes=30)
+    coord = fake_coordinator(
+        source="lp", view=make_view(), targets=[lp_charge_target(start, end)]
+    )
+    attrs = sensor_module._next_planned_action_attributes(coord)
+    assert UTC_INSTANT.match(attrs["starts_at"]), attrs["starts_at"]
+    assert UTC_INSTANT.match(attrs["ends_at"]), attrs["ends_at"]
+    assert attrs["starts_at"] == "2030-01-10T00:00:00+00:00"
+    # The campaign's projection instant goes through the same helper.
+    from custom_components.alpha_ems_manager.ems_plan_view import iso_utc
+
+    assert attrs["starts_at"] == iso_utc(start)
+
+
+def test_iso_utc_handles_none_naive_and_foreign_offsets():
+    from custom_components.alpha_ems_manager.ems_plan_view import iso_utc
+
+    assert iso_utc(None) is None
+    assert iso_utc(datetime(2030, 1, 1, 1, 0)) == "2030-01-01T01:00:00+00:00"
+    assert (
+        iso_utc(datetime(2030, 1, 1, 1, 0, tzinfo=LOCAL_TZ))
+        == "2029-12-31T23:00:00+00:00"
+    )
 
 
 # --- economic_action under the LP (#534) ------------------------------------

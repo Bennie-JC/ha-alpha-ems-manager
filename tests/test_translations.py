@@ -106,6 +106,8 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         # the form says so rather than implying this switch is sufficient.
         "grid_charge_budget_kwh",
         "control_execution_enabled",
+        # Dry run: the send site logs the command list instead of writing.
+        "dry_run",
         # Who steers (planner choice), separate from the control mode.
         "steering",
         "horizon_extended_enabled",
@@ -221,7 +223,7 @@ OPTIONS_ERRORS = (
     "invalid_price_source_order",
 )
 
-ABORTS = ("frank_not_configured", "solcast_not_configured")
+ABORTS = ("solcast_not_configured",)
 
 
 async def bundle(hass: HomeAssistant, language: str, category: str) -> dict[str, str]:

@@ -22,6 +22,11 @@ ALL_ENTITY_IDS = (
     "sensor.alpha_ems_lp_plan_series",  # #530
     "sensor.alpha_ems_import_price",  # #551
     "sensor.alpha_ems_export_price",  # #551
+    "sensor.alpha_ems_house_load_power",  # #553
+    "sensor.alpha_ems_solar_power",  # #553
+    "sensor.alpha_ems_grid_power",  # #553
+    "sensor.alpha_ems_battery_power",  # #553
+    "sensor.alpha_ems_battery_soc",  # #553
     "sensor.alpha_ems_economic_value",
     "sensor.alpha_ems_control_state",
     # beta.42 adds three: the investment return, and the two campaign lifecycle
@@ -42,5 +47,6 @@ ALL_ENTITY_IDS = (
     "sensor.alpha_ems_start_advice",
     "sensor.alpha_ems_throughput_today",
     "sensor.alpha_ems_equivalent_cycles_today",
+    "binary_sensor.alpha_ems_problem",  # #554
     "select.alpha_ems_control_mode",
 )

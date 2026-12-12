@@ -128,7 +128,9 @@ from .const import (
     PRICE_SENSOR_PRECISION,
     SENSOR_BATTERY_OWNER,
     SENSOR_BATTERY_PLANNED_POWER,
+    SENSOR_BATTERY_POWER,
     SENSOR_BATTERY_ROI,
+    SENSOR_BATTERY_SOC,
     SENSOR_BATTERY_USABLE_ENERGY,
     SENSOR_CONTROL_STATE,
     SENSOR_DYNAMIC_RESERVE,
@@ -139,6 +141,8 @@ from .const import (
     SENSOR_EXPORT_PRICE,
     SENSOR_FORECAST_ERROR_WINDOW,
     SENSOR_FORECAST_ERROR_YESTERDAY,
+    SENSOR_GRID_POWER,
+    SENSOR_HOUSE_LOAD_POWER,
     SENSOR_IMPORT_PRICE,
     SENSOR_LEARNING_CONFIDENCE,
     SENSOR_LEARNING_DAYS,
@@ -157,6 +161,7 @@ from .const import (
     SENSOR_NG_SOLVE_TIME,
     SENSOR_NG_START_ADVICE_TIME,
     SENSOR_NG_THROUGHPUT_TODAY,
+    SENSOR_SOLAR_POWER,
 )
 from .coordinator import AlphaEmsCoordinator, grid_purchase_blocks
 from .economic import (
@@ -180,6 +185,7 @@ from .ems_plan_view import (
     PLAN_SOURCE_DP,
     PLAN_SOURCE_LP,
     LpPlanView,
+    iso_utc,
     lp_series_rows,
 )
 from .plan import BatteryPlan
@@ -363,6 +369,32 @@ def _today_value(coordinator: AlphaEmsCoordinator) -> float | None:
     return _round(forecast.forecast_total_kwh)
 
 
+def _lp_load_attributes(
+    coordinator: AlphaEmsCoordinator, day_offset: int
+) -> dict[str, Any]:
+    """Return the LP house-load series of one local day, empty without an LP view.
+
+    The sensor state stays the legacy forecast total; these ``lp_`` attributes are
+    the load the LP planned on (#542). The day is a local date, so a DST day
+    yields 92 or 100 quarters, and today starts at the plan anchor.
+    """
+    view = coordinator.lp_plan_view()
+    if view is None:
+        return {}
+    day = dt_util.now().date() + timedelta(days=day_offset)
+    step = timedelta(hours=view.step_h)
+    energy = [
+        kwh
+        for k, kwh in enumerate(view.load_kwh)
+        if dt_util.as_local(view.anchor + step * k).date() == day
+    ]
+    return {
+        "lp_house_load_kw": [round(kwh / view.step_h, 3) for kwh in energy],
+        "lp_house_load_total_kwh": round(sum(energy), 3),
+        **_plan_meta(coordinator),
+    }
+
+
 def _today_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Return the small attribute set for today's forecast."""
     forecast = coordinator.today_forecast
@@ -399,6 +431,7 @@ def _today_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         "adaptation_ratio": round(forecast.adaptation_ratio, 3),
         "day_type": baseline.day_type,
         "intervals_today": baseline.interval_count,
+        **_lp_load_attributes(coordinator, 0),
     }
 
 
@@ -433,6 +466,7 @@ def _tomorrow_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         "confidence_percent": (
             None if confidence is None else round(confidence.percent, 1)
         ),
+        **_lp_load_attributes(coordinator, 1),
     }
 
 
@@ -1058,8 +1092,8 @@ def _lp_next_action(
             - view.import_price[index] * row.import_kwh
         )
     return action, {
-        "starts_at": start.isoformat(),
-        "ends_at": end.isoformat(),
+        "starts_at": iso_utc(start),
+        "ends_at": iso_utc(end),
         "planned_kwh": _round(target.get("battery_target_kwh"), BATTERY_KWH_PRECISION),
         "price_eur_kwh": price,
         "expected_value_eur": _round(value, ECONOMIC_EUR_PRECISION),
@@ -1214,6 +1248,59 @@ def _import_price_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]
 
 def _export_price_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     return _price_attributes(coordinator, _EXPORT_COL)
+
+
+def _kw(watts: float | None) -> float | None:
+    return None if watts is None else round(watts / 1000, 3)
+
+
+def _net_kw(positive_w: float | None, negative_w: float | None) -> float | None:
+    """Return ``positive - negative`` in kW; unknown if either side is unknown."""
+    if positive_w is None or negative_w is None:
+        return None
+    return _kw(positive_w - negative_w)
+
+
+#: Sign convention of the measured mirror sensors (#553), in words.
+_GRID_SIGN = "positive = importing from the grid, negative = exporting to the grid"
+_BATTERY_SIGN = "positive = charging the battery, negative = discharging the battery"
+_UNSIGNED_SIGN = "always zero or positive; no sign convention applies"
+
+
+def _house_load_power_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    return _kw(coordinator.read_flows().house_load_w)
+
+
+def _solar_power_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    return _kw(coordinator.read_flows().pv_w)
+
+
+def _grid_power_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    flows = coordinator.read_flows()
+    return _net_kw(flows.grid_import_w, flows.grid_export_w)
+
+
+def _battery_power_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    flows = coordinator.read_flows()
+    return _net_kw(flows.battery_charge_w, flows.battery_discharge_w)
+
+
+def _battery_soc_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    return coordinator.read_soc_percent()
+
+
+def _mirror_attributes(
+    entity_attr: str, sign_convention: str
+) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
+    """Build the attributes of a mirror sensor: the user's entity and the signs."""
+
+    def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+        return {
+            "source_entity": getattr(coordinator.config, entity_attr, None),
+            "sign_convention": sign_convention,
+        }
+
+    return attributes
 
 
 def _upcoming_campaigns(
@@ -2130,6 +2217,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         # Energy dashboard entry built on a prediction would be misleading.
         value_fn=_today_value,
         attributes_fn=_today_attributes,
+        unrecorded=True,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_EXPECTED_LOAD_TOMORROW,
@@ -2139,6 +2227,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         value_fn=_tomorrow_value,
         attributes_fn=_tomorrow_attributes,
+        unrecorded=True,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_LEARNING_CONFIDENCE,
@@ -2291,6 +2380,55 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         value_fn=_export_price_value,
         attributes_fn=_export_price_attributes,
         unrecorded=True,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_HOUSE_LOAD_POWER,
+        name="House Load Power",
+        icon="mdi:home-lightning-bolt",
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.KILO_WATT,
+        value_fn=_house_load_power_value,
+        attributes_fn=_mirror_attributes("house_load_entity", _UNSIGNED_SIGN),
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_SOLAR_POWER,
+        name="Solar Power",
+        icon="mdi:solar-power",
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.KILO_WATT,
+        value_fn=_solar_power_value,
+        attributes_fn=_mirror_attributes("pv_power_entity", _UNSIGNED_SIGN),
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_GRID_POWER,
+        name="Grid Power",
+        icon="mdi:transmission-tower",
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.KILO_WATT,
+        value_fn=_grid_power_value,
+        attributes_fn=_mirror_attributes("grid_power_entity", _GRID_SIGN),
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_BATTERY_POWER,
+        name="Battery Power",
+        icon="mdi:battery-charging",
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.KILO_WATT,
+        value_fn=_battery_power_value,
+        attributes_fn=_mirror_attributes("battery_power_entity", _BATTERY_SIGN),
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_BATTERY_SOC,
+        name="Battery SoC",
+        device_class=SensorDeviceClass.BATTERY,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=PERCENTAGE,
+        value_fn=_battery_soc_value,
+        attributes_fn=_mirror_attributes("battery_soc_entity", _UNSIGNED_SIGN),
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_CONTROL_STATE,
@@ -2577,8 +2715,9 @@ class AlphaEmsSensor(CoordinatorEntity[AlphaEmsCoordinator], SensorEntity):
 #: ``today_accounting`` and ``plan``: the two
 #: largest nested blocks of ``economic_value`` (#531); both stay in the
 #: diagnostics download, and the flat ``realised_*`` projections stay recorded.
+#: ``lp_house_load_kw``: the LP load series on the expected-load sensors (#542).
 UNRECORDED_ATTRIBUTES: frozenset[str] = frozenset(
-    {"quarters", "today_accounting", "plan", "prices"}
+    {"quarters", "today_accounting", "plan", "prices", "lp_house_load_kw"}
 )
 
 

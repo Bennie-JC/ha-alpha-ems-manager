@@ -20,7 +20,7 @@ DEFAULT_INSTANCE_NAME: Final = "Alpha EMS"
 # ``select`` joins ``sensor`` in Phase 4. It is the integration's first
 # writable entity, and it writes only to this integration's own runtime
 # state -- never to a battery.
-PLATFORMS: Final = ["sensor", "select"]
+PLATFORMS: Final = ["sensor", "select", "binary_sensor"]
 
 # --- Learning resolution ------------------------------------------------------
 
@@ -1262,6 +1262,12 @@ CONF_CONTROL_EXPORT_MARGIN_PERCENT: Final = "control_export_margin_percent"
 #: reaches the inverter at all. The other is the Control Mode select, and neither
 #: implies the other.
 CONF_CONTROL_EXECUTION_ENABLED: Final = "control_execution_enabled"
+
+#: Dry run, default off. When on, the whole control path runs but the single send
+#: site logs the command list and counts it instead of writing. Unlike the shadow
+#: mode it stops only at the send, so it shows what active mode would have written.
+CONF_DRY_RUN: Final = "dry_run"
+DEFAULT_DRY_RUN: Final = False
 
 #: The Stage-B control horizon, in minutes. **Internal since beta.33.**
 #:
@@ -2687,6 +2693,13 @@ SENSOR_IMPORT_PRICE: Final = "import_price"
 SENSOR_EXPORT_PRICE: Final = "export_price"
 #: Decimals of the price sensors, EUR/kWh (#551).
 PRICE_SENSOR_PRECISION: Final = 6
+
+#: Entity keys of the measured mirror sensors (#553).
+SENSOR_HOUSE_LOAD_POWER: Final = "house_load_power"
+SENSOR_SOLAR_POWER: Final = "solar_power"
+SENSOR_GRID_POWER: Final = "grid_power"
+SENSOR_BATTERY_POWER: Final = "battery_power"
+SENSOR_BATTERY_SOC: Final = "battery_soc"
 
 #: Entity key. **The only EUR-valued entity in the integration, and it stays the
 #: only one.** beta.37.

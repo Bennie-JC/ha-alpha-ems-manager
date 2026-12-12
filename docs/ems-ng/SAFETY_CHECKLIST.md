@@ -27,7 +27,7 @@ __init__.py::_migrate_2_3_to_2_4::async_update_entry config one-off options sche
 __init__.py::_migrate_2_4_to_2_5::async_remove storage one-off registry cleanup at setup; removes only the three retired DP-tied sensor entries of this config entry (matched by unique_id suffix), nothing else
 __init__.py::_migrate_2_4_to_2_5::async_update_entry config one-off minor-version bump after the registry cleanup; touches nothing else
 __init__.py::async_remove_entry::async_remove storage runs only when the user removes the config entry; deletes our own stores
-alphaess_adapter.py::async_execute::async_call service the only inverter write; capability check, executable-set check and dispatch value check refuse first
+alphaess_adapter.py::async_execute::async_call service the only inverter write; capability check, executable-set check and dispatch value check refuse first; its coordinator callers (`_async_send_locked` and the refresh path `_async_dispatch`) skip it entirely while the option dry_run (default off) is on
 easee_write.py::async_write_ev_limit::async_call service the only EV charger write, one literal call, payload carries time_to_live (EV_WRITE_TIME_TO_LIVE_MINUTES); needs release constant EV_CONTROL_EXECUTION_AVAILABLE (shipped false), option ev_control_enabled (default off) and control mode active; refuses while the battery owner is not automatic; writes on change only; yields for 4 h when the limit was changed externally; fails closed when the limit cannot be read
 boiler_write.py::async_write_boiler_setpoint::async_call service the only boiler write, one literal call to the water heater set-temperature service; needs release constant BOILER_CONTROL_EXECUTION_AVAILABLE (shipped false), option boiler_control_enabled (default off) and control mode active; writes on change only
 airco_write.py::async_write_airco_setpoint::async_call service the only airco write, one literal call to the climate set-temperature service; needs release constant AIRCO_CONTROL_EXECUTION_AVAILABLE (shipped false), option airco_control_enabled (default off) and control mode active; writes on change only; yields to an external change
@@ -67,6 +67,8 @@ sensor.py::AlphaEmsSensor._file_activity::async_fire event logbook entry only; i
 services.py::async_unregister_services::async_remove storage unregisters our own two services (hass.services.async_remove) with the last entry; no store or actuator effect
 solcast_source.py::read_facts::async_call service read-only query action with return_response; no state change
 solcast_source.py::read_forecast::async_call service read-only query action with return_response; no state change
+storage_migration.py::_async_save_marker::async_save storage writes the migration marker document; passive, no caller at runtime
+storage_migration.py::_async_save_target::async_save storage writes one migration target document (month partition, net-return daily, runtime, learned carry-over) whole and atomically; passive, no caller at runtime
 storage.py::LearningStore.async_remove::async_remove storage method sharing the name; deletes our own store on entry removal
 storage.py::LearningStore.async_save_now::async_save storage immediate write of our own learning store
 storage.py::LearningStore.schedule_save::async_delay_save storage delayed write of our own learning store
@@ -74,7 +76,7 @@ weather_source.py::_get_forecasts::async_call service read-only query action wit
 -->
 
 `ems/`, `ems_runtime/` and `ems_runner.py` have no `service` site. A `Store` import is allowed
-only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`, `ems_flow_store.py`, `ems_price_store.py`, `ems_quarter_store.py` and `ems_runtime_store.py`.
+only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`, `ems_flow_store.py`, `ems_price_store.py`, `ems_quarter_store.py`, `ems_runtime_store.py` and `storage_migration.py`.
 
 ## 2. Default-off flags
 
@@ -110,6 +112,14 @@ only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`,
 - The start gate `authorize_start` refuses beginning or continuing a battery run
   (`owner_not_automatic`) while the battery owner is anything other than
   `automatic`; stops, resets and marker releases stay allowed.
+
+- **Dry run** (`dry_run`, default false). When on, the full control path runs but
+  both coordinator send paths (`_async_send_locked` for ticks, stop and cleanup, and `_async_dispatch` for the refresh) log the closed-form list of
+  service names (no entity ids), counts the steps in diagnostics
+  (`control.dry_run.dry_run_commands`), leaves the last-write marker unchanged,
+  skips readback and reports success. It never writes, not even stop or cleanup;
+  a dispatch armed before the switch is covered by the device dead-man.
+  Verified in `tests/test_dispatch_surface.py` and `tests/test_beta39_lifecycle.py`.
 
 ## 3. Shadow guarantees
 

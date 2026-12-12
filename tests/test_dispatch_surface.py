@@ -418,7 +418,7 @@ _ERROR = PlannerOutcome(None, "error", 1.0, "quarter")
 _OWN = "alphaess_own"
 
 
-def _stop_rig(readback_ok: bool):
+def _stop_rig(readback_ok: bool, dry_run: bool = False):
     """Return a coordinator stand-in wired to the real stop and send site."""
     me = MagicMock()
     me._async_send_locked = types.MethodType(
@@ -426,12 +426,15 @@ def _stop_rig(readback_ok: bool):
     )
     me._staged_write_landed = MagicMock(return_value=readback_ok)
     me._executing_intent = MagicMock(return_value=EXECUTION_INTENT_GRID_CHARGE)
+    me.config.dry_run = dry_run
+    me._dry_run_commands = 0
+    me._last_control_write = None
     return me
 
 
-async def _stop_after_fallback(readback_ok: bool):
+async def _stop_after_fallback(readback_ok: bool, dry_run: bool = False):
     """Stop an armed dispatch the way the fallback path does; return what happened."""
-    me = _stop_rig(readback_ok)
+    me = _stop_rig(readback_ok, dry_run)
     execute = AsyncMock()
     with patch.object(coord_mod, "async_execute", execute):
         await coord_mod.AlphaEmsCoordinator._async_stop_dispatch(
@@ -545,3 +548,96 @@ def test_the_fallback_paths_write_no_flash_backed_helper() -> None:
         assert not any(h in text for h in FLASH_BACKED_HELPERS)
     start = inspect.getsource(coord_mod.AlphaEmsCoordinator._async_stop_dispatch)
     assert not any(h in start for h in FLASH_BACKED_HELPERS)
+
+
+# -- 7. dry run at the single send site ---------------------------------------
+#
+# Every send goes through ``_async_send_locked`` (arm, power update, stop,
+# cleanup, emergency stop), so one switch there is the whole of dry run. Each
+# kind of send is driven with the option on and off.
+
+_SENDS = {
+    "arm": plan_dispatch_power(-2.3),
+    "stop": plan_dispatch_stop(),
+    "cleanup": plan_dispatch_cleanup(),
+}
+
+
+@pytest.mark.parametrize("kind", sorted(_SENDS))
+async def test_dry_run_on_sends_nothing_and_counts_every_send_kind(
+    kind: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """On: zero writes, success returned, marker untouched, no readback."""
+    me = _stop_rig(True, dry_run=True)
+    steps = _SENDS[kind]
+    execute = AsyncMock()
+    with (
+        patch.object(coord_mod, "async_execute", execute),
+        caplog.at_level("INFO", logger=coord_mod._LOGGER.name),
+    ):
+        landed = await me._async_send_locked(steps, now=_NOW, verify="x")
+
+    assert landed is True
+    execute.assert_not_called()
+    me._staged_write_landed.assert_not_called()
+    assert me._last_control_write is None
+    assert me._dry_run_commands == len(steps)
+    assert f"{len(steps)} command steps not sent" in caplog.text
+    # Closed form: service names only, never an entity id.
+    for step in steps:
+        assert step.entity_id not in caplog.text
+
+
+@pytest.mark.parametrize("kind", sorted(_SENDS))
+async def test_dry_run_off_sends_exactly_as_before(kind: str) -> None:
+    """Off (the default): the executor gets the steps and the marker moves."""
+    me = _stop_rig(True, dry_run=False)
+    steps = _SENDS[kind]
+    execute = AsyncMock(return_value=len(steps))
+    with patch.object(coord_mod, "async_execute", execute):
+        landed = await me._async_send_locked(steps, now=_NOW, verify="x")
+
+    assert landed is True
+    assert execute.call_args.args[1] == steps
+    me._staged_write_landed.assert_called_once_with("x")
+    assert me._last_control_write == _NOW
+    assert me._dry_run_commands == 0
+
+
+@pytest.mark.parametrize("readback_ok", [True, False])
+async def test_dry_run_on_stop_and_cleanup_never_write(readback_ok: bool) -> None:
+    """The real stop path, dry run on: not even stop or cleanup reaches the wire."""
+    me = _stop_rig(readback_ok, dry_run=True)
+    execute = AsyncMock()
+    with patch.object(coord_mod, "async_execute", execute):
+        await coord_mod.AlphaEmsCoordinator._async_stop_dispatch(
+            me, _NOW, MagicMock(), "lp_timeout", scope=STOP_SCOPE_ABORT
+        )
+
+    execute.assert_not_called()
+    assert me._dry_run_commands == len(_STOP) + len(_CLEANUP)
+
+
+async def test_dry_run_on_makes_zero_service_calls_through_the_real_executor(
+    hass: HomeAssistant,
+) -> None:
+    """Acceptance: an arm with dry run on makes no ``async_call`` at all."""
+    me = _stop_rig(True, dry_run=True)
+    me.hass = hass
+    seen: list[str] = []
+    for domain, service in {(s.domain, s.service) for s in _SENDS["arm"]}:
+        hass.services.async_register(
+            domain, service, lambda call: seen.append(call.service)
+        )
+
+    await me._async_send_locked(_SENDS["arm"], now=_NOW, verify=None)
+
+    assert seen == []
+
+
+def test_dry_run_is_off_by_default() -> None:
+    """The option defaults to off, in the constant and in the config dataclass."""
+    from custom_components.alpha_ems_manager.const import DEFAULT_DRY_RUN
+
+    assert DEFAULT_DRY_RUN is False
+    assert coord_mod.SourceConfig.__dataclass_fields__["dry_run"].default is False
