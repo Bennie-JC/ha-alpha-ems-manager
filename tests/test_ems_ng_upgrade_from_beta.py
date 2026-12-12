@@ -2,7 +2,7 @@
 
 Synthetic values only. A (2, 1) entry as the current beta wrote it, plus a
 learning document and a forecast-history document, must survive the (2, 1) ->
-(2, 2) migration; the previous migrate handler must accept the migrated entry;
+(2, 3) migration; the previous migrate handler must accept the migrated entry;
 and code that only knows minor 1 must leave the migrated entry, its options and
 the EMS-NG store alone.
 """
@@ -28,8 +28,8 @@ from custom_components.alpha_ems_manager.const import (
     DEFAULT_STEERING,
     DOMAIN,
     EMS_STORAGE_KEY,
+    STEERING_ALPHAESS_OWN,
     STEERING_EMS_LP,
-    STEERING_LEGACY_DP,
     STORAGE_MINOR_VERSION,
     STORAGE_VERSION_EMS,
 )
@@ -114,9 +114,9 @@ async def test_bare_migration_changes_only_the_options(
 
     assert hass_storage == storage
     assert dict(beta_entry.data) == data
-    assert dict(beta_entry.options) == {**options, CONF_STEERING: STEERING_LEGACY_DP}
-    assert DEFAULT_STEERING == STEERING_LEGACY_DP
-    assert (beta_entry.version, beta_entry.minor_version) == (2, 2)
+    assert dict(beta_entry.options) == {**options, CONF_STEERING: STEERING_EMS_LP}
+    assert DEFAULT_STEERING == STEERING_EMS_LP
+    assert (beta_entry.version, beta_entry.minor_version) == (2, 3)
 
 
 async def _unload(hass: HomeAssistant, entry: MockConfigEntry) -> None:
@@ -151,8 +151,8 @@ async def test_full_setup_keeps_entities_and_learned_data(
     assert await hass.config_entries.async_setup(beta_entry.entry_id)
     await hass.async_block_till_done()
     assert beta_entry.state is ConfigEntryState.LOADED
-    assert (beta_entry.version, beta_entry.minor_version) == (2, 2)
-    assert beta_entry.options[CONF_STEERING] == STEERING_LEGACY_DP
+    assert (beta_entry.version, beta_entry.minor_version) == (2, 3)
+    assert beta_entry.options[CONF_STEERING] == STEERING_EMS_LP
 
     for unique_id, entity_id in snapshot.items():
         assert registry.async_get_entity_id(
@@ -229,9 +229,9 @@ async def test_migrating_twice_gives_the_same_result(
 
 
 def _reset_steering_step(hass, entry) -> None:
-    """Mutant: a step that rewrites the options of an entry already at (2, 2)."""
+    """Mutant: a step that rewrites the options of an entry already at (2, 3)."""
     options = {**entry.options, CONF_STEERING: DEFAULT_STEERING}
-    hass.config_entries.async_update_entry(entry, options=options, minor_version=3)
+    hass.config_entries.async_update_entry(entry, options=options, minor_version=4)
 
 
 async def _downgrade_run(
@@ -241,7 +241,7 @@ async def _downgrade_run(
     *,
     mutant: bool = False,
 ) -> tuple[str, dict, dict]:
-    """Set up a (2, 2) entry with code that only knows minor 1 (or the mutant)."""
+    """Set up a (2, 3) entry with code that only knows minor 1 (or the mutant)."""
     _, ems_key = _storage_keys(entry.entry_id)
     hass_storage[ems_key] = {
         "version": STORAGE_VERSION_EMS,
@@ -252,7 +252,7 @@ async def _downgrade_run(
     raw_before = json.dumps(hass_storage[ems_key], sort_keys=True)
     options_before = dict(entry.options)
 
-    minor = 3 if mutant else 1
+    minor = 4 if mutant else 1
     patches = [
         patch.object(integration, "CONFIG_ENTRY_MINOR_VERSION", minor),
         patch(
@@ -263,7 +263,7 @@ async def _downgrade_run(
     ]
     if mutant:
         patches.append(
-            patch.dict(integration._MINOR_STEPS, {(2, 2): _reset_steering_step})
+            patch.dict(integration._MINOR_STEPS, {(2, 3): _reset_steering_step})
         )
     for p in patches:
         p.start()
@@ -283,7 +283,7 @@ def _assert_downgrade_safe(
     entry: MockConfigEntry, raw_before: str, options_before: dict, storage: dict
 ) -> None:
     _, ems_key = _storage_keys(entry.entry_id)
-    assert (entry.version, entry.minor_version) == (2, 2)
+    assert (entry.version, entry.minor_version) == (2, 3)
     assert dict(entry.options) == options_before
     assert json.dumps(storage[ems_key], sort_keys=True) == raw_before
 
@@ -293,7 +293,7 @@ async def test_new_code_at_minor_1_leaves_entry_and_ems_store_alone(
 ) -> None:
     assert await async_migrate_entry(hass, beta_entry) is True
     hass.config_entries.async_update_entry(
-        beta_entry, options={**beta_entry.options, CONF_STEERING: STEERING_EMS_LP}
+        beta_entry, options={**beta_entry.options, CONF_STEERING: STEERING_ALPHAESS_OWN}
     )
     result = await _downgrade_run(hass, hass_storage, beta_entry)
     _assert_downgrade_safe(beta_entry, *result)
@@ -308,12 +308,12 @@ async def test_new_code_at_minor_1_leaves_entry_and_ems_store_alone(
     assert document["data"]["balance"] == planted["balance"]
 
 
-async def test_mutation_guard_fails_when_the_step_reruns_on_a_2_2_entry(
+async def test_mutation_guard_fails_when_the_step_reruns_on_a_2_3_entry(
     hass: HomeAssistant, hass_storage: dict, beta_entry: MockConfigEntry
 ) -> None:
     assert await async_migrate_entry(hass, beta_entry) is True
     hass.config_entries.async_update_entry(
-        beta_entry, options={**beta_entry.options, CONF_STEERING: STEERING_EMS_LP}
+        beta_entry, options={**beta_entry.options, CONF_STEERING: STEERING_ALPHAESS_OWN}
     )
     result = await _downgrade_run(hass, hass_storage, beta_entry, mutant=True)
     # The options check itself must be what catches the mutant.

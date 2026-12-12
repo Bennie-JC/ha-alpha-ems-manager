@@ -332,6 +332,21 @@ Of je een ondergrens nodig hebt hangt af van je contract. De wet stelt een minim
 
 ---
 
+## Prijsbronnen: gebruiksvoorwaarden en het ENTSO-E-token
+
+De optionele eigen prijsbron (standaard uit, `own_price_source_enabled`) haalt day-ahead-prijzen op bij openbare bronnen. De volgorde stel je in met `own_price_source_order`: eerst **Nord Pool**, daarna **Energy-Charts** als terugval. **ENTSO-E** is optioneel en wordt alleen gebruikt met je eigen token.
+
+- **Bronvermelding:** de data van Energy-Charts komt van Fraunhofer ISE. Houd de vermelding "Energy-Charts (Fraunhofer ISE)" aan waar je die prijzen opnieuw publiceert.
+- **Licentie:** Energy-Charts-data valt onder CC BY 4.0. Controleer de actuele voorwaarden van de aanbieder voor hergebruik: [Energy-Charts](https://www.energy-charts.info/). Nord Pool en ENTSO-E hebben eigen gebruiksvoorwaarden ([Nord Pool](https://www.nordpoolgroup.com/), [ENTSO-E Transparency Platform](https://transparency.entsoe.eu/)); controleer de actuele voorwaarden van de aanbieder. Deze pagina doet geen juridische uitspraak.
+- **Geen onnodige aanroepen:** day-ahead-prijzen veranderen één keer per dag. Alpha EMS vraagt geen data op die het al heeft, en jij hoort geen automatiseringen toe te voegen die deze bronnen vaker aanroepen.
+- **Aanvraagbudget:** de planner vraagt de prijzen van morgen op vanaf 12:00 marktijd, hooguit één geslaagde aanvraag per bron per dag, met enkele gespreide pogingen als een bron nog niet gepubliceerd heeft. De exacte aantallen volgen de planner (issue #521); controleer de actuele voorwaarden van de aanbieder voor zijn eigen limieten.
+
+### Waar je het ENTSO-E-token invoert
+
+Open **Instellingen → Apparaten en diensten → Alpha EMS Manager → Configureren → Economics**. Het veld heet **ENTSO-E token (optional)** (`entsoe_token`, een wachtwoordveld). Laat het leeg om ENTSO-E niet te gebruiken. Het token vraag je zelf aan bij ENTSO-E; het is een geheim en komt nooit in logs of diagnostiek. Plak het niet in issues of schermafbeeldingen.
+
+---
+
 ## Verder lezen
 
 [Sensoren en entiteiten](entities.md) · [Hoe werkt Alpha EMS?](how-it-works.md) ·

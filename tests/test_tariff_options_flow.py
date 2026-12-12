@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 import pytest
@@ -10,15 +11,21 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.alpha_ems_manager.config_flow import _validate_supplier
 from custom_components.alpha_ems_manager.const import (
+    CONF_CONTRACT_ID,
     CONF_ENERGY_TAX_EUR_KWH,
     CONF_ENERGY_TAX_TABLE,
     CONF_EXPORT_FLOOR_EUR_KWH,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
     CONF_FEED_IN_FEE_EUR_KWH,
+    CONF_SUPPLIER_ID,
     CONF_TARIFF_RULES_FROM,
+    CONF_USER_TERMS,
     CONFIG_ENTRY_VERSION,
 )
+from custom_components.alpha_ems_manager.ems.tariffs.registry import load_bundled
+from custom_components.alpha_ems_manager.ems.tariffs.terms import UserTerms
 
 TARIFF_KEYS = {
     CONF_TARIFF_RULES_FROM,
@@ -207,3 +214,79 @@ async def test_cleared_floor_is_stored_as_off(
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert setup_integration.options[CONF_EXPORT_FLOOR_EUR_KWH] == ""
+
+
+async def test_no_supplier_stores_nothing_and_skips_the_terms_step(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await submit(hass, setup_integration.entry_id)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    for key in (CONF_SUPPLIER_ID, CONF_CONTRACT_ID, CONF_USER_TERMS):
+        assert key not in setup_integration.options
+
+
+async def test_half_chosen_or_unknown_supplier_is_rejected(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    half = await submit(hass, setup_integration.entry_id, supplier_id="zonneplan")
+    assert half["type"] is FlowResultType.FORM
+    assert half["errors"] == {"base": "supplier_incomplete"}
+    assert CONF_SUPPLIER_ID not in setup_integration.options
+
+
+def test_unknown_pair_is_rejected_by_the_validator() -> None:
+    registry = load_bundled()
+    today = date(2027, 6, 1)
+    bad = {CONF_SUPPLIER_ID: "zonneplan", CONF_CONTRACT_ID: "no-such-contract"}
+    assert _validate_supplier(registry, bad, today) == {"base": "supplier_unknown"}
+    assert _validate_supplier(registry, {}, today) == {}
+    good = {CONF_SUPPLIER_ID: "zonneplan", CONF_CONTRACT_ID: "dynamic"}
+    assert _validate_supplier(registry, good, today) == {}
+
+
+async def test_supplier_shows_components_and_stores_confirmation_and_correction(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    step = await submit(
+        hass,
+        setup_integration.entry_id,
+        supplier_id="frank-energie",
+        contract_id="dynamic",
+    )
+    assert step["type"] is FlowResultType.FORM
+    assert step["step_id"] == "supplier_terms"
+    assert "UNCONFIRMED" in step["description_placeholders"]["components"]
+    # Nothing is stored before the terms step is submitted.
+    assert CONF_SUPPLIER_ID not in setup_integration.options
+    result = await hass.config_entries.options.async_configure(
+        step["flow_id"],
+        {"confirm_profile": True, "override_purchase_markup": 0.01},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    options = setup_integration.options
+    assert options[CONF_SUPPLIER_ID] == "frank-energie"
+    assert options[CONF_CONTRACT_ID] == "dynamic"
+    terms = UserTerms.from_dict(options[CONF_USER_TERMS])
+    assert dict(terms.overrides) == {"purchase_markup": 0.01}
+    assert terms.confirmed_profile_version is not None
+
+
+async def test_clearing_the_supplier_drops_stored_terms(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    step = await submit(
+        hass,
+        setup_integration.entry_id,
+        supplier_id="zonneplan",
+        contract_id="dynamic",
+    )
+    await hass.config_entries.options.async_configure(
+        step["flow_id"], {"confirm_profile": False}
+    )
+    assert (
+        setup_integration.options[CONF_USER_TERMS]["confirmed_profile_version"] is None
+    )
+    result = await submit(hass, setup_integration.entry_id)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    for key in (CONF_SUPPLIER_ID, CONF_CONTRACT_ID, CONF_USER_TERMS):
+        assert key not in setup_integration.options

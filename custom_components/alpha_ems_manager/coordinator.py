@@ -366,6 +366,7 @@ from .const import (
     PROBE_PHASE_IDLE,
     PROBE_PHASE_STEADY,
     PROJECTION_BASIS,
+    PROJECTION_REASON_NOT_REACHED,
     PROJECTION_UNAVAILABLE_NO_BATTERY_STATE,
     PROJECTION_UNAVAILABLE_NO_PLAN,
     PV_ABSORPTION_DISPATCH_ACTIVE,
@@ -495,7 +496,7 @@ from .ems_bridge import entry_options
 from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
 from .ems_insight_inputs import capture_day_prices
 from .ems_ledger_store import LedgerStore
-from .ems_plan_view import LpPlanView
+from .ems_plan_view import PLAN_SOURCE_DP, LpPlanView, lp_plan_projection
 from .ems_runner import (
     SOURCE_LP,
     FallbackNotices,
@@ -1596,6 +1597,7 @@ _PROJECTION_FIELDS: tuple[str, ...] = (
     "next_export_campaign_id",
     "minutes_until_reserve_floor",
     "reserve_floor_reached_at",
+    "reserve_floor_reason",
     "next_grid_purchase_at",
     "next_grid_purchase_end_at",
 )
@@ -1821,6 +1823,7 @@ def plan_projection(
     payload: dict[str, Any] = dict.fromkeys(_PROJECTION_FIELDS)
     payload["projection_basis"] = PROJECTION_BASIS
     payload["projection_unavailable_reason"] = None
+    payload["plan_source"] = PLAN_SOURCE_DP
     if not intervals:
         payload["projection_unavailable_reason"] = PROJECTION_UNAVAILABLE_NO_PLAN
         return payload
@@ -1890,6 +1893,8 @@ def plan_projection(
             payload["minutes_until_reserve_floor"] = max(
                 0, round((at - now).total_seconds() / 60.0)
             )
+    if payload["reserve_floor_reached_at"] is None:
+        payload["reserve_floor_reason"] = PROJECTION_REASON_NOT_REACHED
     return payload
 
 
@@ -5382,6 +5387,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         outcome = (self.data or {}).get("economic")
         plan = self.battery_plan
+        view = self.lp_plan_view()
+        if view is not None:
+            lp_state = None if plan is None else plan.state
+            return lp_plan_projection(
+                view,
+                self.execution_targets,
+                None if lp_state is None else lp_state.limits,
+                0.0 if lp_state is None else lp_state.floor_energy_kwh,
+                dt_util.now() if now is None else now,
+                purchase_blocks=grid_purchase_blocks(self.execution_targets),
+            )
         if (
             not isinstance(outcome, EconomicOutcome)
             or not outcome.available

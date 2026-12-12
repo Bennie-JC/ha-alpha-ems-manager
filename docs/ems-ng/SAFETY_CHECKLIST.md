@@ -22,6 +22,7 @@ inverter.
 
 <!-- write-sites
 __init__.py::_migrate_2_1_to_2_2::async_update_entry config one-off options schema migration at setup; touches options only
+__init__.py::_migrate_2_2_to_2_3::async_update_entry config one-off options schema migration at setup; rewrites a stored legacy_dp steering to ems_lp, touches options only
 __init__.py::async_remove_entry::async_remove storage runs only when the user removes the config entry; deletes our own stores
 alphaess_adapter.py::async_execute::async_call service the only inverter write; capability check, executable-set check and dispatch value check refuse first
 easee_write.py::async_write_ev_limit::async_call service the only EV charger write, one literal call, payload carries time_to_live (EV_WRITE_TIME_TO_LIVE_MINUTES); needs release constant EV_CONTROL_EXECUTION_AVAILABLE (shipped false), option ev_control_enabled (default off) and control mode active; refuses while the battery owner is not automatic; writes on change only; yields for 4 h when the limit was changed externally; fails closed when the limit cannot be read
@@ -31,6 +32,9 @@ coordinator.py::AlphaEmsCoordinator._async_store_site_selection::async_update_en
 coordinator.py::AlphaEmsCoordinator._fire_lifecycle::async_fire event campaign lifecycle event on the bus; informational only
 ems_runtime/learned.py::persist_learned::async_save storage hands the learned state to our own learned-state store (delayed save); no actuator effect
 ems_runtime/learned.py::learn_battery::async_save storage schedules a delayed write of the learned battery estimate in our own learned-state store; no actuator effect
+ems_flow_store.py::NetReturnStore.async_flush::async_save storage writes our own realized-flow store on unload; no actuator effect
+ems_flow_store.py::NetReturnStore.async_remove::async_remove storage method sharing the name; deletes our own realized-flow store on entry removal
+ems_flow_store.py::NetReturnStore.schedule_save::async_delay_save storage delayed write of our own realized-flow store
 ems_ledger_store.py::LedgerStore.async_flush::async_save storage writes our own weekly-ledger store on unload; no actuator effect
 ems_ledger_store.py::LedgerStore.async_remove::async_remove storage method sharing the name; deletes our own weekly-ledger store on entry removal
 ems_ledger_store.py::LedgerStore.schedule_save::async_delay_save storage delayed write of our own weekly-ledger store
@@ -40,6 +44,13 @@ ems_runner.py::ShadowRunner._persist_ev_write::async_save storage hands the last
 ems_store.py::EvWriteStore.async_remove::async_remove storage method sharing the name; deletes our own EV write-state store on entry removal
 ems_store.py::EvWriteStore.async_save::async_save storage writes our own last-written EV limit store; restoring it never writes to the charger
 ems_store.py::EmsLearnedStore.async_save::async_delay_save storage delayed write of our own learned-state store
+ems_price_store.py::PriceStore.async_flush::async_save storage writes our own price-day store; no actuator effect
+ems_price_store.py::PriceStore.async_remove::async_remove storage deletes our own price-day store on entry removal
+ems_price_store.py::PriceStore.schedule_save::async_delay_save storage delayed write of our own price-day store
+ems_quarter_store.py::EmsQuarterStore.async_flush::async_save storage writes our own quarter-measurement month partitions; no actuator effect
+ems_quarter_store.py::EmsQuarterStore.async_prune::async_remove storage deletes expired month partitions of our own quarter store
+ems_quarter_store.py::EmsQuarterStore.async_remove::async_remove storage deletes all our own quarter-measurement partitions on entry removal
+ems_quarter_store.py::EmsQuarterStore.schedule_save::async_delay_save storage delayed write of the dirty month partitions of our own quarter store
 history_store.py::ForecastHistoryStore.async_drop_empty_months::async_remove storage deletes empty history partitions of our own store
 history_store.py::ForecastHistoryStore.async_remove::async_remove storage deletes our own history store on entry removal
 history_store.py::ForecastHistoryStore.async_save_now::async_save storage immediate write of our own history store
@@ -55,7 +66,7 @@ weather_source.py::_get_forecasts::async_call service read-only query action wit
 -->
 
 `ems/`, `ems_runtime/` and `ems_runner.py` have no `service` site. A `Store` import is allowed
-only in `storage.py`, `history_store.py`, `ems_store.py` and `ems_ledger_store.py`.
+only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`, `ems_flow_store.py`, `ems_price_store.py` and `ems_quarter_store.py`.
 
 ## 2. Default-off flags
 

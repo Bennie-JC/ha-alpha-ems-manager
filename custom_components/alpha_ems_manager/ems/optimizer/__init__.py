@@ -10,7 +10,7 @@ from .model import (
     clamp_exports,
 )
 from .result import ObjectiveBreakdown, PlanResult, StepPlan, solve_plan
-from .terminal import TerminalValue, terminal_from_scenarios
+from .terminal import TerminalValue, terminal_from_outlook, terminal_from_scenarios
 
 __all__ = [
     "ObjectiveBreakdown",
@@ -26,5 +26,6 @@ __all__ = [
     "effective_hurdle",
     "explain",
     "solve_plan",
+    "terminal_from_outlook",
     "terminal_from_scenarios",
 ]

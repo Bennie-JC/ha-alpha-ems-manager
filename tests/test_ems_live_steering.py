@@ -21,7 +21,6 @@ from custom_components.alpha_ems_manager.const import (
     CONTROL_MODE_SHADOW,
     STEERING_ALPHAESS_OWN,
     STEERING_EMS_LP,
-    STEERING_LEGACY_DP,
 )
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 from custom_components.alpha_ems_manager.economic import execution_revision
@@ -32,6 +31,9 @@ from custom_components.alpha_ems_manager.ems.optimizer.result import (
 from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
 from custom_components.alpha_ems_manager.execution import admit_plan, parse_target
 from custom_components.alpha_ems_manager.safety import authorize_start
+
+#: The retired option value, spelled out for these tests.
+STEERING_LEGACY_DP = "legacy_dp"
 
 TZ = ZoneInfo("Europe/Amsterdam")
 NOW = datetime(2027, 1, 5, 10, 7, tzinfo=TZ)

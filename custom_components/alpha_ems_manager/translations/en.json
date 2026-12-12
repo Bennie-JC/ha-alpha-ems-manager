@@ -117,6 +117,8 @@
       "invalid_tax": "Taxes must be finite numbers of zero or more.",
       "invalid_price_source_order": "Choose at least one price source, each only once: Nord Pool, Energy-Charts or ENTSO-E.",
       "invalid_tax_table": "The energy tax table must be a JSON list of [date, value] rows with strictly ascending ISO dates and values of zero or more.",
+      "supplier_incomplete": "Choose both a supplier and a contract, or leave both empty.",
+      "supplier_unknown": "No bundled tariff profile exists for this supplier and contract today.",
       "airco_cool_below_heat": "The cooling temperature cannot be lower than the heating temperature.",
       "boiler_t_min_above_t_max": "The minimum boiler temperature cannot be higher than the maximum."
     },
@@ -273,6 +275,8 @@
           "export_floor_eur_kwh": "Export price floor (EUR/kWh)",
           "feed_in_fee_eur_kwh": "Feed-in fee (EUR/kWh)",
           "energy_tax_table": "Energy tax table (dated, JSON)",
+          "supplier_id": "Supplier (optional)",
+          "contract_id": "Contract (optional)",
           "own_price_source_enabled": "Use own price source",
           "own_price_source_order": "Price source order",
           "entsoe_token": "ENTSO-E token (optional)",
@@ -295,10 +299,30 @@
           "export_floor_eur_kwh": "Optional. The lowest export price you expect to receive, after the feed-in fee. Leave empty for no floor. Only used when a date is set above.",
           "feed_in_fee_eur_kwh": "Supplier fee per exported kWh. Zero by default. Only used when a date is set above.",
           "energy_tax_table": "Optional. Your own assumption, not an official figure: a JSON list of [valid-from date, EUR/kWh excl. VAT] rows in ascending date order, for example [[\"2026-01-01\", 0.0916], [\"2027-01-01\", 0.0880]] (invented values). Each quarter uses the row valid on its local date; before the first row the flat energy tax above applies. Leave empty for no table.",
+          "supplier_id": "Optional. Choose your energy supplier to be asked to confirm its tariff components. Leave empty to switch this off; nothing changes then.",
+          "contract_id": "Optional. The contract type that belongs to the supplier above. Both must be chosen together.",
           "own_price_source_enabled": "Off by default. When on, prices are fetched from the sources below instead of requiring a Frank entry. Nothing uses this setting yet.",
           "own_price_source_order": "The sources to try, in order. Each source may be chosen once. Default: Nord Pool, then Energy-Charts.",
           "entsoe_token": "Optional. Only needed for ENTSO-E: you must request a free ENTSO-E API token yourself; this integration does not request one for you. The token is stored in your options and never logged.",
           "price_retention_days": "How many days of price history to keep. 0 keeps everything. Default 400."
+        }
+      },
+      "supplier_terms": {
+        "title": "Confirm your supplier terms",
+        "description": "Profile {supplier} (source: {source}). Check every component below against your own contract. Components marked UNCONFIRMED are never applied silently: confirm the profile as shown, or enter your own value.\n\n{components}",
+        "data": {
+          "confirm_profile": "I checked these components and confirm them",
+          "confirmed_conditions": "Bonus conditions that apply to me",
+          "override_purchase_markup": "Your own value for purchase markup (optional)",
+          "override_feed_in_markup": "Your own value for feed-in markup (optional)",
+          "override_feed_in_fee_per_kwh": "Your own value for feed-in fee per kWh (optional)",
+          "override_feed_in_fee_fixed_month": "Your own value for fixed feed-in fee per month (optional)",
+          "override_feed_in_bonus": "Your own value for feed-in bonus (optional)",
+          "override_fixed_monthly": "Your own value for fixed monthly fee (optional)"
+        },
+        "data_description": {
+          "confirm_profile": "Leave off to keep the profile unconfirmed.",
+          "confirmed_conditions": "Only confirmed bonus conditions count."
         }
       },
       "ev": {
@@ -359,7 +383,6 @@
     },
     "steering": {
       "options": {
-        "legacy_dp": "Legacy DP planner (default)",
         "ems_lp": "EMS LP optimizer",
         "alphaess_own": "AlphaESS own mode"
       }

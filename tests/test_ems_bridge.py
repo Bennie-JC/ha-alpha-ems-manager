@@ -56,10 +56,10 @@ def test_short_horizon_is_cut_to_available_data():
 
 
 def test_too_short_prices_or_forecast():
-    assert b.build_problem_inputs(_snap(market_prices=(0.1,) * 130)).reason == (
+    assert b.build_problem_inputs(_snap(market_prices=(0.1,) * (40 + 7))).reason == (
         "no_prices"
     )
-    short = _fc(40 + 50, 0.2)
+    short = _fc(40 + 7, 0.2)
     assert b.build_problem_inputs(_snap(load_forecast=short)).reason == "no_forecast"
 
 
@@ -250,7 +250,7 @@ def test_snapshot_reads_learned_battery_from_the_coordinator():
         (True, "legacy_dp", True),
         (True, "alphaess_own", True),
         (True, "ems_lp", False),
-        (True, "bogus", True),
+        (True, "bogus", False),  # unknown parses to the default, ems_lp
     ],
 )
 def test_curtail_follows_option_and_steering(option, steering, expected):
@@ -273,7 +273,7 @@ def test_snapshot_reads_curtail_option_from_entry_options():
     assert snap.steering == "legacy_dp"
     bare = b.snapshot_from_coordinator(SimpleNamespace(), NOW)
     assert bare.pv_curtail_supported is False
-    assert bare.steering == "legacy_dp"
+    assert bare.steering == "ems_lp"
 
 
 def test_legacy_dp_never_reads_the_option():

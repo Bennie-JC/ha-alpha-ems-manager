@@ -30,3 +30,19 @@ def test_economics_doc_floor_wording() -> None:
     assert "50%" in nl
     assert "hebben een datum nodig" in nl
     assert "wettelijk verplicht" not in nl
+
+
+def test_price_source_docs_state_terms_and_token_field() -> None:
+    for lang, heading, end in (
+        ("en", "## Price sources: terms of use", "## Further reading"),
+        ("nl", "## Prijsbronnen: gebruiksvoorwaarden", "## Verder lezen"),
+    ):
+        text = _section(DOCS / lang / "economics.md", heading, end)
+        for needle in (
+            "Fraunhofer ISE",
+            "CC BY 4.0",
+            "12:00",
+            "entsoe_token",
+            "own_price_source_order",
+        ):
+            assert needle in text, (lang, needle)

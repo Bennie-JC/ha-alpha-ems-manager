@@ -5,13 +5,18 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+import pytest
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.alpha_ems_manager.const import CONF_DEVICE_ROLES
+from custom_components.alpha_ems_manager.const import (
+    CONF_DEVICE_POWER_ENTITIES,
+    CONF_DEVICE_ROLES,
+)
 from custom_components.alpha_ems_manager.ems_runtime.roles import (
     build_role_accumulators,
     pair_role_quarter,
+    read_role_w,
     role_entities,
     sample_roles,
 )
@@ -94,3 +99,35 @@ def test_ingest_stores_role_energy_and_none_below_coverage(
     assert record.role_kwh["boiler"][first] == 0.5
     assert record.role_kwh["boiler"][first + 1] is None
     assert "deferrable" not in record.role_kwh
+
+
+def test_role_entities_use_the_stored_power_entity() -> None:
+    options = {
+        CONF_DEVICE_ROLES: {"sensor.a_kwh": "airco", "sensor.b_kwh": "boiler"},
+        CONF_DEVICE_POWER_ENTITIES: {"sensor.a_kwh": "sensor.a_w"},
+    }
+    assert role_entities(options) == {
+        "airco": ("sensor.a_w",),
+        "boiler": ("sensor.b_kwh",),
+    }
+
+
+def test_read_role_w_reads_watts_from_the_power_entity() -> None:
+    def get(entity_id: str):
+        if entity_id == "sensor.a_w":
+            return SimpleNamespace(
+                state="1.5", attributes={"unit_of_measurement": "kW"}
+            )
+        return SimpleNamespace(
+            state="12.0",
+            attributes={"unit_of_measurement": "kWh", "state_class": "total"},
+        )
+
+    hass = SimpleNamespace(states=SimpleNamespace(get=get))
+    options = {
+        CONF_DEVICE_ROLES: {"sensor.a_kwh": "airco"},
+        CONF_DEVICE_POWER_ENTITIES: {"sensor.a_kwh": "sensor.a_w"},
+    }
+    assert read_role_w(hass, role_entities(options)["airco"]) == pytest.approx(1500.0)
+    # Without the mapping the cumulative statistic is unreadable, as before.
+    assert read_role_w(hass, ("sensor.a_kwh",)) is None

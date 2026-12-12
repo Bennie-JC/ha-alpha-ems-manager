@@ -117,6 +117,8 @@
       "invalid_tax": "Belastingen moeten eindige getallen van nul of meer zijn.",
       "invalid_price_source_order": "Kies minstens één prijsbron, elk maar één keer: Nord Pool, Energy-Charts of ENTSO-E.",
       "invalid_tax_table": "De energiebelasting-tabel moet een JSON-lijst zijn van rijen [datum, waarde] met strikt oplopende ISO-datums en waarden van nul of meer.",
+      "supplier_incomplete": "Kies zowel een leverancier als een contract, of laat beide leeg.",
+      "supplier_unknown": "Er is vandaag geen meegeleverd tariefprofiel voor deze leverancier en dit contract.",
       "airco_cool_below_heat": "De koeltemperatuur mag niet lager zijn dan de verwarmtemperatuur.",
       "boiler_t_min_above_t_max": "De minimale boilertemperatuur mag niet hoger zijn dan de maximale."
     },
@@ -273,6 +275,8 @@
           "export_floor_eur_kwh": "Ondergrens terugleverprijs (EUR/kWh)",
           "feed_in_fee_eur_kwh": "Terugleverkosten (EUR/kWh)",
           "energy_tax_table": "Energiebelasting-tabel (met datums, JSON)",
+          "supplier_id": "Leverancier (optioneel)",
+          "contract_id": "Contract (optioneel)",
           "own_price_source_enabled": "Eigen prijsbron gebruiken",
           "own_price_source_order": "Volgorde van prijsbronnen",
           "entsoe_token": "ENTSO-E-token (optioneel)",
@@ -295,10 +299,30 @@
           "export_floor_eur_kwh": "Optioneel. De laagste terugleverprijs die je verwacht te ontvangen, na de terugleverkosten. Leeg laten voor geen ondergrens. Wordt alleen gebruikt als hierboven een datum is ingevuld.",
           "feed_in_fee_eur_kwh": "Vergoeding aan de leverancier per teruggeleverde kWh. Standaard nul. Wordt alleen gebruikt als hierboven een datum is ingevuld.",
           "energy_tax_table": "Optioneel. Je eigen aanname, geen officieel cijfer: een JSON-lijst met rijen [geldig vanaf datum, EUR/kWh excl. btw] in oplopende datumvolgorde, bijvoorbeeld [[\"2026-01-01\", 0.0916], [\"2027-01-01\", 0.0880]] (verzonnen waarden). Elk kwartier gebruikt de rij die op zijn lokale datum geldt; vóór de eerste rij geldt de vaste energiebelasting hierboven. Laat leeg voor geen tabel.",
+          "supplier_id": "Optioneel. Kies je energieleverancier om de tariefonderdelen te bevestigen. Leeg laten zet dit uit; er verandert dan niets.",
+          "contract_id": "Optioneel. Het contracttype bij de leverancier hierboven. Kies beide samen.",
           "own_price_source_enabled": "Standaard uit. Indien aan worden prijzen opgehaald bij de bronnen hieronder in plaats van een Frank-koppeling te vereisen. Niets gebruikt deze instelling al.",
           "own_price_source_order": "De bronnen die geprobeerd worden, in volgorde. Elke bron mag één keer gekozen worden. Standaard: Nord Pool, daarna Energy-Charts.",
           "entsoe_token": "Optioneel. Alleen nodig voor ENTSO-E: je moet zelf een gratis ENTSO-E API-token aanvragen; deze integratie vraagt er geen voor je aan. Het token wordt in je opties bewaard en nooit gelogd.",
           "price_retention_days": "Hoeveel dagen prijsgeschiedenis bewaard blijven. 0 bewaart alles. Standaard 400."
+        }
+      },
+      "supplier_terms": {
+        "title": "Bevestig je leveranciersvoorwaarden",
+        "description": "Profiel {supplier} (bron: {source}). Controleer elk onderdeel hieronder met je eigen contract. Onderdelen met UNCONFIRMED worden nooit stilzwijgend toegepast: bevestig het profiel zoals getoond, of vul je eigen waarde in.\n\n{components}",
+        "data": {
+          "confirm_profile": "Ik heb deze onderdelen gecontroleerd en bevestig ze",
+          "confirmed_conditions": "Bonusvoorwaarden die voor mij gelden",
+          "override_purchase_markup": "Jouw eigen waarde voor inkoopopslag (optioneel)",
+          "override_feed_in_markup": "Jouw eigen waarde voor terugleveropslag (optioneel)",
+          "override_feed_in_fee_per_kwh": "Jouw eigen waarde voor terugleverkosten per kWh (optioneel)",
+          "override_feed_in_fee_fixed_month": "Jouw eigen waarde voor vaste terugleverkosten per maand (optioneel)",
+          "override_feed_in_bonus": "Jouw eigen waarde voor terugleverbonus (optioneel)",
+          "override_fixed_monthly": "Jouw eigen waarde voor vast maandbedrag (optioneel)"
+        },
+        "data_description": {
+          "confirm_profile": "Laat uit om het profiel onbevestigd te laten.",
+          "confirmed_conditions": "Alleen bevestigde bonusvoorwaarden tellen mee."
         }
       },
       "ev": {
@@ -359,7 +383,6 @@
     },
     "steering": {
       "options": {
-        "legacy_dp": "Legacy DP-planner (standaard)",
         "ems_lp": "EMS LP-optimizer",
         "alphaess_own": "AlphaESS eigen modus"
       }

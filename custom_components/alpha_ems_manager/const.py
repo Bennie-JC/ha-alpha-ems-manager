@@ -237,13 +237,26 @@ LEDGER_STORE_SAVE_DELAY: Final = 30
 LEDGER_KEEP_WEEKS: Final = 30
 LEDGER_STORE_DATA_KEY: Final = f"{DOMAIN}_ledger_store"
 
+#: Own file for the published day-ahead price days (one document per entry).
+PRICE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.prices"
+PRICE_STORAGE_VERSION: Final = 1
+# Quarter-measurement store: one partition per month, new keys (old files stay).
+QUARTER_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.q.{{month}}"
+QUARTER_STORAGE_VERSION: Final = 1
+DEFAULT_QUARTER_RETENTION_DAYS: Final = 400
+QUARTER_STORE_SAVE_DELAY: Final = 30
+#: Retention of stored price days; 0 keeps everything. Never below 14 days.
+DEFAULT_PRICE_RETENTION_DAYS: Final = 400
+PRICE_STORE_SAVE_DELAY: Final = 30
+PRICE_STORE_MIN_KEEP_DAYS: Final = 14
+
 #: Config-entry schema version. v1 was the previous integration's source model,
 #: which shares no configuration keys with this one and cannot be mapped onto
 #: it. See ``async_migrate_entry``.
 CONFIG_ENTRY_VERSION: Final = 2
 #: Minor version within major 2. HA gives every existing entry minor 1.
 #: Minor 2 adds the defaulted ``steering`` option (EMS-NG).
-CONFIG_ENTRY_MINOR_VERSION: Final = 2
+CONFIG_ENTRY_MINOR_VERSION: Final = 3
 
 #: A key that only ever existed in the v1 configuration model, used to identify
 #: a legacy entry precisely rather than by absence of the new keys.
@@ -681,6 +694,10 @@ CONF_EV_POWER_ENTITY: Final = "ev_power_entity"
 CONF_DEVICE_ROLES: Final = "device_roles"
 #: Allowed device roles, in display order.
 DEVICE_ROLES: Final = ("base", "airco", "boiler", "ev", "deferrable", "ignore")
+#: Power entity per energy device (dict[str, str]): ``{stat_consumption: power
+#: entity id}``, written from the dashboard's rate sensor when the energy page
+#: is saved. Not a form field. Roles stay keyed by the consumption statistic.
+CONF_DEVICE_POWER_ENTITIES: Final = "device_power_entities"
 #: Static boolean on the energy options page. Off by default; when on, the grid,
 #: PV and battery sensors of the energy dashboard fill the *empty* source keys.
 CONF_ENERGY_PREFILL_SOURCES: Final = "energy_prefill_sources"
@@ -737,6 +754,14 @@ DEFAULT_FEED_IN_FEE_EUR_KWH: Final = 0.0
 CONF_ENERGY_TAX_TABLE: Final = "energy_tax_table"
 DEFAULT_ENERGY_TAX_TABLE: Final = ""
 DEFAULT_TARIFF_RULES_FROM: Final = ""
+#: Opt-in supplier selection (economics page). Empty means off; nothing is
+#: stored until a supplier is chosen. ``CONF_USER_TERMS`` holds a ``UserTerms``
+#: dict with the user's confirmations and corrections.
+CONF_SUPPLIER_ID: Final = "supplier_id"
+CONF_CONTRACT_ID: Final = "contract_id"
+CONF_USER_TERMS: Final = "user_terms"
+DEFAULT_SUPPLIER_ID: Final = ""
+DEFAULT_CONTRACT_ID: Final = ""
 DEFAULT_ENERGY_TAX_EUR_KWH: Final = 0.0
 DEFAULT_EXPORT_TAX_REFUND_EUR_KWH: Final = 0.0
 
@@ -1023,12 +1048,11 @@ CONTROL_MODE_OPTIONS: Final = (
 
 #: Who steers the battery (the planner), a different axis from the control mode
 #: above, which is only the permission to send. An entry without the key means
-#: ``legacy_dp``.
+#: the default steering.
 CONF_STEERING: Final = "steering"
-STEERING_LEGACY_DP: Final = "legacy_dp"
 STEERING_EMS_LP: Final = "ems_lp"
 STEERING_ALPHAESS_OWN: Final = "alphaess_own"
-DEFAULT_STEERING: Final = STEERING_LEGACY_DP
+DEFAULT_STEERING: Final = STEERING_EMS_LP
 
 #: The inverter can curtail PV. Read by the shadow LP only (through the bridge),
 #: never by the legacy DP. An entry without the key means off.
@@ -1123,7 +1147,6 @@ BOILER_DEFAULT_START_TEMP_C: Final = 55.0
 #: Accepted range of a boiler temperature entity reading.
 BOILER_TEMP_RANGE_C: Final = (0.0, 100.0)
 STEERING_OPTIONS: Final = (
-    STEERING_LEGACY_DP,
     STEERING_EMS_LP,
     STEERING_ALPHAESS_OWN,
 )
@@ -5219,6 +5242,10 @@ PROJECTION_UNAVAILABLE_REASONS: Final = (
     PROJECTION_UNAVAILABLE_NO_BATTERY_STATE,
 )
 
+#: Why ``reserve_floor_reached_at`` is null although a projection exists: the
+#: trajectory never reaches the floor inside the horizon.
+PROJECTION_REASON_NOT_REACHED: Final = "not_reached_within_horizon"
+
 #: What the projection scalars are, published beside them.
 PROJECTION_BASIS: Final = (
     "read off the interval trajectory of the plan the optimiser selected, never "
@@ -5231,7 +5258,9 @@ PROJECTION_BASIS: Final = (
     "the plan can actually arm. the floor is the configured minimum state of "
     "charge, and minutes_until_reserve_floor is zero when the pack is already "
     "there. null means the plan makes no such claim over this horizon; when no "
-    "projection could be formed at all, projection_unavailable_reason says why"
+    "projection could be formed at all, projection_unavailable_reason says why. "
+    "when the floor is not reached inside the horizon, reserve_floor_reason says "
+    "not_reached_within_horizon"
 )
 
 #: The rule a reader needs before applying anything to a published objective.

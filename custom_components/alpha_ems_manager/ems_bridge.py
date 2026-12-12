@@ -64,7 +64,8 @@ NO_SOC = "no_soc"
 NO_FORECAST = "no_forecast"
 INVALID_CONFIG = "invalid_config"
 
-MIN_STEPS = 96
+# Shortest plannable window (2 h); a shorter horizon carries no terminal value.
+MIN_STEPS = 8
 MAX_STEPS = 192
 # Extended horizon (flag-gated): up to four days, day +2 and +3 coarse.
 MAX_STEPS_EXTENDED = 384
