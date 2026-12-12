@@ -19,6 +19,7 @@ Two selection styles are used deliberately:
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Sequence
 from datetime import date
 from itertools import pairwise
@@ -138,6 +139,8 @@ from .const import (
     CONF_STEERING,
     CONF_SUPPLIER_ID,
     CONF_TARIFF_RULES_FROM,
+    CONF_TAX_REDUCTION_EUR_YEAR,
+    CONF_TAX_REDUCTION_FROM,
     CONF_USE_PV_FORECAST,
     CONF_USER_TERMS,
     CONF_WEATHER_ENTITY,
@@ -201,6 +204,8 @@ from .const import (
     DEFAULT_STEERING,
     DEFAULT_SUPPLIER_ID,
     DEFAULT_TARIFF_RULES_FROM,
+    DEFAULT_TAX_REDUCTION_EUR_YEAR,
+    DEFAULT_TAX_REDUCTION_FROM,
     DEFAULT_WEATHER_LOAD_ENABLED,
     DEVICE_ROLES,
     DOMAIN,
@@ -865,6 +870,17 @@ def _economics_schema(
                 CONF_ENERGY_TAX_TABLE,
                 default=current(CONF_ENERGY_TAX_TABLE, DEFAULT_ENERGY_TAX_TABLE),
             ): selector.TextSelector(selector.TextSelectorConfig(multiline=True)),
+            # User tax reduction (text so both can stay empty; "" = off).
+            vol.Optional(
+                CONF_TAX_REDUCTION_EUR_YEAR,
+                default=current(
+                    CONF_TAX_REDUCTION_EUR_YEAR, DEFAULT_TAX_REDUCTION_EUR_YEAR
+                ),
+            ): selector.TextSelector(),
+            vol.Optional(
+                CONF_TAX_REDUCTION_FROM,
+                default=current(CONF_TAX_REDUCTION_FROM, DEFAULT_TAX_REDUCTION_FROM),
+            ): selector.TextSelector(),
             # Opt-in supplier selection. Optional with no default: a cleared
             # field means "no supplier" and nothing is stored.
             vol.Optional(
@@ -1013,6 +1029,28 @@ def _validate_price_source_order(user_input: dict[str, Any]) -> dict[str, str]:
     return {}
 
 
+def _validate_tax_reduction(user_input: dict[str, Any]) -> dict[str, str]:
+    """Errors for the user tax reduction; a date without an amount is ignored."""
+    raw_amount = str(user_input.get(CONF_TAX_REDUCTION_EUR_YEAR) or "").strip()
+    raw_date = str(user_input.get(CONF_TAX_REDUCTION_FROM) or "").strip()
+    if raw_date:
+        try:
+            date.fromisoformat(raw_date)
+        except ValueError:
+            return {"base": "invalid_date"}
+    if not raw_amount:
+        return {}
+    try:
+        amount = float(raw_amount)
+    except ValueError:
+        return {"base": "invalid_tax_reduction"}
+    if not math.isfinite(amount) or amount < 0:
+        return {"base": "invalid_tax_reduction"}
+    if not raw_date:
+        return {"base": "tax_reduction_date_required"}
+    return {}
+
+
 def _validate_tariff(user_input: dict[str, Any]) -> dict[str, str]:
     """Return form errors for the tariff fields, empty when they are valid."""
     order_errors = _validate_price_source_order(user_input)
@@ -1024,6 +1062,9 @@ def _validate_tariff(user_input: dict[str, Any]) -> dict[str, str]:
             date.fromisoformat(raw_date)
         except ValueError:
             return {"base": "invalid_date"}
+    reduction_errors = _validate_tax_reduction(user_input)
+    if reduction_errors:
+        return reduction_errors
     try:
         parse_tax_table(user_input.get(CONF_ENERGY_TAX_TABLE))
     except ValueError:
@@ -1868,6 +1909,8 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 data[CONF_TARIFF_RULES_FROM] = str(
                     data.get(CONF_TARIFF_RULES_FROM) or ""
                 ).strip()
+                for key in (CONF_TAX_REDUCTION_EUR_YEAR, CONF_TAX_REDUCTION_FROM):
+                    data[key] = str(data.get(key) or "").strip()
                 if CONF_SUPPLIER_ID in data:
                     self._pending_options = data
                     return await self.async_step_supplier_terms()

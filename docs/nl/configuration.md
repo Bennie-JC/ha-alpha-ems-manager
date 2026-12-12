@@ -581,7 +581,7 @@ blijft de oude waarde bewaard. Een andere waarde invullen werkt wel gewoon.
 
 ### Tariefregels en leverancier (optioneel)
 
-**Wat is dit?** De optionele tariefvelden op de economiepagina: "Tariefregels vanaf" (`tariff_rules_from`), de energiebelasting (`energy_tax_eur_kwh`, `energy_tax_table`), `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh` en de leverancierskeuze (`supplier_id`, `contract_id`).
+**Wat is dit?** De optionele tariefvelden op de economiepagina: "Tariefregels vanaf" (`tariff_rules_from`), de energiebelasting (`energy_tax_eur_kwh`, `energy_tax_table`), `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, je eigen heffingskorting per jaar (`tax_reduction_eur_year` met `tax_reduction_from`: gebruikt door de contractvergelijking vanaf het kalenderjaar van die datum; leeg betekent de ingebouwde waarde) en de leverancierskeuze (`supplier_id`, `contract_id`).
 
 **Leeg laten?** Dan verandert er niets. De leverancierskeuze werkt alleen als bij "Tariefregels vanaf" een datum staat; leverancier en contract kies je samen of laat je allebei leeg.
 

@@ -174,6 +174,8 @@ from .const import (
     CONF_STEERING,
     CONF_SUPPLIER_ID,
     CONF_TARIFF_RULES_FROM,
+    CONF_TAX_REDUCTION_EUR_YEAR,
+    CONF_TAX_REDUCTION_FROM,
     CONF_USE_PV_FORECAST,
     CONF_USER_TERMS,
     CONTROL_EXECUTION_AVAILABLE,
@@ -989,6 +991,8 @@ class SourceConfig:
     #: Tariff options for the shadow runner prices. Off (empty date, None) means
     #: the runner keeps the prices the price forecast finished.
     tariff_rules_from: str = ""
+    tax_reduction_eur_year: str = ""
+    tax_reduction_from: str = ""
     energy_tax_eur_kwh: float | None = None
     export_tax_refund_eur_kwh: float | None = None
     export_floor_eur_kwh: float | None = None
@@ -1109,6 +1113,8 @@ class SourceConfig:
             ),
             battery_investment_date=_optional_date(value(CONF_BATTERY_INVESTMENT_DATE)),
             tariff_rules_from=str(value(CONF_TARIFF_RULES_FROM) or ""),
+            tax_reduction_eur_year=str(value(CONF_TAX_REDUCTION_EUR_YEAR) or ""),
+            tax_reduction_from=str(value(CONF_TAX_REDUCTION_FROM) or ""),
             energy_tax_eur_kwh=_optional_number(value(CONF_ENERGY_TAX_EUR_KWH)),
             export_tax_refund_eur_kwh=_optional_number(
                 value(CONF_EXPORT_TAX_REFUND_EUR_KWH)
