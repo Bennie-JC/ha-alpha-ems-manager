@@ -188,6 +188,7 @@ from .ems.forecast.error_trend import QUANTITIES as TREND_QUANTITIES
 from .ems.insight.accounting import equivalent_cycles
 from .ems.insight.explain import REASON_KEYS
 from .ems.outage.publisher import outage_detection_configured
+from .ems.outage.report import build_report
 from .ems_bridge import MAX_STEPS, MAX_STEPS_EXTENDED, STEP_H, entry_options
 from .ems_plan_view import (
     PLAN_BASIS_DP,
@@ -2864,7 +2865,14 @@ def _outage_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     }
 
 
+def _shadow_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
+    shadow = getattr(coordinator, "outage_shadow", None)
+    decision = getattr(shadow, "decision", None)
+    return None if decision is None else build_report(decision)
+
+
 SENSOR_OUTAGE_STATE = "outage_state"
+SENSOR_OUTAGE_SHADOW_DECISION = "outage_shadow_decision"
 
 OUTAGE_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     AlphaEmsSensorDescription(
@@ -2875,6 +2883,15 @@ OUTAGE_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         value_fn=lambda c: (_outage_data(c) or {}).get("state"),
         attributes_fn=_outage_attributes,
         available_fn=lambda c: _outage_data(c) is not None,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_OUTAGE_SHADOW_DECISION,
+        name="Outage shadow decision",
+        icon="mdi:shield-search",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda c: (_shadow_report(c) or {}).get("mode"),
+        attributes_fn=lambda c: _shadow_report(c) or {},
+        available_fn=lambda c: _shadow_report(c) is not None,
     ),
 )
 
