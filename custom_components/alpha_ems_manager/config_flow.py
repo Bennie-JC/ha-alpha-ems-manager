@@ -247,9 +247,22 @@ from .const import (
 )
 from .ems.outage.const import (
     CONF_OUTAGE_AREAS,
+    CONF_OUTAGE_BALANCE_PROFILE,
     CONF_OUTAGE_DEVICES,
+    CONF_OUTAGE_DURATION_P50_HOURS,
+    CONF_OUTAGE_DURATION_P90_HOURS,
     CONF_OUTAGE_ENTITIES,
+    CONF_OUTAGE_PROTECTED_EXTRA,
+    OUTAGE_ACTIONS,
+    OUTAGE_ASSUMPTION_RANGES,
+    OUTAGE_BALANCE_PROFILES,
+    OUTAGE_PRIORITIES,
+    OUTAGE_PROTECTED_BASE,
+    OUTAGE_PROTECTED_OPTIONAL,
     PRIORITY_P2,
+)
+from .ems.outage.const import (
+    DEFAULTS as OUTAGE_DEFAULTS,
 )
 from .ems.outage.policy_schema import (
     KIND_AREA,
@@ -1585,6 +1598,67 @@ _OUTAGE_KINDS = (
     (CONF_OUTAGE_ENTITIES, KIND_ENTITY),
 )
 
+CONF_OUTAGE_TARGET = "outage_target"
+CONF_OUTAGE_TARGET_PRIORITY = "outage_target_priority"
+CONF_OUTAGE_TARGET_ACTIONS = "outage_target_actions"
+_OUTAGE_ASSUMPTION_KEYS = tuple(OUTAGE_ASSUMPTION_RANGES)
+
+
+def _outage_protected(stored: Any) -> list[str]:
+    """Return the base categories plus every known stored extra, in order."""
+    extras = stored if isinstance(stored, (list, tuple)) else ()
+    known = (*OUTAGE_PROTECTED_BASE, *OUTAGE_PROTECTED_OPTIONAL)
+    keep = set(OUTAGE_PROTECTED_BASE) | {e for e in extras if e in known}
+    return [c for c in known if c in keep]
+
+
+def _outage_priorities_schema(
+    policy: OutagePolicy, current: Callable[[str, Any], Any]
+) -> vol.Schema:
+    """Return the priorities form: one target at a time, profile, assumptions."""
+
+    def select(options: list[str], multiple: bool = False) -> Any:
+        return selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=options,
+                multiple=multiple,
+                mode=selector.SelectSelectorMode.DROPDOWN,
+            )
+        )
+
+    def number(key: str) -> Any:
+        # No min/max here: an out-of-range value reaches the step, which
+        # reports it as a field error instead of a generic schema failure.
+        return selector.NumberSelector(
+            selector.NumberSelectorConfig(
+                step="any", mode=selector.NumberSelectorMode.BOX
+            )
+        )
+
+    fields: dict[Any, Any] = {
+        vol.Optional(CONF_OUTAGE_TARGET): select(
+            [f"{t.kind}:{t.target_id}" for t in policy.targets]
+        ),
+        vol.Optional(CONF_OUTAGE_TARGET_PRIORITY): select(list(OUTAGE_PRIORITIES)),
+        vol.Optional(CONF_OUTAGE_TARGET_ACTIONS, default=[]): select(
+            list(OUTAGE_ACTIONS), multiple=True
+        ),
+        vol.Required(
+            CONF_OUTAGE_BALANCE_PROFILE, default=policy.balance_profile
+        ): select(list(OUTAGE_BALANCE_PROFILES)),
+    }
+    for key in _OUTAGE_ASSUMPTION_KEYS:
+        fields[vol.Required(key, default=current(key, OUTAGE_DEFAULTS[key]))] = number(
+            key
+        )
+    fields[
+        vol.Required(
+            CONF_OUTAGE_PROTECTED_EXTRA,
+            default=_outage_protected(current(CONF_OUTAGE_PROTECTED_EXTRA, ())),
+        )
+    ] = select([*OUTAGE_PROTECTED_BASE, *OUTAGE_PROTECTED_OPTIONAL], multiple=True)
+    return vol.Schema(fields)
+
 
 def _emergency_schema(
     current: Callable[[str, Any], Any], home: tuple[float, float]
@@ -1699,6 +1773,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 "energy",
                 "emergency",
                 "outage",
+                "outage_priorities",
             ],
         )
 
@@ -1846,6 +1921,98 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             step_id="outage",
             data_schema=self.add_suggested_values_to_schema(
                 _outage_schema(selected), user_input
+            ),
+            errors=errors,
+        )
+
+    async def async_step_outage_priorities(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Set priority and actions per target, the balance profile and assumptions.
+
+        One selected target is edited per submit. P0 with action ``off`` is
+        rejected by the policy schema, assumptions are range-checked, and the
+        protected list is the union of the base categories, the stored extras
+        and the submitted ones, so it can grow but never shrink.
+        """
+        entry = self.config_entry
+        store = OutageConfigStore(self.hass, entry.entry_id)
+        policy = await store.async_load()
+
+        def current(key: str, default: Any = None) -> Any:
+            return entry.options.get(key, default)
+
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            new_policy: OutagePolicy | None = None
+            targets = list(policy.targets)
+            chosen = user_input.get(CONF_OUTAGE_TARGET)
+            if chosen:
+                kind, _, target_id = str(chosen).partition(":")
+                priority = user_input.get(CONF_OUTAGE_TARGET_PRIORITY)
+                index = next(
+                    (
+                        i
+                        for i, t in enumerate(targets)
+                        if (t.kind, t.target_id) == (kind, target_id)
+                    ),
+                    None,
+                )
+                if index is None or not priority:
+                    errors["base"] = "invalid_outage_policy"
+                else:
+                    targets[index] = TargetPolicy(
+                        target_id,
+                        kind,
+                        priority,
+                        frozenset(user_input.get(CONF_OUTAGE_TARGET_ACTIONS) or ()),
+                        targets[index].essential_control,
+                    )
+            if not errors:
+                try:
+                    new_policy = validate_policy(
+                        to_dict(
+                            OutagePolicy(
+                                tuple(targets),
+                                user_input.get(
+                                    CONF_OUTAGE_BALANCE_PROFILE,
+                                    policy.balance_profile,
+                                ),
+                            )
+                        )
+                    )
+                except PolicyError:
+                    errors["base"] = "invalid_outage_policy"
+            values: dict[str, float] = {}
+            for key, (low, high) in OUTAGE_ASSUMPTION_RANGES.items():
+                try:
+                    value = float(user_input.get(key, OUTAGE_DEFAULTS[key]))
+                except (TypeError, ValueError):
+                    value = float("nan")
+                if not low <= value <= high:
+                    errors[key] = "invalid_outage_assumption"
+                values[key] = value
+            if values[CONF_OUTAGE_DURATION_P90_HOURS] < values.get(
+                CONF_OUTAGE_DURATION_P50_HOURS, 0.0
+            ):
+                errors[CONF_OUTAGE_DURATION_P90_HOURS] = "invalid_outage_assumption"
+            if not errors and new_policy is not None:
+                await store.async_save(new_policy)
+                data = dict(entry.options)
+                data.update(values)
+                protected = set(user_input.get(CONF_OUTAGE_PROTECTED_EXTRA) or ())
+                protected |= set(
+                    _outage_protected(current(CONF_OUTAGE_PROTECTED_EXTRA))
+                )
+                data[CONF_OUTAGE_PROTECTED_EXTRA] = [
+                    c for c in OUTAGE_PROTECTED_OPTIONAL if c in protected
+                ]
+                return self.async_create_entry(title="", data=data)
+
+        return self.async_show_form(
+            step_id="outage_priorities",
+            data_schema=self.add_suggested_values_to_schema(
+                _outage_priorities_schema(policy, current), user_input
             ),
             errors=errors,
         )

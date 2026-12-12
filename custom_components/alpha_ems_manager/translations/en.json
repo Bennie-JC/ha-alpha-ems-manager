@@ -121,7 +121,9 @@
       "boiler_t_min_above_t_max": "The minimum boiler temperature cannot be higher than the maximum.",
       "invalid_postcode": "Enter exactly four digits (PC4), or leave it empty.",
       "invalid_emergency_targets": "Targets must be between 0 and 100 % and may not decrease from normal to winter, elevated, storm and announced interruption.",
-      "invalid_outage_selection": "The selection could not be saved."
+      "invalid_outage_selection": "The selection could not be saved.",
+      "invalid_outage_policy": "The priority or actions are not valid. P0 can never be switched off.",
+      "invalid_outage_assumption": "Enter a value inside the allowed range. P90 may not be shorter than P50."
     },
     "step": {
       "init": {
@@ -135,7 +137,8 @@
           "ev": "EV charging",
           "energy": "Energy dashboard",
           "emergency": "Emergency reserve",
-          "outage": "Outage management"
+          "outage": "Outage management",
+          "outage_priorities": "Outage priorities and assumptions"
         }
       },
       "sources": {
@@ -429,6 +432,34 @@
           "outage_areas": "Areas whose devices may be considered. Selecting an area never selects its devices.",
           "outage_devices": "Devices that take part in outage management.",
           "outage_entities": "Individual entities that take part in outage management."
+        }
+      },
+      "outage_priorities": {
+        "title": "Outage priorities and assumptions",
+        "description": "Set the priority and allowed actions of one selected target at a time, choose the balance profile and tune the assumptions. P0 can never be switched off. Protected categories can be added but never removed.",
+        "data": {
+          "outage_target": "Target",
+          "outage_target_priority": "Priority",
+          "outage_target_actions": "Allowed actions",
+          "outage_balance_profile": "Balance profile (max_comfort, intelligent or max_autonomy)",
+          "outage_phase_limit_kw": "Limit per phase (kW)",
+          "outage_voltage_threshold_v": "Outage voltage threshold (V)",
+          "outage_duration_p50_hours": "Typical outage duration, P50 (hours)",
+          "outage_duration_p90_hours": "Long outage duration, P90 (hours)",
+          "outage_min_dwell_minutes": "Minimum time in a mode (minutes)",
+          "outage_protected_extra": "Protected categories"
+        },
+        "data_description": {
+          "outage_target": "Leave empty to change only the profile and assumptions.",
+          "outage_target_actions": "Leave empty to never act on this target.",
+          "outage_protected_extra": "Base categories are always protected. Extra categories can only be added.",
+          "outage_target_priority": "P0 is the most critical, P4 the first to be reduced.",
+          "outage_balance_profile": "Shifts the assumed outage duration. The default is intelligent.",
+          "outage_phase_limit_kw": "Maximum load per phase while on backup power. Default 3.3 kW.",
+          "outage_voltage_threshold_v": "Below this phase voltage the grid counts as down. Default 150 V.",
+          "outage_duration_p50_hours": "Typical outage duration. Default 4 hours.",
+          "outage_duration_p90_hours": "Long outage duration, at least the typical one. Default 16 hours.",
+          "outage_min_dwell_minutes": "Minimum time before switching to another mode. Default 20 minutes."
         }
       }
     }

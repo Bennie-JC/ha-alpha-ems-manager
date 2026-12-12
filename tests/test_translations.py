@@ -71,6 +71,7 @@ EXPECTED_OPTIONS_MENU = (
     "energy",
     "emergency",
     "outage",
+    "outage_priorities",
 )
 
 EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
@@ -93,6 +94,18 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "emergency_target_announced",
     ],
     "outage": ["outage_areas", "outage_devices", "outage_entities"],
+    "outage_priorities": [
+        "outage_target",
+        "outage_target_priority",
+        "outage_target_actions",
+        "outage_balance_profile",
+        "outage_phase_limit_kw",
+        "outage_voltage_threshold_v",
+        "outage_duration_p50_hours",
+        "outage_duration_p90_hours",
+        "outage_min_dwell_minutes",
+        "outage_protected_extra",
+    ],
     "sources": [
         "house_load_entity",
         "daily_house_load_entity",

@@ -121,7 +121,9 @@
       "boiler_t_min_above_t_max": "De minimale boilertemperatuur mag niet hoger zijn dan de maximale.",
       "invalid_postcode": "Vul precies vier cijfers in (PC4), of laat het leeg.",
       "invalid_emergency_targets": "Doelen moeten tussen 0 en 100 % liggen en mogen niet dalen van normaal naar winter, verhoogd, storm en aangekondigde onderbreking.",
-      "invalid_outage_selection": "De selectie kon niet worden opgeslagen."
+      "invalid_outage_selection": "De selectie kon niet worden opgeslagen.",
+      "invalid_outage_policy": "De prioriteit of acties zijn niet geldig. P0 kan nooit worden uitgeschakeld.",
+      "invalid_outage_assumption": "Vul een waarde binnen het toegestane bereik in. P90 mag niet korter zijn dan P50."
     },
     "step": {
       "init": {
@@ -135,7 +137,8 @@
           "ev": "EV-laden",
           "energy": "Energiedashboard",
           "emergency": "Noodreserve",
-          "outage": "Stroomuitval"
+          "outage": "Stroomuitval",
+          "outage_priorities": "Uitvalprioriteiten en aannames"
         }
       },
       "sources": {
@@ -429,6 +432,34 @@
           "outage_areas": "Ruimtes waarvan apparaten meegenomen mogen worden. Een ruimte kiezen kiest nooit de apparaten erin.",
           "outage_devices": "Apparaten die meedoen aan het beheer bij stroomuitval.",
           "outage_entities": "Losse entiteiten die meedoen aan het beheer bij stroomuitval."
+        }
+      },
+      "outage_priorities": {
+        "title": "Uitvalprioriteiten en aannames",
+        "description": "Stel per keer de prioriteit en toegestane acties van één gekozen doel in, kies het balansprofiel en pas de aannames aan. P0 kan nooit worden uitgeschakeld. Beschermde categorieën kun je toevoegen maar nooit verwijderen.",
+        "data": {
+          "outage_target": "Doel",
+          "outage_target_priority": "Prioriteit",
+          "outage_target_actions": "Toegestane acties",
+          "outage_balance_profile": "Balansprofiel (max_comfort, intelligent of max_autonomy)",
+          "outage_phase_limit_kw": "Limiet per fase (kW)",
+          "outage_voltage_threshold_v": "Spanningsdrempel voor uitval (V)",
+          "outage_duration_p50_hours": "Typische uitvalduur, P50 (uur)",
+          "outage_duration_p90_hours": "Lange uitvalduur, P90 (uur)",
+          "outage_min_dwell_minutes": "Minimale tijd in een modus (minuten)",
+          "outage_protected_extra": "Beschermde categorieën"
+        },
+        "data_description": {
+          "outage_target": "Laat leeg om alleen het profiel en de aannames te wijzigen.",
+          "outage_target_actions": "Laat leeg om nooit op dit doel te ingrijpen.",
+          "outage_protected_extra": "Basiscategorieën zijn altijd beschermd. Extra categorieën kun je alleen toevoegen.",
+          "outage_target_priority": "P0 is het meest kritiek, P4 wordt als eerste beperkt.",
+          "outage_balance_profile": "Verschuift de aangenomen uitvalduur. Standaard intelligent.",
+          "outage_phase_limit_kw": "Maximale belasting per fase op noodstroom. Standaard 3,3 kW.",
+          "outage_voltage_threshold_v": "Onder deze fasespanning geldt het net als uitgevallen. Standaard 150 V.",
+          "outage_duration_p50_hours": "Typische uitvalduur. Standaard 4 uur.",
+          "outage_duration_p90_hours": "Lange uitvalduur, minstens de typische. Standaard 16 uur.",
+          "outage_min_dwell_minutes": "Minimale tijd voor het wisselen van modus. Standaard 20 minuten."
         }
       }
     }
