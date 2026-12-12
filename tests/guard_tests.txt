@@ -10,10 +10,10 @@ tests/test_stage_b_boundaries.py
 tests/test_ems_write_sites.py
 tests/test_ev_write_site.py
 tests/test_entity_contract.py
+tests/test_no_dp_references.py
 tests/test_beta47_observation.py
 #
 # Node ids: the file also holds slower rig or mutation tests.
 tests/test_safe_discharge_clamp.py::test_the_entity_count_and_the_economic_contract_are_untouched
 tests/test_safe_discharge_clamp.py::test_the_service_caller_set_did_not_grow
-tests/test_economic_mutations.py::test_the_structural_contracts_are_unchanged_by_beta16
 tests/test_beta30_execution_architecture.py::test_the_probe_adds_no_second_cadence

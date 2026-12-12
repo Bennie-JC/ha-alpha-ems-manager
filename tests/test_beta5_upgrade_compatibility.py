@@ -237,9 +237,6 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
             f"{entry_id}_forecast_error_yesterday"
         ),
         "sensor.alpha_ems_forecast_error_7_days": f"{entry_id}_forecast_error_7d",
-        "sensor.alpha_ems_battery_recommendation": (
-            f"{entry_id}_battery_recommendation"
-        ),
         "sensor.alpha_ems_planned_battery_power": f"{entry_id}_battery_planned_power",
         "sensor.alpha_ems_usable_battery_energy": (f"{entry_id}_battery_usable_energy"),
         "sensor.alpha_ems_dynamic_battery_reserve": (
@@ -247,6 +244,16 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         ),
         "sensor.alpha_ems_economic_action": f"{entry_id}_economic_action",
         "sensor.alpha_ems_next_planned_action": (f"{entry_id}_next_planned_action"),
+        "sensor.alpha_ems_minimum_soc_forecast": f"{entry_id}_minimum_soc_forecast",
+        "sensor.alpha_ems_lp_plan_series": f"{entry_id}_lp_plan_series",
+        "sensor.alpha_ems_import_price": f"{entry_id}_import_price",
+        "sensor.alpha_ems_export_price": f"{entry_id}_export_price",
+        "sensor.alpha_ems_house_load_power": f"{entry_id}_house_load_power",
+        "sensor.alpha_ems_solar_power": f"{entry_id}_solar_power",
+        "sensor.alpha_ems_grid_power": f"{entry_id}_grid_power",
+        "sensor.alpha_ems_battery_power": f"{entry_id}_battery_power",
+        "sensor.alpha_ems_battery_soc": f"{entry_id}_battery_soc",
+        "sensor.alpha_ems_battery_throughput": f"{entry_id}_battery_throughput",
         "sensor.alpha_ems_economic_value": f"{entry_id}_economic_value",
         "sensor.alpha_ems_control_state": f"{entry_id}_control_state",
         # beta.42's three. **Unique ids matter more here than names**: this file
@@ -255,8 +262,6 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         # named "Battery Return" and keyed ``battery_roi`` deliberately -- the key
         # is the identity and is frozen; the name is presentation.
         "sensor.alpha_ems_battery_return": f"{entry_id}_battery_roi",
-        "sensor.alpha_ems_current_campaign": f"{entry_id}_current_campaign",
-        "sensor.alpha_ems_last_campaign_result": (f"{entry_id}_last_campaign_result"),
         "sensor.alpha_ems_battery_owner": f"{entry_id}_battery_owner",
         # The insight sensors (EMS next generation) are additive.
         "sensor.alpha_ems_next_action": f"{entry_id}_ng_next_action",
@@ -273,6 +278,7 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         "sensor.alpha_ems_equivalent_cycles_today": (
             f"{entry_id}_ng_equivalent_cycles_today"
         ),
+        "binary_sensor.alpha_ems_problem": f"{entry_id}_problem",
         "select.alpha_ems_control_mode": f"{entry_id}_control_mode",
     }
 

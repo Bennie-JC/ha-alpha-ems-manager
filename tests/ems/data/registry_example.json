@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "data_version": 1,
+  "generated_at": "2026-12-01T08:00:00+00:00",
+  "profiles": [
+    {
+      "supplier_id": "example-energy",
+      "contract_id": "dynamic-basic",
+      "valid_from": "2026-01-01",
+      "valid_to": "2027-01-01",
+      "version": 1,
+      "source": {
+        "url": "https://example.invalid/tariffs",
+        "retrieved_at": "2026-11-30",
+        "doc_date": "2026-11-15"
+      },
+      "resolution": "quarter",
+      "battery_double_tax": "unknown",
+      "components": [
+        {"kind": "purchase_markup", "value": 0.02, "unit": "eur_per_kwh", "incl_vat": true, "condition": null, "confirmed": true, "note": null},
+        {"kind": "fixed_monthly", "value": 5.5, "unit": "eur_per_month", "incl_vat": true, "condition": null, "confirmed": false, "note": "invented"}
+      ]
+    },
+    {
+      "supplier_id": "example-energy",
+      "contract_id": "dynamic-basic",
+      "valid_from": "2027-01-01",
+      "valid_to": null,
+      "version": 2,
+      "source": {
+        "url": "https://example.invalid/tariffs-2027",
+        "retrieved_at": "2026-11-30",
+        "doc_date": null
+      },
+      "resolution": "quarter",
+      "battery_double_tax": "no",
+      "components": [
+        {"kind": "feed_in_fee_per_kwh", "value": 0.01, "unit": "eur_per_kwh", "incl_vat": false, "condition": "above 5000 kWh", "confirmed": false, "note": null}
+      ]
+    }
+  ]
+}

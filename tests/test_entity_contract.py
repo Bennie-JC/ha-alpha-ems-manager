@@ -87,14 +87,6 @@ CONTRACT: dict[str, dict[str, object]] = {
         "state_class": None,
         "icon": "mdi:account-switch",
     },
-    "sensor.alpha_ems_battery_recommendation": {
-        "unique_id_suffix": "battery_recommendation",
-        "name": "Alpha EMS Battery Recommendation",
-        "unit": None,
-        "device_class": "enum",
-        "state_class": None,
-        "icon": "mdi:battery-heart-variant",
-    },
     "sensor.alpha_ems_planned_battery_power": {
         "unique_id_suffix": "battery_planned_power",
         "name": "Alpha EMS Planned Battery Power",
@@ -166,24 +158,6 @@ CONTRACT: dict[str, dict[str, object]] = {
     # ``_close_campaign`` in the same call, so a stopped state would exist for less
     # than one coordinator tick and no consumer could observe it. A state almost
     # nobody can see is a state an automation is written against and never fires on.
-    "sensor.alpha_ems_current_campaign": {
-        "unique_id_suffix": "current_campaign",
-        "name": "Alpha EMS Current Campaign",
-        "unit": None,
-        "device_class": "enum",
-        # Categorical, like every other enum here: a long-term statistic over it
-        # would average words.
-        "state_class": None,
-        "icon": "mdi:play-circle-outline",
-    },
-    "sensor.alpha_ems_last_campaign_result": {
-        "unique_id_suffix": "last_campaign_result",
-        "name": "Alpha EMS Last Campaign Result",
-        "unit": None,
-        "device_class": "enum",
-        "state_class": None,
-        "icon": "mdi:flag-checkered",
-    },
     "sensor.alpha_ems_economic_action": {
         "unique_id_suffix": "economic_action",
         "name": "Alpha EMS Economic Action",
@@ -203,6 +177,92 @@ CONTRACT: dict[str, dict[str, object]] = {
         "state_class": None,
         "icon": "mdi:calendar-clock",
     },
+    # #529: the instant the plan reaches the configured minimum SoC.
+    "sensor.alpha_ems_minimum_soc_forecast": {
+        "unique_id_suffix": "minimum_soc_forecast",
+        "name": "Alpha EMS Minimum SoC Forecast",
+        "unit": None,
+        "device_class": "timestamp",
+        "state_class": None,
+        "icon": "mdi:battery-arrow-down",
+    },
+    # #530: the per-quarter LP plan for charts; the series is unrecorded.
+    "sensor.alpha_ems_lp_plan_series": {
+        "unique_id_suffix": "lp_plan_series",
+        "name": "Alpha EMS LP Plan Series",
+        "unit": None,
+        "device_class": None,
+        "state_class": None,
+        "icon": "mdi:chart-timeline-variant",
+    },
+    # #551: the all-in price of the current quarter; the series is unrecorded.
+    "sensor.alpha_ems_import_price": {
+        "unique_id_suffix": "import_price",
+        "name": "Alpha EMS Import Price",
+        "unit": "EUR/kWh",
+        "device_class": None,
+        "state_class": "measurement",
+        "icon": "mdi:transmission-tower-import",
+    },
+    "sensor.alpha_ems_export_price": {
+        "unique_id_suffix": "export_price",
+        "name": "Alpha EMS Export Price",
+        "unit": "EUR/kWh",
+        "device_class": None,
+        "state_class": "measurement",
+        "icon": "mdi:transmission-tower-export",
+    },
+    "sensor.alpha_ems_house_load_power": {
+        "unique_id_suffix": "house_load_power",
+        "name": "Alpha EMS House Load Power",
+        "unit": "kW",
+        "device_class": "power",
+        "state_class": "measurement",
+        "icon": "mdi:home-lightning-bolt",
+    },
+    "sensor.alpha_ems_solar_power": {
+        "unique_id_suffix": "solar_power",
+        "name": "Alpha EMS Solar Power",
+        "unit": "kW",
+        "device_class": "power",
+        "state_class": "measurement",
+        "icon": "mdi:solar-power",
+    },
+    "sensor.alpha_ems_grid_power": {
+        "unique_id_suffix": "grid_power",
+        "name": "Alpha EMS Grid Power",
+        "unit": "kW",
+        "device_class": "power",
+        "state_class": "measurement",
+        "icon": "mdi:transmission-tower",
+    },
+    "sensor.alpha_ems_battery_power": {
+        "unique_id_suffix": "battery_power",
+        "name": "Alpha EMS Battery Power",
+        "unit": "kW",
+        "device_class": "power",
+        "state_class": "measurement",
+        "icon": "mdi:battery-charging",
+    },
+    "sensor.alpha_ems_battery_soc": {
+        "unique_id_suffix": "battery_soc",
+        "name": "Alpha EMS Battery SoC",
+        "unit": "%",
+        "device_class": "battery",
+        "state_class": "measurement",
+        "icon": None,
+    },
+    # #556: DC throughput without an energy device_class or a state_class.
+    "sensor.alpha_ems_battery_throughput": {
+        "unique_id_suffix": "battery_throughput",
+        "name": "Alpha EMS Battery Throughput",
+        "unit": "kWh",
+        "device_class": None,
+        "state_class": None,
+        "icon": "mdi:battery-sync",
+        "entity_category": "diagnostic",
+    },
+    # #553: the five measured mirror sensors are the five rows above.
     "sensor.alpha_ems_control_state": {
         "unique_id_suffix": "control_state",
         "name": "Alpha EMS Control State",
@@ -218,6 +278,14 @@ CONTRACT: dict[str, dict[str, object]] = {
         "device_class": None,
         "state_class": None,
         "icon": "mdi:tune-variant",
+    },
+    "binary_sensor.alpha_ems_problem": {
+        "unique_id_suffix": "problem",
+        "name": "Alpha EMS Problem",
+        "unit": None,
+        "device_class": "problem",
+        "state_class": None,
+        "icon": None,
     },
 }
 
@@ -235,7 +303,12 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
         if entity.platform == DOMAIN
     }
     assert created == set(CONTRACT) | INSIGHT_ENTITIES
-    assert len(created) == len(CONTRACT) + len(INSIGHT_ENTITIES) == 31
+    # 31 -> 32 with the minimum-SoC forecast sensor (#529), 32 -> 33 with the
+    # LP plan series sensor (#530), 33 -> 35 with the import and export price sensors
+    # (#551), 35 -> 40 with the five measured mirror sensors (#553), 40 -> 41 with the
+    # problem binary sensor (#554), 41 -> 42 with the battery throughput sensor (#556).
+    # 42 -> 39 with the three retired DP-tied sensors (#637).
+    assert len(created) == len(CONTRACT) + len(INSIGHT_ENTITIES) == 39
 
 
 #: The entity surface, phase by phase. Named rather than counted, so a new
@@ -252,7 +325,6 @@ PHASE_TWO_ENTITIES = {
     "sensor.alpha_ems_forecast_error_7_days",
 }
 PHASE_THREE_ENTITIES = {
-    "sensor.alpha_ems_battery_recommendation",
     "sensor.alpha_ems_planned_battery_power",
     "sensor.alpha_ems_usable_battery_energy",
 }
@@ -295,8 +367,6 @@ BETA_THIRTY_SEVEN_ENTITIES = {
 #: an event stream, and a stream does not become clearer by being made into entities.
 BETA_FORTY_TWO_ENTITIES = {
     "sensor.alpha_ems_battery_return",
-    "sensor.alpha_ems_current_campaign",
-    "sensor.alpha_ems_last_campaign_result",
 }
 PHASE_EIGHT_ENTITIES = {
     "sensor.alpha_ems_economic_action",
@@ -306,6 +376,22 @@ PHASE_EIGHT_ENTITIES = {
     # next run" announced tomorrow evening's sale as though it were happening,
     # with a dateless ``HH:MM-HH:MM`` window as the only clue.
     "sensor.alpha_ems_next_planned_action",
+    # #529: the minimum-SoC forecast timestamp.
+    "sensor.alpha_ems_minimum_soc_forecast",
+    # #530: the per-quarter LP plan series.
+    "sensor.alpha_ems_lp_plan_series",
+    # #551: the own import and export prices.
+    "sensor.alpha_ems_import_price",
+    "sensor.alpha_ems_export_price",
+    # #553: the five measured mirror sensors.
+    "sensor.alpha_ems_house_load_power",
+    "sensor.alpha_ems_solar_power",
+    "sensor.alpha_ems_grid_power",
+    "sensor.alpha_ems_battery_power",
+    "sensor.alpha_ems_battery_soc",
+    "sensor.alpha_ems_battery_throughput",  # #556
+    # #554: the problem binary sensor.
+    "binary_sensor.alpha_ems_problem",
     # The battery owner (who controls the battery) is one enum sensor.
     "sensor.alpha_ems_battery_owner",
     *BETA_THIRTY_SEVEN_ENTITIES,
@@ -348,7 +434,8 @@ def test_phase_three_added_exactly_three_entities(hass: HomeAssistant) -> None:
         - PHASE_EIGHT_ENTITIES
         == PHASE_THREE_ENTITIES
     )
-    assert len(PHASE_THREE_ENTITIES) == 3
+    # 3 -> 2 with the retired battery recommendation sensor (#637).
+    assert len(PHASE_THREE_ENTITIES) == 2
 
 
 def test_phase_four_added_exactly_one_sensor_and_one_select(
@@ -398,7 +485,6 @@ def test_the_earlier_phase_entities_are_untouched_by_phase_four(
         "sensor.alpha_ems_forecast_error_yesterday": ("kWh", None, "measurement"),
         "sensor.alpha_ems_forecast_error_7_days": ("%", None, "measurement"),
         "sensor.alpha_ems_battery_owner": (None, "enum", None),
-        "sensor.alpha_ems_battery_recommendation": (None, "enum", None),
         "sensor.alpha_ems_planned_battery_power": ("kW", None, "measurement"),
         "sensor.alpha_ems_usable_battery_energy": (
             "kWh",
@@ -491,7 +577,7 @@ def test_no_binary_sensors_or_other_platforms(hass: HomeAssistant) -> None:
     # third platform appearing still fails. The control mode has to be a runtime
     # control rather than a configuration field -- a user stopping the
     # integration should not have to open a dialog to do it.
-    assert domains == {"sensor", "select"}
+    assert domains == {"sensor", "select", "binary_sensor"}
 
 
 @pytest.mark.parametrize("entity_id", sorted(CONTRACT))
@@ -507,7 +593,8 @@ def test_registry_metadata(hass: HomeAssistant, entity_id: str) -> None:
     assert entry.unit_of_measurement == expected["unit"]
     assert entry.original_device_class == expected["device_class"]
     assert entry.original_icon == expected["icon"]
-    assert entry.entity_category is None
+    expected_category = expected.get("entity_category")
+    assert entry.entity_category == expected_category
     assert entry.disabled_by is None
     assert entry.hidden_by is None
 

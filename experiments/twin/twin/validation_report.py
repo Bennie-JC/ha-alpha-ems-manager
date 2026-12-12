@@ -21,9 +21,9 @@ from .private_run import check_output, inside_git_worktree
 from .realized_check import compare_monthly, pair_rows
 
 EXPECTED_SCHEMA_VERSION = 2  # the literal ems_private_run writes; bump together with its schema
-STRATEGY_ORDER = ("ems_lp", "current_dp", "self_consumption")
-REFERENCES = ("current_dp", "self_consumption")
-LABELS = {"ems_lp": "EMS LP", "current_dp": "Current version (DP)", "self_consumption": "Self-consumption"}
+STRATEGY_ORDER = ("ems_lp", "self_consumption")
+REFERENCES = ("self_consumption",)
+LABELS = {"ems_lp": "EMS LP", "self_consumption": "Self-consumption"}
 INPUT_ORDER = ("prices", "load", "pv", "config", "pv_orientations", "forecast_history")
 SECTIONS = (
     "Summary",

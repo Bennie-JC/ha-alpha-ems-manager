@@ -2,7 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **17 sensoren en één keuze-entiteit** aan — samen 18.
+**In één zin:** Alpha EMS maakt **37 sensoren, één binaire sensor en één keuze-entiteit** aan — samen 39.
+
+<!-- entity-count: 39 -->
 
 ## Waarom dit belangrijk is
 
@@ -19,7 +21,7 @@ opgaf, is de apparaatnaam, en Home Assistant leidt daar de ID's uit af. Met de s
 `Alpha EMS` krijg je `sensor.alpha_ems_economic_action`. Noemde je het `Thuis`, dan is het
 `sensor.thuis_economic_action`. Alle ID's op deze pagina gaan uit van de standaardnaam.
 
-**2. Keuzesensoren tonen ruwe waarden.** Je ziet `safety_buy`, `mixed_buy`, `eligible` en
+**2. Keuzesensoren tonen ruwe waarden.** Je ziet `charge`, `mixed_buy`, `eligible` en
 `not_executed` — niet een nette Nederlandse of Engelse omschrijving. Dat is expres: de
 namen worden niet vertaald, omdat Home Assistant de entiteit-ID uit de vertaalde naam
 afleidt en je anders bij elke taalwissel andere ID's zou krijgen. Wil je nette labels op
@@ -41,7 +43,7 @@ integratie zelf niet geladen is.
 | [Learning Days](#learning-days) | — | meting |
 | [Forecast Error Yesterday](#forecast-error-yesterday) | kWh | meting |
 | [Forecast Error 7 Days](#forecast-error-7-days) | % | meting |
-| [Battery Recommendation](#battery-recommendation) | — | advies |
+| [Battery Owner](#battery-owner) | — | uitvoering |
 | [Planned Battery Power](#planned-battery-power) | kW | advies |
 | [Usable Battery Energy](#usable-battery-energy) | kWh | meting |
 | [Dynamic Battery Reserve](#dynamic-battery-reserve) | kWh | advies |
@@ -50,9 +52,25 @@ integratie zelf niet geladen is.
 | [Control State](#control-state) | — | bediening |
 | [Economic Value](#economic-value) | EUR | gemengd |
 | [Battery Return](#battery-return) | % | meting |
-| [Current Campaign](#current-campaign) | — | uitvoering |
-| [Last Campaign Result](#last-campaign-result) | — | meting |
+| [Minimum SoC Forecast](#plansensoren-en-plan_source) | tijdstip | plan |
+| [LP Plan Series](#plansensoren-en-plan_source) | kwartieren | plan |
+| [Import Price](#prijssensoren) | valuta/kWh | prijs |
+| [Export Price](#prijssensoren) | valuta/kWh | prijs |
+| [House Load Power](#gemeten-spiegelsensoren) | kW | gemeten |
+| [Solar Power](#gemeten-spiegelsensoren) | kW | gemeten |
+| [Grid Power](#gemeten-spiegelsensoren) | kW | gemeten |
+| [Battery Power](#gemeten-spiegelsensoren) | kW | gemeten |
+| [Battery SoC](#gemeten-spiegelsensoren) | % | gemeten |
+| [Battery Throughput](#battery-throughput) | kWh | diagnostisch |
+| [Problem](#probleem-binaire-sensor) | — | **binaire sensor** |
+| Inzichtsensoren (12, zie [hieronder](#inzichtsensoren)) | diverse | inzicht |
 | [Control Mode](#control-mode) | — | **bediening (schrijfbaar)** |
+
+De tabel telt 30 rijen. De inzichtsensoren tellen als één rij maar zijn twaalf entiteiten,
+samen 40 sensoren, één binaire sensor en één keuze-entiteit.
+
+Verouderd: [Learning Days](#learning-days), [Forecast Error Yesterday](#forecast-error-yesterday)
+en *Throughput today* bestaan nog. Zie de [migratietabel](#migratie--en-vervangingstabel).
 
 ---
 
@@ -106,6 +124,8 @@ op.
 
 ### Learning Days
 
+⚠️ **Verouderd.** Gebruik in plaats daarvan [Learning Confidence](#learning-confidence). De sensor blijft voorlopig bestaan en heeft een attribuut `deprecated_use`. Zie de [migratietabel](#migratie--en-vervangingstabel).
+
 `sensor.alpha_ems_learning_days` — aantal
 
 Het aantal kalenderdagen met genoeg bruikbare gegevens. Een dag telt mee bij minstens
@@ -116,6 +136,8 @@ Het aantal kalenderdagen met genoeg bruikbare gegevens. Een dag telt mee bij min
 `last_rejected_reason`.
 
 ### Forecast Error Yesterday
+
+⚠️ **Verouderd.** Gebruik in plaats daarvan [Forecast Error 7 Days](#forecast-error-7-days). De sensor blijft voorlopig bestaan en heeft een attribuut `deprecated_use`. Zie de [migratietabel](#migratie--en-vervangingstabel).
 
 `sensor.alpha_ems_forecast_error_yesterday` — **kWh**
 
@@ -148,17 +170,12 @@ waarmee het niets te maken heeft.
 
 ## De batterij
 
-### Battery Recommendation
+### Battery Owner
 
-`sensor.alpha_ems_battery_recommendation` — `hold` · `charge` · `discharge`
+`sensor.alpha_ems_battery_owner` — enum
 
-Wat de batterij volgens de planning zou moeten doen. **Advies.**
-
-**Attributen:** `reason`, `planned_power_kw`, `usable_energy_kwh`, `battery_soc_percent`,
-`configured_min_soc_percent`, `effective_min_soc_percent`, `constraints`, `pv_aware`
-(staat er zonvoorspelling achter?), `basis`.
-
-**Wanneer `unknown`?** Als er een hardwaregegeven ontbreekt — meestal de capaciteit.
+Wie de batterij op dit moment bestuurt: de integratie, jij of een andere schrijver. Zie
+[Battery owner](../ems-ng/BATTERY_OWNER.md) voor de soorten en de uitkomsttabel.
 
 ### Planned Battery Power
 
@@ -214,9 +231,54 @@ een verzonnen nul.
 
 ## Plan en uitvoering
 
+### Waar elke planningswaarde vandaan komt
+
+Het LP-plan (`ems_lp`) is de enige optimizer. Elke planningssensor hieronder komt uit
+het LP-plan of uit het LP-grootboek. Twee attributen zeggen welke:
+
+- `plan_source` — altijd `lp`.
+- `basis` — `lp_plan` als de waarde uit het huidige LP-plan komt, `lp_ledger` als ze uit
+  het LP-grootboek met gerealiseerde resultaten komt.
+
+De vroegere waarden `dp`, `dp_plan` en `dp_ledger` zijn in beta.60 vervallen.
+
+| Sensorsleutel | Attributen | Bron |
+|---|---|---|
+| `next_planned_action` | `plan_source`, `basis` (`lp` / `lp_plan`), `starts_at`, `ends_at` | LP-plan |
+| `battery_planned_power` | `plan_source`, `basis`, `sign_convention` (`lp` / `lp_plan`) | LP-plan, huidige stap |
+| `economic_action` | `plan_source`, `basis` (`lp` / `lp_plan`) | LP-plan |
+| `economic_value` | `plan_source`, `basis` (`lp` / `lp_ledger`), `realised_export_value_eur`, `realised_self_consumption_value_eur`, `realised_energy_value_eur` | LP-grootboek |
+| `battery_roi` (entiteit `battery_return`) | `plan_source`, `basis` (`lp` / `lp_ledger`), `lp_sealed_days`, `lp_incomplete_days`, `daily_delta_eur` | LP-grootboek, alleen afgesloten dagen |
+| `minimum_soc_forecast` | `plan_source`, `basis` (`lp` / `lp_plan`), `reason`, `minutes_until` | LP-plan; `reason` is de reden voor de reservegrens van het plan |
+| `lp_plan_series` | `plan_source`, `basis` (`lp` / `lp_plan`), `quarters`, `step_minutes`, `battery_kw_sign` | LP-plan, hele horizon |
+| `expected_house_load_today` | `plan_source`, `basis` (`lp` / `lp_plan`), `lp_house_load_kw`, `lp_house_load_total_kwh` | LP-plan, verbruiksreeks |
+| `expected_house_load_tomorrow` | `plan_source`, `basis` (`lp` / `lp_plan`), `lp_house_load_kw`, `lp_house_load_total_kwh` | LP-plan, verbruiksreeks |
+| `dynamic_battery_reserve` | no plan_source; eigen `basis` (geen LP-waarde), `required_reserve_raw_percent` | Reserveberekening, niet uit het plan |
+
+Toelichting:
+
+- **Teken van `battery_kw`.** In de `quarters` van `lp_plan_series` is `battery_kw`
+  positief als de batterij laadt en negatief als ze ontlaadt. Het is de AC-energie van de
+  stap (laden min ontladen, kWh) gedeeld door de staplengte in uren. Dezelfde afspraak
+  geldt voor `planned_power_kw` op `battery_planned_power`; die is van het plan zelf en
+  staat los van de ingestelde `battery_power_sign`.
+- **`quarters`** is een lijst met één item per LP-stap over de hele rekenhorizon, met
+  `start`, `soc_pct`, `soc_kwh`, `battery_kw`, `house_load_kw`, `pv_kw`, `import_kw`,
+  `export_kw`, `import_price`, `export_price` en `action`. De lijst wordt niet in de
+  geschiedenisdatabase vastgelegd.
+- **Tijdstippen** zoals `start` hebben één ISO-8601-UTC-notatie.
+- **`reason`** op `minimum_soc_forecast` is de reden voor de reservegrens in de
+  planprojectie.
+- **`incomplete_minutes`** op de nettorendementsensoren telt de minuten van een dag
+  waarvoor het grootboek gegevens mist.
+- **`daily_delta_eur`** somt de nieuwste afgesloten dagen op als `date`, `delta_eur`,
+  `sealed`.
+- **`required_reserve_raw_percent`** op `dynamic_battery_reserve` is de vereiste reserve
+  vóór begrenzing op 100 %.
+
 ### Economic Action
 
-`sensor.alpha_ems_economic_action` — `charge` · `export` · `safety_buy` · `mixed_buy` ·
+`sensor.alpha_ems_economic_action` — `charge` · `export` · `mixed_buy` ·
 `idle` (en `hold`, `discharge`, `curtail_pv` als mogelijke waarden)
 
 Wat er **op dit moment** economisch gebeurt.
@@ -298,92 +360,83 @@ Wat de bedieningsketen van het advies vond.
 Action* vraagt "wat is economisch het beste?", *Control State* vraagt "zou er nu
 überhaupt een commando mogen?". `export` naast `inhibited` is dus geen tegenspraak.
 
-### Current Campaign
+## Plan, prijzen en gemeten waarden
 
-`sensor.alpha_ems_current_campaign` — `planned` · `created` · `started` · `idle`
+### Plansensoren en plan_source
 
-De actie die nu loopt.
+`sensor.alpha_ems_minimum_soc_forecast` — tijdstip
 
-**Attributen:** `campaign_id`, `campaign_instance_id`, `purpose`, `classification`,
-`classification_at_creation` (vastgezet bij aanmaak), `planned_kwh`, `realised_kwh`,
-`window_start`, `window_end`, `first_executable_at`, `started_at`, `revision`,
-`objective_boundary`, plus de opsplitsing: `safety_buy_kwh`, `coverage_buy_kwh`,
-`economic_buy_kwh` bij een laadcampagne, of `grid_export_kwh` bij een verkoop.
+Wanneer de batterij naar verwachting de reservedrempel bereikt. **Attributen:**
+`minutes_until`, `reason`, `plan_source`, `basis`.
 
-Er is bewust geen `stopped`-toestand; die zou niet waarneembaar zijn.
+`sensor.alpha_ems_lp_plan_series` — aantal kwartieren
 
-### Last Campaign Result
+Het plan per kwartier van de lineaire-programmeerplanner (LP). De toestand is het aantal
+kwartieren; de gegevens staan in het attribuut `quarters`, met `step_minutes` en
+`battery_kw_sign` (positief = laden, negatief = ontladen). De sensor wordt niet in de
+historie bewaard.
 
-`sensor.alpha_ems_last_campaign_result` — `success` · `partial` · `canceled` · `failed` ·
-`not_executed` · `superseded`
+**`plan_source` zegt welke planner een entiteit beschrijft.** De van het plan afgeleide
+sensoren hebben het attribuut samen met `basis`. De waarde is `lp` (basis `lp_plan`)
+precies wanneer er een LP-plan is. Zonder plan valt de code terug op de verouderde waarde
+`dp` (basis `dp_plan`). Dat pad wordt verwijderd en is geen strategie om te kiezen. De
+LP-planner is de enige optimizer.
 
-Hoe de vorige campagne is afgelopen.
+### Prijssensoren
 
-**Attributen:** `available`, `planned_kwh`, `realised_kwh`, `shortfall_kwh`, `result`,
-`completion_reason`, `objective_measurable`, `success_tolerance_kwh`,
-`final_classification`, de tijdstippen, en dezelfde opsplitsing als hierboven.
+`sensor.alpha_ems_import_price` en `sensor.alpha_ems_export_price` — **valuta/kWh**
 
-**Sinds beta.56 staat er ook bij wat er fysiek is gebeurd:**
+De all-in prijs van het huidige kwartier, in de valuta van Home Assistant per kWh.
+`unknown` als het huidige kwartier geen bekende prijs heeft.
 
-| Attribuut | Wat het betekent |
+**Attributen:** `known_until` en `prices` (`start`, `step_minutes` = 15, `known_until`,
+`values` — één waarde per kwartier vanaf het huidige). De importprijs heeft ook
+`market_eur_kwh`.
+
+Ze worden niet in de historie bewaard. **Gebruik als prijsentiteit op het Energiedashboard
+is niet geverifieerd.** Reken er niet op.
+
+### Gemeten spiegelsensoren
+
+`sensor.alpha_ems_house_load_power`, `sensor.alpha_ems_solar_power`,
+`sensor.alpha_ems_grid_power`, `sensor.alpha_ems_battery_power` (**kW**) en
+`sensor.alpha_ems_battery_soc` (**%**)
+
+Spiegels van de entiteiten die je hebt ingesteld, genormaliseerd naar één tekenconventie.
+Attributen: `source_entity` en `sign_convention`.
+
+| Sensor | Tekenconventie |
 |---|---|
-| `battery_measured_total_kwh` | Elke kWh die de accu onder deze campagne heeft opgenomen, ongemaximeerd |
-| `absorbed_extra_kwh` | Hoeveel daarvan als gratis zon binnenkwam, bovenop wat het plan zich had voorgenomen |
-| `battery_full_at_close` | Of de accu vol was toen de campagne eindigde |
-| `headroom_at_close_kwh` | Hoeveel ruimte er nog in de accu zat |
+| House Load Power, Solar Power, Battery SoC | altijd nul of positief |
+| Grid Power | positief = import, negatief = export |
+| Battery Power | positief = laden, negatief = ontladen |
 
-**Een geleverde hoeveelheid betekent op zichzelf geen succes.** Alleen het bevroren doel,
-binnen `success_tolerance_kwh`, telt als geslaagd. `not_executed` betekent: aangemaakt en
-nooit gestart. `superseded`: gestart en door een nieuwer plan vervangen.
+Deze conventie is die van de spiegel zelf en staat los van je ingestelde tekenconventie
+voor batterijvermogen.
 
-#### Waarom een laadsessie `partial` kan zijn en tóch klaar is
+### Battery Throughput
 
-Dit is de meest voorkomende verrassing, en het is geen storing.
+`sensor.alpha_ems_battery_throughput` — **kWh**, diagnostisch
 
-Het doel van een laadcampagne telt alleen de energie die het plan zich had voorgenomen te
-verplaatsen. Gratis zon die de accu **daarbovenop** heeft opgenomen, telt bewust niet mee
-als voortgang: zou dat wel zo zijn, dan schoot het cijfer op een zonnige middag voorbij
-een doel waar het plan nog niet klaar mee was, en stopte de campagne te vroeg.
+De energiedoorvoer van de batterij van vandaag. Hij heeft **geen device class en geen state
+class**, dus is nooit een bron voor het Energiedashboard en wordt nooit langetermijnstatistiek.
+Hij reset met de accumulator in het geheugen. **Attributen:** `equivalent_cycles`,
+`usable_capacity_kwh`.
 
-Op een zonnige dag leest een afgeronde laadsessie dus terecht:
+## Probleem (binaire sensor)
 
-```
-result                      partial
-completion_reason           window_ended
-planned_kwh                 15,63
-realised_kwh                14,22
-battery_measured_total_kwh  15,65
-absorbed_extra_kwh          1,43
-battery_full_at_close       true
-```
+`binary_sensor.alpha_ems_problem` — device class *problem*
 
-Samen gelezen: het plan wilde 15,63 kWh, daarvan telde 14,22 mee voor het doel, de accu
-heeft in werkelijkheid 15,65 kWh opgenomen doordat er extra zon bij kwam, en hij eindigde
-vol. **Er is niets misgegaan.** Er kon simpelweg niets meer bij.
-
-Staat `battery_full_at_close` op `false` en is `absorbed_extra_kwh` ongeveer nul, dan is
-het tekort een echt tekort — zie [Problemen oplossen](troubleshooting.md).
-
-Bij een **verkoop**campagne is `absorbed_extra_kwh` afwezig. Daar wordt het doel aan de
-meter gemeten terwijl het accucijfer batterij-energie is, dus hun verschil is huisverbruik
-dat de accu heeft gedekt en geen opgenomen zon — dat als opgenomen zon melden zou een
-verzinsel zijn.
-
-`completion_reason` houdt de twee gewone eindes uit elkaar van een echte onderbreking:
-`window_ended` betekent dat de campagne het einde van haar eigen schema heeft gehaald, en
-`plan_replaced` dat een nieuwer plan het heeft overgenomen — en dat leest nu `superseded`
-in plaats van `canceled`, want dat Stage A de toekomst herziet is niet iets wat er *met*
-je accu is gebeurd.
-
-⚠️ **Deze sensor overleeft een herstart niet.** Na een herstart staat hij op `unknown`
-met `no_campaign_closed_yet`, tot de volgende campagne afloopt. Lees dat niet als een
-campagne die is verdwenen.
+Aan zolang er een probleem is. Het attribuut `issues` lijst korte codes: `repair_open`
+(een open reparatie van een probleemfamilie), `fallback_active` en `stale_data` (verouderde
+prijzen of PV-voorspelling). Uit met een lege lijst. De informatieve verouderingsmeldingen
+hieronder tellen niet mee.
 
 ---
 
 ## Inzichtsensoren
 
-Negen sensoren die uitleggen wat de EMS-planner van plan is en wat het opleverde. Ze lezen de
+Twaalf sensoren die uitleggen wat de EMS-planner van plan is en wat het opleverde. Ze lezen de
 laatste inzichtmomentopname en zijn `unknown` zolang die er niet is; een onbekende waarde is
 nooit `0`.
 
@@ -394,10 +447,13 @@ nooit `0`.
 | Plan horizon | `sensor.alpha_ems_plan_horizon` | h | lengte van het huidige plan |
 | Plan net cost | `sensor.alpha_ems_plan_net_cost` | EUR | prognose over een schuivende horizon, geen state class |
 | Solve time | `sensor.alpha_ems_solve_time` | ms | meting |
-| Active strategy | `sensor.alpha_ems_active_strategy` | — | `lp`, `dp`, `native`, `off` |
+| Active strategy | `sensor.alpha_ems_active_strategy` | — | `lp`, `native`, `off` (`dp` is een verouderde waarde die verdwijnt) |
 | Fallback reason | `sensor.alpha_ems_fallback_reason` | — | `unknown` als er geen terugval is |
 | Net return today | `sensor.alpha_ems_net_return_today` | EUR | totaal, reset om lokale middernacht |
 | Net return this month | `sensor.alpha_ems_net_return_this_month` | EUR | totaal, reset op de eerste van de maand om lokale middernacht |
+| Start advice | `sensor.alpha_ems_start_advice` | tijdstip | het geadviseerde starttijdstip van een flexibele last; attributen `end`, `cost_eur`, `saving_eur`; niet beschikbaar zonder advies |
+| Throughput today | `sensor.alpha_ems_throughput_today` | kWh | **verouderd**, zie [Battery Throughput](#battery-throughput) |
+| Equivalent cycles today | `sensor.alpha_ems_equivalent_cycles_today` | cycles | doorvoer gedeeld door bruikbare capaciteit; een benadering, geen maat voor batterijgezondheid |
 
 De twee netto-rendementsensoren hebben de componenten als attributen: `import_saving_eur`,
 `export_gain_eur`, `wear_eur`, `soc_adjust_eur`, `total_eur`.
@@ -483,6 +539,27 @@ elk opgeslagen document al zegt, "Live" is het duidelijkere woord.
 Wisselen van stand vernieuwt het plan direct, zonder vertraging.
 
 Zie [Veiligheid en bediening](control-and-safety.md).
+
+---
+
+## Migratie- en vervangingstabel
+
+**Er wordt nog niets verwijderd.** Elke entiteit op deze pagina bestaat nog. Verouderde
+entiteiten krijgen een reparatiemelding en een attribuut `deprecated_use`, en verdwijnen in
+een latere release.
+
+| Oude entiteit | Nieuwe plek | Gedrag van de historie |
+|---|---|---|
+| `sensor.alpha_ems_learning_days` | `sensor.alpha_ems_learning_confidence` (attribuut `learned_days`) | Zelfde `unique_id`: historie blijft tot verwijdering |
+| `sensor.alpha_ems_forecast_error_yesterday` | `sensor.alpha_ems_forecast_error_7_days` | Zelfde `unique_id`: historie blijft tot verwijdering |
+| `sensor.alpha_ems_throughput_today` (ng_throughput_today) | `sensor.alpha_ems_battery_throughput` (geen energiesensor) | Zelfde `unique_id`: historie blijft tot verwijdering. De oude sensor mag niet als energiebron worden gebruikt |
+| Prijssensoren van Frank Quarter Prices | `sensor.alpha_ems_import_price` / `sensor.alpha_ems_export_price` | Zie [Migreren van Frank Quarter Prices](migration-frank-quarter-prices.md) |
+
+- Een entiteit met dezelfde `unique_id` behoudt zijn historie.
+- Na verwijdering van een verouderde entiteit blijven de langetermijnstatistieken in Home
+  Assistant staan als wezen. Niets ruimt ze op.
+- De nieuwe entiteiten van deze release (prijzen, spiegels, planreeks, probleem,
+  doorvoer) zijn toevoegingen en vervangen niets anders.
 
 ---
 

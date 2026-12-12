@@ -271,3 +271,92 @@ def test_extended_horizon_build_uses_scenario_terminal():
         _snap(n=n, pv_forecast=_band(sun, 0.3), terminal_enabled=False, **kw)
     )
     assert off.terminal is None
+
+
+@pytest.mark.parametrize("n", [8, 48, 95])
+def test_horizons_below_96_steps_carry_no_terminal(n):
+    snap = _snap(n, terminal_enabled=True)
+    assert _problem(snap).steps == n
+    assert _problem(snap).terminal is None
+    assert (
+        b.terminal_for_horizon(
+            [0.3] * n, [0.1] * n, [0.2] * n, [0.1] * n, _battery(), 0.25
+        )
+        is None
+    )
+
+
+def _day_night(n: int) -> list[float]:
+    # Invented daily price pattern: cheap night, dear evening, repeats per day.
+    day = [0.10] * 24 + [0.25] * 40 + [0.45] * 16 + [0.25] * 16
+    return [day[i % 96] for i in range(n)]
+
+
+def _solve_bridge(n: int, soc: float):
+    from custom_components.alpha_ems_manager.ems.optimizer import build_and_solve
+
+    prices = _day_night(n)
+    snap = _snap(
+        n=n,
+        soc_kwh=soc,
+        imp=prices,
+        exp=[0.05] * n,
+        load_forecast=_fc(n, 0.15),
+        pv_forecast=_fc(n, 0.05),
+    )
+    p = _problem(snap)
+    assert p.terminal is not None
+    return build_and_solve(p)
+
+
+def test_first_day_decisions_barely_change_with_a_longer_horizon():
+    short = _solve_bridge(96, 5.0)
+    long = _solve_bridge(192, 5.0)
+    # Stated tolerance: 15 % of the 10 kWh pack on any first-day energy total.
+    tol_kwh = 1.5
+    for field in ("charge_ac_kwh", "discharge_ac_kwh", "import_kwh"):
+        a = float(getattr(short, field)[:96].sum())
+        c = float(getattr(long, field)[:96].sum())
+        assert abs(a - c) < tol_kwh, (field, a, c)
+    # Report the end SoC of both runs and where the first day ends in the long one.
+    assert abs(short.end_soc_kwh - float(long.soc_kwh[95])) < tol_kwh
+    assert long.end_soc_kwh == pytest.approx(short.end_soc_kwh, abs=tol_kwh)
+
+
+def _outlook(**kw) -> b.LaterOutlook:
+    base = {
+        "import_prices": (0.30,) * 40 + (0.60,) * 8,
+        "export_prices": (0.10,) * 48,
+        "expected_load_kwh": 3.0,
+        "expected_surplus_kwh": 0.0,
+    }
+    base.update(kw)
+    return b.LaterOutlook(**base)
+
+
+def test_outlook_raises_first_slope_with_expensive_later_peak():
+    base = _problem(_snap(n=96)).terminal
+    t = _problem(_snap(n=96, later_outlook=_outlook())).terminal
+    assert base is not None and t is not None
+    assert t.slopes_eur_kwh[0] > base.slopes_eur_kwh[0]
+
+
+def test_no_outlook_leaves_problem_unchanged():
+    assert _problem(_snap(n=96)) == _problem(_snap(n=96, later_outlook=None))
+
+
+def test_terminal_disabled_ignores_outlook():
+    snap = _snap(n=96, terminal_enabled=False, later_outlook=_outlook())
+    assert _problem(snap).terminal is None
+
+
+def test_outlook_selects_outlook_terminal_on_extended_horizon():
+    base = _problem(_snap()).terminal
+    t = _problem(_snap(later_outlook=_outlook())).terminal
+    assert base is not None and t is not None
+    assert t.slopes_eur_kwh[0] > base.slopes_eur_kwh[0]
+
+
+def test_invalid_outlook_gives_no_terminal():
+    snap = _snap(n=96, later_outlook=_outlook(import_prices=()))
+    assert _problem(snap).terminal is None

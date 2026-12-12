@@ -197,3 +197,45 @@ def test_net_return_wear_legacy_without_discharge_field():
 def test_equivalent_cycles_still_use_charge_plus_discharge():
     n = net_return(_wear_flows(0.2), [(0.2, 0.05)] * 2, 0.1, 1.0, 0.0)
     assert n.throughput_dc_kwh == pytest.approx(1.4)
+
+
+def test_step_flow_dict_round_trip_is_lossless():
+    from custom_components.alpha_ems_manager.ems.insight.accounting import (
+        step_flow_from_dict,
+        step_flow_to_dict,
+    )
+
+    for discharge in (None, 0.07):
+        flow = StepFlow(
+            datetime(2027, 3, 4, 10, 15, tzinfo=UTC),
+            0.25,
+            0.3,
+            0.5,
+            0.1,
+            0.2,
+            0.12,
+            2.5,
+            discharge_dc_kwh=discharge,
+        )
+        assert step_flow_from_dict(step_flow_to_dict(flow)) == flow
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [None, [], {}, {"start": "2027-03-04T10:00:00"}, {"start": "nonsense"}],
+)
+def test_step_flow_from_dict_rejects_invalid(bad):
+    from custom_components.alpha_ems_manager.ems.insight.accounting import (
+        step_flow_from_dict,
+    )
+
+    with pytest.raises((TypeError, ValueError, KeyError)):
+        step_flow_from_dict(bad)
+
+
+def test_realized_return_leaves_out_the_soc_revaluation() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.accounting import NetReturn
+
+    net = NetReturn(1.0, 2.0, -0.5, 0.25, 2.75)
+    assert net.realized_eur == 2.5
+    assert net.total_eur - net.realized_eur == net.soc_adjust_eur

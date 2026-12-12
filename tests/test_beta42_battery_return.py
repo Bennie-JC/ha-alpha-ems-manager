@@ -22,6 +22,7 @@ the size of the reconstructed leg, not a reason to call it bounded.
 from __future__ import annotations
 
 from datetime import date, timedelta
+from types import MappingProxyType
 from typing import Any
 
 import pytest
@@ -32,6 +33,7 @@ from custom_components.alpha_ems_manager.const import (
     CONF_BATTERY_INVESTMENT_EUR,
     CONF_BATTERY_SUBSIDY_EUR,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
+    CONF_STEERING,
     PRICE_LEG_ALL_IN_CASH,
     REALIZED_BENEFIT_BASIS_VERSION,
     ROI_MIN_SAMPLE_DAYS,
@@ -77,6 +79,14 @@ async def invested(hass, setup_integration, source_entities, frank):
     from .test_beta33_campaign_wiring import planning_coordinator
 
     coordinator = await planning_coordinator(hass, setup_integration, frank)
+    # The default steering is ems_lp, which reads the LP sealed days; these tests
+    # pin the existing (non-LP) computation. Swapped in place, not through the
+    # options flow, for the reload reason above.
+    object.__setattr__(
+        setup_integration,
+        "options",
+        MappingProxyType({**setup_integration.options, CONF_STEERING: "alphaess_own"}),
+    )
     coordinator.config = replace(
         coordinator.config,
         battery_investment_eur=11000.0,
@@ -426,7 +436,9 @@ def test_the_investment_keys_are_absent_from_the_settings_fingerprint() -> None:
     """
     import inspect
 
-    from custom_components.alpha_ems_manager.economic import fingerprint_settings
+    from custom_components.alpha_ems_manager.economic_snapshot import (
+        fingerprint_settings,
+    )
 
     accepted = set(inspect.signature(fingerprint_settings).parameters)
 
@@ -498,3 +510,36 @@ def _code_only(source: str) -> str:
         ):
             node.body = body[1:] or [ast.Pass()]
     return ast.unparse(ast.fix_missing_locations(tree))
+
+
+async def test_dp_daily_delta_lists_only_sealed_days_ascending_and_bounded(
+    invested,
+) -> None:
+    """Gap and open days are absent; the list is ascending and ends at 31."""
+    from custom_components.alpha_ems_manager.storage import DayRecord
+
+    _sealed(invested, 40, 1.5)
+    gap = TODAY - timedelta(days=5)
+    del invested.store.days[gap]
+    open_day = TODAY - timedelta(days=3)
+    invested.store.days[open_day] = DayRecord(day=open_day, tz_key="Europe/Amsterdam")
+
+    payload = invested.battery_return(TODAY)
+    rows = payload["daily_delta_eur"]
+
+    dates = [row["date"] for row in rows]
+    assert dates == sorted(dates) and len(rows) == 31
+    assert gap.isoformat() not in dates and open_day.isoformat() not in dates
+    assert all(row["sealed"] is True and row["delta_eur"] == 1.5 for row in rows)
+    assert payload["daily_delta_through"] == dates[-1] == "2026-08-31"
+    assert payload["daily_delta_unit"] == "EUR"
+
+
+async def test_dp_daily_delta_sums_to_the_cumulative_figure(invested) -> None:
+    _sealed(invested, 12, 2.345)
+
+    payload = invested.battery_return(TODAY)
+
+    total = sum(row["delta_eur"] for row in payload["daily_delta_eur"])
+    assert abs(total - payload["cumulative_realised_benefit_eur"]) <= 0.01 * 12
+    assert len(payload["daily_delta_eur"]) == payload["sample_days"] == 12

@@ -19,6 +19,7 @@ async def test_diagnostics_report_every_documented_section(
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
 
     assert set(payload) == {
+        "price_source",
         "integration",
         "sources",
         "sign_conventions",
@@ -43,6 +44,9 @@ async def test_diagnostics_report_every_documented_section(
         # nothing is sent. Nothing here is executed.
         "economic_plan",
         "insight",
+        # Neutral contract comparison report (aggregates, component status,
+        # disclaimers); empty with a reason while no quarter flows are offered.
+        "contract_comparison",
         "control",
         # Stage B, new in beta.19. What the physical controller measured, what it
         # would ask the inverter for, and why not more. Zero on every path in this
@@ -557,3 +561,16 @@ async def test_insight_reconciliation_with_data(
         "days": 7,
     }
     json.dumps(payload["insight"])
+
+
+async def test_unloaded_entry_reports_the_price_source_disabled(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The early-return branch carries ``price_source`` and the integration block."""
+    assert await hass.config_entries.async_unload(setup_integration.entry_id)
+    await hass.async_block_till_done()
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    assert payload["price_source"] == {"enabled": False}
+    assert payload["integration"]["loaded"] is False

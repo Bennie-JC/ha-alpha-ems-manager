@@ -67,14 +67,15 @@ def test_run_sets_the_snapshot_from_the_plan_and_the_problem():
         step_h=0.25,
         import_price_now=STEP0_IMPORT,
         export_price_now=0.05,
-        active_strategy="dp",
+        active_strategy="native",
         fallback_reason=None,
         solve_time_ms=outcome.solve_ms,
         net_today_eur=None,
         net_month_eur=None,
     )
     assert snap == expected
-    assert snap.active_strategy == "dp"
+    # No DP anywhere: until the selector chooses the LP, the native mode runs.
+    assert snap.active_strategy == "native"
     assert snap.solve_time_ms == outcome.solve_ms
     assert snap.fallback_reason is None
     assert snap.net_today_eur is None and snap.net_month_eur is None
@@ -117,3 +118,27 @@ def test_quarter_floor_is_defined_once():
 
     source = inspect.getsource(ems_runner)
     assert source.count("def _quarter_floor(") == 1
+
+
+def test_last_plan_view_is_set_on_ok_and_kept_on_idle():
+    coord = _real_coordinator()
+    runner = coord.ems_shadow
+    assert runner.last_plan_view is None
+    outcome = _run(coord)
+    view = runner.last_plan_view
+    assert view is not None and view.plan is outcome.plan
+    assert view.anchor == ems_runner._quarter_floor(NOW)
+    assert view.import_price[0] == STEP0_IMPORT
+
+    runner.loop.step = lambda now, inputs: PlannerOutcome(None, "idle", 0.0, None)
+    asyncio.run(runner.async_run(coord, NOW, _view()))
+    assert runner.last_plan_view is view
+
+
+@pytest.mark.parametrize("status", ["no_solver", "timeout", "error"])
+def test_last_plan_view_stays_empty_without_an_ok_plan(status):
+    coord = _real_coordinator()
+    runner = coord.ems_shadow
+    runner.loop.step = lambda now, inputs: PlannerOutcome(None, status, 1.0, None)
+    asyncio.run(runner.async_run(coord, NOW, _view()))
+    assert runner.last_plan_view is None

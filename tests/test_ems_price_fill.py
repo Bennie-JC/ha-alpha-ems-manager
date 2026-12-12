@@ -153,7 +153,10 @@ def test_a_raising_extend_keeps_the_supplier_series_and_warns(monkeypatch, caplo
 def test_short_supplier_series_now_yields_a_plan_instead_of_no_prices():
     view = _view_with_supplier(30)
     without = dataclasses.replace(view, price_history={})
-    assert build_problem_inputs(_snap(without)).reason == NO_PRICES
+    # 30 quarters is above the floor: a short plan, no extension needed.
+    assert build_problem_inputs(_snap(without)).reason == OK
+    below = dataclasses.replace(_view_with_supplier(7), price_history={})
+    assert build_problem_inputs(_snap(below)).reason == NO_PRICES
     # The load and PV forecasts of the test view end with tomorrow (152 quarters).
     assert build_problem_inputs(_snap(view)).reason == OK
 
@@ -207,3 +210,14 @@ def test_extend_prices_respects_the_horizon():
         cfg, view, NOW, FIRST, by_start, [0.3] * 192, [0.1] * 192, 192
     )
     assert covered == ([], [])
+
+
+def test_only_the_remaining_supplier_day_gives_95_prices_and_a_plan():
+    # 00:15 equivalent: 95 supplier quarters, no price history, no extension.
+    view = _view_with_supplier(95, history={})
+    snap = _snap(view)
+    assert len(snap.import_prices) == 95
+    assert not any(snap.price_low_confidence)
+    result = build_problem_inputs(snap)
+    assert result.reason == OK and result.inputs is not None
+    assert result.inputs.problem.steps == 95

@@ -81,11 +81,11 @@ hebt gestart. Zonder deze helper voert Alpha EMS niets uit.
 De automatisering `automation.alphaess_dispatch_reset_full` uit het AlphaESS-pakket moet
 bestaan **en aan staan**.
 
-**3. Frank Quarter Prices** → <https://github.com/Bennie-JC/ha-frank-quarter-prices>
+**3. Frank Quarter Prices (optioneel)** → <https://github.com/Bennie-JC/ha-frank-quarter-prices>
 
 Levert de kwartierprijzen van Frank Energie. Alpha EMS gebruikt die om te bepalen
-wanneer kopen, bewaren of verkopen loont. Installeer en configureer dit **vóór** Alpha
-EMS Manager — zonder Frank kun je Alpha EMS niet toevoegen.
+wanneer kopen, bewaren of verkopen loont. Dit is **optioneel**: Alpha EMS haalt de prijzen zelf op en
+gebruikt Frank alleen als terugval.
 
 **4. Een slimme meter / P1-meting**
 
@@ -203,7 +203,7 @@ Alpha EMS Manager is **not in the HACS default repository**, dus je voegt het to
    - **Repository:** `https://github.com/Bennie-JC/ha-alpha-ems-manager`
    - **Type:** `Integration`
 4. Klik **Add**, zoek daarna in HACS naar **Alpha EMS Manager** en installeer het.
-   Zet **Show beta versions** aan als `1.0.0-beta.59` niet wordt aangeboden.
+   Zet **Show beta versions** aan als `1.0.0-beta.60` niet wordt aangeboden.
 5. **Herstart Home Assistant.**
 
 Aanmelding voor de standaardlijst van HACS volgt zodra er een stabiele 1.0-release is.
@@ -221,7 +221,7 @@ EMS Next Generation (installeren, configureren, terugrollen; Engelstalig): [docs
 1. Installeer en configureer het **AlphaESS-pakket** van Hillview Lodge.
 2. Maak de helper `input_boolean.alpha_ems_dispatch_owner` aan.
 3. Controleer dat `automation.alphaess_dispatch_reset_full` bestaat en aan staat.
-4. Installeer en configureer **Frank Quarter Prices**.
+4. *(Optioneel)* Frank Quarter Prices, alleen nodig als terugval voor de prijzen.
 5. Zorg dat je **P1-meter** in Home Assistant zichtbaar is.
 6. Heb je zonnepanelen? Installeer en configureer **Solcast**.
 7. Installeer **Alpha EMS Manager** en herstart.
@@ -245,8 +245,6 @@ Alpha EMS maakt 17 sensoren en één keuze-entiteit aan. De belangrijkste:
 |---|---|
 | **Economic Action** | Wat er op dit moment economisch gebeurt |
 | **Next Planned Action** | Wat er hierna gepland staat, met tijdstippen |
-| **Current Campaign** | De actie die nu loopt |
-| **Last Campaign Result** | Hoe de vorige actie is afgelopen |
 | **Economic Value** | Wat het plan en de dag economisch opleveren |
 | **Battery Return** | Hoeveel van je batterij-investering is terugverdiend |
 | **Control Mode** | Off, Shadow of Live |
@@ -277,7 +275,7 @@ Technische documentatie voor ontwikkelaars (Engelstalig):
 
 ## Beta-status en beperkingen
 
-`1.0.0-beta.59` is een **public beta**. Laden vanaf het net en terugleveren zijn beide
+`1.0.0-beta.60` is een **public beta**. Laden vanaf het net en terugleveren zijn beide
 op echte hardware uitgevoerd. Het leermodel is nog niet over genoeg volledige dagen
 gevolgd, en nog niet door een echte zomer-/wintertijdovergang, om stabiel genoemd te
 worden. Begin in Shadow en houd de eerste Live-runs in de gaten.

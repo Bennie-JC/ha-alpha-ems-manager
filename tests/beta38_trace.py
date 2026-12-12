@@ -80,6 +80,7 @@ from custom_components.alpha_ems_manager.const import (
 from custom_components.alpha_ems_manager.execution import QuarterRow
 
 from .forecast_helpers import NORMAL, local
+from .lp_targets import inject_targets
 
 QUARTER = timedelta(minutes=15)
 
@@ -255,11 +256,7 @@ def shrunk_but_overlapping(intent: str) -> dict[str, Any]:
 
 def publish(coordinator, monkeypatch, targets: tuple[dict[str, Any], ...]) -> None:
     """Make Stage A publish exactly ``targets`` from the next refresh onward."""
-    monkeypatch.setattr(
-        type(coordinator),
-        "_execution_targets",
-        lambda self, **kwargs: tuple(targets),
-    )
+    inject_targets(coordinator, monkeypatch, tuple(targets))
 
 
 def publish_nothing(coordinator, monkeypatch) -> None:

@@ -34,6 +34,7 @@ from .const import (
     DEFAULT_ALLOW_GRID_CHARGING,
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     DEFAULT_STEERING,
+    EXECUTION_INTENT_GRID_CHARGE,
 )
 from .ems.assets.airco import AircoLoad
 from .ems.assets.battery import BatterySpec, EfficiencyBand
@@ -51,7 +52,11 @@ from .ems.forecast.types import ForecastSeries
 from .ems.optimizer.margins import effective_hurdle, wear_dc_from_ac_option
 from .ems.optimizer.model import Problem, clamp_exports
 from .ems.optimizer.scenarios import expected_load_surplus, generate_scenarios
-from .ems.optimizer.terminal import TerminalValue, terminal_from_scenarios
+from .ems.optimizer.terminal import (
+    TerminalValue,
+    terminal_from_outlook,
+    terminal_from_scenarios,
+)
 from .ems.planner.loop import PlannerInputs
 from .ems.tariffs.model import TariffRules, quarter_prices
 
@@ -63,7 +68,8 @@ NO_SOC = "no_soc"
 NO_FORECAST = "no_forecast"
 INVALID_CONFIG = "invalid_config"
 
-MIN_STEPS = 96
+# Shortest plannable window (2 h); a shorter horizon carries no terminal value.
+MIN_STEPS = 8
 MAX_STEPS = 192
 # Extended horizon (flag-gated): up to four days, day +2 and +3 coarse.
 MAX_STEPS_EXTENDED = 384
@@ -108,6 +114,20 @@ class BoilerInputs:
 
 
 @dataclass(frozen=True)
+class LaterOutlook:
+    """Expected period after the horizon, used for the outlook terminal value.
+
+    Prices are effective EUR/kWh per quarter; the load is the AC load not
+    covered by PV and the surplus the AC PV surplus, both in kWh.
+    """
+
+    import_prices: tuple[float, ...]
+    export_prices: tuple[float, ...]
+    expected_load_kwh: float
+    expected_surplus_kwh: float
+
+
+@dataclass(frozen=True)
 class BridgeSnapshot:
     """Everything the bridge needs, read once from the integration."""
 
@@ -143,6 +163,9 @@ class BridgeSnapshot:
     steering: str = DEFAULT_STEERING
     # Terminal value of the stored energy from the trailing 24 h of the horizon.
     terminal_enabled: bool = True
+    # Optional outlook after the horizon; when set (and the terminal value is
+    # enabled) it selects ``terminal_from_outlook`` over the horizon-based paths.
+    later_outlook: LaterOutlook | None = None
     # Shadow-only airco load; None (default) adds no load.
     airco: AircoInputs | None = None
     # Shadow-only boiler input; None (default) means no boiler.
@@ -165,6 +188,9 @@ class BridgeSnapshot:
     # ``issued_at``. None: unknown, which the age check does not refuse.
     prices_updated_at: datetime | None = None
     pv_updated_at: datetime | None = None
+    # Control-path limits (``ActuatorCapability``). None (default) leaves the
+    # LP feasible set unchanged; when given, the LP respects them.
+    actuator_capability: Any = None
 
 
 @dataclass(frozen=True)
@@ -499,7 +525,19 @@ def _make_problem(
     """``scenario_bands`` (extended horizon) selects the scenario terminal value."""
     terminal: TerminalValue | None = None
     if snap.terminal_enabled:
-        if scenario_bands is None:
+        outlook = snap.later_outlook
+        if outlook is not None:
+            try:
+                terminal = terminal_from_outlook(
+                    outlook.import_prices,
+                    outlook.export_prices,
+                    outlook.expected_load_kwh,
+                    outlook.expected_surplus_kwh,
+                    battery,
+                )
+            except ValueError:
+                terminal = None
+        elif scenario_bands is None:
             terminal = terminal_for_horizon(imports, exports, load, pv, battery, STEP_H)
         else:
             terminal = terminal_from_scenario_tail(
@@ -507,6 +545,15 @@ def _make_problem(
             )
     airco = _airco_load(snap.airco, steps, pv)
     boiler = _boiler_load(snap.boiler, steps)
+    cap = snap.actuator_capability
+    cap_fields: dict[str, Any] = {}
+    if cap is not None:
+        cap_fields = {
+            "max_battery_ac_kw": cap.max_power_kw,
+            "curtail_write_path": "curtail" not in cap.uncommandable_actions,
+            "grid_charge_write_path": EXECUTION_INTENT_GRID_CHARGE
+            in cap.executable_row_kinds,
+        }
     return Problem(
         steps=steps,
         step_h=STEP_H,
@@ -522,6 +569,7 @@ def _make_problem(
         max_export_kw=snap.max_export_kw,
         loads=tuple(x for x in (airco, boiler) if x is not None),
         terminal=terminal,
+        **cap_fields,
     )
 
 

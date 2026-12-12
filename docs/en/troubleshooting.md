@@ -26,8 +26,9 @@ there.
 
 ### I cannot add Alpha EMS
 
-**"Frank Quarter Prices is not set up yet"** — Frank is mandatory and must be configured
-before Alpha EMS. See [Requirements](requirements.md#3-frank-quarter-prices).
+**Frank Quarter Prices is no longer needed** — Alpha EMS fetches prices itself, so setup
+no longer stops when Frank is missing. Frank is only an optional fallback. See
+[Requirements](requirements.md#3-frank-quarter-prices).
 
 **An error on the Solcast toggle** — you enabled *Use a PV forecast source* without a
 configured Solcast integration. Switch it off, or install [Solcast](solar.md) first.
@@ -116,8 +117,7 @@ one it is.
 
 ### Alpha EMS bought at an expensive moment
 
-Check whether it was a `safety_buy`. If so this is not a fault: without that purchase the
-battery cannot reach its reserve, and safety outranks price. No price threshold applies.
+Check whether it was a reserve-driven purchase. If so this is not a fault: the LP values the energy in the battery for later hours, so it can buy now when the reserve would otherwise become unreachable.
 
 See [example 3](how-it-works.md#3-safety-buy).
 
@@ -174,12 +174,6 @@ A hardware fact is missing. Usually the capacity or a power limit was cleared on
 `REASON_MISSING_POWER_LIMITS`.
 
 Nothing is guessed. Enter the values again.
-
-### Last Campaign Result is `unknown` after a restart
-
-That is expected. The sensor is not persisted and reads `unknown` with
-`no_campaign_closed_yet` after a restart, until the next campaign ends. Do not read it as a
-campaign that disappeared.
 
 ### The charge stopped after a restart
 

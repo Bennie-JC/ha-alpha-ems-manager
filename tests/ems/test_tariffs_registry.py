@@ -1,0 +1,207 @@
+"""Tests for the supplier registry loader (invented data only)."""
+
+from __future__ import annotations
+
+import copy
+import dataclasses
+import json
+import subprocess
+import sys
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from custom_components.alpha_ems_manager.ems.tariffs.registry import (
+    BUNDLED_PATH,
+    load_bundled,
+    load_registry,
+    profile_at,
+)
+
+DATA = Path(__file__).parent / "data" / "registry_example.json"
+
+
+def _doc() -> dict:
+    return json.loads(DATA.read_text(encoding="utf-8"))
+
+
+def test_example_loads_into_frozen_dataclasses():
+    reg = load_registry(_doc())
+    assert reg.schema_version == 1
+    assert len(reg.profiles) == 2
+    first = reg.profiles[0]
+    assert first.components[0].kind == "purchase_markup"
+    assert first.valid_to == date(2027, 1, 1)
+    assert reg.profiles[1].valid_to is None
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        first.version = 9  # type: ignore[misc]
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        reg.data_version = 9  # type: ignore[misc]
+
+
+def _mut(fn):
+    doc = copy.deepcopy(_doc())
+    fn(doc)
+    return doc
+
+
+@pytest.mark.parametrize(
+    ("mutate", "field"),
+    [
+        (lambda d: d["profiles"][0]["components"][0].update(kind="bogus"), "kind"),
+        (
+            lambda d: d["profiles"][0]["components"][0].update(value=float("nan")),
+            "value",
+        ),
+        (
+            lambda d: d["profiles"][0]["components"][0].update(value=float("inf")),
+            "value",
+        ),
+        (lambda d: d["profiles"][0].update(valid_from="2026-13-01"), "valid_from"),
+        (lambda d: d["profiles"][0].update(valid_to="2025-01-01"), "valid_to"),
+        (lambda d: d.update(schema_version=2), "schema_version"),
+        (
+            lambda d: d["profiles"][0]["source"].update(url="http://example.invalid"),
+            "url",
+        ),
+        (lambda d: d["profiles"][0].update(resolution="day"), "resolution"),
+        (
+            lambda d: d["profiles"][0].update(battery_double_tax="maybe"),
+            "battery_double_tax",
+        ),
+        (lambda d: d.update(generated_at="yesterday"), "generated_at"),
+        (lambda d: d.update(data_version="1"), "data_version"),
+        (lambda d: d["profiles"][1].update(valid_from="2026-06-01"), "overlap"),
+        (lambda d: d["profiles"][0].update(valid_to=None), "overlap"),
+    ],
+)
+def test_invalid_documents_raise_naming_the_field(mutate, field):
+    with pytest.raises(ValueError, match=field):
+        load_registry(_mut(mutate))
+
+
+def test_profile_at_honours_exclusive_valid_to():
+    reg = load_registry(_doc())
+    assert (
+        profile_at(reg, "example-energy", "dynamic-basic", date(2026, 12, 31)).version
+        == 1
+    )
+    assert (
+        profile_at(reg, "example-energy", "dynamic-basic", date(2027, 1, 1)).version
+        == 2
+    )
+
+
+def test_profile_at_none_for_gap_and_unknown():
+    doc = _mut(lambda d: d["profiles"][1].update(valid_from="2027-03-01"))
+    reg = load_registry(doc)
+    assert profile_at(reg, "example-energy", "dynamic-basic", date(2027, 2, 1)) is None
+    assert profile_at(reg, "example-energy", "dynamic-basic", date(2025, 1, 1)) is None
+    assert profile_at(reg, "nobody", "dynamic-basic", date(2026, 5, 1)) is None
+    assert profile_at(reg, "example-energy", "other", date(2026, 5, 1)) is None
+
+
+def test_module_imports_nothing_from_homeassistant():
+    code = (
+        "import sys, importlib.util;"
+        "spec = importlib.util.spec_from_file_location('r', sys.argv[1]);"
+        "m = importlib.util.module_from_spec(spec); sys.modules['r'] = m;"
+        "spec.loader.exec_module(m);"
+        "assert not any(k.split('.')[0]=='homeassistant' for k in sys.modules)"
+    )
+    path = (
+        Path(__file__).parents[2]
+        / "custom_components/alpha_ems_manager/ems/tariffs/registry.py"
+    )
+    subprocess.run([sys.executable, "-I", "-c", code, str(path)], check=True)
+    assert "homeassistant" not in path.read_text(encoding="utf-8")
+
+
+# --- bundled data -----------------------------------------------------------
+
+
+def test_bundled_file_is_present_in_the_package():
+    assert BUNDLED_PATH.is_file()
+    assert BUNDLED_PATH.parent.name == "data"
+    assert BUNDLED_PATH.parent.parent.name == "tariffs"
+
+
+def test_bundled_loads_with_source_and_date_on_every_profile():
+    reg = load_bundled()
+    assert {p.supplier_id for p in reg.profiles} == {
+        "frank-energie",
+        "zonneplan",
+        "tibber",
+        "anwb-energie",
+        "nextenergy",
+    }
+    for profile in reg.profiles:
+        assert profile.source.url.startswith("https://")
+        assert profile.source.retrieved_at >= date(2026, 12, 11)
+        assert profile.components
+
+
+def test_bundled_confirmed_only_with_official_site_source():
+    official = ("frankenergie.nl", "zonneplan.nl")
+    for profile in load_bundled().profiles:
+        if any(c.confirmed for c in profile.components):
+            assert any(host in profile.source.url for host in official)
+
+
+@pytest.mark.parametrize(
+    "supplier",
+    ["frank-energie", "zonneplan"],
+)
+def test_bundled_profile_at_both_sides_of_2027(supplier):
+    reg = load_bundled()
+    before = profile_at(reg, supplier, "dynamic", date(2026, 12, 31))
+    after = profile_at(reg, supplier, "dynamic", date(2027, 1, 1))
+    assert before is not None
+    assert after is not None
+    assert before.valid_to == date(2027, 1, 1)
+    assert after.valid_from == date(2027, 1, 1)
+    assert before is not after
+
+
+def test_bundled_zonneplan_values_are_feed_in_only():
+    reg = load_bundled()
+    profile = profile_at(reg, "zonneplan", "dynamic", date(2026, 12, 12))
+    kinds = {c.kind: c for c in profile.components}
+    assert kinds["feed_in_fee_per_kwh"].value == 0.02
+    assert "purchase_markup" not in kinds
+    assert kinds["feed_in_bonus"].condition == "daytime_positive_price"
+
+
+def test_bundled_frank_2027_is_a_lower_bound_and_unconfirmed():
+    reg = load_bundled()
+    profile = profile_at(reg, "frank-energie", "dynamic", date(2027, 6, 1))
+    kinds = {c.kind: c for c in profile.components}
+    assert kinds["feed_in_markup"].value == 0.5
+    assert not kinds["feed_in_markup"].confirmed
+    old = profile_at(reg, "frank-energie", "dynamic", date(2026, 6, 1))
+    assert {c.kind: c for c in old.components}["feed_in_fee_per_kwh"].value == 0.0182
+
+
+def test_bundled_other_suppliers_are_unconfirmed_without_a_fetched_source():
+    reg = load_bundled()
+    others = [
+        p
+        for p in reg.profiles
+        if p.supplier_id in {"tibber", "anwb-energie", "nextenergy"}
+    ]
+    assert {p.supplier_id for p in others} == {"tibber", "anwb-energie", "nextenergy"}
+    for profile in others:
+        for comp in profile.components:
+            assert not comp.confirmed
+            assert comp.note
+
+
+def test_bundled_tibber_conflicting_markup_is_noted_not_picked_silently():
+    reg = load_bundled()
+    profile = profile_at(reg, "tibber", "dynamic", date(2026, 12, 12))
+    kinds = {c.kind: c for c in profile.components}
+    assert kinds["purchase_markup"].value == 0.018
+    assert "0.0248" in kinds["purchase_markup"].note
+    assert kinds["fixed_monthly"].value == 6.99
+    assert profile_at(reg, "tibber", "dynamic", date(2026, 8, 31)) is None

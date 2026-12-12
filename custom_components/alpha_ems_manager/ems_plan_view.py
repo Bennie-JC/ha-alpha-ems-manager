@@ -1,0 +1,279 @@
+"""The LP plan as the public sensors read it. Pure: no Home Assistant imports.
+
+One immutable snapshot of the last good LP solve, taken from the solved plan and
+the problem it answered, so a sensor never has to reach into the planner. The
+series are copied, so later mutation of the problem cannot change the view.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any, Final
+
+from .const import (
+    EXECUTION_INTENT_GRID_CHARGE,
+    EXECUTION_INTENT_NET_EXPORT,
+    PROJECTION_BASIS,
+    PROJECTION_REASON_NOT_REACHED,
+    PROJECTION_UNAVAILABLE_NO_BATTERY_STATE,
+    PROJECTION_UNAVAILABLE_NO_PLAN,
+)
+
+#: ``plan_source`` attribute values: which planner the entity describes.
+PLAN_SOURCE_LP: Final = "lp"
+PLAN_SOURCE_DP: Final = "dp"
+#: ``basis`` attribute values for the plan-derived sensors.
+PLAN_BASIS_LP: Final = "lp_plan"
+PLAN_BASIS_DP: Final = "dp_plan"
+
+_QUARTER: Final = timedelta(minutes=15)
+
+
+def quarter_floor(moment: datetime) -> datetime:
+    """The UTC start of the quarter hour that contains ``moment``."""
+    moment_utc = moment.astimezone(UTC)
+    return moment_utc - (moment_utc - datetime(1970, 1, 1, tzinfo=UTC)) % _QUARTER
+
+
+@dataclass(frozen=True)
+class LpPlanView:
+    """The last good LP plan and the inputs it was solved on.
+
+    ``plan`` is the solver's ``PlanResult`` (``plan.steps[i]`` is the interval
+    starting ``anchor + i * step_h``); the series are per step, in EUR/kWh and kWh.
+    """
+
+    anchor: datetime
+    step_h: float
+    plan: Any
+    import_price: tuple[float, ...]
+    export_price: tuple[float, ...]
+    load_kwh: tuple[float, ...]
+    pv_kwh: tuple[float, ...]
+    soc0_kwh: float
+
+
+def build_plan_view(plan: Any, problem: Any, now: datetime) -> LpPlanView:
+    """Return the view of ``plan``, solved on ``problem`` at ``now``."""
+    return LpPlanView(
+        anchor=quarter_floor(now),
+        step_h=float(problem.step_h),
+        plan=plan,
+        import_price=tuple(float(x) for x in problem.import_price),
+        export_price=tuple(float(x) for x in problem.export_price),
+        load_kwh=tuple(float(x) for x in problem.load_kwh),
+        pv_kwh=tuple(float(x) for x in problem.pv_kwh),
+        soc0_kwh=float(problem.soc0_kwh),
+    )
+
+
+#: Projection key words and the intent each one is read at (charge, export).
+_PROJECTION_INTENTS: Final = (
+    ("charge", EXECUTION_INTENT_GRID_CHARGE),
+    ("export", EXECUTION_INTENT_NET_EXPORT),
+)
+
+#: The keys the projection payload carries, all ``None`` until filled.
+_LP_PROJECTION_KEYS: Final = (
+    "battery_before_next_charge_dc_kwh",
+    "battery_before_next_charge_soc_percent",
+    "next_charge_projection_at",
+    "next_charge_projection_end_at",
+    "next_charge_campaign_id",
+    "battery_before_next_export_dc_kwh",
+    "battery_before_next_export_soc_percent",
+    "next_export_projection_at",
+    "next_export_projection_end_at",
+    "next_export_campaign_id",
+    "minutes_until_reserve_floor",
+    "reserve_floor_reached_at",
+    "reserve_floor_reason",
+    "next_grid_purchase_at",
+    "next_grid_purchase_end_at",
+)
+
+
+def iso_utc(moment: datetime | None) -> str | None:
+    """Return ``moment`` as ISO 8601 in UTC with an offset (output edge only)."""
+    if moment is None:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC).isoformat()
+
+
+def _instant(value: Any) -> datetime | None:
+    """Return a published instant as an aware datetime, or ``None``."""
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+def _first_armable_window(
+    targets: Any, intent: str
+) -> tuple[datetime, datetime | None, str] | None:
+    """Return (start, end, campaign id) of the first armable row of ``intent``."""
+    for target in targets:
+        if target.get("intent") != intent:
+            continue
+        campaign_id = target.get("campaign_id")
+        if not isinstance(campaign_id, str):
+            continue
+        opened: datetime | None = None
+        closes: datetime | None = None
+        for row in target.get("quarter_schedule") or ():
+            if row.get("not_executable") is not None:
+                continue
+            start = _instant(row.get("start"))
+            if start is None:
+                continue
+            if opened is None or start < opened:
+                opened = start
+            end = _instant(row.get("end"))
+            if end is not None and (closes is None or end > closes):
+                closes = end
+        if opened is not None:
+            return opened, closes, campaign_id
+    return None
+
+
+def lp_plan_projection(
+    view: LpPlanView,
+    targets: Any,
+    limits: Any,
+    floor_energy_kwh: float,
+    now: datetime,
+    *,
+    purchase_blocks: Any = (),
+) -> dict[str, Any]:
+    """Return the projection payload read off the LP SoC trajectory.
+
+    Same key set as the DP projection plus ``projection_basis``, ``plan_source``
+    and ``basis``. ``StepPlan.soc_kwh`` is the DC SoC at the *end* of a step, so
+    the energy before step ``k`` is ``soc0_kwh`` for ``k == 0`` and
+    ``steps[k - 1].soc_kwh`` otherwise. The reserve floor is reached at the
+    anchor when ``soc0_kwh`` is at or below it, else at the end of the first step
+    at or below it (never by crossing); otherwise ``reserve_floor_reason`` is
+    ``not_reached_within_horizon``. ``purchase_blocks`` is the already computed
+    ``(opens, closes)`` list.
+    """
+    payload: dict[str, Any] = dict.fromkeys(_LP_PROJECTION_KEYS)
+    payload["projection_basis"] = PROJECTION_BASIS
+    payload["projection_unavailable_reason"] = None
+    payload["plan_source"] = PLAN_SOURCE_LP
+    payload["basis"] = PLAN_BASIS_LP
+    steps = tuple(getattr(view.plan, "steps", ()) or ())
+    if not steps:
+        payload["projection_unavailable_reason"] = PROJECTION_UNAVAILABLE_NO_PLAN
+        return payload
+    if limits is None:
+        payload["projection_unavailable_reason"] = (
+            PROJECTION_UNAVAILABLE_NO_BATTERY_STATE
+        )
+        return payload
+
+    step_s = view.step_h * 3600.0
+    for word, intent in _PROJECTION_INTENTS:
+        window = _first_armable_window(targets, intent)
+        if window is None or step_s <= 0:
+            continue
+        opened, closes, campaign_id = window
+        offset = (opened - view.anchor).total_seconds() / step_s
+        k = round(offset)
+        if abs(offset - k) > 1e-6 or k < 0 or k >= len(steps):
+            continue
+        energy = view.soc0_kwh if k == 0 else float(steps[k - 1].soc_kwh)
+        payload[f"battery_before_next_{word}_dc_kwh"] = round(energy, 3)
+        payload[f"battery_before_next_{word}_soc_percent"] = round(
+            limits.soc_for_energy(energy), 1
+        )
+        payload[f"next_{word}_projection_at"] = iso_utc(opened)
+        payload[f"next_{word}_projection_end_at"] = iso_utc(closes)
+        payload[f"next_{word}_campaign_id"] = campaign_id
+
+    purchase = tuple(purchase_blocks)
+    if purchase:
+        opens, ends = purchase[0]
+        payload["next_grid_purchase_at"] = iso_utc(opens)
+        payload["next_grid_purchase_end_at"] = iso_utc(ends)
+
+    reached_at: datetime | None = None
+    if view.soc0_kwh <= floor_energy_kwh:
+        reached_at = view.anchor
+    else:
+        for k, step in enumerate(steps):
+            if float(step.soc_kwh) <= floor_energy_kwh + 1e-6:
+                reached_at = view.anchor + timedelta(seconds=(k + 1) * step_s)
+                break
+    if reached_at is None:
+        payload["reserve_floor_reason"] = PROJECTION_REASON_NOT_REACHED
+    else:
+        payload["reserve_floor_reached_at"] = iso_utc(reached_at)
+        payload["minutes_until_reserve_floor"] = max(
+            0, round((reached_at - now).total_seconds() / 60.0)
+        )
+    return payload
+
+
+#: Quarter-series keys, in the published order (#530).
+LP_SERIES_KEYS: Final = (
+    "start",
+    "soc_pct",
+    "soc_kwh",
+    "battery_kw",
+    "house_load_kw",
+    "pv_kw",
+    "import_kw",
+    "export_kw",
+    "import_price",
+    "export_price",
+    "action",
+)
+
+
+def lp_series_rows(
+    view: LpPlanView | None, limits: Any, allow_grid_charging: bool = True
+) -> list[dict[str, Any]]:
+    """Return one compact dict per LP step, over the full solver horizon (#530).
+
+    ``battery_kw`` is positive when charging. House load, PV and both prices come
+    from the view's series; ``action`` from ``plan_to_quarter_rows``. ``soc`` is
+    the DC state at the end of the step. Numbers are rounded to 3 decimals
+    (prices 5). An absent view gives an empty list.
+    """
+    steps = () if view is None else tuple(getattr(view.plan, "steps", ()) or ())
+    if view is None or not steps or view.step_h <= 0:
+        return []
+    # Imported here: the translation layer is not needed by the rest of this module.
+    from .ems.execution.translate import plan_to_quarter_rows
+
+    rows = plan_to_quarter_rows(view.plan, view.anchor, allow_grid_charging)
+    h = view.step_h
+    out: list[dict[str, Any]] = []
+    for k, (step, row) in enumerate(zip(steps, rows, strict=True)):
+        soc = float(step.soc_kwh)
+        out.append(
+            {
+                "start": iso_utc(view.anchor + timedelta(hours=h * k)),
+                "soc_pct": (
+                    None if limits is None else round(limits.soc_for_energy(soc), 3)
+                ),
+                "soc_kwh": round(soc, 3),
+                "battery_kw": round(
+                    (float(step.charge_ac_kwh) - float(step.discharge_ac_kwh)) / h, 3
+                ),
+                "house_load_kw": round(view.load_kwh[k] / h, 3),
+                "pv_kw": round(view.pv_kwh[k] / h, 3),
+                "import_kw": round(float(step.import_kwh) / h, 3),
+                "export_kw": round(float(step.export_kwh) / h, 3),
+                "import_price": round(view.import_price[k], 5),
+                "export_price": round(view.export_price[k], 5),
+                "action": row.action,
+            }
+        )
+    return out

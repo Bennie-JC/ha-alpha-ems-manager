@@ -88,9 +88,15 @@ BETA58_OPTION_KEYS = [
 #: option key is a ``CONF_*`` constant, so the set is empty.
 NOT_CONF_KEYS: frozenset[str] = frozenset()
 
-#: The only option the 2.1 -> 2.2 handler adds (``_migrate_2_1_to_2_2`` sets
-#: ``steering`` and nothing else; ``git diff main -- __init__.py`` confirms it).
-MINOR2_NEW_OPTIONS = {"steering": "legacy_dp"}
+#: The options the migration chain adds to this entry: ``steering`` (2.1 -> 2.2)
+#: and the own engine plus the Frank supplier profile (2.3 -> 2.4).
+MINOR2_NEW_OPTIONS = {
+    "steering": "ems_lp",
+    # 2.3 -> 2.4 (the beta.58 entry links an FQP entry): own engine on, Frank profile.
+    "own_price_source_enabled": True,
+    "supplier_id": "frank-energie",
+    "contract_id": "dynamic",
+}
 
 #: Ids of every entity beta.58 registers for this entry. Derived once by running
 #: this very test file's fixture against beta.58::
@@ -101,10 +107,8 @@ MINOR2_NEW_OPTIONS = {"steering": "legacy_dp"}
 #:      after ``async_setup`` of the fixture entry, as in ``_entity_ids``)
 BETA58_ENTITY_IDS = [
     "select.test_ems_control_mode",
-    "sensor.test_ems_battery_recommendation",
     "sensor.test_ems_battery_return",
     "sensor.test_ems_control_state",
-    "sensor.test_ems_current_campaign",
     "sensor.test_ems_dynamic_battery_reserve",
     "sensor.test_ems_economic_action",
     "sensor.test_ems_economic_value",
@@ -112,7 +116,6 @@ BETA58_ENTITY_IDS = [
     "sensor.test_ems_expected_house_load_tomorrow",
     "sensor.test_ems_forecast_error_7_days",
     "sensor.test_ems_forecast_error_yesterday",
-    "sensor.test_ems_last_campaign_result",
     "sensor.test_ems_learning_confidence",
     "sensor.test_ems_learning_days",
     "sensor.test_ems_next_planned_action",
@@ -233,7 +236,7 @@ async def _assert_intact(
     expected: dict,
 ) -> None:
     assert entry.state is ConfigEntryState.LOADED
-    assert (entry.version, entry.minor_version) == (2, 2)
+    assert (entry.version, entry.minor_version) == (2, 5)
 
     # Every original key and value survived; the 2.2 options were added.
     stored = {**entry.data, **entry.options}

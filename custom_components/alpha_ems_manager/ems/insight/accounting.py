@@ -39,6 +39,11 @@ class NetReturn:
     total_eur: float
     throughput_dc_kwh: float | None = None
 
+    @property
+    def realized_eur(self) -> float:
+        """Import saving, export gain and wear: no revaluation of the SoC."""
+        return self.import_saving_eur + self.export_gain_eur + self.wear_eur
+
 
 @dataclass(frozen=True)
 class PeriodReturn:
@@ -152,3 +157,51 @@ def aggregate(
         result[key] = PeriodReturn(net=net, steps=len(fl))
         soc = fl[-1].soc_end_kwh
     return result
+
+
+def step_flow_to_dict(flow: StepFlow) -> dict[str, object]:
+    """Return ``flow`` as a JSON-safe dict (the start as an ISO string)."""
+    return {
+        "start": flow.start.isoformat(),
+        "dt_h": flow.dt_h,
+        "load_kwh": flow.load_kwh,
+        "pv_kwh": flow.pv_kwh,
+        "grid_import_kwh": flow.grid_import_kwh,
+        "grid_export_kwh": flow.grid_export_kwh,
+        "throughput_dc_kwh": flow.throughput_dc_kwh,
+        "soc_end_kwh": flow.soc_end_kwh,
+        "discharge_dc_kwh": flow.discharge_dc_kwh,
+    }
+
+
+def step_flow_from_dict(data: object) -> StepFlow:
+    """Rebuild a ``StepFlow``; raise ``ValueError`` or ``TypeError`` when invalid."""
+    if not isinstance(data, dict):
+        raise TypeError("step flow must be a dict")
+    start = datetime.fromisoformat(data["start"])
+    if start.tzinfo is None:
+        raise ValueError("step flow start has no timezone")
+    numbers = []
+    for name in (
+        "dt_h",
+        "load_kwh",
+        "pv_kwh",
+        "grid_import_kwh",
+        "grid_export_kwh",
+        "throughput_dc_kwh",
+        "soc_end_kwh",
+    ):
+        value = data[name]
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            raise TypeError(f"step flow {name} must be a number")
+        if not math.isfinite(value):
+            raise ValueError(f"step flow {name} must be finite")
+        numbers.append(float(value))
+    discharge = data.get("discharge_dc_kwh")
+    if discharge is not None:
+        if isinstance(discharge, bool) or not isinstance(discharge, int | float):
+            raise TypeError("step flow discharge_dc_kwh must be a number")
+        if not math.isfinite(discharge):
+            raise ValueError("step flow discharge_dc_kwh must be finite")
+        discharge = float(discharge)
+    return StepFlow(start, *numbers, discharge_dc_kwh=discharge)

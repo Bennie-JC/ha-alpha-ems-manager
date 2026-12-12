@@ -2,7 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **17 sensors and one select** — 18 in total.
+**In one sentence:** Alpha EMS creates **37 sensors, one binary sensor and one select** — 39 in total.
+
+<!-- entity-count: 39 -->
 
 ## Why this matters
 
@@ -19,7 +21,7 @@ name, and Home Assistant derives the IDs from it. With the default `Alpha EMS` y
 `sensor.alpha_ems_economic_action`. If you named it `Home`, it is
 `sensor.home_economic_action`. Every ID on this page assumes the default name.
 
-**2. Enum sensors show raw values.** You will see `safety_buy`, `mixed_buy`, `eligible`
+**2. Enum sensors show raw values.** You will see `charge`, `mixed_buy`, `eligible`
 and `not_executed` — not a polished description. That is deliberate: the names are not
 translated, because Home Assistant derives the entity ID from the translated name and you
 would otherwise get different IDs in every language. If you want friendly labels on a
@@ -41,7 +43,7 @@ itself is not loaded.
 | [Learning Days](#learning-days) | — | measured |
 | [Forecast Error Yesterday](#forecast-error-yesterday) | kWh | measured |
 | [Forecast Error 7 Days](#forecast-error-7-days) | % | measured |
-| [Battery Recommendation](#battery-recommendation) | — | advisory |
+| [Battery Owner](#battery-owner) | — | execution |
 | [Planned Battery Power](#planned-battery-power) | kW | advisory |
 | [Usable Battery Energy](#usable-battery-energy) | kWh | measured |
 | [Dynamic Battery Reserve](#dynamic-battery-reserve) | kWh | advisory |
@@ -50,9 +52,25 @@ itself is not loaded.
 | [Control State](#control-state) | — | control |
 | [Economic Value](#economic-value) | EUR | mixed |
 | [Battery Return](#battery-return) | % | measured |
-| [Current Campaign](#current-campaign) | — | execution |
-| [Last Campaign Result](#last-campaign-result) | — | measured |
+| [Minimum SoC Forecast](#plan-sensors-and-plan_source) | timestamp | plan |
+| [LP Plan Series](#plan-sensors-and-plan_source) | quarters | plan |
+| [Import Price](#price-sensors) | currency/kWh | price |
+| [Export Price](#price-sensors) | currency/kWh | price |
+| [House Load Power](#measured-mirror-sensors) | kW | measured |
+| [Solar Power](#measured-mirror-sensors) | kW | measured |
+| [Grid Power](#measured-mirror-sensors) | kW | measured |
+| [Battery Power](#measured-mirror-sensors) | kW | measured |
+| [Battery SoC](#measured-mirror-sensors) | % | measured |
+| [Battery Throughput](#battery-throughput) | kWh | diagnostic |
+| [Problem](#problem-binary-sensor) | — | **binary sensor** |
+| Insight sensors (12, see [below](#insight-sensors)) | various | insight |
 | [Control Mode](#control-mode) | — | **control (writable)** |
+
+The overview lists 30 rows. The insight sensors count as one row but are twelve entities,
+which makes 40 sensors, one binary sensor and one select.
+
+Deprecated: [Learning Days](#learning-days), [Forecast Error Yesterday](#forecast-error-yesterday)
+and *Throughput today* still exist. See the [migration table](#migration-and-replacement-table).
 
 ---
 
@@ -105,6 +123,8 @@ Because it is a product, ninety days of gappy data can never score highly.
 
 `sensor.alpha_ems_learning_days` — count
 
+⚠️ **Deprecated.** Use [Learning Confidence](#learning-confidence) instead. The sensor stays for now and carries a `deprecated_use` attribute. See the [migration table](#migration-and-replacement-table).
+
 Calendar days with enough usable data. A day counts at 80 % coverage or better, and only
 when complete; today therefore never counts.
 
@@ -115,6 +135,8 @@ when complete; today therefore never counts.
 ### Forecast Error Yesterday
 
 `sensor.alpha_ems_forecast_error_yesterday` — **kWh**
+
+⚠️ **Deprecated.** Use [Forecast Error 7 Days](#forecast-error-7-days) instead. The sensor stays for now and carries a `deprecated_use` attribute. See the [migration table](#migration-and-replacement-table).
 
 The difference between forecast and measurement. **Positive means the forecast was higher
 than reality.**
@@ -144,23 +166,18 @@ systems.
 
 ## The battery
 
-### Battery Recommendation
+### Battery Owner
 
-`sensor.alpha_ems_battery_recommendation` — `hold` · `charge` · `discharge`
+`sensor.alpha_ems_battery_owner` — enum
 
-What the planning says the battery should do. **Advisory.**
-
-**Attributes:** `reason`, `planned_power_kw`, `usable_energy_kwh`, `battery_soc_percent`,
-`configured_min_soc_percent`, `effective_min_soc_percent`, `constraints`, `pv_aware`
-(is a solar forecast behind it?), `basis`.
-
-**When `unknown`?** When a hardware fact is missing — usually the capacity.
+Who currently controls the battery: the integration, you, or another writer. See
+[Battery owner](../ems-ng/BATTERY_OWNER.md) for the kinds and the outcome mapping.
 
 ### Planned Battery Power
 
 `sensor.alpha_ems_planned_battery_power` — **kW**
 
-The quarter-average power implied by that recommendation. **Positive is into the
+The quarter-average power implied by the plan. **Positive is into the
 battery.**
 
 ⚠️ This is the plan's own convention and is unrelated to your configured *battery power
@@ -210,9 +227,53 @@ a fabricated zero.
 
 ## Plan and execution
 
+### Where each planning value comes from
+
+The LP plan (`ems_lp`) is the only optimizer. Every planning sensor below is sourced
+from the LP plan or from the LP ledger. Two attributes say which:
+
+- `plan_source` — always `lp`.
+- `basis` — `lp_plan` when the value is read from the current LP plan, `lp_ledger` when
+  it is read from the LP ledger of realised results.
+
+The former `dp`, `dp_plan` and `dp_ledger` values are retired in beta.60.
+
+| Sensor key | Attributes | Source |
+|---|---|---|
+| `next_planned_action` | `plan_source`, `basis` (`lp` / `lp_plan`), `starts_at`, `ends_at` | LP plan |
+| `battery_planned_power` | `plan_source`, `basis`, `sign_convention` (`lp` / `lp_plan`) | LP plan, current step |
+| `economic_action` | `plan_source`, `basis` (`lp` / `lp_plan`) | LP plan |
+| `economic_value` | `plan_source`, `basis` (`lp` / `lp_ledger`), `realised_export_value_eur`, `realised_self_consumption_value_eur`, `realised_energy_value_eur` | LP ledger |
+| `battery_roi` (entity `battery_return`) | `plan_source`, `basis` (`lp` / `lp_ledger`), `lp_sealed_days`, `lp_incomplete_days`, `daily_delta_eur` | LP ledger, sealed days only |
+| `minimum_soc_forecast` | `plan_source`, `basis` (`lp` / `lp_plan`), `reason`, `minutes_until` | LP plan; `reason` is the plan's reserve-floor reason |
+| `lp_plan_series` | `plan_source`, `basis` (`lp` / `lp_plan`), `quarters`, `step_minutes`, `battery_kw_sign` | LP plan, whole horizon |
+| `expected_house_load_today` | `plan_source`, `basis` (`lp` / `lp_plan`), `lp_house_load_kw`, `lp_house_load_total_kwh` | LP plan load series |
+| `expected_house_load_tomorrow` | `plan_source`, `basis` (`lp` / `lp_plan`), `lp_house_load_kw`, `lp_house_load_total_kwh` | LP plan load series |
+| `dynamic_battery_reserve` | no plan_source; own `basis` (not an LP value), `required_reserve_raw_percent` | Reserve calculation, not plan-sourced |
+
+Notes:
+
+- **`battery_kw` sign.** In the `quarters` of `lp_plan_series`, `battery_kw` is positive
+  when the battery charges and negative when it discharges. It is the AC energy of the
+  step (charge minus discharge, kWh) divided by the step length in hours. The same
+  convention applies to `planned_power_kw` on `battery_planned_power`; it is the plan's
+  own and is unrelated to the configured `battery_power_sign`.
+- **`quarters`** is a list with one entry per LP step over the full solver horizon, with
+  `start`, `soc_pct`, `soc_kwh`, `battery_kw`, `house_load_kw`, `pv_kw`, `import_kw`,
+  `export_kw`, `import_price`, `export_price` and `action`. It is not recorded in the
+  history database.
+- **Instants** such as `start` use a single ISO-8601 UTC format.
+- **`reason`** on `minimum_soc_forecast` is the reserve-floor reason of the plan
+  projection.
+- **`incomplete_minutes`** on the net-return sensors counts the minutes of a day for
+  which the ledger lacks data.
+- **`daily_delta_eur`** lists the newest sealed days as `date`, `delta_eur`, `sealed`.
+- **`required_reserve_raw_percent`** on `dynamic_battery_reserve` is the required reserve
+  before it is capped at 100 %.
+
 ### Economic Action
 
-`sensor.alpha_ems_economic_action` — `charge` · `export` · `safety_buy` · `mixed_buy` ·
+`sensor.alpha_ems_economic_action` — `charge` · `export` · `mixed_buy` ·
 `idle` (with `hold`, `discharge`, `curtail_pv` also declared)
 
 What is economically happening **right now**.
@@ -284,7 +345,7 @@ and the campaign fields are absent.
 `sensor.alpha_ems_control_state` — `off` · `inhibited` · `eligible` · `idle` ·
 `executing` · `error`
 
-What the control pipeline made of the recommendation.
+What the control pipeline made of the plan.
 
 **Attributes:** `inhibit_reason`, `authorization_refusal`, `action`, `device_power_kw`,
 `commands_planned`, `capability_ready`, `dispatch_active`, `basis`.
@@ -293,92 +354,82 @@ What the control pipeline made of the recommendation.
 Action* asks "what is economically best?", *Control State* asks "would a command be
 allowed at all right now?". So `export` beside `inhibited` is not a contradiction.
 
-### Current Campaign
+## Plan, prices and measured values
 
-`sensor.alpha_ems_current_campaign` — `planned` · `created` · `started` · `idle`
+### Plan sensors and plan_source
 
-The action running now.
+`sensor.alpha_ems_minimum_soc_forecast` — timestamp
 
-**Attributes:** `campaign_id`, `campaign_instance_id`, `purpose`, `classification`,
-`classification_at_creation` (frozen at creation), `planned_kwh`, `realised_kwh`,
-`window_start`, `window_end`, `first_executable_at`, `started_at`, `revision`,
-`objective_boundary`, plus the breakdown: `safety_buy_kwh`, `coverage_buy_kwh`,
-`economic_buy_kwh` for a charge campaign, or `grid_export_kwh` for a sale.
+When the battery is projected to reach its reserve floor. **Attributes:** `minutes_until`,
+`reason`, `plan_source`, `basis`.
 
-There is deliberately no `stopped` state; it would not be observable.
+`sensor.alpha_ems_lp_plan_series` — count of quarters
 
-### Last Campaign Result
+The per-quarter plan of the linear-programming (LP) planner. The state is the number of
+quarters; the data is in the `quarters` attribute, with `step_minutes` and
+`battery_kw_sign` (positive = charging, negative = discharging). It is not recorded in the
+history.
 
-`sensor.alpha_ems_last_campaign_result` — `success` · `partial` · `canceled` · `failed` ·
-`not_executed` · `superseded`
+**`plan_source` says which planner an entity describes.** The plan-derived sensors carry
+it with a `basis` attribute. The value is `lp` (with basis `lp_plan`) exactly when an LP
+plan exists. Without one, the code falls back to the legacy value `dp` (basis `dp_plan`).
+That legacy path is being removed and is not a strategy to choose. The LP planner is the
+only optimizer.
 
-How the previous campaign ended.
+### Price sensors
 
-**Attributes:** `available`, `planned_kwh`, `realised_kwh`, `shortfall_kwh`, `result`,
-`completion_reason`, `objective_measurable`, `success_tolerance_kwh`,
-`final_classification`, the timestamps, and the same breakdown as above.
+`sensor.alpha_ems_import_price` and `sensor.alpha_ems_export_price` — **currency/kWh**
 
-**Since beta.56 it also carries what physically happened:**
+The all-in price of the current quarter hour, in your Home Assistant currency per kWh.
+`unknown` when the current quarter has no known price.
 
-| Attribute | What it means |
+**Attributes:** `known_until` and `prices` (`start`, `step_minutes` = 15, `known_until`,
+`values` — one value per quarter from the current one). The import price also has
+`market_eur_kwh`.
+
+They are not recorded in the history. **Using them as an Energy dashboard price entity is
+unverified.** Do not rely on it.
+
+### Measured mirror sensors
+
+`sensor.alpha_ems_house_load_power`, `sensor.alpha_ems_solar_power`,
+`sensor.alpha_ems_grid_power`, `sensor.alpha_ems_battery_power` (**kW**) and
+`sensor.alpha_ems_battery_soc` (**%**)
+
+Mirrors of the entities you configured, normalised to one sign convention. Attributes:
+`source_entity` and `sign_convention`.
+
+| Sensor | Sign convention |
 |---|---|
-| `battery_measured_total_kwh` | Every kWh the pack took under this campaign, uncapped |
-| `absorbed_extra_kwh` | How much of that arrived as free solar, beyond what the plan set out to achieve |
-| `battery_full_at_close` | Whether the battery was full when the campaign ended |
-| `headroom_at_close_kwh` | How much room was left in the pack |
+| House Load Power, Solar Power, Battery SoC | always zero or positive |
+| Grid Power | positive = importing, negative = exporting |
+| Battery Power | positive = charging, negative = discharging |
 
-**A delivered amount is not by itself a success.** Only the frozen objective, within
-`success_tolerance_kwh`, counts as met. `not_executed` means created and never started;
-`superseded` means started and replaced by a newer plan.
+This convention is the mirror's own and is independent of your configured battery power
+sign convention.
 
-#### Why a charge can be `partial` and still have finished
+### Battery Throughput
 
-This is the most common surprise, and it is not a fault.
+`sensor.alpha_ems_battery_throughput` — **kWh**, diagnostic
 
-A charge campaign's objective counts only the energy the plan set out to move. Free solar
-the battery absorbed **on top of that** is deliberately not counted as progress: if it
-were, a sunny afternoon would push the figure past a target the plan had not finished
-buying towards, and the campaign would stop early.
+Today's battery energy throughput. It has **no device class and no state class**, so it is
+never an Energy dashboard source and never becomes long-term statistics. It resets with the
+in-memory accumulator. **Attributes:** `equivalent_cycles`, `usable_capacity_kwh`.
 
-So on a sunny day a completed charge legitimately reads:
+## Problem binary sensor
 
-```
-result                      partial
-completion_reason           window_ended
-planned_kwh                 15.63
-realised_kwh                14.22
-battery_measured_total_kwh  15.65
-absorbed_extra_kwh          1.43
-battery_full_at_close       true
-```
+`binary_sensor.alpha_ems_problem` — device class *problem*
 
-Read together: the plan wanted 15.63 kWh, 14.22 of it counted towards the objective, the
-pack actually took 15.65 kWh because extra sun arrived, and it ended full. **Nothing went
-wrong.** The battery could not have held any more.
-
-If `battery_full_at_close` is `false` and `absorbed_extra_kwh` is around zero, then the
-shortfall is a real one — see [Troubleshooting](troubleshooting.md).
-
-`absorbed_extra_kwh` is absent for a **sell** campaign. There the objective is measured at
-the meter while the pack figure is battery energy, so their difference is house load the
-battery covered, not absorbed solar — and reporting it as absorbed solar would be an
-invention.
-
-`completion_reason` distinguishes the two ordinary endings from a real interruption:
-`window_ended` means the campaign reached the end of its own schedule, while
-`plan_replaced` means a newer plan took over — and that now reads `superseded` rather than
-`canceled`, because Stage A revising the future is not something that happened *to* your
-battery.
-
-⚠️ **This sensor does not survive a restart.** Afterwards it reads `unknown` with
-`no_campaign_closed_yet` until the next campaign ends. Do not read that as a campaign
-that disappeared.
+On while a problem holds. The `issues` attribute lists short codes: `repair_open` (an open
+repair of a problem family), `fallback_active` and `stale_data` (stale prices or PV
+forecast). Off with an empty list. The informational deprecation notices below do not
+count.
 
 ---
 
 ## Insight sensors
 
-Nine sensors that explain what the EMS planner intends and what it earned. They read the
+Twelve sensors that explain what the EMS planner intends and what it earned. They read the
 latest insight snapshot and are `unknown` until one exists; an unknown value is never `0`.
 
 | Sensor | Entity | Unit | Notes |
@@ -388,10 +439,13 @@ latest insight snapshot and are `unknown` until one exists; an unknown value is 
 | Plan horizon | `sensor.alpha_ems_plan_horizon` | h | length of the current plan |
 | Plan net cost | `sensor.alpha_ems_plan_net_cost` | EUR | forecast over a moving horizon, no state class |
 | Solve time | `sensor.alpha_ems_solve_time` | ms | measurement |
-| Active strategy | `sensor.alpha_ems_active_strategy` | — | `lp`, `dp`, `native`, `off` |
+| Active strategy | `sensor.alpha_ems_active_strategy` | — | `lp`, `native`, `off` (`dp` is a legacy value that is being removed) |
 | Fallback reason | `sensor.alpha_ems_fallback_reason` | — | `unknown` when there is no fallback |
 | Net return today | `sensor.alpha_ems_net_return_today` | EUR | total, resets at local midnight |
 | Net return this month | `sensor.alpha_ems_net_return_this_month` | EUR | total, resets on the first of the month at local midnight |
+| Start advice | `sensor.alpha_ems_start_advice` | timestamp | the advised start of a flexible load; attributes `end`, `cost_eur`, `saving_eur`; unavailable without advice |
+| Throughput today | `sensor.alpha_ems_throughput_today` | kWh | **deprecated**, see [Battery Throughput](#battery-throughput) |
+| Equivalent cycles today | `sensor.alpha_ems_equivalent_cycles_today` | cycles | throughput divided by usable capacity; a proxy, not a battery-health measure |
 
 The two net-return sensors carry the components as attributes: `import_saving_eur`,
 `export_gain_eur`, `wear_eur`, `soc_adjust_eur`, `total_eur`.
@@ -476,6 +530,26 @@ stored document already says, "Live" is the clearer word.
 Changing the mode refreshes the plan immediately, without the usual debounce.
 
 See [Control and safety](control-and-safety.md).
+
+---
+
+## Migration and replacement table
+
+**Nothing is removed yet.** Every entity on this page still exists. Deprecated entities
+get a repair notice and a `deprecated_use` attribute, and are removed in a later release.
+
+| Old entity | New place | History behaviour |
+|---|---|---|
+| `sensor.alpha_ems_learning_days` | `sensor.alpha_ems_learning_confidence` (attribute `learned_days`) | Same `unique_id`: history is kept until removal |
+| `sensor.alpha_ems_forecast_error_yesterday` | `sensor.alpha_ems_forecast_error_7_days` | Same `unique_id`: history is kept until removal |
+| `sensor.alpha_ems_throughput_today` (ng_throughput_today) | `sensor.alpha_ems_battery_throughput` (not an energy sensor) | Same `unique_id`: history is kept until removal. The old sensor must not be used as an energy source |
+| Frank Quarter Prices price sensors | `sensor.alpha_ems_import_price` / `sensor.alpha_ems_export_price` | See [Migrating from Frank Quarter Prices](migration-frank-quarter-prices.md) |
+
+- An entity that keeps its `unique_id` keeps its history.
+- After a deprecated entity is removed, its long-term statistics stay in Home Assistant as
+  orphans. Nothing deletes them.
+- The new entities of this release (prices, mirrors, plan series, problem, throughput) are
+  additions and replace nothing else.
 
 ---
 

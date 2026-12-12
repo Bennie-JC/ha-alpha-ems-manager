@@ -39,7 +39,7 @@ def _base() -> dict[str, Any]:
         CONF_CONTROL_EXPORT_MARGIN_PERCENT: 10,
         CONF_GRID_CHARGE_BUDGET_KWH: 0,
         CONF_CONTROL_EXECUTION_ENABLED: False,
-        CONF_STEERING: "legacy_dp",
+        CONF_STEERING: "ems_lp",
         CONF_PV_CURTAIL_SUPPORTED: False,
     }
 

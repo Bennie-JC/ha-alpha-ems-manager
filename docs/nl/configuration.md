@@ -297,13 +297,14 @@ wat er echt is verkocht.
 `frank_entry_id`
 **Wat kies ik?** Je geconfigureerde Frank Quarter Prices-instantie.
 
-**Verplicht:** ja.
+**Verplicht:** nee. Laat leeg om alleen de ingebouwde prijsmotor te gebruiken.
 
 **Waarom een instantie en geen entiteit?** Zo blijft de koppeling werken als je later een
 entiteit hernoemt.
 
-**Ontbreekt Frank?** Dan kun je Alpha EMS niet toevoegen. Installeer eerst
-[Frank Quarter Prices](requirements.md#3-frank-quarter-prices).
+**Ontbreekt Frank?** Dan hoef je niets te doen: het veld verschijnt niet en Alpha EMS
+is gewoon toe te voegen. [Frank Quarter Prices](requirements.md#3-frank-quarter-prices)
+is alleen een optionele terugval.
 
 ### Solcast PV Forecast instance
 
@@ -565,6 +566,14 @@ rekenen.
 ⚠️ **Bekend gedrag:** deze vier optionele geldvelden kunnen op dit moment niet meer
 worden *leeggemaakt* via de interface. Vul je er één in en maak je hem later leeg, dan
 blijft de oude waarde bewaard. Een andere waarde invullen werkt wel gewoon.
+
+### Tariefregels en leverancier (optioneel)
+
+**Wat is dit?** De optionele tariefvelden op de economiepagina: "Tariefregels vanaf" (`tariff_rules_from`), de energiebelasting (`energy_tax_eur_kwh`, `energy_tax_table`), `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh` en de leverancierskeuze (`supplier_id`, `contract_id`).
+
+**Leeg laten?** Dan verandert er niets. De leverancierskeuze werkt alleen als bij "Tariefregels vanaf" een datum staat; leverancier en contract kies je samen of laat je allebei leeg.
+
+Nadat je een leverancier en contract kiest en opslaat, volgt de stap **Confirm your supplier terms**: controleer elk component, vul eventueel je eigen waarde in en bevestig. Waarden die als onbevestigd zijn gemarkeerd (ook de regels voor 2027, die nog niet definitief zijn) worden nooit stilzwijgend toegepast. Verandert het register je profiel, dan blijven de prijzen het laatst bevestigde profiel gebruiken en vraagt een reparatiemelding om opnieuw te bevestigen. Details: [Economie: leveranciersregister](economics.md#leveranciersregister-regels-voor-2027-en-bevestiging).
 
 ---
 

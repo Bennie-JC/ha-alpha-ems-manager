@@ -31,6 +31,7 @@ from custom_components.alpha_ems_manager.diagnostics import (
 )
 
 from .forecast_helpers import NORMAL, history_before, local, refresh_at, seed
+from .test_battery_entities import recommended_action
 
 pytestmark = pytest.mark.usefixtures("setup_integration")
 
@@ -44,12 +45,10 @@ EARLIER_ENTITIES = (
     "sensor.alpha_ems_learning_days",
     "sensor.alpha_ems_forecast_error_yesterday",
     "sensor.alpha_ems_forecast_error_7_days",
-    "sensor.alpha_ems_battery_recommendation",
     "sensor.alpha_ems_planned_battery_power",
     "sensor.alpha_ems_usable_battery_energy",
 )
 
-RECOMMENDATION = "sensor.alpha_ems_battery_recommendation"
 CONTROL_STATE = "sensor.alpha_ems_control_state"
 
 
@@ -118,7 +117,7 @@ async def test_the_nine_earlier_entities_are_untouched_by_the_control_layer(
     await set_mode(hass, CONTROL_MODE_OFF)
     await drive(coordinator)
     quiet = surfaces(hass)
-    assert hass.states.get(RECOMMENDATION).state == ACTION_DISCHARGE
+    assert recommended_action(hass) == ACTION_DISCHARGE
 
     await set_mode(hass, CONTROL_MODE_ACTIVE)
     await drive(coordinator)

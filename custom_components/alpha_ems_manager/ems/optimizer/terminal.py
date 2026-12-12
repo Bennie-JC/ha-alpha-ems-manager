@@ -2,6 +2,10 @@
 
 The LP does not use a fixed reserve: it maximises a concave piecewise-linear
 value of the DC energy ``x`` above the minimum SoC at the horizon end.
+
+This is the only authoritative terminal value (D-0229, D-0230/D-0231). The
+older DP ``TerminalValue`` in ``economic.py`` is legacy and goes away with
+the DP optimizer.
 """
 
 from __future__ import annotations
@@ -83,14 +87,78 @@ def terminal_from_scenarios(
     Prices are effective per-quarter prices; load is the AC load not covered
     by PV and surplus the AC PV surplus, both after the horizon.
     """
-    if not len(later_import_eur_kwh) or not len(later_export_eur_kwh):
+    _validate(
+        later_import_eur_kwh,
+        later_export_eur_kwh,
+        expected_load_kwh,
+        expected_surplus_kwh,
+    )
+    high = math.fsum(later_import_eur_kwh) / len(later_import_eur_kwh)
+    return _build(
+        high, later_export_eur_kwh, expected_load_kwh, expected_surplus_kwh, battery
+    )
+
+
+def terminal_from_outlook(
+    later_import_eur_kwh: Sequence[float],
+    later_export_eur_kwh: Sequence[float],
+    expected_load_kwh: float,
+    expected_surplus_kwh: float,
+    battery: BatterySpec,
+    peak_quantile: float = 0.8,
+) -> TerminalValue:
+    """Like ``terminal_from_scenarios``, valuing expensive later peaks.
+
+    The first (highest-value) slope uses the mean of the top-quantile later
+    import prices (nearest rank): with ``n`` prices and ``q = peak_quantile``
+    the top set holds ``k = max(1, ceil((1 - q) * n))`` prices. A short list
+    (``n < 1 / (1 - q)``) or ``q = 1`` therefore uses the maximum price.
+    ``peak_quantile`` must be finite and in (0, 1].
+    """
+    if not (math.isfinite(peak_quantile) and 0 < peak_quantile <= 1):
+        raise ValueError("peak_quantile must be finite and in (0, 1]")
+    _validate(
+        later_import_eur_kwh,
+        later_export_eur_kwh,
+        expected_load_kwh,
+        expected_surplus_kwh,
+    )
+    n = len(later_import_eur_kwh)
+    # Round off float noise (e.g. (1 - 0.9) * 10 = 1.0000000000000009).
+    k = max(1, math.ceil(round((1 - peak_quantile) * n, 9)))
+    top = sorted(later_import_eur_kwh, reverse=True)[:k]
+    return _build(
+        math.fsum(top) / len(top),
+        later_export_eur_kwh,
+        expected_load_kwh,
+        expected_surplus_kwh,
+        battery,
+    )
+
+
+def _validate(
+    imports: Sequence[float],
+    exports: Sequence[float],
+    load_kwh: float,
+    surplus_kwh: float,
+) -> None:
+    if not len(imports) or not len(exports):
         raise ValueError("later price series must not be empty")
-    if expected_load_kwh < 0 or expected_surplus_kwh < 0:
+    if load_kwh < 0 or surplus_kwh < 0:
         raise ValueError("expected load and surplus must be >= 0")
+
+
+def _build(
+    high_import_eur_kwh: float,
+    later_export_eur_kwh: Sequence[float],
+    expected_load_kwh: float,
+    expected_surplus_kwh: float,
+    battery: BatterySpec,
+) -> TerminalValue:
     eta_c, eta_d = battery.nominal_efficiencies()
     w = battery.wear_eur_per_dc_kwh
     u = battery.usable_kwh
-    s_high = math.fsum(later_import_eur_kwh) / len(later_import_eur_kwh) * eta_d - w
+    s_high = high_import_eur_kwh * eta_d - w
     s_mid = min(
         s_high, math.fsum(later_export_eur_kwh) / len(later_export_eur_kwh) * eta_d - w
     )

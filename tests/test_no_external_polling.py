@@ -40,6 +40,11 @@ FORBIDDEN_IMPORTS = (
     "socket",
 )
 
+#: The only modules allowed to import an HTTP client: the opt-in own price
+#: source client (default off, option ``own_price_source_enabled``). It exists
+#: precisely to do HTTP. Every other module stays forbidden.
+HTTP_CLIENT_ALLOWLIST = frozenset({"ems_price_client.py"})
+
 #: Hostnames belonging to the integrations whose entities are consumed.
 FORBIDDEN_HOSTS = (
     "frankenergie.nl",
@@ -61,18 +66,40 @@ def test_the_integration_ships_python_files() -> None:
     assert len(source_files()) >= 8
 
 
-@pytest.mark.parametrize("path", source_files(), ids=lambda p: p.name)
-def test_no_module_imports_an_http_client(path: Path) -> None:
-    """No source file imports anything capable of making a request."""
-    source = path.read_text(encoding="utf-8")
+def find_forbidden_import(name: str, source: str) -> str | None:
+    """Return the first forbidden import line of ``source``, unless allow-listed."""
+    if name in HTTP_CLIENT_ALLOWLIST:
+        return None
     for line in source.splitlines():
         stripped = line.strip()
         if not stripped.startswith(("import ", "from ")):
             continue
         for forbidden in FORBIDDEN_IMPORTS:
-            assert not stripped.startswith(
-                (f"import {forbidden}", f"from {forbidden}")
-            ), f"{path.name} imports {forbidden}: {stripped}"
+            if stripped.startswith((f"import {forbidden}", f"from {forbidden}")):
+                return stripped
+    return None
+
+
+@pytest.mark.parametrize("path", source_files(), ids=lambda p: p.name)
+def test_no_module_imports_an_http_client(path: Path) -> None:
+    """No source file imports anything capable of making a request."""
+    found = find_forbidden_import(path.name, path.read_text(encoding="utf-8"))
+    assert found is None, f"{path.name} imports an HTTP client: {found}"
+
+
+def test_an_unlisted_module_with_an_http_import_fails_the_guard() -> None:
+    """The allow-list is narrow: any other module importing aiohttp is caught."""
+    source = "import aiohttp\n"
+
+    assert find_forbidden_import("ems_new_module.py", source) is not None
+    assert find_forbidden_import("ems_price_service.py", source) is not None
+    assert find_forbidden_import("ems_price_client.py", source) is None
+
+
+def test_the_http_allowlist_names_only_existing_modules() -> None:
+    """A stale or widened allow-list entry fails here."""
+    assert {"ems_price_client.py"} == HTTP_CLIENT_ALLOWLIST
+    assert all((COMPONENT_DIR / name).exists() for name in HTTP_CLIENT_ALLOWLIST)
 
 
 @pytest.mark.parametrize("path", source_files(), ids=lambda p: p.name)
@@ -183,7 +210,13 @@ async def test_no_entity_from_a_consumed_integration_is_duplicated(
         if entity.platform == DOMAIN
     }
 
-    for entity_id in ours:
+    # D-0224: the integration's own price engine publishes these two itself, from
+    # its own price source; they do not copy an entity of a consumed integration.
+    own_price_sensors = {
+        "sensor.alpha_ems_import_price",
+        "sensor.alpha_ems_export_price",
+    }
+    for entity_id in ours - own_price_sensors:
         assert "price" not in entity_id
         assert "solcast" not in entity_id
         assert "forecast_today" not in entity_id

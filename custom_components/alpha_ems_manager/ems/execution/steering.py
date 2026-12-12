@@ -12,16 +12,15 @@ from enum import StrEnum
 class Steering(StrEnum):
     """The planner that decides what the battery does."""
 
-    LEGACY_DP = "legacy_dp"
     EMS_LP = "ems_lp"
     ALPHAESS_OWN = "alphaess_own"
 
 
-DEFAULT_STEERING = Steering.LEGACY_DP
+DEFAULT_STEERING = Steering.EMS_LP
 
 
 def parse_steering(raw: object) -> Steering:
-    """Return the steering for ``raw``; anything unknown is ``legacy_dp``."""
+    """Return the steering for ``raw``; anything unknown is the default."""
     if isinstance(raw, Steering):
         return raw
     if isinstance(raw, str):

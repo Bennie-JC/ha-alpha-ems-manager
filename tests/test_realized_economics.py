@@ -318,7 +318,7 @@ def test_no_decision_module_imports_the_realised_layer() -> None:
     """
     package = pathlib.Path(realized_module.__file__).parent
     for name in (
-        "economic.py",
+        "economic_snapshot.py",
         "reserve.py",
         "policy.py",
         "safety.py",
@@ -332,27 +332,6 @@ def test_no_decision_module_imports_the_realised_layer() -> None:
             elif isinstance(node, ast.Import):
                 for alias in node.names:
                     assert "realized" not in alias.name, name
-
-
-def test_only_the_payload_builder_can_even_name_a_realised_figure() -> None:
-    """Inside the optimizer module, exactly one function may see it.
-
-    ``economic_as_dict`` is the reporting boundary and takes the block as an
-    argument so it can be published beside the plan. No function that *decides*
-    anything may so much as name it -- if the search could read a realised cost,
-    the sunk-cost mistake would be one line away.
-    """
-    package = pathlib.Path(realized_module.__file__).parent
-    tree = ast.parse((package / "economic.py").read_text(encoding="utf-8"))
-    touching = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef):
-            names = {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
-            names |= {a.arg for a in ast.walk(node) if isinstance(a, ast.arg)}
-            if any("realized" in name or "realised" in name for name in names):
-                touching.add(node.name)
-
-    assert touching == {"economic_as_dict"}, touching
 
 
 def test_the_realised_layer_reads_no_plan_and_no_price_forecast() -> None:

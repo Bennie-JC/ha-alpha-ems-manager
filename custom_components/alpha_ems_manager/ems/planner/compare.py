@@ -4,7 +4,7 @@ Two strategies that end with different SoC distort a plain cost comparison,
 so the record always carries both end SoCs and the LP objective, and offers
 an SoC-adjusted delta at a caller-documented value per kWh. This compares two
 plans (the DP uses the legacy efficiency, the LP uses bands); it is never a
-bound. The adapter from the legacy ``EconomicPlan`` lives in the bridge.
+bound.
 """
 
 from __future__ import annotations
@@ -12,13 +12,9 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING
 
 from ..insight.comparison import Comparison
 from ..optimizer.result import PlanResult
-
-if TYPE_CHECKING:
-    from ...economic import EconomicPlan
 
 FIRST_ACTION_TOLERANCE_KWH = 0.05
 
@@ -64,34 +60,6 @@ def summary_from_plan(plan: PlanResult) -> PlanSummary:
         battery_discharge_kwh=tuple(s.discharge_ac_kwh for s in plan.steps),
         end_soc_kwh=plan.end_soc_kwh,
         soc_kwh=tuple(s.soc_kwh for s in plan.steps),
-    )
-
-
-def summary_from_legacy_plan(plan: EconomicPlan | None) -> PlanSummary | None:
-    """Map the legacy DP plan (``economic.desired``) to a summary.
-
-    Units: the battery pair is AC, the energies (``soc_kwh``, ``end_soc_kwh``)
-    are DC. ``None`` for a missing, unavailable or empty plan and when the
-    interval indices are not consecutive.
-    """
-    if plan is None or not plan.available or not plan.intervals:
-        return None
-    ivs = plan.intervals
-    soc: list[float] = []
-    for i, iv in enumerate(ivs):
-        if i + 1 < len(ivs):
-            if ivs[i + 1].index != iv.index + 1:
-                return None
-            soc.append(ivs[i + 1].start_energy_dc_kwh)
-        else:
-            soc.append(plan.end_energy_dc_kwh)
-    return PlanSummary(
-        grid_import_kwh=tuple(iv.grid_import_kwh for iv in ivs),
-        grid_export_kwh=tuple(iv.grid_export_kwh for iv in ivs),
-        battery_charge_kwh=tuple(iv.battery_charge_ac_kwh for iv in ivs),
-        battery_discharge_kwh=tuple(iv.battery_discharge_ac_kwh for iv in ivs),
-        end_soc_kwh=soc[-1],
-        soc_kwh=tuple(soc),
     )
 
 

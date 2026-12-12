@@ -25,7 +25,6 @@ from custom_components.alpha_ems_manager.const import (
     LIFECYCLE_KIND_REMOVED,
     LIFECYCLE_KIND_STARTED,
     LIFECYCLE_KIND_STOPPED,
-    STEERING_LEGACY_DP,
 )
 from custom_components.alpha_ems_manager.ems.execution.translate import RowSpec
 from custom_components.alpha_ems_manager.ems_runner import (
@@ -33,6 +32,9 @@ from custom_components.alpha_ems_manager.ems_runner import (
     lp_campaign_id,
     lp_target,
 )
+
+#: The retired option value, spelled out for these tests.
+STEERING_LEGACY_DP = "legacy_dp"
 
 pytestmark = pytest.mark.usefixtures("control_surface")
 
@@ -209,7 +211,6 @@ async def test_the_lp_class_survives_the_legacy_replacement(
     entry = coordinator._campaign_classification(target["campaign_id"])
     assert entry["classification"] == LIFECYCLE_CLASS_ECONOMIC_BUY
     assert entry["economic_buy_kwh"] == pytest.approx(1.5)
-    assert entry["safety_buy_kwh"] == 0.0
     assert entry["coverage_buy_kwh"] == 0.0
     # And again after a second legacy replacement, in the next cycle.
     coordinator._campaign_classifications = {}
@@ -249,7 +250,6 @@ async def test_a_removed_lp_target_fires_removed_with_the_buy_energy(
     assert removed["classification"] == LIFECYCLE_CLASS_ECONOMIC_BUY
     assert removed["economic_buy_kwh"] == 0.0
     assert removed["buy_basis"] == "realised"
-    assert removed["safety_buy_kwh"] == 0.0
     assert removed["coverage_buy_kwh"] == 0.0
     # Once the campaign is closed the held entry is dropped.
     coordinator._apply_lp_campaign_classifications()
@@ -536,7 +536,6 @@ async def test_legacy_removed_keeps_planned_buy(
     coordinator._campaign_classifications = {
         campaign_id: {
             "classification": LIFECYCLE_CLASS_ECONOMIC_BUY,
-            "safety_buy_kwh": 0.0,
             "coverage_buy_kwh": 0.0,
             "economic_buy_kwh": 1.5,
         }

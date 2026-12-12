@@ -20,7 +20,7 @@ DEFAULT_INSTANCE_NAME: Final = "Alpha EMS"
 # ``select`` joins ``sensor`` in Phase 4. It is the integration's first
 # writable entity, and it writes only to this integration's own runtime
 # state -- never to a battery.
-PLATFORMS: Final = ["sensor", "select"]
+PLATFORMS: Final = ["sensor", "select", "binary_sensor"]
 
 # --- Learning resolution ------------------------------------------------------
 
@@ -237,13 +237,33 @@ LEDGER_STORE_SAVE_DELAY: Final = 30
 LEDGER_KEEP_WEEKS: Final = 30
 LEDGER_STORE_DATA_KEY: Final = f"{DOMAIN}_ledger_store"
 
+#: Own file for the published day-ahead price days (one document per entry).
+PRICE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.prices"
+PRICE_STORAGE_VERSION: Final = 1
+# Quarter-measurement store: one partition per month, new keys (old files stay).
+QUARTER_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.q.{{month}}"
+QUARTER_STORAGE_VERSION: Final = 1
+DEFAULT_QUARTER_RETENTION_DAYS: Final = 400
+QUARTER_STORE_SAVE_DELAY: Final = 30
+# Runtime store (balance, open integration, execution, ledger cursor): new key.
+RUNTIME_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.runtime"
+RUNTIME_STORAGE_VERSION: Final = 1
+RUNTIME_STORE_SAVE_DELAY: Final = 30
+#: Retention of stored price days; 0 keeps everything. Never below 14 days.
+DEFAULT_PRICE_RETENTION_DAYS: Final = 400
+PRICE_STORE_SAVE_DELAY: Final = 30
+PRICE_STORE_MIN_KEEP_DAYS: Final = 14
+
 #: Config-entry schema version. v1 was the previous integration's source model,
 #: which shares no configuration keys with this one and cannot be mapped onto
 #: it. See ``async_migrate_entry``.
 CONFIG_ENTRY_VERSION: Final = 2
 #: Minor version within major 2. HA gives every existing entry minor 1.
-#: Minor 2 adds the defaulted ``steering`` option (EMS-NG).
-CONFIG_ENTRY_MINOR_VERSION: Final = 2
+#: Minor 2 adds the defaulted ``steering`` option (EMS-NG). Minor 3 retires
+#: the former default steering option. Minor 4 maps an FQP setup onto the own
+#: price engine and the Frank supplier profile (options are only added, never changed).
+#: Minor 5 removes the registry entries of the three retired DP-tied sensors.
+CONFIG_ENTRY_MINOR_VERSION: Final = 5
 
 #: A key that only ever existed in the v1 configuration model, used to identify
 #: a legacy entry precisely rather than by absence of the new keys.
@@ -681,6 +701,10 @@ CONF_EV_POWER_ENTITY: Final = "ev_power_entity"
 CONF_DEVICE_ROLES: Final = "device_roles"
 #: Allowed device roles, in display order.
 DEVICE_ROLES: Final = ("base", "airco", "boiler", "ev", "deferrable", "ignore")
+#: Power entity per energy device (dict[str, str]): ``{stat_consumption: power
+#: entity id}``, written from the dashboard's rate sensor when the energy page
+#: is saved. Not a form field. Roles stay keyed by the consumption statistic.
+CONF_DEVICE_POWER_ENTITIES: Final = "device_power_entities"
 #: Static boolean on the energy options page. Off by default; when on, the grid,
 #: PV and battery sensors of the energy dashboard fill the *empty* source keys.
 CONF_ENERGY_PREFILL_SOURCES: Final = "energy_prefill_sources"
@@ -737,6 +761,30 @@ DEFAULT_FEED_IN_FEE_EUR_KWH: Final = 0.0
 CONF_ENERGY_TAX_TABLE: Final = "energy_tax_table"
 DEFAULT_ENERGY_TAX_TABLE: Final = ""
 DEFAULT_TARIFF_RULES_FROM: Final = ""
+#: Opt-in supplier selection (economics page). Empty means off; nothing is
+#: stored until a supplier is chosen. ``CONF_USER_TERMS`` holds a ``UserTerms``
+#: dict with the user's confirmations and corrections.
+CONF_SUPPLIER_ID: Final = "supplier_id"
+CONF_CONTRACT_ID: Final = "contract_id"
+CONF_USER_TERMS: Final = "user_terms"
+DEFAULT_SUPPLIER_ID: Final = ""
+DEFAULT_CONTRACT_ID: Final = ""
+#: Opt-in remote supplier-registry update (default off: no network call at all).
+#: The URLs are public files of this repository on the one allow-listed host
+#: (``REGISTRY_UPDATE_HOST`` in ``ems/tariffs/update_check.py``).
+CONF_REGISTRY_REMOTE_UPDATE: Final = "registry_remote_update"
+DEFAULT_REGISTRY_REMOTE_UPDATE: Final = False
+#: The scheme is split from the host so no module-level literal contains a
+#: scheme separator (``tests/test_no_external_polling.py`` forbids one).
+_REGISTRY_RAW_BASE: Final = (
+    "https:"
+    "//raw.githubusercontent.com/Bennie-JC/ha-alpha-ems-manager/main/"
+    "custom_components/alpha_ems_manager/ems/tariffs/data/"
+)
+REGISTRY_INDEX_URL: Final = _REGISTRY_RAW_BASE + "registry_index.json"
+REGISTRY_DATA_URL: Final = _REGISTRY_RAW_BASE + "registry.json"
+REGISTRY_CACHE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.registry_cache"
+REGISTRY_CACHE_STORAGE_VERSION: Final = 1
 DEFAULT_ENERGY_TAX_EUR_KWH: Final = 0.0
 DEFAULT_EXPORT_TAX_REFUND_EUR_KWH: Final = 0.0
 
@@ -1023,12 +1071,11 @@ CONTROL_MODE_OPTIONS: Final = (
 
 #: Who steers the battery (the planner), a different axis from the control mode
 #: above, which is only the permission to send. An entry without the key means
-#: ``legacy_dp``.
+#: the default steering.
 CONF_STEERING: Final = "steering"
-STEERING_LEGACY_DP: Final = "legacy_dp"
 STEERING_EMS_LP: Final = "ems_lp"
 STEERING_ALPHAESS_OWN: Final = "alphaess_own"
-DEFAULT_STEERING: Final = STEERING_LEGACY_DP
+DEFAULT_STEERING: Final = STEERING_EMS_LP
 
 #: The inverter can curtail PV. Read by the shadow LP only (through the bridge),
 #: never by the legacy DP. An entry without the key means off.
@@ -1123,7 +1170,6 @@ BOILER_DEFAULT_START_TEMP_C: Final = 55.0
 #: Accepted range of a boiler temperature entity reading.
 BOILER_TEMP_RANGE_C: Final = (0.0, 100.0)
 STEERING_OPTIONS: Final = (
-    STEERING_LEGACY_DP,
     STEERING_EMS_LP,
     STEERING_ALPHAESS_OWN,
 )
@@ -1216,6 +1262,12 @@ CONF_CONTROL_EXPORT_MARGIN_PERCENT: Final = "control_export_margin_percent"
 #: reaches the inverter at all. The other is the Control Mode select, and neither
 #: implies the other.
 CONF_CONTROL_EXECUTION_ENABLED: Final = "control_execution_enabled"
+
+#: Dry run, default off. When on, the whole control path runs but the single send
+#: site logs the command list and counts it instead of writing. Unlike the shadow
+#: mode it stops only at the send, so it shows what active mode would have written.
+CONF_DRY_RUN: Final = "dry_run"
+DEFAULT_DRY_RUN: Final = False
 
 #: The Stage-B control horizon, in minutes. **Internal since beta.33.**
 #:
@@ -1567,7 +1619,6 @@ SENSOR_CONTROL_STATE: Final = "control_state"
 # the reduced trajectory, the per-band split, the binding-constraint tally, the
 # what-if comparison and the PV-blind projection -- is diagnostics-only.
 SENSOR_BATTERY_OWNER: Final = "battery_owner"
-SENSOR_BATTERY_RECOMMENDATION: Final = "battery_recommendation"
 SENSOR_BATTERY_PLANNED_POWER: Final = "battery_planned_power"
 SENSOR_BATTERY_USABLE_ENERGY: Final = "battery_usable_energy"
 
@@ -2019,7 +2070,7 @@ RESERVE_HORIZON_TRUNCATED: Final = "truncated"
 RESERVE_BOUND_TRUNCATED: Final = "truncated"
 #: Why a planned grid charge exists. **A money-spending controller must be able
 #: to answer "why now, why this much, why not wait", and until beta.31 it could
-#: not**: ``safety_buy`` was a label applied after the fact by diffing two solves,
+#: not**: the safety-purchase label was applied after the fact by diffing two solves,
 #: so the payload could say a purchase was reserve-attributable without anything
 #: in the code having computed how much was actually unavoidable.
 #:
@@ -2211,7 +2262,6 @@ ECONOMIC_ACTION_CHARGE: Final = "charge"
 ECONOMIC_ACTION_DISCHARGE: Final = "discharge"
 ECONOMIC_ACTION_EXPORT: Final = "export"
 ECONOMIC_ACTION_CURTAIL: Final = "curtail_pv"
-ECONOMIC_ACTION_SAFETY_BUY: Final = "safety_buy"
 #: **One charge run with both a compulsory and a discretionary component.**
 #: beta.39.
 #:
@@ -2219,11 +2269,11 @@ ECONOMIC_ACTION_SAFETY_BUY: Final = "safety_buy"
 #: Physical reachability made some energy compulsory; the optimiser then found
 #: *additional* charging worth doing in the same run, independently and on price.
 #: The live evidence that named it: a campaign with ``battery_target_kwh: 8.06``,
-#: ``safety_buy_kwh: 0.83`` and ``economic_buy_kwh: 7.22``, published as
-#: ``purpose: safety_buy`` -- so seven of its eight kilowatt-hours read to a user
+#: a compelled figure of 0.83 kWh and ``economic_buy_kwh: 7.22``, published as
+#: a safety-purchase purpose -- so seven of its eight kilowatt-hours read to a user
 #: as compelled survival energy when they were a deliberate trade.
 #:
-#: It changes no quantity and initiates nothing. ``safety_buy_kwh`` and
+#: It changes no quantity and initiates nothing. the compelled-energy figure and
 #: ``economic_buy_kwh`` remain the numerical source of truth and are unchanged;
 #: this is the word that stops one of them being invisible. The **economic
 #: component can never become safety energy**: only physical reachability may
@@ -2251,14 +2301,13 @@ ECONOMIC_ACTION_OPTIONS: Final = (
     ECONOMIC_ACTION_DISCHARGE,
     ECONOMIC_ACTION_EXPORT,
     ECONOMIC_ACTION_CURTAIL,
-    ECONOMIC_ACTION_SAFETY_BUY,
     # beta.34. Additive: every value beta.33 could publish is still above it, and
     # ``hold`` keeps its own meaning on the planned-action entity.
     ECONOMIC_ACTION_IDLE,
     # beta.39. Additive again, and it makes a run that was always mixed *say* so.
     # ``activity.category_of`` has classified this shape as ``mixed_buy`` since
     # beta.32 from the same attribution pair; the run's own ``purpose`` was the
-    # one surface still collapsing it to ``safety_buy``.
+    # one surface still collapsing it to the safety-purchase label.
     ECONOMIC_ACTION_MIXED_BUY,
 )
 
@@ -2266,7 +2315,6 @@ ECONOMIC_ACTION_OPTIONS: Final = (
 #: reason space in this project.
 ECONOMIC_REASON_CHEAP_WINDOW: Final = "cheap_window"
 ECONOMIC_REASON_EXPENSIVE_WINDOW: Final = "expensive_window"
-ECONOMIC_REASON_SAFETY_BUY: Final = "safety_buy"
 ECONOMIC_REASON_MAKE_HEADROOM: Final = "make_headroom"
 ECONOMIC_REASON_NEGATIVE_EXPORT: Final = "negative_export"
 ECONOMIC_REASON_RESERVE_RECOVERY: Final = "reserve_recovery"
@@ -2631,6 +2679,27 @@ SENSOR_ECONOMIC_ACTION: Final = "economic_action"
 #: the run it describes is routinely on the following day.
 SENSOR_NEXT_PLANNED_ACTION: Final = "next_planned_action"
 
+#: Entity key. The instant the active plan reaches the configured minimum SoC,
+#: published as an entity of its own (#529) instead of only as an attribute of
+#: ``next_planned_action``. Unknown when the plan never reaches the floor.
+SENSOR_MINIMUM_SOC_FORECAST: Final = "minimum_soc_forecast"
+
+#: Entity key. The per-quarter LP plan for charts (#530); its ``quarters``
+#: attribute is too large for the recorder and is excluded from it.
+SENSOR_LP_PLAN_SERIES: Final = "lp_plan_series"
+SENSOR_IMPORT_PRICE: Final = "import_price"
+SENSOR_EXPORT_PRICE: Final = "export_price"
+#: Decimals of the price sensors, EUR/kWh (#551).
+PRICE_SENSOR_PRECISION: Final = 6
+
+#: Entity keys of the measured mirror sensors (#553).
+SENSOR_HOUSE_LOAD_POWER: Final = "house_load_power"
+SENSOR_SOLAR_POWER: Final = "solar_power"
+SENSOR_GRID_POWER: Final = "grid_power"
+SENSOR_BATTERY_POWER: Final = "battery_power"
+SENSOR_BATTERY_SOC: Final = "battery_soc"
+SENSOR_BATTERY_THROUGHPUT: Final = "battery_throughput"
+
 #: Entity key. **The only EUR-valued entity in the integration, and it stays the
 #: only one.** beta.37.
 #:
@@ -2699,17 +2768,16 @@ NG_FALLBACK_REASON_OPTIONS: Final = (
     "modelled_prices_only",
 )
 
-#: Oldest price data (minutes since the supplier price source last wrote its
-#: state) that ``ems_lp`` still steers on: three missed hourly refreshes. Older
-#: data skips LP steering for the cycle (reason ``stale_prices``).
-EMS_MAX_PRICE_AGE_MINUTES: Final = 180
+#: Sanity cap on the age of the price data (minutes since the price source last
+#: wrote its state). Coverage of the planned quarters decides staleness; this cap
+#: only catches a source that stopped updating. Sized above the longest legitimate
+#: day-ahead age (about 35 h) plus a margin for a late publication (40 h).
+EMS_MAX_PRICE_AGE_MINUTES: Final = 2400
 #: Oldest PV forecast (minutes since it was issued) that ``ems_lp`` still steers
 #: on: fits a forecast that refreshes a few times a day. Older data skips LP
 #: steering for the cycle (reason ``stale_pv_forecast``).
 EMS_MAX_PV_FORECAST_AGE_MINUTES: Final = 360
 
-SENSOR_CURRENT_CAMPAIGN: Final = "current_campaign"
-SENSOR_LAST_CAMPAIGN_RESULT: Final = "last_campaign_result"
 
 CAMPAIGN_STATE_CREATED: Final = "created"
 CAMPAIGN_STATE_STARTED: Final = "started"
@@ -2757,6 +2825,14 @@ AVOIDANCE_BASIS_INTERVAL_IDLE: Final = "interval_idle"
 #: energy the day opened with has been revalued by since. Three of those four are
 #: forecasts or planner valuations, and the word says so.
 ACCOUNTING_BASIS_POSITION: Final = "economic_position_no_battery_counterfactual"
+
+#: ``basis`` of the realised economic_value figures under LP steering (the LP
+#: accounting ledger) and the name of the DP-derived ledger. The DP sensor keeps
+#: its own prose in ``basis``; ``ACCOUNTING_BASIS_DP`` only names it.
+ACCOUNTING_BASIS_LP: Final = "lp_ledger"
+ACCOUNTING_BASIS_DP: Final = "dp_ledger"
+#: Why the LP ledger states no load-shifting figure.
+LP_NO_LOAD_SHIFTING_REASON: Final = "lp_basis_has_no_load_shifting_split"
 
 #: Why the day accounting cannot state a figure. **Never a zero instead.**
 #:
@@ -3043,7 +3119,6 @@ DAY_SPLIT_BASIS_INTERVAL_IDLE: Final = "per_interval_idle_counterfactual"
 #: Safety-Buy classification -- never from a comparison of two prices, and never read
 #: by any decision path.
 REASON_CODE_NO_MATERIAL_ACTION: Final = "no_material_economic_action"
-REASON_CODE_PHYSICAL_SAFETY_BUY: Final = "physical_safety_buy"
 REASON_CODE_RETAINED_ABOVE_EXPORT: Final = "retained_value_above_export_now"
 REASON_CODE_EXPORT_NOW_DOMINATES: Final = "export_now_has_highest_marginal_value"
 REASON_CODE_CHEAP_CHARGE_HELPS: Final = "cheap_charge_improves_future_value"
@@ -3056,7 +3131,6 @@ REASON_CODE_VALUE_UNDEFINED: Final = "value_undefined_at_this_state"
 REASON_CODE_AWAITING_PLANNED_ACTION: Final = "awaiting_planned_action"
 REASON_CODES: Final = (
     REASON_CODE_NO_MATERIAL_ACTION,
-    REASON_CODE_PHYSICAL_SAFETY_BUY,
     REASON_CODE_RETAINED_ABOVE_EXPORT,
     REASON_CODE_EXPORT_NOW_DOMINATES,
     REASON_CODE_CHEAP_CHARGE_HELPS,
@@ -4591,7 +4665,6 @@ MAX_CAMPAIGN_LIFECYCLE_REMEMBERED: Final = 64
 #: the old one and open a fresh Planned line: exactly the churn that surface was
 #: rewritten to kill. So the Activity vocabulary stays frozen and the classification
 #: is published here instead.
-LIFECYCLE_CLASS_SAFETY_BUY: Final = "safety_buy"
 LIFECYCLE_CLASS_COVERAGE_BUY: Final = "coverage_buy"
 LIFECYCLE_CLASS_ECONOMIC_BUY: Final = "economic_buy"
 LIFECYCLE_CLASS_MIXED_BUY: Final = "mixed_buy"
@@ -4609,7 +4682,6 @@ LIFECYCLE_CLASS_UNKNOWN: Final = "unknown"
 CAMPAIGN_CLASSIFICATION_EPSILON_KWH: Final = 0.001
 
 CAMPAIGN_LIFECYCLE_CLASSES: Final = (
-    LIFECYCLE_CLASS_SAFETY_BUY,
     LIFECYCLE_CLASS_COVERAGE_BUY,
     LIFECYCLE_CLASS_ECONOMIC_BUY,
     LIFECYCLE_CLASS_MIXED_BUY,
@@ -4900,7 +4972,7 @@ ECONOMIC_EXECUTION_EVENT_KINDS: Final = (
 #: What kind of plan a lifecycle is, in the terms a person reads.
 #:
 #: **beta.31.** Activity used to render the optimizer's own action label, which is
-#: a Stage-A word: ``safety_buy``, ``charge``, ``export``. A reader does not want
+#: a Stage-A word: ``charge``, ``export``. A reader does not want
 #: to know which branch of the solver produced a run; they want to know whether
 #: their battery is about to buy something it had no choice about, buy something
 #: because it was cheap, or sell.
@@ -4989,7 +5061,6 @@ ECONOMIC_IMMATERIAL_REASONS: Final = (
     ECONOMIC_IMMATERIAL_NOT_EXECUTABLE,
 )
 
-ACTIVITY_CATEGORY_SAFETY_BUY: Final = "safety_buy"
 ACTIVITY_CATEGORY_ECONOMIC_BUY: Final = "economic_buy"
 ACTIVITY_CATEGORY_MIXED_BUY: Final = "mixed_buy"
 ACTIVITY_CATEGORY_ECONOMIC_SELL: Final = "economic_sell"
@@ -5218,6 +5289,10 @@ PROJECTION_UNAVAILABLE_REASONS: Final = (
     PROJECTION_UNAVAILABLE_NO_BATTERY_STATE,
 )
 
+#: Why ``reserve_floor_reached_at`` is null although a projection exists: the
+#: trajectory never reaches the floor inside the horizon.
+PROJECTION_REASON_NOT_REACHED: Final = "not_reached_within_horizon"
+
 #: What the projection scalars are, published beside them.
 PROJECTION_BASIS: Final = (
     "read off the interval trajectory of the plan the optimiser selected, never "
@@ -5230,7 +5305,9 @@ PROJECTION_BASIS: Final = (
     "the plan can actually arm. the floor is the configured minimum state of "
     "charge, and minutes_until_reserve_floor is zero when the pack is already "
     "there. null means the plan makes no such claim over this horizon; when no "
-    "projection could be formed at all, projection_unavailable_reason says why"
+    "projection could be formed at all, projection_unavailable_reason says why. "
+    "when the floor is not reached inside the horizon, reserve_floor_reason says "
+    "not_reached_within_horizon"
 )
 
 #: The rule a reader needs before applying anything to a published objective.
@@ -5304,7 +5381,6 @@ PRICE_BASIS_STORED_SNAPSHOT: Final = "stored_snapshot"
 #: changes only when the arithmetic behind the number changes.
 REALIZED_BENEFIT_BASIS_VERSION: Final = "b42_no_battery_net_cash"
 
-ACTIVITY_PURPOSE_SAFETY: Final = "safety"
 ACTIVITY_PURPOSE_ECONOMIC: Final = "economic"
 #: **Both, in one run.** beta.39.
 #:
@@ -5317,13 +5393,11 @@ ACTIVITY_PURPOSE_ECONOMIC: Final = "economic"
 ACTIVITY_PURPOSE_MIXED: Final = "mixed"
 
 ACTIVITY_PURPOSES: Final = (
-    ACTIVITY_PURPOSE_SAFETY,
     ACTIVITY_PURPOSE_ECONOMIC,
     ACTIVITY_PURPOSE_MIXED,
 )
 
 ACTIVITY_CATEGORIES: Final = (
-    ACTIVITY_CATEGORY_SAFETY_BUY,
     ACTIVITY_CATEGORY_ECONOMIC_BUY,
     ACTIVITY_CATEGORY_MIXED_BUY,
     ACTIVITY_CATEGORY_ECONOMIC_SELL,
@@ -5473,9 +5547,41 @@ OWNER_RETURN_MAX_ATTEMPTS: Final = 5
 #: Admin services that take over / release the battery owner model.
 SERVICE_TAKE_OVER: Final = "take_over"
 SERVICE_RELEASE: Final = "release"
+SERVICE_COMPARE_CONTRACTS: Final = "compare_contracts"
 ATTR_DURATION: Final = "duration"
 ATTR_ENTRY_ID: Final = "entry_id"
 
 #: Range (°C) for the owner's boiler setpoint pair (``ems/execution/boiler.py``).
 BOILER_SETPOINT_MIN_C: Final = 35.0
 BOILER_SETPOINT_MAX_C: Final = 60.0
+
+#: Own price source (default off, inert until a consumer is wired): the switch,
+#: the order in which the sources are tried, an optional user-requested ENTSO-E
+#: token (a secret: never logged, never put in diagnostics) and the number of
+#: days of price history to keep (0 = unlimited).
+CONF_OWN_PRICE_SOURCE_ENABLED: Final = "own_price_source_enabled"
+CONF_OWN_PRICE_SOURCE_ORDER: Final = "own_price_source_order"
+CONF_ENTSOE_TOKEN: Final = "entsoe_token"
+CONF_PRICE_RETENTION_DAYS: Final = "price_retention_days"
+PRICE_SOURCE_NORDPOOL: Final = "nordpool"
+PRICE_SOURCE_ENERGYCHARTS: Final = "energycharts"
+PRICE_SOURCE_ENTSOE: Final = "entsoe"
+PRICE_SOURCES: Final = (
+    PRICE_SOURCE_NORDPOOL,
+    PRICE_SOURCE_ENERGYCHARTS,
+    PRICE_SOURCE_ENTSOE,
+)
+DEFAULT_OWN_PRICE_SOURCE_ENABLED: Final = True
+DEFAULT_OWN_PRICE_SOURCE_ORDER: Final = (
+    PRICE_SOURCE_NORDPOOL,
+    PRICE_SOURCE_ENERGYCHARTS,
+)
+DEFAULT_PRICE_RETENTION_DAYS: Final = 400
+MAX_PRICE_RETENTION_DAYS: Final = 3650
+
+# Internal rollback switch for the storage migration (not an option, no config
+# flow field, no translation). While on, a finalized day and the runtime fields
+# are also written to the old ``.learning`` after the new-store write. It stays
+# off in this release: the new stores are passive and nothing calls the dual
+# write helper yet.
+STORAGE_LAYOUT_COMPAT: Final = False

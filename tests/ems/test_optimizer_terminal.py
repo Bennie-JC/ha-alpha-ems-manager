@@ -16,6 +16,7 @@ from custom_components.alpha_ems_manager.ems.optimizer import (
     Problem,
     TerminalValue,
     build_and_solve,
+    terminal_from_outlook,
     terminal_from_scenarios,
 )
 
@@ -122,3 +123,75 @@ def test_end_soc_present_without_and_with_terminal() -> None:
 def test_terminal_must_match_the_battery() -> None:
     with pytest.raises(ValueError, match="usable_kwh"):
         _solve(TerminalValue.constant(7.0, 0.1))
+
+
+def test_fill_before_a_price_rise_after_the_horizon_ends_full() -> None:
+    # Horizon prices are flat and cheap; the period after it is much dearer and
+    # the expected load there exceeds the pack, so every kWh stored is worth
+    # more than it costs now.
+    rise = terminal_from_scenarios([0.60] * 96, [0.05] * 96, 20.0, 0.0, BAT)
+    flat = terminal_from_scenarios([0.20] * 96, [0.05] * 96, 20.0, 0.0, BAT)
+    after_rise = _solve(rise, soc0=2.0, imp=0.20, exp=0.05)
+    no_rise = _solve(flat, soc0=2.0, imp=0.20, exp=0.05)
+    assert after_rise.end_soc_kwh == pytest.approx(10.0, abs=1e-6)
+    assert no_rise.end_soc_kwh < after_rise.end_soc_kwh - 1.0
+
+
+_PEAK = [0.2] * 18 + [0.9, 0.9]  # n = 20, 10 % expensive
+
+
+def test_outlook_peak_raises_first_slope():
+    out = terminal_from_outlook(_PEAK, [0.1] * 20, 2.0, 1.0, BAT)
+    base = terminal_from_scenarios(_PEAK, [0.1] * 20, 2.0, 1.0, BAT)
+    assert out.slopes_eur_kwh[0] > base.slopes_eur_kwh[0]
+    assert all(b <= a for a, b in pairwise(out.slopes_eur_kwh))
+
+
+def test_outlook_uniform_prices_match_scenarios():
+    args = ([0.3] * 10, [0.1] * 10, 2.0, 1.0, BAT)
+    assert terminal_from_outlook(*args) == terminal_from_scenarios(*args)
+
+
+def test_outlook_short_list_and_q1_use_max_price():
+    prices = [0.1, 0.5, 0.2, 0.3]  # n=4 < 1/(1-0.8)=5
+    exp = [0.05] * 4
+    eta_d = BAT.nominal_efficiencies()[1]
+    want = 0.5 * eta_d - BAT.wear_eur_per_dc_kwh
+    short = terminal_from_outlook(prices, exp, 2.0, 1.0, BAT)
+    full = terminal_from_outlook(prices, exp, 2.0, 1.0, BAT, peak_quantile=1.0)
+    assert short.slopes_eur_kwh[0] == pytest.approx(want)
+    assert full.slopes_eur_kwh[0] == pytest.approx(want)
+
+
+def test_outlook_nearest_rank_top_set():
+    prices = [0.1] * 8 + [0.4, 0.6]  # n=10, q=0.8 -> k=2
+    tv = terminal_from_outlook(prices, [0.05] * 10, 2.0, 1.0, BAT)
+    eta_d = BAT.nominal_efficiencies()[1]
+    assert tv.slopes_eur_kwh[0] == pytest.approx(0.5 * eta_d - 0.05)
+
+
+def test_outlook_lower_surplus_not_lower_slope_at_high_soc():
+    lo = terminal_from_outlook(_PEAK, [0.1] * 20, 2.0, 0.5, BAT)
+    hi = terminal_from_outlook(_PEAK, [0.1] * 20, 2.0, 6.0, BAT)
+    x = 9.0
+    assert lo.value(x) - lo.value(x - 0.1) >= hi.value(x) - hi.value(x - 0.1) - 1e-9
+
+
+@pytest.mark.parametrize("q", [0.0, -0.1, 1.1, float("nan"), float("inf")])
+def test_outlook_rejects_bad_quantile(q):
+    with pytest.raises(ValueError, match="peak_quantile"):
+        terminal_from_outlook([0.3], [0.1], 1.0, 1.0, BAT, peak_quantile=q)
+
+
+@pytest.mark.parametrize(
+    ("imp", "exp", "load", "sur"),
+    [
+        ([], [0.1], 1.0, 1.0),
+        ([0.3], [], 1.0, 1.0),
+        ([0.3], [0.1], -1.0, 1.0),
+        ([0.3], [0.1], 1.0, -1.0),
+    ],
+)
+def test_outlook_rejects_bad_input(imp, exp, load, sur):
+    with pytest.raises(ValueError, match=r"empty|>= 0"):
+        terminal_from_outlook(imp, exp, load, sur, BAT)

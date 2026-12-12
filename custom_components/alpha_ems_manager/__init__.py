@@ -26,23 +26,39 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_CONTRACT_ID,
+    CONF_FRANK_ENTRY_ID,
+    CONF_OWN_PRICE_SOURCE_ENABLED,
     CONF_STEERING,
+    CONF_SUPPLIER_ID,
     CONFIG_ENTRY_MINOR_VERSION,
     CONFIG_ENTRY_VERSION,
     DEFAULT_STEERING,
     DOMAIN,
+    DOMAIN_FRANK,
     EMS_STORE_DATA_KEY,
     LEDGER_STORE_DATA_KEY,
     LEGACY_CONF_MARKER,
     PLATFORMS,
     SERVICE_TAKE_OVER,
+    STEERING_EMS_LP,
 )
 from .coordinator import AlphaEmsCoordinator, SourceConfig
+from .ems.planner.fallback import FallbackReason
+from .ems.tariffs.registry_source import async_setup_registry_update
+from .ems_flow_store import NetReturnStore
 from .ems_ledger_store import LedgerStore
-from .ems_runtime import clear_owner_issues
+from .ems_price_store import PriceStore
+from .ems_runtime import (
+    clear_deprecation_issues,
+    clear_owner_issues,
+    sync_deprecation_issues,
+)
 from .ems_store import EmsLearnedStore, EvWriteStore
 from .history_store import ForecastHistoryStore
 from .services import async_register_services, async_unregister_services
@@ -106,12 +122,87 @@ def _migrate_2_1_to_2_2(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
     hass.config_entries.async_update_entry(entry, options=options, minor_version=2)
 
 
+def _migrate_2_2_to_2_3(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+    """Rewrite the former default steering option to ``ems_lp``; nothing else."""
+    options = dict(entry.options)
+    # The only place that still names the retired value.
+    if options.get(CONF_STEERING) == "legacy_dp":
+        options[CONF_STEERING] = STEERING_EMS_LP
+    hass.config_entries.async_update_entry(entry, options=options, minor_version=3)
+
+
+#: Repairs issue shown after the FQP setup was mapped onto the own engine.
+ISSUE_FQP_NO_LONGER_NEEDED = "fqp_no_longer_needed"
+#: The bundled tariff-registry profile an FQP (Frank) setup maps onto.
+FRANK_SUPPLIER_ID = "frank-energie"
+FRANK_CONTRACT_ID = "dynamic"
+
+
+def _migrate_2_3_to_2_4(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+    """Map an FQP setup onto the own price engine and the Frank supplier profile.
+
+    Only adds keys: a key the user already set is kept, ``frank_entry_id`` stays,
+    and ``data``, unique ids and the stores are untouched. The supplier profile
+    is added only for an entry that names an FQP entry and has no supplier
+    chosen yet; the user confirms the terms in the options flow.
+    """
+    options = dict(entry.options)
+    options.setdefault(CONF_OWN_PRICE_SOURCE_ENABLED, True)
+    has_frank = bool(
+        entry.options.get(CONF_FRANK_ENTRY_ID) or entry.data.get(CONF_FRANK_ENTRY_ID)
+    )
+    if has_frank and CONF_SUPPLIER_ID not in options:
+        options[CONF_SUPPLIER_ID] = FRANK_SUPPLIER_ID
+        options.setdefault(CONF_CONTRACT_ID, FRANK_CONTRACT_ID)
+    hass.config_entries.async_update_entry(entry, options=options, minor_version=4)
+    if has_frank:
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            ISSUE_FQP_NO_LONGER_NEEDED,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_FQP_NO_LONGER_NEEDED,
+        )
+
+
+def _clear_fqp_notice(hass: HomeAssistant) -> None:
+    """Drop the FQP notice once no FQP config entry remains (the user removed it)."""
+    if not hass.config_entries.async_entries(DOMAIN_FRANK):
+        ir.async_delete_issue(hass, DOMAIN, ISSUE_FQP_NO_LONGER_NEEDED)
+
+
+def _migrate_2_4_to_2_5(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+    """Remove the three registry entries of the retired DP-tied sensors.
+
+    The keys are plain string literals on purpose: the constants are gone with the
+    sensors. Registry unique ids are ``<entry_id>_<key>``, so an entry matches by
+    that suffix, and only within this config entry and the sensor platform. Nothing
+    else is removed: ``economic_value`` and ``battery_planned_power`` live on.
+    """
+    retired = ("battery_recommendation", "current_campaign", "last_campaign_result")
+    registry = er.async_get(hass)
+    for registered in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if registered.domain != "sensor" or registered.platform != DOMAIN:
+            continue
+        unique_id = registered.unique_id
+        if any(unique_id.endswith(f"_{key}") for key in retired):
+            registry.async_remove(registered.entity_id)
+    hass.config_entries.async_update_entry(entry, minor_version=5)
+
+
 #: Table-driven minor steps keyed by (major, minor) they migrate *from*.
-_MINOR_STEPS = {(2, 1): _migrate_2_1_to_2_2}
+_MINOR_STEPS = {
+    (2, 1): _migrate_2_1_to_2_2,
+    (2, 2): _migrate_2_2_to_2_3,
+    (2, 3): _migrate_2_3_to_2_4,
+    (2, 4): _migrate_2_4_to_2_5,
+}
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> bool:
     """Set up one Alpha EMS Manager instance."""
+    _clear_fqp_notice(hass)
     config = SourceConfig.from_entry(entry)
 
     # Nothing downstream can learn without this, and an integration that loads
@@ -149,9 +240,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     coordinator.ledger = ledger
     hass.data.setdefault(LEDGER_STORE_DATA_KEY, {})[entry.entry_id] = ledger
 
+    # The realized-flow accumulator keeps its totals across restarts.
+    net_return_store = NetReturnStore(hass, entry.entry_id)
+    await net_return_store.async_load()
+    coordinator.net_return_store = net_return_store
+
+    # Fallback notices are kept in memory only, so one raised before a restart or
+    # reload would never be cleared. The first refresh raises again what holds.
+    for reason in FallbackReason:
+        ir.async_delete_issue(hass, DOMAIN, f"ems_fallback_{reason.value}")
+
+    from .ems_runtime.registry_notice import async_prime_registry
+
+    await async_prime_registry(hass)
     await coordinator.async_config_entry_first_refresh()
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    sync_deprecation_issues(hass, entry.entry_id)
 
     # Listeners and timers are registered after the platforms exist, and every
     # one of them is unregistered by async_on_unload on reload. Nothing is
@@ -166,6 +271,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     entry.async_on_unload(
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _flush_on_stop)
     )
+    entry.async_on_unload(async_setup_registry_update(hass, entry))
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
     if not hass.services.has_service(DOMAIN, SERVICE_TAKE_OVER):
         async_register_services(hass)
@@ -182,6 +288,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
         # could otherwise fire after teardown and run against a dead entry.
         await coordinator.async_shutdown()
         clear_owner_issues(hass, entry.entry_id)
+        clear_deprecation_issues(hass, entry.entry_id)
         # Flush before the entry goes away so a reload resumes from the last
         # finalised interval rather than from the last debounced write.
         await coordinator.async_shutdown_store()
@@ -191,6 +298,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
         ledger = hass.data.get(LEDGER_STORE_DATA_KEY, {}).pop(entry.entry_id, None)
         if ledger is not None:
             await ledger.async_flush()
+        flow_store = getattr(coordinator, "net_return_store", None)
+        if flow_store is not None:
+            await flow_store.async_flush()
+        price_store = getattr(coordinator, "price_store", None)
+        if price_store is not None:
+            await price_store.async_flush()
         # The services are shared by every entry: drop them only with the last.
         others = [
             e
@@ -215,11 +328,14 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     is removed: the index is what names the partitions, and without reading it
     first every month file but the current one would survive.
     """
+    _clear_fqp_notice(hass)
     await LearningStore(hass, entry.entry_id).async_remove()
     await EmsLearnedStore(hass, entry.entry_id).async_remove()
     await EvWriteStore(hass, entry.entry_id).async_remove()
     # A fresh instance: unload already popped the live one from ``hass.data``.
     await LedgerStore(hass, entry.entry_id).async_remove()
+    await NetReturnStore(hass, entry.entry_id).async_remove()
+    await PriceStore(hass, entry.entry_id).async_remove()
 
     history = ForecastHistoryStore(hass, entry.entry_id)
     await history.async_load()

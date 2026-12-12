@@ -1,0 +1,113 @@
+"""Clean-install proof for an upgrade: a migrated beta.59 entry loads.
+
+An invented beta.59 entry (version 2, minor 2, linked to an FQP entry that is not
+installed) is migrated by Home Assistant and set up. Everything here is invented.
+"""
+
+from __future__ import annotations
+
+import logging
+
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.alpha_ems_manager import async_migrate_entry
+from custom_components.alpha_ems_manager.const import (
+    CONFIG_ENTRY_MINOR_VERSION,
+    CONFIG_ENTRY_VERSION,
+    DOMAIN,
+    SELECT_CONTROL_MODE,
+    SENSOR_CONTROL_STATE,
+)
+from tests.fixtures.beta59.entry import DATA_WITH_FRANK, ENTRY_ID, FRANK_ENTRY_ID
+
+from ..conftest import (
+    BATTERY_POWER,
+    BATTERY_SOC,
+    DAILY_HOUSE_LOAD,
+    GRID_POWER,
+    HOUSE_LOAD,
+    PV_POWER,
+)
+
+#: Entity ids the beta.59 installation already has, keyed by (platform, key).
+KNOWN_IDS = {
+    ("select", SELECT_CONTROL_MODE): "select.test_ems_control_mode",
+    ("sensor", SENSOR_CONTROL_STATE): "sensor.test_ems_control_state",
+}
+
+
+def _beta59_entry() -> MockConfigEntry:
+    data = {
+        **DATA_WITH_FRANK,
+        "house_load_entity": HOUSE_LOAD,
+        "daily_house_load_entity": DAILY_HOUSE_LOAD,
+        "battery_soc_entity": BATTERY_SOC,
+        "battery_power_entity": BATTERY_POWER,
+        "battery_power_sign": "positive_charges",
+        "battery_capacity_kwh": 10.0,
+        "battery_max_charge_kw": 5.0,
+        "battery_max_discharge_kw": 5.0,
+        "has_pv": True,
+        "pv_power_entity": PV_POWER,
+        "grid_power_entity": GRID_POWER,
+        "grid_power_sign": "positive_imports",
+        "use_pv_forecast": False,
+    }
+    return MockConfigEntry(
+        domain=DOMAIN,
+        title="Test Home",
+        entry_id=ENTRY_ID,
+        data=data,
+        options={"control_horizon_minutes": 45},
+        version=CONFIG_ENTRY_VERSION,
+        minor_version=2,
+    )
+
+
+async def test_migrated_beta59_entry_loads_without_errors(
+    hass: HomeAssistant,
+    source_entities,
+    caplog,
+) -> None:
+    entry = _beta59_entry()
+    entry.add_to_hass(hass)
+    assert not hass.config_entries.async_entries("frank_energie")
+    registry = er.async_get(hass)
+    for (platform, key), entity_id in KNOWN_IDS.items():
+        registry.async_get_or_create(
+            platform,
+            DOMAIN,
+            f"{ENTRY_ID}_{key}",
+            config_entry=entry,
+            suggested_object_id=entity_id.split(".", 1)[1],
+        )
+    before = {e.unique_id: e.entity_id for e in registry.entities.values()}
+    assert set(before.values()) == set(KNOWN_IDS.values())
+
+    with caplog.at_level(logging.DEBUG):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert (entry.version, entry.minor_version) == (2, CONFIG_ENTRY_MINOR_VERSION)
+    assert CONFIG_ENTRY_MINOR_VERSION == 5
+    assert entry.data["frank_entry_id"] == FRANK_ENTRY_ID
+    after = {e.unique_id: e.entity_id for e in registry.entities.values()}
+    for unique_id, entity_id in before.items():
+        assert after[unique_id] == entity_id
+    # No FQP entry is installed, so setup drops the notice the migration raised.
+    assert ir.async_get(hass).async_get_issue(DOMAIN, "fqp_no_longer_needed") is None
+    errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert not errors, [r.getMessage() for r in errors]
+
+
+async def test_migration_alone_raises_the_fqp_notice(hass: HomeAssistant) -> None:
+    entry = _beta59_entry()
+    entry.add_to_hass(hass)
+    assert await async_migrate_entry(hass, entry)
+    assert (entry.version, entry.minor_version) == (2, CONFIG_ENTRY_MINOR_VERSION)
+    assert ir.async_get(hass).async_get_issue(DOMAIN, "fqp_no_longer_needed")

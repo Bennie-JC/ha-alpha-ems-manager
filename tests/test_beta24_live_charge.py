@@ -63,7 +63,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
 from custom_components.alpha_ems_manager.const import (
     ACTION_CHARGE,
     ACTION_DISCHARGE,
-    ACTIVITY_CATEGORY_SAFETY_BUY,
+    ACTIVITY_CATEGORY_ECONOMIC_BUY,
     CONTROL_CUTOFF_MIN_PERCENT,
     CONTROL_EXECUTABLE_ACTIONS,
     CONTROL_MIN_POWER_KW,
@@ -99,6 +99,7 @@ from custom_components.alpha_ems_manager.execution import (
 )
 
 from .live_capability import assert_charge_only_capability
+from .lp_targets import inject_targets
 from .test_beta23_lifecycle_reporting import (
     ADMITTED,
     TARGET_KWH,
@@ -697,7 +698,7 @@ LIFECYCLE_START = NOW + timedelta(minutes=10)
 def planned_run(**overrides) -> activity_module.PlannedRun:
     """Return the campaign as Stage A publishes it to Activity."""
     params = {
-        "category": ACTIVITY_CATEGORY_SAFETY_BUY,
+        "category": ACTIVITY_CATEGORY_ECONOMIC_BUY,
         "energy_kwh": TARGET_KWH,
         "end_utc": LIFECYCLE_END,
         "window": "13:00-16:30",
@@ -743,7 +744,7 @@ def plan_id() -> str:
     """Return the campaign's user-visible id."""
     return activity_module.plan_id_for(
         activity_module.PlanIdentity(
-            category=ACTIVITY_CATEGORY_SAFETY_BUY, end_utc=LIFECYCLE_END
+            category=ACTIVITY_CATEGORY_ECONOMIC_BUY, end_utc=LIFECYCLE_END
         )
     )
 
@@ -774,7 +775,7 @@ def test_the_three_lines_read_as_the_approved_wording() -> None:
 
     identifier = plan_id()
     assert messages == [
-        f"Plan ID: {identifier} — Safety Buy Planned — 13:00-16:30 — 8.06 kWh",
+        f"Plan ID: {identifier} — Economic Buy Planned — 13:00-16:30 — 8.06 kWh",
         f"Plan ID: {identifier} — Buy Started — Tracking 8.06 kWh",
         f"Finished Plan ID: {identifier} — Success — Target Reached — 8.06 / 8.06 kWh",
     ]
@@ -791,7 +792,7 @@ def test_a_planned_line_is_said_once_per_plan() -> None:
             state = entry.state
 
     assert len(lines) == 1
-    assert "Safety Buy Planned" in lines[0]
+    assert "Economic Buy Planned" in lines[0]
 
 
 def test_a_started_line_is_said_once_per_plan() -> None:
@@ -870,7 +871,7 @@ def test_a_plan_says_planned_started_and_finished_and_nothing_else() -> None:
 
     identifier = plan_id()
     assert messages == [
-        f"Plan ID: {identifier} — Safety Buy Planned — 13:00-16:30 — 8.06 kWh",
+        f"Plan ID: {identifier} — Economic Buy Planned — 13:00-16:30 — 8.06 kWh",
         f"Plan ID: {identifier} — Buy Started — Tracking 8.06 kWh",
         f"Finished Plan ID: {identifier} — Success — Target Reached — 8.06 / 8.06 kWh",
     ]
@@ -885,7 +886,7 @@ def test_a_second_campaign_announces_itself() -> None:
             start_utc=second_end - timedelta(hours=1),
         ),
         content=activity_module.RunContent(
-            category=ACTIVITY_CATEGORY_SAFETY_BUY,
+            category=ACTIVITY_CATEGORY_ECONOMIC_BUY,
             energy_kwh=4.0,
             end_utc=second_end,
             window="20:30-21:30",
@@ -922,13 +923,13 @@ def test_a_second_campaign_announces_itself() -> None:
     )
 
     assert len(messages) == 5, messages
-    assert "Safety Buy Planned — 20:30-21:30" in messages[3]
+    assert "Economic Buy Planned — 20:30-21:30" in messages[3]
     assert "Buy Started — Tracking 4.00 kWh" in messages[4]
     # And the two campaigns carry different ids, so a history reader can separate
     # them without reading the clock.
     second_id = activity_module.plan_id_for(
         activity_module.PlanIdentity(
-            category=ACTIVITY_CATEGORY_SAFETY_BUY, end_utc=second_end
+            category=ACTIVITY_CATEGORY_ECONOMIC_BUY, end_utc=second_end
         )
     )
     assert plan_id() != second_id
@@ -1291,6 +1292,69 @@ def sell_now_price(index: int, moment) -> float:
     return 0.12
 
 
+def lp_charge_outcome(quarters: int = 12, kwh: float = 0.5):
+    """A solved LP outcome that charges ``kwh`` AC in each of ``quarters`` steps."""
+    from custom_components.alpha_ems_manager.ems.optimizer.result import (
+        PlanResult,
+        StepPlan,
+    )
+    from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
+
+    steps = tuple(
+        StepPlan(
+            step=i,
+            import_kwh=kwh,
+            export_kwh=0.0,
+            charge_ac_kwh=kwh,
+            discharge_ac_kwh=0.0,
+            pv_used_kwh=0.0,
+            curtailed_kwh=0.0,
+            spill_kwh=0.0,
+            soc_kwh=5.0 + kwh * (i + 1),
+            stored_energy_value_eur_kwh=0.0,
+        )
+        for i in range(quarters)
+    )
+    plan = PlanResult(
+        status="optimal",
+        objective_eur=0.0,
+        breakdown=None,
+        steps=steps,
+        end_soc_kwh=5.0 + kwh * quarters,
+        curtailed_kwh=0.0,
+        forced_spill_kwh=0.0,
+    )
+    return PlannerOutcome(plan=plan, status="ok", solve_ms=5.0, trigger="test")
+
+
+def install_lp_targets(coordinator, outcome=None) -> None:
+    """Source the execution targets from the LP live-steering hook.
+
+    The hook is replaced by the real ``LiveSelector`` fed a solved LP outcome, so
+    the targets are what ``ems_lp`` steering publishes. The selector keeps its own
+    state, so a repeated refresh reuses the campaign like production.
+    """
+    from custom_components.alpha_ems_manager.const import STEERING_EMS_LP
+    from custom_components.alpha_ems_manager.economic_snapshot import execution_revision
+
+    solved = outcome if outcome is not None else lp_charge_outcome()
+
+    async def lp_targets(now, view, published_before=()):
+        previous = dict(coordinator._execution_revisions)
+        previous.update({i.get("plan_id"): i for i in published_before})
+        return coordinator.ems_live.select(
+            STEERING_EMS_LP,
+            solved,
+            now,
+            reserve_floor_kwh=0.0,
+            previous=previous,
+            revision=execution_revision,
+            allow_grid_charging=True,
+        )
+
+    coordinator._async_live_targets = lp_targets
+
+
 async def live_coordinator(hass: HomeAssistant, config_data: dict):
     """Return a loaded coordinator with command sending enabled and Live selected."""
     from custom_components.alpha_ems_manager.const import (
@@ -1312,7 +1376,13 @@ async def live_coordinator(hass: HomeAssistant, config_data: dict):
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     await set_mode(hass, CONTROL_MODE_ACTIVE)
-    return entry.runtime_data
+    coordinator = entry.runtime_data
+
+    # These tests drive the execution layer with the plan the refresh publishes.
+    # The LP is not available in them and the native-mode hand-over would admit
+    # nothing, so the published targets pass through as they are.
+    install_lp_targets(coordinator)
+    return coordinator
 
 
 async def drive_live_charge(
@@ -1546,7 +1616,7 @@ async def test_a_run_whose_power_holds_still_is_sustained_not_re_armed(
     accident.
     """
     coordinator, trace = await drive_live_charge(
-        hass, config_data, frank, live_surface, quarters=2
+        hass, config_data, frank, live_surface, quarters=3
     )
     armed = [row for row in trace if row["authorized"]]
     assert armed, trace
@@ -1564,8 +1634,8 @@ async def test_a_run_whose_power_holds_still_is_sustained_not_re_armed(
     duration_before = len(live_surface.steps_of(DISPATCH_DURATION))
     deadline_before = live_surface.timer_finishes_at
 
-    for quarter in (2, 3):
-        moment = local(NORMAL, 10, quarter * 15)
+    for quarter in (3, 4):
+        moment = local(NORMAL, 10 + quarter // 4, (quarter % 4) * 15)
         live_surface.at(moment)
         await refresh_at(coordinator, moment)
         await hass.async_block_till_done()
@@ -1611,7 +1681,7 @@ async def test_a_sustain_is_never_refused_by_the_cooldown(
     it is rather than as a start.
     """
     coordinator, _ = await drive_live_charge(
-        hass, config_data, frank, live_surface, quarters=2
+        hass, config_data, frank, live_surface, quarters=3
     )
 
     from .forecast_helpers import NORMAL, local, refresh_at
@@ -1620,9 +1690,9 @@ async def test_a_sustain_is_never_refused_by_the_cooldown(
         type(coordinator), "_power_moved_materially", lambda self, command: False
     )
     # A write moments ago, which is what a fifteen-minute cadence produces.
-    coordinator._last_control_write = local(NORMAL, 10, 30)
+    coordinator._last_control_write = local(NORMAL, 10, 45)
 
-    moment = local(NORMAL, 10, 30)
+    moment = local(NORMAL, 10, 45)
     live_surface.at(moment)
     await refresh_at(coordinator, moment)
     await hass.async_block_till_done()
@@ -1766,7 +1836,7 @@ def test_a_supersession_of_the_same_intent_still_announces_the_new_run() -> None
             start_utc=second_end - timedelta(hours=1),
         ),
         content=activity_module.RunContent(
-            category=ACTIVITY_CATEGORY_SAFETY_BUY,
+            category=ACTIVITY_CATEGORY_ECONOMIC_BUY,
             energy_kwh=4.0,
             end_utc=second_end,
             window="20:30-21:30",
@@ -1786,7 +1856,7 @@ def test_a_supersession_of_the_same_intent_still_announces_the_new_run() -> None
 
     announced = entry_for(cancelled.state, None, runs=(second,), now=later)
     assert announced is not None
-    assert "Safety Buy Planned — 20:30-21:30" in announced.message
+    assert "Economic Buy Planned — 20:30-21:30" in announced.message
 
     started = entry_for(
         announced.state,
@@ -1816,7 +1886,7 @@ def test_the_planned_line_is_also_keyed_on_the_plan_rather_than_the_intent() -> 
     first_id = plan_id()
     second_id = activity_module.plan_id_for(
         activity_module.PlanIdentity(
-            category=ACTIVITY_CATEGORY_SAFETY_BUY, end_utc=second_end
+            category=ACTIVITY_CATEGORY_ECONOMIC_BUY, end_utc=second_end
         )
     )
 
@@ -1849,7 +1919,7 @@ RESET_ORDER = (
 )
 
 
-async def owned_live_charge(hass, config_data, frank, live_surface, *, quarters=3):
+async def owned_live_charge(hass, config_data, frank, live_surface, *, quarters=5):
     """Return a coordinator owning a physically running charge."""
     coordinator, trace = await drive_live_charge(
         hass, config_data, frank, live_surface, quarters=quarters
@@ -2037,9 +2107,7 @@ async def test_stage_a_withdrawal_stops_the_charge(
     coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
 
     # Stage A publishes nothing executable from here on.
-    monkeypatch.setattr(
-        type(coordinator), "_execution_targets", lambda self, **kwargs: ()
-    )
+    inject_targets(coordinator, monkeypatch, ())
     # And no quarter is open, so there is genuinely no intent anywhere.
     # **The schedule too, since beta.30.** The executing quarter is derived at
     # the top of every tick and refresh, so clearing the derived value alone

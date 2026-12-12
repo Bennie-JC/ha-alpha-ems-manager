@@ -45,9 +45,10 @@ their *states* are translated. Their translation blocks deliberately carry no
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -76,17 +77,14 @@ from .activity import (
     ActivityEntry,
     ActivityState,
     ExecutionView,
-    PlannedRun,
-    RunContent,
     RunIdentity,
     TerminalView,
-    category_of,
     direction_of,
     logbook_payload,
     next_activity,
 )
 from .const import (
-    BATTERY_ACTION_OPTIONS,
+    ACCOUNTING_BASIS_LP,
     BATTERY_KW_PRECISION,
     BATTERY_KWH_PRECISION,
     BATTERY_OWNER_MANUAL,
@@ -95,25 +93,19 @@ from .const import (
     CAMPAIGN_BOUNDARY_BATTERY,
     CAMPAIGN_BOUNDARY_METER,
     CAMPAIGN_OUTCOMES,
-    CAMPAIGN_STATE_CREATED,
-    CAMPAIGN_STATE_IDLE,
-    CAMPAIGN_STATE_OPTIONS,
-    CAMPAIGN_STATE_PLANNED,
-    CAMPAIGN_STATE_STARTED,
-    CHARGE_WINDOW_RULE,
     CONTROL_MODE_ACTIVE,
     CONTROL_STATE_OPTIONS,
     DOMAIN,
     ECONOMIC_ACTION_CHARGE,
+    ECONOMIC_ACTION_CURTAIL,
+    ECONOMIC_ACTION_DISCHARGE,
     ECONOMIC_ACTION_EXPORT,
     ECONOMIC_ACTION_IDLE,
     ECONOMIC_ACTION_MIXED_BUY,
     ECONOMIC_ACTION_OPTIONS,
-    ECONOMIC_ACTION_SAFETY_BUY,
     ECONOMIC_BLOCKED_EXECUTION_UNAVAILABLE,
     ECONOMIC_CHARGE_SOURCE_MIXED,
     ECONOMIC_CHARGE_SOURCE_NONE,
-    ECONOMIC_DIRECTION_CHARGE,
     ECONOMIC_EUR_PRECISION,
     EXECUTION_INTENT_GRID_CHARGE,
     EXECUTION_INTENT_NET_EXPORT,
@@ -122,32 +114,37 @@ from .const import (
     EXECUTION_STATE_RUNNING,
     FORECAST_ERROR_WINDOW_DAYS,
     LEDGER_BASIS_UNCLASSIFIED,
-    LIFECYCLE_KIND_CREATED,
-    LIFECYCLE_KIND_STARTED,
+    LP_NO_LOAD_SHIFTING_REASON,
     MAX_UPCOMING_CAMPAIGNS_PUBLISHED,
     NAME,
     NG_ACTION_OPTIONS,
     NG_FALLBACK_REASON_OPTIONS,
     NG_STRATEGY_OPTIONS,
-    OBJECTIVE_BOUNDARY_RULE,
     OWNERSHIP_OWNED,
+    PRICE_SENSOR_PRECISION,
     SENSOR_BATTERY_OWNER,
     SENSOR_BATTERY_PLANNED_POWER,
-    SENSOR_BATTERY_RECOMMENDATION,
+    SENSOR_BATTERY_POWER,
     SENSOR_BATTERY_ROI,
+    SENSOR_BATTERY_SOC,
+    SENSOR_BATTERY_THROUGHPUT,
     SENSOR_BATTERY_USABLE_ENERGY,
     SENSOR_CONTROL_STATE,
-    SENSOR_CURRENT_CAMPAIGN,
     SENSOR_DYNAMIC_RESERVE,
     SENSOR_ECONOMIC_ACTION,
     SENSOR_ECONOMIC_VALUE,
     SENSOR_EXPECTED_LOAD_TODAY,
     SENSOR_EXPECTED_LOAD_TOMORROW,
+    SENSOR_EXPORT_PRICE,
     SENSOR_FORECAST_ERROR_WINDOW,
     SENSOR_FORECAST_ERROR_YESTERDAY,
-    SENSOR_LAST_CAMPAIGN_RESULT,
+    SENSOR_GRID_POWER,
+    SENSOR_HOUSE_LOAD_POWER,
+    SENSOR_IMPORT_PRICE,
     SENSOR_LEARNING_CONFIDENCE,
     SENSOR_LEARNING_DAYS,
+    SENSOR_LP_PLAN_SERIES,
+    SENSOR_MINIMUM_SOC_FORECAST,
     SENSOR_NEXT_PLANNED_ACTION,
     SENSOR_NG_ACTIVE_STRATEGY,
     SENSOR_NG_DECISION_REASON,
@@ -161,15 +158,30 @@ from .const import (
     SENSOR_NG_SOLVE_TIME,
     SENSOR_NG_START_ADVICE_TIME,
     SENSOR_NG_THROUGHPUT_TODAY,
+    SENSOR_SOLAR_POWER,
 )
 from .coordinator import AlphaEmsCoordinator, grid_purchase_blocks
-from .economic import (
-    IMPLEMENTED_ACTIONS,
-    EconomicOutcome,
-    objective_boundary_for,
+from .ems.execution.translate import (
+    ACTION_CHARGE,
+    ACTION_CURTAIL,
+    ACTION_DISCHARGE,
+    ACTION_EXPORT,
+    ACTION_HOLD,
+    ACTION_SELF_CONSUME,
+    _row,
 )
 from .ems.insight.accounting import equivalent_cycles
 from .ems.insight.explain import REASON_KEYS
+from .ems_plan_view import (
+    PLAN_BASIS_DP,
+    PLAN_BASIS_LP,
+    PLAN_SOURCE_DP,
+    PLAN_SOURCE_LP,
+    LpPlanView,
+    iso_utc,
+    lp_series_rows,
+)
+from .ems_runtime.deprecation_notices import deprecated_use
 from .plan import BatteryPlan
 from .realized import _basis_map
 from .reserve import RESERVE_BASIS, shortfall
@@ -197,6 +209,9 @@ class AlphaEmsSensorDescription(SensorEntityDescription):
     last_reset_fn: Callable[[AlphaEmsCoordinator], datetime | None] | None = None
     #: Optional. When set and false, the entity is unavailable (not just unknown).
     available_fn: Callable[[AlphaEmsCoordinator], bool] | None = None
+    #: When true the entity is an ``AlphaEmsUnrecordedSensor``: the names in
+    #: ``UNRECORDED_ATTRIBUTES`` stay out of the recorder (#530).
+    unrecorded: bool = False
 
 
 def _insight(coordinator: AlphaEmsCoordinator) -> Any:
@@ -248,16 +263,23 @@ def _ng_net_return_attributes(
 ) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
     def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         snapshot = _insight(coordinator)
-        net = None if snapshot is None else getattr(snapshot, field, None)
-        if net is None:
+        if snapshot is None:
             return {}
-        return {
-            "import_saving_eur": net.import_saving_eur,
-            "export_gain_eur": net.export_gain_eur,
-            "wear_eur": net.wear_eur,
-            "soc_adjust_eur": net.soc_adjust_eur,
-            "total_eur": net.total_eur,
-        }
+        incomplete = getattr(snapshot, f"incomplete_minutes_{field[4:]}", 0.0)
+        attrs: dict[str, Any] = {"incomplete_minutes": float(incomplete or 0.0)}
+        soc = getattr(snapshot, f"soc_revaluation_{field[4:]}_eur", None)
+        if soc is not None:
+            attrs["soc_revaluation_eur"] = soc
+        net = getattr(snapshot, field, None)
+        if net is not None:
+            attrs |= {
+                "import_saving_eur": net.import_saving_eur,
+                "export_gain_eur": net.export_gain_eur,
+                "wear_eur": net.wear_eur,
+                "soc_adjust_eur": net.soc_adjust_eur,
+                "total_eur": net.total_eur,
+            }
+        return attrs
 
     return attributes
 
@@ -312,14 +334,25 @@ def _ng_cycles_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     return {"usable_capacity_kwh": _ng_usable_kwh(coordinator)}
 
 
+def _battery_throughput_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Cycles and the divisor behind them, as a proxy and not a health measure."""
+    return {
+        "equivalent_cycles": _ng_equivalent_cycles_today(coordinator),
+        **_ng_cycles_attributes(coordinator),
+    }
+
+
 def _ng_last_reset(monthly: bool) -> Callable[[AlphaEmsCoordinator], datetime | None]:
-    """Local midnight of today or of the first of the month (HA time zone)."""
+    """Local midnight of today or of the first of the month.
+
+    Read from the insight snapshot, where it is set in the same cycle as the
+    value; never derived from the clock at read time.
+    """
+    field = "net_month_reset" if monthly else "net_today_reset"
 
     def last_reset(coordinator: AlphaEmsCoordinator) -> datetime | None:
-        if _insight(coordinator) is None:
-            return None
-        now = dt_util.now()
-        return dt_util.start_of_local_day(now.replace(day=1) if monthly else now)
+        snapshot = _insight(coordinator)
+        return None if snapshot is None else getattr(snapshot, field, None)
 
     return last_reset
 
@@ -336,6 +369,32 @@ def _today_value(coordinator: AlphaEmsCoordinator) -> float | None:
     if forecast is None or baseline is None or not baseline.available:
         return None
     return _round(forecast.forecast_total_kwh)
+
+
+def _lp_load_attributes(
+    coordinator: AlphaEmsCoordinator, day_offset: int
+) -> dict[str, Any]:
+    """Return the LP house-load series of one local day, empty without an LP view.
+
+    The sensor state stays the legacy forecast total; these ``lp_`` attributes are
+    the load the LP planned on (#542). The day is a local date, so a DST day
+    yields 92 or 100 quarters, and today starts at the plan anchor.
+    """
+    view = coordinator.lp_plan_view()
+    if view is None:
+        return {}
+    day = dt_util.now().date() + timedelta(days=day_offset)
+    step = timedelta(hours=view.step_h)
+    energy = [
+        kwh
+        for k, kwh in enumerate(view.load_kwh)
+        if dt_util.as_local(view.anchor + step * k).date() == day
+    ]
+    return {
+        "lp_house_load_kw": [round(kwh / view.step_h, 3) for kwh in energy],
+        "lp_house_load_total_kwh": round(sum(energy), 3),
+        **_plan_meta(coordinator),
+    }
 
 
 def _today_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
@@ -374,6 +433,7 @@ def _today_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         "adaptation_ratio": round(forecast.adaptation_ratio, 3),
         "day_type": baseline.day_type,
         "intervals_today": baseline.interval_count,
+        **_lp_load_attributes(coordinator, 0),
     }
 
 
@@ -408,6 +468,7 @@ def _tomorrow_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         "confidence_percent": (
             None if confidence is None else round(confidence.percent, 1)
         ),
+        **_lp_load_attributes(coordinator, 1),
     }
 
 
@@ -504,6 +565,21 @@ def _forecast_error_yesterday_attributes(
     }
 
 
+def _with_deprecated_use(
+    sensor_key: str,
+    attributes_fn: Callable[[AlphaEmsCoordinator], dict[str, Any]],
+) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
+    """Return ``attributes_fn`` plus ``deprecated_use`` naming the replacement."""
+
+    def _attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+        return {
+            **attributes_fn(coordinator),
+            "deprecated_use": deprecated_use(sensor_key),
+        }
+
+    return _attributes
+
+
 def _forecast_error_window_value(coordinator: AlphaEmsCoordinator) -> float | None:
     """Return the rolling weighted absolute percentage error.
 
@@ -522,10 +598,18 @@ def _forecast_error_window_attributes(
 ) -> dict[str, Any]:
     """Return the derivation behind the rolling error figure."""
     window = (coordinator.data or {}).get("forecast_error_window")
+    facts = (coordinator.data or {}).get("forecast_yesterday_error") or {}
+    # Yesterday's figures, equal to the deprecated forecast_error_yesterday
+    # sensor's state and its error_percent attribute.
+    yesterday = {
+        "yesterday_error_kwh": facts.get("signed_error_kwh"),
+        "yesterday_error_percent": facts.get("error_percent"),
+    }
     if window is None:
-        return {"window_days": FORECAST_ERROR_WINDOW_DAYS}
+        return {"window_days": FORECAST_ERROR_WINDOW_DAYS, **yesterday}
     return {
         "window_days": FORECAST_ERROR_WINDOW_DAYS,
+        **yesterday,
         "days_compared": window.days_compared,
         "intervals_compared": window.intervals_compared,
         "mae_kwh_per_interval": _round(window.mae_kwh, 5),
@@ -540,14 +624,9 @@ def _forecast_error_window_attributes(
 
 # -- Phase 3: the battery decision -------------------------------------------
 
+
 #: Repeated on all three battery sensors, because the single most likely
 #: misreading of any of them is that something acts on it.
-_SHADOW_BASIS: str = (
-    "advisory only: Phase 3 issues no command to the battery and nothing "
-    "executes this plan"
-)
-
-
 def _plan(coordinator: AlphaEmsCoordinator) -> BatteryPlan | None:
     """Return this refresh's battery plan, or ``None``."""
     return (coordinator.data or {}).get("battery_plan")
@@ -579,99 +658,60 @@ def _battery_owner_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
     return attributes
 
 
-def _recommendation_value(coordinator: AlphaEmsCoordinator) -> str | None:
-    """Return the recommended action, or ``None`` when none could be reached.
+def _lp_current_step(
+    coordinator: AlphaEmsCoordinator,
+) -> tuple[datetime, float] | None:
+    """Return (start, kW) of the LP step that contains now, or None (#532).
 
-    ``None`` -- which Home Assistant renders as ``unknown`` -- is deliberate for
-    the no-decision case. Internally that case is ``ACTION_NO_DECISION`` and is
-    kept distinct from a deliberate hold, because "hold because that is best" and
-    "hold because a hardware fact is missing" are different facts and a later
-    phase needs them apart. Publishing it as a fourth state would make ``unknown``
-    mean two things at once, and every other sensor here already uses ``unknown``
-    for "nothing honest to report".
+    ``k = floor((now - anchor) / step)``, clamped to the horizon: step 0 may be
+    partly elapsed, so it is not used blindly. kW is positive when charging.
     """
-    plan = _plan(coordinator)
-    if plan is None or not plan.decision.decided:
+    view = coordinator.lp_plan_view()
+    steps = () if view is None else tuple(getattr(view.plan, "steps", ()) or ())
+    if view is None or not steps or view.step_h <= 0:
         return None
-    return plan.decision.action
+    elapsed_h = (dt_util.utcnow() - view.anchor).total_seconds() / 3600.0
+    k = min(max(math.floor(elapsed_h / view.step_h), 0), len(steps) - 1)
+    step = steps[k]
+    kw = (float(step.charge_ac_kwh) - float(step.discharge_ac_kwh)) / view.step_h
+    return view.anchor + timedelta(hours=view.step_h * k), kw
 
 
-def _recommendation_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-    """Return why the recommendation is what it is.
-
-    The reason survives a non-decision: an entity reading ``unknown`` with no
-    explanation is the thing a maintainer cannot act on.
-    """
-    plan = _plan(coordinator)
-    if plan is None:
-        return {"reason": None, "basis": _SHADOW_BASIS}
-    decision = plan.decision
-    state = plan.state
+def _lp_step_attributes(
+    current: tuple[datetime, float], coordinator: AlphaEmsCoordinator
+) -> dict[str, Any]:
+    """Return the attributes both battery sensors publish under the LP (#532)."""
     return {
-        "reason": decision.reason,
-        "planned_power_kw": (
-            _round(decision.published_power_kw, BATTERY_KW_PRECISION)
-            if decision.decided
-            else None
-        ),
-        "usable_energy_kwh": _round(plan.usable_energy_kwh, BATTERY_KWH_PRECISION),
-        "battery_soc_percent": (
-            None if state is None else _round(state.soc_percent, BATTERY_SOC_PRECISION)
-        ),
-        # Both floors, always. The configured one is what the user set and what
-        # the simulator refuses to cross; the effective one is what the policy
-        # aims at. They are equal in this phase, and publishing both is what lets
-        # a user see immediately if anything has raised their floor.
-        "configured_min_soc_percent": plan.reserve.configured_min_soc_percent,
-        "effective_min_soc_percent": plan.reserve.effective_min_soc_percent,
-        "constraints": list(decision.constraints),
-        # The one fact a user needs in order to read this recommendation, and the
-        # only one that cannot be folded into the prose beside it: prose cannot be
-        # automated against. False means the sun is not in this figure at all, so
-        # a sunny midday recommendation is asking the battery to supply energy the
-        # array is already supplying.
-        "pv_aware": (plan.candidate is not None and plan.candidate.pv_aware),
-        "basis": _SHADOW_BASIS,
+        "planned_power_kw": _round(current[1], BATTERY_KW_PRECISION),
+        "step_start": current[0].isoformat(),
+        "sign_convention": _SIGN_CONVENTION,
+        **_plan_meta(coordinator),
     }
 
 
 def _planned_power_value(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Return the planned battery power in kW, positive for charging.
+    """Return the LP plan's battery power for the current step in kW.
 
-    The only signed battery power in Phase 3, and signed only here. Internally a
-    request carries a direction and a non-negative magnitude, which is what makes
-    a negative discharge -- which would *add* energy -- unrepresentable.
-
-    This sign convention is the plan's own. It has nothing to do with the
-    configured ``battery_power_sign``, which describes how the user's own sensor
-    reports and is resolved away long before this point.
+    Positive for charging, negative for discharging: the sign convention is the
+    plan's own and is unrelated to the configured ``battery_power_sign``. ``None``
+    (``unknown``) when there is no LP plan.
     """
-    plan = _plan(coordinator)
-    if plan is None or not plan.decision.decided:
+    current = _lp_current_step(coordinator)
+    if current is None:
         return None
-    return _round(plan.decision.published_power_kw, BATTERY_KW_PRECISION)
+    return _round(current[1], BATTERY_KW_PRECISION)
 
 
 def _planned_power_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-    """Return what was asked for and what the limits allowed."""
-    plan = _plan(coordinator)
-    if plan is None:
-        return {"basis": _PLANNED_POWER_BASIS, "sign_convention": _SIGN_CONVENTION}
-    decision = plan.decision
-    return {
-        "requested_mode": decision.request.mode,
-        "requested_power_kw": _round(decision.request.power_kw, BATTERY_KW_PRECISION),
-        "allowed_energy_kwh": (
-            _round(decision.allowed_energy_ac_kwh, BATTERY_KWH_PRECISION)
-            if decision.decided
-            else None
-        ),
-        "limiting_constraints": list(decision.constraints),
-        "policy": decision.policy,
-        "policy_version": decision.policy_version,
-        "sign_convention": _SIGN_CONVENTION,
-        "basis": _PLANNED_POWER_BASIS,
-    }
+    """Return the LP step's power facts, or only the conventions without a plan."""
+    current = _lp_current_step(coordinator)
+    if current is None:
+        return {
+            "basis": _PLANNED_POWER_BASIS,
+            "sign_convention": _SIGN_CONVENTION,
+            "plan_source": PLAN_SOURCE_LP,
+        }
+    return _lp_step_attributes(current, coordinator)
 
 
 def _usable_energy_value(coordinator: AlphaEmsCoordinator) -> float | None:
@@ -725,13 +765,12 @@ def _dynamic_reserve_value(coordinator: AlphaEmsCoordinator) -> float | None:
     plan = _plan(coordinator)
     if plan is None or plan.reserve_projection is None:
         return None
-    return _round(plan.reserve_projection.required_now_dc_kwh, BATTERY_KWH_PRECISION)
-
-
-def _economic_outcome(coordinator: AlphaEmsCoordinator) -> EconomicOutcome | None:
-    """Return this refresh's economic plan, or ``None``."""
-    outcome = (coordinator.data or {}).get("economic")
-    return outcome if isinstance(outcome, EconomicOutcome) else None
+    projection = plan.reserve_projection
+    required = projection.required_now_dc_kwh
+    if required is not None:
+        # Never above the pack: the unclamped need is the raw attribute (#533).
+        required = min(required, projection.ceiling_energy_kwh)
+    return _round(required, BATTERY_KWH_PRECISION)
 
 
 def _executing_view(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
@@ -814,14 +853,9 @@ def _executing_view(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
 def _executing_action(view: dict[str, Any]) -> str:
     """Return the economic word for what is executing, or ``idle``.
 
-    ``safety_buy`` comes from the published target's own ``purpose``, which
-    ``execution_target`` already sets from the solve's safety attribution -- so the
-    entity and the diagnostics cannot disagree about which purchases were
-    compelled.
-
     **``mixed_buy`` reaches the entity the same way, since beta.39.** A charge
     campaign with a compulsory *and* a discretionary component read as
-    ``safety_buy`` here, so the 7.22 discretionary kilowatt-hours of the live
+    the safety-purchase label here, so the 7.22 discretionary kilowatt-hours of the live
     8.06 kWh campaign were presented to the user as compelled survival energy.
     Relayed rather than re-derived: the split is the solve's own attribution and
     this reads the word it produced.
@@ -829,7 +863,7 @@ def _executing_action(view: dict[str, Any]) -> str:
     if not view:
         return ECONOMIC_ACTION_IDLE
     purpose = view.get("purpose")
-    if purpose in (ECONOMIC_ACTION_SAFETY_BUY, ECONOMIC_ACTION_MIXED_BUY):
+    if purpose == ECONOMIC_ACTION_MIXED_BUY:
         return purpose
     intent = view.get("intent")
     if intent == EXECUTION_INTENT_GRID_CHARGE:
@@ -839,6 +873,31 @@ def _executing_action(view: dict[str, Any]) -> str:
     # ``serve_load`` and everything else: natural inverter self-consumption is not
     # an economic execution, and never was.
     return ECONOMIC_ACTION_IDLE
+
+
+#: ``RowSpec.action`` of the current LP step -> economic word (#534). Not the
+#: intent mapping ``next_planned_action`` uses (``_LP_INTENT_ACTION``).
+_LP_ROW_ACTION_TO_ECONOMIC = {
+    ACTION_CHARGE: ECONOMIC_ACTION_CHARGE,
+    ACTION_DISCHARGE: ECONOMIC_ACTION_DISCHARGE,
+    ACTION_EXPORT: ECONOMIC_ACTION_EXPORT,
+    ACTION_CURTAIL: ECONOMIC_ACTION_CURTAIL,
+    ACTION_HOLD: ECONOMIC_ACTION_IDLE,
+    ACTION_SELF_CONSUME: ECONOMIC_ACTION_IDLE,
+}
+
+
+def _lp_current_row_action(coordinator: AlphaEmsCoordinator) -> str:
+    """Return the economic word for the LP step that contains now, or ``idle``."""
+    view = coordinator.lp_plan_view()
+    steps = () if view is None else tuple(getattr(view.plan, "steps", ()) or ())
+    if view is None or not steps or view.step_h <= 0:
+        return ECONOMIC_ACTION_IDLE
+    elapsed_h = (dt_util.utcnow() - view.anchor).total_seconds() / 3600.0
+    k = min(max(math.floor(elapsed_h / view.step_h), 0), len(steps) - 1)
+    start = view.anchor + timedelta(hours=view.step_h * k)
+    row = _row(steps[k], start)
+    return _LP_ROW_ACTION_TO_ECONOMIC.get(row.action, ECONOMIC_ACTION_IDLE)
 
 
 def _economic_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
@@ -860,11 +919,15 @@ def _economic_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
     ``unknown`` only when no plan could be built at all -- "nothing is happening"
     and "nothing could be worked out" are different answers.
     """
-    outcome = _economic_outcome(coordinator)
-    if outcome is None or not outcome.available:
-        return None
-    action = _executing_action(_executing_view(coordinator))
-    return action if action in ECONOMIC_ACTION_OPTIONS else None
+    if coordinator.lp_plan_view() is not None:
+        # Under the LP the DP outcome is not consulted (#534): the execution
+        # view first, else the action of the current LP step.
+        view = _executing_view(coordinator)
+        action = (
+            _executing_action(view) if view else _lp_current_row_action(coordinator)
+        )
+        return action if action in ECONOMIC_ACTION_OPTIONS else None
+    return None
 
 
 def _economic_action_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
@@ -878,9 +941,13 @@ def _economic_action_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, A
 
     Every field here now comes from the execution view the state came from.
     """
-    outcome = _economic_outcome(coordinator)
-    if outcome is None or not outcome.available:
-        return {"execution_blocked_reason": ECONOMIC_BLOCKED_EXECUTION_UNAVAILABLE}
+    meta = _plan_meta(coordinator)
+    lp_active = coordinator.lp_plan_view() is not None
+    if not lp_active:
+        return {
+            "execution_blocked_reason": ECONOMIC_BLOCKED_EXECUTION_UNAVAILABLE,
+            **meta,
+        }
     view = _executing_view(coordinator)
     return {
         "owned": bool(view.get("owned")),
@@ -892,176 +959,289 @@ def _economic_action_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, A
         "realised_kwh": _round(view.get("realised_kwh"), BATTERY_KWH_PRECISION),
         "power_kw": _round(view.get("power_kw"), BATTERY_KW_PRECISION),
         "started_at": view.get("started_at"),
-        "capability_action": outcome.capability_action,
+        "capability_action": None,
         "execution_blocked_reason": _economic_blocked_reason(coordinator),
+        **meta,
     }
 
 
-def _economic_run_instant(coordinator: AlphaEmsCoordinator, index: int) -> Any:
-    """Return the local instant a horizon index opens at, or ``None``."""
-    plan = _plan(coordinator)
-    if plan is None or plan.target_day is None or plan.forecast is None:
-        return None
-    return _economic_instant(
-        plan.target_day,
-        index,
-        _today_interval_count(plan),
-        dt_util.get_default_time_zone(),
-    )
+_LP_INTENT_ACTION = {
+    "grid_charge": ECONOMIC_ACTION_CHARGE,
+    "net_export": ECONOMIC_ACTION_EXPORT,
+}
 
 
-def _upcoming_target(coordinator: AlphaEmsCoordinator, run: Any) -> dict[str, Any]:
-    """Return the published execution target that describes ``run``.
+def _plan_meta(coordinator: AlphaEmsCoordinator) -> dict[str, str]:
+    """Return ``plan_source`` and ``basis``: ``lp`` exactly when the LP view exists."""
+    if coordinator.lp_plan_view() is not None:
+        return {"plan_source": PLAN_SOURCE_LP, "basis": PLAN_BASIS_LP}
+    return {"plan_source": PLAN_SOURCE_DP, "basis": PLAN_BASIS_DP}
 
-    Matched on the window's opening instant against
-    :attr:`AlphaEmsCoordinator.execution_targets` rather than rebuilt here. The
-    campaign identity is derived from a calendar the optimizer deliberately does
-    not have, and there must go on being exactly one place that owns that
-    conversion -- a second implementation living in a sensor is how two surfaces
-    come to disagree about which campaign a run belongs to.
-    """
-    if run is None:
-        return {}
-    start = _economic_run_instant(coordinator, run.start_index)
-    if start is None:
-        return {}
-    stamp = start.isoformat()
+
+def _lp_next_target(
+    coordinator: AlphaEmsCoordinator, view: LpPlanView
+) -> dict[str, Any] | None:
+    """Return the earliest LP target that does not start before the plan anchor."""
+    best: tuple[datetime, dict[str, Any]] | None = None
     for target in coordinator.execution_targets or ():
-        if target.get("window_start") == stamp:
-            return target
-    return {}
-
-
-def _next_planned_run(coordinator: AlphaEmsCoordinator) -> tuple[Any, dict[str, Any]]:
-    """Return the nearest run that has not started, and its published target.
-
-    **Two corrections, and they pull in opposite directions. beta.35.**
-
-    *It must not skip the nearest one.* beta.34 used ``upcoming_run``, which takes
-    the first run with ``start_index > head``. But the head is ``elapsed + 1`` --
-    it is the **next** interval, not the one in progress -- so a run beginning *at*
-    the head has not started either; it begins within fifteen minutes and it is
-    precisely the next planned action. Skipping it is why the entity read
-    ``charge`` at 19:30 while a Sell was about to start at 19:45: the Sell was the
-    run at the head, and the reading jumped over it to tomorrow's refill.
-
-    *It must not point at what is already running.* Once that Sell starts, its
-    remaining rows can still appear in the plan, and naming them would make "next"
-    mean "now". Excluded by campaign identity rather than by index, because the
-    identity is the thing that survives the head advancing.
-
-    Returns ``(None, {})`` when nothing is planned ahead.
-    """
-    outcome = _economic_outcome(coordinator)
-    if outcome is None or not outcome.available:
-        return None, {}
-    plan = outcome.desired
-    if not plan.intervals:
-        return None, {}
-    head = plan.intervals[0].index
-    executing = _executing_view(coordinator).get("campaign_id")
-    for run in plan.runs:
-        if run.start_index < head:
+        if target.get("plan_source") != PLAN_SOURCE_LP:
             continue
-        target = _upcoming_target(coordinator, run)
-        if executing is not None and target.get("campaign_id") == executing:
+        if target.get("intent") not in _LP_INTENT_ACTION:
             continue
-        return run, target
-    return None, {}
+        try:
+            start = datetime.fromisoformat(str(target["window_start"]))
+        except (KeyError, ValueError):
+            continue
+        if start < view.anchor:
+            continue
+        if best is None or start < best[0]:
+            best = (start, target)
+    return None if best is None else best[1]
+
+
+def _lp_next_action(
+    coordinator: AlphaEmsCoordinator, view: LpPlanView
+) -> tuple[str, dict[str, Any]]:
+    """Return ``(state, attributes)`` of the next planned action from the LP."""
+    target = _lp_next_target(coordinator, view)
+    if target is None:
+        return ECONOMIC_ACTION_IDLE, {
+            "starts_at": None,
+            "ends_at": None,
+            "planned_kwh": None,
+            "price_eur_kwh": None,
+            "expected_value_eur": None,
+            "reason": coordinator.ems_live.reason,
+        }
+    action = _LP_INTENT_ACTION[target["intent"]]
+    start = datetime.fromisoformat(str(target["window_start"]))
+    end = datetime.fromisoformat(str(target["window_end"]))
+    step = timedelta(hours=view.step_h)
+    first = round((start - view.anchor) / step)
+    last = max(first + 1, round((end - view.anchor) / step))
+    prices = (
+        view.import_price if action == ECONOMIC_ACTION_CHARGE else view.export_price
+    )
+    price = prices[first] if 0 <= first < len(prices) else None
+    value = 0.0
+    for index in range(max(first, 0), last):
+        if index >= len(view.plan.steps) or index >= len(view.import_price):
+            break
+        row = view.plan.steps[index]
+        value += (
+            view.export_price[index] * row.export_kwh
+            - view.import_price[index] * row.import_kwh
+        )
+    return action, {
+        "starts_at": iso_utc(start),
+        "ends_at": iso_utc(end),
+        "planned_kwh": _round(target.get("battery_target_kwh"), BATTERY_KWH_PRECISION),
+        "price_eur_kwh": price,
+        "expected_value_eur": _round(value, ECONOMIC_EUR_PRECISION),
+        "reason": coordinator.ems_live.reason,
+    }
 
 
 def _next_planned_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
     """Return the action of the nearest campaign that has not started yet."""
-    outcome = _economic_outcome(coordinator)
-    if outcome is None or not outcome.available:
+    view = coordinator.lp_plan_view()
+    if view is None:
         return None
-    run, target = _next_planned_run(coordinator)
-    if run is None:
-        return ECONOMIC_ACTION_IDLE
-    purpose = target.get("purpose")
-    # **The target's own purpose first, and it may say ``mixed_buy``. beta.39.**
-    # The fallback below is deliberately *second*: it knows only whether the run
-    # is in the Safety-Buy set, which is true of a mixed run too, so consulting it
-    # first would overwrite a truthful ``mixed_buy`` with ``safety_buy`` and
-    # reinstate the defect on the planned-action entity alone.
-    if purpose in (ECONOMIC_ACTION_SAFETY_BUY, ECONOMIC_ACTION_MIXED_BUY):
-        return purpose
-    if run.start_index in outcome.safety_buy_runs:
-        return ECONOMIC_ACTION_SAFETY_BUY
-    action = run.action
-    return action if action in ECONOMIC_ACTION_OPTIONS else None
+    return _lp_next_action(coordinator, view)[0]
 
 
 def _next_planned_action_attributes(
     coordinator: AlphaEmsCoordinator,
 ) -> dict[str, Any]:
-    """Return when the next planned campaign is, and what it is for.
+    """Return the attributes of the next planned action, from the LP plan."""
+    view = coordinator.lp_plan_view()
+    if view is None:
+        return {**_plan_meta(coordinator)}
+    return {**_lp_next_action(coordinator, view)[1], **_plan_meta(coordinator)}
 
-    **Full ISO instants, and that is the entity's whole reason for existing.**
-    ``Economic Action`` describes the present and carries no clock at all; this one
-    describes something that is routinely on another day, and a dateless
-    ``HH:MM-HH:MM`` window is how a sale planned for tomorrow evening came to be
-    read as one starting within the hour.
 
-    ``reason`` is carried only when this run is the one the optimizer's own
-    ``reason`` describes -- that field follows ``published_run``, and attaching a
-    current charge's rationale to tomorrow's sale would be a fabrication.
-    """
-    outcome = _economic_outcome(coordinator)
-    if outcome is None or not outcome.available:
-        return {}
-    run, target = _next_planned_run(coordinator)
-    # **The projection stands on its own. beta.53.** Time to the reserve floor is a
-    # fact about the whole horizon, not about whichever campaign happens to be next,
-    # so it is published whether or not a run is planned -- and each campaign
-    # projection carries its own instant and identity, so nothing here has to be
-    # matched against ``upcoming`` to be understood.
-    projection = coordinator.plan_projection()
-    if run is None:
-        return {
-            "starts_at": None,
-            "ends_at": None,
-            "planned_kwh": None,
-            "objective_boundary": None,
-            "objective_boundary_rule": OBJECTIVE_BOUNDARY_RULE,
-            **projection,
-        }
-    start = _economic_run_instant(coordinator, run.start_index)
-    end = _economic_run_instant(coordinator, run.end_index + 1)
-    published = outcome.desired.published_run
+def _minimum_soc_forecast_value(coordinator: AlphaEmsCoordinator) -> datetime | None:
+    """Return when the active plan reaches the minimum SoC, or None (#529)."""
+    raw = (coordinator.plan_projection() or {}).get("reserve_floor_reached_at")
+    if not raw:
+        return None
+    parsed = dt_util.parse_datetime(str(raw))
+    if parsed is None:
+        return None
+    if parsed.tzinfo is None:
+        parsed = dt_util.as_utc(parsed)
+    return parsed
+
+
+def _minimum_soc_forecast_attributes(
+    coordinator: AlphaEmsCoordinator,
+) -> dict[str, Any]:
+    """Return the countdown and the reason beside the minimum-SoC instant (#529)."""
+    projection = coordinator.plan_projection() or {}
     return {
-        "starts_at": None if start is None else start.isoformat(),
-        "ends_at": None if end is None else end.isoformat(),
-        "planned_kwh": _round(run.energy_kwh, BATTERY_KWH_PRECISION),
-        # **The label ``planned_kwh`` was published without. beta.53.** That figure
-        # switches boundary with the action -- the battery for a purchase or a
-        # discharge, the meter for a sale, neither for a curtailment -- and carried
-        # no statement of which, so a dashboard had to infer it. Derived from the
-        # same action the energy is, so the two cannot come apart.
-        "objective_boundary": objective_boundary_for(run.action),
-        "objective_boundary_rule": OBJECTIVE_BOUNDARY_RULE,
-        "charge_window_rule": CHARGE_WINDOW_RULE,
-        "power_kw": _round(run.first_power_kw, BATTERY_KW_PRECISION),
-        "purpose": target.get("purpose", run.action),
-        "campaign_id": target.get("campaign_id"),
-        "run_id": target.get("plan_id"),
-        "price_eur_kwh": run.average_price_eur_kwh,
-        "expected_value_eur": _round(run.net_cash_flow_eur, ECONOMIC_EUR_PRECISION),
-        "reason": outcome.reason if published is run else None,
-        "upcoming": _upcoming_campaigns(coordinator),
-        "upcoming_rule": (
-            "the campaigns ahead in the current planning horizon, newest published "
-            "schedule, at most eight and ordered by start. one entry per campaign "
-            "rather than per solved interval, at the boundary the campaign is paid "
-            "at -- the meter for a sale, the battery for a purchase. will_execute "
-            "is false when no row of the campaign can be armed, and skip_reason "
-            "says which rule declined it: below_actuator_resolution means the "
-            "actuator cannot express the objective, below_controllable_objective "
-            "means the control loop cannot hold it. neither is a failure, and "
-            "ordinary self-consumption is unaffected by either"
-        ),
-        **projection,
+        "minutes_until": projection.get("minutes_until_reserve_floor"),
+        "reason": projection.get("reserve_floor_reason"),
+        **_plan_meta(coordinator),
     }
+
+
+def _lp_series(coordinator: AlphaEmsCoordinator) -> list[dict[str, Any]]:
+    """Return the per-quarter LP series, empty without an LP view (#530)."""
+    view = coordinator.lp_plan_view()
+    if view is None:
+        return []
+    plan = coordinator.battery_plan
+    state = None if plan is None else plan.state
+    config = getattr(coordinator, "config", None)
+    return lp_series_rows(
+        view,
+        None if state is None else state.limits,
+        bool(getattr(config, "allow_grid_charging", True)),
+    )
+
+
+def _lp_plan_series_value(coordinator: AlphaEmsCoordinator) -> int | None:
+    """Return the number of quarters in the LP plan, or None without one (#530)."""
+    return len(_lp_series(coordinator)) or None
+
+
+def _lp_plan_series_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Return the quarter series and what it means (#530)."""
+    view = coordinator.lp_plan_view()
+    return {
+        "quarters": _lp_series(coordinator),
+        "battery_kw_sign": "positive = charging, negative = discharging",
+        "step_minutes": None if view is None else round(view.step_h * 60.0),
+        **_plan_meta(coordinator),
+    }
+
+
+_PRICE_STEP = timedelta(minutes=15)
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+#: Columns of ``AlphaEmsCoordinator.priced_quarters``.
+_IMPORT_COL = 2
+_EXPORT_COL = 3
+
+
+def _price_rows(
+    coordinator: AlphaEmsCoordinator,
+) -> list[tuple[datetime, float | None, float | None, float | None]]:
+    """Return the priced quarters from the current one on, in start order (#551)."""
+    now = dt_util.utcnow().astimezone(UTC)
+    floor = now - (now - _EPOCH) % _PRICE_STEP
+    return [r for r in coordinator.priced_quarters() if r[0] >= floor]
+
+
+def _round_price(value: float | None) -> float | None:
+    return None if value is None else round(value, PRICE_SENSOR_PRECISION)
+
+
+def _price_value(coordinator: AlphaEmsCoordinator, column: int) -> float | None:
+    """Return the current quarter's all-in price; ``None`` (unknown) if not known."""
+    rows = _price_rows(coordinator)
+    if not rows:
+        return None
+    now = dt_util.utcnow().astimezone(UTC)
+    if rows[0][0] > now:
+        return None
+    return _round_price(rows[0][column])
+
+
+def _price_attributes(coordinator: AlphaEmsCoordinator, column: int) -> dict[str, Any]:
+    """Return ``known_until`` and ``prices`` for the current and future quarters."""
+    rows = _price_rows(coordinator)
+    known = [r[0] for r in rows if r[column] is not None]
+    if not known:
+        return {"known_until": None, "prices": None}
+    first = rows[0][0]
+    by_start = {r[0]: r[column] for r in rows}
+    count = int((known[-1] - first) / _PRICE_STEP) + 1
+    until = (known[-1] + _PRICE_STEP).isoformat()
+    return {
+        "known_until": until,
+        "prices": {
+            "start": first.isoformat(),
+            "step_minutes": 15,
+            "known_until": until,
+            "values": [
+                _round_price(by_start.get(first + _PRICE_STEP * k))
+                for k in range(count)
+            ],
+        },
+    }
+
+
+def _import_price_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    return _price_value(coordinator, _IMPORT_COL)
+
+
+def _export_price_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    return _price_value(coordinator, _EXPORT_COL)
+
+
+def _import_price_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    attrs = _price_attributes(coordinator, _IMPORT_COL)
+    rows = _price_rows(coordinator)
+    attrs["market_eur_kwh"] = _round_price(rows[0][1]) if rows else None
+    return attrs
+
+
+def _export_price_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    return _price_attributes(coordinator, _EXPORT_COL)
+
+
+def _kw(watts: float | None) -> float | None:
+    return None if watts is None else round(watts / 1000, 3)
+
+
+def _net_kw(positive_w: float | None, negative_w: float | None) -> float | None:
+    """Return ``positive - negative`` in kW; unknown if either side is unknown."""
+    if positive_w is None or negative_w is None:
+        return None
+    return _kw(positive_w - negative_w)
+
+
+#: Sign convention of the measured mirror sensors (#553), in words.
+_GRID_SIGN = "positive = importing from the grid, negative = exporting to the grid"
+_BATTERY_SIGN = "positive = charging the battery, negative = discharging the battery"
+_UNSIGNED_SIGN = "always zero or positive; no sign convention applies"
+
+
+def _house_load_power_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    return _kw(coordinator.read_flows().house_load_w)
+
+
+def _solar_power_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    return _kw(coordinator.read_flows().pv_w)
+
+
+def _grid_power_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    flows = coordinator.read_flows()
+    return _net_kw(flows.grid_import_w, flows.grid_export_w)
+
+
+def _battery_power_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    flows = coordinator.read_flows()
+    return _net_kw(flows.battery_charge_w, flows.battery_discharge_w)
+
+
+def _battery_soc_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    return coordinator.read_soc_percent()
+
+
+def _mirror_attributes(
+    entity_attr: str, sign_convention: str
+) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
+    """Build the attributes of a mirror sensor: the user's entity and the signs."""
+
+    def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+        return {
+            "source_entity": getattr(coordinator.config, entity_attr, None),
+            "sign_convention": sign_convention,
+        }
+
+    return attributes
 
 
 def _upcoming_campaigns(
@@ -1206,115 +1386,6 @@ def _upcoming_campaigns(
     return upcoming[:MAX_UPCOMING_CAMPAIGNS_PUBLISHED]
 
 
-def _planned_runs(coordinator: AlphaEmsCoordinator) -> tuple[PlannedRun, ...]:
-    """Return every planned run with its instants resolved to absolute time.
-
-    This is the boundary where the calendar lives. The optimizer indexes a
-    continuous chronological run through today and on into tomorrow; only here is
-    the civil day and its real length -- 92, 96 or 100 intervals -- available to
-    turn an index into an instant. Handing ``activity`` plain instants is what
-    lets the whole announcement policy be exercised against values, with no plan
-    and no clock.
-
-    Every run is offered, not just the published one. The announcement policy
-    decides which is imminent; that is not a decision this function should
-    pre-empt by only showing it the first.
-    """
-    outcome = _economic_outcome(coordinator)
-    if outcome is None or not outcome.available:
-        return ()
-    plan = _plan(coordinator)
-    if plan is None or plan.target_day is None or plan.forecast is None:
-        return ()
-    count = _today_interval_count(plan)
-    if count <= 0:
-        return ()
-
-    tz = dt_util.get_default_time_zone()
-    # **Per run, computed inside the loop.** This was a single plan-wide verdict
-    # stamped onto every run, so a charge the capability solve executes perfectly
-    # well was labelled refused by a comparison it was never part of. A run whose
-    # own direction has an actuator is not refused, whatever the plan-level
-    # comparison concluded about some other run.
-    # **Campaigns, not label slices, since beta.32.** ``runs_from`` splits on the
-    # action label, and the label flips between ``discharge`` and ``export`` as
-    # house load rises and falls beneath one physical discharge -- so on the live
-    # 17:45 horizon the DP charged three switching fees and this loop produced
-    # fifteen announcements. Fifteen Planned lines, fifteen cancellations, for
-    # three decisions. Grouping on the DP's own run state reproduces exactly the
-    # transitions the fee was charged against.
-    #
-    # The economic runs are still published in diagnostics: the label slices remain
-    # the honest per-interval record. What changed is what gets *announced*.
-    runs: list[PlannedRun] = []
-    for run in outcome.desired.campaigns:
-        start = _economic_instant(plan.target_day, run.start_index, count, tz)
-        end = _economic_instant(plan.target_day, run.end_index + 1, count, tz)
-        if start is None or end is None:
-            continue
-        # **A campaign that sells nothing is not a Sell**, and the objective is
-        # what says so: a discharge campaign whose segments are all ``serve_load``
-        # has a meter objective of zero. It is self-consumption, which is inverter
-        # behaviour and not an event.
-        objective = run.objective_kwh
-        if not run.sell_announcement_material:
-            continue
-        action = (
-            ECONOMIC_ACTION_SAFETY_BUY
-            if run.start_index in outcome.safety_buy_runs
-            else _campaign_action(run)
-        )
-        # **beta.31: the category comes from the attribution, not from the label.**
-        # ``safety_buy_runs`` is a set of indices, so it can only ever say yes or
-        # no; the attribution says *how much* of the run was compulsory, which is
-        # what separates a Safety Buy from a Mixed Buy. Both come from the same
-        # reserve-relaxed counterfactual, so the word a user reads and the figures
-        # a diagnostic reader audits cannot drift apart.
-        category = category_of(
-            action,
-            outcome.safety_buy_attribution.get(run.start_index),
-            # One category per campaign, decided by whether it sells. Derived from
-            # the label, this flipped mid-campaign and split one lifecycle in two.
-            sells=objective > 0.0,
-        )
-        # The campaign's own action rather than the display label: a safety buy
-        # *is* a charge, and an actuator exists for it. Testing the label would
-        # mark every reserve-driven buy as impossible.
-        executable = _campaign_action(run) in IMPLEMENTED_ACTIONS
-        runs.append(
-            PlannedRun(
-                identity=RunIdentity(
-                    direction=direction_of(action),
-                    start_utc=dt_util.as_utc(start),
-                ),
-                content=RunContent(
-                    category=category,
-                    # **The campaign's objective, at the boundary it is paid at**:
-                    # the meter for a sale, the battery for a purchase. beta.31
-                    # announced a battery figure and then tracked a meter one.
-                    energy_kwh=objective,
-                    end_utc=dt_util.as_utc(end),
-                    window=f"{start:%H:%M}-{end:%H:%M}",
-                    executable=executable,
-                ),
-            )
-        )
-    return tuple(runs)
-
-
-def _campaign_action(campaign: Any) -> str:
-    """Return the action label one campaign's direction implies.
-
-    A campaign is a *direction*, which is the DP's own unit; the action labels are
-    the slices inside it. A discharge campaign is labelled ``export`` because that
-    is the action an actuator would have to perform for the part of it that has an
-    objective -- the ``serve_load`` part needs no actuator and emits nothing.
-    """
-    if campaign.direction == ECONOMIC_DIRECTION_CHARGE:
-        return ECONOMIC_ACTION_CHARGE
-    return ECONOMIC_ACTION_EXPORT
-
-
 def _economic_activity(
     coordinator: AlphaEmsCoordinator, previous: ActivityState | None
 ) -> ActivityEntry | None:
@@ -1335,7 +1406,7 @@ def _economic_activity(
         return None
     return next_activity(
         previous=previous,
-        runs=_planned_runs(coordinator),
+        runs=(),
         now=dt_util.as_utc(issued),
         execution=_execution_view(coordinator),
         shadow=coordinator.control_mode != CONTROL_MODE_ACTIVE,
@@ -1594,6 +1665,7 @@ def _dynamic_reserve_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, A
         return {"basis": RESERVE_BASIS}
     projection = plan.reserve_projection
     required = projection.required_now_dc_kwh
+    raw_percent = projection.required_now_soc_percent
     same = (
         None
         if plan.reserve_same_interval_only is None
@@ -1601,8 +1673,11 @@ def _dynamic_reserve_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, A
     )
     return {
         "required_reserve_soc_percent": _round(
-            projection.required_now_soc_percent, BATTERY_SOC_PRECISION
+            None if raw_percent is None else min(raw_percent, 100.0),
+            BATTERY_SOC_PRECISION,
         ),
+        "required_reserve_raw_kwh": _round(required, BATTERY_KWH_PRECISION),
+        "required_reserve_raw_percent": _round(raw_percent, BATTERY_SOC_PRECISION),
         "configured_min_soc_percent": plan.reserve.configured_min_soc_percent,
         "reserve_shortfall_kwh": shortfall(projection, plan.state)[
             "reserve_shortfall_kwh"
@@ -1836,8 +1911,12 @@ def _economic_value_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
     payload = _economic_value_payload(coordinator)
     if not payload:
         return {}
-    attributes: dict[str, Any] = {"basis": _ECONOMIC_VALUE_BASIS}
-    if not payload.get("available"):
+    lp_ledger = coordinator.lp_plan_view() is not None
+    attributes: dict[str, Any] = {
+        "basis": ACCOUNTING_BASIS_LP if lp_ledger else _ECONOMIC_VALUE_BASIS,
+        "plan_source": PLAN_SOURCE_LP if lp_ledger else PLAN_SOURCE_DP,
+    }
+    if not payload.get("available") and not lp_ledger:
         attributes["unavailable_reason"] = payload.get("unavailable_reason")
         return attributes
     accounting = payload.get("today_accounting")
@@ -1878,6 +1957,27 @@ def _economic_value_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
         # reconstructed price is a different kind of number from a settled
         # invoice, and the distinction has to be readable where the figure is.
         payload["metered_export_rule"] = accounting.get("metered_export_rule")
+
+    if lp_ledger:
+        # Under the LP view the four realised figures come from the LP accounting
+        # (``insight.net_today``, what ``ng_net_return_today`` shows), not from the
+        # DP-derived block. Mapping; ``None`` stays ``None``, never 0.0:
+        #   realised_export_value_eur           <- export_gain_eur
+        #   realised_self_consumption_value_eur <- import_saving_eur
+        #   realised_energy_value_eur           <- realized_eur (the net-return
+        #                                          total, without SoC revaluation)
+        #   realised_load_shifting_value_eur    <- None (no split in the LP basis)
+        net = getattr(_insight(coordinator), "net_today", None)
+        for name, field in (
+            ("realised_export_value_eur", "export_gain_eur"),
+            ("realised_self_consumption_value_eur", "import_saving_eur"),
+            ("realised_energy_value_eur", "realized_eur"),
+        ):
+            payload[name] = _round(
+                None if net is None else getattr(net, field), ECONOMIC_EUR_PRECISION
+            )
+        payload["realised_load_shifting_value_eur"] = None
+        payload["decomposition_unavailable_reason"] = LP_NO_LOAD_SHIFTING_REASON
 
     for name in _ECONOMIC_VALUE_FLAT:
         if name in payload:
@@ -1952,152 +2052,6 @@ def _battery_roi_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     return coordinator.battery_return(dt_util.now().date())
 
 
-def _current_campaign_value(coordinator: AlphaEmsCoordinator) -> str | None:
-    """Return ``created``, ``started`` or ``idle``.
-
-    **``stopped`` is deliberately not a state, and that is a design decision rather
-    than an omission.** On the normal path ``_async_stop_dispatch`` with campaign
-    scope calls ``_close_campaign`` in the same call, so a ``stopped`` state would
-    exist for less than one coordinator tick and no Home Assistant consumer could
-    observe it. A state almost nobody can ever see is a misleading state: an
-    automation written against it would look correct and never fire.
-
-    The two moments genuinely separate only on the orphan-grace path and the
-    "nothing names it any more" path -- which is exactly where the *event* earns its
-    place. So the ``stopped`` event stays, exactly once, with its reason;
-    ``stopped_at`` and ``stop_reason`` are published on the final result; and this
-    entity moves ``started -> idle`` when the terminal is filed.
-    """
-    mark = coordinator.store.campaign_lifecycle
-    if not mark:
-        # **The plan, before the campaign. beta.45.** An announcement is not a
-        # campaign -- it has no instance and has moved nothing -- but it is the
-        # thing a trading log needs to show first, so it gets its own state rather
-        # than borrowing ``created``.
-        if coordinator.store.campaign_announcement:
-            return CAMPAIGN_STATE_PLANNED
-        return CAMPAIGN_STATE_IDLE
-    marks = mark.get("marks") or []
-    if LIFECYCLE_KIND_STARTED in marks:
-        return CAMPAIGN_STATE_STARTED
-    if LIFECYCLE_KIND_CREATED in marks:
-        return CAMPAIGN_STATE_CREATED
-    return CAMPAIGN_STATE_IDLE
-
-
-def _current_campaign_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-    """Return the open campaign's identity, promise and progress.
-
-    **Both classifications, because one of them is allowed to move.** Nothing freezes
-    the purchase split: ``_note_campaign_started`` freezes the start instant and the
-    target and nothing else, ``Target`` has no field for the attribution at all, and
-    ``execution_revision`` compares energy and window rather than attribution -- so a
-    campaign spanning two admitted plans can legitimately read one category and then
-    another under one unchanged instance id. Publishing only the live word would let
-    a reader watch it change with nothing saying it had; publishing only the frozen
-    one would go stale beside a live figure. Both, side by side, and the rule beside
-    them.
-    """
-    mark = coordinator.store.campaign_lifecycle or {}
-    if not mark:
-        announced = coordinator.store.campaign_announcement
-        if announced:
-            # **Announcement attributes carry no realised figure at all.** Not
-            # ``0.0`` and not ``None``: a plan has moved no energy, and a key that
-            # renders as a zero beside a promise is the exact shape beta.45 removes.
-            plan = coordinator._campaign_classification(announced.get("campaign_id"))
-            return {
-                "campaign_id": announced.get("campaign_id"),
-                "campaign_instance_id": None,
-                "purpose": announced.get("purpose"),
-                "classification": plan.get("classification"),
-                "planned_kwh": announced.get("planned_kwh"),
-                "window_start": announced.get("window_start"),
-                "window_end": announced.get("window_end"),
-                "objective_boundary": announced.get("objective_boundary"),
-                "rule": (
-                    "planned is Stage A's intention, not a campaign: no instance "
-                    "exists yet, nothing has been executed, and no realised figure "
-                    "is published because there is none. the window is the "
-                    "economic campaign's own, and it may move under this state "
-                    "without a second planned event -- ordinary replanning of one "
-                    "logical campaign is not news. when Stage B opens it the state "
-                    "becomes created and then started; if it is replaced or its "
-                    "window passes unstarted, a plan_closed event carries the "
-                    "closing line and this returns to idle"
-                ),
-            }
-    live = coordinator._campaign_classification(mark.get("campaign_id"))
-    return {
-        "campaign_id": mark.get("campaign_id"),
-        "campaign_instance_id": mark.get("instance_id"),
-        "purpose": mark.get("purpose"),
-        "classification": live.get("classification"),
-        "classification_at_creation": mark.get("classification_at_creation"),
-        "planned_kwh": mark.get("planned_kwh"),
-        "realised_kwh": (
-            None if not mark else round(coordinator._campaign_realized_now(), 3)
-        ),
-        "window_start": mark.get("window_start"),
-        "window_end": mark.get("window_end"),
-        "first_executable_at": mark.get("started_at"),
-        "started_at": mark.get("started_at"),
-        "revision": mark.get("revision"),
-        "objective_boundary": mark.get("objective_boundary"),
-        **{key: value for key, value in live.items() if key != "classification"},
-        "rule": (
-            "created is public but not yet physical; started means execution was "
-            "confirmed. there is no stopped state: on the ordinary path the stop "
-            "and the terminal land in the same tick, so a stopped state would be "
-            "unobservable -- the stopped event carries that moment instead, and "
-            "stopped_at and stop_reason are published on the final result. the "
-            "classification may move under one instance because nothing freezes "
-            "the purchase split, so what it was at creation is published beside it"
-        ),
-    }
-
-
-def _last_campaign_value(coordinator: AlphaEmsCoordinator) -> str | None:
-    """Return the last published campaign result, or ``None``."""
-    result = coordinator._last_campaign_result
-    if not result:
-        return None
-    value = result.get("result")
-    return value if isinstance(value, str) else None
-
-
-def _last_campaign_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-    """Return the terminal exactly as it was published.
-
-    **Read, never re-derived.** The coordinator keeps the payload it fired, so the
-    event and the entity cannot disagree -- which is the failure mode two derivations
-    of one number always eventually produce.
-    """
-    result = coordinator._last_campaign_result
-    if not result:
-        return {"available": False, "unavailable_reason": "no_campaign_closed_yet"}
-    published = {key: value for key, value in result.items() if key != "kind"}
-    return {
-        "available": True,
-        **published,
-        "rule": (
-            "a non-zero realised figure never implies success: only the frozen "
-            "objective within success_tolerance_kwh does, and an unmeasurable total "
-            "outranks even a met objective. not_executed means the campaign was "
-            "publicly created and never started, so nothing under-delivered; "
-            "superseded means a started campaign was replaced by a newer plan. "
-            "beta.56: battery_measured_total_kwh is every kWh the pack took under "
-            "this campaign, uncapped, and absorbed_extra_kwh is how much of it "
-            "arrived as free production beyond the row objectives -- absorbed "
-            "production is deliberately not objective progress, so a campaign can "
-            "be short of its objective and physically finished at the same time, "
-            "and battery_full_at_close says whether it was. absorbed_extra_kwh is "
-            "null for a meter-bound objective, where the realised figure and the "
-            "battery total are not the same quantity"
-        ),
-    }
-
-
 SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     AlphaEmsSensorDescription(
         key=SENSOR_EXPECTED_LOAD_TODAY,
@@ -2109,6 +2063,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         # Energy dashboard entry built on a prediction would be misleading.
         value_fn=_today_value,
         attributes_fn=_today_attributes,
+        unrecorded=True,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_EXPECTED_LOAD_TOMORROW,
@@ -2118,6 +2073,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         value_fn=_tomorrow_value,
         attributes_fn=_tomorrow_attributes,
+        unrecorded=True,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_LEARNING_CONFIDENCE,
@@ -2134,7 +2090,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         icon="mdi:calendar-check",
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=_days_value,
-        attributes_fn=_days_attributes,
+        attributes_fn=_with_deprecated_use(SENSOR_LEARNING_DAYS, _days_attributes),
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_FORECAST_ERROR_YESTERDAY,
@@ -2145,7 +2101,9 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         # SensorDeviceClass.ENERGY would offer it to the Energy dashboard.
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=_forecast_error_yesterday_value,
-        attributes_fn=_forecast_error_yesterday_attributes,
+        attributes_fn=_with_deprecated_use(
+            SENSOR_FORECAST_ERROR_YESTERDAY, _forecast_error_yesterday_attributes
+        ),
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_FORECAST_ERROR_WINDOW,
@@ -2167,18 +2125,6 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         translation_key=SENSOR_BATTERY_OWNER,
         value_fn=_battery_owner_value,
         attributes_fn=_battery_owner_attributes,
-    ),
-    AlphaEmsSensorDescription(
-        key=SENSOR_BATTERY_RECOMMENDATION,
-        name="Battery Recommendation",
-        icon="mdi:battery-heart-variant",
-        # An enum, so Home Assistant renders and records it as one rather than as
-        # free text. No state class: a device class of ENUM permits none, and a
-        # long-term statistic over a categorical value would mean nothing anyway.
-        device_class=SensorDeviceClass.ENUM,
-        options=list(BATTERY_ACTION_OPTIONS),
-        value_fn=_recommendation_value,
-        attributes_fn=_recommendation_attributes,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_BATTERY_PLANNED_POWER,
@@ -2245,6 +2191,105 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         attributes_fn=_next_planned_action_attributes,
     ),
     AlphaEmsSensorDescription(
+        key=SENSOR_MINIMUM_SOC_FORECAST,
+        name="Minimum SoC Forecast",
+        icon="mdi:battery-arrow-down",
+        # An instant, not a measurement: no state class and no unit.
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_fn=_minimum_soc_forecast_value,
+        attributes_fn=_minimum_soc_forecast_attributes,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_LP_PLAN_SERIES,
+        name="LP Plan Series",
+        icon="mdi:chart-timeline-variant",
+        # The state is a count of quarters; no unit, and no state class so it is
+        # not turned into long-term statistics.
+        value_fn=_lp_plan_series_value,
+        attributes_fn=_lp_plan_series_attributes,
+        unrecorded=True,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_IMPORT_PRICE,
+        name="Import Price",
+        icon="mdi:transmission-tower-import",
+        # No MONETARY device class: it only accepts a bare currency unit, and
+        # this unit is currency per kWh (see ``native_unit_of_measurement``).
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=_import_price_value,
+        attributes_fn=_import_price_attributes,
+        unrecorded=True,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_EXPORT_PRICE,
+        name="Export Price",
+        icon="mdi:transmission-tower-export",
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=_export_price_value,
+        attributes_fn=_export_price_attributes,
+        unrecorded=True,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_HOUSE_LOAD_POWER,
+        name="House Load Power",
+        icon="mdi:home-lightning-bolt",
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.KILO_WATT,
+        value_fn=_house_load_power_value,
+        attributes_fn=_mirror_attributes("house_load_entity", _UNSIGNED_SIGN),
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_SOLAR_POWER,
+        name="Solar Power",
+        icon="mdi:solar-power",
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.KILO_WATT,
+        value_fn=_solar_power_value,
+        attributes_fn=_mirror_attributes("pv_power_entity", _UNSIGNED_SIGN),
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_GRID_POWER,
+        name="Grid Power",
+        icon="mdi:transmission-tower",
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.KILO_WATT,
+        value_fn=_grid_power_value,
+        attributes_fn=_mirror_attributes("grid_power_entity", _GRID_SIGN),
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_BATTERY_POWER,
+        name="Battery Power",
+        icon="mdi:battery-charging",
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.KILO_WATT,
+        value_fn=_battery_power_value,
+        attributes_fn=_mirror_attributes("battery_power_entity", _BATTERY_SIGN),
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_BATTERY_SOC,
+        name="Battery SoC",
+        device_class=SensorDeviceClass.BATTERY,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=PERCENTAGE,
+        value_fn=_battery_soc_value,
+        attributes_fn=_mirror_attributes("battery_soc_entity", _UNSIGNED_SIGN),
+    ),
+    # No device_class and no state_class: never an Energy dashboard source and never
+    # written to long-term statistics. Resets with the in-memory accumulator.
+    AlphaEmsSensorDescription(
+        key=SENSOR_BATTERY_THROUGHPUT,
+        name="Battery Throughput",
+        icon="mdi:battery-sync",
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_ng_throughput_today,
+        attributes_fn=_battery_throughput_attributes,
+    ),
+    AlphaEmsSensorDescription(
         key=SENSOR_CONTROL_STATE,
         name="Control State",
         icon="mdi:shield-check-outline",
@@ -2270,6 +2315,8 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         native_unit_of_measurement=CURRENCY_EURO,
         value_fn=_economic_value_value,
         attributes_fn=_economic_value_attributes,
+        # Its two largest nested blocks stay out of the recorder (#531).
+        unrecorded=True,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_BATTERY_ROI,
@@ -2283,27 +2330,6 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         # describes usefully.
         value_fn=_battery_roi_value,
         attributes_fn=_battery_roi_attributes,
-    ),
-    AlphaEmsSensorDescription(
-        key=SENSOR_CURRENT_CAMPAIGN,
-        name="Current Campaign",
-        icon="mdi:play-circle-outline",
-        device_class=SensorDeviceClass.ENUM,
-        options=list(CAMPAIGN_STATE_OPTIONS),
-        value_fn=_current_campaign_value,
-        attributes_fn=_current_campaign_attributes,
-    ),
-    AlphaEmsSensorDescription(
-        key=SENSOR_LAST_CAMPAIGN_RESULT,
-        name="Last Campaign Result",
-        icon="mdi:flag-checkered",
-        device_class=SensorDeviceClass.ENUM,
-        # The full outcome vocabulary, including the two beta.42 added. An ``ENUM``
-        # whose options omit a reachable value publishes ``unknown`` for it, which
-        # would hide exactly the two results this release exists to distinguish.
-        options=list(CAMPAIGN_OUTCOMES),
-        value_fn=_last_campaign_value,
-        attributes_fn=_last_campaign_attributes,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_NG_NEXT_ACTION,
@@ -2408,6 +2434,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         state_class=SensorStateClass.TOTAL,
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=_ng_throughput_today,
+        attributes_fn=_with_deprecated_use(SENSOR_NG_THROUGHPUT_TODAY, lambda _c: {}),
         last_reset_fn=_ng_last_reset(False),
     ),
     AlphaEmsSensorDescription(
@@ -2432,7 +2459,10 @@ async def async_setup_entry(
     """Set up the Alpha EMS sensors."""
     coordinator: AlphaEmsCoordinator = entry.runtime_data
     async_add_entities(
-        AlphaEmsSensor(coordinator, description) for description in SENSORS
+        (AlphaEmsUnrecordedSensor if description.unrecorded else AlphaEmsSensor)(
+            coordinator, description
+        )
+        for description in SENSORS
     )
 
 
@@ -2475,6 +2505,13 @@ class AlphaEmsSensor(CoordinatorEntity[AlphaEmsCoordinator], SensorEntity):
     def native_value(self) -> float | int | str | datetime | None:
         """Return the current sensor value."""
         return self.entity_description.value_fn(self.coordinator)
+
+    @property
+    def native_unit_of_measurement(self) -> str | None:
+        """Return the unit; the price sensors use the HA currency per kWh (#551)."""
+        if self.entity_description.key in (SENSOR_IMPORT_PRICE, SENSOR_EXPORT_PRICE):
+            return f"{self.hass.config.currency}/kWh"
+        return super().native_unit_of_measurement
 
     @property
     def last_reset(self) -> datetime | None:
@@ -2529,3 +2566,22 @@ class AlphaEmsSensor(CoordinatorEntity[AlphaEmsCoordinator], SensorEntity):
         # than swallowing the transition it failed on.
         self._activity = entry.state
         self.hass.bus.async_fire(EVENT_LOGBOOK_ENTRY, payload)
+
+
+#: Attribute names kept out of the recorder, for sensors with ``unrecorded=True``.
+#: Home Assistant reads ``_unrecorded_attributes`` per entity class, so the set
+#: is shared by every sensor that uses the subclass below.
+#: ``quarters``: the LP series (#530). ``prices``: the price series (#551).
+#: ``today_accounting`` and ``plan``: the two
+#: largest nested blocks of ``economic_value`` (#531); both stay in the
+#: diagnostics download, and the flat ``realised_*`` projections stay recorded.
+#: ``lp_house_load_kw``: the LP load series on the expected-load sensors (#542).
+UNRECORDED_ATTRIBUTES: frozenset[str] = frozenset(
+    {"quarters", "today_accounting", "plan", "prices", "lp_house_load_kw"}
+)
+
+
+class AlphaEmsUnrecordedSensor(AlphaEmsSensor):
+    """An Alpha EMS sensor whose large attributes are not recorded (#530)."""
+
+    _unrecorded_attributes = UNRECORDED_ATTRIBUTES

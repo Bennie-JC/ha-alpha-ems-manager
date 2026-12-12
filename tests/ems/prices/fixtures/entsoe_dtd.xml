@@ -1,0 +1,3 @@
+<?xml version="1.0"?>
+<!DOCTYPE Publication_MarketDocument [<!ENTITY x "boom">]>
+<Publication_MarketDocument><mRID>&x;</mRID></Publication_MarketDocument>

@@ -1,0 +1,213 @@
+"""Tests for remote registry update validation (invented data, no network)."""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from custom_components.alpha_ems_manager.ems.tariffs import update_check as uc
+from custom_components.alpha_ems_manager.ems.tariffs.registry import load_registry
+from custom_components.alpha_ems_manager.ems.tariffs.update_check import (
+    REGISTRY_UPDATE_HOST,
+    is_allowed_url,
+    validate_update,
+)
+
+DATA = Path(__file__).parent / "data" / "registry_example.json"
+TODAY = date(2026, 12, 12)
+
+
+def _doc() -> dict:
+    doc = json.loads(DATA.read_text(encoding="utf-8"))
+    doc["data_version"] = 2
+    return doc
+
+
+def _bundled():
+    doc = json.loads(DATA.read_text(encoding="utf-8"))
+    return load_registry(doc)
+
+
+def _run(doc, history=None, **kwargs):
+    raw = doc if isinstance(doc, bytes) else json.dumps(doc).encode()
+    digest = kwargs.pop("digest", hashlib.sha256(raw).hexdigest())
+    bundled = _bundled()
+    return validate_update(
+        raw,
+        digest,
+        bundled,
+        bundled.profiles if history is None else history,
+        TODAY,
+        **kwargs,
+    )
+
+
+def test_host_constant_is_pinned():
+    assert REGISTRY_UPDATE_HOST == "raw.githubusercontent.com"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://raw.githubusercontent.com/o/r/abc/registry.json",
+        "https://raw.githubusercontent.com/x",
+    ],
+)
+def test_allowed_urls(url):
+    assert is_allowed_url(url)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://raw.githubusercontent.com.evil.example/x",
+        "http://raw.githubusercontent.com/x",
+        "https://example.com/x",
+        "https://sub.raw.githubusercontent.com/x",
+        "https://user@raw.githubusercontent.com/x",
+        "https://raw.githubusercontent.com:8443/x",
+        "https://evil.example/@raw.githubusercontent.com/x",
+        "ftp://raw.githubusercontent.com/x",
+        "",
+        "https://raw.githubusercontent.com\n.evil.example/",
+    ],
+)
+def test_rejected_urls(url):
+    assert not is_allowed_url(url)
+
+
+def test_valid_update_accepted_and_needs_confirmation():
+    res = _run(_doc(), url="https://raw.githubusercontent.com/o/r/abc/r.json")
+    assert res.accepted and res.reason is None
+    assert res.needs_confirmation
+    assert res.registry.data_version == 2
+
+
+def test_new_profile_is_listed_as_changed():
+    doc = _doc()
+    new = copy.deepcopy(doc["profiles"][1])
+    new["supplier_id"] = "other-energy"
+    doc["profiles"].append(new)
+    res = _run(doc)
+    assert res.accepted
+    assert ("other-energy", "dynamic-basic", date(2027, 1, 1)) in res.changed_profiles
+
+
+def test_bad_url_rejected_returns_bundled():
+    res = _run(_doc(), url="http://raw.githubusercontent.com/x")
+    assert (res.accepted, res.reason) == (False, uc.REASON_BAD_URL)
+    assert res.registry == _bundled()
+    assert not res.needs_confirmation
+
+
+def test_bad_hash():
+    res = _run(_doc(), digest="0" * 64)
+    assert res.reason == uc.REASON_BAD_HASH
+    assert res.registry == _bundled()
+
+
+def test_uppercase_hash_is_accepted():
+    raw = json.dumps(_doc()).encode()
+    assert _run(raw, digest=hashlib.sha256(raw).hexdigest().upper()).accepted
+
+
+def test_oversize_checked_before_hash():
+    raw = b" " * (uc.MAX_UPDATE_BYTES + 1)
+    assert _run(raw, digest="0" * 64).reason == uc.REASON_OVERSIZE
+
+
+def test_not_json():
+    assert _run(b"{nope").reason == uc.REASON_NOT_JSON
+
+
+def test_nan_literal_rejected():
+    raw = json.dumps(_doc()).replace('"value": 0.02', '"value": NaN').encode()
+    assert b"NaN" in raw
+    assert _run(raw).reason == uc.REASON_NON_FINITE
+
+
+def test_schema_error():
+    doc = _doc()
+    del doc["profiles"][0]["supplier_id"]
+    assert _run(doc).reason == uc.REASON_SCHEMA
+
+
+@pytest.mark.parametrize("value", [0.11, -0.01])
+def test_markup_out_of_range(value):
+    doc = _doc()
+    doc["profiles"][0]["components"][0]["value"] = value
+    assert _run(doc).reason == uc.REASON_OUT_OF_RANGE
+
+
+def test_jump_over_fifty_percent():
+    doc = _doc()
+    doc["profiles"][1]["components"].append(
+        {**doc["profiles"][0]["components"][0], "value": 0.0301}
+    )
+    assert _run(doc).reason == uc.REASON_JUMP
+
+
+def test_change_of_exactly_fifty_percent_is_fine():
+    doc = _doc()
+    doc["profiles"][1]["components"].append(
+        {**doc["profiles"][0]["components"][0], "value": 0.03}
+    )
+    assert _run(doc).accepted
+
+
+def test_data_version_must_grow():
+    doc = _doc()
+    doc["data_version"] = 1
+    assert _run(doc).reason == uc.REASON_STALE_VERSION
+
+
+def test_history_rewrite_of_started_profile():
+    doc = _doc()
+    doc["profiles"][0]["components"][0]["value"] = 0.025
+    assert _run(doc).reason == uc.REASON_HISTORY_REWRITE
+
+
+def test_removing_started_profile_is_rewrite():
+    doc = _doc()
+    doc["profiles"][0]["valid_to"] = "2026-06-01"
+    doc["profiles"][0]["valid_from"] = "2026-01-01"
+    assert _run(doc).reason == uc.REASON_HISTORY_REWRITE
+
+
+def test_future_profile_may_be_revised():
+    doc = _doc()
+    doc["profiles"][1]["components"][0]["value"] = 0.012
+    assert _run(doc).accepted
+
+
+def test_valid_from_before_earliest_applied_quarter():
+    doc = _doc()
+    early = copy.deepcopy(doc["profiles"][0])
+    early.update(valid_from="2025-01-01", valid_to="2026-01-01", supplier_id="b")
+    doc["profiles"].append(early)
+    assert _run(doc).reason == uc.REASON_BEFORE_HISTORY
+
+
+def test_reasons_are_distinct():
+    names = [n for n in dir(uc) if n.startswith("REASON_")]
+    values = [getattr(uc, n) for n in names]
+    assert len(values) == len(set(values)) == 11
+
+
+def test_module_has_no_network_or_ha_import():
+    import ast
+
+    tree = ast.parse(Path(uc.__file__).read_text(encoding="utf-8"))
+    roots = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            roots |= {a.name.split(".")[0] for a in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.level == 0:
+            roots.add((node.module or "").split(".")[0])
+    banned = {"homeassistant", "socket", "requests", "aiohttp", "http", "urllib3"}
+    assert not roots & banned

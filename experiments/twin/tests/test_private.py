@@ -307,15 +307,6 @@ def test_signature_and_forecast_mape_share_one_day_mask():
     assert s["integration_forecast_mape_pct"] == pytest.approx(50.0, abs=0.01)
 
 
-def test_strategy_args_carry_current_integration_defaults():
-    from twin.private_run import strategy_args
-    from twin.strategies import current_dp as cd
-
-    a = strategy_args(None)
-    p = cd.from_args(a).p  # unset flags fall back to the production defaults
-    assert p.replan_every >= 1 and p.round_trip_efficiency_percent > 0
-
-
 # ---- guard hardening (lesson 705447b7): each rule has its own test and never echoes the offending value
 def _refused(obj, match):
     with pytest.raises(ValueError, match=match) as ei:

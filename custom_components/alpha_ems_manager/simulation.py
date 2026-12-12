@@ -39,8 +39,9 @@ of which limit bound where -- are the only shape this ever leaves in.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
 
@@ -54,18 +55,22 @@ from .battery import (
     IntervalOutcome,
     advance,
     apply_request,
+    reserve_with_floor_at_least,
     split_grid_energy,
 )
 from .const import (
     BATTERY_CONSTRAINTS,
     BATTERY_KWH_PRECISION,
     BATTERY_SOC_PRECISION,
+    CONSTRAINT_MAX_SOC,
+    CONSTRAINT_MIN_SOC,
     FORECAST_SLOT_BANDS,
     MAX_BINDING_INTERVALS_REPORTED,
     MODE_CHARGE,
     MODE_DISCHARGE,
     MODE_IDLE,
 )
+from .ems.execution.capability import ActuatorCapability
 from .storage import local_slot_for_index
 
 #: What the simulator asks for each interval. Given the state the battery is
@@ -632,3 +637,183 @@ def mode_counts(trajectory: SimulatedTrajectory) -> dict[str, int]:
     for outcome in trajectory.outcomes:
         counts[outcome.mode] = counts.get(outcome.mode, 0) + 1
     return counts
+
+
+# -- closed-loop control simulator -------------------------------------------
+
+#: Default command latency. External and unverified: it is inferred from the
+#: controller tick, not measured on a device.
+DEFAULT_CONTROL_LATENCY_S = 75.0
+
+#: Reasons a quarter could not be steered as requested.
+NOT_STEERABLE_BELOW_MIN_COMMAND = "below_min_command"
+NOT_STEERABLE_CUTOFF_REACHED = "cutoff_reached"
+NOT_STEERABLE_BATTERY_LIMIT = "battery_limit"
+
+_QUARTER_SECONDS = INTERVAL_HOURS * 3600.0
+_EPS = 1e-9
+
+
+@dataclass(frozen=True, slots=True)
+class ControlSimConfig:
+    """Limits of the control path. Every limit comes from the capability.
+
+    ``latency_s`` and the cutoff resolution are external and unverified.
+    ``cutoff_soc_percent`` is the only SoC control the device has; it is rounded
+    to a whole percent and bounds discharge from below and charge from above.
+    ``None`` leaves only the battery limits.
+    """
+
+    capability: ActuatorCapability
+    latency_s: float = DEFAULT_CONTROL_LATENCY_S
+    cutoff_soc_percent: float | None = None
+
+    @property
+    def effective_latency_s(self) -> float:
+        """Latency clamped to ``[0, one quarter]``; NaN counts as zero."""
+        if not math.isfinite(self.latency_s):
+            return 0.0
+        return min(max(self.latency_s, 0.0), _QUARTER_SECONDS)
+
+    @property
+    def cutoff_whole_percent(self) -> int | None:
+        """The cutoff as the device can hold it: whole percent, in range."""
+        if self.cutoff_soc_percent is None or not math.isfinite(
+            self.cutoff_soc_percent
+        ):
+            return None
+        cap = self.capability
+        whole = round(self.cutoff_soc_percent)
+        return int(min(max(whole, cap.cutoff_min_percent), cap.cutoff_max_percent))
+
+    @property
+    def command_duration_minutes(self) -> int:
+        """A quarter's command duration on the device's duration grid."""
+        step = max(1, int(self.capability.duration_step_minutes))
+        return int(_QUARTER_SECONDS / 60.0) // step * step
+
+
+@dataclass(frozen=True, slots=True)
+class ControlRow:
+    """One quarter's wish: what the plan asks the battery to do."""
+
+    index: int
+    request: BatteryRequest
+
+
+@dataclass(frozen=True, slots=True)
+class ControlQuarterResult:
+    """What one quarter delivered, and why it fell short if it did."""
+
+    index: int
+    requested_kw: float
+    commanded_kw: float
+    charge_ac_kwh: float
+    discharge_ac_kwh: float
+    end_soc_percent: float
+    #: ``None`` when the quarter was steerable.
+    not_steerable_reason: str | None
+
+    @property
+    def delivered_kwh(self) -> float:
+        """Unsigned AC energy moved, whichever direction."""
+        return self.charge_ac_kwh + self.discharge_ac_kwh
+
+
+@dataclass(frozen=True, slots=True)
+class SimulatedControlResult:
+    """Delivered energy per quarter, the SoC path and the unsteerable quarters."""
+
+    quarters: tuple[ControlQuarterResult, ...]
+    start_soc_percent: float
+    cutoff_percent: int | None
+    latency_s: float
+
+    @property
+    def soc_path(self) -> tuple[float, ...]:
+        """End-of-quarter SoC, one value per quarter."""
+        return tuple(q.end_soc_percent for q in self.quarters)
+
+    @property
+    def not_steerable(self) -> tuple[ControlQuarterResult, ...]:
+        """The quarters that did not follow the request, each with a reason."""
+        return tuple(q for q in self.quarters if q.not_steerable_reason)
+
+
+def _signed_power_kw(request: BatteryRequest, capability: ActuatorCapability) -> float:
+    """Commanded power after the step grid and minimum: charge +, discharge -."""
+    if request.is_idle:
+        return 0.0
+    power = capability.quantise_power_kw(request.power_kw)
+    return -power if request.mode == MODE_DISCHARGE else power
+
+
+def simulate_commands(
+    state: BatteryState,
+    rows: Sequence[ControlRow],
+    cfg: ControlSimConfig,
+) -> SimulatedControlResult:
+    """Apply the real command limits to a plan, quarter by quarter. Pure.
+
+    Per quarter the power is rounded down to the step grid and zeroed below the
+    minimum command. The command takes effect ``latency_s`` into the quarter, so
+    that quarter carries the previous command for the first part and the new one
+    for the rest (net of direction). The battery model clamps at its limits and
+    at the whole-percent cutoff.
+    """
+    cap = cfg.capability
+    lat = cfg.effective_latency_s
+    cutoff = cfg.cutoff_whole_percent
+    limits = state.limits
+    reserve = state.reserve
+    if cutoff is not None:
+        limits = replace(limits, max_soc_percent=min(limits.max_soc_percent, cutoff))
+        reserve = reserve_with_floor_at_least(reserve, float(cutoff))
+    current = BatteryState(energy_kwh=state.energy_kwh, limits=limits, reserve=reserve)
+
+    prev_kw = 0.0
+    results: list[ControlQuarterResult] = []
+    for row in rows:
+        cmd_kw = _signed_power_kw(row.request, cap)
+        frac_old = lat / _QUARTER_SECONDS
+        avg_kw = prev_kw * frac_old + cmd_kw * (1.0 - frac_old)
+        prev_kw = cmd_kw
+        if avg_kw > _EPS:
+            request = BatteryRequest.charge(avg_kw)
+        elif avg_kw < -_EPS:
+            request = BatteryRequest.discharge(-avg_kw)
+        else:
+            request = BatteryRequest.idle()
+        outcome = apply_request(current, request)
+        current = advance(current, outcome)
+
+        wanted = not row.request.is_idle
+        reason: str | None = None
+        if wanted and cmd_kw == 0.0:
+            reason = NOT_STEERABLE_BELOW_MIN_COMMAND
+        elif wanted and outcome.constraints:
+            soc_bound = (
+                CONSTRAINT_MAX_SOC in outcome.constraints
+                or CONSTRAINT_MIN_SOC in outcome.constraints
+            )
+            if soc_bound and cutoff is not None:
+                reason = NOT_STEERABLE_CUTOFF_REACHED
+            else:
+                reason = NOT_STEERABLE_BATTERY_LIMIT
+        results.append(
+            ControlQuarterResult(
+                index=row.index,
+                requested_kw=row.request.power_kw if wanted else 0.0,
+                commanded_kw=abs(cmd_kw),
+                charge_ac_kwh=outcome.charge_ac_kwh,
+                discharge_ac_kwh=outcome.discharge_ac_kwh,
+                end_soc_percent=_round_soc(current.soc_percent) or 0.0,
+                not_steerable_reason=reason,
+            )
+        )
+    return SimulatedControlResult(
+        quarters=tuple(results),
+        start_soc_percent=_round_soc(state.soc_percent) or 0.0,
+        cutoff_percent=cutoff,
+        latency_s=lat,
+    )

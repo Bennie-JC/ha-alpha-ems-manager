@@ -1,30 +1,46 @@
 """Per-role sub-meter energy per quarter, recorded next to the household load.
 
 The classified sub-meters (roles from ``CONF_DEVICE_ROLES``) are integrated by
-one ``QuarterAccumulator`` per role, exactly like PV. A statistic id that is a
-power entity is read as a power; a device that cannot be read gives ``None`` for
-that sample, so the accumulator's coverage threshold decides, and an
+one ``QuarterAccumulator`` per role, exactly like PV. Each device is read
+through its power entity (``CONF_DEVICE_POWER_ENTITIES``, keyed by the
+consumption statistic); without a stored mapping the statistic id itself is
+read, which only works when it already is a power entity. A device that cannot
+be read gives ``None`` for that sample, so the accumulator's coverage threshold
+decides, and an
 under-covered quarter is stored as ``None``, never as zero.
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from datetime import datetime, tzinfo
 from typing import Any
 
+from ..const import CONF_DEVICE_POWER_ENTITIES
 from ..ems.forecast.device_roles import resolve_device_roles
 from ..normalization import normalize_power_w
 from ..quarter import QuarterAccumulator, QuarterResult, sanitize_load_w
 from ..storage import ROLE_KEYS
 
+_LOGGER = logging.getLogger(__name__)
+
 
 def role_entities(options: Mapping[str, Any]) -> dict[str, tuple[str, ...]]:
     """Return ``{role: entity ids}`` for the roles that get a series here."""
+    mapping = options.get(CONF_DEVICE_POWER_ENTITIES)
+    if not isinstance(mapping, Mapping):
+        mapping = {}
     out: dict[str, list[str]] = {}
-    for entity_id, role in resolve_device_roles(options).items():
-        if role in ROLE_KEYS:
-            out.setdefault(role, []).append(entity_id)
+    for stat_id, role in resolve_device_roles(options).items():
+        if role not in ROLE_KEYS:
+            continue
+        power = mapping.get(stat_id)
+        if isinstance(power, str) and power:
+            out.setdefault(role, []).append(power)
+        else:
+            _LOGGER.debug("Role sub-meter %s has no power entity mapped", stat_id)
+            out.setdefault(role, []).append(stat_id)
     return {role: tuple(ids) for role, ids in out.items()}
 
 

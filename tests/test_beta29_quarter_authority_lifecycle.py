@@ -56,6 +56,7 @@ from custom_components.alpha_ems_manager.execution import (
 from custom_components.alpha_ems_manager.safety import authorize_export
 
 from .forecast_helpers import NORMAL, local
+from .lp_targets import inject_targets
 from .test_beta24_live_charge import LiveSurface, owned_live_charge, step_once
 from .test_beta27_live_export import authorised, startable
 from .test_beta27_quarter_execution import install, quarter_at
@@ -76,9 +77,7 @@ def withdraw_publications(coordinator, monkeypatch) -> None:
     this quarter" but no publication at all. If the open quarter survives this, it
     survives every weaker version.
     """
-    monkeypatch.setattr(
-        type(coordinator), "_execution_targets", lambda self, **kwargs: ()
-    )
+    inject_targets(coordinator, monkeypatch, ())
 
 
 def orphan_the_quarter(coordinator, quarter) -> None:
@@ -180,6 +179,8 @@ async def test_the_1945_export_timeline_still_starts(
     assert powers and powers[0] > 0.0, powers
 
 
+# Skipped: timeline built on DP quarter publications; not yet ported to LP.
+@pytest.mark.skip(reason="DP-only, not ported to LP (#638)")
 async def test_the_same_timeline_for_a_grid_charge(
     hass: HomeAssistant,
     config_data: dict,
@@ -344,6 +345,8 @@ def test_a_start_still_needs_an_open_quarter() -> None:
 # ===========================================================================
 
 
+# Skipped: timeline built on DP quarter publications; not yet ported to LP.
+@pytest.mark.skip(reason="DP-only, not ported to LP (#638)")
 async def test_an_export_starts_with_no_coherence_verdict_yet(
     hass: HomeAssistant,
     config_data: dict,

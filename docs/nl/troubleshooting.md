@@ -26,8 +26,9 @@ beantwoorden.
 
 ### Ik kan Alpha EMS niet toevoegen
 
-**"Frank Quarter Prices is not set up yet"** — Frank is verplicht en moet vóór Alpha EMS
-geconfigureerd zijn. Zie [Vereisten](requirements.md#3-frank-quarter-prices).
+**Frank Quarter Prices is niet meer nodig** — Alpha EMS haalt de prijzen zelf op, dus
+het toevoegen stopt niet meer als Frank ontbreekt. Frank is alleen een optionele
+terugval. Zie [Vereisten](requirements.md#3-frank-quarter-prices).
 
 **Een foutmelding bij de Solcast-schakelaar** — je hebt *Use a PV forecast source*
 aangezet zonder geconfigureerde Solcast-integratie. Zet hem uit, of installeer eerst
@@ -118,9 +119,7 @@ het is.
 
 ### Alpha EMS kocht op een duur moment
 
-Kijk of het een `safety_buy` was. Dan is dit geen fout: zonder die aankoop haalt de
-batterij de reserve niet, en veiligheid gaat boven prijs. Er gelden geen prijsdrempels
-voor.
+Kijk of het een aankoop voor de reserve was. Dan is dit geen fout: de LP waardeert de energie in de batterij voor latere uren, dus hij kan nu kopen als de reserve anders onhaalbaar wordt.
 
 Zie [voorbeeld 3](how-it-works.md#3-safety-buy).
 
@@ -179,12 +178,6 @@ op de pagina *Accuplanning*. De reden staat erbij: `REASON_MISSING_CAPACITY` of
 `REASON_MISSING_POWER_LIMITS`.
 
 Er wordt bewust niet gegokt. Vul de waarden opnieuw in.
-
-### Last Campaign Result staat op `unknown` na een herstart
-
-Dat hoort zo. Die sensor wordt niet opgeslagen en staat na een herstart op `unknown` met
-`no_campaign_closed_yet`, tot de volgende campagne afloopt. Lees het niet als een campagne
-die is verdwenen.
 
 ### Na een herstart is de laadsessie gestopt
 

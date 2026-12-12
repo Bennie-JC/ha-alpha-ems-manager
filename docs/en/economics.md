@@ -323,7 +323,48 @@ Whether you need a floor depends on your contract. The law sets a minimum of not
 
 ---
 
+## Price sources: terms of use and the ENTSO-E token
+
+The optional own price source (off by default, `own_price_source_enabled`) fetches day-ahead prices from public sources. The order is set in `own_price_source_order`: **Nord Pool** first, **Energy-Charts** as the fallback. **ENTSO-E** is optional and is only used with your own token.
+
+- **Attribution:** Energy-Charts data comes from Fraunhofer ISE. Keep the attribution "Energy-Charts (Fraunhofer ISE)" wherever you republish those prices.
+- **Licence:** Energy-Charts data is licensed under CC BY 4.0. Check the provider's current terms before reuse: [Energy-Charts](https://www.energy-charts.info/). Nord Pool and ENTSO-E have their own terms of use ([Nord Pool](https://www.nordpoolgroup.com/), [ENTSO-E Transparency Platform](https://transparency.entsoe.eu/)); check the provider's current terms. This page makes no legal claim.
+- **No needless calls:** day-ahead prices change once a day. Alpha EMS does not poll for data it already has, and you should not add automations that call these sources more often.
+- **Request budget:** the scheduler requests tomorrow's prices from 12:00 market time, at most one successful fetch per source per day, with a few spaced retries when a source has not published yet. The exact numbers follow the scheduler (issue #521); check the provider's current terms for its own limits.
+
+### Where the ENTSO-E token is entered
+
+Open **Settings → Devices & services → Alpha EMS Manager → Configure → Economics**. The field is **ENTSO-E token (optional)** (`entsoe_token`, a password field). Leave it empty to not use ENTSO-E. You request a token from ENTSO-E yourself; the token is a secret and is never logged or put in diagnostics. Do not paste it into issues or screenshots.
+
+---
+
+## Supplier registry, 2027 rules and confirmation
+
+Alpha EMS Manager ships a small registry of supplier tariff profiles and a rule set for the Dutch 2026 and 2027 tariff rules. Both are optional and off by default.
+
+**When it applies.** The supplier path only runs when "Tariff rules from" (`tariff_rules_from`) is set **and** a supplier and contract are chosen (`supplier_id`, `contract_id`). With an empty date or no supplier, prices do not change at all.
+
+**What the registry holds.** Per supplier and contract: dated components such as a purchase markup, a feed-in markup, a per-kWh fee, a bonus or a fixed monthly fee, each with a source and a version. The registry holds no personal data. It is bundled with the integration. No remote update is switched on: the integration does not download registry data by itself, and a downloaded file would only be accepted after strict checks and never applied without your confirmation.
+
+**Confirmed and unconfirmed values.** Every component is marked confirmed or unconfirmed. Unconfirmed components (for example a value taken from a contract capture rather than an official page, or a lower bound such as "at least 50% of the supply tariff") are never applied silently. The 2027 energy tax and tax reduction are unconfirmed as well: the rules are not final until the Eerste Kamer has decided, and they are re-checked after that vote. Check every value against your own contract. The registry makes no claim that a value is right for you.
+
+**The confirm or correct step.** After you choose a supplier and contract, the options flow shows the profile with all components and its source. You can:
+
+- confirm the profile as shown (`confirm_profile`);
+- enter your own value per component (a personal discount or a different markup); your own value counts as confirmed;
+- tick the bonus conditions that apply to you (`confirmed_conditions`).
+
+Leave "confirm" off and the profile stays unconfirmed and is not applied.
+
+**When a profile changes.** If the registry gets a new version of your profile, or a component is unconfirmed, Home Assistant shows a repair issue "Supplier profile needs confirmation". Until you confirm the new version, prices **keep using the last confirmed profile** (or no profile if you never confirmed one). Open the options, go to the economics page and confirm the supplier terms to apply the new version.
+
+**Energy tax and VAT are applied once.** The profile supplies the markup excluding VAT; energy tax and VAT are added once by the price builder, not a second time on top of the supplier value. On the export side from the rules date there is no energy tax or VAT on the feed-in. Negative market prices behave as described under [Export](#export) above.
+
+Example (invented values): a market price of 0.10, a confirmed markup of 0.02 excl. VAT and an energy tax of 0.09 give an import price of (0.10 + 0.02 + 0.09) x 1.21.
+
+---
+
 ## Further reading
 
 [Sensors and entities](entities.md) · [How Alpha EMS works](how-it-works.md) ·
-[Diagnostics](diagnostics.md) · [Trading Log](../TRADING_LOG.md)
+[Contract comparison](contract-comparison.md) · [Diagnostics](diagnostics.md) · [Trading Log](../TRADING_LOG.md)

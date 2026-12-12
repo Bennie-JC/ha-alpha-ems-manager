@@ -16,10 +16,11 @@ from custom_components.alpha_ems_manager.const import (
     OWNER_RETURN_MAX_ATTEMPTS,
     STEERING_ALPHAESS_OWN,
     STEERING_EMS_LP,
-    STEERING_LEGACY_DP,
 )
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 
+#: The retired option value, spelled out for this test.
+STEERING_LEGACY_DP = "legacy_dp"
 START = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 LATER = START + timedelta(seconds=5)
 
@@ -31,6 +32,7 @@ def _fake(steering: str = STEERING_LEGACY_DP, *, plan: object | None = None):
     coord.entry = MagicMock()
     coord.entry.options = {CONF_STEERING: steering}
     coord.hass = MagicMock()
+    coord.ems_live = MagicMock(own_mode_active=False)
     coord.async_update_listeners = MagicMock()
     coord.last_update_success = True
     coord.last_refresh_at = None
@@ -269,16 +271,21 @@ async def test_a_failing_refresh_keeps_returning(setup_integration) -> None:
 async def test_the_lp_signal_survives_the_refresh(setup_integration) -> None:
     coord = setup_integration.runtime_data
 
-    async def lp_ran(legacy, now, view, published_before=()):
+    async def lp_ran(now, view, published_before=()):
         coord._lp_ran_this_refresh = True
-        return legacy
+        return coord.execution_targets
 
     with patch.object(coord, "_async_live_targets", side_effect=lp_ran):
         await coord.async_refresh()
     assert coord.last_update_success is True
     assert coord._last_refresh_used_lp is True
     assert coord._lp_ran_this_refresh is False
-    await coord.async_refresh()  # a refresh without the LP clears the copy
+
+    async def no_lp(now, view, published_before=()):
+        return coord.execution_targets
+
+    with patch.object(coord, "_async_live_targets", side_effect=no_lp):
+        await coord.async_refresh()  # a refresh without the LP clears the copy
     assert coord._last_refresh_used_lp is False
 
 
@@ -287,6 +294,9 @@ from .test_beta36_lifecycle import (  # noqa: E402
     LiveSurface,
     start_the_charge_campaign,
 )
+
+#: The retired option value, spelled out for these tests.
+STEERING_LEGACY_DP = "legacy_dp"
 
 
 @pytest.fixture
@@ -330,3 +340,11 @@ async def test_the_old_plan_is_not_reused(
     assert coord._plan is not old_plan
     assert coord._plan.admission_key != old_key
     assert coord._campaign_instance_id not in (None, old_instance)
+
+
+async def test_lp_outage_hands_over_to_the_native_mode_without_a_plan() -> None:
+    coord = _fake(STEERING_EMS_LP)
+    coord.ems_live.own_mode_active = True  # the LP cannot steer this cycle
+    with _with_plan(None):
+        await coord._async_complete_owner_return()
+    assert coord.battery_owner.state == "automatic"

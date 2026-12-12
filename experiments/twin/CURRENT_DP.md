@@ -30,7 +30,7 @@ cost, `const.py:2203`; independent of the twin's `--degradation-eur-kwh` account
 `--dp-round-trip-percent 90` (split evenly), `--dp-grid-charge-margin 0`, `--dp-no-grid-charge`,
 `--dp-no-export` (production ships both OFF; the twin default is both ON),
 `--dp-forecast-days 7`, `--dp-replan-every 1` (production, used for the sample weeks).
-SoC floor 20 %, bucket from production `select_bucket_kwh` (0.2635 kWh for the 21.6 kWh pack).
+SoC floor 20 %, bucket from production `select_bucket_kwh` (0.2635 kWh for a 10 kWh pack).
 
 ## The shim (`twin/integration_shim.py`), approach (a)
 
@@ -148,3 +148,5 @@ DP runtime per decision: mean 1.45 s, p95 2.4 s (max 3.3 s) on this shared sandb
 * `mpc_lp` is not on this branch (step 2 lives on `agent/exp-twin`), so it is not in the comparison.
 * No full-year run; "SoC-adjusted" savings not computed (all strategies start at 50 % SoC; end SoC not equalised).
 * Discretisation was measured on 4 single days only.
+
+Note: the numbers above were computed from `results/`, which was generated with other battery defaults and is not regenerated.

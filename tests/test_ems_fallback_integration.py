@@ -16,8 +16,8 @@ from custom_components.alpha_ems_manager.const import (
     CONTROL_MODE_SHADOW,
     STEERING_ALPHAESS_OWN,
     STEERING_EMS_LP,
-    STEERING_LEGACY_DP,
 )
+from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
 from custom_components.alpha_ems_manager.execution import (
     EXECUTION_STOP_WINDOW_ENDED,
     OWNERSHIP_DEGRADED,
@@ -34,7 +34,6 @@ from custom_components.alpha_ems_manager.execution import (
 
 from .test_ems_live_steering import (
     CHARGING,
-    LEGACY,
     NOW,
     PKG,
     _coord,
@@ -44,8 +43,8 @@ from .test_ems_live_steering import (
 NO_SOLVER = _outcome([], status="no_solver")
 
 
-def _run(coord, legacy=LEGACY):
-    return asyncio.run(coord._async_live_targets(legacy, NOW, MagicMock()))
+def _run(coord):
+    return asyncio.run(coord._async_live_targets(NOW, MagicMock()))
 
 
 def _issue_coord(steering, outcome):
@@ -63,17 +62,18 @@ def issues():
         yield create, delete
 
 
-def test_no_solver_and_no_dp_admits_nothing_and_raises_one_issue(issues):
+def test_no_solver_admits_nothing_and_raises_one_issue(issues):
     create, _ = issues
     coord = _issue_coord(STEERING_EMS_LP, NO_SOLVER)
-    out = _run(coord, ())
+    for _ in range(3):
+        out = _run(coord)  # the legacy targets are offered but never returned
     assert out == () and coord.ems_live.own_mode_active
     create.assert_called_once()
     args, kwargs = create.call_args
-    assert args[1:] == (coord_mod.DOMAIN, "ems_fallback_dp_unavailable")
+    assert args[1:] == (coord_mod.DOMAIN, "ems_fallback_no_solver")
     assert kwargs["is_fixable"] is False
     assert kwargs["translation_key"] == "ems_fallback"
-    assert kwargs["translation_placeholders"] == {"reason": "dp_unavailable"}
+    assert kwargs["translation_placeholders"] == {"reason": "no solver"}
 
 
 def test_steering_alphaess_own_admits_nothing(issues):
@@ -85,28 +85,24 @@ def test_steering_alphaess_own_admits_nothing(issues):
     coord.ems_shadow.async_run.assert_not_called()
 
 
-def test_legacy_dp_without_dp_publishes_nothing(issues):
-    create, _ = issues
-    coord = _issue_coord(STEERING_LEGACY_DP, None)
-    assert _run(coord, ()) == () and coord.ems_live.own_mode_active
-    create.assert_called_once()
+def test_other_reasons_are_raised_on_the_first_cycle():
+    for reason in ("solver_failed", "inputs_missing"):
+        notices = ems_runner.FallbackNotices()
+        assert notices.update(True, reason, False)[0] == (reason,)
 
 
-def test_missing_solver_alone_with_dp_available_is_not_own_mode(issues):
-    create, delete = issues
+def test_lp_failure_never_returns_the_legacy_targets(issues):
     coord = _issue_coord(STEERING_EMS_LP, NO_SOLVER)
-    out = _run(coord, LEGACY)
-    assert out == LEGACY and not coord.ems_live.own_mode_active
-    assert coord.ems_live.source == "dp"
-    create.assert_not_called()
-    delete.assert_not_called()
+    out = _run(coord)
+    assert out == () and coord.ems_live.own_mode_active
+    assert coord.ems_live.source == "alphaess_own"
 
 
 def test_one_issue_over_five_cycles_deleted_after_three_lp_cycles(issues):
     create, delete = issues
     coord = _issue_coord(STEERING_EMS_LP, NO_SOLVER)
     for _ in range(5):
-        _run(coord, ())
+        _run(coord)
     assert create.call_count == 1
     delete.assert_not_called()
     # The LP recovers: the chain needs 3 ok cycles before it steers, then the
@@ -114,16 +110,14 @@ def test_one_issue_over_five_cycles_deleted_after_three_lp_cycles(issues):
     coord.ems_shadow.async_run = AsyncMock(return_value=CHARGING)
     sources = []
     for _ in range(8):
-        _run(coord, LEGACY)
+        _run(coord)
         sources.append(coord.ems_live.source)
         if delete.called:
             break
-    assert sources.count("lp") == 3 and sources[-1] == "lp"
-    delete.assert_called_once()
-    assert delete.call_args.args[1:] == (
-        coord_mod.DOMAIN,
-        "ems_fallback_dp_unavailable",
-    )
+    assert sources[-1] == "lp" and delete.called
+    # Both notices clear together: the failure and the recovery streak after it.
+    cleared = {c.args[2] for c in delete.call_args_list}
+    assert cleared == {"ems_fallback_no_solver", "ems_fallback_lp_recovering"}
 
 
 @pytest.mark.parametrize("mode", [CONTROL_MODE_OFF, CONTROL_MODE_SHADOW])
@@ -134,7 +128,8 @@ def test_off_and_shadow_raise_the_issue_with_zero_adapter_writes(issues, mode):
     coord.hass = MagicMock()
     execute = AsyncMock()
     with patch.object(coord_mod, "async_execute", execute):
-        assert _run(coord, ()) == ()
+        for _ in range(3):
+            assert _run(coord) == ()
     create.assert_called_once()
     execute.assert_not_called()
 
@@ -151,7 +146,7 @@ def test_owned_run_ends_through_existing_logic_then_marker_released_once():
     now = NOW
     for _ in range(12):
         now += timedelta(minutes=15)
-        out = selector.select(STEERING_ALPHAESS_OWN, None, LEGACY, now)
+        out = selector.select(STEERING_ALPHAESS_OWN, None, now)
         assert out == ()  # nothing new is admitted
         outcome = carry_forward(
             carried, out, now, row_open=now < end and carried is not None
@@ -209,8 +204,8 @@ def test_foreign_unproven_degraded_do_not_depend_on_own_mode(evidence, state):
     """Ownership is read from device evidence only; own mode is not an input."""
     before = ownership_of(evidence)
     selector = ems_runner.LiveSelector()
-    for steering in (STEERING_ALPHAESS_OWN, STEERING_LEGACY_DP):
-        selector.select(steering, None, (), NOW)
+    for steering in (STEERING_ALPHAESS_OWN, STEERING_EMS_LP):
+        selector.select(steering, None, NOW)
         assert selector.own_mode_active
         assert ownership_of(evidence) == before == state
         assert not stale_marker(evidence)
@@ -260,3 +255,157 @@ def test_issue_text_has_no_entity_id():
         block = data["issues"]["weather_degraded"]
         assert block["title"] and block["description"]
         assert not entity_id.search(block["title"] + block["description"])
+
+
+def test_setup_deletes_every_stale_fallback_issue_before_the_first_refresh():
+    import custom_components.alpha_ems_manager as pkg
+
+    with open(pkg.__file__, encoding="utf-8") as handle:
+        tree = ast.parse(handle.read())
+    setup = next(
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.AsyncFunctionDef) and n.name == "async_setup_entry"
+    )
+    src = ast.unparse(setup)
+    delete = src.index("ir.async_delete_issue(hass, DOMAIN, f'ems_fallback_")
+    assert "for reason in FallbackReason" in src
+    assert delete < src.index("async_config_entry_first_refresh")
+
+
+def _guard(prices_age=None, pv_age=None):
+    return ems_runner.InputGuard(
+        None if prices_age is None else NOW - timedelta(minutes=prices_age),
+        None if pv_age is None else NOW - timedelta(minutes=pv_age),
+        frozenset(),
+    )
+
+
+_STALE = _guard(prices_age=10**6)
+#: (case, outcome, guard, expected reason); ``None`` outcome means no prices/plan.
+FALLBACK_TABLE = [
+    ("no_prices", None, None, "lp_missing"),
+    ("solver_error", _outcome([], status="error"), None, "lp_error"),
+    ("solver_timeout", _outcome([], status="timeout"), None, "lp_timeout"),
+    ("infeasible", _outcome([], status="infeasible"), None, "lp_infeasible"),
+    ("no_solver", NO_SOLVER, None, "no_solver"),
+    ("stale_plan", CHARGING, _STALE, "stale_prices"),
+    ("idle_without_plan", PlannerOutcome(None, "idle", 0.0, "x"), None, "lp_missing"),
+]
+
+
+@pytest.mark.parametrize(
+    ("outcome", "guard", "reason"),
+    [c[1:] for c in FALLBACK_TABLE],
+    ids=[c[0] for c in FALLBACK_TABLE],
+)
+def test_lp_cannot_steer_hands_over_to_the_native_mode(outcome, guard, reason):
+    """Every failure: native mode, a distinct reason, never the legacy targets."""
+    selector = ems_runner.LiveSelector()
+    out = selector.select(STEERING_EMS_LP, outcome, NOW, guard=guard)
+    assert out == () and selector.own_mode_active
+    assert selector.source == "alphaess_own" and selector.reason == reason
+
+
+def test_every_failure_reason_is_distinct_except_the_shared_missing_plan():
+    reasons = {c[0]: c[3] for c in FALLBACK_TABLE}
+    assert len(set(reasons.values())) == len(reasons) - 1
+
+
+def test_idle_after_a_stale_ok_plan_goes_native():
+    selector = ems_runner.LiveSelector()
+    selector.select(STEERING_EMS_LP, CHARGING, NOW)
+    idle = PlannerOutcome(None, "idle", 0.0, "x")
+    later = NOW + timedelta(minutes=ems_runner.LP_STALE_MINUTES + 1)
+    out = selector.select(STEERING_EMS_LP, idle, later)
+    assert out == () and selector.own_mode_active
+
+
+@pytest.mark.parametrize(
+    "outcome", [c[1] for c in FALLBACK_TABLE if c[2] is None], ids=lambda o: str(o)
+)
+def test_a_run_in_progress_ends_with_one_release_and_no_new_row(outcome):
+    """The native mode hand-over adds no row and releases the marker once."""
+    target = ems_runner.lp_target(ems_runner_rows(), NOW, reserve_floor_kwh=1.0)
+    carried = admit(parse_target(target), NOW)
+    end = carried.window_end
+    selector = ems_runner.LiveSelector()
+    releases, marker, now = 0, True, NOW
+    for _ in range(12):
+        now += timedelta(minutes=15)
+        out = selector.select(STEERING_EMS_LP, outcome, now)
+        assert out == ()
+        step = carry_forward(carried, out, now, row_open=now < end)
+        carried = step.carried
+        evidence = _evidence(dispatch_active=carried is not None, marker_on=marker)
+        released = ownership_of(evidence) != OWNERSHIP_OWNED and stale_marker(evidence)
+        if carried is None and released:
+            releases += 1
+            marker = False
+    assert releases == 1 and marker is False
+
+
+def test_no_dp_wiring_is_left_in_the_selector_or_the_notices():
+    """#638: no ``legacy`` parameter, no DP grace logic, no dp_unavailable reason."""
+    import inspect
+
+    from custom_components.alpha_ems_manager.const import NG_FALLBACK_REASON_OPTIONS
+
+    assert "legacy" not in inspect.signature(ems_runner.LiveSelector.select).parameters
+    assert "legacy" not in inspect.signature(ems_runner.LiveSelector._select).parameters
+    assert (
+        "dp_steering"
+        not in inspect.signature(ems_runner.FallbackNotices.update).parameters
+    )
+    assert not hasattr(ems_runner, "DP_GRACE_CYCLES")
+    assert not hasattr(ems_runner, "DP_UNAVAILABLE_REASON")
+    assert "dp_unavailable" not in NG_FALLBACK_REASON_OPTIONS
+    # A reason that used to be graced is now raised on the first own-mode cycle.
+    assert ems_runner.FallbackNotices().update(True, "solver_failed", False)[0] == (
+        "solver_failed",
+    )
+
+
+def _idle() -> PlannerOutcome:
+    return PlannerOutcome(None, "idle", 0.0, "quarter")
+
+
+def test_a_stale_lp_plan_falls_back_to_native_after_lp_stale_minutes():
+    """Idle cycles reuse the last ok plan until LP_STALE_MINUTES, then native."""
+    selector = ems_runner.LiveSelector()
+    stale = timedelta(minutes=ems_runner.LP_STALE_MINUTES)
+    selector.select(STEERING_EMS_LP, CHARGING, NOW)
+    assert selector.source == "lp" and not selector.own_mode_active
+
+    # On the boundary the stored plan still steers.
+    selector.select(STEERING_EMS_LP, _idle(), NOW + stale)
+    assert selector.source == "lp" and not selector.own_mode_active
+
+    # One minute later it is stale: nothing is admitted, the native mode runs.
+    out = selector.select(STEERING_EMS_LP, _idle(), NOW + stale + timedelta(minutes=1))
+    assert out == () and selector.own_mode_active
+    assert selector.source == "alphaess_own" and selector.reason == "lp_missing"
+
+
+def test_trigger_to_native_end_to_end_with_recovery(issues):
+    """LP ok, LP fails (native, one issue), LP recovers after three ok cycles."""
+    create, _ = issues
+    coord = _issue_coord(STEERING_EMS_LP, CHARGING)
+    _run(coord)
+    assert coord.ems_live.source == "lp"
+
+    coord.ems_shadow.async_run = AsyncMock(return_value=_outcome([], status="timeout"))
+    for _ in range(2):
+        assert _run(coord) == ()
+        assert (
+            coord.ems_live.source == "alphaess_own" and coord.ems_live.own_mode_active
+        )
+    create.assert_called_once()
+    assert create.call_args.args[2] == "ems_fallback_lp_timeout"
+
+    coord.ems_shadow.async_run = AsyncMock(return_value=CHARGING)
+    sources = []
+    for _ in range(3):
+        _run(coord)
+        sources.append(coord.ems_live.source)
+    assert sources == ["alphaess_own", "alphaess_own", "lp"]

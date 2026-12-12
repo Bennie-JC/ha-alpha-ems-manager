@@ -16,7 +16,11 @@ PKG_DIR = (
 )
 EMS_DIR = PKG_DIR / "ems"
 # ems/forecast is excluded on purpose: it will hold HA adapters next to pure code.
-PURE_SUBPACKAGES = ("tariffs", "assets", "optimizer")
+#: HA adapters that live next to the pure tariff code, by path under ``ems/``:
+#: the opt-in remote registry fetch (default off) needs the HA session, store and
+#: timer. Everything else under the pure subpackages stays Home Assistant free.
+HA_ADAPTERS = frozenset({"tariffs/registry_source.py"})
+PURE_SUBPACKAGES = ("tariffs", "assets", "optimizer", "prices")
 SUBPACKAGES = (
     "tariffs",
     "assets",
@@ -25,6 +29,7 @@ SUBPACKAGES = (
     "planner",
     "execution",
     "insight",
+    "prices",
 )
 
 
@@ -33,6 +38,8 @@ def scan_tree(root: Path) -> list[str]:
     found: list[str] = []
     for sub in PURE_SUBPACKAGES:
         for path in sorted((root / sub).rglob("*.py")):
+            if path.relative_to(root).as_posix() in HA_ADAPTERS:
+                continue
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             for node in ast.walk(tree):
                 names: list[str] = []
@@ -59,6 +66,13 @@ def test_scanner_flags_homeassistant_import(tmp_path: Path) -> None:
     found = scan_tree(copy)
     assert any("optimizer/bad.py" in f for f in found)
     assert any("tariffs/bad2.py" in f for f in found)
+
+
+def test_scanner_flags_homeassistant_import_in_prices(tmp_path: Path) -> None:
+    copy = tmp_path / "ems"
+    shutil.copytree(EMS_DIR, copy, ignore=shutil.ignore_patterns("__pycache__"))
+    (copy / "prices" / "bad.py").write_text("import homeassistant\n")
+    assert any("prices/bad.py" in f for f in scan_tree(copy))
 
 
 def test_ems_init_is_docstring_only() -> None:

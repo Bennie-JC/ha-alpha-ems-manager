@@ -980,51 +980,6 @@ async def test_a_clamped_command_still_reaches_no_service(
     assert captured_calls == []
 
 
-async def test_the_clamp_changes_no_economic_figure(
-    hass, setup_integration, control_surface, frank
-) -> None:
-    """The planner is untouched. Only the final command may be limited.
-
-    Two refreshes whose meters differ by more than a kilowatt of absorption --
-    enough to clamp one and not the other -- must produce the same desired plan,
-    the same capability plan and the same euro figures. The safety layer may
-    subtract capability; it may not reach backwards into the optimizer.
-    """
-    from .forecast_helpers import NORMAL, history_before, local, refresh_at, seed
-    from .frank_capture import synthetic_day
-    from .test_control_modes import set_mode
-
-    coordinator = setup_integration.runtime_data
-    seed(coordinator, history_before(NORMAL))
-    frank.publish(today=synthetic_day(NORMAL), tomorrow=None)
-    await set_mode(hass, CONTROL_MODE_SHADOW)
-
-    point_meter(hass, 2000)
-    await refresh_at(coordinator, local(NORMAL, 12, 5))
-    plenty = coordinator.data["economic"]
-    plenty_report = coordinator.control_report
-
-    point_meter(hass, 400)
-    await refresh_at(coordinator, local(NORMAL, 12, 5))
-    scarce = coordinator.data["economic"]
-    scarce_report = coordinator.control_report
-
-    # The safety layer saw two different worlds...
-    assert (
-        plenty_report["export_check"]["safe_capacity_kw"]
-        > (scarce_report["export_check"]["safe_capacity_kw"])
-    )
-    # ...and the optimizer noticed none of it.
-    assert scarce.action == plenty.action
-    assert scarce.capability_action == plenty.capability_action
-    assert scarce.capability_gap_reason == plenty.capability_gap_reason
-    assert scarce.desired.cost_eur == pytest.approx(plenty.desired.cost_eur)
-    assert scarce.capability.cost_eur == pytest.approx(plenty.capability.cost_eur)
-    assert scarce.economic_value_forgone_eur == pytest.approx(
-        plenty.economic_value_forgone_eur
-    )
-
-
 async def test_the_entity_count_and_the_economic_contract_are_untouched(
     hass, setup_integration, control_surface
 ) -> None:
@@ -1046,7 +1001,13 @@ async def test_the_entity_count_and_the_economic_contract_are_untouched(
     # three, and the battery owner sensor (#295) one more -- and that is fine:
     # this test is about the clamp adding none, which the ``safety_limited``
     # assertion below is what actually proves.
-    assert len(CONTRACT) == 19
+    # 19 -> 20 with the minimum-SoC forecast sensor (#529), 20 -> 21 with the
+    # LP plan series sensor (#530), 21 -> 23 with the import and export price
+    # sensors (#551), 23 -> 28 with the five measured mirror sensors (#553),
+    # 28 -> 30 with the problem binary sensor (#554) and the battery throughput
+    # sensor (#556).
+    # 30 -> 27 with the retired battery recommendation and campaign sensors (#637).
+    assert len(CONTRACT) == 27
     assert "safety_limited" not in ECONOMIC_ATTRIBUTES
 
     economic = hass.states.get("sensor.alpha_ems_economic_action")

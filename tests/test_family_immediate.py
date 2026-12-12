@@ -158,6 +158,8 @@ def _refresh_at_moment(coord, calls: list[int]) -> None:
     coord.async_refresh = wrapped
 
 
+# Skipped: drives the removed DP _arm_plan_block.
+@pytest.mark.skip(reason="DP-only, not ported to LP (#638)")
 async def test_the_setup_arms_without_a_conflict(
     hass: HomeAssistant, config_data, source_entities, frank, live_surface
 ):

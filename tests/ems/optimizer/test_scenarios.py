@@ -224,3 +224,11 @@ def test_expected_load_surplus_matches_terminal_inputs():
     assert (ti.expected_load_kwh, ti.expected_surplus_kwh) == expected_load_surplus(
         gen, 4
     )
+
+
+@pytest.mark.parametrize("n", [8, 48, 95])
+def test_short_horizons_generate_scenarios(n):
+    sc = generate_scenarios(*fixture(n), n=3, seed=1)
+    assert len(sc) == 3
+    assert all(len(s.market_price_eur_kwh) == n for s in sc)
+    assert terminal_inputs(sc, n // 2, RULES).later_import_eur_kwh

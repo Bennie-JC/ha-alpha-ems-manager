@@ -188,7 +188,10 @@ def main() -> int:
             raise SystemExit(f"shard {args.shard} is outside 1..{len(buckets)}")
         known = set(collected_files(args.root.resolve()))
         planned = {name for bucket in buckets for name in bucket}
-        print(" ".join(buckets[index] + unplanned_for(known, planned, totals, index)))
+        # A manifest entry whose file was deleted must not reach pytest: an
+        # explicit missing path aborts the shard ("no tests ran", exit 5).
+        present = [name for name in buckets[index] if name in known]
+        print(" ".join(present + unplanned_for(known, planned, totals, index)))
         return 0
 
     if not args.report:

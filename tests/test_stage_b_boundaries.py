@@ -558,7 +558,9 @@ def test_the_targets_are_built_before_the_control_report() -> None:
     from custom_components.alpha_ems_manager import coordinator as coordinator_module
 
     source = pathlib.Path(coordinator_module.__file__).read_text(encoding="utf-8")
-    targets_at = source.index("self.execution_targets = self._execution_targets(")
+    targets_at = source.index(
+        "self.execution_targets = await self._async_live_targets("
+    )
     report_at = source.index("control = self._build_control_report_safely(")
 
     assert targets_at < report_at

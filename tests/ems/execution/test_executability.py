@@ -112,10 +112,10 @@ def test_export_limit_none_means_unlimited() -> None:
     assert check_plan(plan, replace(LIMITS, max_export_kw=None), [0.1], DT) == []
 
 
-def test_simultaneous_error_vs_note() -> None:
+def test_simultaneous_is_always_an_error() -> None:
     plan = _plan([_step(0), _step(1), _step(2)], simultaneous=(1, 2))
     found = check_plan(plan, LIMITS, [0.1, 0.1, -0.05], DT)
-    assert [(v.step, v.severity) for v in found] == [(1, "error"), (2, "note")]
+    assert [(v.step, v.severity) for v in found] == [(1, "error"), (2, "error")]
     assert {v.code for v in found} == {ViolationCode.SIMULTANEOUS_BATTERY}
     assert check_plan(_plan([_step(0)]), LIMITS, [-1.0], DT) == []
 

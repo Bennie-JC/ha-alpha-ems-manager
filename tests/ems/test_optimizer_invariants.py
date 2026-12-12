@@ -212,7 +212,7 @@ def test_clamp_exports() -> None:
         clamp_exports([0.1], [0.1, 0.2])
 
 
-def test_battery_simultaneity_is_diagnosis_only() -> None:
+def test_battery_simultaneity_is_excluded_from_the_final_plan() -> None:
     n = 16
     p = Problem(
         steps=n,
@@ -227,4 +227,36 @@ def test_battery_simultaneity_is_diagnosis_only() -> None:
     )
     s = build_and_solve(p)
     assert s.status == "Optimal"
-    assert isinstance(s.simultaneous_steps, tuple)
+    assert s.simultaneous_steps == ()
+    both = (s.charge_ac_kwh > 1e-6) & (s.discharge_ac_kwh > 1e-6)
+    assert not both.any()
+
+
+def test_capped_plan_passes_check_plan() -> None:
+    from custom_components.alpha_ems_manager.ems.execution.capability import (
+        ActuatorCapability,
+    )
+    from custom_components.alpha_ems_manager.ems.execution.executability import (
+        check_plan,
+    )
+    from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
+
+    p = _day_problem(3)
+    cap = ActuatorCapability.from_specs(p.battery, p.inverter, None)
+    capped = Problem(
+        **{
+            **p.__dict__,
+            "max_battery_ac_kw": 2.0,
+            "curtail_write_path": False,
+            "grid_charge_write_path": True,
+        }
+    )
+    plan = solve_plan(capped)
+    assert max(s.charge_ac_kwh for s in plan.steps) <= 2.0 * syn.STEP_H + 1e-9
+    assert max(s.discharge_ac_kwh for s in plan.steps) <= 2.0 * syn.STEP_H + 1e-9
+    errors = [
+        v
+        for v in check_plan(plan, cap.plan_limits(), p.import_price, syn.STEP_H)
+        if v.severity == "error"
+    ]
+    assert errors == []

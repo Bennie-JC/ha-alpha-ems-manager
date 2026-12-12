@@ -55,8 +55,6 @@ def test_all_sections_and_deterministic(agg, tmp_path):
 
 
 def test_delta_functions(agg):
-    assert vr.delta_eur(agg, "current_dp") == round(405.1234 - 425.75, 2)
-    assert vr.delta_pct(agg, "current_dp") == round(100 * round(405.1234 - 425.75, 2) / 425.75, 1)
     agg["strategies"]["self_consumption"]["soc_adjusted_total_eur"] = 0
     assert vr.delta_pct(agg, "self_consumption") is None
     assert "| n/a |" in vr.render(agg)

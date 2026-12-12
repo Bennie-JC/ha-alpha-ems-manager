@@ -33,6 +33,7 @@ from homeassistant.config_entries import (
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import selector
+from homeassistant.util import dt as dt_util
 
 from .const import (
     BATTERY_MAX_SOC_PERCENT,
@@ -67,13 +68,17 @@ from .const import (
     CONF_BOILER_T_MIN_C,
     CONF_BOILER_TEMPERATURE_ENTITY,
     CONF_BOILER_VOLUME_L,
+    CONF_CONTRACT_ID,
     CONF_CONTROL_EXECUTION_ENABLED,
     CONF_CONTROL_EXPORT_MARGIN_PERCENT,
     CONF_DAILY_HOUSE_LOAD_ENTITY,
+    CONF_DEVICE_POWER_ENTITIES,
     CONF_DEVICE_ROLES,
+    CONF_DRY_RUN,
     CONF_ENERGY_PREFILL_SOURCES,
     CONF_ENERGY_TAX_EUR_KWH,
     CONF_ENERGY_TAX_TABLE,
+    CONF_ENTSOE_TOKEN,
     CONF_EV_CHARGER_DEVICE,
     CONF_EV_CHARGER_ENTITY,
     CONF_EV_CONTROL_ENABLED,
@@ -100,8 +105,12 @@ from .const import (
     CONF_MINIMUM_TRADE_GAIN_EUR,
     CONF_NAME,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
+    CONF_OWN_PRICE_SOURCE_ENABLED,
+    CONF_OWN_PRICE_SOURCE_ORDER,
+    CONF_PRICE_RETENTION_DAYS,
     CONF_PV_CURTAIL_SUPPORTED,
     CONF_PV_POWER_ENTITY,
+    CONF_REGISTRY_REMOTE_UPDATE,
     CONF_SCHEDULE_CHARGE_START,
     CONF_SCHEDULE_CHARGE_STOP,
     CONF_SCHEDULE_DISCHARGE_START,
@@ -110,8 +119,10 @@ from .const import (
     CONF_SELECTED_SOLCAST_SITE_IDS,
     CONF_SOLCAST_ENTRY_ID,
     CONF_STEERING,
+    CONF_SUPPLIER_ID,
     CONF_TARIFF_RULES_FROM,
     CONF_USE_PV_FORECAST,
+    CONF_USER_TERMS,
     CONF_WEATHER_ENTITY,
     CONF_WEATHER_FALLBACK_ENTITY,
     CONF_WEATHER_LOAD_ENABLED,
@@ -134,8 +145,10 @@ from .const import (
     DEFAULT_BOILER_T_MAX_C,
     DEFAULT_BOILER_T_MIN_C,
     DEFAULT_BOILER_VOLUME_L,
+    DEFAULT_CONTRACT_ID,
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
+    DEFAULT_DRY_RUN,
     DEFAULT_ENERGY_TAX_EUR_KWH,
     DEFAULT_ENERGY_TAX_TABLE,
     DEFAULT_EV_CONTROL_ENABLED,
@@ -154,8 +167,13 @@ from .const import (
     DEFAULT_HORIZON_EXTENDED_ENABLED,
     DEFAULT_INSTANCE_NAME,
     DEFAULT_MINIMUM_TRADE_GAIN_EUR,
+    DEFAULT_OWN_PRICE_SOURCE_ENABLED,
+    DEFAULT_OWN_PRICE_SOURCE_ORDER,
+    DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_PV_CURTAIL_SUPPORTED,
+    DEFAULT_REGISTRY_REMOTE_UPDATE,
     DEFAULT_STEERING,
+    DEFAULT_SUPPLIER_ID,
     DEFAULT_TARIFF_RULES_FROM,
     DEFAULT_WEATHER_LOAD_ENABLED,
     DEVICE_ROLES,
@@ -179,6 +197,7 @@ from .const import (
     MAX_GRID_CHARGE_BUDGET_KWH,
     MAX_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     MAX_MINIMUM_TRADE_GAIN_EUR,
+    MAX_PRICE_RETENTION_DAYS,
     MIN_AIRCO_POWER_MAX_KW,
     MIN_BATTERY_CAPACITY_KWH,
     MIN_BATTERY_POWER_KW,
@@ -191,14 +210,18 @@ from .const import (
     MIN_GRID_CHARGE_BUDGET_KWH,
     MIN_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     MIN_MINIMUM_TRADE_GAIN_EUR,
+    PRICE_SOURCES,
     STEERING_OPTIONS,
 )
 from .ems.tariffs import parse_tax_table
 from .ems.tariffs.from_options import options_from_mapping
+from .ems.tariffs.registry import Profile, Registry, load_bundled, profile_at
+from .ems.tariffs.terms import UserTerms
 from .energy_adapter import async_read_energy_prefs
 from .solcast_source import discover as discover_solcast
 from .solcast_source import read_facts
 from .validation import (
+    is_power_sensor,
     validate_energy_entity,
     validate_percentage_entity,
     validate_power_entity,
@@ -363,6 +386,10 @@ def _control_schema(
                         DEFAULT_CONTROL_EXECUTION_ENABLED,
                     )
                 ),
+            ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_DRY_RUN,
+                default=bool(current(CONF_DRY_RUN, DEFAULT_DRY_RUN)),
             ): selector.BooleanSelector(),
             vol.Required(
                 CONF_STEERING,
@@ -670,6 +697,7 @@ def _ev_schema(
 
 def _economics_schema(
     current: Callable[[str, Any], Any],
+    registry: Registry | None = None,
 ) -> vol.Schema:
     """Return the economic-settings schema.
 
@@ -690,6 +718,7 @@ def _economics_schema(
     who turns grid charging on sees the economic action, the value forgone and the
     per-run diagnostics move, all without a command being sent.
     """
+    profiles = () if registry is None else registry.profiles
     return vol.Schema(
         {
             vol.Required(
@@ -798,12 +827,159 @@ def _economics_schema(
                 CONF_ENERGY_TAX_TABLE,
                 default=current(CONF_ENERGY_TAX_TABLE, DEFAULT_ENERGY_TAX_TABLE),
             ): selector.TextSelector(selector.TextSelectorConfig(multiline=True)),
+            # Opt-in supplier selection. Optional with no default: a cleared
+            # field means "no supplier" and nothing is stored.
+            vol.Optional(
+                CONF_SUPPLIER_ID,
+                description={
+                    "suggested_value": current(CONF_SUPPLIER_ID, DEFAULT_SUPPLIER_ID)
+                    or None
+                },
+            ): _choice_selector(sorted({p.supplier_id for p in profiles})),
+            vol.Optional(
+                CONF_CONTRACT_ID,
+                description={
+                    "suggested_value": current(CONF_CONTRACT_ID, DEFAULT_CONTRACT_ID)
+                    or None
+                },
+            ): _choice_selector(sorted({p.contract_id for p in profiles})),
+            # Opt-in daily fetch of the public supplier registry (default off).
+            vol.Required(
+                CONF_REGISTRY_REMOTE_UPDATE,
+                default=current(
+                    CONF_REGISTRY_REMOTE_UPDATE, DEFAULT_REGISTRY_REMOTE_UPDATE
+                ),
+            ): selector.BooleanSelector(),
+            # Own price source (default off; nothing reads these yet).
+            vol.Required(
+                CONF_OWN_PRICE_SOURCE_ENABLED,
+                default=current(
+                    CONF_OWN_PRICE_SOURCE_ENABLED, DEFAULT_OWN_PRICE_SOURCE_ENABLED
+                ),
+            ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_OWN_PRICE_SOURCE_ORDER,
+                default=list(
+                    current(CONF_OWN_PRICE_SOURCE_ORDER, DEFAULT_OWN_PRICE_SOURCE_ORDER)
+                ),
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=list(PRICE_SOURCES),
+                    multiple=True,
+                    mode=selector.SelectSelectorMode.LIST,
+                )
+            ),
+            # Optional secret; a cleared field vanishes from user_input.
+            vol.Optional(
+                CONF_ENTSOE_TOKEN,
+                description={"suggested_value": current(CONF_ENTSOE_TOKEN, None)},
+            ): selector.TextSelector(
+                selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+            ),
+            vol.Required(
+                CONF_PRICE_RETENTION_DAYS,
+                default=current(
+                    CONF_PRICE_RETENTION_DAYS, DEFAULT_PRICE_RETENTION_DAYS
+                ),
+            ): selector.NumberSelector(
+                selector.NumberSelectorConfig(
+                    min=0,
+                    max=MAX_PRICE_RETENTION_DAYS,
+                    step=1,
+                    mode=selector.NumberSelectorMode.BOX,
+                )
+            ),
         }
     )
 
 
+def _choice_selector(options: list[str]) -> selector.SelectSelector:
+    return selector.SelectSelector(
+        selector.SelectSelectorConfig(
+            options=options, mode=selector.SelectSelectorMode.DROPDOWN
+        )
+    )
+
+
+def _validate_supplier(
+    registry: Registry, user_input: dict[str, Any], local_date: date
+) -> dict[str, str]:
+    """Reject a half-chosen or unknown supplier/contract pair; empty is off."""
+    supplier = user_input.get(CONF_SUPPLIER_ID) or ""
+    contract = user_input.get(CONF_CONTRACT_ID) or ""
+    if not supplier and not contract:
+        return {}
+    if not supplier or not contract:
+        return {"base": "supplier_incomplete"}
+    if profile_at(registry, supplier, contract, local_date) is None:
+        return {"base": "supplier_unknown"}
+    return {}
+
+
+def _override_key(kind: str) -> str:
+    return f"override_{kind}"
+
+
+def _supplier_terms_schema(profile: Profile, terms: UserTerms) -> vol.Schema:
+    """Confirm/correct form: one number box per component, a condition list."""
+    overrides = dict(terms.overrides)
+    fields: dict[Any, Any] = {
+        vol.Required(
+            "confirm_profile",
+            default=terms.confirmed_profile_version == profile.version,
+        ): selector.BooleanSelector(),
+    }
+    conditions = sorted({c.condition for c in profile.components if c.condition})
+    if conditions:
+        fields[
+            vol.Optional(
+                "confirmed_conditions",
+                default=[c for c in conditions if c in terms.confirmed_conditions],
+            )
+        ] = selector.SelectSelector(
+            selector.SelectSelectorConfig(options=conditions, multiple=True)
+        )
+    for comp in profile.components:
+        key = vol.Optional(
+            _override_key(comp.kind),
+            description={"suggested_value": overrides.get(comp.kind)},
+        )
+        fields[key] = _TARIFF_PRICE_SELECTOR
+    return vol.Schema(fields)
+
+
+def _describe_components(profile: Profile, terms: UserTerms) -> str:
+    """List every component, marking the ones the user still has to confirm."""
+    overrides = dict(terms.overrides)
+    lines = []
+    for comp in profile.components:
+        if comp.kind in overrides:
+            mark = "corrected"
+        else:
+            mark = "confirmed" if comp.confirmed else "UNCONFIRMED"
+        extra = f", needs {comp.condition}" if comp.condition else ""
+        lines.append(f"- {comp.kind}: {comp.value} {comp.unit} ({mark}{extra})")
+    return "\n".join(lines)
+
+
+def _validate_price_source_order(user_input: dict[str, Any]) -> dict[str, str]:
+    """Reject an empty, unknown or duplicated own-price-source order."""
+    order = user_input.get(CONF_OWN_PRICE_SOURCE_ORDER)
+    if (
+        not isinstance(order, (list, tuple))
+        or not order
+        or len(set(order)) != len(order)
+        or any(item not in PRICE_SOURCES for item in order)
+    ):
+        return {"base": "invalid_price_source_order"}
+    return {}
+
+
 def _validate_tariff(user_input: dict[str, Any]) -> dict[str, str]:
     """Return form errors for the tariff fields, empty when they are valid."""
+    order_errors = _validate_price_source_order(user_input)
+    if order_errors:
+        return order_errors
     raw_date = str(user_input.get(CONF_TARIFF_RULES_FROM) or "").strip()
     if raw_date:
         try:
@@ -1027,11 +1203,6 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
         """Collect the instance name, learning source and system shape."""
         errors: dict[str, str] = {}
 
-        # Frank Quarter Prices is a hard requirement, so say so before the user
-        # fills in four screens of entity selections.
-        if not _entry_options(self.hass, DOMAIN_FRANK):
-            return self.async_abort(reason="frank_not_configured")
-
         if user_input is not None:
             error = validate_power_entity(self.hass, user_input[CONF_HOUSE_LOAD_ENTITY])
             if error:
@@ -1210,8 +1381,6 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Select the Frank Quarter Prices and Solcast config entries."""
         frank_options = _entry_options(self.hass, DOMAIN_FRANK)
-        if not frank_options:
-            return self.async_abort(reason="frank_not_configured")
 
         wants_forecast = bool(self._data.get(CONF_USE_PV_FORECAST))
         solcast_options = _entry_options(self.hass, DOMAIN_SOLCAST)
@@ -1225,20 +1394,28 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
                 data=self._data,
             )
 
-        fields: dict[Any, Any] = {
-            vol.Required(CONF_FRANK_ENTRY_ID): selector.SelectSelector(
+        fields: dict[Any, Any] = {}
+        if frank_options:
+            fields[vol.Optional(CONF_FRANK_ENTRY_ID)] = selector.SelectSelector(
                 selector.SelectSelectorConfig(
                     options=frank_options,
                     mode=selector.SelectSelectorMode.DROPDOWN,
                 )
             )
-        }
         if wants_forecast:
             fields[vol.Required(CONF_SOLCAST_ENTRY_ID)] = selector.SelectSelector(
                 selector.SelectSelectorConfig(
                     options=solcast_options,
                     mode=selector.SelectSelectorMode.DROPDOWN,
                 )
+            )
+
+        if not fields:
+            # Neither Frank Quarter Prices nor a PV forecast to choose: an empty
+            # form would only be a dead click, so create the entry directly.
+            return self.async_create_entry(
+                title=self._data.get(CONF_NAME) or DEFAULT_INSTANCE_NAME,
+                data=self._data,
             )
 
         return self.async_show_form(
@@ -1322,6 +1499,12 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             errors=errors,
         )
 
+    def _is_usable_power(self, entity_id: str) -> bool:
+        """Return whether ``entity_id`` is a real power sensor, not a kWh counter."""
+        return validate_power_entity(self.hass, entity_id) is None and is_power_sensor(
+            self.hass, entity_id
+        )
+
     async def async_step_energy(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -1342,14 +1525,19 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             if proposal is None:
                 return self.async_create_entry(title="", data=dict(entry.options))
             roles = dict(stored)
+            stored_power = entry.options.get(CONF_DEVICE_POWER_ENTITIES)
+            device_power = dict(stored_power) if isinstance(stored_power, dict) else {}
             for index, device in enumerate(devices):
                 role = user_input.get(f"device_{index}")
                 if role in DEVICE_ROLES:
                     roles[device.stat_consumption] = role
+                if device.stat_rate and self._is_usable_power(device.stat_rate):
+                    device_power[device.stat_consumption] = device.stat_rate
             prefill = bool(user_input.get(CONF_ENERGY_PREFILL_SOURCES, False))
             data = {
                 **entry.options,
                 CONF_DEVICE_ROLES: roles,
+                CONF_DEVICE_POWER_ENTITIES: device_power,
                 CONF_ENERGY_PREFILL_SOURCES: prefill,
             }
             if prefill:
@@ -1361,6 +1549,8 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 }
                 for key, flow in found.items():
                     if flow is None or not flow.power:
+                        continue
+                    if not self._is_usable_power(flow.power):
                         continue
                     if not entry.options.get(key) and not entry.data.get(key):
                         data[key] = flow.power
@@ -1440,27 +1630,107 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         def current(key: str, default: Any = None) -> Any:
             return entry.options.get(key, entry.data.get(key, default))
 
+        registry = await self.hass.async_add_executor_job(load_bundled)
+        today = dt_util.now().date()
         errors: dict[str, str] = {}
         if user_input is not None:
-            errors = _validate_tariff(user_input)
+            errors = _validate_tariff(user_input) or _validate_supplier(
+                registry, user_input, today
+            )
             if not errors:
                 data = {**entry.options, **user_input}
+                for key in (CONF_SUPPLIER_ID, CONF_CONTRACT_ID):
+                    if not user_input.get(key):
+                        # Cleared field: no supplier, nothing stored.
+                        data.pop(key, None)
+                if CONF_SUPPLIER_ID not in data:
+                    data.pop(CONF_USER_TERMS, None)
                 if CONF_EXPORT_FLOOR_EUR_KWH not in user_input:
                     data[CONF_EXPORT_FLOOR_EUR_KWH] = DEFAULT_EXPORT_FLOOR_EUR_KWH
                 if CONF_MAX_EXPORT_KW not in user_input:
                     # Cleared field: no export limit.
                     data.pop(CONF_MAX_EXPORT_KW, None)
+                if CONF_ENTSOE_TOKEN not in user_input:
+                    # Cleared field: no token.
+                    data.pop(CONF_ENTSOE_TOKEN, None)
+                else:
+                    data[CONF_ENTSOE_TOKEN] = str(data[CONF_ENTSOE_TOKEN]).strip()
+                data[CONF_OWN_PRICE_SOURCE_ORDER] = list(
+                    user_input[CONF_OWN_PRICE_SOURCE_ORDER]
+                )
+                data[CONF_PRICE_RETENTION_DAYS] = int(
+                    user_input[CONF_PRICE_RETENTION_DAYS]
+                )
                 data[CONF_TARIFF_RULES_FROM] = str(
                     data.get(CONF_TARIFF_RULES_FROM) or ""
                 ).strip()
+                if CONF_SUPPLIER_ID in data:
+                    self._pending_options = data
+                    return await self.async_step_supplier_terms()
                 return self.async_create_entry(title="", data=data)
 
         return self.async_show_form(
             step_id="economics",
             data_schema=self.add_suggested_values_to_schema(
-                _economics_schema(current), user_input
+                _economics_schema(current, registry), user_input
             ),
             errors=errors,
+        )
+
+    async def async_step_supplier_terms(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Confirm or correct the components of the chosen supplier profile.
+
+        Reached only from the economics page when a supplier is selected. The
+        result is stored as a ``UserTerms`` dict in the options; nothing is
+        applied to prices here.
+        """
+        data = dict(getattr(self, "_pending_options", None) or {})
+        if not data.get(CONF_SUPPLIER_ID):
+            return await self.async_step_economics()
+        registry = await self.hass.async_add_executor_job(load_bundled)
+        profile = profile_at(
+            registry,
+            data[CONF_SUPPLIER_ID],
+            data[CONF_CONTRACT_ID],
+            dt_util.now().date(),
+        )
+        if profile is None:
+            return await self.async_step_economics()
+        try:
+            terms = UserTerms.from_dict(data.get(CONF_USER_TERMS) or {})
+        except ValueError:
+            terms = UserTerms()
+        if user_input is not None:
+            overrides = tuple(
+                sorted(
+                    (comp.kind, float(user_input[_override_key(comp.kind)]))
+                    for comp in profile.components
+                    if user_input.get(_override_key(comp.kind)) is not None
+                )
+            )
+            data[CONF_USER_TERMS] = UserTerms(
+                overrides=overrides,
+                slim_terugleveren=terms.slim_terugleveren,
+                smart_battery_bonus=terms.smart_battery_bonus,
+                yearly_volume_kwh=terms.yearly_volume_kwh,
+                confirmed_conditions=frozenset(
+                    user_input.get("confirmed_conditions") or ()
+                ),
+                confirmed_profile_version=(
+                    profile.version if user_input["confirm_profile"] else None
+                ),
+            ).to_dict()
+            return self.async_create_entry(title="", data=data)
+        return self.async_show_form(
+            step_id="supplier_terms",
+            data_schema=_supplier_terms_schema(profile, terms),
+            description_placeholders={
+                "supplier": f"{profile.supplier_id} / {profile.contract_id}",
+                "components": _describe_components(profile, terms),
+                "source": profile.source.url,
+            },
         )
 
     async def async_step_battery(
@@ -1507,6 +1777,8 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         def current(key: str, default: Any = None) -> Any:
             return entry.options.get(key, entry.data.get(key, default))
 
+        frank_options = _entry_options(self.hass, DOMAIN_FRANK)
+
         if user_input is not None:
             errors = self._validate(user_input)
             if not errors:
@@ -1528,20 +1800,39 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 ):
                     if optional not in user_input:
                         merged[optional] = None
+                # Clearing the Frank field switches the fallback off, but only
+                # when the field was offered; a stale id with no Frank entry
+                # installed is left as stored.
+                if frank_options and CONF_FRANK_ENTRY_ID not in user_input:
+                    merged[CONF_FRANK_ENTRY_ID] = None
                 return self.async_create_entry(title="", data=merged)
 
-        frank_options = _entry_options(self.hass, DOMAIN_FRANK)
         solcast_options = _entry_options(self.hass, DOMAIN_SOLCAST)
 
-        # Frank is a required dropdown built from the config entries that exist
-        # right now. If it has been removed and re-added, the stored entry id is
-        # no longer a valid choice and voluptuous rejects the form on submit --
-        # leaving the user unable to change *any* option, including repointing an
-        # unrelated sensor, with deleting the entry (and all learned history) as
-        # the only way out. Aborting with an explanation is far better than a
-        # form that renders but can never be saved.
-        if not frank_options:
-            return self.async_abort(reason="frank_not_configured")
+        # Frank Quarter Prices is an optional fallback price source. Its dropdown
+        # is built from the config entries that exist right now and is offered
+        # only when there is one. It is a suggestion, not a default, so clearing
+        # the field really clears it. A stored id that is no longer a valid
+        # choice (Frank removed, or removed and re-added) is not suggested, so the form
+        # never rejects its own submission; with no Frank entry at all the field
+        # is simply absent and the rest of the form stays editable.
+        frank_field: dict[Any, Any] = {}
+        if frank_options:
+            frank_field[
+                vol.Optional(
+                    CONF_FRANK_ENTRY_ID,
+                    description={
+                        "suggested_value": _valid_default(
+                            current(CONF_FRANK_ENTRY_ID), frank_options
+                        )
+                    },
+                )
+            ] = selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=frank_options,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            )
 
         schema = vol.Schema(
             {
@@ -1594,19 +1885,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                         "suggested_value": current(CONF_GRID_EXPORT_ENERGY_ENTITY)
                     },
                 ): _ENERGY_SELECTOR,
-                # Only offered as a default when it is still a valid choice. A
-                # stale id -- Frank removed and re-added, so a different entry
-                # exists under a new id -- would otherwise fail schema validation
-                # on submit; leaving the field empty makes the user pick instead.
-                vol.Required(
-                    CONF_FRANK_ENTRY_ID,
-                    default=_valid_default(current(CONF_FRANK_ENTRY_ID), frank_options),
-                ): selector.SelectSelector(
-                    selector.SelectSelectorConfig(
-                        options=frank_options,
-                        mode=selector.SelectSelectorMode.DROPDOWN,
-                    )
-                ),
+                **frank_field,
                 vol.Required(
                     CONF_USE_PV_FORECAST,
                     default=bool(current(CONF_USE_PV_FORECAST, False)),

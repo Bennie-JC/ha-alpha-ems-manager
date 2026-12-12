@@ -56,10 +56,10 @@ def test_short_horizon_is_cut_to_available_data():
 
 
 def test_too_short_prices_or_forecast():
-    assert b.build_problem_inputs(_snap(market_prices=(0.1,) * 130)).reason == (
+    assert b.build_problem_inputs(_snap(market_prices=(0.1,) * (40 + 7))).reason == (
         "no_prices"
     )
-    short = _fc(40 + 50, 0.2)
+    short = _fc(40 + 7, 0.2)
     assert b.build_problem_inputs(_snap(load_forecast=short)).reason == "no_forecast"
 
 
@@ -245,12 +245,10 @@ def test_snapshot_reads_learned_battery_from_the_coordinator():
 @pytest.mark.parametrize(
     ("option", "steering", "expected"),
     [
-        (False, "legacy_dp", False),
         (False, "ems_lp", False),
-        (True, "legacy_dp", True),
         (True, "alphaess_own", True),
         (True, "ems_lp", False),
-        (True, "bogus", True),
+        (True, "bogus", False),  # unknown parses to the default, ems_lp
     ],
 )
 def test_curtail_follows_option_and_steering(option, steering, expected):
@@ -266,14 +264,14 @@ def test_curtail_defaults_off_for_existing_constructions():
 
 def test_snapshot_reads_curtail_option_from_entry_options():
     entry = SimpleNamespace(
-        data={}, options={"pv_curtail_supported": True, "steering": "legacy_dp"}
+        data={}, options={"pv_curtail_supported": True, "steering": "alphaess_own"}
     )
     snap = b.snapshot_from_coordinator(SimpleNamespace(entry=entry), NOW)
     assert snap.pv_curtail_supported is True
-    assert snap.steering == "legacy_dp"
+    assert snap.steering == "alphaess_own"
     bare = b.snapshot_from_coordinator(SimpleNamespace(), NOW)
     assert bare.pv_curtail_supported is False
-    assert bare.steering == "legacy_dp"
+    assert bare.steering == "ems_lp"
 
 
 def test_legacy_dp_never_reads_the_option():
@@ -372,3 +370,48 @@ def test_missing_inverter_ac_limit_keeps_the_charge_plus_discharge_fallback():
     assert p.inverter.max_ac_kw == 10.0  # 5 kW charge + 5 kW discharge
     p = b.build_problem_inputs(_snap(inverter_max_ac_kw=6.0)).inputs.problem
     assert p.inverter.max_ac_kw == 6.0
+
+
+def test_capability_wires_into_the_problem():
+    from custom_components.alpha_ems_manager.ems.assets.battery import BatterySpec
+    from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
+    from custom_components.alpha_ems_manager.ems.execution.capability import (
+        ActuatorCapability,
+    )
+
+    plain = b.build_problem_inputs(_snap()).inputs.problem
+    assert plain.max_battery_ac_kw is None
+    assert plain.curtail_write_path and plain.grid_charge_write_path
+
+    cap = ActuatorCapability.from_specs(
+        BatterySpec(), InverterSpec(max_ac_kw=5.0, curtail_supported=False), None
+    )
+    r = b.build_problem_inputs(_snap(actuator_capability=cap))
+    p = r.inputs.problem
+    assert p.max_battery_ac_kw == cap.max_power_kw
+    assert p.curtail_write_path is False  # no curtail write path exists
+    assert p.grid_charge_write_path is True
+    assert r.inputs.fallback_problem is None or (
+        r.inputs.fallback_problem.max_battery_ac_kw == cap.max_power_kw
+    )
+
+
+def test_capability_without_grid_charge_kind_blocks_grid_charging():
+    cap = SimpleNamespace(
+        max_power_kw=3.0,
+        uncommandable_actions=(),
+        executable_row_kinds=("net_export",),
+    )
+    p = b.build_problem_inputs(_snap(actuator_capability=cap)).inputs.problem
+    assert p.max_battery_ac_kw == 3.0
+    assert p.curtail_write_path is True
+    assert p.grid_charge_write_path is False
+    assert solve_plan(p).status == "Optimal"
+
+
+def test_without_capability_the_plan_is_unchanged():
+    a = solve_plan(b.build_problem_inputs(_snap()).inputs.problem)
+    c = solve_plan(
+        b.build_problem_inputs(_snap(actuator_capability=None)).inputs.problem
+    )
+    assert a.steps == c.steps and a.objective_eur == c.objective_eur

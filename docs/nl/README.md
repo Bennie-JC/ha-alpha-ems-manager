@@ -16,6 +16,7 @@ Terug naar de [projectpagina](../../README.md).
 | [Sensoren en entiteiten](entities.md) | Wat elke entiteit betekent |
 | [Dashboardvoorbeeld](dashboard.md) | Lovelace-kaarten om te kopiëren voor de inzichtsensoren |
 | [Economie](economics.md) | Energiewaarde, lastverschuiving en terugverdientijd |
+| [Contractvergelijking](contract-comparison.md) | Indicatieve jaarkostenbandbreedtes per contract |
 | [Veiligheid en bediening](control-and-safety.md) | Off, Shadow en Live |
 | [Zonnepanelen](solar.md) | Solcast, voorspelling en headroom |
 | [Diagnostiek](diagnostics.md) | Waarom deed Alpha EMS dit? |

@@ -210,3 +210,34 @@ def test_only_one_direction_is_ever_active(raw) -> None:
     """A flow is either charging or discharging, never both at once."""
     charge, discharge = split_battery_power(raw, SIGN_BATTERY_NEGATIVE_IS_CHARGE)
     assert charge == 0.0 or discharge == 0.0
+
+
+@pytest.mark.parametrize("unit", ["W", "w", "kW", "KW", "kw", "Kw", "MW", "mw"])
+def test_power_unit_match_is_case_insensitive(unit) -> None:
+    """The same number in any casing of one unit gives the same watts."""
+    scale = {"w": 1.0, "kw": 1_000.0, "mw": 1_000_000.0}[unit.lower()]
+    assert normalize_power_w(2, unit) == pytest.approx(2 * scale)
+
+
+@pytest.mark.parametrize("unit", ["VA", "kVA", "var", "Wh"])
+def test_other_power_like_units_stay_unknown(unit) -> None:
+    assert normalize_power_w(100, unit) is None
+
+
+@pytest.mark.parametrize(
+    ("unit", "device_class", "state_class", "expected"),
+    [
+        ("kWh", "energy", "total_increasing", "cumulative_energy"),
+        ("kWh", None, "total", "cumulative_energy"),
+        ("W", "power", "total_increasing", "cumulative_energy"),
+        ("Wh", None, None, "cumulative_energy"),
+        ("W", "power", "measurement", "power"),
+        ("kW", None, None, "power"),
+        ("VA", None, "measurement", "unknown"),
+        (None, None, None, "unknown"),
+    ],
+)
+def test_classify_sensor(unit, device_class, state_class, expected) -> None:
+    from custom_components.alpha_ems_manager.validation import classify_sensor
+
+    assert classify_sensor(unit, device_class, state_class) == expected

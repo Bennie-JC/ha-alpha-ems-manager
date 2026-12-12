@@ -155,7 +155,7 @@ def test_no_export_at_negative_export_price() -> None:
 
 
 def _row_plan(*steps: StepPlan):
-    return SimpleNamespace(steps=steps)
+    return SimpleNamespace(steps=steps, simultaneous_steps=())
 
 
 def _step(i, imp, charge) -> StepPlan:

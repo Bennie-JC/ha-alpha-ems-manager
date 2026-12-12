@@ -1,0 +1,254 @@
+{
+  "schema_version": 1,
+  "data_version": 2,
+  "generated_at": "2026-12-11T00:00:00+00:00",
+  "profiles": [
+    {
+      "supplier_id": "frank-energie",
+      "contract_id": "dynamic",
+      "valid_from": "2026-01-01",
+      "valid_to": "2027-01-01",
+      "version": 1,
+      "source": {
+        "url": "https://frankenergie.nl/nl/kennisbank/zonnepanelen/terugleververgoeding",
+        "retrieved_at": "2026-12-11",
+        "doc_date": "2026-06-17"
+      },
+      "resolution": "quarter",
+      "battery_double_tax": "unknown",
+      "components": [
+        {
+          "kind": "purchase_markup",
+          "value": 0.01815,
+          "unit": "eur_per_kwh",
+          "incl_vat": true,
+          "condition": null,
+          "confirmed": false,
+          "note": "Unconfirmed: value comes from a contract capture, not from the official page above."
+        },
+        {
+          "kind": "feed_in_fee_per_kwh",
+          "value": 0.0182,
+          "unit": "eur_per_kwh",
+          "incl_vat": false,
+          "condition": null,
+          "confirmed": false,
+          "note": "Feed-in compensation of 0.0182 EUR/kWh is on the official page; whether it includes VAT is unresolved, so unconfirmed."
+        }
+      ]
+    },
+    {
+      "supplier_id": "frank-energie",
+      "contract_id": "dynamic",
+      "valid_from": "2027-01-01",
+      "valid_to": null,
+      "version": 1,
+      "source": {
+        "url": "https://frankenergie.nl/nl/kennisbank/zonnepanelen/terugleververgoeding",
+        "retrieved_at": "2026-12-11",
+        "doc_date": "2026-06-17"
+      },
+      "resolution": "quarter",
+      "battery_double_tax": "unknown",
+      "components": [
+        {
+          "kind": "purchase_markup",
+          "value": 0.01815,
+          "unit": "eur_per_kwh",
+          "incl_vat": true,
+          "condition": null,
+          "confirmed": false,
+          "note": "Unconfirmed: value comes from a contract capture, not from the official page above."
+        },
+        {
+          "kind": "feed_in_markup",
+          "value": 0.5,
+          "unit": "fraction_of_supply_tariff",
+          "incl_vat": false,
+          "condition": null,
+          "confirmed": false,
+          "note": "Official page: from 2027 at least 50% of the bare supply tariff (lower bound, not an exact value). No energy tax or VAT on feed-in from 2027."
+        },
+        {
+          "kind": "feed_in_bonus",
+          "value": 0.15,
+          "unit": "fraction",
+          "incl_vat": false,
+          "condition": "inverter_controlled_by_supplier",
+          "confirmed": false,
+          "note": "Slim Terugleveren bonus of about 15% (approximate on the page)."
+        }
+      ]
+    },
+    {
+      "supplier_id": "zonneplan",
+      "contract_id": "dynamic",
+      "valid_from": "2026-01-01",
+      "valid_to": "2027-01-01",
+      "version": 1,
+      "source": {
+        "url": "https://www.zonneplan.nl/energie/dynamische-energie-en-zonnepanelen",
+        "retrieved_at": "2026-12-11",
+        "doc_date": "2026-11-13"
+      },
+      "resolution": "quarter",
+      "battery_double_tax": "unknown",
+      "components": [
+        {
+          "kind": "feed_in_fee_per_kwh",
+          "value": 0.02,
+          "unit": "eur_per_kwh",
+          "incl_vat": true,
+          "condition": null,
+          "confirmed": true,
+          "note": "Feed-in fee (inkoopvergoeding) of 0.02 EUR/kWh incl. VAT; not an import markup."
+        },
+        {
+          "kind": "feed_in_bonus",
+          "value": 0.1,
+          "unit": "fraction",
+          "incl_vat": false,
+          "condition": "daytime_positive_price",
+          "confirmed": true,
+          "note": "Zonnebonus: 10% on feed-in between sunrise and sunset at a positive price; no maximum stated."
+        }
+      ]
+    },
+    {
+      "supplier_id": "zonneplan",
+      "contract_id": "dynamic",
+      "valid_from": "2027-01-01",
+      "valid_to": null,
+      "version": 1,
+      "source": {
+        "url": "https://www.zonneplan.nl/energie/dynamische-energie-en-zonnepanelen",
+        "retrieved_at": "2026-12-11",
+        "doc_date": "2026-11-13"
+      },
+      "resolution": "quarter",
+      "battery_double_tax": "unknown",
+      "components": [
+        {
+          "kind": "feed_in_fee_per_kwh",
+          "value": 0.02,
+          "unit": "eur_per_kwh",
+          "incl_vat": true,
+          "condition": null,
+          "confirmed": true,
+          "note": "Feed-in fee (inkoopvergoeding) of 0.02 EUR/kWh incl. VAT; not an import markup. No feed-in costs, also after 2027."
+        },
+        {
+          "kind": "feed_in_bonus",
+          "value": 0.1,
+          "unit": "fraction",
+          "incl_vat": false,
+          "condition": "daytime_positive_price",
+          "confirmed": true,
+          "note": "Zonnebonus: 10% on feed-in between sunrise and sunset at a positive price; no maximum stated."
+        }
+      ]
+    },
+    {
+      "supplier_id": "tibber",
+      "contract_id": "dynamic",
+      "valid_from": "2026-09-01",
+      "valid_to": "2027-01-01",
+      "version": 1,
+      "source": {
+        "url": "https://tibber.com/nl/energiecontract",
+        "retrieved_at": "2026-12-12",
+        "doc_date": null
+      },
+      "resolution": "quarter",
+      "battery_double_tax": "unknown",
+      "components": [
+        {
+          "kind": "purchase_markup",
+          "value": 0.018,
+          "unit": "eur_per_kwh",
+          "incl_vat": true,
+          "condition": null,
+          "confirmed": false,
+          "note": "Unconfirmed: figure reported by the 2026-12-11 evidence review of issue 500; the builder had no network access to re-fetch the page, so it stays unconfirmed until read again. Markup 0.0180 EUR/kWh; aggregator sites list 0.0248 instead, so the conflict is recorded here and no value is silently picked. VAT treatment unresolved."
+        },
+        {
+          "kind": "fixed_monthly",
+          "value": 6.99,
+          "unit": "eur",
+          "incl_vat": true,
+          "condition": null,
+          "confirmed": false,
+          "note": "Electricity fee 6.99 EUR/month per 2026-09-01. Unconfirmed: figure reported by the 2026-12-11 evidence review of issue 500; the builder had no network access to re-fetch the page, so it stays unconfirmed until read again."
+        }
+      ]
+    },
+    {
+      "supplier_id": "anwb-energie",
+      "contract_id": "dynamic",
+      "valid_from": "2026-01-01",
+      "valid_to": "2027-01-01",
+      "version": 1,
+      "source": {
+        "url": "https://www.anwb.nl/energie/vaste-leveringskosten-energie",
+        "retrieved_at": "2026-12-12",
+        "doc_date": null
+      },
+      "resolution": "quarter",
+      "battery_double_tax": "unknown",
+      "components": [
+        {
+          "kind": "fixed_monthly",
+          "value": 8.5,
+          "unit": "eur",
+          "incl_vat": true,
+          "condition": null,
+          "confirmed": false,
+          "note": "Electricity fee 8.50 EUR/month; the page carries no date. Unconfirmed: figure reported by the 2026-12-11 evidence review of issue 500; the builder had no network access to re-fetch the page, so it stays unconfirmed until read again."
+        },
+        {
+          "kind": "purchase_markup",
+          "value": 0.018,
+          "unit": "eur_per_kwh",
+          "incl_vat": true,
+          "condition": null,
+          "confirmed": false,
+          "note": "Unconfirmed: markup of 0.018 EUR/kWh is not on an official page; source unknown."
+        }
+      ]
+    },
+    {
+      "supplier_id": "nextenergy",
+      "contract_id": "dynamic",
+      "valid_from": "2026-01-01",
+      "valid_to": "2027-01-01",
+      "version": 1,
+      "source": {
+        "url": "https://www.nextenergy.nl/dynamische-energie",
+        "retrieved_at": "2026-12-12",
+        "doc_date": null
+      },
+      "resolution": "quarter",
+      "battery_double_tax": "unknown",
+      "components": [
+        {
+          "kind": "purchase_markup",
+          "value": 0.021,
+          "unit": "eur_per_kwh",
+          "incl_vat": true,
+          "condition": null,
+          "confirmed": false,
+          "note": "Markup 2.1 ct/kWh for 2026. Unconfirmed: figure reported by the 2026-12-11 evidence review of issue 500; the builder had no network access to re-fetch the page, so it stays unconfirmed until read again. 2027 values and the conditions of the 50% zonnebonus are unconfirmed and not included."
+        },
+        {
+          "kind": "fixed_monthly",
+          "value": 5.99,
+          "unit": "eur",
+          "incl_vat": true,
+          "condition": null,
+          "confirmed": false,
+          "note": "Fixed fee 5.99 EUR per connection for 2026 (per month assumed). Unconfirmed: figure reported by the 2026-12-11 evidence review of issue 500; the builder had no network access to re-fetch the page, so it stays unconfirmed until read again."
+        }
+      ]
+    }
+  ]
+}

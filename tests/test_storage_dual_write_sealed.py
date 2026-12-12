@@ -1,0 +1,146 @@
+"""Atomic sealed cursor across the old and new stores (flag on, tests only)."""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+from homeassistant.core import HomeAssistant
+
+from custom_components.alpha_ems_manager import const
+from custom_components.alpha_ems_manager import storage_dual_write as dw
+from custom_components.alpha_ems_manager.ems_flow_store import NetReturnStore
+from custom_components.alpha_ems_manager.ems_quarter_store import EmsQuarterStore
+from custom_components.alpha_ems_manager.ems_runtime_store import EmsRuntimeStore
+from custom_components.alpha_ems_manager.storage import LearningStore
+
+D1, D2 = date(2026, 3, 1), date(2026, 3, 2)
+TZ = ZoneInfo("Europe/Amsterdam")
+RECORD: dict[str, Any] = {"tz": "Europe/Amsterdam", "n": 96, "m": [0.1] * 96}
+
+
+async def _setup(hass: HomeAssistant):
+    learning = LearningStore(hass, "entry1")
+    await learning.async_load("Europe/Amsterdam")
+    quarter = EmsQuarterStore(hass, "entry1")
+    flow = NetReturnStore(hass, "entry1")
+    runtime = EmsRuntimeStore(hass, "entry1")
+    for s in (quarter, flow, runtime):
+        await s.async_load()
+    return learning, quarter, flow, runtime
+
+
+def _seal(learning: LearningStore, day: date, eur: float = 0.5) -> None:
+    rec = learning.get_or_create(day, TZ)
+    rec.note_final_benefit(finalized_at="t", benefit_eur=eur, basis_version="v1")
+    learning.seal_day(day, eur)
+
+
+def _kwargs(day: date, stores):
+    learning, quarter, flow, runtime = stores
+    return {
+        "day": day.isoformat(),
+        "day_record": RECORD,
+        "sealed_row": {"bf": {"v": 0.5}},
+        "runtime": {},
+        "quarter_store": quarter,
+        "flow_store": flow,
+        "runtime_store": runtime,
+        "learning": learning,
+    }
+
+
+def _stored(hass_storage) -> dict[str, Any]:
+    (key,) = [k for k in hass_storage if k.endswith(".learning")]
+    return hass_storage[key]["data"]
+
+
+async def test_flag_off_does_nothing(hass: HomeAssistant, hass_storage) -> None:
+    stores = await _setup(hass)
+    _seal(stores[0], D1)
+    assert await dw.dual_write_sealed_day(**_kwargs(D1, stores)) is False
+    assert dw.converge_sealed_cursor(learning=stores[0], flow_store=stores[2]) == 0
+    assert stores[2].sealed_through is None
+    assert hass_storage == {}
+
+
+async def test_old_document_has_rows_and_cursor_in_one_save(
+    hass: HomeAssistant, hass_storage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(const, "STORAGE_LAYOUT_COMPAT", True)
+    stores = await _setup(hass)
+    _seal(stores[0], D1)
+    assert await dw.dual_write_sealed_day(**_kwargs(D1, stores)) is True
+    doc = _stored(hass_storage)
+    assert doc["sealed"]["through"] == "2026-03-01"
+    assert "bf" in doc["days"]["2026-03-01"]
+    assert dw.old_document_consistent(doc)
+    assert stores[2].sealed_through == "2026-03-01"
+
+
+async def test_crash_before_old_save_leaves_both_on_disk_unchanged(
+    hass: HomeAssistant, hass_storage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(const, "STORAGE_LAYOUT_COMPAT", True)
+    stores = await _setup(hass)
+    _seal(stores[0], D1)
+
+    async def boom() -> None:
+        raise RuntimeError("crash")
+
+    monkeypatch.setattr(stores[0], "async_save_now", boom)
+    with pytest.raises(RuntimeError):
+        await dw.dual_write_sealed_day(**_kwargs(D1, stores))
+    assert hass_storage == {}
+    assert stores[2].sealed_through is None
+
+
+async def test_crash_after_old_save_converges_on_restart(
+    hass: HomeAssistant, hass_storage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(const, "STORAGE_LAYOUT_COMPAT", True)
+    stores = await _setup(hass)
+    _seal(stores[0], D1)
+    _seal(stores[0], D2)
+
+    def boom(*a: Any, **k: Any) -> None:
+        raise RuntimeError("crash")
+
+    monkeypatch.setattr(stores[1], "put_day", boom)
+    with pytest.raises(RuntimeError):
+        await dw.dual_write_sealed_day(**_kwargs(D2, stores))
+    # The old document on disk is complete and consistent; the new one is behind.
+    doc = _stored(hass_storage)
+    assert doc["sealed"]["through"] == "2026-03-02"
+    assert dw.old_document_consistent(doc)
+    # Restart: reload the old store, empty new flow store, converge.
+    learning = LearningStore(hass, "entry1")
+    await learning.async_load("Europe/Amsterdam")
+    flow = NetReturnStore(hass, "entry1")
+    await flow.async_load()
+    assert flow.sealed_through is None
+    assert dw.converge_sealed_cursor(learning=learning, flow_store=flow) == 2
+    assert flow.sealed_through == "2026-03-02" == learning.sealed_through.isoformat()
+    assert dw.converge_sealed_cursor(learning=learning, flow_store=flow) == 0
+
+
+async def test_inconsistent_old_document_is_not_written(
+    hass: HomeAssistant, hass_storage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(const, "STORAGE_LAYOUT_COMPAT", True)
+    stores = await _setup(hass)
+    stores[0].get_or_create(D1, TZ)  # no bf row
+    stores[0].seal_day(D1, 0.5)  # cursor without its row
+    assert await dw.dual_write_sealed_day(**_kwargs(D1, stores)) is False
+    assert hass_storage == {}
+    assert stores[2].sealed_through is None
+
+
+def test_consistency_check_edges() -> None:
+    assert dw.old_document_consistent({})
+    assert not dw.old_document_consistent({"sealed": {"through": "2026-03-02"}})
+    assert not dw.old_document_consistent(
+        {"sealed": {"through": "2026-03-02"}, "days": {"2026-03-01": {"bf": {}}}}
+    )

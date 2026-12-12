@@ -55,7 +55,6 @@ Each campaign carries the split by reason:
 
 | Field | Meaning |
 |---|---|
-| `safety_buy_ac_kwh` | Compelled to reach the reserve — no price threshold |
 | `coverage_buy_ac_kwh` | Your house consumes it later anyway; cheaper now |
 | `economic_buy_ac_kwh` | A trade Alpha EMS chose itself |
 
@@ -103,7 +102,7 @@ beat keeping.
 
 ## Did the campaign reach its target?
 
-**Look in:** `sensor.alpha_ems_last_campaign_result`
+**Look in:** the `removed` campaign lifecycle event (the sensor was retired in 2.4)
 
 | Field | Meaning |
 |---|---|

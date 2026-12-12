@@ -193,11 +193,16 @@ def test_simultaneous_steps_inside_negative_window_only() -> None:
     # Full battery, zero wear: burning energy through the round-trip losses is
     # the only way to earn from the negative import price.
     s, p = _negative_import_solve(WIN_CEILING)
-    assert len(s.simultaneous_steps) >= 1
-    assert all(8 <= i < 20 for i in s.simultaneous_steps)
+    # The relaxed solve burns energy inside the window; the final plan never
+    # charges and discharges in one quarter and cannot beat the relaxed one.
+    assert len(s.relaxed_simultaneous_steps) >= 1
+    assert all(8 <= i < 20 for i in s.relaxed_simultaneous_steps)
+    assert s.simultaneous_steps == ()
+    assert s.relaxed_objective is not None and s.relaxed_objective <= s.objective + 1e-9
     assert s.import_kwh[WIN].sum() > 12 * 0.1
     _balance(s, p)
     # Wear on the throughput switches the burning off.
     worn = replace(WIN_BAT, wear_eur_per_dc_kwh=0.10)
     s2, _ = _negative_import_solve(WIN_CEILING, battery=worn)
-    assert len(s2.simultaneous_steps) == 0
+    assert len(s2.relaxed_simultaneous_steps) == 0
+    assert s2.simultaneous_steps == ()

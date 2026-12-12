@@ -1,0 +1,112 @@
+"""Supplier profile resolution for the runner and its repair issue.
+
+Notification only: it creates and deletes one Home Assistant repair issue and
+writes nothing to the device. The issue registry is not a write site of
+``tests/test_ems_write_sites.py``, so the safety checklist does not change.
+Opt-in: without a selected supplier nothing here does anything.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.util import dt as dt_util
+
+from ..const import DOMAIN
+from ..ems.tariffs.model import TariffRules
+from ..ems.tariffs.registry import Profile, Registry, load_bundled
+from ..ems.tariffs.terms import Resolution, UserTerms, resolve
+
+ISSUE_ID = "supplier_profile_unconfirmed"
+_LAST_KEY = f"{DOMAIN}_registry_issue_state"
+
+
+_BUNDLED: Registry | None = None
+
+
+async def async_prime_registry(hass: HomeAssistant) -> None:
+    """Load the bundled registry in the executor; the event loop never reads it."""
+    global _BUNDLED
+    if _BUNDLED is None:
+        _BUNDLED = await hass.async_add_executor_job(load_bundled)
+
+
+def _registry() -> Registry:
+    """The cached bundled registry; never touches the disk (event loop safe)."""
+    if _BUNDLED is None:
+        raise OSError("bundled registry not loaded yet")
+    return _BUNDLED
+
+
+def resolve_supplier(cfg: Any) -> Resolution | None:
+    """Resolve the selected supplier profile; ``None`` without a usable one.
+
+    ``None`` covers no supplier, an unreadable registry and malformed user terms:
+    the caller then keeps the plain option path.
+    """
+    supplier = getattr(cfg, "supplier_id", "") or ""
+    contract = getattr(cfg, "contract_id", "") or ""
+    if not supplier or not contract:
+        return None
+    try:
+        terms = UserTerms.from_dict(getattr(cfg, "user_terms", None) or {})
+        return resolve(_registry(), terms, supplier, contract, dt_util.now().date())
+    except (ValueError, OSError):
+        return None
+
+
+def profile_terms_excl_vat(profile: Profile) -> tuple[float, float]:
+    """``(purchase_margin, export_adjustment)`` of the confirmed components.
+
+    The margin is excl. VAT (the price builder adds VAT once); the adjustment is
+    feed-in markup minus per-kWh fee plus bonus, with no VAT on feed-in.
+    """
+    vat = TariffRules(energy_tax=0.0).vat
+    margin = 0.0
+    adjustment = 0.0
+    for comp in profile.components:
+        if not comp.confirmed:
+            continue
+        if comp.kind == "purchase_markup":
+            margin += comp.value / (1.0 + vat) if comp.incl_vat else comp.value
+        elif comp.kind in ("feed_in_markup", "feed_in_bonus"):
+            adjustment += comp.value
+        elif comp.kind == "feed_in_fee_per_kwh":
+            adjustment -= comp.value
+    return margin, adjustment
+
+
+def sync_registry_issue(coord: Any) -> None:
+    """Make the repair issue match the confirmation state of the profile."""
+    hass = getattr(coord, "hass", None)
+    entry_id = getattr(getattr(coord, "entry", None), "entry_id", None)
+    cfg = getattr(coord, "config", None)
+    if hass is None or entry_id is None or cfg is None:
+        return
+    resolution = resolve_supplier(cfg)
+    needs = resolution is not None and resolution.needs_confirmation
+    reasons = "; ".join(resolution.reasons) if resolution else ""
+    data = getattr(hass, "data", None)
+    if not isinstance(data, dict):
+        return
+    last: dict[str, bool] = data.setdefault(_LAST_KEY, {})
+    if last.get(entry_id, False) == needs:
+        return
+    if needs:
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            ISSUE_ID,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="supplier_profile",
+            translation_placeholders={
+                "supplier": f"{cfg.supplier_id} / {cfg.contract_id}",
+                "reasons": reasons,
+            },
+        )
+    else:
+        ir.async_delete_issue(hass, DOMAIN, ISSUE_ID)
+    last[entry_id] = needs

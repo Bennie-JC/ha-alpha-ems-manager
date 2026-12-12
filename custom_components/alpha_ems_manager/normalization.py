@@ -118,6 +118,18 @@ def parse_numeric(value: Any) -> float | None:
     return number
 
 
+#: The same multipliers keyed by the lower-cased unit text, so ``w``, ``kW`` and
+#: ``KW`` read alike. Anything else (``VA``, ``var``) stays unknown.
+_POWER_TO_W_LOWER: dict[str, float] = {
+    str(unit).lower(): factor for unit, factor in _POWER_TO_W.items()
+}
+
+
+def _power_factor(unit: str | None) -> float | None:
+    """Return the watt multiplier of ``unit`` (case-insensitive), else ``None``."""
+    return _POWER_TO_W_LOWER.get((unit or "").strip().lower())
+
+
 def normalize_power_w(value: Any, unit: str | None) -> float | None:
     """Convert a source power reading to watts.
 
@@ -127,7 +139,7 @@ def normalize_power_w(value: Any, unit: str | None) -> float | None:
     number = parse_numeric(value)
     if number is None:
         return None
-    factor = _POWER_TO_W.get(unit or "")
+    factor = _power_factor(unit)
     if factor is None:
         return None
     return number * factor
@@ -161,7 +173,7 @@ def normalize_percentage(value: Any, unit: str | None) -> float | None:
 
 def is_power_unit(unit: str | None) -> bool:
     """Return whether ``unit`` is a power unit this integration understands."""
-    return (unit or "") in _POWER_TO_W
+    return _power_factor(unit) is not None
 
 
 def is_energy_unit(unit: str | None) -> bool:

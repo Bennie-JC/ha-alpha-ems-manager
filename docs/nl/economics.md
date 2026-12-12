@@ -332,7 +332,48 @@ Of je een ondergrens nodig hebt hangt af van je contract. De wet stelt een minim
 
 ---
 
+## Prijsbronnen: gebruiksvoorwaarden en het ENTSO-E-token
+
+De optionele eigen prijsbron (standaard uit, `own_price_source_enabled`) haalt day-ahead-prijzen op bij openbare bronnen. De volgorde stel je in met `own_price_source_order`: eerst **Nord Pool**, daarna **Energy-Charts** als terugval. **ENTSO-E** is optioneel en wordt alleen gebruikt met je eigen token.
+
+- **Bronvermelding:** de data van Energy-Charts komt van Fraunhofer ISE. Houd de vermelding "Energy-Charts (Fraunhofer ISE)" aan waar je die prijzen opnieuw publiceert.
+- **Licentie:** Energy-Charts-data valt onder CC BY 4.0. Controleer de actuele voorwaarden van de aanbieder voor hergebruik: [Energy-Charts](https://www.energy-charts.info/). Nord Pool en ENTSO-E hebben eigen gebruiksvoorwaarden ([Nord Pool](https://www.nordpoolgroup.com/), [ENTSO-E Transparency Platform](https://transparency.entsoe.eu/)); controleer de actuele voorwaarden van de aanbieder. Deze pagina doet geen juridische uitspraak.
+- **Geen onnodige aanroepen:** day-ahead-prijzen veranderen één keer per dag. Alpha EMS vraagt geen data op die het al heeft, en jij hoort geen automatiseringen toe te voegen die deze bronnen vaker aanroepen.
+- **Aanvraagbudget:** de planner vraagt de prijzen van morgen op vanaf 12:00 marktijd, hooguit één geslaagde aanvraag per bron per dag, met enkele gespreide pogingen als een bron nog niet gepubliceerd heeft. De exacte aantallen volgen de planner (issue #521); controleer de actuele voorwaarden van de aanbieder voor zijn eigen limieten.
+
+### Waar je het ENTSO-E-token invoert
+
+Open **Instellingen → Apparaten en diensten → Alpha EMS Manager → Configureren → Economics**. Het veld heet **ENTSO-E token (optional)** (`entsoe_token`, een wachtwoordveld). Laat het leeg om ENTSO-E niet te gebruiken. Het token vraag je zelf aan bij ENTSO-E; het is een geheim en komt nooit in logs of diagnostiek. Plak het niet in issues of schermafbeeldingen.
+
+---
+
+## Leveranciersregister, regels voor 2027 en bevestiging
+
+Alpha EMS Manager bevat een klein register met tariefprofielen van leveranciers en een regelset voor de Nederlandse tariefregels van 2026 en 2027. Beide zijn optioneel en standaard uit.
+
+**Wanneer het geldt.** Het leveranciersspoor draait alleen als "Tariefregels vanaf" (`tariff_rules_from`) is ingevuld **en** een leverancier en contract zijn gekozen (`supplier_id`, `contract_id`). Met een lege datum of zonder leverancier veranderen de prijzen helemaal niet.
+
+**Wat het register bevat.** Per leverancier en contract: gedateerde componenten zoals een inkoopopslag, een terugleveropslag, een vergoeding per kWh, een bonus of een vast maandbedrag, elk met een bron en een versie. Het register bevat geen persoonsgegevens. Het wordt met de integratie meegeleverd. Er staat geen remote update aan: de integratie haalt zelf geen registergegevens op, en een gedownload bestand wordt pas na strenge controles geaccepteerd en nooit toegepast zonder jouw bevestiging.
+
+**Bevestigde en onbevestigde waarden.** Elk component is bevestigd of onbevestigd. Onbevestigde componenten (bijvoorbeeld een waarde uit een contractopname in plaats van een officiële pagina, of een ondergrens zoals "minimaal 50% van het leveringstarief") worden nooit stilzwijgend toegepast. De energiebelasting en belastingvermindering voor 2027 zijn ook onbevestigd: de regels zijn pas definitief als de Eerste Kamer heeft besloten en worden na die stemming opnieuw gecontroleerd. Controleer elke waarde aan de hand van je eigen contract. Het register stelt niet dat een waarde voor jou klopt.
+
+**De stap bevestigen of corrigeren.** Nadat je een leverancier en contract kiest, toont de optiestap het profiel met alle componenten en de bron. Je kunt:
+
+- het profiel bevestigen zoals getoond (`confirm_profile`);
+- per component je eigen waarde invullen (een persoonlijke korting of een andere opslag); je eigen waarde telt als bevestigd;
+- de bonusvoorwaarden aanvinken die voor jou gelden (`confirmed_conditions`).
+
+Laat je "bevestigen" uit, dan blijft het profiel onbevestigd en wordt het niet toegepast.
+
+**Als een profiel verandert.** Krijgt het register een nieuwe versie van je profiel, of is een component onbevestigd, dan toont Home Assistant een reparatiemelding "Supplier profile needs confirmation". Tot je de nieuwe versie bevestigt, **blijven de prijzen het laatst bevestigde profiel gebruiken** (of geen profiel als je nooit hebt bevestigd). Open de opties, ga naar de economiepagina en bevestig de leveranciersvoorwaarden om de nieuwe versie toe te passen.
+
+**Energiebelasting en btw worden één keer toegepast.** Het profiel levert de opslag exclusief btw; energiebelasting en btw worden één keer door de prijsopbouw toegevoegd, niet nog eens bovenop de waarde van de leverancier. Aan de terugleverkant is er vanaf de ingangsdatum van de regels geen energiebelasting of btw op de teruglevering. Negatieve marktprijzen werken zoals beschreven onder [Export](#export) hierboven.
+
+Voorbeeld (verzonnen waarden): een marktprijs van 0,10, een bevestigde opslag van 0,02 excl. btw en een energiebelasting van 0,09 geven een inkoopprijs van (0,10 + 0,02 + 0,09) x 1,21.
+
+---
+
 ## Verder lezen
 
 [Sensoren en entiteiten](entities.md) · [Hoe werkt Alpha EMS?](how-it-works.md) ·
-[Diagnostiek](diagnostics.md) · [Trading Log](../TRADING_LOG.md)
+[Contractvergelijking](contract-comparison.md) · [Diagnostiek](diagnostics.md) · [Trading Log](../TRADING_LOG.md)

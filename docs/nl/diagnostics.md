@@ -55,7 +55,6 @@ Per campagne staat de opsplitsing naar reden:
 
 | Veld | Betekenis |
 |---|---|
-| `safety_buy_ac_kwh` | Verplicht om de reserve te halen — geen prijsdrempel |
 | `coverage_buy_ac_kwh` | Je huis verbruikt het later toch; nu goedkoper |
 | `economic_buy_ac_kwh` | Een handel die Alpha EMS zelf koos |
 
@@ -104,7 +103,7 @@ verkopen juist wél van bewaren.
 
 ## Heeft de campagne zijn doel gehaald?
 
-**Kijk in:** `sensor.alpha_ems_last_campaign_result`
+**Kijk in:** het lifecycle-event `removed` van de campagne (de sensor is vervallen in 2.4)
 
 | Veld | Betekenis |
 |---|---|

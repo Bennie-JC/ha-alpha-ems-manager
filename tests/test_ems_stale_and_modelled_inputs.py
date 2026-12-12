@@ -13,30 +13,34 @@ from custom_components.alpha_ems_manager.const import (
     EMS_MAX_PV_FORECAST_AGE_MINUTES,
     NG_FALLBACK_REASON_OPTIONS,
     STEERING_EMS_LP,
-    STEERING_LEGACY_DP,
 )
 from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
 from custom_components.alpha_ems_manager.ems_bridge import (
+    MIN_STEPS,
     BridgeSnapshot,
     snapshot_from_coordinator,
 )
-from tests.test_ems_live_steering import CHARGING, LEGACY, NOW, _outcome, _step
+from tests.test_ems_live_steering import CHARGING, NOW, _outcome, _step
 
 FIRST = ems_runner._quarter_floor(NOW.astimezone(UTC))
 NEW_REASONS = ("stale_prices", "stale_pv_forecast", "modelled_prices_only")
 
 
-def _guard(modelled_steps=(), prices_age=None, pv_age=None):
+def _guard(
+    modelled_steps=(), prices_age=None, pv_age=None, prices_start=None, prices_count=0
+):
     return ems_runner.InputGuard(
         None if prices_age is None else NOW - timedelta(minutes=prices_age),
         None if pv_age is None else NOW - timedelta(minutes=pv_age),
         frozenset(FIRST + i * timedelta(minutes=15) for i in modelled_steps),
+        prices_start,
+        prices_count,
     )
 
 
 def _select(guard, outcome=CHARGING, steering=STEERING_EMS_LP):
     selector = ems_runner.LiveSelector()
-    out = selector.select(steering, outcome, LEGACY, NOW, guard=guard)
+    out = selector.select(steering, outcome, NOW, guard=guard)
     return selector, out
 
 
@@ -68,7 +72,8 @@ def test_published_quarters_are_steered_as_before():
 
 def test_only_modelled_charge_rows_means_no_lp_target():
     selector, out = _select(_guard(modelled_steps=(0, 1, 3)))
-    assert out is LEGACY and selector.source == "dp"
+    assert out == () and selector.source == "alphaess_own"
+    assert selector.own_mode_active
     assert selector.reason == "modelled_prices_only"
     assert selector.skipped_modelled_quarters == 3
 
@@ -76,7 +81,8 @@ def test_only_modelled_charge_rows_means_no_lp_target():
 def test_stale_prices_skip_lp_steering():
     limit = EMS_MAX_PRICE_AGE_MINUTES
     selector, out = _select(_guard(prices_age=limit + 1))
-    assert out is LEGACY and selector.source == "dp"
+    assert out == () and selector.source == "alphaess_own"
+    assert selector.own_mode_active
     assert selector.reason == "stale_prices"
     selector, out = _select(_guard(prices_age=limit - 1))
     assert selector.source == "lp"
@@ -85,7 +91,8 @@ def test_stale_prices_skip_lp_steering():
 def test_stale_pv_forecast_skips_lp_steering():
     limit = EMS_MAX_PV_FORECAST_AGE_MINUTES
     selector, out = _select(_guard(pv_age=limit + 1))
-    assert out is LEGACY and selector.source == "dp"
+    assert out == () and selector.source == "alphaess_own"
+    assert selector.own_mode_active
     assert selector.reason == "stale_pv_forecast"
     selector, out = _select(_guard(pv_age=limit - 1))
     assert selector.source == "lp"
@@ -96,10 +103,10 @@ def test_unknown_ages_are_not_refused():
     assert ems_runner.stale_input_reason(None, NOW) is None
 
 
-def test_legacy_steering_ignores_the_guard():
+def test_own_steering_ignores_the_guard():
     guard = _guard(modelled_steps=(0, 1, 3), prices_age=10**6, pv_age=10**6)
-    selector, out = _select(guard, steering=STEERING_LEGACY_DP)
-    assert out is LEGACY and selector.reason is None
+    selector, out = _select(guard, steering="alphaess_own")
+    assert out == () and selector.reason == "steering_own"
     assert selector.skipped_modelled_quarters == 0
 
 
@@ -158,3 +165,94 @@ def test_the_new_reasons_are_options_with_en_and_nl_translations():
         states = data["entity"]["sensor"]["ng_fallback_reason"]["state"]
         assert set(NG_FALLBACK_REASON_OPTIONS) <= set(states)
         assert all(states[r] for r in NEW_REASONS)
+
+
+_Q = timedelta(minutes=15)
+
+
+def test_covered_prices_fetched_10h_ago_are_not_stale():
+    guard = _guard(prices_age=600, prices_start=FIRST, prices_count=8)
+    assert ems_runner.stale_input_reason(guard, NOW) is None
+
+
+def test_covered_prices_with_a_33h_old_stamp_are_not_stale():
+    guard = _guard(prices_age=33 * 60, prices_start=FIRST - 20 * _Q, prices_count=96)
+    assert ems_runner.stale_input_reason(guard, NOW) is None
+
+
+def test_prices_starting_after_now_are_stale():
+    guard = _guard(prices_age=10, prices_start=FIRST + _Q, prices_count=40)
+    assert ems_runner.stale_input_reason(guard, NOW) == "stale_prices"
+
+
+def test_prices_that_ended_before_now_are_stale():
+    guard = _guard(prices_age=10, prices_start=FIRST - 40 * _Q, prices_count=10)
+    assert ems_runner.stale_input_reason(guard, NOW) == "stale_prices"
+
+
+def test_fewer_than_min_steps_ahead_is_stale():
+    short = _guard(prices_age=10, prices_start=FIRST, prices_count=MIN_STEPS - 1)
+    assert ems_runner.stale_input_reason(short, NOW) == "stale_prices"
+    edge = _guard(prices_age=10, prices_start=FIRST, prices_count=MIN_STEPS)
+    assert ems_runner.stale_input_reason(edge, NOW) is None
+
+
+def test_coverage_is_evaluated_at_selection_time_now():
+    guard = _guard(prices_age=60, prices_start=FIRST, prices_count=12)
+    assert ems_runner.stale_input_reason(guard, FIRST + _Q) is None
+    assert ems_runner.stale_input_reason(guard, FIRST + 6 * _Q) == "stale_prices"
+    # The same fetch stamp: only ``now`` moved.
+    assert ems_runner.prices_cover_horizon(guard, FIRST + 4 * _Q) is True
+    assert ems_runner.prices_cover_horizon(guard, FIRST + 5 * _Q) is False
+
+
+def test_unknown_coverage_falls_back_to_the_age_check():
+    limit = EMS_MAX_PRICE_AGE_MINUTES
+    assert ems_runner.prices_cover_horizon(_guard(prices_age=1), NOW) is None
+    assert ems_runner.stale_input_reason(_guard(prices_age=limit - 1), NOW) is None
+    assert (
+        ems_runner.stale_input_reason(_guard(prices_age=limit + 1), NOW)
+        == "stale_prices"
+    )
+    empty = _guard(prices_age=limit + 1, prices_start=FIRST, prices_count=0)
+    assert ems_runner.stale_input_reason(empty, NOW) == "stale_prices"
+
+
+def test_stamp_older_than_the_cap_is_stale_even_when_covered():
+    guard = _guard(
+        prices_age=EMS_MAX_PRICE_AGE_MINUTES + 1, prices_start=FIRST, prices_count=96
+    )
+    assert ems_runner.stale_input_reason(guard, NOW) == "stale_prices"
+    assert EMS_MAX_PRICE_AGE_MINUTES == 2400
+
+
+def test_pv_staleness_is_unchanged_by_price_coverage():
+    guard = _guard(
+        pv_age=EMS_MAX_PV_FORECAST_AGE_MINUTES + 1, prices_start=FIRST, prices_count=96
+    )
+    assert ems_runner.stale_input_reason(guard, NOW) == "stale_pv_forecast"
+
+
+def _snap(**kw):
+    return BridgeSnapshot(
+        now=NOW,
+        soc_kwh=1.0,
+        battery_capacity_kwh=10.0,
+        battery_min_soc_percent=10.0,
+        battery_max_charge_kw=5.0,
+        battery_max_discharge_kw=5.0,
+        battery_round_trip_efficiency_percent=90.0,
+        prices_start=FIRST,
+        prices_updated_at=NOW,
+        **kw,
+    )
+
+
+def test_input_guard_fills_the_coverage_from_both_snapshot_forms():
+    final = ems_runner.input_guard(
+        _snap(import_prices=(0.2,) * 12, export_prices=(0.1,) * 12)
+    )
+    assert (final.prices_start, final.prices_count) == (FIRST, 12)
+    market = ems_runner.input_guard(_snap(market_prices=(0.1,) * 9))
+    assert (market.prices_start, market.prices_count) == (FIRST, 9)
+    assert ems_runner.input_guard(_snap()).prices_count == 0

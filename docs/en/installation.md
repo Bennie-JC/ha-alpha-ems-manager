@@ -18,8 +18,8 @@ happens, the steps below can get shorter.
 
 ## Before you start
 
-Check the [Requirements](requirements.md) first. In particular: **Frank Quarter Prices
-must already be working**, or you cannot add Alpha EMS at all.
+Check the [Requirements](requirements.md) first. Frank Quarter Prices is
+**optional**; Alpha EMS fetches prices itself.
 
 ---
 
@@ -32,7 +32,7 @@ must already be working**, or you cannot add Alpha EMS at all.
    - **Type:** `Integration`
 4. Click **Add**.
 5. Search HACS for **Alpha EMS Manager** and click **Download**.
-   - This is a pre-release. Enable **Show beta versions** if `1.0.0-beta.59` is not
+   - This is a pre-release. Enable **Show beta versions** if `1.0.0-beta.60` is not
      offered.
 6. **Restart Home Assistant.**
 7. Continue with [Configuration](configuration.md).
