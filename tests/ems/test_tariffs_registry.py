@@ -129,7 +129,13 @@ def test_bundled_file_is_present_in_the_package():
 
 def test_bundled_loads_with_source_and_date_on_every_profile():
     reg = load_bundled()
-    assert {p.supplier_id for p in reg.profiles} == {"frank-energie", "zonneplan"}
+    assert {p.supplier_id for p in reg.profiles} == {
+        "frank-energie",
+        "zonneplan",
+        "tibber",
+        "anwb-energie",
+        "nextenergy",
+    }
     for profile in reg.profiles:
         assert profile.source.url.startswith("https://")
         assert profile.source.retrieved_at >= date(2026, 12, 11)
@@ -175,3 +181,27 @@ def test_bundled_frank_2027_is_a_lower_bound_and_unconfirmed():
     assert not kinds["feed_in_markup"].confirmed
     old = profile_at(reg, "frank-energie", "dynamic", date(2026, 6, 1))
     assert {c.kind: c for c in old.components}["feed_in_fee_per_kwh"].value == 0.0182
+
+
+def test_bundled_other_suppliers_are_unconfirmed_without_a_fetched_source():
+    reg = load_bundled()
+    others = [
+        p
+        for p in reg.profiles
+        if p.supplier_id in {"tibber", "anwb-energie", "nextenergy"}
+    ]
+    assert {p.supplier_id for p in others} == {"tibber", "anwb-energie", "nextenergy"}
+    for profile in others:
+        for comp in profile.components:
+            assert not comp.confirmed
+            assert comp.note
+
+
+def test_bundled_tibber_conflicting_markup_is_noted_not_picked_silently():
+    reg = load_bundled()
+    profile = profile_at(reg, "tibber", "dynamic", date(2026, 12, 12))
+    kinds = {c.kind: c for c in profile.components}
+    assert kinds["purchase_markup"].value == 0.018
+    assert "0.0248" in kinds["purchase_markup"].note
+    assert kinds["fixed_monthly"].value == 6.99
+    assert profile_at(reg, "tibber", "dynamic", date(2026, 8, 31)) is None

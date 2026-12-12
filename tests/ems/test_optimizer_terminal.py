@@ -122,3 +122,15 @@ def test_end_soc_present_without_and_with_terminal() -> None:
 def test_terminal_must_match_the_battery() -> None:
     with pytest.raises(ValueError, match="usable_kwh"):
         _solve(TerminalValue.constant(7.0, 0.1))
+
+
+def test_fill_before_a_price_rise_after_the_horizon_ends_full() -> None:
+    # Horizon prices are flat and cheap; the period after it is much dearer and
+    # the expected load there exceeds the pack, so every kWh stored is worth
+    # more than it costs now.
+    rise = terminal_from_scenarios([0.60] * 96, [0.05] * 96, 20.0, 0.0, BAT)
+    flat = terminal_from_scenarios([0.20] * 96, [0.05] * 96, 20.0, 0.0, BAT)
+    after_rise = _solve(rise, soc0=2.0, imp=0.20, exp=0.05)
+    no_rise = _solve(flat, soc0=2.0, imp=0.20, exp=0.05)
+    assert after_rise.end_soc_kwh == pytest.approx(10.0, abs=1e-6)
+    assert no_rise.end_soc_kwh < after_rise.end_soc_kwh - 1.0
