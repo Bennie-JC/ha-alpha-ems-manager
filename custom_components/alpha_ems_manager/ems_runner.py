@@ -85,7 +85,12 @@ from .ems.forecast.types import ForecastSeries
 from .ems.forecast.weather_fallback import select_weather
 from .ems.forecast.weather_load import SLOTS_PER_DAY, weather_load_series
 from .ems.forecast.weather_sigma import sigma_k
-from .ems.insight.accounting import StepFlow, aggregate
+from .ems.insight.accounting import (
+    StepFlow,
+    aggregate,
+    step_flow_from_dict,
+    step_flow_to_dict,
+)
 from .ems.insight.comparison import Comparison
 from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metrics
 from .ems.insight.snapshot import build_snapshot
@@ -1025,7 +1030,7 @@ _SOURCE_TO_STRATEGY = {"lp": "lp", "dp": "dp", "alphaess_own": "native"}
 
 
 class NetReturnAccumulator:
-    """In-memory net-return totals from metered flows; lost on restart.
+    """Net-return totals from metered flows; persisted by ``NetReturnStore``.
 
     One ``StepFlow`` per refresh is appended (power at the refresh times the
     time since the previous one) and the totals are aggregated by the
@@ -1038,6 +1043,57 @@ class NetReturnAccumulator:
         self._prices: list[tuple[float, float]] = []
         self._soc_start: float | None = None
         self._last_at: datetime | None = None
+        self.restored = False
+
+    def to_dict(self, now: datetime, tz: tzinfo) -> dict[str, Any]:
+        """Return the JSON-safe document that ``restore`` accepts."""
+        return {
+            "version": 1,
+            "month": now.astimezone(tz).strftime("%Y-%m"),
+            "flows": [step_flow_to_dict(f) for f in self._flows],
+            "prices": [[p[0], p[1]] for p in self._prices],
+            "soc_start": self._soc_start,
+            "last_at": self._last_at.isoformat() if self._last_at else None,
+        }
+
+    def restore(self, data: Any, now: datetime, tz: tzinfo) -> bool:
+        """Load a saved document of the current local month; never raises.
+
+        A missing, corrupt, newer-version or other-month document leaves the
+        accumulator empty and returns ``False``.
+        """
+        self.restored = True
+        if data is None:
+            return False
+        try:
+            if not isinstance(data, Mapping) or data.get("version") != 1:
+                raise ValueError("unknown version")
+            if data.get("month") != now.astimezone(tz).strftime("%Y-%m"):
+                return False
+            flows = [step_flow_from_dict(f) for f in data["flows"]]
+            prices = []
+            for pair in data["prices"]:
+                imp, exp = pair
+                if not (_finite(imp) and _finite(exp)):
+                    raise ValueError("price is not finite")
+                prices.append((float(imp), float(exp)))
+            if len(prices) != len(flows):
+                raise ValueError("flows and prices differ in length")
+            soc_start = data.get("soc_start")
+            if soc_start is not None and not _finite(soc_start):
+                raise ValueError("soc_start is not finite")
+            last_raw = data.get("last_at")
+            last_at = datetime.fromisoformat(last_raw) if last_raw else None
+            if last_at is not None and last_at.tzinfo is None:
+                raise ValueError("last_at has no timezone")
+        except Exception:
+            _LOGGER.warning("Net-return document unusable; starting empty")
+            return False
+        self._flows, self._prices = flows, prices
+        self._soc_start = None if soc_start is None else float(soc_start)
+        self._last_at = last_at
+        self._drop_old_months(now, tz)
+        return True
 
     def add(
         self,
@@ -1417,7 +1473,10 @@ class ShadowRunner:
         ``wear`` is the LP's DC wear rate, charged on DC discharge only.
         """
         try:
-            return self.net_return.add(
+            store = getattr(coordinator, "net_return_store", None)
+            if not self.net_return.restored:
+                self.net_return.restore(getattr(store, "loaded", None), now, view.tz)
+            totals = self.net_return.add(
                 now,
                 coordinator.read_flows(),
                 getattr(coordinator, "soc_kwh", None),
@@ -1425,6 +1484,9 @@ class ShadowRunner:
                 view.tz,
                 wear if _finite(wear) else 0.0,
             )
+            if store is not None:
+                store.schedule_save(self.net_return.to_dict(now, view.tz))
+            return totals
         except Exception:
             _LOGGER.debug("Net-return accounting failed", exc_info=True)
             return None, None
