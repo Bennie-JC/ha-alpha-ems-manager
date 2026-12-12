@@ -1778,6 +1778,14 @@ async def async_get_config_entry_diagnostics(
                 ),
                 "warn_from": TARIFF_RULES_WARN_FROM.isoformat(),
             },
+            "leading_source": {
+                day.isoformat(): source
+                for day, source in sorted(coordinator.price_leading_source.items())
+            },
+            "own_rejected": {
+                day.isoformat(): reason
+                for day, reason in sorted(coordinator.price_own_rejected.items())
+            },
             "today": _price_report(coordinator.price_forecasts.get(today_date)),
             "tomorrow": _price_report(
                 coordinator.price_forecasts.get(today_date + timedelta(days=1))

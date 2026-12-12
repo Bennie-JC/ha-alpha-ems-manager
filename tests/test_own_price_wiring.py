@@ -63,6 +63,8 @@ def _coordinator(store=None, service=None):
     c.price_history = {}
     c._day_prices = {}
     c._own_price_unsub = None
+    c.price_leading_source = {}
+    c.price_own_rejected = {}
     return c
 
 
@@ -91,16 +93,56 @@ def test_seed_from_store_before_any_fetch() -> None:
     assert len(c._day_prices[TODAY]) == 96
 
 
-def test_frank_stays_authoritative_and_own_fills_gaps() -> None:
+def test_own_engine_leads_and_replaces_frank() -> None:
     store = _FakeStore(_price_day(TODAY), _price_day(TOMORROW))
     c = _coordinator(store, _FakeService(store))
     now = datetime(2026, 6, 10, 9, 0, tzinfo=MARKET_TZ)
     own = c._with_own_prices({}, now, TODAY, MARKET_TZ)
     assert own[TODAY].available and own[TOMORROW].available
-    frank = {TODAY: own[TODAY], TOMORROW: _frank_down(TOMORROW)}
+    frank = {TODAY: _frank_down(TODAY), TOMORROW: _frank_down(TOMORROW)}
     merged = c._with_own_prices(frank, now, TODAY, MARKET_TZ)
-    assert merged[TODAY] is own[TODAY]
-    assert merged[TOMORROW].available
+    assert merged[TODAY].available and merged[TOMORROW].available
+    assert c.price_leading_source == {TODAY: "own", TOMORROW: "own"}
+
+
+def test_implausible_own_day_falls_back_to_frank() -> None:
+    bad = _price_day(TODAY)
+    spiked = build_price_day(
+        TODAY,
+        "nordpool",
+        {
+            q: (50.0 if i == 3 else 0.1)
+            for i, q in enumerate(market_day_quarters(TODAY))
+        },
+        [],
+    )
+    assert spiked.complete and bad.complete
+    store = _FakeStore(spiked, _price_day(TOMORROW))
+    c = _coordinator(store, _FakeService(store))
+    now = datetime(2026, 6, 10, 9, 0, tzinfo=MARKET_TZ)
+    frank_today = c._with_own_prices({}, now, TODAY, MARKET_TZ)[TOMORROW]
+    frank = {TODAY: frank_today, TOMORROW: _frank_down(TOMORROW)}
+    merged = c._with_own_prices(frank, now, TODAY, MARKET_TZ)
+    assert merged[TODAY] is frank_today
+    assert c.price_leading_source[TODAY] == "frank"
+    assert c.price_own_rejected == {TODAY: "out_of_bounds"}
+    assert c.price_leading_source[TOMORROW] == "own"
+
+
+def test_rejected_own_and_no_frank_reports_unavailable_without_raising() -> None:
+    spiked = build_price_day(
+        TODAY,
+        "nordpool",
+        dict.fromkeys(market_day_quarters(TODAY), 50.0),
+        [],
+    )
+    store = _FakeStore(spiked)
+    c = _coordinator(store, _FakeService(store))
+    now = datetime(2026, 6, 10, 9, 0, tzinfo=MARKET_TZ)
+    frank = {TODAY: _frank_down(TODAY), TOMORROW: _frank_down(TOMORROW)}
+    merged = c._with_own_prices(frank, now, TODAY, MARKET_TZ)
+    assert not merged[TODAY].available and not merged[TOMORROW].available
+    assert c.price_leading_source == {TODAY: "unavailable", TOMORROW: "unavailable"}
 
 
 def test_missing_or_incomplete_day_leaves_frank_in_charge() -> None:
@@ -134,6 +176,25 @@ async def test_refresh_updates_forecasts_saves_and_rearms() -> None:
     when = track.call_args.args[2]
     assert when > now
     assert when.astimezone(MARKET_TZ).date() == TOMORROW
+
+
+def test_timer_arms_only_with_a_service() -> None:
+    """Prove arming happens when on, then that nothing arms when off."""
+    on = _coordinator(_FakeStore(), _FakeService(_FakeStore()))
+    when = datetime(2026, 6, 10, 9, 0, tzinfo=UTC)
+    with patch.object(coord_mod, "async_track_point_in_utc_time") as track:
+        on._arm_own_price_timer(when)
+    track.assert_called_once()
+    assert on._own_price_unsub is track.return_value
+
+    off = _coordinator()
+    entry = MagicMock()
+    off.entry = entry
+    with patch.object(coord_mod, "async_track_point_in_utc_time") as track:
+        off._cancel_own_price_timer()
+        assert off._with_own_prices({}, when, TODAY, MARKET_TZ) == {}
+    track.assert_not_called()
+    assert off._own_price_unsub is None
 
 
 def test_start_arms_timer_and_registers_unload_with_a_service() -> None:
