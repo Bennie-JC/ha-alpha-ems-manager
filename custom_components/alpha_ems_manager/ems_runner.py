@@ -65,6 +65,7 @@ from .const import (
     MIN_BOILER_POWER_MAX_KW,
     MIN_BOILER_TEMP_C,
     MIN_BOILER_VOLUME_L,
+    NG_FALLBACK_REASON_OPTIONS,
 )
 from .easee_write import EvWriteState, async_write_ev_limit
 from .ems.execution.boiler import BoilerIntent, boiler_intent
@@ -1624,11 +1625,34 @@ class NetReturnAccumulator:
         )
 
 
+#: Internal selector / runner reasons -> published ``NG_FALLBACK_REASON_OPTIONS``.
+_FALLBACK_REASON_MAP = {
+    "steering_own": "steering_own",
+    "lp_recovering": "recovering",
+    "lp_missing": "plan_missing",
+    "lp_timeout": "solver_timeout",
+    "lp_infeasible": "solver_failed",
+    "lp_error": "solver_failed",
+    "no_solver": "no_solver",
+    "selector_error": "selector_error",
+    "runner_error": "runner_error",
+}
+
+
 def strategy_fields(live: Any) -> tuple[str, str | None]:
-    """``(active_strategy, fallback_reason)`` from the live selector's choice."""
+    """``(active_strategy, fallback_reason)`` from the live selector's choice.
+
+    A non-``lp`` strategy always carries a published reason; ``lp`` never does.
+    """
     source = getattr(live, "chosen", None)
     reason = getattr(live, "reason", None)
-    return _SOURCE_TO_STRATEGY.get(source, "native"), reason
+    strategy = _SOURCE_TO_STRATEGY.get(source, "native")
+    if strategy == "lp":
+        return strategy, None
+    reason = None if reason is None else str(reason)
+    if reason in NG_FALLBACK_REASON_OPTIONS:
+        return strategy, reason
+    return strategy, _FALLBACK_REASON_MAP.get(reason, "unknown_fallback")
 
 
 def apply_strategy(

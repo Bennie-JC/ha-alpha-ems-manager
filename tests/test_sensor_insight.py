@@ -439,3 +439,13 @@ def test_month_sensor_shows_no_campaign_result_without_a_campaign() -> None:
     # The day sensor does not carry the campaign figure.
     today = NG["ng_net_return_today"].attributes_fn(coordinator)
     assert "last_campaign_trade_result_eur" not in today
+
+
+@pytest.mark.parametrize(
+    "reason", ["plan_missing", "recovering", "selector_error", "unknown_fallback"]
+)
+def test_fallback_reason_sensor_shows_new_options(reason):
+    snap = _snapshot(
+        next_action="export", fallback_reason=reason, active_strategy="native"
+    )
+    assert _sensor("ng_fallback_reason", snap).native_value == reason

@@ -508,7 +508,14 @@
           "not_configured": "Niet ingesteld",
           "stale_prices": "Verouderde prijzen",
           "stale_pv_forecast": "Verouderde PV-voorspelling",
-          "modelled_prices_only": "Alleen gemodelleerde prijzen"
+          "modelled_prices_only": "Alleen gemodelleerde prijzen",
+          "plan_missing": "Geen plan beschikbaar",
+          "recovering": "Plan herstellen",
+          "selector_error": "Fout in strategiekeuze",
+          "steering_own": "Eigen sturing",
+          "no_solver": "Geen solver beschikbaar",
+          "runner_error": "Fout in runner",
+          "unknown_fallback": "Onbekende terugval"
         }
       },
       "ng_plan_net_cost": {

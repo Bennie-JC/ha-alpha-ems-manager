@@ -142,3 +142,12 @@ def test_weather_quality_drops_foreign_keys_and_strings() -> None:
     out = _wq(mae_by_lead={"sensor.secret": 1.0, "3h": 1.0}, r2_basis="free text")
     assert out["mae_by_lead"] == {"3h": 1.0}
     assert out["r2_basis"] is None and out["note"] is None
+
+
+def test_every_published_fallback_reason_survives_the_report():
+    from custom_components.alpha_ems_manager.const import NG_FALLBACK_REASON_OPTIONS
+    from custom_components.alpha_ems_manager.ems.insight import report
+
+    assert set(NG_FALLBACK_REASON_OPTIONS) == report.FALLBACK_REASONS
+    for reason in NG_FALLBACK_REASON_OPTIONS:
+        assert report._enum(reason, report.FALLBACK_REASONS) == reason
