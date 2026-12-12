@@ -133,7 +133,9 @@ async def async_check_registry_update(
     await cache.async_save(state)  # saved first: one attempt a day, even on failure
     try:
         fetched = await async_fetch_candidate(
-            session, load_bundled(), dt_util.as_local(stamp).date()
+            session,
+            await hass.async_add_executor_job(load_bundled),
+            dt_util.as_local(stamp).date(),
         )
     except (TimeoutError, aiohttp.ClientError, OSError) as err:
         _LOGGER.warning("Supplier registry update check failed: %s", err)
