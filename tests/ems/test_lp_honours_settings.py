@@ -136,7 +136,7 @@ def test_export_when_the_margin_clears_wear() -> None:
     assert _exported(plan) > 1.0
     exporting = [s for s in plan.steps if s.export_kwh > 1e-6]
     assert all(s.discharge_ac_kwh > 1e-6 for s in exporting)
-    rows = plan_to_quarter_rows(plan, _T0)
+    rows = plan_to_quarter_rows(plan, _T0, smooth_battery_states=False)
     export_rows = [r for r in rows if r.action == "export"]
     assert export_rows and all(r.not_executable is None for r in export_rows)
 

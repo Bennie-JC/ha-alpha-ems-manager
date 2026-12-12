@@ -136,7 +136,8 @@ def plan_steerability_problems(
         if v.severity == "error"
     ]
     problems += [f"check_plan: {v}" for v in errors]
-    rows = plan_to_quarter_rows(plan, NOW)
+    # The property is about the LP plan itself, so no dwell smoothing here.
+    rows = plan_to_quarter_rows(plan, NOW, smooth_battery_states=False)
     result = _simulate(rows, soc0_kwh)
     for row, quarter in zip(rows, result.quarters, strict=True):
         native = row.not_executable is not None or row.action not in (
