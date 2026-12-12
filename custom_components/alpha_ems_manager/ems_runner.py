@@ -138,6 +138,7 @@ from .ems_bridge import (
     AircoInputs,
     BoilerInputs,
     BridgeSnapshot,
+    LaterOutlook,
     build_problem_inputs,
     entry_options,
 )
@@ -919,6 +920,40 @@ def _source_updated_at(forecasts: Iterable[Any]) -> datetime | None:
     return min(stamps).astimezone(UTC) if stamps else None
 
 
+def _later_outlook(
+    view: RefreshView,
+    load: ForecastSeries | None,
+    imports: list[float],
+    exports: list[float],
+    extended: bool,
+) -> LaterOutlook | None:
+    """Outlook for the day after the horizon, ``None`` unless the data exists.
+
+    Only without the extended horizon (it plans days +2 and +3 itself). The
+    expected surplus is the day +2 PV total minus the expected load, floored at
+    0 (P50 only). The expected load repeats tomorrow's last 96 quarters, like
+    ``_extended_load``. No supplier prices exist beyond the horizon: the last 96
+    import and export quarters stand in, as in ``terminal_for_horizon``.
+    """
+    if extended or load is None or len(load.p50) < 96:
+        return None
+    if len(imports) < 96 or len(exports) < 96:
+        return None
+    values = _day_values(view.pv_forecasts.get(view.today + timedelta(days=2)))
+    if values is None or any(v is None for v in values):
+        return None
+    pv_kwh = float(sum(values))
+    load_kwh = float(sum(load.p50[-96:]))
+    if not (math.isfinite(pv_kwh) and math.isfinite(load_kwh)):
+        return None
+    return LaterOutlook(
+        import_prices=tuple(imports[-96:]),
+        export_prices=tuple(exports[-96:]),
+        expected_load_kwh=load_kwh,
+        expected_surplus_kwh=max(0.0, pv_kwh - load_kwh),
+    )
+
+
 def snapshot_from_refresh(
     coordinator: Any,
     now: datetime,
@@ -1024,6 +1059,7 @@ def snapshot_from_refresh(
             weather=getattr(coordinator, "weather", None),
         ),
         boiler=boiler_from_options(coordinator, options, horizon_steps),
+        later_outlook=_later_outlook(view, load, imports, exports, extended),
         horizon_steps=horizon_steps,
         price_low_confidence=tuple(i >= supplier_steps for i in range(len(imports))),
         prices_updated_at=_source_updated_at(view.price_forecasts.values()),
