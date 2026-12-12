@@ -52,7 +52,11 @@ RULES_2026 = YearRules(
     energy_tax_eur_kwh=RuleValue(
         0.09161,
         CONFIRMED,
-        "Energy tax on electricity 2026, excl. VAT; matches a supplier tariff capture.",
+        "Energy tax on electricity 2026, excl. VAT, up to 10,000 kWh per "
+        "connection: Wet belastingen op milieugrondslag, art. 59(1)(c), "
+        "version valid from 2026-01-01 (Stcrt. 2025-40375).",
+        "https://wetten.overheid.nl/jci1.3:c:BWBR0007168&hoofdstuk=4&artikel=59"
+        "&z=2026-01-01&g=2026-01-01",
     ),
     tax_reduction_eur_year=RuleValue(
         None,

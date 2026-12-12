@@ -1,7 +1,5 @@
 from datetime import date
 
-import pytest
-
 from custom_components.alpha_ems_manager.ems.tariffs import rules
 
 
@@ -67,10 +65,11 @@ def test_source_url_is_last_field_and_defaults_to_none():
     assert list(rules.RuleValue.__dataclass_fields__)[-1] == "source_url"
 
 
-def _confirmed_without_source():
+def _confirmed_without_source(rule_set=rules.DUTCH_RULES):
+    """Confirmed values with neither an https URL nor a named document."""
     return [
         (r["year"], r["name"])
-        for r in rules.describe()
+        for r in rules.describe(rule_set)
         if r["status"] == "confirmed"
         and not (
             isinstance(r["source_url"], str) and r["source_url"].startswith("https://")
@@ -78,16 +77,19 @@ def _confirmed_without_source():
     ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="2026 energy tax is confirmed from a supplier tariff capture only; "
-    "no official URL or named document exists yet (issue #821 needs a decision)",
-)
 def test_every_confirmed_value_has_a_url():
     assert _confirmed_without_source() == []
 
 
-def test_only_the_2026_energy_tax_lacks_a_source():
-    # Pins the one open gap; fails as soon as another confirmed value loses its
-    # source, and the xfail above turns red (strict) once this one is fixed.
-    assert _confirmed_without_source() == [(2026, "energy_tax_eur_kwh")]
+def test_source_check_flags_a_confirmed_value_without_url():
+    bare = rules.RuleValue(0.05, rules.CONFIRMED, "no document")
+    year = rules.YearRules(2030, bare, rules.RuleValue(None, rules.UNCONFIRMED, ""))
+    rule_set = rules.RuleSet((year,), rules.DUTCH_RULES.vat, date(2027, 1, 1))
+    assert _confirmed_without_source(rule_set) == [(2030, "energy_tax_eur_kwh")]
+
+
+def test_2026_energy_tax_cites_the_wbm_article():
+    tax = rules.RULES_2026.energy_tax_eur_kwh
+    assert (tax.value, tax.status) == (0.09161, "confirmed")
+    assert "BWBR0007168" in tax.source_url and "artikel=59" in tax.source_url
+    assert "Wet belastingen op milieugrondslag" in tax.source
