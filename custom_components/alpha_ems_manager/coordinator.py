@@ -494,9 +494,11 @@ from .ems.forecast.battery_learn import BatteryEstimate
 from .ems.forecast.load import (
     BiasCorrectedLoadForecaster,  # noqa: F401 (patched by tests)
 )
+from .ems.forecast.price_plausibility import price_plausibility
 from .ems.forecast.state import LearnedState
 from .ems.insight.snapshot import build_snapshot
 from .ems.prices.blocks import price_day_to_blocks
+from .ems.prices.quarters import market_day_quarters
 from .ems.tariffs import options_from_config, priced_intervals
 from .ems_bridge import entry_options
 from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
@@ -2698,6 +2700,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._day_prices: dict[date, dict[datetime, tuple[float, float]]] = {}
         self.price_capability = FrankCapability()
         self.price_options = FrankOptions(readable=False)
+        self.price_leading_source: dict[date, str] = {}
+        self.price_own_rejected: dict[date, str] = {}
         self._own_price_unsub: Callable[[], None] | None = None
 
     # -- lifecycle -------------------------------------------------------
@@ -15879,11 +15883,26 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             provenance=provenance,
         )
 
-    def _own_price_forecast(self, day: date, tz: tzinfo) -> PriceForecast | None:
-        """Build one day from the own price store, or None when it lacks it."""
+    def _own_price_forecast(
+        self, day: date, tz: tzinfo, now: datetime
+    ) -> PriceForecast | None:
+        """Build one day from the own price store, or None when it lacks it.
+
+        A day that fails the plausibility check is rejected and the reason is
+        kept for the diagnostics block.
+        """
         stored = self.price_store.get_day(day) if self.price_store else None
         if stored is None or not stored.complete:
             return None
+        verdict = price_plausibility(
+            stored.prices,
+            now=now,
+            horizon=market_day_quarters(day)[-1] + timedelta(minutes=15),
+        )
+        if not verdict.ok:
+            self.price_own_rejected[day] = verdict.reason or "rejected"
+            return None
+        self.price_own_rejected.pop(day, None)
         forecast = build_price_forecast(
             (("today", price_day_to_blocks(stored)),),
             tz_key=str(tz),
@@ -15904,22 +15923,29 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         today: date,
         tz: tzinfo,
     ) -> dict[date, PriceForecast]:
-        """Fill days the Frank path could not price from the own store.
+        """Lead with the own store; Frank stays only as the fallback.
 
-        Frank stays authoritative: an available Frank day is never replaced.
+        A plausible own day replaces whatever the Frank path produced. A day the
+        own store cannot price (missing, incomplete, rejected) keeps the Frank
+        result, available or not.
         """
         merged = dict(forecasts)
         for day in (today, today + timedelta(days=1)):
-            current = merged.get(day)
-            if current is not None and current.available:
-                continue
             try:
-                own = self._own_price_forecast(day, tz)
+                own = self._own_price_forecast(day, tz, now)
             except Exception:
                 _LOGGER.debug("own price forecast failed", exc_info=True)
                 own = None
             if own is not None:
                 merged[day] = own
+                self.price_leading_source[day] = "own"
+            else:
+                current = merged.get(day)
+                self.price_leading_source[day] = (
+                    "frank"
+                    if current is not None and current.available
+                    else "unavailable"
+                )
         return merged
 
     def _seed_own_prices(self) -> None:
