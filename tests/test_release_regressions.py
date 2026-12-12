@@ -418,6 +418,7 @@ async def test_the_options_flow_still_opens_normally(
         "ev",
         "energy",  # added by #242 (energy dashboard options page)
         "emergency",
+        "outage",
     }
 
     for page in ("sources", "battery", "control"):

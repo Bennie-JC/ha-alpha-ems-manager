@@ -120,7 +120,8 @@
       "airco_cool_below_heat": "The cooling temperature cannot be lower than the heating temperature.",
       "boiler_t_min_above_t_max": "The minimum boiler temperature cannot be higher than the maximum.",
       "invalid_postcode": "Enter exactly four digits (PC4), or leave it empty.",
-      "invalid_emergency_targets": "Targets must be between 0 and 100 % and may not decrease from normal to winter, elevated, storm and announced interruption."
+      "invalid_emergency_targets": "Targets must be between 0 and 100 % and may not decrease from normal to winter, elevated, storm and announced interruption.",
+      "invalid_outage_selection": "The selection could not be saved."
     },
     "step": {
       "init": {
@@ -133,7 +134,8 @@
           "economics": "Economics",
           "ev": "EV charging",
           "energy": "Energy dashboard",
-          "emergency": "Emergency reserve"
+          "emergency": "Emergency reserve",
+          "outage": "Outage management"
         }
       },
       "sources": {
@@ -413,6 +415,20 @@
           "emergency_target_elevated": "Reserve in % at elevated risk.",
           "emergency_target_storm": "Reserve in % when a storm is expected.",
           "emergency_target_announced": "Reserve in % before an announced interruption. Targets may not decrease in this order."
+        }
+      },
+      "outage": {
+        "title": "Outage management",
+        "description": "Choose the areas, devices and entities that take part in outage management. Nothing is selected by default, and anything not selected is never controlled.",
+        "data": {
+          "outage_areas": "Areas",
+          "outage_devices": "Devices",
+          "outage_entities": "Entities"
+        },
+        "data_description": {
+          "outage_areas": "Areas whose devices may be considered. Selecting an area never selects its devices.",
+          "outage_devices": "Devices that take part in outage management.",
+          "outage_entities": "Individual entities that take part in outage management."
         }
       }
     }

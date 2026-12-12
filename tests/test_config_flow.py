@@ -1010,3 +1010,80 @@ async def test_emergency_step_rejects_out_of_range_targets(
         await hass.config_entries.options.async_configure(
             result["flow_id"], {**_EMERGENCY_FORM, **override}
         )
+
+
+async def _outage_form(hass: HomeAssistant, entry_id: str) -> dict[str, Any]:
+    result = await hass.config_entries.options.async_init(entry_id)
+    return await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "outage"}
+    )
+
+
+async def test_outage_step_renders_with_no_default_selection(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await _outage_form(hass, setup_integration.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "outage"
+    markers = list(result["data_schema"].schema)
+    assert [str(m) for m in markers] == [
+        "outage_areas",
+        "outage_devices",
+        "outage_entities",
+    ]
+    assert all(m.default is vol.UNDEFINED for m in markers)
+    assert all(not (m.description or {}).get("suggested_value") for m in markers)
+
+
+async def test_outage_step_empty_submit_stores_empty_configuration(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from custom_components.alpha_ems_manager.ems.outage.store import OutageConfigStore
+
+    before = dict(setup_integration.options)
+    result = await _outage_form(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert dict(result["data"]) == before
+    policy = await OutageConfigStore(hass, setup_integration.entry_id).async_load()
+    assert policy.targets == ()
+
+
+async def test_outage_selection_round_trips_through_the_store(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from custom_components.alpha_ems_manager.ems.outage.store import OutageConfigStore
+
+    selection = {
+        "outage_areas": ["kitchen"],
+        "outage_devices": ["dev1", "dev2"],
+        "outage_entities": ["switch.boiler"],
+    }
+    result = await _outage_form(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], selection
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    store = OutageConfigStore(hass, setup_integration.entry_id)
+    policy = await store.async_load()
+    assert {(t.kind, t.target_id) for t in policy.targets} == {
+        ("area", "kitchen"),
+        ("device", "dev1"),
+        ("device", "dev2"),
+        ("entity", "switch.boiler"),
+    }
+    assert all(not t.allowed_actions for t in policy.targets)
+
+    # Re-opening suggests the stored selection and keeps nothing as default.
+    result = await _outage_form(hass, setup_integration.entry_id)
+    suggested = {
+        str(m): (m.description or {}).get("suggested_value")
+        for m in result["data_schema"].schema
+    }
+    assert suggested == selection
+
+    # Deselecting everything clears the store again.
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    fresh = OutageConfigStore(hass, setup_integration.entry_id)
+    assert (await fresh.async_load()).targets == ()
