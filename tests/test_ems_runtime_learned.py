@@ -172,3 +172,21 @@ def test_record_issued_champion_uses_the_bucket_correction_once():
     assert coord._ems_issued_champion[_D0] == corrected  # never overwritten
     bare = SimpleNamespace(entry=coord.entry, ems_learned=coord.ems_learned)
     learned.record_issued_champion(bare, {_D0: 1.0}, _TZ)  # no attribute: no raise
+
+
+def test_exactly_min_scored_quarters_does_move_the_gate():
+    start = LearnedState(
+        extra={
+            challenger.GATE_KEY: {
+                "streak": 3,
+                "last_day": "2026-03-01",
+                "switched": False,
+            }
+        }
+    )
+    coord = _gate_coord(state=start)
+    _day(coord, 0, quarters=challenger.MIN_SCORED_STEPS)
+    _day(coord, 1, quarters=1)
+    gate = challenger.read_gate(coord.ems_learned)
+    assert gate["streak"] == 4 and gate["last_day"] == "2026-03-02"
+    assert len(coord.saves) == 1
