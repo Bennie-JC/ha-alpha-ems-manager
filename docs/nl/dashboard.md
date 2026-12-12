@@ -80,3 +80,27 @@ series:
       func: max
       duration: 1d
 ```
+
+## Volledig dashboardbestand
+
+[`docs/dashboards/alpha-ems.yaml`](../dashboards/alpha-ems.yaml) is een compleet dashboard met
+zes weergaven: **Now**, **Plan**, **Financial**, **Learning**, **Diagnostics** en **Plan
+(core cards only)**. Plak het in een dashboard in de ruwe configuratiemodus. Het gebruikt de
+standaard entiteit-id's van de integratie (`sensor.alpha_ems_...`); heb je entiteiten
+hernoemd, vervang dan de id's. Een test controleert dat elk entiteit-id in het bestand in de
+integratie bestaat.
+
+### Lijnconventie
+
+- **Gemeten** waarden zijn een dikke ononderbroken lijn.
+- **Voorspelde** waarden zijn een gestippelde lijn.
+- **Geplande** waarden (het batterijplan) zijn een doorschijnende vlakvulling.
+
+### Vereisten
+
+- Weergave 1 t/m 5 gebruiken `custom:apexcharts-card` voor grafieken met toekomstige data
+  (plan, prijzen). Installeer die apart, bijvoorbeeld via HACS.
+- Weergave 6 gebruikt alleen standaardkaarten en werkt dus zonder custom kaart.
+- De apexcharts-opties in het bestand zijn niet geverifieerd tegen een specifieke
+  kaartversie en het dashboard is niet getest in een draaiende Home Assistant. Rendert een
+  grafiek niet, raadpleeg dan de documentatie van de kaart zelf.
