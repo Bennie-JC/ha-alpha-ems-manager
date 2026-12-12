@@ -22,7 +22,7 @@ from .const import (
     SERVICE_TAKE_OVER,
 )
 from .contract_comparison import build_comparison
-from .ems.tariffs.registry import load_bundled
+from .ems_runtime.registry_notice import async_load_registry
 
 TAKE_OVER_SCHEMA = vol.Schema(
     {
@@ -91,7 +91,7 @@ async def _async_compare_contracts(call: ServiceCall) -> dict[str, Any]:
     """Return the neutral comparison report; reads only, writes nothing."""
     hass = call.hass
     coordinator = _resolve_coordinator(hass, call.data.get(ATTR_ENTRY_ID))
-    registry = await hass.async_add_executor_job(load_bundled)
+    registry = await async_load_registry(hass)
     return build_comparison(coordinator, registry, dt_util.now().date())
 
 

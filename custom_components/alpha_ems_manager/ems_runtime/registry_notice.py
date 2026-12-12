@@ -8,6 +8,8 @@ Opt-in: without a selected supplier nothing here does anything.
 
 from __future__ import annotations
 
+import logging
+from pathlib import Path
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -16,21 +18,60 @@ from homeassistant.util import dt as dt_util
 
 from ..const import DOMAIN
 from ..ems.tariffs.model import TariffRules
-from ..ems.tariffs.registry import Profile, Registry, load_bundled
+from ..ems.tariffs.registry import (
+    Profile,
+    Registry,
+    RegistryState,
+    load_effective,
+)
 from ..ems.tariffs.terms import Resolution, UserTerms, resolve
 
 ISSUE_ID = "supplier_profile_unconfirmed"
 _LAST_KEY = f"{DOMAIN}_registry_issue_state"
 
 
+_LOGGER = logging.getLogger(__name__)
+
+OVERRIDE_DIR = "alpha_ems_manager"
+OVERRIDE_FILE = "registry_override.json"
+
 _BUNDLED: Registry | None = None
+_STATE = RegistryState(source="none", reason="not_loaded")
+
+
+def registry_state() -> RegistryState:
+    """Which registry the integration uses and why (a reason code, no contents)."""
+    return _STATE
 
 
 async def async_prime_registry(hass: HomeAssistant) -> None:
-    """Load the bundled registry in the executor; the event loop never reads it."""
-    global _BUNDLED
-    if _BUNDLED is None:
-        _BUNDLED = await hass.async_add_executor_job(load_bundled)
+    """Load the effective registry in the executor; the event loop never reads it.
+
+    An optional local override replaces the bundled file when it passes the strict
+    validation. A corrupt bundled file is logged and leaves the cache empty, so
+    ``resolve_supplier`` returns ``None`` instead of setup failing.
+    """
+    global _BUNDLED, _STATE
+    if _BUNDLED is not None:
+        return
+    override = Path(hass.config.path(OVERRIDE_DIR, OVERRIDE_FILE))
+    try:
+        _BUNDLED, _STATE = await hass.async_add_executor_job(load_effective, override)
+    except (ValueError, OSError) as err:
+        _STATE = RegistryState(source="none", reason="bundled_unreadable")
+        _LOGGER.error("Bundled supplier registry is unreadable: %s", err)
+    else:
+        if _STATE.reason is not None:
+            _LOGGER.warning("Registry override ignored: %s", _STATE.reason)
+
+
+async def async_load_registry(hass: HomeAssistant) -> Registry:
+    """The effective registry for flows, services and diagnostics.
+
+    Raises ``OSError`` when no registry could be loaded at all.
+    """
+    await async_prime_registry(hass)
+    return _registry()
 
 
 def _registry() -> Registry:

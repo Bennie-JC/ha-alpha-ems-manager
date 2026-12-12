@@ -227,6 +227,8 @@ async def test_bundled_registry_is_never_read_inside_the_event_loop(monkeypatch)
         return real(self, *a, **kw)
 
     class _Hass:
+        config = SimpleNamespace(path=lambda *parts: str(Path("/nonexistent", *parts)))
+
         async def async_add_executor_job(self, func, *args):
             import asyncio
 
@@ -242,3 +244,122 @@ async def test_bundled_registry_is_never_read_inside_the_event_loop(monkeypatch)
     registry_notice._registry()
     await registry_notice.async_prime_registry(_Hass())
     assert len(reads) == 1  # cached
+
+
+class _ThreadHass:
+    """Hass double that runs executor jobs in a thread and records the path."""
+
+    def __init__(self, override: Path) -> None:
+        self.override = override
+        self.config = SimpleNamespace(path=self._path)
+
+    def _path(self, *parts: str) -> str:
+        assert parts == ("alpha_ems_manager", "registry_override.json")
+        return str(self.override)
+
+    async def async_add_executor_job(self, func, *args):
+        import asyncio
+
+        return await asyncio.to_thread(func, *args)
+
+
+def _override_doc() -> dict:
+    doc = json.loads(BUNDLED.read_text(encoding="utf-8"))
+    doc["data_version"] = 987654
+    return doc
+
+
+def _reset(monkeypatch) -> None:
+    monkeypatch.setattr(registry_notice, "_BUNDLED", None)
+    monkeypatch.setattr(
+        registry_notice, "_STATE", registry_notice.RegistryState("none", "x")
+    )
+
+
+async def test_valid_override_replaces_bundled_and_is_read_off_the_loop(
+    monkeypatch, tmp_path
+):
+    import threading
+
+    path = tmp_path / "registry_override.json"
+    path.write_text(json.dumps(_override_doc()), encoding="utf-8")
+    before = path.read_bytes()
+    loop_thread = threading.get_ident()
+    real = Path.read_text
+    reads: list[int] = []
+
+    def spy(self, *a, **kw):
+        if self.name == "registry_override.json":
+            reads.append(threading.get_ident())
+        return real(self, *a, **kw)
+
+    _reset(monkeypatch)
+    monkeypatch.setattr(Path, "read_text", spy)
+    hass = _ThreadHass(path)
+    registry = await registry_notice.async_load_registry(hass)
+    assert registry.data_version == 987654
+    assert registry_notice.registry_state() == registry_notice.RegistryState(
+        "override", None
+    )
+    assert len(reads) == 1 and reads[0] != loop_thread
+    assert path.read_bytes() == before  # only read, never written
+
+
+@pytest.mark.parametrize(
+    ("content", "reason"),
+    [
+        (None, "override_missing"),
+        ("{not json", "override_invalid"),
+        (b"\xff\xfe", "override_invalid"),
+        (json.dumps({"schema_version": 1}), "override_invalid"),
+        ("DIR", "override_unreadable"),
+    ],
+)
+async def test_bad_override_falls_back_to_bundled_with_a_reason(
+    monkeypatch, tmp_path, content, reason
+):
+    path = tmp_path / "registry_override.json"
+    if content == "DIR":
+        path.mkdir()
+    elif isinstance(content, bytes):
+        path.write_bytes(content)
+    elif content is not None:
+        path.write_text(content, encoding="utf-8")
+    _reset(monkeypatch)
+    registry = await registry_notice.async_load_registry(_ThreadHass(path))
+    assert registry.data_version != 987654
+    assert registry == load_registry(json.loads(BUNDLED.read_text(encoding="utf-8")))
+    assert registry_notice.registry_state() == registry_notice.RegistryState(
+        "bundled", reason
+    )
+
+
+async def test_schema_invalid_override_is_not_relaxed(monkeypatch, tmp_path):
+    doc = _override_doc()
+    doc["profiles"][0]["valid_from"] = "not-a-date"
+    path = tmp_path / "registry_override.json"
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    _reset(monkeypatch)
+    registry = await registry_notice.async_load_registry(_ThreadHass(path))
+    assert registry.data_version != 987654
+    assert registry_notice.registry_state().reason == "override_invalid"
+
+
+async def test_corrupt_bundled_does_not_raise_and_resolves_none(
+    monkeypatch, tmp_path, caplog
+):
+    bad = tmp_path / "bundled.json"
+    bad.write_text("{broken", encoding="utf-8")
+    monkeypatch.setattr(
+        "custom_components.alpha_ems_manager.ems.tariffs.registry.BUNDLED_PATH", bad
+    )
+    _reset(monkeypatch)
+    hass = _ThreadHass(tmp_path / "absent.json")
+    await registry_notice.async_prime_registry(hass)  # must not raise
+    assert registry_notice.registry_state() == registry_notice.RegistryState(
+        "none", "bundled_unreadable"
+    )
+    assert resolve_supplier(_cfg(supplier_id="zonneplan", contract_id="x")) is None
+    with pytest.raises(OSError, match="not loaded"):
+        await registry_notice.async_load_registry(hass)
+    assert "unreadable" in caplog.text
