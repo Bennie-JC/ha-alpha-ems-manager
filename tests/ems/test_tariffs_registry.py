@@ -8,6 +8,7 @@ import json
 import subprocess
 import sys
 from datetime import date
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -140,11 +141,18 @@ def test_bundled_loads_with_source_and_date_on_every_profile():
     for profile in reg.profiles:
         assert profile.source.url.startswith("https://")
         assert profile.source.retrieved_at >= date(2026, 12, 11)
-        assert profile.components
+        if profile.valid_from < date(2027, 1, 1):
+            assert profile.components
 
 
 def test_bundled_confirmed_only_with_official_site_source():
-    official = ("frankenergie.nl", "zonneplan.nl")
+    official = (
+        "frankenergie.nl",
+        "zonneplan.nl",
+        "tibber.com",
+        "anwb.nl",
+        "nextenergy.nl",
+    )
     for profile in load_bundled().profiles:
         if any(c.confirmed for c in profile.components):
             assert any(host in profile.source.url for host in official)
@@ -174,12 +182,14 @@ def test_bundled_zonneplan_values_are_feed_in_only():
     assert kinds["feed_in_bonus"].condition == "daytime_positive_price"
 
 
-def test_bundled_frank_2027_is_a_lower_bound_and_unconfirmed():
+def test_bundled_frank_2027_is_a_confirmed_lower_bound():
     reg = load_bundled()
     profile = profile_at(reg, "frank-energie", "dynamic", date(2027, 6, 1))
     kinds = {c.kind: c for c in profile.components}
     assert kinds["feed_in_markup"].value == 0.5
-    assert not kinds["feed_in_markup"].confirmed
+    assert kinds["feed_in_markup"].confirmed
+    assert "minimaal 50 procent" in kinds["feed_in_markup"].note
+    assert set(kinds) == {"feed_in_markup"}
     old = profile_at(reg, "frank-energie", "dynamic", date(2026, 6, 1))
     assert {c.kind: c for c in old.components}["feed_in_fee_per_kwh"].value == 0.0182
 
@@ -190,6 +200,7 @@ def test_bundled_other_suppliers_are_unconfirmed_without_a_fetched_source():
         p
         for p in reg.profiles
         if p.supplier_id in {"tibber", "anwb-energie", "nextenergy"}
+        and p.valid_from < date(2027, 1, 1)
     ]
     assert {p.supplier_id for p in others} == {"tibber", "anwb-energie", "nextenergy"}
     for profile in others:
@@ -232,3 +243,79 @@ def test_load_effective_falls_back_on_invalid_override(tmp_path):
     assert (state.source, state.reason) == ("bundled", "override_invalid")
     _, missing = load_effective(tmp_path / "absent.json")
     assert missing.reason == "override_missing"
+
+
+def test_every_supplier_profile_chain_is_continuous_and_open_ended():
+    reg = load_bundled()
+    by_supplier: dict[str, list] = {}
+    for profile in reg.profiles:
+        by_supplier.setdefault(profile.supplier_id, []).append(profile)
+    assert set(by_supplier) == {
+        "frank-energie",
+        "zonneplan",
+        "tibber",
+        "anwb-energie",
+        "nextenergy",
+    }
+    for supplier, profiles in by_supplier.items():
+        ordered = sorted(profiles, key=lambda p: p.valid_from)
+        for prev, cur in pairwise(ordered):
+            assert prev.valid_to == cur.valid_from, supplier
+        assert ordered[-1].valid_to is None, supplier
+        assert ordered[-1].valid_from == date(2027, 1, 1), supplier
+        assert profile_at(reg, supplier, "dynamic", date(2027, 6, 1)) is ordered[-1]
+
+
+def test_continuity_check_fails_when_a_2027_profile_is_removed():
+    reg = load_bundled()
+    kept = [
+        p
+        for p in reg.profiles
+        if not (p.supplier_id == "tibber" and p.valid_from == date(2027, 1, 1))
+    ]
+    tibber = sorted(
+        (p for p in kept if p.supplier_id == "tibber"), key=lambda p: p.valid_from
+    )
+    assert tibber[-1].valid_to is not None  # no longer open-ended
+    assert (
+        profile_at(
+            dataclasses.replace(reg, profiles=tuple(kept)),
+            "tibber",
+            "dynamic",
+            date(2027, 1, 1),
+        )
+        is None
+    )
+
+
+def test_bundled_2027_confirmed_components_only_carry_known_values():
+    reg = load_bundled()
+    got = {}
+    for supplier in (
+        "frank-energie",
+        "zonneplan",
+        "tibber",
+        "anwb-energie",
+        "nextenergy",
+    ):
+        profile = profile_at(reg, supplier, "dynamic", date(2027, 1, 1))
+        assert profile is not None
+        got[supplier] = {c.kind: c.value for c in profile.components}
+        # Unconfirmed components are left out, never stored as an amount.
+        assert all(c.confirmed for c in profile.components), supplier
+    assert got["frank-energie"] == {"feed_in_markup": 0.5}
+    assert got["zonneplan"] == {"feed_in_fee_per_kwh": 0.02, "feed_in_bonus": 0.1}
+    assert got["tibber"] == {
+        "purchase_markup": 0.018,
+        "fixed_monthly": 6.99,
+        "feed_in_fee_per_kwh": 0.0,
+    }
+    assert got["anwb-energie"] == {
+        "purchase_markup": 0.017,
+        "feed_in_fee_per_kwh": 0.0,
+    }
+    assert got["nextenergy"] == {"feed_in_fee_per_kwh": 0.0}
+
+
+def test_bundled_data_version_is_three():
+    assert load_bundled().data_version == 3
