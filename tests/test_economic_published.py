@@ -71,6 +71,8 @@ ECONOMIC_ATTRIBUTES = {
     "realised_kwh",
     "power_kw",
     "started_at",
+    "plan_source",
+    "basis",
 }
 CORE_ATTRIBUTES = {
     "unit_of_measurement",
@@ -167,7 +169,7 @@ async def test_the_state_is_one_of_the_six_declared_actions(
     assert "unit_of_measurement" not in attributes
 
 
-async def test_the_economic_entity_carries_exactly_eight_attributes(
+async def test_the_economic_entity_carries_exactly_thirteen_attributes(
     hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
 ) -> None:
     """The cap, asserted as a set rather than a count.
@@ -182,7 +184,7 @@ async def test_the_economic_entity_carries_exactly_eight_attributes(
     attributes = attributes_of(hass, ECONOMIC_ENTITY)
 
     assert set(attributes) - CORE_ATTRIBUTES == ECONOMIC_ATTRIBUTES
-    assert len(ECONOMIC_ATTRIBUTES) == 11
+    assert len(ECONOMIC_ATTRIBUTES) == 13
 
 
 async def test_the_capability_action_is_published_beside_the_desired_one(
