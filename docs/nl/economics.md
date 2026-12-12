@@ -381,6 +381,36 @@ Laat je "bevestigen" uit, dan blijft het profiel onbevestigd en wordt het niet t
 
 Voorbeeld (verzonnen waarden): een marktprijs van 0,10, een bevestigde opslag van 0,02 excl. btw en een energiebelasting van 0,09 geven een inkoopprijs van (0,10 + 0,02 + 0,09) x 1,21.
 
+## Tarieven bijwerken
+
+Tarieven veranderen. Dit hoofdstuk beschrijft hoe je ze zelf bijwerkt en wat de integratie doet bij ongeldige of onbevestigde gegevens. Er staan geen tariefbedragen in.
+
+**Het overschrijfbestand.** Zet een bestand met de naam `registry_override.json` in de map `<config>/alpha_ems_manager/` (naast je `configuration.yaml`; maak de map aan als die ontbreekt). Het is een JSON-document in hetzelfde formaat als het meegeleverde register: `schema_version` (het geheel getal 1), `data_version`, `generated_at` en een lijst `profiles`. Elk profiel heeft een `supplier_id`, een `contract_id`, een `version`, een `source` (url, retrieved_at, doc_date) en een lijst `components`, elk met een `kind`, een `value`, een `unit` en een vlag `confirmed`. Het bestand wordt gelezen als de integratie laadt; herlaad de integratie na een wijziging.
+
+**De geldigheidsdatum per tarief.** Elk profiel heeft een datum `valid_from` en optioneel een datum `valid_to` (exclusief; leeg betekent open). Een profiel geldt op dagen met `valid_from <= dag < valid_to`. Voor een nieuw tarief voeg je een nieuw profiel toe met een nieuwe `valid_from` en sluit je het oude af met `valid_to`. Geldigheidsperioden van dezelfde leverancier en hetzelfde contract mogen elkaar niet overlappen.
+
+**Validatie.** Het bestand wordt streng gecontroleerd: het moet leesbare JSON zijn, elk veld moet het juiste type hebben, getallen moeten eindig zijn, datums moeten ISO-datums zijn en `valid_to` moet na `valid_from` liggen. Eén fout maakt het hele bestand ongeldig; het wordt nooit half toegepast.
+
+**Terugvalvolgorde.** De integratie gebruikt, in deze volgorde:
+
+1. het overschrijfbestand, als het de validatie doorstaat;
+2. het register dat met de integratie wordt meegeleverd;
+3. niets: kan zelfs het meegeleverde bestand niet worden gelezen, dan staat het leveranciersspoor uit en veranderen de prijzen niet.
+
+Een ontbrekend overschrijfbestand is normaal en geen fout.
+
+**Ongeldige gegevens: reparatiemelding en diagnostiek.** Is het overschrijfbestand onleesbaar of ongeldig, dan valt de integratie terug op het meegeleverde register en toont Home Assistant de reparatiemelding `tariff_registry_invalid` met een redencode (bijvoorbeeld `override_invalid` of `override_unreadable`). De melding komt één keer per wijziging en verdwijnt vanzelf als het register weer geldig is. De diagnostiekdownload heeft een blok `tariff_registry` met de sleutels `source` (`override`, `bundled` of `none`), `valid`, `expired`, `reason`, `uncertain` en `any_uncertain`. Het blok bevat alleen redencodes, geen bestandsinhoud.
+
+**Geen netwerk bij het opstarten.** De integratie downloadt bij het opstarten nooit tariefgegevens. Zonder jouw actie leest ze alleen de twee lokale bestanden.
+
+**Optionele remote update.** De schakelaar `registry_remote_update` staat **standaard uit**. Pas als je hem aanzet, controleert de integratie het openbare register van dit project. Een gedownload bestand doorstaat dezelfde strenge validatie en wordt nooit toegepast zonder jouw bevestiging.
+
+**Belastingvermindering.** Wijkt je eigen belastingvermindering (heffingskorting) af van de meegeleverde waarde, stel die dan in bij de opties: `tax_reduction_eur_year` (EUR per jaar) en `tax_reduction_from` (een ISO-datum vanaf wanneer het geldt). Beide zijn standaard leeg; leeg betekent dat de meegeleverde waarde geldt. Alleen de contractvergelijking leest ze.
+
+**Status onbevestigd.** Een component die niet bevestigd is (`confirmed` false in het bestand, of geen officiële bron) is **onbevestigd**. De integratie verzint er nooit een bedrag voor en vult nooit stilzwijgend een 0 in. Het wordt niet toegepast tot je het bevestigt of je eigen waarde invult (zie de stap bevestigen of corrigeren hierboven), en de diagnostiek vermeldt het onder `uncertain`; `any_uncertain` is true zolang er minstens één zo'n component is. Zie prijzen die van een onzeker component afhangen als een schatting.
+
+---
+
 ---
 
 ## Verder lezen
