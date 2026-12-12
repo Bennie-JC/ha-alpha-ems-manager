@@ -98,6 +98,7 @@ from .const import (
     AUTHORITY_BASIS_ADMITTED_PLAN,
     AUTHORITY_BASIS_CARRIED_RUN,
     AUTHORITY_BASIS_NONE,
+    BALANCE_REGIME_STEADY_STATE,
     BATTERY_MAX_SOC_PERCENT,
     BATTERY_OWNER_EXTERNAL,
     BATTERY_OWNER_MANUAL,
@@ -8892,9 +8893,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # for the comparison to mean anything. Recorded in diagnostics only.
             return
 
-        # The persisted tally now counts eligible samples only, so the stored
-        # pass rate carries the same meaning as the in-memory one.
-        self.store.balance.record(sample.within_tolerance)
+        # The persisted tally counts eligible *steady-state* samples only: a
+        # sample taken right after a setpoint write or a large step says how the
+        # battery follows a command, not how well the identity closes, and must
+        # not drag the stored score (and so the forecast confidence) down. A run
+        # of transition samples therefore leaves the persisted score unchanged.
+        # The in-memory ``pass_rate`` above still counts every eligible sample.
+        if sample.regime == BALANCE_REGIME_STEADY_STATE:
+            self.store.balance.record(sample.within_tolerance)
 
         if sample.within_tolerance:
             self._log.clear(_BALANCE_LOG_MODERATE)

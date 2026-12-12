@@ -1384,6 +1384,12 @@ async def async_get_config_entry_diagnostics(
             ),
             "persisted_pass_rate": persisted_balance.score,
             "persisted_samples": persisted_balance.total_samples,
+            "persisted_pass_rate_basis": (
+                "steady-state samples only (not within the command-transition "
+                "window); feeds the confidence score. From this release the "
+                "stored score no longer counts transition samples, so its "
+                "history changes meaning"
+            ),
         },
         "storage": {
             "schema_version": STORAGE_VERSION,
