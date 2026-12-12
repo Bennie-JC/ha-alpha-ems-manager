@@ -79,3 +79,18 @@ def test_no_reserve_without_terminal_value() -> None:
     sol = solve_lp(imp, exp, load, pv, bat, 6.0, None)
     lowest = bat.capacity_kwh * bat.min_soc_frac
     assert sol.end_soc_kwh == pytest.approx(lowest, abs=MARGIN)
+
+
+def test_lp_buys_nothing_for_a_reserve_far_above_the_pack() -> None:
+    """The LP has no reserve input: a huge autonomy need forces no grid charge.
+
+    Flat prices, no sun, a full-day load of several packs: the only charging the
+    LP may do is to serve load, never to hold an unreachable reserve.
+    """
+    bat = battery()
+    imp = [0.30] * N
+    exp = [0.05] * N
+    load = [0.0] * N
+    pv = [0.0] * N
+    sol = solve_lp(imp, exp, load, pv, bat, 0.0, None)
+    assert sum(sol.charge_ac_kwh) == pytest.approx(0.0, abs=MARGIN)
