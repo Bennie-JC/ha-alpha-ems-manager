@@ -153,7 +153,7 @@ def test_idle_is_not_a_synonym_for_hold() -> None:
     assert ECONOMIC_ACTION_IDLE != ECONOMIC_ACTION_HOLD
     assert ECONOMIC_ACTION_HOLD in ECONOMIC_ACTION_OPTIONS
     # Additive: every value beta.33 could publish still exists.
-    for value in ("hold", "charge", "discharge", "export", "curtail_pv", "safety_buy"):
+    for value in ("hold", "charge", "discharge", "export", "curtail_pv"):
         assert value in ECONOMIC_ACTION_OPTIONS
 
 

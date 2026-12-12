@@ -181,12 +181,6 @@ op de pagina *Accuplanning*. De reden staat erbij: `REASON_MISSING_CAPACITY` of
 
 Er wordt bewust niet gegokt. Vul de waarden opnieuw in.
 
-### Last Campaign Result staat op `unknown` na een herstart
-
-Dat hoort zo. Die sensor wordt niet opgeslagen en staat na een herstart op `unknown` met
-`no_campaign_closed_yet`, tot de volgende campagne afloopt. Lees het niet als een campagne
-die is verdwenen.
-
 ### Na een herstart is de laadsessie gestopt
 
 Ook dat hoort zo. De voortgang binnen het lopende kwartier wordt niet opgeslagen, dus

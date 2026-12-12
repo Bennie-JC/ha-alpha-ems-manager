@@ -112,11 +112,11 @@ def _outcome(p):
 def test_failure_in_counting_is_swallowed_and_targets_are_identical():
     p = mixed_plan()
     with_stats = ems_runner.LiveSelector()
-    base = with_stats.select("ems_lp", _outcome(p), (), NOW)
+    base = with_stats.select("ems_lp", _outcome(p), NOW)
     assert with_stats.non_steerable is not None
     broken = ems_runner.LiveSelector()
     with patch.object(ems_runner, "count_non_steerable", side_effect=RuntimeError):
-        out = broken.select("ems_lp", _outcome(p), (), NOW)
+        out = broken.select("ems_lp", _outcome(p), NOW)
     assert broken.non_steerable is None
     assert out == base
     assert broken.source == with_stats.source == "lp"
@@ -125,7 +125,7 @@ def test_failure_in_counting_is_swallowed_and_targets_are_identical():
 def test_runner_diagnostics_block_after_select():
     selector = ems_runner.LiveSelector()
     selector.plan_limits = LIMITS
-    selector.select("ems_lp", _outcome(mixed_plan()), (), NOW)
+    selector.select("ems_lp", _outcome(mixed_plan()), NOW)
     runner = ems_runner.ShadowRunner()
     runner.last_outcome = _outcome(None)
     assert runner.diagnostics()["non_steerable"] is None

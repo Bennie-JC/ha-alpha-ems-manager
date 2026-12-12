@@ -447,9 +447,6 @@ async def test_discovery_makes_the_plan_pv_aware_end_to_end(
     assert trajectory.pv_aware is True
     assert "PV-aware" in trajectory._basis()
 
-    recommendation = hass.states.get("sensor.alpha_ems_battery_recommendation")
-    assert recommendation.attributes["pv_aware"] is True
-
 
 async def test_the_pv_blind_path_is_unchanged_when_the_forecast_is_off(
     hass: HomeAssistant, setup_integration: MockConfigEntry
@@ -464,9 +461,3 @@ async def test_the_pv_blind_path_is_unchanged_when_the_forecast_is_off(
     assert trajectory.forecast_pv_kwh == 0.0
     assert trajectory.pv_aware is False
     assert "no photovoltaic production term" in trajectory._basis()
-    assert (
-        hass.states.get("sensor.alpha_ems_battery_recommendation").attributes[
-            "pv_aware"
-        ]
-        is False
-    )

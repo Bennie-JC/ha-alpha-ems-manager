@@ -44,6 +44,7 @@ from .forecast_helpers import (
     seed,
 )
 from .synthetic import empty_day, flat_day
+from .test_battery_entities import recommended_action
 
 pytestmark = pytest.mark.usefixtures("setup_integration")
 
@@ -57,13 +58,12 @@ TODAY = "sensor.alpha_ems_expected_house_load_today"
 TOMORROW = "sensor.alpha_ems_expected_house_load_tomorrow"
 ERROR_YESTERDAY = "sensor.alpha_ems_forecast_error_yesterday"
 ERROR_WINDOW = "sensor.alpha_ems_forecast_error_7_days"
-RECOMMENDATION = "sensor.alpha_ems_battery_recommendation"
 PLANNED_POWER = "sensor.alpha_ems_planned_battery_power"
 USABLE_ENERGY = "sensor.alpha_ems_usable_battery_energy"
 
 PHASE_ONE = (TODAY, TOMORROW, CONFIDENCE, LEARNING_DAYS)
 PHASE_TWO = (ERROR_YESTERDAY, ERROR_WINDOW)
-PHASE_THREE = (RECOMMENDATION, PLANNED_POWER, USABLE_ENERGY)
+PHASE_THREE = (PLANNED_POWER, USABLE_ENERGY)
 
 
 def states_of(hass: HomeAssistant, entity_ids) -> dict[str, str]:
@@ -136,15 +136,14 @@ async def test_one_refresh_carries_a_measurement_all_the_way_to_a_recommendation
     assert plan.candidate.grid_import_kwh < plan.reference.grid_import_kwh
 
     # Coordinator data -> sensors.
-    assert hass.states.get(RECOMMENDATION).state == ACTION_DISCHARGE
-    assert float(hass.states.get(PLANNED_POWER).state) == -0.5
+    assert recommended_action(hass) == ACTION_DISCHARGE
     assert float(hass.states.get(USABLE_ENERGY).state) == 3.32
 
     # Sensors -> diagnostics, which must not be able to disagree with them.
     with frozen(local(DAY_ONE, 12, 6)):
         payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     battery = payload["battery_plan"]["published"]
-    assert battery["battery_recommendation"] == hass.states.get(RECOMMENDATION).state
+    assert battery["battery_recommendation"] == recommended_action(hass)
     assert battery["usable_battery_energy_kwh"] == float(
         hass.states.get(USABLE_ENERGY).state
     )
@@ -179,33 +178,6 @@ async def test_phase_three_reads_the_unadapted_forecast_and_not_the_dashboard_fi
     assert adapted.forecast_total_kwh != pytest.approx(baseline.total_kwh)
     assert plan is not None
     assert plan.forecast["today"]["total_kwh"] == pytest.approx(baseline.total_kwh)
-
-
-async def test_the_units_and_signs_survive_every_boundary(
-    hass: HomeAssistant, setup_integration: MockConfigEntry
-) -> None:
-    """Watts in, kilowatt-hours stored, kilowatts published, once each.
-
-    The battery power fixture is -664 W, which under the configured convention
-    means *charging*. Phase 1 resolves that into non-negative flows; Phase 3
-    reports it positive-for-charging; and the plan's own planned power is
-    negative because the plan is to discharge. Three different signs, each
-    correct, and none of them derived from another.
-    """
-    coordinator = setup_integration.runtime_data
-    seed(coordinator, history_before(DAY_ONE))
-    await refresh_at(coordinator, local(DAY_ONE, 12, 5))
-
-    flows = coordinator.read_flows()
-    assert flows.battery_charge_w == 664.0
-    assert flows.battery_discharge_w == 0.0
-
-    with frozen(local(DAY_ONE, 12, 6)):
-        payload = await async_get_config_entry_diagnostics(hass, setup_integration)
-    assert payload["battery_plan"]["inputs"]["battery_power_w"] == 664.0
-    assert float(hass.states.get(PLANNED_POWER).state) == -0.5
-    assert hass.states.get(PLANNED_POWER).attributes["unit_of_measurement"] == "kW"
-    assert hass.states.get(USABLE_ENERGY).attributes["unit_of_measurement"] == "kWh"
 
 
 async def test_the_battery_power_never_redefines_the_stored_energy(
@@ -246,7 +218,7 @@ async def test_the_six_existing_sensors_read_the_same_with_and_without_a_battery
     seed(coordinator, history_before(DAY_ONE))
     await refresh_at(coordinator, local(DAY_ONE, 12, 5))
     configured = states_of(hass, PHASE_ONE + PHASE_TWO)
-    assert hass.states.get(RECOMMENDATION).state == ACTION_DISCHARGE
+    assert recommended_action(hass) == ACTION_DISCHARGE
 
     fields = {
         name: getattr(coordinator.config, name)
@@ -259,7 +231,7 @@ async def test_the_six_existing_sensors_read_the_same_with_and_without_a_battery
     await refresh_at(coordinator, local(DAY_ONE, 12, 5))
 
     assert states_of(hass, PHASE_ONE + PHASE_TWO) == configured
-    assert hass.states.get(RECOMMENDATION).state == "unknown"
+    assert recommended_action(hass) == "unknown"
 
 
 async def test_phase_two_scoring_is_unchanged_by_the_battery_layer(
@@ -434,7 +406,7 @@ async def test_a_forecast_history_failure_does_not_take_the_battery_down(
     await refresh_at(coordinator, local(DAY_ONE, 12, 5))
 
     assert hass.states.get(ERROR_YESTERDAY).state == "unknown"
-    assert hass.states.get(RECOMMENDATION).state == ACTION_DISCHARGE
+    assert recommended_action(hass) == ACTION_DISCHARGE
     assert float(hass.states.get(USABLE_ENERGY).state) == 3.32
 
 

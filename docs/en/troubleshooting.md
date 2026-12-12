@@ -176,12 +176,6 @@ A hardware fact is missing. Usually the capacity or a power limit was cleared on
 
 Nothing is guessed. Enter the values again.
 
-### Last Campaign Result is `unknown` after a restart
-
-That is expected. The sensor is not persisted and reads `unknown` with
-`no_campaign_closed_yet` after a restart, until the next campaign ends. Do not read it as a
-campaign that disappeared.
-
 ### The charge stopped after a restart
 
 Also expected. Progress inside the open quarter is not persisted, so continuing would be

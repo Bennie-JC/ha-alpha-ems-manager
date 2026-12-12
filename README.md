@@ -245,8 +245,6 @@ Alpha EMS maakt 17 sensoren en één keuze-entiteit aan. De belangrijkste:
 |---|---|
 | **Economic Action** | Wat er op dit moment economisch gebeurt |
 | **Next Planned Action** | Wat er hierna gepland staat, met tijdstippen |
-| **Current Campaign** | De actie die nu loopt |
-| **Last Campaign Result** | Hoe de vorige actie is afgelopen |
 | **Economic Value** | Wat het plan en de dag economisch opleveren |
 | **Battery Return** | Hoeveel van je batterij-investering is terugverdiend |
 | **Control Mode** | Off, Shadow of Live |

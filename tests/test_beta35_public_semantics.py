@@ -24,10 +24,8 @@ from homeassistant.core import HomeAssistant
 
 from custom_components.alpha_ems_manager.const import (
     CONTROL_MODE_SHADOW,
-    ECONOMIC_ACTION_CHARGE,
     ECONOMIC_ACTION_EXPORT,
     ECONOMIC_ACTION_IDLE,
-    ECONOMIC_ACTION_SAFETY_BUY,
     EXECUTION_INTENT_NET_EXPORT,
     OWNERSHIP_OWNED,
     OWNERSHIP_UNPROVEN,
@@ -35,8 +33,6 @@ from custom_components.alpha_ems_manager.const import (
 from custom_components.alpha_ems_manager.sensor import (
     _economic_action_attributes,
     _economic_action_value,
-    _next_planned_action_attributes,
-    _next_planned_action_value,
     _next_planned_run,
 )
 
@@ -201,64 +197,3 @@ def test_a_run_beginning_at_the_head_is_the_next_planned_action() -> None:
     # The beta.34 reading, kept so the difference is visible rather than asserted.
     assert plan.upcoming_run is not None
     assert plan.upcoming_run.start_index == after[0].start_index
-
-
-def test_next_planned_action_reports_the_earliest_run_at_or_after_the_head() -> None:
-    """The nearest un-started campaign wins, whatever its direction.
-
-    The observed misreport was ``charge`` while a Sell stood at the head, so the
-    ordering is asserted directly rather than the one symptom.
-    """
-    from .beta34_shape import solve_at
-
-    outcome = solve_at(head=36, end=96, stored=5.0).outcome
-    plan = outcome.desired
-    head = plan.intervals[0].index
-    ahead = [run for run in plan.runs if run.start_index >= head]
-    if not ahead:
-        pytest.skip("this shape plans nothing ahead")
-
-    run, _target = _next_planned_run(_Surface(outcome))
-    assert run is not None
-    assert run.start_index == min(entry.start_index for entry in ahead)
-    assert _next_planned_action_value(_Surface(outcome)) in {
-        ECONOMIC_ACTION_CHARGE,
-        ECONOMIC_ACTION_EXPORT,
-        ECONOMIC_ACTION_SAFETY_BUY,
-    }
-
-
-async def test_next_planned_action_advances_past_the_campaign_once_it_starts(
-    hass: HomeAssistant,
-    config_data: dict,
-    source_entities: None,
-    frank,
-    live_surface: LiveSurface,
-    monkeypatch,
-) -> None:
-    """ "Next" may never mean "now".
-
-    Once a campaign starts, its remaining rows can still appear in the plan.
-    Naming them would make the two entities describe the same thing in different
-    tenses. Excluded by campaign identity rather than by index, because the
-    identity is what survives the head advancing past the executing rows.
-
-    *Mutation: drop the campaign-identity exclusion in ``_next_planned_run`` and
-    the entity starts announcing the sale it is already making.*
-    """
-    coordinator = await start_the_campaign(
-        hass, config_data, frank, live_surface, monkeypatch
-    )
-    await step_once(hass, coordinator, live_surface, **step_clock(1))
-
-    assert _economic_action_value(coordinator) == ECONOMIC_ACTION_EXPORT
-    run, target = _next_planned_run(coordinator)
-    assert target.get("campaign_id") != CAMPAIGN_ID
-    if run is None:
-        assert _next_planned_action_value(coordinator) == ECONOMIC_ACTION_IDLE
-        return
-    attributes = _next_planned_action_attributes(coordinator)
-    assert attributes["campaign_id"] != CAMPAIGN_ID
-    # Full instants, so a bare ``19:45-20:30`` can never again mean tomorrow.
-    starts_at = attributes["starts_at"]
-    assert starts_at is None or "T" in starts_at

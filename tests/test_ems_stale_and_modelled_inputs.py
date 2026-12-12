@@ -20,7 +20,7 @@ from custom_components.alpha_ems_manager.ems_bridge import (
     BridgeSnapshot,
     snapshot_from_coordinator,
 )
-from tests.test_ems_live_steering import CHARGING, LEGACY, NOW, _outcome, _step
+from tests.test_ems_live_steering import CHARGING, NOW, _outcome, _step
 
 FIRST = ems_runner._quarter_floor(NOW.astimezone(UTC))
 NEW_REASONS = ("stale_prices", "stale_pv_forecast", "modelled_prices_only")
@@ -40,7 +40,7 @@ def _guard(
 
 def _select(guard, outcome=CHARGING, steering=STEERING_EMS_LP):
     selector = ems_runner.LiveSelector()
-    out = selector.select(steering, outcome, LEGACY, NOW, guard=guard)
+    out = selector.select(steering, outcome, NOW, guard=guard)
     return selector, out
 
 
