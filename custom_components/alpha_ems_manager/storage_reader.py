@@ -1,13 +1,15 @@
 """Reader adapter: the one place that knows which storage layout is live.
 
 The new layout (S1 quarter partitions, S2 daily rows) is active only for a
-migration marker that is ``verified`` and not ``failed``. Nothing sets that
-marker in beta.60, so every reader keeps using the old ``LearningStore``.
+migration marker that is ``verified`` and not ``failed``. Setup loads
+the marker onto the coordinator; until the new stores are attached every reader
+keeps using the old ``LearningStore``.
 Internal: no option, no config field, no write site, no service caller.
 
 Where the in-memory copies live on the coordinator:
 
-* ``storage_marker``: the migration marker document (absent = no migration);
+* ``storage_marker``: the migration marker document (None = no migration),
+  loaded at setup;
 * ``quarter_store``: the ``EmsQuarterStore`` holding the S1 partitions;
 * ``daily_rows``: optional S2 rows ``{day: row}``; ``bf`` and ``ov`` are merged
   back into the day record so the record equals the old one.
@@ -26,7 +28,12 @@ _FALLBACK_TZ = "UTC"
 
 
 def new_layout_active(coord: Any) -> bool:
-    """True only for a verified, not failed marker; anything else is False."""
+    """True only for a verified, not failed marker and attached new stores.
+
+    A marker alone never switches reads: ``quarter_store`` must be attached too.
+    """
+    if getattr(coord, "quarter_store", None) is None:
+        return False
     marker = getattr(coord, "storage_marker", None)
     return is_verified(marker) and not is_failed(marker)
 

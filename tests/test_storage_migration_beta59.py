@@ -527,3 +527,23 @@ async def test_10_optimizer_input_from_s1_equals_input_from_learned_days(
     old_series = {d: m for d, m in old_series.items() if d in new_series}
     assert len(new_series) > 300
     assert _bits(_optimizer_input(new_series)) == _bits(_optimizer_input(old_series))
+
+
+@pytest.mark.parametrize("doc", [None, [], "x", 3])
+async def test_async_load_marker_returns_none_for_a_missing_or_non_dict_doc(
+    hass: HomeAssistant, doc
+) -> None:
+    with patch.object(sm.Store, "async_load", return_value=doc):
+        assert await sm.async_load_marker(hass, ENTRY) is None
+
+
+async def test_async_load_marker_returns_the_dict_and_writes_nothing(
+    hass: HomeAssistant,
+) -> None:
+    marker = {"state": "running", "steps": ["s1"]}
+    with (
+        patch.object(sm.Store, "async_load", return_value=marker),
+        patch.object(sm.Store, "async_save") as save,
+    ):
+        assert await sm.async_load_marker(hass, ENTRY) == marker
+    save.assert_not_called()

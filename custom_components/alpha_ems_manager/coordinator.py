@@ -1931,6 +1931,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.ems_store: EmsLearnedStore | None = None
         self.ev_write_store: EvWriteStore | None = None
         self.ems_learned: LearnedState = LearnedState()
+        #: Migration marker document, loaded read-only at setup (None = none).
+        self.storage_marker: dict[str, Any] | None = None
         # Legacy baseline P50 per quarter start (UTC) as issued; lets a closed
         # quarter teach the EMS-NG load learner. Lost on restart, never guessed.
         self._ems_issued_load: dict[datetime, float] = {}

@@ -190,6 +190,14 @@ def _marker_store(hass: HomeAssistant, entry_id: str) -> Store:
     )
 
 
+async def async_load_marker(
+    hass: HomeAssistant, entry_id: str
+) -> dict[str, Any] | None:
+    """Return the stored migration marker, or None. Read-only: writes nothing."""
+    marker = await _marker_store(hass, entry_id).async_load()
+    return marker if isinstance(marker, dict) else None
+
+
 async def _async_save_marker(
     hass: HomeAssistant, entry_id: str, marker: dict[str, Any]
 ) -> None:
