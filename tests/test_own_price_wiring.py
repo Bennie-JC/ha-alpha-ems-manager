@@ -136,14 +136,20 @@ async def test_refresh_updates_forecasts_saves_and_rearms() -> None:
     assert when.astimezone(MARKET_TZ).date() == TOMORROW
 
 
-def test_option_off_arms_nothing() -> None:
-    c = _coordinator()
-    assert c.price_store is None and c.price_service is None
-    src = AlphaEmsCoordinator.async_start
-    import inspect
-
-    text = inspect.getsource(src)
-    assert "if self.price_service is not None:" in text
+def test_timer_arms_only_with_a_service() -> None:
+    """Prove arming happens when on, then that nothing arms when off."""
+    on = _coordinator(_FakeStore(), _FakeService(_FakeStore()))
+    when = datetime(2026, 6, 10, 9, 0, tzinfo=UTC)
     with patch.object(coord_mod, "async_track_point_in_utc_time") as track:
-        c._cancel_own_price_timer()
+        on._arm_own_price_timer(when)
+    track.assert_called_once()
+    assert on._own_price_unsub is track.return_value
+
+    off = _coordinator()
+    entry = MagicMock()
+    off.entry = entry
+    with patch.object(coord_mod, "async_track_point_in_utc_time") as track:
+        off._cancel_own_price_timer()
+        assert off._with_own_prices({}, when, TODAY, MARKET_TZ) == {}
     track.assert_not_called()
+    assert off._own_price_unsub is None
