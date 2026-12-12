@@ -26,7 +26,13 @@ from ..ems.tariffs.registry import (
     RegistryState,
     load_effective,
 )
-from ..ems.tariffs.terms import Resolution, UserTerms, resolve
+from ..ems.tariffs.terms import (
+    Resolution,
+    UserTerms,
+    resolve,
+    uncertain_terms,
+    unconfirmed_kinds,
+)
 
 ISSUE_ID = "supplier_profile_unconfirmed"
 _LAST_KEY = f"{DOMAIN}_registry_issue_state"
@@ -116,6 +122,10 @@ class ProfileTerms:
     feed_in_compensation: float = 0.0
     feed_in_fee_per_kwh: float = 0.0
     feed_in_fee_fixed_month_eur: float = 0.0
+    unconfirmed: tuple[str, ...] = ()
+    # Kinds of the components skipped because they are unconfirmed. They add
+    # nothing to the values above (no amount is invented); this makes the skip
+    # visible.
 
 
 def profile_terms_excl_vat(profile: Profile) -> ProfileTerms:
@@ -140,7 +150,7 @@ def profile_terms_excl_vat(profile: Profile) -> ProfileTerms:
             fee += comp.value
         elif comp.kind == "feed_in_fee_fixed_month":
             fixed += comp.value
-    return ProfileTerms(margin, compensation, fee, fixed)
+    return ProfileTerms(margin, compensation, fee, fixed, unconfirmed_kinds(profile))
 
 
 def _state_invalid(state: RegistryState) -> bool:
@@ -159,6 +169,7 @@ def registry_health(cfg: Any, today: date) -> dict[str, Any]:
     """Diagnostics block: source, valid, expired and a reason code (no contents)."""
     state = _STATE
     profile = None
+    resolution = None
     supplier = getattr(cfg, "supplier_id", "") or ""
     contract = getattr(cfg, "contract_id", "") or ""
     if supplier and contract and _BUNDLED is not None:
@@ -178,11 +189,14 @@ def registry_health(cfg: Any, today: date) -> dict[str, Any]:
         and profile.valid_to is not None
         and profile.valid_to <= today
     )
+    uncertain = uncertain_terms(resolution, local_date=today)
     return {
         "source": state.source,
         "valid": not _state_invalid(state),
         "expired": bool(expired),
         "reason": state.reason,
+        "uncertain": list(uncertain),
+        "any_uncertain": bool(uncertain),
     }
 
 
