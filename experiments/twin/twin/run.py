@@ -26,10 +26,10 @@ from .tariff import TariffParams
 REPO_ROOT = Path(__file__).resolve().parents[3]
 STRATEGY_NAMES = (
     "no_battery", "self_consumption", "rbc_price_threshold", "mpc_lp", "mpc_milp", "perfect_foresight_lp",
-    "current_integration", "ems_lp",
+    "ems_lp",
 )
 NEAR_UPPER_BOUND = "near-upper-bound"
-DEFAULT_STRATEGIES = STRATEGY_NAMES[:6]  # current_integration is opt-in (slow)
+DEFAULT_STRATEGIES = STRATEGY_NAMES[:6]
 
 
 def pf_binary(args) -> bool:
@@ -94,10 +94,6 @@ def build_strategy(name, frame, tariff, battery, args):
         from .strategies import EmsLP
 
         return EmsLP(battery, tariff, terminal_frac=args.terminal_frac)
-    if name == "current_integration":
-        from .strategies import current_dp
-
-        return current_dp.from_args(args)
     raise SystemExit(f"unknown strategy {name!r}; choose from {', '.join(STRATEGY_NAMES)}")
 
 
@@ -208,9 +204,6 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--pf-eff-mode", default="top", choices=["top", "bands"], help="perfect_foresight_lp efficiency model: constant top-band efficiency, or the power bands (MILP; implies binaries)")
     ap.add_argument("--pf-bound-gap", type=float, default=1e-9, help="MILP relative gap of perfect_foresight_lp with --pf-eff-mode bands")
     ap.add_argument("--window", help="START:END dates (inclusive) to cut out of the frame, e.g. 2025-01-13:2025-01-19")
-    from .strategies import current_dp
-
-    current_dp.add_cli_args(ap)
     return ap
 
 

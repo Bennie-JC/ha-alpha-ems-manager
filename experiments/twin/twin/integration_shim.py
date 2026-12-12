@@ -6,7 +6,7 @@ which pulls in ``homeassistant``. Approach (a), chosen over installing
 
 1. register a bare stub package ``custom_components`` and
    ``custom_components.alpha_ems_manager`` in ``sys.modules`` whose ``__path__`` points at
-   the real directory, so the real submodules (``economic``, ``battery``, ``simulation``,
+   the real directory, so the real submodules (``battery``, ``simulation``,
    ``reserve``, ``const``, ``storage``) load WITHOUT executing ``__init__.py``;
 2. only when ``homeassistant`` is really not importable, stub the two names that
    ``storage.py`` (imported by ``simulation.py``) needs and never uses on our code path:
@@ -75,7 +75,6 @@ def load():
     if "custom_components" not in sys.modules:
         _stub("custom_components", [str(root)])
     pkg = _stub(PACKAGE, [str(pkg_dir)], _twin_shim=True)
-    importlib.import_module(f"{PACKAGE}.economic")
     importlib.import_module(f"{PACKAGE}.reserve")
     importlib.import_module(f"{PACKAGE}.simulation")
     return pkg
