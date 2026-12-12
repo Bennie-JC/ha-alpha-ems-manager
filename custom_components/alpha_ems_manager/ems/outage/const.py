@@ -30,6 +30,7 @@ CONF_OUTAGE_SOLAR_CREDIT: Final = "outage_solar_credit"
 CONF_OUTAGE_PROTECTED_EXTRA: Final = "outage_protected_extra"
 CONF_OUTAGE_NETWORK_ALLOW_LIST: Final = "outage_network_allow_list"
 CONF_OUTAGE_VITAL_DEVICES: Final = "outage_vital_devices"
+CONF_OUTAGE_STALENESS_S: Final = "outage_staleness_s"
 
 # --- Modes -----------------------------------------------------------------
 OUTAGE_MODE_NORMAL: Final = "normal"
@@ -76,6 +77,7 @@ OUTAGE_BALANCE_PROFILES: Final = (
 )
 
 # --- Defaults (tunable, unconfirmed starting values) -----------------------
+OUTAGE_STALENESS_S: Final = 120
 DEFAULTS: Final[MappingProxyType[str, Any]] = MappingProxyType(
     {
         CONF_OUTAGE_SHADOW_MODE: True,
@@ -90,6 +92,7 @@ DEFAULTS: Final[MappingProxyType[str, Any]] = MappingProxyType(
         CONF_OUTAGE_MIN_DWELL_MINUTES: 20,
         CONF_OUTAGE_STEP_UP_MINUTES: 60,
         CONF_OUTAGE_SOLAR_CREDIT: 0.0,
+        CONF_OUTAGE_STALENESS_S: OUTAGE_STALENESS_S,
     }
 )
 
