@@ -169,3 +169,71 @@ def test_exactly_one_service_call_site_with_literals():
         a.value if isinstance(a, ast.Constant) else None for a in calls[0].args[:2]
     ]
     assert names == ["water_heater", "set_temperature"]
+
+
+# --- runner call site -------------------------------------------------------
+
+from types import SimpleNamespace  # noqa: E402
+
+from custom_components.alpha_ems_manager import ems_runner  # noqa: E402
+from custom_components.alpha_ems_manager.ems.execution.ownership import (  # noqa: E402
+    OwnershipState,
+)
+
+
+def _cycle(*, options=OPTIONS, mode=CONTROL_MODE_ACTIVE, kw=2.0, runner=None):
+    runner = runner or ems_runner.ShadowRunner()
+    hass = _hass()
+    coord = SimpleNamespace(
+        hass=hass,
+        control_mode=mode,
+        entry=SimpleNamespace(data={}, options=options),
+    )
+    inputs = SimpleNamespace(boiler=SimpleNamespace(t_min_c=45.0, t_max_c=60.0))
+    outcome = SimpleNamespace(
+        status="ok", plan=SimpleNamespace(loads={"boiler_buffer": [kw, kw]})
+    )
+    asyncio.run(runner._write_boiler(coord, NOW, inputs, outcome))
+    return runner, hass
+
+
+def test_runner_gate_closed_calls_no_service():
+    _, hass = _cycle()
+    hass.services.async_call.assert_not_called()
+
+
+def test_runner_writes_once_then_unchanged(released):
+    runner, hass = _cycle()
+    hass.services.async_call.assert_awaited_once()
+    assert hass.services.async_call.await_args.args[2]["temperature"] == 60.0
+    assert runner.boiler_write.last_result.status == WRITTEN
+    _, hass2 = _cycle(runner=runner)
+    hass2.services.async_call.assert_not_called()
+    assert runner.boiler_write.last_result.status == UNCHANGED
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"mode": "shadow"},
+        {"options": {"boiler_control_enabled": True}},
+    ],
+)
+def test_runner_blocked_inputs_write_nothing(released, kwargs):
+    _, hass = _cycle(**kwargs)
+    hass.services.async_call.assert_not_called()
+
+
+def test_runner_open_yield_window_writes_nothing(released):
+    runner = ems_runner.ShadowRunner()
+    runner.boiler_ownership = OwnershipState(yield_until=NOW + timedelta(hours=1))
+    _, hass = _cycle(runner=runner)
+    hass.services.async_call.assert_not_called()
+    assert runner.boiler_write.last_result.status == YIELD
+
+
+def test_runner_exception_does_not_break_cycle(released):
+    runner = ems_runner.ShadowRunner()
+    coord = SimpleNamespace(hass=None, control_mode=None, entry=None)
+    inputs = SimpleNamespace(boiler=SimpleNamespace(t_min_c=45.0, t_max_c=60.0))
+    asyncio.run(runner._write_boiler(coord, NOW, inputs, None))

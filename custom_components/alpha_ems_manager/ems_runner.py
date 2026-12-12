@@ -18,6 +18,7 @@ from typing import Any
 
 import numpy as np
 
+from .boiler_write import BoilerWriteState, async_write_boiler_setpoint
 from .const import (
     AIRCO_DEFAULT_START_TEMP_C,
     AIRCO_LEARNED_A_MAX,
@@ -66,9 +67,11 @@ from .const import (
     MIN_BOILER_VOLUME_L,
 )
 from .easee_write import EvWriteState, async_write_ev_limit
+from .ems.execution.boiler import BoilerIntent, boiler_intent
 from .ems.execution.capability import ActuatorCapability
 from .ems.execution.ev import EvIntent, ev_intent
 from .ems.execution.executability import PlanLimits
+from .ems.execution.ownership import OwnershipState, decide
 from .ems.execution.steerability import NonSteerableStats, count_non_steerable
 from .ems.execution.steering import Steering, parse_steering
 from .ems.execution.translate import (
@@ -1750,6 +1753,10 @@ class ShadowRunner:
     #: Last-written charger limit and the result of the last write attempt.
     ev_write: EvWriteState = field(default_factory=EvWriteState)
     ev_plan_start: datetime | None = None
+    #: Last-written boiler setpoint, the yield window (memory only) and intent.
+    boiler_write: BoilerWriteState = field(default_factory=BoilerWriteState)
+    boiler_ownership: OwnershipState = field(default_factory=OwnershipState)
+    _boiler_intent: BoilerIntent | None = None
 
     async def async_run(
         self, coordinator: Any, now: datetime, view: RefreshView
@@ -1827,6 +1834,7 @@ class ShadowRunner:
                 _LOGGER.debug("Plan-execution plan failed", exc_info=True)
         self._record_ev_shadow(coordinator, now, outcome)
         await self._write_ev(coordinator)
+        await self._write_boiler(coordinator, now, inputs, outcome)
         if outcome.status == STATUS_OK and outcome.plan is not None:
             self._record_ev_week(inputs, outcome.plan, snapshot.prices_start or now)
         return outcome
@@ -2056,6 +2064,66 @@ class ShadowRunner:
             _LOGGER.debug("EV write failed", exc_info=True)
         if before != (self.ev_write.last_written, self.ev_write.written_at):
             await self._persist_ev_write(coordinator)
+
+    def _boiler_intent_for(
+        self, now: datetime, outcome: Any, inputs: Any
+    ) -> BoilerIntent | None:
+        """Intent for this quarter from the fresh plan's boiler row, or None."""
+        boiler = getattr(inputs, "boiler", None)
+        plan = getattr(outcome, "plan", None)
+        loads = getattr(plan, "loads", None)
+        if (
+            boiler is None
+            or getattr(outcome, "status", None) != STATUS_OK
+            or not isinstance(loads, Mapping)
+            or "boiler_buffer" not in loads
+            or not len(loads["boiler_buffer"])
+        ):
+            return None
+        intent = boiler_intent(
+            float(loads["boiler_buffer"][0]),
+            self._boiler_intent,
+            now=now,
+            low_c=boiler.t_min_c,
+            high_c=boiler.t_max_c,
+        )
+        self._boiler_intent = intent
+        return intent
+
+    async def _write_boiler(
+        self, coordinator: Any, now: datetime, inputs: Any, outcome: Any
+    ) -> None:
+        """Pass the boiler intent to the gated write path; never raises.
+
+        The asset trajectory is not part of the outcome, so ``check_boiler`` is
+        not run and no violations are passed. There is no boiler read-back, so
+        a yield happens only while a yield window is open.
+        """
+        try:
+            boiler = getattr(inputs, "boiler", None)
+            if boiler is None:
+                return
+            intent = self._boiler_intent_for(now, outcome, inputs)
+            decision, self.boiler_ownership = decide(
+                self.boiler_ownership,
+                self.boiler_write.last_written_c,
+                None,
+                now,
+                tolerance=0.5,
+            )
+            await async_write_boiler_setpoint(
+                coordinator.hass,
+                None if intent is None else intent.setpoint_c,
+                ev_options(coordinator),
+                control_mode=coordinator.control_mode,
+                ownership=decision,
+                state=self.boiler_write,
+                now=now,
+                base_c=boiler.t_min_c,
+                violations=(),
+            )
+        except Exception:
+            _LOGGER.debug("Boiler write failed", exc_info=True)
 
     async def _persist_ev_write(self, coordinator: Any) -> None:
         """Store the last written limit so a restart can still clear it."""
