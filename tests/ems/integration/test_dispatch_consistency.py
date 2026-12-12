@@ -19,10 +19,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     plan_dispatch_arm,
     plan_dispatch_power,
 )
-from custom_components.alpha_ems_manager.const import (
-    ALPHAESS_EXTENDED_DISPATCH_AVAILABLE,  # noqa: F401  (documents the flag)
-    EXECUTION_INTENT_GRID_CHARGE,
-)
+from custom_components.alpha_ems_manager.const import EXECUTION_INTENT_GRID_CHARGE
 from custom_components.alpha_ems_manager.ems.execution import translate as t
 from custom_components.alpha_ems_manager.ems.execution.capability import (
     UNCOMMANDABLE_ACTIONS,
@@ -110,7 +107,7 @@ def _steps_for(row):
 
 
 def test_plan_has_no_simultaneous_battery_and_clean_transitions(plan):
-    assert plan.status == "optimal"
+    assert plan.status == "Optimal"
     assert t.simultaneous_battery_reason(plan) is None
     rows = _rows(plan)
     assert len(rows) == len(plan.steps) == QUARTERS
@@ -122,7 +119,7 @@ def test_every_row_is_dispatched_or_refused_with_a_named_reason(plan):
     rows = _rows(plan)
     seen_charge = False
     for row in rows:
-        decision, choice, steps = _steps_for(row)
+        _, choice, steps = _steps_for(row)
         if row.not_executable is not None:
             # Refused rows carry a reason; never an empty or unnamed one.
             assert row.not_executable
@@ -131,13 +128,11 @@ def test_every_row_is_dispatched_or_refused_with_a_named_reason(plan):
             seen_charge = True
             assert choice.mode is not None and choice.reason
             assert steps, "an executable charge row must produce steps"
+            # Executable or not, the steps are either allowed or refused by name.
+            refusal = dispatch_refusal(EXECUTION_INTENT_GRID_CHARGE, steps)
             if choice.executable:
-                assert dispatch_refusal(EXECUTION_INTENT_GRID_CHARGE, steps) is None
+                assert refusal is None
             else:
-                assert dispatch_refusal(EXECUTION_INTENT_GRID_CHARGE, steps) in (
-                    None,
-                    dispatch_refusal(EXECUTION_INTENT_GRID_CHARGE, steps),
-                )
                 assert choice.reason
         else:
             # Non-charge rows are never mapped to a mode, and carry a reason.
@@ -168,7 +163,7 @@ def test_no_pair_b_charge_and_discharge_in_one_row(plan):
     from dataclasses import replace
 
     bad = replace(plan.steps[0], charge_ac_kwh=1.0, discharge_ac_kwh=1.0)
-    bad_plan = replace(plan, steps=(bad,) + plan.steps[1:])
+    bad_plan = replace(plan, steps=(bad, *plan.steps[1:]))
     assert t.simultaneous_battery_reason(bad_plan) == t.SIMULTANEOUS_BATTERY
     assert _rows(bad_plan)[0].not_executable == t.SIMULTANEOUS_BATTERY
 
@@ -219,7 +214,7 @@ def _snapshot(pv_enabled):
     return _gate_snapshot(dispatch_pv_enabled=pv_enabled)
 
 
-@pytest.mark.parametrize("readback, command", [(True, True), (False, False)])
+@pytest.mark.parametrize(("readback", "command"), [(True, True), (False, False)])
 def test_gate_is_open_when_pv_readback_matches_last_command(
     monkeypatch, readback, command
 ):
@@ -230,7 +225,7 @@ def test_gate_is_open_when_pv_readback_matches_last_command(
     ) == adapter.GateResult(True, "open")
 
 
-@pytest.mark.parametrize("readback, command", [(True, False), (False, True)])
+@pytest.mark.parametrize(("readback", "command"), [(True, False), (False, True)])
 def test_gate_refuses_when_pv_readback_differs_from_last_command(
     monkeypatch, readback, command
 ):
