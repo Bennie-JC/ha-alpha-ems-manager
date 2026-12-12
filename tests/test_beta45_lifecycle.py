@@ -132,6 +132,11 @@ async def test_a_genuine_restart_mark_is_still_recovered(
 
     *Mutation: make the guard unconditional and this stops recovering anything.*
     """
+    # The fixture's coordinator has already driven an LP plan and opened a campaign
+    # of its own, so it carries an in-memory instance. A restarted process has none:
+    # reset it to what a fresh process holds before planting the dangling mark.
+    restarted._campaign_instance_id = None
+    restarted._campaign_id = None
     restarted.store.campaign_lifecycle = _mark(
         marks=[LIFECYCLE_KIND_CREATED, LIFECYCLE_KIND_STARTED],
         started_at="2026-08-21T02:15:00+00:00",
