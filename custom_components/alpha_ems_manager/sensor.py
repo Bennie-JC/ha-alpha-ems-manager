@@ -2366,6 +2366,14 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         device_class=SensorDeviceClass.MONETARY,
         native_unit_of_measurement=CURRENCY_EURO,
         value_fn=_ng_field("plan_net_cost_eur"),
+        translation_key=SENSOR_NG_PLAN_NET_COST,
+        # Attribute values are translation keys: ``state_attributes`` in the
+        # translation files holds the en/nl text for the sign and the
+        # excluded terminal value.
+        attributes_fn=lambda _coordinator: {
+            "sign": "positive_is_cost",
+            "excludes": "terminal_value",
+        },
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_NG_SOLVE_TIME,

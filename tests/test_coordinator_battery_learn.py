@@ -103,6 +103,35 @@ def test_runs_at_most_once_per_local_day():
     assert len(me.hass.tasks) == 2
 
 
+async def test_learn_battery_identical_on_old_and_new_store():
+    from tests.test_storage_reader import VERIFIED, _coord_for, _healthy
+
+    records = _healthy()
+    today = records[-1].day
+    assert any(r.day == today and r.is_learned is not None for r in records)
+    results = []
+    seen = []
+    for marker in (None, VERIFIED):
+        base = _coord_for(records, marker)
+        state = LearnedState()
+        store = FakeStore(state)
+        c = _make(store, state=state)
+        c.store, c.storage_marker = base.store, base.storage_marker
+        c.quarter_store, c.daily_rows = base.quarter_store, base.daily_rows
+        with patch.object(
+            learned_mod,
+            "samples_from_records",
+            wraps=learned_mod.samples_from_records,
+        ) as spy:
+            await learned_mod.learn_battery(c)
+        recs = spy.call_args.args[0]
+        seen.append([(r.day, r.to_dict()) for r in recs])
+        results.append((c.learned_battery, len(store.saved)))
+    assert seen[0] == seen[1]
+    assert today in {d for d, _ in seen[0]}
+    assert results[0] == results[1] and results[0][1] == 1
+
+
 # --- coordinator readers behind storage_reader (issue #594) ---------------------
 
 

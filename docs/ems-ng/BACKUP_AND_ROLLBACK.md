@@ -123,3 +123,5 @@ the migration is run, which beta.60 does not do.
 store and `.learned`). It is **not implemented in the removal path yet**:
 `async_remove_entry` does not call it, so removing an entry does not remove
 these keys. Until it is wired, delete such files by hand if they exist.
+
+See [STORAGE.md](../ems-beta60/STORAGE.md) for the stores, keys, migration steps and the reader switch.

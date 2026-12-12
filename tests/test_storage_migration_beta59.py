@@ -547,3 +547,86 @@ async def test_async_load_marker_returns_the_dict_and_writes_nothing(
     ):
         assert await sm.async_load_marker(hass, ENTRY) == marker
     save.assert_not_called()
+
+
+# ------------------------------------------------ async_activate_storage
+
+
+async def _activate(hass: HomeAssistant) -> dict:
+    return await sm.async_activate_storage(hass, ENTRY, "1.2.3", NOW)
+
+
+def _stored_marker(hass_storage: dict) -> dict:
+    return hass_storage[sm.MIGRATION_STORAGE_KEY.format(entry_id=ENTRY)]["data"]
+
+
+async def test_activate_fresh_install_ends_verified(
+    hass: HomeAssistant, hass_storage: dict, tmp_path: pathlib.Path
+) -> None:
+    _world(hass, tmp_path, "empty")
+    result = await _activate(hass)
+    assert result == {"state": "verified", "failed_checks": []}
+    assert sm.is_verified(_stored_marker(hass_storage))
+
+
+async def test_activate_invented_data_ends_verified_and_keeps_old_files(
+    hass: HomeAssistant, hass_storage: dict, storage_dir: pathlib.Path
+) -> None:
+    before = _tree_sha(storage_dir)
+    result = await _activate(hass)
+    assert result == {"state": "verified", "failed_checks": []}
+    assert sm.is_verified(_stored_marker(hass_storage))
+    assert _tree_sha(storage_dir) == before
+
+
+async def test_activate_mismatch_ends_failed(
+    hass: HomeAssistant, hass_storage: dict, storage_dir: pathlib.Path
+) -> None:
+    with patch.object(sm, "verify_migration", return_value=["days"]):
+        result = await _activate(hass)
+    assert result == {"state": "failed", "failed_checks": ["days"]}
+    marker = _stored_marker(hass_storage)
+    assert not sm.is_verified(marker)
+    assert sm.is_failed(marker)
+
+
+async def test_activate_second_call_after_verified_writes_nothing(
+    hass: HomeAssistant, hass_storage: dict, storage_dir: pathlib.Path
+) -> None:
+    await _activate(hass)
+    before_storage = _snapshot(hass_storage)
+    before_files = _tree_sha(storage_dir)
+    with (
+        patch.object(sm, "_async_save_marker") as save_marker,
+        patch.object(sm, "_async_save_target") as save_target,
+        patch.object(sm.Store, "async_save") as store_save,
+    ):
+        result = await _activate(hass)
+    assert result["state"] == "verified"
+    save_marker.assert_not_called()
+    save_target.assert_not_called()
+    store_save.assert_not_called()
+    assert _snapshot(hass_storage) == before_storage
+    assert _tree_sha(storage_dir) == before_files
+
+
+async def test_activate_exception_in_a_step_returns_error(
+    hass: HomeAssistant, hass_storage: dict, storage_dir: pathlib.Path
+) -> None:
+    with patch.object(sm, "_async_write_target", side_effect=Crash("boom")):
+        result = await _activate(hass)
+    assert result["state"] == "error"
+    marker = _stored_marker(hass_storage)
+    assert "verified" not in marker["steps"]
+    assert not sm.is_verified(marker)
+
+
+async def test_activate_refused_marker_is_returned_without_verification(
+    hass: HomeAssistant, hass_storage: dict, tmp_path: pathlib.Path
+) -> None:
+    _world(hass, tmp_path, "newer_than_known")
+    with patch.object(sm, "async_verify_migration") as verify:
+        result = await _activate(hass)
+    assert result["state"] == "refused"
+    verify.assert_not_called()
+    assert not sm.is_verified(_stored_marker(hass_storage))

@@ -43,6 +43,7 @@ CLOSED = {
     "stored",
     "seasonal",
     "current",
+    "learned",
     "default",
 }
 
@@ -211,6 +212,30 @@ def test_non_steerable_block_holds_only_numbers_and_counts() -> None:
     }
     assert block["non_steerable_share"] == 0.75
     assert not any(ENTITY_ID.match(k) for k in block["not_executable_by_reason"])
+
+
+async def test_weather_sigma_reports_the_real_source(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    coordinator.weather.status = WeatherStatus(3, "stored", 2.5, 96, False)
+    saved = coordinator.ems_learned
+    try:
+        coordinator.ems_learned = dataclasses.replace(
+            saved,
+            weather={"error_table": {"0": {"n": 100, "bias_k": 0.2, "sigma_k": 1.4}}},
+        )
+        block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+            "ems_weather"
+        ]
+        assert block["sigma"] == "learned"
+        coordinator.ems_learned = dataclasses.replace(saved, weather={})
+        block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+            "ems_weather"
+        ]
+        assert block["sigma"] == "default"
+    finally:
+        coordinator.ems_learned = saved
 
 
 async def test_decision_records_key_is_present_in_both_compat_modes(

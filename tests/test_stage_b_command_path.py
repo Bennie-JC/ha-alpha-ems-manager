@@ -282,8 +282,6 @@ async def test_only_the_permitted_services_can_appear_in_a_command(
 # ===========================================================================
 
 
-# Skipped: asserts one run id per DP-published plan; LP publishes one campaign.
-@pytest.mark.skip(reason="DP-only, not ported to LP (#638)")
 async def test_the_carried_run_survives_the_publications_that_replace_it(
     hass: HomeAssistant,
     setup_integration: MockConfigEntry,
@@ -307,15 +305,24 @@ async def test_the_carried_run_survives_the_publications_that_replace_it(
     # One run, and the publication identity churning underneath it.
     live = [r for r in runs if r]
     assert len(set(live)) == 1, runs
-    assert len({p for p in plans if p}) == len(CAMPAIGN), plans
+    # The LP route publishes nothing on the first refresh and a fresh plan_id on
+    # every one after it.
+    published = [p for p in plans if p]
+    assert len(published) == len(CAMPAIGN) - 1, plans
+    assert len(set(published)) == len(published), plans
 
-    # The first refresh prepares and sends nothing; the next opens the accepted
-    # window and Stage B takes the command source.
-    assert carried[0]["window_open"] is False
+    # The first refresh publishes no run and the reserve guard keeps the boundary;
+    # the next admits the run with its window open and Stage B takes the command
+    # source. The publication that replaces it affirms the carried run from then on.
+    assert not carried[0].get("run")
+    assert carried[0].get("window_open") is None
     assert boundary(blocks[0])["source"] == "reserve_guard"
     assert carried[1]["window_open"] is True
-    assert carried[1]["affirmed_by_this_publication"] is True
+    assert carried[1]["affirmed_by_this_publication"] is False
     assert boundary(blocks[1])["source"] == "stage_b"
+    for entry, block in zip(carried[2:], blocks[2:], strict=True):
+        assert entry["affirmed_by_this_publication"] is True
+        assert boundary(block)["source"] == "stage_b"
 
     # The accepted window is never moved by a later publication.
     starts = {(c.get("run") or {}).get("window_start") for c in carried if c.get("run")}
