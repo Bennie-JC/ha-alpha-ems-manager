@@ -119,3 +119,18 @@ def test_empty_report_carries_disclaimer_and_reason() -> None:
 def test_report_module_has_no_home_assistant_import() -> None:
     text = (PACKAGE / "ems/comparison/report.py").read_text()
     assert "homeassistant" not in text
+
+
+def test_quarter_dates_reach_the_simulator_in_every_scenario() -> None:
+    cases = {"a": make_case("a", 0.02)}
+    kw = {"conflicts": {"a": {"purchase_markup": [0.03]}}}
+    before = report(cases, quarter_dates=[date(2026, 12, 31)] * N, **kw)
+    after = report(cases, quarter_dates=[date(2027, 1, 1)] * N, **kw)
+    plain = report(cases, **kw)
+    names = lambda r: [c["name"] for c in r["contracts"][0]["components"]]  # noqa: E731
+    assert "netting_credit" in names(before)
+    assert "netting_credit" not in names(after)
+    assert after == plain
+    for key in ("volatility", "conflicts"):
+        if key in before:
+            assert before[key] != after[key]

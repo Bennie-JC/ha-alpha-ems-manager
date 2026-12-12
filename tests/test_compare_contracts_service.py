@@ -122,6 +122,7 @@ async def test_quarters_without_price_or_flow_are_skipped(
     del coordinator.price_history[interval_start_utc(record.day, 1, record.tz)]
     inputs = comparison_inputs(coordinator)
     assert len(inputs["market"]) == N - 2
+    assert inputs["dates"] == [record.day] * (N - 2)
 
 
 @pytest.mark.parametrize(
