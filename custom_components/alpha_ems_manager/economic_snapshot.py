@@ -777,7 +777,7 @@ def actionable_intervals(
     """Return how many leading intervals the optimiser can actually act in.
 
     The contiguous prefix where a price exists *and* a demand is forecast -- the
-    same prefix :func:`build_horizon` keeps, computed separately because the
+    same prefix the former horizon builder kept, computed separately because the
     reachability reserve needs the count *before* the horizon can be built, and
     the horizon needs the reserve. Deriving it from prices and demands alone
     breaks that circularity without either input having to know about the other.
