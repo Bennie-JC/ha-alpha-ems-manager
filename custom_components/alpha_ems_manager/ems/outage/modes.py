@@ -21,6 +21,8 @@ from .const import (
     BALANCE_MAX_COMFORT,
     CONF_OUTAGE_DURATION_MARGIN,
     CONF_OUTAGE_MIN_DWELL_MINUTES,
+    CONF_OUTAGE_SOLAR_CREDIT,
+    CONF_OUTAGE_STEP_UP_MINUTES,
     DEFAULTS,
     OUTAGE_MODE_COMFORT,
     OUTAGE_MODE_NORMAL,
@@ -170,5 +172,67 @@ def select_mode(
         MODE_ORDER[cur + 1],
         f"{current_mode} does not fit {balance_profile} scenario"
         f" ({hours:.1f} h with margin) in {kwh:.2f} kWh; stepping down",
+        recheck,
+    )
+
+
+def may_step_up(
+    *,
+    budget: Budget,
+    duration: OutageDuration,
+    loads_kw: Mapping[str, float],
+    current_mode: str,
+    minutes_since_change: float,
+    higher_fit_minutes: float,
+    now: datetime,
+    solar_credit: float | None = None,
+    margin: float | None = None,
+    step_up_minutes: float | None = None,
+) -> ModeDecision:
+    """Move at most one mode up when the higher mode has proven to fit.
+
+    The higher mode must fit the P90 scenario with the safety margin, and must
+    have done so continuously for the step-up time (``higher_fit_minutes``);
+    the current mode must also have been held that long. Solar only counts
+    when the solar credit option is above 0.
+    """
+    margin = DEFAULTS[CONF_OUTAGE_DURATION_MARGIN] if margin is None else margin
+    hold = (
+        DEFAULTS[CONF_OUTAGE_STEP_UP_MINUTES]
+        if step_up_minutes is None
+        else step_up_minutes
+    )
+    credit = (
+        DEFAULTS[CONF_OUTAGE_SOLAR_CREDIT] if solar_credit is None else solar_credit
+    )
+    if current_mode not in MODE_ORDER:
+        raise ValueError(f"unknown outage mode: {current_mode!r}")
+    recheck = now + timedelta(minutes=RECHECK_MINUTES)
+    cur = MODE_ORDER.index(current_mode)
+    if cur == 0:
+        return ModeDecision(
+            current_mode, "already in the most comfortable mode", recheck
+        )
+    higher = MODE_ORDER[cur - 1]
+    kwh = max(0.0, budget.battery_kwh)
+    if credit > 0:
+        kwh += max(0.0, budget.solar_credit_kwh)
+    hours = duration.p90_hours * (1.0 + max(0.0, float(margin)))
+    if not _fits(higher, dict(loads_kw), hours, kwh):
+        return ModeDecision(
+            current_mode,
+            f"{higher} does not fit P90 ({hours:.1f} h with margin) in {kwh:.2f} kWh",
+            recheck,
+        )
+    if min(minutes_since_change, higher_fit_minutes) < hold:
+        return ModeDecision(
+            current_mode,
+            f"{higher} fits but has not been stable for {hold:g} min yet",
+            recheck,
+        )
+    return ModeDecision(
+        higher,
+        f"{higher} fits P90 ({hours:.1f} h with margin) in {kwh:.2f} kWh for"
+        f" {hold:g} min; stepping up",
         recheck,
     )
