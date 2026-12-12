@@ -1,0 +1,292 @@
+"""Tests for the weather-warnings emergency reserve source (no network)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from custom_components.alpha_ems_manager.ems.emergency_reserve.sources import (
+    weather_warnings as ww,
+)
+from custom_components.alpha_ems_manager.ems.emergency_reserve.types import (
+    SourceStatus,
+    WarningLevel,
+)
+
+NOW = datetime(2030, 1, 10, 12, 0, tzinfo=UTC)
+# Invented square around (10.0, 20.0); not a real location.
+INSIDE = (10.0, 20.0)
+OUTSIDE = (11.0, 20.0)
+SQUARE = "9.5,19.5 9.5,20.5 10.5,20.5 10.5,19.5 9.5,19.5"
+FAR_SQUARE = "50.0,50.0 50.0,51.0 51.0,51.0 51.0,50.0 50.0,50.0"
+
+
+def _info(**over):
+    info = {
+        "language": "nl-NL",
+        "category": "Met",
+        "event": "Wind",
+        "severity": "Moderate",
+        "onset": "2030-01-10T10:00:00+00:00",
+        "effective": "2030-01-10T09:00:00+00:00",
+        "expires": "2030-01-10T20:00:00+00:00",
+        "parameter": [
+            {"valueName": "awareness_level", "value": "2; Yellow"},
+            {"valueName": "awareness_type", "value": "1; Wind"},
+        ],
+        "area": [
+            {
+                "areaDesc": "Testgebied",
+                "polygon": SQUARE,
+                "geocode": [{"valueName": "EMMA_ID", "value": "X1"}],
+            }
+        ],
+    }
+    info.update(over)
+    return info
+
+
+def _alert(info=None, infos=None, **over):
+    alert = {
+        "identifier": "id-1",
+        "msgType": "Alert",
+        "status": "Actual",
+        "sent": "2030-01-10T08:00:00+00:00",
+        "info": infos or [info or _info()],
+    }
+    alert.update(over)
+    return {"alert": alert}
+
+
+def _payload(*alerts):
+    return {"warnings": list(alerts)}
+
+
+def _params(level, kind):
+    return [
+        {"valueName": "awareness_level", "value": level},
+        {"valueName": "awareness_type", "value": kind},
+    ]
+
+
+def test_inside_polygon_yields_warning():
+    (w,) = ww.parse_cap_feed(_payload(_alert()), *INSIDE, NOW)
+    assert w.level is WarningLevel.YELLOW
+    assert w.phenomenon == "wind"
+    assert w.area == "Testgebied"
+    assert w.valid_from == datetime(2030, 1, 10, 10, tzinfo=UTC)
+    assert w.valid_to == datetime(2030, 1, 10, 20, tzinfo=UTC)
+
+
+def test_outside_polygon_and_missing_polygon_skipped():
+    no_poly = _info(area=[{"areaDesc": "Zonder"}])
+    far = _info(area=[{"areaDesc": "Ver", "polygon": FAR_SQUARE}])
+    assert (
+        ww.parse_cap_feed(
+            _payload(_alert(), _alert(no_poly), _alert(far)), *OUTSIDE, NOW
+        )
+        == ()
+    )
+
+
+@pytest.mark.parametrize(
+    ("raw", "level"),
+    [
+        ("3; ORANGE", WarningLevel.ORANGE),
+        ("4; Red", WarningLevel.RED),
+        ("2; yellow", WarningLevel.YELLOW),
+    ],
+)
+def test_colours(raw, level):
+    info = _info(parameter=_params(raw, "6; Snow/Ice"))
+    (w,) = ww.parse_cap_feed(_payload(_alert(info)), *INSIDE, NOW)
+    assert w.level is level
+    assert w.phenomenon == "snow/ice"
+
+
+@pytest.mark.parametrize("raw", ["1; green", "1", "9; purple", None])
+def test_green_and_unknown_ignored(raw):
+    info = _info(parameter=_params(raw, "1; Wind"))
+    assert ww.parse_cap_feed(_payload(_alert(info)), *INSIDE, NOW) == ()
+
+
+def test_filters_expired_category_status_cancel():
+    cases = [
+        _alert(_info(expires="2030-01-10T11:00:00+00:00")),
+        _alert(_info(category="Safety")),
+        _alert(status="Test"),
+        _alert(msgType="Cancel"),
+    ]
+    assert ww.parse_cap_feed(_payload(*cases), *INSIDE, NOW) == ()
+
+
+def test_prefers_nl_info_else_first():
+    en = _info(language="en-GB", parameter=_params("4; red", "1; Wind"))
+    nl = _info(language="nl-NL")
+    (w,) = ww.parse_cap_feed(_payload(_alert(infos=[en, nl])), *INSIDE, NOW)
+    assert w.level is WarningLevel.YELLOW
+    de = _info(language="de-DE", parameter=_params("3; orange", "1; Wind"))
+    fr = _info(language="fr-FR")
+    (w,) = ww.parse_cap_feed(_payload(_alert(infos=[de, fr])), *INSIDE, NOW)
+    assert w.level is WarningLevel.ORANGE
+
+
+@pytest.mark.parametrize("payload", [None, [], {}, {"warnings": "x"}, "text"])
+def test_malformed_payload_raises_value_error(payload):
+    with pytest.raises(ValueError, match="unexpected payload"):
+        ww.parse_cap_feed(payload, *INSIDE, NOW)
+
+
+def test_malformed_entries_are_skipped():
+    payload = _payload(
+        "junk",
+        {"alert": "junk"},
+        {"alert": {"status": "Actual", "info": "x"}},
+        _alert(),
+    )
+    assert len(ww.parse_cap_feed(payload, *INSIDE, NOW)) == 1
+
+
+# ---- fetching with a fake session ----
+
+
+class FakeResponse:
+    def __init__(self, status=200, body=b"", headers=None):
+        self.status = status
+        self._body = body
+        self.headers = headers or {}
+
+    async def read(self):
+        return self._body
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+class FakeSession:
+    def __init__(self, *responses):
+        self.responses = list(responses)
+        self.calls = []
+
+    def get(self, url, headers=None, timeout=None):
+        self.calls.append((url, dict(headers or {})))
+        item = self.responses.pop(0)
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+
+def _ok(payload, headers=None):
+    return FakeResponse(200, json.dumps(payload).encode(), headers)
+
+
+def _source(session, key=None):
+    return ww.WeatherWarningsSource(session, *INSIDE, key)
+
+
+async def test_fetch_ok_and_poll_limit():
+    session = FakeSession(_ok(_payload(_alert())))
+    src = _source(session)
+    report = await src.async_fetch(NOW)
+    assert report.status is SourceStatus.OK
+    assert report.source_id == "weather_warnings"
+    assert report.max_age == timedelta(minutes=60)
+    assert len(report.warnings) == 1
+    again = await src.async_fetch(NOW + timedelta(minutes=14))
+    assert len(session.calls) == 1
+    assert again.warnings == report.warnings
+    assert again.fetched_at == NOW
+
+
+async def test_cached_warnings_drop_when_expired():
+    session = FakeSession(_ok(_payload(_alert())))
+    src = _source(session)
+    await src.async_fetch(NOW + timedelta(hours=7, minutes=50))
+    later = NOW + timedelta(hours=8, minutes=1)  # past expires 20:00
+    report = await src.async_fetch(later)
+    assert report.warnings == ()
+    assert len(session.calls) == 1
+
+
+async def test_304_keeps_cached_and_refreshes_fetched_at():
+    session = FakeSession(
+        _ok(
+            _payload(_alert()),
+            {"ETag": '"abc"', "Last-Modified": "Thu, 10 Jan 2030 11:00:00 GMT"},
+        ),
+        FakeResponse(304),
+    )
+    src = _source(session)
+    first = await src.async_fetch(NOW)
+    later = NOW + timedelta(minutes=16)
+    report = await src.async_fetch(later)
+    assert len(session.calls) == 2
+    headers = session.calls[1][1]
+    assert headers["If-None-Match"] == '"abc"'
+    assert headers["If-Modified-Since"] == "Thu, 10 Jan 2030 11:00:00 GMT"
+    assert report.status is SourceStatus.OK
+    assert report.warnings == first.warnings
+    assert report.fetched_at == later
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        FakeResponse(500),
+        FakeResponse(200, b"not json"),
+        FakeResponse(200, b'{"nope": 1}'),
+        TimeoutError(),
+        OSError("boom"),
+    ],
+)
+async def test_errors_never_raise(response):
+    src = _source(FakeSession(response))
+    report = await src.async_fetch(NOW)
+    assert report.status is SourceStatus.ERROR
+    assert report.detail
+    assert report.warnings == ()
+
+
+async def test_no_fallback_without_key():
+    session = FakeSession(FakeResponse(500))
+    await _source(session).async_fetch(NOW)
+    assert len(session.calls) == 1
+
+
+async def test_fallback_with_key():
+    session = FakeSession(
+        FakeResponse(503),
+        _ok({"files": [{"filename": "warn.json"}]}),
+        _ok({"temporaryDownloadUrl": "https://example.invalid/dl"}),
+        _ok(_payload(_alert())),
+    )
+    report = await _source(session, "test-key").async_fetch(NOW)
+    assert report.status is SourceStatus.OK
+    assert len(report.warnings) == 1
+    urls = [c[0] for c in session.calls]
+    assert (
+        "knmi-public-weather-warnings/versions/1.0/files?orderBy=lastModified&sorting=desc&maxKeys=1"
+        in urls[1]
+    )
+    assert "waarschuwingen_nederland_48h" not in "".join(urls)
+    assert session.calls[1][1]["Authorization"] == "test-key"
+    assert "Authorization" not in session.calls[3][1]
+
+
+async def test_fallback_unexpected_shape_is_error():
+    session = FakeSession(FakeResponse(503), _ok({"files": []}))
+    report = await _source(session, "test-key").async_fetch(NOW)
+    assert report.status is SourceStatus.ERROR
+    assert "KNMI fallback" in report.detail
+
+
+async def test_cancelled_error_propagates():
+    src = _source(FakeSession(asyncio.CancelledError()))
+    with pytest.raises(asyncio.CancelledError):
+        await src.async_fetch(NOW)
