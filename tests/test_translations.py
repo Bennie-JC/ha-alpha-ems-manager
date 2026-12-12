@@ -223,7 +223,7 @@ OPTIONS_ERRORS = (
     "invalid_price_source_order",
 )
 
-ABORTS = ("frank_not_configured", "solcast_not_configured")
+ABORTS = ("solcast_not_configured",)
 
 
 async def bundle(hass: HomeAssistant, language: str, category: str) -> dict[str, str]:
