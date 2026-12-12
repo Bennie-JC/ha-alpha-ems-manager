@@ -22,7 +22,7 @@ kun je de integratie niet eens toevoegen.
 |---|---|---|
 | [AlphaESS-pakket (Hillview Lodge)](#1-het-alphaess-pakket) | **Vereist** | Batterijgegevens en de aansturing |
 | [`input_boolean.alpha_ems_dispatch_owner`](#2-de-eigenaar-helper) | **Vereist** | Herkennen van eigen opdrachten |
-| [Frank Quarter Prices](#3-frank-quarter-prices) | **Vereist** | Kwartierprijzen |
+| [Frank Quarter Prices](#3-frank-quarter-prices) | Optioneel | Terugval voor de kwartierprijzen |
 | [Slimme meter / P1](#4-slimme-meter--p1-meting) | **Vereist** | Wat er echt op de netaansluiting gebeurt |
 | [Home Assistant 2025.1.0+](#5-home-assistant) | **Vereist** | De gebruikte API's |
 | [Solcast PV Forecast](#6-solcast-optioneel) | Optioneel | Verwachte zonneproductie |
@@ -124,16 +124,16 @@ gestarte laadsessie gewoon doorloopt.
 
 ## 3. Frank Quarter Prices
 
-**Vereist** — <https://github.com/Bennie-JC/ha-frank-quarter-prices>
+**Optioneel** — <https://github.com/Bennie-JC/ha-frank-quarter-prices>
 
 Levert de dynamische kwartierprijzen van Frank Energie: een inkoopprijs en een
 teruglevertarief per kwartier, voor vandaag en (vanaf ongeveer 13:00) morgen.
 
-**Wat je doet:** installeer en configureer deze integratie **vóór** Alpha EMS Manager.
-Zonder een geconfigureerde Frank-instantie kun je Alpha EMS niet toevoegen — het
-formulier stopt met de melding dat Frank eerst moet worden ingesteld.
+**Wat je doet:** niets is verplicht. Alpha EMS haalt de prijzen zelf op en gebruikt Frank
+alleen als terugval. Draai je het al, dan biedt de instelpagina het aan als optionele
+keuze; je kunt het leeg laten of de integratie verwijderen.
 
-**Wat Alpha EMS ermee doet:** alles wat met geld te maken heeft. Wanneer inkopen loont,
+**Wat Alpha EMS met de prijzen doet:** alles wat met geld te maken heeft. Wanneer inkopen loont,
 wanneer bewaren meer waard is dan verkopen, en wat een dag heeft opgeleverd.
 
 **Over morgen.** Frank publiceert de prijzen voor de volgende dag pas rond 13:00–14:00.

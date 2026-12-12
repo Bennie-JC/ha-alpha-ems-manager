@@ -81,11 +81,11 @@ hebt gestart. Zonder deze helper voert Alpha EMS niets uit.
 De automatisering `automation.alphaess_dispatch_reset_full` uit het AlphaESS-pakket moet
 bestaan **en aan staan**.
 
-**3. Frank Quarter Prices** → <https://github.com/Bennie-JC/ha-frank-quarter-prices>
+**3. Frank Quarter Prices (optioneel)** → <https://github.com/Bennie-JC/ha-frank-quarter-prices>
 
 Levert de kwartierprijzen van Frank Energie. Alpha EMS gebruikt die om te bepalen
-wanneer kopen, bewaren of verkopen loont. Installeer en configureer dit **vóór** Alpha
-EMS Manager — zonder Frank kun je Alpha EMS niet toevoegen.
+wanneer kopen, bewaren of verkopen loont. Dit is **optioneel**: Alpha EMS haalt de prijzen zelf op en
+gebruikt Frank alleen als terugval.
 
 **4. Een slimme meter / P1-meting**
 
@@ -221,7 +221,7 @@ EMS Next Generation (installeren, configureren, terugrollen; Engelstalig): [docs
 1. Installeer en configureer het **AlphaESS-pakket** van Hillview Lodge.
 2. Maak de helper `input_boolean.alpha_ems_dispatch_owner` aan.
 3. Controleer dat `automation.alphaess_dispatch_reset_full` bestaat en aan staat.
-4. Installeer en configureer **Frank Quarter Prices**.
+4. *(Optioneel)* Frank Quarter Prices, alleen nodig als terugval voor de prijzen.
 5. Zorg dat je **P1-meter** in Home Assistant zichtbaar is.
 6. Heb je zonnepanelen? Installeer en configureer **Solcast**.
 7. Installeer **Alpha EMS Manager** en herstart.

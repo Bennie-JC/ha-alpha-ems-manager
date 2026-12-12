@@ -297,13 +297,14 @@ wat er echt is verkocht.
 `frank_entry_id`
 **Wat kies ik?** Je geconfigureerde Frank Quarter Prices-instantie.
 
-**Verplicht:** ja.
+**Verplicht:** nee. Laat leeg om alleen de ingebouwde prijsmotor te gebruiken.
 
 **Waarom een instantie en geen entiteit?** Zo blijft de koppeling werken als je later een
 entiteit hernoemt.
 
-**Ontbreekt Frank?** Dan kun je Alpha EMS niet toevoegen. Installeer eerst
-[Frank Quarter Prices](requirements.md#3-frank-quarter-prices).
+**Ontbreekt Frank?** Dan hoef je niets te doen: het veld verschijnt niet en Alpha EMS
+is gewoon toe te voegen. [Frank Quarter Prices](requirements.md#3-frank-quarter-prices)
+is alleen een optionele terugval.
 
 ### Solcast PV Forecast instance
 
