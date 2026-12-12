@@ -850,3 +850,50 @@ def test_short_charge_campaign_is_held_and_long_one_is_kept():
     assert all(s.charge_ac_kwh == 0.0 for s in held.steps)
     _, kept_reasons = selector._hold_rounded(outcome, outcome.plan)
     assert 2 in kept_reasons and 0 not in kept_reasons
+
+
+def _charge_outcome(*charges: float) -> PlannerOutcome:
+    steps = [_step(i, c) for i, c in enumerate(charges)]
+    steps += [_step(i) for i in range(len(charges), 4)]
+    plan = replace(_small_quarter_outcome().plan, steps=tuple(steps))
+    return PlannerOutcome(plan=plan, status="ok", solve_ms=5.0, trigger="x")
+
+
+def _flat_selector():
+    return _shared_selector(replace(_invented_problem(), import_price=[0.20] * 4))
+
+
+def _held_reasons(selector, outcome, now):
+    selector.select(STEERING_EMS_LP, outcome, now)
+    return selector._held[2]
+
+
+def test_ongoing_charge_block_survives_a_marginal_change_on_the_next_solve():
+    selector = _flat_selector()
+    # Solve 1: a 1.1 kWh block (quarters 0-1) is kept and recorded as charging.
+    assert _held_reasons(selector, _charge_outcome(0.5, 0.6), NOW) == {}
+    # Solve 2, one quarter later: the same block shrank to 0.8 kWh (below the
+    # 1.0 minimum, above minimum minus hysteresis) and overlaps the old start.
+    later = NOW + timedelta(minutes=15)
+    assert _held_reasons(selector, _charge_outcome(0.4, 0.4), later) == {}
+
+
+def test_same_block_is_held_when_it_was_not_charging_before():
+    selector = _flat_selector()
+    later = NOW + timedelta(minutes=15)
+    assert set(_held_reasons(selector, _charge_outcome(0.4, 0.4), later)) == {0, 1}
+
+
+def test_a_held_block_does_not_count_as_ongoing_on_the_next_solve():
+    selector = _flat_selector()
+    # Solve 1: a 0.4 kWh block is held, so nothing is recorded as charging.
+    assert set(_held_reasons(selector, _charge_outcome(0.2, 0.2), NOW)) == {0, 1}
+    later = NOW + timedelta(minutes=15)
+    assert set(_held_reasons(selector, _charge_outcome(0.4, 0.4), later)) == {0, 1}
+
+
+def test_ongoing_block_far_below_the_minimum_is_still_held_on_the_next_solve():
+    selector = _flat_selector()
+    assert _held_reasons(selector, _charge_outcome(0.5, 0.6), NOW) == {}
+    later = NOW + timedelta(minutes=15)
+    assert set(_held_reasons(selector, _charge_outcome(0.2, 0.2), later)) == {0, 1}
