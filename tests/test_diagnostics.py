@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -737,3 +738,30 @@ async def test_the_privacy_scan_fails_on_an_injected_leak(
     node[where[-1]] = value
 
     assert _privacy_findings(payload, allowed)
+
+
+async def test_the_control_block_reports_the_extended_dispatch_gate(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """With default options the gate is reported closed, with a named reason."""
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    control = payload["control"]
+
+    assert control["extended_dispatch_gate"] == {
+        "open": False,
+        "reason": "release_flag_off",
+    }
+
+
+async def test_the_gate_report_names_the_refusal_when_the_allowlist_is_set(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A configured allowlist still refuses while the release flag is off."""
+    coordinator = setup_integration.runtime_data
+    coordinator.config = replace(
+        coordinator.config, alphaess_extended_allowlist="G3-T10|1.2.3"
+    )
+
+    report = coordinator._extended_dispatch_gate_report(None)
+
+    assert report == {"open": False, "reason": "release_flag_off"}
