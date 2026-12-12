@@ -25,7 +25,9 @@ corrected the comparator.
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
+
+import pytest
 
 from custom_components.alpha_ems_manager.const import REALIZED_BENEFIT_BASIS_VERSION
 from custom_components.alpha_ems_manager.storage import DayRecord, LearningStore
@@ -242,6 +244,213 @@ def test_the_lifetime_total_round_trips_with_its_cursor(hass) -> None:
 # ===========================================================================
 
 
+@pytest.fixture
+async def sealable(hass, setup_integration, source_entities, frank):
+    """Return a coordinator holding one complete, priceable yesterday.
+
+    Yesterday's prices sit only in the forecast history, which is the state every
+    day older than tomorrow is really in.
+    """
+    from dataclasses import replace
+
+    from custom_components.alpha_ems_manager.price_forecast import build_price_snapshot
+
+    from .test_beta33_campaign_wiring import planning_coordinator
+
+    coordinator = await planning_coordinator(hass, setup_integration, frank)
+    plan = (coordinator.data or {}).get("battery_plan")
+    assert plan is not None
+
+    today = plan.target_day
+    yesterday = today - timedelta(days=1)
+
+    record = DayRecord(day=yesterday, tz_key=TZ)
+    for index in range(record.interval_count):
+        record.record_interval(
+            index,
+            measured_kwh=0.25,
+            ev_kwh=None,
+            ev_expected=False,
+            pv_kwh=0.4 if 30 <= index < 60 else 0.0,
+            grid_import_kwh=0.1 if index < 30 else 0.0,
+            grid_export_kwh=0.05 if 30 <= index < 60 else 0.0,
+            soc_percent=20.0 + (index % 40),
+        )
+    coordinator.store.days[yesterday] = record
+
+    live = (coordinator.price_forecasts or {}).get(today)
+    assert live is not None
+    snapshot = build_price_snapshot(
+        replace(live, target_day=yesterday),
+        issued_at=datetime(
+            yesterday.year, yesterday.month, yesterday.day, 14, 0, tzinfo=UTC
+        ),
+        interval_count=record.interval_count,
+    )
+    coordinator.history.add_price_snapshot(snapshot)
+    coordinator.price_forecasts.pop(yesterday, None)
+
+    return coordinator, plan, yesterday, today
+
+
+def test_a_complete_priced_past_day_is_finalizable(sealable) -> None:
+    """The positive case, so the negatives below are not passing vacuously."""
+    coordinator, _plan, yesterday, today = sealable
+
+    assert coordinator.day_finalizable(yesterday, today) == (True, "finalizable")
+
+
+def test_today_is_never_finalizable(sealable) -> None:
+    """**Midnight is not the same thing as final**, and this is the near side of it.
+
+    A day still gaining intervals cannot be sealed at what it has so far.
+    """
+    coordinator, _plan, _yesterday, today = sealable
+
+    assert coordinator.day_finalizable(today, today) == (False, "day_not_past")
+
+
+def test_one_missing_interval_withholds_the_seal(sealable) -> None:
+    """A quarter spanning midnight closes *after* it and is filed against the day
+    it started in, so at 00:00 yesterday's last interval does not exist yet.
+
+    Sealing on the clock would seal the day short, once, permanently.
+    """
+    coordinator, _plan, yesterday, today = sealable
+    record = coordinator.store.days[yesterday]
+    record.measured[record.interval_count - 1] = None
+
+    assert coordinator.day_finalizable(yesterday, today) == (False, "intervals_missing")
+
+
+def test_an_expected_but_unrecorded_flexible_load_withholds_the_seal(
+    sealable,
+) -> None:
+    """The whole-house figure is then unknown by exactly the amount nobody measured.
+
+    That is not a smaller day. It is an unpriceable one, and the failure carries its
+    own reason so a reader is not told the intervals are missing when they are all
+    present.
+    """
+    coordinator, _plan, yesterday, today = sealable
+    record = coordinator.store.days[yesterday]
+    record.ev_expected[10] = True
+    record.ev[10] = None
+
+    assert coordinator.day_finalizable(yesterday, today) == (
+        False,
+        "load_boundary_incomplete",
+    )
+
+
+def test_a_day_with_no_stored_prices_is_not_sealed_at_a_smaller_number(
+    sealable,
+) -> None:
+    """**The clause that matters most for a cumulative figure.**
+
+    An unpriced past interval shrinks the day's total in silence, always in the same
+    direction, so a lifetime sum of quietly-short days is biased rather than noisy.
+    A day with a price hole is not sealed at a smaller number -- it is not sealed.
+    """
+    coordinator, _plan, yesterday, today = sealable
+    unpriced = yesterday - timedelta(days=1)
+    coordinator.store.days[unpriced] = _complete_day(unpriced)
+
+    # **The token narrowed in beta.50 and the day did not.** ``no_stored_prices``
+    # used to cover both a month that never had an issuance and one whose partition
+    # simply was not in memory, and only the first is a fact about the day. This day
+    # has no index row at all, so it is the terminal case.
+    assert coordinator.day_finalizable(unpriced, today) == (
+        False,
+        "prices_never_stored",
+    )
+
+
+async def test_sealing_is_idempotent_across_repeated_refreshes(sealable) -> None:
+    """The refresh runs every fifteen minutes and offers every retained past day.
+
+    The second pass must seal nothing, or the lifetime total grows by one day's
+    benefit every quarter of an hour.
+    """
+    coordinator, plan, _yesterday, today = sealable
+
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 1
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 0
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 0
+
+
+async def test_the_benefit_is_cash_only_and_no_battery_setting_can_move_it(
+    sealable,
+) -> None:
+    """**The boundary test on the investment-return numerator**, and it corrects a
+    claim this file was first written to make.
+
+    The rationale drafted for the seal was that re-deriving a past day walks its
+    stored state of charge through the *currently configured* capacity, so a
+    corrected capacity would rewrite months of history. Measured, that is false of
+    *this* figure: the comparator is four cash legs -- import and export, actual and
+    counterfactual -- priced from the meter, and it reads no state of charge, no
+    capacity and no efficiency. Doubling the capacity moves it by nothing.
+
+    That is worth pinning rather than quietly relying on, because it is exactly the
+    property an investment return needs: a numerator no planner term, no forecast
+    and no hardware setting can reach. What the seal is actually for is eviction --
+    the day record goes at 365 days and the lifetime total has to outlive it.
+    """
+    from dataclasses import replace as dc_replace
+
+    coordinator, plan, yesterday, today = sealable
+    limits = plan.state.limits
+    record = coordinator.store.days[yesterday]
+
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 1
+    sealed = record.benefit_eur_final
+    assert sealed is not None
+
+    for factor, efficiency in ((2.0, 0.7), (0.5, 0.99)):
+        moved = dc_replace(
+            limits,
+            capacity_kwh=limits.capacity_kwh * factor,
+            discharge_efficiency=efficiency,
+        )
+        assert coordinator._day_benefit_eur(record, yesterday, moved) == pytest.approx(
+            sealed
+        ), (factor, efficiency)
+
+    assert record.benefit_eur_final == sealed
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 0
+
+
+async def test_the_lifetime_total_reports_the_days_it_does_not_cover(sealable) -> None:
+    """A total missing one of its terms is a different number wearing the same name.
+
+    So a retained past day carrying no sealed figure is counted and published rather
+    than hidden: the figure is a true measurement of the days it covers, and a reader
+    is told which days those are.
+
+    Measured as a *delta*, because the fixture's own history already contains past
+    days this coordinator cannot seal -- which is the realistic case, and pinning an
+    absolute count here would pin the fixture rather than the behaviour.
+    """
+    coordinator, plan, yesterday, today = sealable
+
+    await coordinator.async_seal_finalizable_days(plan, today)
+    before = coordinator.lifetime_benefit(today)
+
+    gap = yesterday - timedelta(days=30)
+    assert gap not in coordinator.store.days, "the added day must be a new one"
+    coordinator.store.days[gap] = _complete_day(gap)
+    await coordinator.async_seal_finalizable_days(plan, today)
+    after = coordinator.lifetime_benefit(today)
+
+    # The added day has no prices, so it cannot be sealed -- and it is reported as a
+    # day the total does not cover rather than passed over in silence.
+    assert after["sealed_days"] == before["sealed_days"] == 1
+    assert after["unsealed_past_days"] == before["unsealed_past_days"] + 1
+    assert after["sealed_through"] == yesterday.isoformat()
+    assert after["basis_version"] == REALIZED_BENEFIT_BASIS_VERSION
+
+
 # ===========================================================================
 # the comparator itself, computed a second way
 # ===========================================================================
@@ -281,6 +490,100 @@ def _expected_benefit(coordinator, record, day) -> float:
         )
         actual += price_in * imported - price_out * exported
     return round(counterfactual - actual, 4)
+
+
+def test_the_sealed_benefit_is_the_cash_comparator_and_not_the_household_position(
+    sealable,
+) -> None:
+    """**The correction, checked against arithmetic done a second way.**
+
+    ``realized_net_value_eur`` equals ``TRUE - sum(p*min(I,N)) + sum(s*X)``: it
+    subtracts an import bill no battery could have avoided and credits PV export
+    that needed none, so it is structurally negative for any household that imports
+    anything and would have reported that the battery destroys value.
+
+    Both figures are asserted -- the right one matched, the wrong one *not* matched
+    -- because an equality alone would pass on a day where the two happened to
+    coincide.
+    """
+    coordinator, plan, yesterday, _today = sealable
+    record = coordinator.store.days[yesterday]
+    limits = plan.state.limits
+
+    benefit = coordinator._day_benefit_eur(record, yesterday, limits)
+    expected = _expected_benefit(coordinator, record, yesterday)
+
+    assert benefit == pytest.approx(expected, abs=1e-3), (benefit, expected)
+
+    buy, sell, _ = coordinator._prices_for_day(yesterday, record.interval_count)
+    window = coordinator._realized_window_for(
+        coordinator._realized_series(record, (buy, sell), limits), limits
+    )
+    assert window.realized_net_value_eur != pytest.approx(benefit, abs=1e-3), (
+        "the household position and the battery comparator must be distinguishable "
+        "on this fixture, or this test proves nothing"
+    )
+
+
+def test_the_counterfactual_is_differenced_against_the_meter_it_is_compared_to(
+    sealable,
+) -> None:
+    """**Phase 7's cross-phase defect, pinned.**
+
+    Phase 1 and Phase 2 establish the EV-excluded baseline at every hop, and for a
+    stated reason: the optimiser must not reserve energy to cover a charging session
+    it may itself schedule. Phase 7 then differenced that baseline against
+    ``grid_import_at``, which *includes* the vehicle. Only one of the two terms had
+    been re-based, so on any interval the EV drew, ``max(0, load - pv) - import``
+    collapsed to zero and the battery's whole contribution vanished from the
+    realised figures with nothing saying so.
+
+    The witness is the vehicle itself: with a draw recorded, the two boundaries give
+    different answers, and the published figure has to be the one measured on the
+    same meter as the import it is compared against.
+    """
+    coordinator, plan, yesterday, _today = sealable
+    record = coordinator.store.days[yesterday]
+    for index in range(8, 20):
+        record.ev_expected[index] = True
+        record.ev[index] = 0.15
+
+    baseline = [record.baseline_at(i) for i in range(record.interval_count)]
+    whole = [record.total_load_at(i) for i in range(record.interval_count)]
+    assert baseline != whole, "the fixture must record a draw, or nothing is proved"
+
+    benefit = coordinator._day_benefit_eur(record, yesterday, plan.state.limits)
+
+    assert benefit == pytest.approx(
+        _expected_benefit(coordinator, record, yesterday), abs=1e-3
+    )
+
+
+async def test_a_sealed_day_is_never_priced_again(sealable) -> None:
+    """The pass runs every fifteen minutes over every retained past day.
+
+    Re-pricing a sealed one cannot change its figure -- the write-once guard sees to
+    that -- but it walks a year of days through the whole realised window each time,
+    for an answer already on disk. The skip is what keeps a refresh cheap, so it is
+    asserted rather than assumed.
+    """
+    coordinator, plan, yesterday, today = sealable
+    priced: list = []
+    original = coordinator._day_benefit_eur
+
+    def _counting(record, day, limits):
+        priced.append(day)
+        return original(record, day, limits)
+
+    coordinator._day_benefit_eur = _counting
+    try:
+        assert await coordinator.async_seal_finalizable_days(plan, today) == 1
+        assert priced == [yesterday]
+        priced.clear()
+        assert await coordinator.async_seal_finalizable_days(plan, today) == 0
+        assert priced == []
+    finally:
+        coordinator._day_benefit_eur = original
 
 
 # ===========================================================================
@@ -326,3 +629,128 @@ def _economic_args(coordinator, today, tz):
         "today_interval_count": count,
         "price_forecasts": coordinator.price_forecasts,
     }
+
+
+def test_economic_prices_unchanged_without_options(sealable) -> None:
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager.economic_snapshot import IntervalPrice
+    from custom_components.alpha_ems_manager.storage import interval_start_utc
+
+    coordinator, _plan, _yesterday, today = sealable
+    coordinator.price_forecasts[today] = _with_market(
+        coordinator.price_forecasts[today]
+    )
+    tz = dt_util.get_default_time_zone()
+    args = _economic_args(coordinator, today, tz)
+    args["demands"] = args["demands"][:24]
+    result = coordinator._economic_prices(**args)
+    by_start = {
+        iv.start_utc: IntervalPrice(
+            import_eur_kwh=iv.import_price_eur_kwh,
+            export_eur_kwh=iv.export_price_eur_kwh,
+        )
+        for forecast in coordinator.price_forecasts.values()
+        for iv in forecast.intervals
+    }
+    expected = tuple(
+        by_start.get(interval_start_utc(today, d.index, tz), IntervalPrice())
+        for d in args["demands"]
+    )
+    assert len(result) == 24
+    assert result == expected
+    assert any(p.import_eur_kwh is not None for p in result)
+
+
+def test_economic_prices_use_adapter_and_keep_holes(sealable) -> None:
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager.economic_snapshot import IntervalPrice
+
+    coordinator, _plan, _yesterday, today = sealable
+    _with_options(coordinator)
+    coordinator.price_forecasts[today] = _with_market(
+        coordinator.price_forecasts[today]
+    )
+    args = _economic_args(coordinator, today, dt_util.get_default_time_zone())
+    args["demands"] = args["demands"][:4]
+    result = coordinator._economic_prices(**args)
+    assert any(
+        p.import_eur_kwh == pytest.approx(_IMPORT_FROM_MARKET)
+        and p.export_eur_kwh == pytest.approx(_EXPORT_FROM_MARKET)
+        for p in result
+    )
+
+    # an instant nobody priced stays unknown
+    args["price_forecasts"] = {}
+    assert coordinator._economic_prices(**args) == tuple(
+        IntervalPrice() for _ in args["demands"]
+    )
+
+
+def test_prices_for_day_live_forecast_uses_tariff_options(sealable) -> None:
+    coordinator, _plan, _yesterday, today = sealable
+    coordinator.price_forecasts[today] = _with_market(
+        coordinator.price_forecasts[today]
+    )
+    plain = coordinator._prices_for_day(today, 96)
+    assert plain is not None
+    _with_options(coordinator)
+    buy, sell, basis = coordinator._prices_for_day(today, 96)
+    assert basis == "live_forecast"
+    priced = [b for b in buy if b is not None]
+    assert priced
+    assert all(b == pytest.approx(_IMPORT_FROM_MARKET) for b in priced)
+    assert all(s == pytest.approx(_EXPORT_FROM_MARKET) for s in sell if s is not None)
+    assert buy != plain[0]
+
+
+def test_stored_snapshot_day_is_never_repriced(sealable) -> None:
+    from custom_components.alpha_ems_manager.const import PRICE_BASIS_STORED_SNAPSHOT
+
+    coordinator, _plan, yesterday, _today = sealable
+    count = coordinator.store.days[yesterday].interval_count
+    before = coordinator._prices_for_day(yesterday, count)
+    assert before is not None and before[2] == PRICE_BASIS_STORED_SNAPSHOT
+    _with_options(coordinator)
+    after = coordinator._prices_for_day(yesterday, count)
+    assert after == before
+
+
+def test_realized_window_uses_tariff_prices(sealable) -> None:
+    coordinator, plan, yesterday, today = sealable
+    record = coordinator.store.days[yesterday]
+    limits = plan.state.limits
+    live = _with_market(coordinator.price_forecasts[today])
+    from dataclasses import replace as dc_replace
+
+    coordinator.price_forecasts[yesterday] = dc_replace(live, target_day=yesterday)
+    plain = coordinator._prices_for_day(yesterday, record.interval_count)
+    _with_options(coordinator)
+    buy, sell, _ = coordinator._prices_for_day(yesterday, record.interval_count)
+    assert buy != plain[0]
+    window = coordinator._realized_window_for(
+        coordinator._realized_series(record, (buy, sell), limits), limits
+    )
+    old = coordinator._realized_window_for(
+        coordinator._realized_series(record, (plain[0], plain[1]), limits), limits
+    )
+    assert window.realized_no_battery_cost_eur != old.realized_no_battery_cost_eur
+
+
+def test_open_quarter_prices_use_adapter(sealable) -> None:
+    coordinator, _plan, _yesterday, today = sealable
+    coordinator.price_forecasts[today] = _with_market(
+        coordinator.price_forecasts[today]
+    )
+    interval = coordinator.price_forecasts[today].intervals[10]
+    now = interval.start_utc + timedelta(minutes=5)
+
+    plain = coordinator.current_prices(now)
+    assert coordinator._accounting_prices_at(now) == plain
+    _with_options(coordinator)
+    buy, sell = coordinator._accounting_prices_at(now)
+    assert buy == pytest.approx(_IMPORT_FROM_MARKET)
+    assert sell == pytest.approx(_EXPORT_FROM_MARKET)
+    far = now + timedelta(days=400)
+    assert coordinator._accounting_prices_at(far) == (None, None)

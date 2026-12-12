@@ -29,6 +29,8 @@ from homeassistant.core import HomeAssistant
 
 from custom_components.alpha_ems_manager.const import (
     BOOLEAN_EXECUTION_OWNER,
+    EXECUTION_ABORT_STOP_REASONS,
+    EXECUTION_STOP_QUARTER_PROGRESS_UNKNOWN,
     LIFECYCLE_ADMITTED,
     LIFECYCLE_CLEANUP_COMPLETE,
     LIFECYCLE_EXECUTING,
@@ -41,12 +43,14 @@ from custom_components.alpha_ems_manager.const import (
     OWNERSHIP_NONE,
     OWNERSHIP_OWNED,
     OWNERSHIP_UNPROVEN,
+    TICK_STOPPED_ORPHAN_DISPATCH,
 )
 
 from .beta38_trace import (
     BOTH_INTENTS,
     lifecycle_of,
     moved_elsewhere,
+    opens_at,
     publish,
     step_clock,
 )
@@ -164,6 +168,56 @@ def test_ownership_none_means_the_dispatch_is_not_running() -> None:
 # ===========================================================================
 # 2. the sixty-second cadence
 # ===========================================================================
+
+
+@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
+@pytest.mark.parametrize("intent", BOTH_INTENTS)
+async def test_the_tick_stops_an_owned_dispatch_with_no_authority(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+    intent: str,
+) -> None:
+    """**F5: the cadence that could have stopped it, doing so.**
+
+    Through beta.37 the tick asked "is there anything to execute?" *before* it asked
+    "is anything of ours running?", so an owned dispatch whose authority had gone was
+    published as ``no_admitted_quarter`` and left alone -- until the economic cadence
+    reset it fifteen minutes later, or the vendor dead-man twenty minutes after the
+    arm. Neither is cleanup.
+
+    *Mutation: restore the ``no_quarter`` return ahead of the activity check and
+    this fails.*
+    """
+    from .beta36_trace import tick_at
+
+    coordinator = await admitted_before_open(
+        hass, config_data, frank, live_surface, monkeypatch, intent=intent
+    )
+    await open_the_row(hass, coordinator, live_surface, monkeypatch, intent=intent)
+    await step_once(hass, coordinator, live_surface, **step_clock(0))
+    assert coordinator.store.execution_record is not None, "the witness: owned"
+
+    # The authority disappears without the hardware noticing -- the shape a plan
+    # ending between refreshes, or a torn-down schedule, actually produces.
+    coordinator._plan = None
+    coordinator._quarter = None
+    coordinator._carried = None
+    live_surface.calls.clear()
+
+    await tick_at(hass, coordinator, live_surface, opens_at(0) + _one_minute())
+
+    assert coordinator._tick_outcome is not None
+    assert coordinator._tick_outcome.reason == TICK_STOPPED_ORPHAN_DISPATCH
+    assert coordinator._tick_outcome.wrote is True
+    assert coordinator.store.execution_record is None, "the claim is gone"
+    assert hass.states.get(BOOLEAN_EXECUTION_OWNER).state == "off", "marker released"
+    # And it is an abort reason, so it can never be withheld by the opened-row
+    # authority the rest of this release adds.
+    assert EXECUTION_STOP_QUARTER_PROGRESS_UNKNOWN in EXECUTION_ABORT_STOP_REASONS
 
 
 def _one_minute():
