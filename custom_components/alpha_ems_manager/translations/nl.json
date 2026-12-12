@@ -116,7 +116,9 @@
       "supplier_incomplete": "Kies zowel een leverancier als een contract, of laat beide leeg.",
       "supplier_unknown": "Er is vandaag geen meegeleverd tariefprofiel voor deze leverancier en dit contract.",
       "airco_cool_below_heat": "De koeltemperatuur mag niet lager zijn dan de verwarmtemperatuur.",
-      "boiler_t_min_above_t_max": "De minimale boilertemperatuur mag niet hoger zijn dan de maximale."
+      "boiler_t_min_above_t_max": "De minimale boilertemperatuur mag niet hoger zijn dan de maximale.",
+      "invalid_postcode": "Vul precies vier cijfers in (PC4), of laat het leeg.",
+      "invalid_emergency_targets": "Doelen moeten tussen 0 en 100 % liggen en mogen niet dalen van normaal naar winter, verhoogd, storm en aangekondigde onderbreking."
     },
     "step": {
       "init": {
@@ -128,7 +130,8 @@
           "control": "Regeling",
           "economics": "Economie",
           "ev": "EV-laden",
-          "energy": "Energiedashboard"
+          "energy": "Energiedashboard",
+          "emergency": "Noodreserve"
         }
       },
       "sources": {
@@ -365,6 +368,44 @@
         "data_description": {
           "energy_prefill_sources": "Standaard uit. Indien aan worden de net-, PV- en batterijvermogenssensoren van het energiedashboard opgeslagen in bronvelden die nog leeg zijn. Bestaande waarden worden nooit vervangen."
         }
+      },
+      "emergency": {
+        "title": "Noodreserve voor back-up",
+        "description": "Optioneel. Als dit aan staat, wordt de handmatige minimumreserve (minimale laadtoestand op de pagina Accuplanning) vervangen door de automatische noodreserve, die het risiconiveau volgt. De fysieke veiligheidsgrenzen van de accu blijven gelden. Locatie, postcode en API-sleutel blijven in deze installatie.",
+        "data": {
+          "emergency_reserve_enabled": "Noodreserve inschakelen",
+          "emergency_has_backup": "Accu heeft back-up-uitgang (EPS)",
+          "emergency_backup_max_kw": "Maximaal back-upvermogen",
+          "emergency_critical_load_kw": "Kritieke belasting",
+          "emergency_latitude": "Breedtegraad",
+          "emergency_longitude": "Lengtegraad",
+          "emergency_postcode": "Postcode (PC4)",
+          "emergency_dso": "Netbeheerder",
+          "emergency_knmi_api_key": "KNMI-API-sleutel",
+          "emergency_calendar_entity": "Onderbrekingenkalender",
+          "emergency_target_normal": "Doel: normaal",
+          "emergency_target_winter": "Doel: winter",
+          "emergency_target_elevated": "Doel: verhoogd risico",
+          "emergency_target_storm": "Doel: storm",
+          "emergency_target_announced": "Doel: aangekondigde onderbreking"
+        },
+        "data_description": {
+          "emergency_reserve_enabled": "Standaard uit. Als dit aan staat, vervangt de automatische noodreserve de handmatige minimumreserve.",
+          "emergency_has_backup": "Zet aan als je systeem het huis tijdens een storing van stroom kan voorzien.",
+          "emergency_backup_max_kw": "Het maximale vermogen in kW van de back-up-uitgang. Optioneel.",
+          "emergency_critical_load_kw": "De belasting in kW die je tijdens een storing wilt blijven voeden. Optioneel.",
+          "emergency_latitude": "Standaard de thuislocatie van Home Assistant.",
+          "emergency_longitude": "Standaard de thuislocatie van Home Assistant.",
+          "emergency_postcode": "Postcode van vier cijfers om lokale storingen op te zoeken. Optioneel.",
+          "emergency_dso": "Je netbeheerder, gebruikt voor storingsinformatie.",
+          "emergency_knmi_api_key": "Sleutel voor KNMI-weerwaarschuwingen. Optioneel; alleen in deze installatie bewaard.",
+          "emergency_calendar_entity": "Een kalender met onderbrekingen die per brief of sms zijn aangekondigd. Optioneel.",
+          "emergency_target_normal": "Reserve in % zonder verhoogd risico.",
+          "emergency_target_winter": "Reserve in % in de winter.",
+          "emergency_target_elevated": "Reserve in % bij verhoogd risico.",
+          "emergency_target_storm": "Reserve in % als storm wordt verwacht.",
+          "emergency_target_announced": "Reserve in % vóór een aangekondigde onderbreking. Doelen mogen in deze volgorde niet dalen."
+        }
       }
     }
   },
@@ -395,6 +436,18 @@
         "ev": "EV-lader",
         "deferrable": "Uitstelbare last",
         "ignore": "Negeren"
+      }
+    },
+    "emergency_dso": {
+      "options": {
+        "none": "Geen / onbekend",
+        "liander": "Liander",
+        "stedin": "Stedin",
+        "enexis": "Enexis",
+        "westland": "Westland Infra",
+        "coteq": "Coteq",
+        "rendo": "Rendo",
+        "other": "Overig"
       }
     }
   },

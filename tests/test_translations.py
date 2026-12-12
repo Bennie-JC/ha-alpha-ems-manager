@@ -62,10 +62,35 @@ EXPECTED_CONFIG_FIELDS: dict[str, list[str]] = {
 }
 
 #: The options flow is a menu of three pages. All are checked, in order.
-EXPECTED_OPTIONS_MENU = ("sources", "battery", "control", "economics", "ev", "energy")
+EXPECTED_OPTIONS_MENU = (
+    "sources",
+    "battery",
+    "control",
+    "economics",
+    "ev",
+    "energy",
+    "emergency",
+)
 
 EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     "energy": ["energy_prefill_sources"],
+    "emergency": [
+        "emergency_reserve_enabled",
+        "emergency_has_backup",
+        "emergency_backup_max_kw",
+        "emergency_critical_load_kw",
+        "emergency_latitude",
+        "emergency_longitude",
+        "emergency_postcode",
+        "emergency_dso",
+        "emergency_knmi_api_key",
+        "emergency_calendar_entity",
+        "emergency_target_normal",
+        "emergency_target_winter",
+        "emergency_target_elevated",
+        "emergency_target_storm",
+        "emergency_target_announced",
+    ],
     "sources": [
         "house_load_entity",
         "daily_house_load_entity",
@@ -224,6 +249,8 @@ OPTIONS_ERRORS = (
     "solcast_entry_required",
     "invalid_tax_table",
     "invalid_price_source_order",
+    "invalid_postcode",
+    "invalid_emergency_targets",
 )
 
 ABORTS = ("solcast_not_configured",)

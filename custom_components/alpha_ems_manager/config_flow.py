@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from datetime import date
+from itertools import pairwise
 from typing import Any
 
 import voluptuous as vol
@@ -75,6 +76,21 @@ from .const import (
     CONF_DEVICE_POWER_ENTITIES,
     CONF_DEVICE_ROLES,
     CONF_DRY_RUN,
+    CONF_EMERGENCY_BACKUP_MAX_KW,
+    CONF_EMERGENCY_CALENDAR_ENTITY,
+    CONF_EMERGENCY_CRITICAL_LOAD_KW,
+    CONF_EMERGENCY_DSO,
+    CONF_EMERGENCY_HAS_BACKUP,
+    CONF_EMERGENCY_KNMI_API_KEY,
+    CONF_EMERGENCY_LATITUDE,
+    CONF_EMERGENCY_LONGITUDE,
+    CONF_EMERGENCY_POSTCODE,
+    CONF_EMERGENCY_RESERVE_ENABLED,
+    CONF_EMERGENCY_TARGET_ANNOUNCED,
+    CONF_EMERGENCY_TARGET_ELEVATED,
+    CONF_EMERGENCY_TARGET_NORMAL,
+    CONF_EMERGENCY_TARGET_STORM,
+    CONF_EMERGENCY_TARGET_WINTER,
     CONF_ENERGY_PREFILL_SOURCES,
     CONF_ENERGY_TAX_EUR_KWH,
     CONF_ENERGY_TAX_TABLE,
@@ -149,6 +165,14 @@ from .const import (
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
     DEFAULT_DRY_RUN,
+    DEFAULT_EMERGENCY_DSO,
+    DEFAULT_EMERGENCY_HAS_BACKUP,
+    DEFAULT_EMERGENCY_RESERVE_ENABLED,
+    DEFAULT_EMERGENCY_TARGET_ANNOUNCED,
+    DEFAULT_EMERGENCY_TARGET_ELEVATED,
+    DEFAULT_EMERGENCY_TARGET_NORMAL,
+    DEFAULT_EMERGENCY_TARGET_STORM,
+    DEFAULT_EMERGENCY_TARGET_WINTER,
     DEFAULT_ENERGY_TAX_EUR_KWH,
     DEFAULT_ENERGY_TAX_TABLE,
     DEFAULT_EV_CONTROL_ENABLED,
@@ -180,6 +204,7 @@ from .const import (
     DOMAIN,
     DOMAIN_FRANK,
     DOMAIN_SOLCAST,
+    EMERGENCY_DSO_CHOICES,
     GRID_SIGN_OPTIONS,
     MAX_AIRCO_POWER_MAX_KW,
     MAX_BATTERY_CAPACITY_KWH,
@@ -1433,6 +1458,112 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
         return AlphaEmsOptionsFlow()
 
 
+_EMERGENCY_TARGET_KEYS = (
+    CONF_EMERGENCY_TARGET_NORMAL,
+    CONF_EMERGENCY_TARGET_WINTER,
+    CONF_EMERGENCY_TARGET_ELEVATED,
+    CONF_EMERGENCY_TARGET_STORM,
+    CONF_EMERGENCY_TARGET_ANNOUNCED,
+)
+_EMERGENCY_TARGET_DEFAULTS = (
+    DEFAULT_EMERGENCY_TARGET_NORMAL,
+    DEFAULT_EMERGENCY_TARGET_WINTER,
+    DEFAULT_EMERGENCY_TARGET_ELEVATED,
+    DEFAULT_EMERGENCY_TARGET_STORM,
+    DEFAULT_EMERGENCY_TARGET_ANNOUNCED,
+)
+# Optional keys: an emptied field is absent from the input and must be cleared.
+_EMERGENCY_OPTIONAL_KEYS = (
+    CONF_EMERGENCY_BACKUP_MAX_KW,
+    CONF_EMERGENCY_CRITICAL_LOAD_KW,
+    CONF_EMERGENCY_POSTCODE,
+    CONF_EMERGENCY_KNMI_API_KEY,
+    CONF_EMERGENCY_CALENDAR_ENTITY,
+)
+
+
+def _emergency_schema(
+    current: Callable[[str, Any], Any], home: tuple[float, float]
+) -> vol.Schema:
+    """Return the emergency-reserve form; targets are shown as percentages.
+
+    Targets are stored as fractions (0..1), like the constants; the form shows
+    and takes whole percentages, converted in the step.
+    """
+
+    def optional(key: str) -> vol.Optional:
+        value = current(key, None)
+        if value in (None, ""):
+            return vol.Optional(key)
+        return vol.Optional(key, description={"suggested_value": value})
+
+    kw = selector.NumberSelector(
+        selector.NumberSelectorConfig(
+            min=0, max=1000, step=0.1, mode=selector.NumberSelectorMode.BOX
+        )
+    )
+    coordinate = selector.NumberSelector(
+        selector.NumberSelectorConfig(
+            min=-180, max=180, step="any", mode=selector.NumberSelectorMode.BOX
+        )
+    )
+    fields: dict[Any, Any] = {
+        vol.Required(
+            CONF_EMERGENCY_RESERVE_ENABLED,
+            default=current(
+                CONF_EMERGENCY_RESERVE_ENABLED, DEFAULT_EMERGENCY_RESERVE_ENABLED
+            ),
+        ): selector.BooleanSelector(),
+        vol.Required(
+            CONF_EMERGENCY_HAS_BACKUP,
+            default=current(CONF_EMERGENCY_HAS_BACKUP, DEFAULT_EMERGENCY_HAS_BACKUP),
+        ): selector.BooleanSelector(),
+        optional(CONF_EMERGENCY_BACKUP_MAX_KW): kw,
+        optional(CONF_EMERGENCY_CRITICAL_LOAD_KW): kw,
+        vol.Required(
+            CONF_EMERGENCY_LATITUDE,
+            default=current(CONF_EMERGENCY_LATITUDE, home[0]),
+        ): coordinate,
+        vol.Required(
+            CONF_EMERGENCY_LONGITUDE,
+            default=current(CONF_EMERGENCY_LONGITUDE, home[1]),
+        ): coordinate,
+        optional(CONF_EMERGENCY_POSTCODE): selector.TextSelector(),
+        vol.Required(
+            CONF_EMERGENCY_DSO,
+            default=current(CONF_EMERGENCY_DSO, DEFAULT_EMERGENCY_DSO),
+        ): selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=list(EMERGENCY_DSO_CHOICES),
+                mode=selector.SelectSelectorMode.DROPDOWN,
+                translation_key="emergency_dso",
+            )
+        ),
+        optional(CONF_EMERGENCY_KNMI_API_KEY): selector.TextSelector(
+            selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+        ),
+        optional(CONF_EMERGENCY_CALENDAR_ENTITY): selector.EntitySelector(
+            selector.EntitySelectorConfig(domain="calendar")
+        ),
+    }
+    percent = selector.NumberSelector(
+        selector.NumberSelectorConfig(
+            min=0,
+            max=100,
+            step=1,
+            unit_of_measurement="%",
+            mode=selector.NumberSelectorMode.BOX,
+        )
+    )
+    for key, default in zip(
+        _EMERGENCY_TARGET_KEYS, _EMERGENCY_TARGET_DEFAULTS, strict=True
+    ):
+        fields[vol.Required(key, default=round(float(current(key, default)) * 100))] = (
+            percent
+        )
+    return vol.Schema(fields)
+
+
 class AlphaEmsOptionsFlow(OptionsFlow):
     """Lets every selection be changed without re-adding the entry.
 
@@ -1455,7 +1586,15 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         """Offer the three groups of options."""
         return self.async_show_menu(
             step_id="init",
-            menu_options=["sources", "battery", "control", "economics", "ev", "energy"],
+            menu_options=[
+                "sources",
+                "battery",
+                "control",
+                "economics",
+                "ev",
+                "energy",
+                "emergency",
+            ],
         )
 
     async def async_step_control(
@@ -1504,6 +1643,58 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         """Return whether ``entity_id`` is a real power sensor, not a kWh counter."""
         return validate_power_entity(self.hass, entity_id) is None and is_power_sensor(
             self.hass, entity_id
+        )
+
+    async def async_step_emergency(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show and validate the emergency backup reserve settings.
+
+        Off by default. Targets are stored as fractions; an emptied optional
+        field is dropped from the stored options so it can be cleared.
+        """
+        entry = self.config_entry
+
+        def current(key: str, default: Any = None) -> Any:
+            return entry.options.get(key, entry.data.get(key, default))
+
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            postcode = str(user_input.get(CONF_EMERGENCY_POSTCODE) or "").strip()
+            if postcode and not (
+                len(postcode) == 4 and postcode.isascii() and postcode.isdigit()
+            ):
+                errors[CONF_EMERGENCY_POSTCODE] = "invalid_postcode"
+            targets = [user_input[key] for key in _EMERGENCY_TARGET_KEYS]
+            if any(not 0 <= value <= 100 for value in targets) or any(
+                later < earlier for earlier, later in pairwise(targets)
+            ):
+                errors[CONF_EMERGENCY_TARGET_NORMAL] = "invalid_emergency_targets"
+            if not errors:
+                data = {
+                    k: v
+                    for k, v in entry.options.items()
+                    if k not in _EMERGENCY_OPTIONAL_KEYS
+                }
+                data.update(user_input)
+                if postcode:
+                    data[CONF_EMERGENCY_POSTCODE] = postcode
+                else:
+                    data.pop(CONF_EMERGENCY_POSTCODE, None)
+                for key in _EMERGENCY_TARGET_KEYS:
+                    data[key] = float(user_input[key]) / 100
+                for key in _EMERGENCY_OPTIONAL_KEYS:
+                    if data.get(key) in (None, ""):
+                        data.pop(key, None)
+                return self.async_create_entry(title="", data=data)
+
+        home = (self.hass.config.latitude, self.hass.config.longitude)
+        return self.async_show_form(
+            step_id="emergency",
+            data_schema=self.add_suggested_values_to_schema(
+                _emergency_schema(current, home), user_input
+            ),
+            errors=errors,
         )
 
     async def async_step_energy(
