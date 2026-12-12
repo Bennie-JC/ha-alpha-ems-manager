@@ -35,7 +35,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.alpha_ems_manager import activity as activity_module
 from custom_components.alpha_ems_manager import execution as execution_module
 from custom_components.alpha_ems_manager.const import (
-    ACTIVITY_CATEGORY_SAFETY_BUY,
+    ACTIVITY_CATEGORY_ECONOMIC_BUY,
     CONTROL_MODE_SHADOW,
     ECONOMIC_DIRECTION_CHARGE,
     ECONOMIC_EVENT_CANCELLED,
@@ -494,7 +494,7 @@ def _lifecycle_run() -> activity_module.PlannedRun:
             direction=ECONOMIC_DIRECTION_CHARGE, start_utc=LIFECYCLE_START
         ),
         content=activity_module.RunContent(
-            category=ACTIVITY_CATEGORY_SAFETY_BUY,
+            category=ACTIVITY_CATEGORY_ECONOMIC_BUY,
             energy_kwh=TARGET_KWH,
             end_utc=LIFECYCLE_END,
             window="14:30-16:30",

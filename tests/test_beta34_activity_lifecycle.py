@@ -31,7 +31,6 @@ import pytest
 from custom_components.alpha_ems_manager import activity as activity_module
 from custom_components.alpha_ems_manager.const import (
     ACTIVITY_PURPOSE_ECONOMIC,
-    ACTIVITY_PURPOSE_SAFETY,
     ECONOMIC_ADVICE_EVENT_KINDS,
     ECONOMIC_EVENT_KINDS,
     ECONOMIC_EVENT_STOPPED,
@@ -207,7 +206,6 @@ def test_the_purpose_is_derived_from_the_category_not_stored_beside_it() -> None
     """
     from custom_components.alpha_ems_manager.activity import _purpose_for
 
-    assert _purpose_for("safety_buy") == ACTIVITY_PURPOSE_SAFETY
     assert _purpose_for("economic_buy") == ACTIVITY_PURPOSE_ECONOMIC
     assert _purpose_for("economic_sell") == ACTIVITY_PURPOSE_ECONOMIC
     # The adopted lifecycle's category is genuinely unknown -- guessing would be

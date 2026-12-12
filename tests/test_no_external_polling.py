@@ -210,7 +210,13 @@ async def test_no_entity_from_a_consumed_integration_is_duplicated(
         if entity.platform == DOMAIN
     }
 
-    for entity_id in ours:
+    # D-0224: the integration's own price engine publishes these two itself, from
+    # its own price source; they do not copy an entity of a consumed integration.
+    own_price_sensors = {
+        "sensor.alpha_ems_import_price",
+        "sensor.alpha_ems_export_price",
+    }
+    for entity_id in ours - own_price_sensors:
         assert "price" not in entity_id
         assert "solcast" not in entity_id
         assert "forecast_today" not in entity_id

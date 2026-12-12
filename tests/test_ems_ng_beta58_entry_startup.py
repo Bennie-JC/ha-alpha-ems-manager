@@ -107,10 +107,8 @@ MINOR2_NEW_OPTIONS = {
 #:      after ``async_setup`` of the fixture entry, as in ``_entity_ids``)
 BETA58_ENTITY_IDS = [
     "select.test_ems_control_mode",
-    "sensor.test_ems_battery_recommendation",
     "sensor.test_ems_battery_return",
     "sensor.test_ems_control_state",
-    "sensor.test_ems_current_campaign",
     "sensor.test_ems_dynamic_battery_reserve",
     "sensor.test_ems_economic_action",
     "sensor.test_ems_economic_value",
@@ -118,7 +116,6 @@ BETA58_ENTITY_IDS = [
     "sensor.test_ems_expected_house_load_tomorrow",
     "sensor.test_ems_forecast_error_7_days",
     "sensor.test_ems_forecast_error_yesterday",
-    "sensor.test_ems_last_campaign_result",
     "sensor.test_ems_learning_confidence",
     "sensor.test_ems_learning_days",
     "sensor.test_ems_next_planned_action",
@@ -239,7 +236,7 @@ async def _assert_intact(
     expected: dict,
 ) -> None:
     assert entry.state is ConfigEntryState.LOADED
-    assert (entry.version, entry.minor_version) == (2, 4)
+    assert (entry.version, entry.minor_version) == (2, 5)
 
     # Every original key and value survived; the 2.2 options were added.
     stored = {**entry.data, **entry.options}

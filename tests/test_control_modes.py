@@ -408,7 +408,6 @@ async def test_a_missing_control_surface_inhibits_without_breaking_anything(
     for entity_id in (
         "sensor.alpha_ems_expected_house_load_today",
         "sensor.alpha_ems_learning_days",
-        "sensor.alpha_ems_battery_recommendation",
     ):
         assert hass.states.get(entity_id) is not None
 
@@ -862,7 +861,6 @@ async def test_a_control_failure_costs_only_the_control_entities(
     for entity_id in (
         "sensor.alpha_ems_expected_house_load_today",
         "sensor.alpha_ems_learning_days",
-        "sensor.alpha_ems_battery_recommendation",
         "sensor.alpha_ems_usable_battery_energy",
     ):
         state = hass.states.get(entity_id)

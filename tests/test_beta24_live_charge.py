@@ -63,7 +63,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
 from custom_components.alpha_ems_manager.const import (
     ACTION_CHARGE,
     ACTION_DISCHARGE,
-    ACTIVITY_CATEGORY_SAFETY_BUY,
+    ACTIVITY_CATEGORY_ECONOMIC_BUY,
     CONTROL_CUTOFF_MIN_PERCENT,
     CONTROL_EXECUTABLE_ACTIONS,
     CONTROL_MIN_POWER_KW,
@@ -697,7 +697,7 @@ LIFECYCLE_START = NOW + timedelta(minutes=10)
 def planned_run(**overrides) -> activity_module.PlannedRun:
     """Return the campaign as Stage A publishes it to Activity."""
     params = {
-        "category": ACTIVITY_CATEGORY_SAFETY_BUY,
+        "category": ACTIVITY_CATEGORY_ECONOMIC_BUY,
         "energy_kwh": TARGET_KWH,
         "end_utc": LIFECYCLE_END,
         "window": "13:00-16:30",
@@ -743,7 +743,7 @@ def plan_id() -> str:
     """Return the campaign's user-visible id."""
     return activity_module.plan_id_for(
         activity_module.PlanIdentity(
-            category=ACTIVITY_CATEGORY_SAFETY_BUY, end_utc=LIFECYCLE_END
+            category=ACTIVITY_CATEGORY_ECONOMIC_BUY, end_utc=LIFECYCLE_END
         )
     )
 
@@ -774,7 +774,7 @@ def test_the_three_lines_read_as_the_approved_wording() -> None:
 
     identifier = plan_id()
     assert messages == [
-        f"Plan ID: {identifier} — Safety Buy Planned — 13:00-16:30 — 8.06 kWh",
+        f"Plan ID: {identifier} — Economic Buy Planned — 13:00-16:30 — 8.06 kWh",
         f"Plan ID: {identifier} — Buy Started — Tracking 8.06 kWh",
         f"Finished Plan ID: {identifier} — Success — Target Reached — 8.06 / 8.06 kWh",
     ]
@@ -791,7 +791,7 @@ def test_a_planned_line_is_said_once_per_plan() -> None:
             state = entry.state
 
     assert len(lines) == 1
-    assert "Safety Buy Planned" in lines[0]
+    assert "Economic Buy Planned" in lines[0]
 
 
 def test_a_started_line_is_said_once_per_plan() -> None:
@@ -870,7 +870,7 @@ def test_a_plan_says_planned_started_and_finished_and_nothing_else() -> None:
 
     identifier = plan_id()
     assert messages == [
-        f"Plan ID: {identifier} — Safety Buy Planned — 13:00-16:30 — 8.06 kWh",
+        f"Plan ID: {identifier} — Economic Buy Planned — 13:00-16:30 — 8.06 kWh",
         f"Plan ID: {identifier} — Buy Started — Tracking 8.06 kWh",
         f"Finished Plan ID: {identifier} — Success — Target Reached — 8.06 / 8.06 kWh",
     ]
@@ -885,7 +885,7 @@ def test_a_second_campaign_announces_itself() -> None:
             start_utc=second_end - timedelta(hours=1),
         ),
         content=activity_module.RunContent(
-            category=ACTIVITY_CATEGORY_SAFETY_BUY,
+            category=ACTIVITY_CATEGORY_ECONOMIC_BUY,
             energy_kwh=4.0,
             end_utc=second_end,
             window="20:30-21:30",
@@ -922,13 +922,13 @@ def test_a_second_campaign_announces_itself() -> None:
     )
 
     assert len(messages) == 5, messages
-    assert "Safety Buy Planned — 20:30-21:30" in messages[3]
+    assert "Economic Buy Planned — 20:30-21:30" in messages[3]
     assert "Buy Started — Tracking 4.00 kWh" in messages[4]
     # And the two campaigns carry different ids, so a history reader can separate
     # them without reading the clock.
     second_id = activity_module.plan_id_for(
         activity_module.PlanIdentity(
-            category=ACTIVITY_CATEGORY_SAFETY_BUY, end_utc=second_end
+            category=ACTIVITY_CATEGORY_ECONOMIC_BUY, end_utc=second_end
         )
     )
     assert plan_id() != second_id
@@ -1317,8 +1317,8 @@ async def live_coordinator(hass: HomeAssistant, config_data: dict):
     # These tests drive the execution layer with the plan the refresh publishes.
     # The LP is not available in them and the native-mode hand-over would admit
     # nothing, so the published targets pass through as they are.
-    async def published_targets(legacy, now, view, published_before=()):
-        return legacy
+    async def published_targets(now, view, published_before=()):
+        return coordinator.execution_targets
 
     coordinator._async_live_targets = published_targets
     return coordinator
@@ -1775,7 +1775,7 @@ def test_a_supersession_of_the_same_intent_still_announces_the_new_run() -> None
             start_utc=second_end - timedelta(hours=1),
         ),
         content=activity_module.RunContent(
-            category=ACTIVITY_CATEGORY_SAFETY_BUY,
+            category=ACTIVITY_CATEGORY_ECONOMIC_BUY,
             energy_kwh=4.0,
             end_utc=second_end,
             window="20:30-21:30",
@@ -1795,7 +1795,7 @@ def test_a_supersession_of_the_same_intent_still_announces_the_new_run() -> None
 
     announced = entry_for(cancelled.state, None, runs=(second,), now=later)
     assert announced is not None
-    assert "Safety Buy Planned — 20:30-21:30" in announced.message
+    assert "Economic Buy Planned — 20:30-21:30" in announced.message
 
     started = entry_for(
         announced.state,
@@ -1825,7 +1825,7 @@ def test_the_planned_line_is_also_keyed_on_the_plan_rather_than_the_intent() -> 
     first_id = plan_id()
     second_id = activity_module.plan_id_for(
         activity_module.PlanIdentity(
-            category=ACTIVITY_CATEGORY_SAFETY_BUY, end_utc=second_end
+            category=ACTIVITY_CATEGORY_ECONOMIC_BUY, end_utc=second_end
         )
     )
 

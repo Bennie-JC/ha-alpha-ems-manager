@@ -58,3 +58,68 @@ the backup returns the entry to 2.1 anyway, which is the cleaner route.
 ## Program-only files
 
 Beta.58 ignores the program-only `.ems` and `.ledger` files of the entry (`alpha_ems_manager.<entry_id>` plus that suffix), so they may stay or be deleted; if you go forward to the program build again, keeping them preserves its history.
+
+## Storage migration and rollback to beta.59 (beta.60)
+
+Generic guide; `<entry_id>` is the id of your config entry.
+
+### What beta.60 does today
+
+Beta.60 still reads and writes the beta.59 storage layout. The storage
+migration code is present but passive:
+
+- the step engine and the verification (`storage_migration.py`) are not called
+  by `async_setup_entry` or `async_remove_entry`;
+- the dual-write helper (`storage_dual_write.py`) is not called by anything and
+  sits behind the internal constant `STORAGE_LAYOUT_COMPAT`, which is `False`;
+- no reader has switched to the new stores.
+
+A half-done storage migration is never active in beta.60. Rolling back from
+beta.60 to beta.59 is therefore safe: the old files are the ones beta.60 has been
+writing, and beta.59 reads them as they are. The normal backup and restore steps
+above still apply.
+
+### Rollback limit in later releases
+
+Once a later release switches readers to the new layout:
+
+- **Flag on (`STORAGE_LAYOUT_COMPAT = True`).** Each finalized day and the
+  runtime fields are written to the new stores first and then also to the old
+  `.learning` file, so a rollback to beta.59 reads current data. This is the
+  dual-write helper described above; it is not enabled in beta.60.
+- **Flag off.** The old stores are no longer written after the switch. A
+  rollback to beta.59 is only safe if it happens before that point; afterwards
+  beta.59 would read stale data, so restore the pre-upgrade backup instead and
+  accept that data learned since is lost.
+
+The flag is internal: it is not an option, has no config flow field and no
+translation. It is dropped in the cleanup release.
+
+The atomic sealed cursor across old and new stores is planned in #584 and is
+not described here.
+
+### Names used by the migration
+
+Both names are defined in `custom_components/alpha_ems_manager/storage_migration.py`
+(not in `const.py`); the flag is in `const.py`.
+
+| What | Name | Defined in |
+| --- | --- | --- |
+| Backup suffix | `.beta59.bak` (`BACKUP_SUFFIX`) | `storage_migration.py` |
+| Marker document key | `alpha_ems_manager.<entry_id>.migration` (`MIGRATION_STORAGE_KEY`) | `storage_migration.py` |
+| Compat flag | `STORAGE_LAYOUT_COMPAT` (`Final = False`) | `const.py` |
+
+Before any old file is loaded, the raw bytes of `.learning`, `.ems`,
+`.ev_write`, `.ledger`, `.forecast_index` and `.forecast.*` are copied to
+`<file>.beta59.bak`. A backup that exists is never replaced. The sha256 of the
+original bytes is stored in the marker document. The migration only reads the
+old files (from the backups) and never saves them. These files appear only when
+the migration is run, which beta.60 does not do.
+
+### Removal of the new keys
+
+`remove_migration_files` in `storage_migration.py` deletes the marker, the
+`.beta59.bak` files of the entry and the new stores (`.runtime`, the net-return
+store and `.learned`). It is **not implemented in the removal path yet**:
+`async_remove_entry` does not call it, so removing an entry does not remove
+these keys. Until it is wired, delete such files by hand if they exist.

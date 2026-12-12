@@ -497,33 +497,22 @@ def _dp_charging_plan(action: str = "discharge", power: float = -2.0):
 
 def test_lp_charging_step_wins_over_a_dp_discharge_decision(monkeypatch):
     coord = fake_coordinator(source="lp", view=_power_view())
-    monkeypatch.setattr(sensor_module, "_plan", lambda _c: _dp_charging_plan())
     _at(monkeypatch, ANCHOR + timedelta(minutes=20))
     power = _description("battery_planned_power")
-    rec = _description("battery_recommendation")
     assert power.value_fn(coord) == 4.0
-    assert rec.value_fn(coord) == "charge"
     attrs = power.attributes_fn(coord)
     assert attrs["plan_source"] == "lp" and attrs["basis"] == "lp_plan"
     assert attrs["sign_convention"] == sensor_module._SIGN_CONVENTION
     assert "requested_mode" not in attrs and "policy" not in attrs
-    rattrs = rec.attributes_fn(coord)
-    assert rattrs["plan_source"] == "lp" and rattrs["basis"] == "lp_plan"
 
 
 def test_lp_discharging_and_idle_steps(monkeypatch):
     coord = fake_coordinator(source="lp", view=_power_view())
-    monkeypatch.setattr(
-        sensor_module, "_plan", lambda _c: _dp_charging_plan("charge", 3)
-    )
     power = _description("battery_planned_power")
-    rec = _description("battery_recommendation")
     _at(monkeypatch, ANCHOR + timedelta(minutes=31))
     assert power.value_fn(coord) == -2.0
-    assert rec.value_fn(coord) == "discharge"
     _at(monkeypatch, ANCHOR + timedelta(minutes=5))
     assert power.value_fn(coord) == 0.0
-    assert rec.value_fn(coord) == "hold"
     # Past the horizon the last step is used (clamped), before the anchor the first.
     _at(monkeypatch, ANCHOR + timedelta(hours=9))
     assert power.value_fn(coord) == -2.0
@@ -531,17 +520,14 @@ def test_lp_discharging_and_idle_steps(monkeypatch):
     assert power.value_fn(coord) == 0.0
 
 
-def test_dp_path_is_unchanged_apart_from_plan_source(monkeypatch):
+def test_planned_power_is_unknown_without_an_lp_plan(monkeypatch):
+    """#637: the DP fallback is gone; no LP plan means unknown."""
     coord = fake_coordinator(source="dp", view=None)
-    monkeypatch.setattr(sensor_module, "_plan", lambda _c: _dp_charging_plan())
     power = _description("battery_planned_power")
-    rec = _description("battery_recommendation")
-    assert power.value_fn(coord) == -2.0
-    assert rec.value_fn(coord) == "discharge"
+    assert power.value_fn(coord) is None
     attrs = power.attributes_fn(coord)
-    assert attrs["plan_source"] == "dp"
     assert attrs["basis"] == sensor_module._PLANNED_POWER_BASIS
-    assert attrs["requested_mode"] == "discharge"
+    assert "requested_mode" not in attrs
 
 
 def test_the_battery_sensor_vocabulary_is_unchanged():

@@ -14,7 +14,6 @@ from custom_components.alpha_ems_manager.diagnostics import (
 from custom_components.alpha_ems_manager.ems.forecast.weather_fallback import (
     WeatherStatus,
 )
-from custom_components.alpha_ems_manager.ems.insight.comparison import Comparison
 from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
 from custom_components.alpha_ems_manager.ems_runner import ShadowRunner
 
@@ -48,15 +47,10 @@ CLOSED = {
 }
 
 
-def _comparison(i: int) -> Comparison:
-    return Comparison(-1.0 - i, -1.5 - i, 0.5, 6.0, 5.0, 0.07, "shadow-estimate")
-
-
 def _ran_runner(n: int = 100) -> ShadowRunner:
     runner = ShadowRunner()
     for i in range(n):
         runner.timings.record(10.0 + i, "ok")
-        runner.comparisons.append(_comparison(i))
     runner.last_outcome = PlannerOutcome(None, "ok", 109.0, "quarter")
     runner.last_trigger = "quarter"
     runner.last_reason = "ok"
@@ -85,11 +79,10 @@ def test_p95_and_status_after_a_run() -> None:
     assert report["last_trigger"] == "quarter"
 
 
-def test_ring_is_capped_at_96() -> None:
+def test_the_dp_versus_lp_comparison_is_no_longer_published() -> None:
     report = _ran_runner(100).diagnostics()
-    assert len(report["comparisons"]) == 96
-    # the oldest four were dropped
-    assert report["comparisons"][0]["dp_net_eur"] == -5.0
+    assert "comparisons" not in report
+    assert "last_comparison_skip" not in report
 
 
 def test_plan_execution_block_has_exactly_seven_numeric_or_none_keys() -> None:
@@ -108,9 +101,7 @@ def test_plan_execution_block_has_exactly_seven_numeric_or_none_keys() -> None:
 
 def test_strings_are_closed_enums_never_entity_ids() -> None:
     report = _ran_runner(5).diagnostics()
-    runner = _ran_runner(1)
-    runner.last_comparison_skip = "misaligned"
-    for r in (report, runner.diagnostics()):
+    for r in (report,):
         for s in _strings(r):
             assert s in CLOSED
             assert not ENTITY_ID.match(s)

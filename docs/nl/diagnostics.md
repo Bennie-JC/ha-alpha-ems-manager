@@ -104,7 +104,7 @@ verkopen juist wél van bewaren.
 
 ## Heeft de campagne zijn doel gehaald?
 
-**Kijk in:** `sensor.alpha_ems_last_campaign_result`
+**Kijk in:** het lifecycle-event `removed` van de campagne (de sensor is vervallen in 2.4)
 
 | Veld | Betekenis |
 |---|---|

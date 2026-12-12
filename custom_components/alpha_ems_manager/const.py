@@ -262,7 +262,8 @@ CONFIG_ENTRY_VERSION: Final = 2
 #: Minor 2 adds the defaulted ``steering`` option (EMS-NG). Minor 3 retires
 #: ``legacy_dp`` steering. Minor 4 maps an FQP setup onto the own price engine
 #: and the Frank supplier profile (options are only added, never changed).
-CONFIG_ENTRY_MINOR_VERSION: Final = 4
+#: Minor 5 removes the registry entries of the three retired DP-tied sensors.
+CONFIG_ENTRY_MINOR_VERSION: Final = 5
 
 #: A key that only ever existed in the v1 configuration model, used to identify
 #: a legacy entry precisely rather than by absence of the new keys.
@@ -1618,7 +1619,6 @@ SENSOR_CONTROL_STATE: Final = "control_state"
 # the reduced trajectory, the per-band split, the binding-constraint tally, the
 # what-if comparison and the PV-blind projection -- is diagnostics-only.
 SENSOR_BATTERY_OWNER: Final = "battery_owner"
-SENSOR_BATTERY_RECOMMENDATION: Final = "battery_recommendation"
 SENSOR_BATTERY_PLANNED_POWER: Final = "battery_planned_power"
 SENSOR_BATTERY_USABLE_ENERGY: Final = "battery_usable_energy"
 
@@ -2302,7 +2302,6 @@ ECONOMIC_ACTION_OPTIONS: Final = (
     ECONOMIC_ACTION_DISCHARGE,
     ECONOMIC_ACTION_EXPORT,
     ECONOMIC_ACTION_CURTAIL,
-    ECONOMIC_ACTION_SAFETY_BUY,
     # beta.34. Additive: every value beta.33 could publish is still above it, and
     # ``hold`` keeps its own meaning on the planned-action entity.
     ECONOMIC_ACTION_IDLE,
@@ -2765,7 +2764,6 @@ NG_FALLBACK_REASON_OPTIONS: Final = (
     "solver_failed",
     "solver_timeout",
     "inputs_missing",
-    "dp_unavailable",
     "not_configured",
     "stale_prices",
     "stale_pv_forecast",
@@ -2782,8 +2780,6 @@ EMS_MAX_PRICE_AGE_MINUTES: Final = 2400
 #: steering for the cycle (reason ``stale_pv_forecast``).
 EMS_MAX_PV_FORECAST_AGE_MINUTES: Final = 360
 
-SENSOR_CURRENT_CAMPAIGN: Final = "current_campaign"
-SENSOR_LAST_CAMPAIGN_RESULT: Final = "last_campaign_result"
 
 CAMPAIGN_STATE_CREATED: Final = "created"
 CAMPAIGN_STATE_STARTED: Final = "started"
@@ -4673,7 +4669,6 @@ MAX_CAMPAIGN_LIFECYCLE_REMEMBERED: Final = 64
 #: the old one and open a fresh Planned line: exactly the churn that surface was
 #: rewritten to kill. So the Activity vocabulary stays frozen and the classification
 #: is published here instead.
-LIFECYCLE_CLASS_SAFETY_BUY: Final = "safety_buy"
 LIFECYCLE_CLASS_COVERAGE_BUY: Final = "coverage_buy"
 LIFECYCLE_CLASS_ECONOMIC_BUY: Final = "economic_buy"
 LIFECYCLE_CLASS_MIXED_BUY: Final = "mixed_buy"
@@ -4691,7 +4686,6 @@ LIFECYCLE_CLASS_UNKNOWN: Final = "unknown"
 CAMPAIGN_CLASSIFICATION_EPSILON_KWH: Final = 0.001
 
 CAMPAIGN_LIFECYCLE_CLASSES: Final = (
-    LIFECYCLE_CLASS_SAFETY_BUY,
     LIFECYCLE_CLASS_COVERAGE_BUY,
     LIFECYCLE_CLASS_ECONOMIC_BUY,
     LIFECYCLE_CLASS_MIXED_BUY,
@@ -5071,7 +5065,6 @@ ECONOMIC_IMMATERIAL_REASONS: Final = (
     ECONOMIC_IMMATERIAL_NOT_EXECUTABLE,
 )
 
-ACTIVITY_CATEGORY_SAFETY_BUY: Final = "safety_buy"
 ACTIVITY_CATEGORY_ECONOMIC_BUY: Final = "economic_buy"
 ACTIVITY_CATEGORY_MIXED_BUY: Final = "mixed_buy"
 ACTIVITY_CATEGORY_ECONOMIC_SELL: Final = "economic_sell"
@@ -5392,7 +5385,6 @@ PRICE_BASIS_STORED_SNAPSHOT: Final = "stored_snapshot"
 #: changes only when the arithmetic behind the number changes.
 REALIZED_BENEFIT_BASIS_VERSION: Final = "b42_no_battery_net_cash"
 
-ACTIVITY_PURPOSE_SAFETY: Final = "safety"
 ACTIVITY_PURPOSE_ECONOMIC: Final = "economic"
 #: **Both, in one run.** beta.39.
 #:
@@ -5405,13 +5397,11 @@ ACTIVITY_PURPOSE_ECONOMIC: Final = "economic"
 ACTIVITY_PURPOSE_MIXED: Final = "mixed"
 
 ACTIVITY_PURPOSES: Final = (
-    ACTIVITY_PURPOSE_SAFETY,
     ACTIVITY_PURPOSE_ECONOMIC,
     ACTIVITY_PURPOSE_MIXED,
 )
 
 ACTIVITY_CATEGORIES: Final = (
-    ACTIVITY_CATEGORY_SAFETY_BUY,
     ACTIVITY_CATEGORY_ECONOMIC_BUY,
     ACTIVITY_CATEGORY_MIXED_BUY,
     ACTIVITY_CATEGORY_ECONOMIC_SELL,
