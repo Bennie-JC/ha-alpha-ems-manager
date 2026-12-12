@@ -1292,6 +1292,69 @@ def sell_now_price(index: int, moment) -> float:
     return 0.12
 
 
+def lp_charge_outcome(quarters: int = 12, kwh: float = 0.5):
+    """A solved LP outcome that charges ``kwh`` AC in each of ``quarters`` steps."""
+    from custom_components.alpha_ems_manager.ems.optimizer.result import (
+        PlanResult,
+        StepPlan,
+    )
+    from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
+
+    steps = tuple(
+        StepPlan(
+            step=i,
+            import_kwh=kwh,
+            export_kwh=0.0,
+            charge_ac_kwh=kwh,
+            discharge_ac_kwh=0.0,
+            pv_used_kwh=0.0,
+            curtailed_kwh=0.0,
+            spill_kwh=0.0,
+            soc_kwh=5.0 + kwh * (i + 1),
+            stored_energy_value_eur_kwh=0.0,
+        )
+        for i in range(quarters)
+    )
+    plan = PlanResult(
+        status="optimal",
+        objective_eur=0.0,
+        breakdown=None,
+        steps=steps,
+        end_soc_kwh=5.0 + kwh * quarters,
+        curtailed_kwh=0.0,
+        forced_spill_kwh=0.0,
+    )
+    return PlannerOutcome(plan=plan, status="ok", solve_ms=5.0, trigger="test")
+
+
+def install_lp_targets(coordinator, outcome=None) -> None:
+    """Source the execution targets from the LP live-steering hook.
+
+    The hook is replaced by the real ``LiveSelector`` fed a solved LP outcome, so
+    the targets are what ``ems_lp`` steering publishes. The selector keeps its own
+    state, so a repeated refresh reuses the campaign like production.
+    """
+    from custom_components.alpha_ems_manager.const import STEERING_EMS_LP
+    from custom_components.alpha_ems_manager.economic_snapshot import execution_revision
+
+    solved = outcome if outcome is not None else lp_charge_outcome()
+
+    async def lp_targets(now, view, published_before=()):
+        previous = dict(coordinator._execution_revisions)
+        previous.update({i.get("plan_id"): i for i in published_before})
+        return coordinator.ems_live.select(
+            STEERING_EMS_LP,
+            solved,
+            now,
+            reserve_floor_kwh=0.0,
+            previous=previous,
+            revision=execution_revision,
+            allow_grid_charging=True,
+        )
+
+    coordinator._async_live_targets = lp_targets
+
+
 async def live_coordinator(hass: HomeAssistant, config_data: dict):
     """Return a loaded coordinator with command sending enabled and Live selected."""
     from custom_components.alpha_ems_manager.const import (
@@ -1318,10 +1381,7 @@ async def live_coordinator(hass: HomeAssistant, config_data: dict):
     # These tests drive the execution layer with the plan the refresh publishes.
     # The LP is not available in them and the native-mode hand-over would admit
     # nothing, so the published targets pass through as they are.
-    async def published_targets(now, view, published_before=()):
-        return coordinator.execution_targets
-
-    coordinator._async_live_targets = published_targets
+    install_lp_targets(coordinator)
     return coordinator
 
 
@@ -1864,7 +1924,7 @@ RESET_ORDER = (
 )
 
 
-async def owned_live_charge(hass, config_data, frank, live_surface, *, quarters=3):
+async def owned_live_charge(hass, config_data, frank, live_surface, *, quarters=5):
     """Return a coordinator owning a physically running charge."""
     coordinator, trace = await drive_live_charge(
         hass, config_data, frank, live_surface, quarters=quarters

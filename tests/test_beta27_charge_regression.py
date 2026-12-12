@@ -15,8 +15,11 @@ import pytest
 from homeassistant.core import HomeAssistant
 
 from custom_components.alpha_ems_manager.alphaess_device import (
+    BOOLEAN_EXECUTION_OWNER,
     CHARGE_FAMILY,
     DISCHARGE_FAMILY,
+    DISPATCH_ENABLE,
+    DISPATCH_POWER,
     dispatch_refusal,
     plan_dispatch_power,
 )
@@ -39,7 +42,8 @@ from custom_components.alpha_ems_manager.safety import (
 )
 
 from .forecast_helpers import NORMAL, local
-from .test_beta24_live_charge import LiveSurface
+from .test_beta24_live_charge import LiveSurface, owned_live_charge, step_once
+from .test_beta27_quarter_execution import install, quarter_at
 
 pytestmark = pytest.mark.usefixtures("control_surface")
 
@@ -51,6 +55,140 @@ def live_surface(hass: HomeAssistant, control_surface: None) -> LiveSurface:
 
 
 # == 1. the seven named charge regressions ================================
+
+
+async def test_a_live_charge_still_arms_on_the_dispatch_surface_alone(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    """**R1.** The actuator is Dispatch, and the helper families are untouched."""
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+
+    assert hass.states.get(DISPATCH_ENABLE).state == "on"
+    assert hass.states.get(BOOLEAN_EXECUTION_OWNER).state == "on"
+    assert coordinator.store.execution_record is not None
+
+
+async def test_the_sixty_second_correction_still_moves_the_setpoint(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    """**R2.** The behaviour measured on the installation, still measurable.
+
+    The figures differ from the field observation because the fixture's world does,
+    but the property that was proven is the one asserted: a tick recomputes against
+    live measurements and writes a *single* power step when it has moved.
+    """
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    install(coordinator, quarter_at(10, 45, battery=3.0, authorised=3.0))
+    coordinator._applied_setpoint_kw = 0.0
+    live_surface.calls.clear()
+
+    await coordinator._async_physical_tick(local(NORMAL, 10, 46))
+
+    written = [call.data["entity_id"] for call in live_surface.calls]
+    assert written == [DISPATCH_POWER], written
+    assert coordinator._applied_setpoint_kw is not None
+    assert coordinator._applied_setpoint_kw < 0.0
+
+
+async def test_a_correction_never_rearms_the_dead_man(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    """**R3.** A re-arm on a power cadence would extend a run the economics did not.
+
+    One entity, one write. The duration is the economic cadence's business.
+    """
+    from custom_components.alpha_ems_manager.alphaess_device import DISPATCH_DURATION
+
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    install(coordinator, quarter_at(10, 45, battery=3.0, authorised=3.0))
+    coordinator._applied_setpoint_kw = 0.0
+    live_surface.calls.clear()
+
+    await coordinator._async_physical_tick(local(NORMAL, 10, 46))
+
+    written = {call.data["entity_id"] for call in live_surface.calls}
+    assert DISPATCH_DURATION not in written
+    assert DISPATCH_ENABLE not in written
+
+
+async def test_a_charge_is_still_negative_mode_two(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    """**R4.** The direction that was proven, still the only one a charge may send."""
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    install(coordinator, quarter_at(10, 45, battery=3.0, authorised=3.0))
+
+    decision = coordinator._dispatch_setpoint(local(NORMAL, 10, 46))
+
+    assert decision is not None
+    assert decision.applied_kw <= 0.0
+    assert (
+        dispatch_refusal(
+            EXECUTION_INTENT_GRID_CHARGE, plan_dispatch_power(decision.applied_kw)
+        )
+        is None
+    )
+
+
+async def test_an_unmoved_setpoint_writes_nothing(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    """**R5.** Writing a helper a value it already holds buys nothing."""
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    install(coordinator, quarter_at(10, 45, battery=3.0, authorised=3.0))
+
+    await coordinator._async_physical_tick(local(NORMAL, 10, 46))
+    settled = coordinator._applied_setpoint_kw
+    live_surface.calls.clear()
+
+    await coordinator._async_physical_tick(local(NORMAL, 10, 47))
+
+    assert live_surface.calls == []
+    assert coordinator._applied_setpoint_kw == settled
+
+
+async def test_the_charge_still_stops_in_the_approved_order(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    """**R6.** Enable off first, marker last, whatever ends the run."""
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    install(coordinator, quarter_at(10, 45, battery=1.0, authorised=1.0))
+    coordinator._quarter_battery_kwh = 1.0
+    live_surface.calls.clear()
+
+    await coordinator._async_physical_tick(local(NORMAL, 10, 46))
+
+    written = [call.data["entity_id"] for call in live_surface.calls]
+    assert written[0] == DISPATCH_ENABLE, written
+    assert written[-1] == BOOLEAN_EXECUTION_OWNER, written
+    assert hass.states.get(DISPATCH_ENABLE).state == "off"
+
+
+async def test_a_charge_still_runs_without_any_quarter_schedule(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    """**R7, and the backward-compatibility guarantee.**
+
+    A publication written before beta.27 carries no ``quarter_schedule`` and admits
+    no quarter. Refusing to correct the run for that reason would have taken the
+    hardware-proven path away on upgrade, so the tick degrades to the run and
+    executes the beta.26 arithmetic unchanged.
+    """
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    # **The schedule too, since beta.30.** The executing quarter is derived at
+    # the top of every tick and refresh, so clearing the derived value alone
+    # would be undone immediately -- which is exactly the property that makes a
+    # skipped boundary impossible.
+    coordinator._plan = None
+    coordinator._quarter = None
+    assert coordinator._carried is not None
+    coordinator._applied_setpoint_kw = 0.0
+    live_surface.calls.clear()
+
+    await coordinator._async_physical_tick(local(NORMAL, 10, 46))
+
+    # It calculated and wrote, rather than refusing for want of a quarter.
+    assert coordinator._last_tick_reason != "no_admitted_quarter"
 
 
 # == 2. the gates beta.27 did NOT touch, still firing =====================
@@ -256,3 +394,20 @@ def test_the_sign_gate_refuses_a_charge_the_wrong_way_round() -> None:
 
 
 # == 4. the whole refresh, end to end =====================================
+
+
+async def test_a_full_refresh_over_an_owned_charge_writes_only_dispatch(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    """The integration test behind the structural ones above."""
+    from custom_components.alpha_ems_manager.alphaess_device import DISPATCH_ENTITIES
+
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    install(coordinator, quarter_at(10, 45, battery=3.0, authorised=3.0))
+    live_surface.calls.clear()
+
+    await step_once(hass, coordinator, live_surface, hour=10, minute=46)
+
+    written = {call.data["entity_id"] for call in live_surface.calls}
+    permitted = set(DISPATCH_ENTITIES) | {BOOLEAN_EXECUTION_OWNER}
+    assert written <= permitted, written - permitted
