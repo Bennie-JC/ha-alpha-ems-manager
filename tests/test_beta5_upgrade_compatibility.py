@@ -251,6 +251,11 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         "sensor.alpha_ems_lp_plan_series": f"{entry_id}_lp_plan_series",
         "sensor.alpha_ems_import_price": f"{entry_id}_import_price",
         "sensor.alpha_ems_export_price": f"{entry_id}_export_price",
+        "sensor.alpha_ems_house_load_power": f"{entry_id}_house_load_power",
+        "sensor.alpha_ems_solar_power": f"{entry_id}_solar_power",
+        "sensor.alpha_ems_grid_power": f"{entry_id}_grid_power",
+        "sensor.alpha_ems_battery_power": f"{entry_id}_battery_power",
+        "sensor.alpha_ems_battery_soc": f"{entry_id}_battery_soc",
         "sensor.alpha_ems_economic_value": f"{entry_id}_economic_value",
         "sensor.alpha_ems_control_state": f"{entry_id}_control_state",
         # beta.42's three. **Unique ids matter more here than names**: this file
