@@ -1619,6 +1619,8 @@ SENSOR_CONTROL_STATE: Final = "control_state"
 # the reduced trajectory, the per-band split, the binding-constraint tally, the
 # what-if comparison and the PV-blind projection -- is diagnostics-only.
 SENSOR_BATTERY_OWNER: Final = "battery_owner"
+#: Charge campaigns started today (#780), counted from the quarter ring.
+SENSOR_CAMPAIGN_STARTS_TODAY: Final = "campaign_starts_today"
 SENSOR_BATTERY_PLANNED_POWER: Final = "battery_planned_power"
 SENSOR_BATTERY_USABLE_ENERGY: Final = "battery_usable_energy"
 
