@@ -166,6 +166,33 @@ def cross_check(
     return PRICE_CROSS_CHECK_DISAGREES
 
 
+def cross_check_import(
+    ours: float | None,
+    theirs: float | None,
+    energy_tax: float | None,
+    tolerance: float = PRICE_CROSS_CHECK_TOLERANCE_EUR_KWH,
+) -> str:
+    """Compare our import price against the source's, allowing a tax-exclusive basis.
+
+    The source's current-price entity may exclude the energy tax, while our figure
+    includes it. A value equal to ours minus the energy tax is the same price on
+    the other basis and agrees. When the figures differ and the tax is unknown
+    the basis cannot be determined, so the answer is ``not_comparable`` rather
+    than a disagreement. With a known tax the check stays strict: a value that
+    matches neither basis disagrees.
+    """
+    result = cross_check(ours, theirs, tolerance)
+    if result != PRICE_CROSS_CHECK_DISAGREES:
+        return result
+    if energy_tax is None:
+        return PRICE_CROSS_CHECK_NOT_COMPARABLE
+    if energy_tax > 0 and cross_check(ours - energy_tax, theirs, tolerance) == (
+        PRICE_CROSS_CHECK_AGREES
+    ):
+        return PRICE_CROSS_CHECK_AGREES
+    return PRICE_CROSS_CHECK_DISAGREES
+
+
 # --- one interval -------------------------------------------------------------
 
 
