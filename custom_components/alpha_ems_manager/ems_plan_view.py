@@ -15,6 +15,7 @@ from .const import (
     EXECUTION_INTENT_GRID_CHARGE,
     EXECUTION_INTENT_NET_EXPORT,
     PROJECTION_BASIS,
+    PROJECTION_REASON_NOT_REACHED,
     PROJECTION_UNAVAILABLE_NO_BATTERY_STATE,
     PROJECTION_UNAVAILABLE_NO_PLAN,
 )
@@ -87,6 +88,7 @@ _LP_PROJECTION_KEYS: Final = (
     "next_export_campaign_id",
     "minutes_until_reserve_floor",
     "reserve_floor_reached_at",
+    "reserve_floor_reason",
     "next_grid_purchase_at",
     "next_grid_purchase_end_at",
 )
@@ -145,10 +147,11 @@ def lp_plan_projection(
     Same key set as the DP projection plus ``projection_basis``, ``plan_source``
     and ``basis``. ``StepPlan.soc_kwh`` is the DC SoC at the *end* of a step, so
     the energy before step ``k`` is ``soc0_kwh`` for ``k == 0`` and
-    ``steps[k - 1].soc_kwh`` otherwise. ``reserve_floor_*`` stays ``None``
-    (filled elsewhere); ``floor_energy_kwh`` and ``now`` are accepted for that
-    later use. ``purchase_blocks`` is the already computed ``(opens, closes)``
-    list.
+    ``steps[k - 1].soc_kwh`` otherwise. The reserve floor is reached at the
+    anchor when ``soc0_kwh`` is at or below it, else at the end of the first step
+    at or below it (never by crossing); otherwise ``reserve_floor_reason`` is
+    ``not_reached_within_horizon``. ``purchase_blocks`` is the already computed
+    ``(opens, closes)`` list.
     """
     payload: dict[str, Any] = dict.fromkeys(_LP_PROJECTION_KEYS)
     payload["projection_basis"] = PROJECTION_BASIS
@@ -191,4 +194,20 @@ def lp_plan_projection(
         opens, ends = purchase[0]
         payload["next_grid_purchase_at"] = opens.isoformat()
         payload["next_grid_purchase_end_at"] = ends.isoformat()
+
+    reached_at: datetime | None = None
+    if view.soc0_kwh <= floor_energy_kwh:
+        reached_at = view.anchor
+    else:
+        for k, step in enumerate(steps):
+            if float(step.soc_kwh) <= floor_energy_kwh + 1e-6:
+                reached_at = view.anchor + timedelta(seconds=(k + 1) * step_s)
+                break
+    if reached_at is None:
+        payload["reserve_floor_reason"] = PROJECTION_REASON_NOT_REACHED
+    else:
+        payload["reserve_floor_reached_at"] = reached_at.isoformat()
+        payload["minutes_until_reserve_floor"] = max(
+            0, round((reached_at - now).total_seconds() / 60.0)
+        )
     return payload

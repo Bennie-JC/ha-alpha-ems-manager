@@ -5244,6 +5244,10 @@ PROJECTION_UNAVAILABLE_REASONS: Final = (
     PROJECTION_UNAVAILABLE_NO_BATTERY_STATE,
 )
 
+#: Why ``reserve_floor_reached_at`` is null although a projection exists: the
+#: trajectory never reaches the floor inside the horizon.
+PROJECTION_REASON_NOT_REACHED: Final = "not_reached_within_horizon"
+
 #: What the projection scalars are, published beside them.
 PROJECTION_BASIS: Final = (
     "read off the interval trajectory of the plan the optimiser selected, never "
@@ -5256,7 +5260,9 @@ PROJECTION_BASIS: Final = (
     "the plan can actually arm. the floor is the configured minimum state of "
     "charge, and minutes_until_reserve_floor is zero when the pack is already "
     "there. null means the plan makes no such claim over this horizon; when no "
-    "projection could be formed at all, projection_unavailable_reason says why"
+    "projection could be formed at all, projection_unavailable_reason says why. "
+    "when the floor is not reached inside the horizon, reserve_floor_reason says "
+    "not_reached_within_horizon"
 )
 
 #: The rule a reader needs before applying anything to a published objective.
