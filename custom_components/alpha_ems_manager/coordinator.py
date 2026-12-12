@@ -3168,6 +3168,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             state.state, state.attributes.get("unit_of_measurement")
         )
 
+    def read_soc_percent(self) -> float | None:
+        """Public accessor for the battery state of charge in percent (#553)."""
+        return self._read_soc_percent()
+
     def read_flows(self) -> PowerFlows:
         """Return the current snapshot in the canonical internal convention."""
         battery_charge, battery_discharge = split_battery_power(

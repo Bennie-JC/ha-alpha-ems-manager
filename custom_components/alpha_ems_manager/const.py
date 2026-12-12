@@ -2695,6 +2695,13 @@ SENSOR_EXPORT_PRICE: Final = "export_price"
 #: Decimals of the price sensors, EUR/kWh (#551).
 PRICE_SENSOR_PRECISION: Final = 6
 
+#: Entity keys of the measured mirror sensors (#553).
+SENSOR_HOUSE_LOAD_POWER: Final = "house_load_power"
+SENSOR_SOLAR_POWER: Final = "solar_power"
+SENSOR_GRID_POWER: Final = "grid_power"
+SENSOR_BATTERY_POWER: Final = "battery_power"
+SENSOR_BATTERY_SOC: Final = "battery_soc"
+
 #: Entity key. **The only EUR-valued entity in the integration, and it stays the
 #: only one.** beta.37.
 #:
