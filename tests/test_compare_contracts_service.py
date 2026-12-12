@@ -138,7 +138,10 @@ async def test_unavailable_reasons_in_service_and_diagnostics(
     hass: HomeAssistant, setup_integration, setup: str, reason: str
 ) -> None:
     coordinator = setup_integration.runtime_data
-    if setup != "none":
+    if setup == "none":
+        # The 2.3 -> 2.4 migration maps the fixture's FQP entry onto a supplier.
+        _configure(coordinator, supplier_id="", contract_id="")
+    else:
         _select(coordinator)
         _seed(coordinator) if setup != "no_data" else None
     if setup == "no_data":

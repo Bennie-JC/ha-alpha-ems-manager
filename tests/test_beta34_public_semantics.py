@@ -39,6 +39,8 @@ from custom_components.alpha_ems_manager.const import (
     SENSOR_NEXT_PLANNED_ACTION,
 )
 
+from .test_beta33_campaign_wiring import planning_coordinator
+
 pytestmark = pytest.mark.usefixtures("control_surface")
 
 
@@ -142,6 +144,41 @@ async def test_the_planned_action_entity_exists_and_prints_instants(
     # The same vocabulary as the action beside it: a reader comparing "now"
     # against "next" is comparing two answers to one question.
     assert set(state.attributes["options"]) == set(ECONOMIC_ACTION_OPTIONS)
+
+
+async def test_the_planned_action_prints_full_instants(
+    hass: HomeAssistant, setup_integration, source_entities: None, frank
+) -> None:
+    """**Why it is a second entity rather than a second attribute.**
+
+    A clock window with no date was adequate while the horizon ended at midnight
+    and became a misreport the moment the two-day horizon shipped: a live reading
+    of "20:30-22:00" taken on 2026-08-29 was describing 2026-08-30. This entity
+    carries instants, so a reader cannot make that mistake.
+    """
+    from custom_components.alpha_ems_manager.sensor import (
+        _next_planned_action_attributes,
+        _next_planned_action_value,
+    )
+
+    coordinator = await planning_coordinator(hass, setup_integration, frank)
+    attributes = _next_planned_action_attributes(coordinator)
+    value = _next_planned_action_value(coordinator)
+
+    assert value in ECONOMIC_ACTION_OPTIONS
+    for name in ("starts_at", "ends_at", "planned_kwh"):
+        assert name in attributes, name
+    starts = attributes["starts_at"]
+    # A shape with no upcoming run would make every assertion below vacuous, so
+    # the fixture is required to produce one rather than allowed to skip.
+    assert starts is not None, (value, attributes)
+    assert "T" in starts, starts
+    assert starts > "2000-01-01", starts
+    assert attributes["ends_at"] > starts
+    # DP campaigns are retired; the LP plan names its basis and source instead.
+    assert attributes["basis"] == "lp_plan"
+    assert attributes["plan_source"] == "lp"
+    assert "campaign_id" not in attributes
 
 
 # ===========================================================================

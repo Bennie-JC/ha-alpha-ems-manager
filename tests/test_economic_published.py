@@ -22,6 +22,7 @@ from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.const import (
+    ECONOMIC_ACTION_OPTIONS,
     ECONOMIC_BLOCKED_EXECUTION_UNAVAILABLE,
     ECONOMIC_BUCKET_BAND_KWH,
     ECONOMIC_MODEL_VERSION,
@@ -67,6 +68,8 @@ ECONOMIC_ATTRIBUTES = {
     "realised_kwh",
     "power_kw",
     "started_at",
+    "plan_source",
+    "basis",
 }
 CORE_ATTRIBUTES = {
     "unit_of_measurement",
@@ -143,7 +146,27 @@ async def diagnostics_at_noon(hass: HomeAssistant, entry: MockConfigEntry) -> di
 # --- the entity -------------------------------------------------------------
 
 
-async def test_the_economic_entity_carries_exactly_eight_attributes(
+async def test_the_state_is_one_of_the_six_declared_actions(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
+) -> None:
+    """An enum, so Home Assistant records it as a category rather than a number.
+
+    No state class: a device class of ENUM permits none, and a long-term statistic
+    over a category means nothing anyway.
+    """
+    await drive(setup_integration.runtime_data, frank)
+
+    state = hass.states.get(ECONOMIC_ENTITY)
+    attributes = attributes_of(hass, ECONOMIC_ENTITY)
+
+    assert state.state in set(ECONOMIC_ACTION_OPTIONS)
+    assert attributes["device_class"] == "enum"
+    assert set(attributes["options"]) == set(ECONOMIC_ACTION_OPTIONS)
+    assert "state_class" not in attributes
+    assert "unit_of_measurement" not in attributes
+
+
+async def test_the_economic_entity_carries_exactly_thirteen_attributes(
     hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
 ) -> None:
     """The cap, asserted as a set rather than a count.
@@ -165,7 +188,7 @@ async def test_the_economic_entity_carries_exactly_eight_attributes(
         "plan_source",
         "basis",
     }
-    assert len(ECONOMIC_ATTRIBUTES) == 11
+    assert len(ECONOMIC_ATTRIBUTES) == 13
 
 
 async def test_the_economic_entity_exposes_no_array_at_all(
