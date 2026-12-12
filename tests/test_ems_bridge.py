@@ -461,3 +461,32 @@ def test_emergency_reserve_replaces_the_manual_min_soc_as_the_lp_floor():
     p = b.build_problem_inputs(snap).inputs.problem
     assert p.battery.min_soc_frac == 0.0
     assert p.emergency_floor_frac is None  # set per cycle by the runtime
+
+
+def _pv_only_cap(kinds):
+    return SimpleNamespace(
+        max_power_kw=3.0,
+        uncommandable_actions=(),
+        executable_row_kinds=kinds,
+    )
+
+
+def test_pv_only_charge_stays_unset_without_the_row_kind():
+    cap = _pv_only_cap(("grid_charge", "net_export"))
+    snap = _snap(actuator_capability=cap, extended_dispatch_open=True)
+    p = b.build_problem_inputs(snap).inputs.problem
+    assert p.pv_only_charge is None
+
+
+def test_pv_only_charge_stays_unset_when_the_gate_is_closed():
+    cap = _pv_only_cap(("grid_charge", "pv_only_charge"))
+    p = b.build_problem_inputs(_snap(actuator_capability=cap)).inputs.problem
+    assert p.pv_only_charge is None
+
+
+def test_pv_only_charge_filled_with_row_kind_and_open_gate():
+    cap = _pv_only_cap(("grid_charge", "pv_only_charge"))
+    snap = _snap(actuator_capability=cap, extended_dispatch_open=True)
+    p = b.build_problem_inputs(snap).inputs.problem
+    assert p.pv_only_charge == (True,) * p.steps
+    assert solve_plan(p).status == "Optimal"

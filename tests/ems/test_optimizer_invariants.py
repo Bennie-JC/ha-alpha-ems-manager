@@ -260,3 +260,26 @@ def test_capped_plan_passes_check_plan() -> None:
         if v.severity == "error"
     ]
     assert errors == []
+
+
+def test_unset_pv_only_charge_leaves_the_lp_unchanged() -> None:
+    from dataclasses import replace
+
+    p = _day_problem(3)
+    base = build_and_solve(p)
+    for flag in (None, [False] * p.steps):
+        sol = build_and_solve(replace(p, pv_only_charge=flag))
+        assert sol.objective == pytest.approx(base.objective, abs=1e-9)
+        for name in ("import_kwh", "export_kwh", "charge_ac_kwh", "soc_kwh"):
+            np.testing.assert_allclose(getattr(sol, name), getattr(base, name))
+
+
+def test_flagged_steps_charge_only_from_pv() -> None:
+    from dataclasses import replace
+
+    p = _day_problem(5)
+    flags = [t % 3 != 0 for t in range(p.steps)]
+    sol = build_and_solve(replace(p, pv_only_charge=flags))
+    for t, f in enumerate(flags):
+        if f:
+            assert sol.charge_ac_kwh[t] <= sol.pv_used_kwh[t] + 1e-6

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -100,3 +102,22 @@ def test_off_or_ineffective_floor_matches_baseline(frac) -> None:
     assert sol.objective == pytest.approx(base.objective, abs=1e-9)
     assert np.allclose(sol.soc_kwh, base.soc_kwh, atol=1e-9)
     assert np.all(sol.soc_kwh >= 1.0 - 1e-9)
+
+
+def test_pv_only_flagged_pre_window_step_caps_reach_to_pv() -> None:
+    # Step 0 has 1 kWh PV and is flagged: only that can be charged there, so
+    # the floor in the following step is capped to the reachable SoC.
+    pv = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    p = _problem(
+        emergency_floor_frac=(0.0, 0.9, 0.9, 0.9, 0.9, 0.9),
+        soc0_kwh=1.0,
+        pv_kwh=pv,
+        pv_only_charge=[True, False, False, False, False, False],
+    )
+    sol = build_and_solve(p)
+    assert sol.emergency_floor_capped is True
+    assert sol.emergency_floor_kwh[1] == pytest.approx(1.95)
+    assert sol.charge_ac_kwh[0] <= sol.pv_used_kwh[0] + 1e-9
+    assert np.all(sol.soc_kwh >= np.asarray(sol.emergency_floor_kwh) - 1e-6)
+    free = build_and_solve(replace(p, pv_only_charge=None))
+    assert free.emergency_floor_kwh[1] > sol.emergency_floor_kwh[1]
