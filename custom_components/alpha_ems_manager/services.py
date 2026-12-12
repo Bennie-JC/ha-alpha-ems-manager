@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.service import async_register_admin_service
+from homeassistant.util import dt as dt_util
 
 from .const import (
     ATTR_DURATION,
@@ -14,9 +17,12 @@ from .const import (
     BATTERY_OWNER_MAX_TAKEOVER_SECONDS,
     BATTERY_OWNER_MIN_TAKEOVER_SECONDS,
     DOMAIN,
+    SERVICE_COMPARE_CONTRACTS,
     SERVICE_RELEASE,
     SERVICE_TAKE_OVER,
 )
+from .contract_comparison import build_comparison
+from .ems.tariffs.registry import load_bundled
 
 TAKE_OVER_SCHEMA = vol.Schema(
     {
@@ -25,6 +31,7 @@ TAKE_OVER_SCHEMA = vol.Schema(
     }
 )
 RELEASE_SCHEMA = vol.Schema({vol.Optional(ATTR_ENTRY_ID): str})
+COMPARE_SCHEMA = vol.Schema({vol.Optional(ATTR_ENTRY_ID): str})
 
 
 def _error(key: str, placeholders: dict[str, str] | None = None):
@@ -80,6 +87,14 @@ async def _async_release(call: ServiceCall) -> None:
     coordinator.async_update_listeners()
 
 
+async def _async_compare_contracts(call: ServiceCall) -> dict[str, Any]:
+    """Return the neutral comparison report; reads only, writes nothing."""
+    hass = call.hass
+    coordinator = _resolve_coordinator(hass, call.data.get(ATTR_ENTRY_ID))
+    registry = await hass.async_add_executor_job(load_bundled)
+    return build_comparison(coordinator, registry, dt_util.now().date())
+
+
 def async_register_services(hass: HomeAssistant) -> None:
     """Register both admin-only services."""
     async_register_admin_service(
@@ -88,9 +103,18 @@ def async_register_services(hass: HomeAssistant) -> None:
     async_register_admin_service(
         hass, DOMAIN, SERVICE_RELEASE, _async_release, RELEASE_SCHEMA
     )
+    async_register_admin_service(
+        hass,
+        DOMAIN,
+        SERVICE_COMPARE_CONTRACTS,
+        _async_compare_contracts,
+        COMPARE_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
 
 
 def async_unregister_services(hass: HomeAssistant) -> None:
-    """Remove both services."""
+    """Remove every service."""
     hass.services.async_remove(DOMAIN, SERVICE_TAKE_OVER)
     hass.services.async_remove(DOMAIN, SERVICE_RELEASE)
+    hass.services.async_remove(DOMAIN, SERVICE_COMPARE_CONTRACTS)

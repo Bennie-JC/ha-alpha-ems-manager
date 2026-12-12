@@ -21,3 +21,10 @@ release:
       selector:
         config_entry:
           integration: alpha_ems_manager
+compare_contracts:
+  fields:
+    entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: alpha_ems_manager
