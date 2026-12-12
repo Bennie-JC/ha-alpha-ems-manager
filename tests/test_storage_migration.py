@@ -181,8 +181,9 @@ def test_migration_module_is_not_wired_into_the_integration() -> None:
                 return True
         return any(n in text for n in check)
 
-    users = [p.name for p in root.rglob("*.py") if _uses(p)]
-    assert users == ["storage_migration.py"]
+    # #810: __init__.py runs the activation at startup.
+    users = sorted(p.name for p in root.rglob("*.py") if _uses(p))
+    assert users == ["__init__.py", "storage_migration.py"]
 
 
 # --- step engine (invented seed data, real Store through hass_storage) -------
