@@ -43,6 +43,7 @@ from .const import (
 )
 from .coordinator import AlphaEmsCoordinator, SourceConfig
 from .ems.planner.fallback import FallbackReason
+from .ems_flow_store import NetReturnStore
 from .ems_ledger_store import LedgerStore
 from .ems_runtime import clear_owner_issues
 from .ems_store import EmsLearnedStore, EvWriteStore
@@ -151,6 +152,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     coordinator.ledger = ledger
     hass.data.setdefault(LEDGER_STORE_DATA_KEY, {})[entry.entry_id] = ledger
 
+    # The realized-flow accumulator keeps its totals across restarts.
+    net_return_store = NetReturnStore(hass, entry.entry_id)
+    await net_return_store.async_load()
+    coordinator.net_return_store = net_return_store
+
     # Fallback notices are kept in memory only, so one raised before a restart or
     # reload would never be cleared. The first refresh raises again what holds.
     for reason in FallbackReason:
@@ -198,6 +204,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
         ledger = hass.data.get(LEDGER_STORE_DATA_KEY, {}).pop(entry.entry_id, None)
         if ledger is not None:
             await ledger.async_flush()
+        flow_store = getattr(coordinator, "net_return_store", None)
+        if flow_store is not None:
+            await flow_store.async_flush()
         # The services are shared by every entry: drop them only with the last.
         others = [
             e
@@ -227,6 +236,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     await EvWriteStore(hass, entry.entry_id).async_remove()
     # A fresh instance: unload already popped the live one from ``hass.data``.
     await LedgerStore(hass, entry.entry_id).async_remove()
+    await NetReturnStore(hass, entry.entry_id).async_remove()
 
     history = ForecastHistoryStore(hass, entry.entry_id)
     await history.async_load()
