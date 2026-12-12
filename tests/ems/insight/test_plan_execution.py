@@ -82,5 +82,65 @@ def test_signed_bias_and_summary_keys() -> None:
         "mean_abs_deviation_kwh",
         "mean_signed_bias_kwh",
         "unmeasured_quarters",
+        "mean_abs_power_error_kw",
+        "mean_grid_kw",
+        "median_first_response_s",
     }
     assert summary["mean_signed_bias_kwh"] == pytest.approx(-0.5, abs=0.02)
+
+
+def _powered(trace, command_kw, grid=(1000.0, 0.0), reply_after_min=2):
+    trace.plan(T0, 0.5)
+    trace.command(T0, command_kw)
+    for m in range(15):
+        w = 3000.0 if m >= reply_after_min else 0.0
+        trace.sample(T0 + timedelta(minutes=m), w, 0.0, grid[0], grid[1])
+    trace.close(T0 + timedelta(minutes=15))
+    return trace.traces[0]
+
+
+def test_first_response_and_measured_battery_mean() -> None:
+    q = _powered(PlanExecutionTrace(), 3.0)
+    assert q.first_response_s == pytest.approx(120, abs=1)
+    assert q.commanded_battery_kw == 3.0
+    assert q.measured_battery_kw == pytest.approx(13 * 3.0 / 15)
+
+
+def test_grid_import_positive_and_export_negative() -> None:
+    assert _powered(PlanExecutionTrace(), 3.0).measured_grid_kw == pytest.approx(1.0)
+    q = _powered(PlanExecutionTrace(), 3.0, grid=(0.0, 1500.0))
+    assert q.measured_grid_kw == pytest.approx(-1.5)
+
+
+def test_without_command_fields_are_none_and_excluded() -> None:
+    trace = PlanExecutionTrace()
+    trace.plan(T0, 0.5)
+    _feed(trace, T0, 14, 2000.0)
+    trace.close(T0 + timedelta(minutes=15))
+    q = trace.traces[0]
+    assert q.commanded_battery_kw is None
+    assert q.first_response_s is None
+    summary = trace.summary()
+    assert summary["mean_abs_power_error_kw"] is None
+    assert summary["median_first_response_s"] is None
+    assert summary["mean_grid_kw"] is None
+
+
+def test_power_aggregates_are_numbers() -> None:
+    trace = PlanExecutionTrace()
+    _powered(trace, 3.0)
+    summary = trace.summary()
+    assert summary["mean_abs_power_error_kw"] == pytest.approx(3.0 * 2 / 15)
+    assert summary["mean_grid_kw"] == pytest.approx(1.0)
+    assert summary["median_first_response_s"] == pytest.approx(120, abs=1)
+
+
+def test_late_command_measures_response_from_the_command() -> None:
+    trace = PlanExecutionTrace()
+    trace.plan(T0, 0.5)
+    trace.sample(T0, 3000.0, 0.0)
+    trace.command(T0 + timedelta(minutes=5), 3.0)
+    for m in (5, 6, 7):
+        trace.sample(T0 + timedelta(minutes=m), 3000.0 if m == 7 else 0.0, 0.0)
+    trace.close(T0 + timedelta(minutes=15))
+    assert trace.traces[0].first_response_s == pytest.approx(120, abs=1)

@@ -420,3 +420,44 @@ def test_energy_tax_warning_silent_with_rules_off_or_tax_set(caplog, monkeypatch
         ems_runner._warn_energy_tax_unset(_tax_cfg(""), NOW + timedelta(days=1), TZ)
         ems_runner._warn_energy_tax_unset(_tax_cfg("2027-01-01", 0.0916), NOW, TZ)
     assert _tax_warnings(caplog) == 0
+
+
+def _limits_after_a_shadow_run():
+    coord = _coordinator()
+    selector = ems_runner.LiveSelector()
+    coord.ems_shadow.non_steerable_source = selector
+    assert selector.plan_limits is None
+    asyncio.run(coord.ems_shadow.async_run(coord, NOW, _view()))
+    return selector
+
+
+def test_shadow_run_hands_plan_limits_to_the_live_selector():
+    limits = _limits_after_a_shadow_run().plan_limits
+    assert limits is not None
+    assert limits.max_charge_kw == 5.0 and limits.max_discharge_kw == 5.0
+    assert limits.soc_max_kwh > limits.soc_min_kwh > 0
+
+
+def test_live_select_counts_a_check_plan_violation_after_a_shadow_run():
+    from custom_components.alpha_ems_manager.ems.optimizer.result import (
+        ObjectiveBreakdown,
+        PlanResult,
+        StepPlan,
+    )
+    from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
+
+    selector = _limits_after_a_shadow_run()
+    # 2 kWh in a quarter is 8 kW, above the 5 kW charge limit.
+    step = StepPlan(0, 2.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 5.0, 0.0)
+    plan = PlanResult(
+        "optimal", 0.0, ObjectiveBreakdown(0, 0, 0, 0, 0, 0), (step,), 5.0, 0.0, 0.0
+    )
+    outcome = PlannerOutcome(plan=plan, status="ok", solve_ms=1.0, trigger="x")
+    selector.select("ems_lp", outcome, (), NOW)
+    assert selector.non_steerable.violations_by_code == {"battery_charge_limit": 1}
+    assert selector.non_steerable.steerable_quarters == 0
+
+
+def test_coordinator_wires_the_selector_as_the_non_steerable_source():
+    source = Path(ems_runner.__file__).with_name("coordinator.py").read_text()
+    assert "self.ems_shadow.non_steerable_source = self.ems_live" in source

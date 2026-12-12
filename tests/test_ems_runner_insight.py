@@ -186,10 +186,10 @@ def _step(acc, now, flows):
     return acc.add(now, flows, 5.0, (0.30, 0.05), TZ, 0.0)
 
 
-def test_first_sample_has_zero_totals_and_pv_saving_is_counted():
+def test_first_sample_is_unknown_and_pv_saving_is_counted():
     acc = ems_runner.NetReturnAccumulator()
     t = datetime(2027, 1, 5, 10, 0, tzinfo=TZ)
-    assert _step(acc, t, _flows()) == (0.0, 0.0)
+    assert _step(acc, t, _flows()) == (None, None)
     # 1 kW load fully covered by the battery for 15 min: saves 0.25 kWh * 0.30.
     today, month = _step(acc, t + timedelta(minutes=15), _flows(0.0, 1000.0))
     assert today == month
@@ -273,9 +273,9 @@ def test_long_gap_and_missing_values_are_not_integrated():
     t = datetime(2027, 1, 5, 10, 0, tzinfo=TZ)
     _step(acc, t, _flows())
     gap = _step(acc, t + timedelta(hours=3), _flows(0.0, 1000.0))
-    assert gap == (0.0, 0.0)
+    assert gap == (None, None)  # no data: unknown, not 0.0
     missing = _step(acc, t + timedelta(hours=3, minutes=15), PowerFlows())
-    assert missing == (0.0, 0.0)
+    assert missing == (None, None)
     # 3 h gap plus the 15 min with a missing value are recorded, not skipped.
     assert acc.incomplete_minutes(t + timedelta(hours=3, minutes=15), TZ) == (
         195.0,
@@ -364,3 +364,57 @@ def test_no_warning_when_rules_from_is_set(caplog, monkeypatch):
             _tariff_cfg("2027-01-01"), datetime(2026, 12, 15, tzinfo=TZ), TZ
         )
     assert not caplog.records
+
+
+def test_net_return_total_ignores_the_export_price_but_not_the_soc_revaluation():
+    """Only realized flows move the total; the SoC change is a separate value."""
+
+    def run(export_price: float):
+        acc = ems_runner.NetReturnAccumulator()
+        t = datetime(2027, 1, 5, 10, 0, tzinfo=TZ)
+        acc.add(t, _flows(), 5.0, (0.30, 0.05), TZ, 0.0)
+        # Same flows, but the SoC fell from 5.0 to 4.0 kWh.
+        total = acc.add(
+            t + timedelta(minutes=15),
+            _flows(0.0, 1000.0),
+            4.0,
+            (0.30, export_price),
+            TZ,
+            0.0,
+        )
+        return total, acc.snapshot_fields()
+
+    (low_today, low_month), low = run(0.05)
+    (high_today, high_month), high = run(0.50)
+    assert low_today == high_today and low_month == high_month
+    assert abs(low_today - 0.075) < 1e-9
+    assert low["soc_revaluation_today_eur"] == pytest.approx(-1.0 * 0.05)
+    assert high["soc_revaluation_today_eur"] == pytest.approx(-1.0 * 0.50)
+
+
+def test_period_without_flows_is_unknown_not_zero():
+    acc = ems_runner.NetReturnAccumulator()
+    t = datetime(2027, 1, 5, 10, 0, tzinfo=TZ)
+    assert _step(acc, t, _flows()) == (None, None)
+    assert acc.snapshot_fields()["soc_revaluation_today_eur"] is None
+    # A flow on the 5th; on the 6th there is nothing yet for the day.
+    _step(acc, t + timedelta(minutes=15), _flows(0.0, 1000.0))
+    next_day = datetime(2027, 1, 6, 0, 10, tzinfo=TZ)
+    today, month = _step(acc, next_day, PowerFlows())
+    assert today is None and month is not None
+
+
+def test_reset_moments_change_in_the_same_call_as_the_values():
+    acc = ems_runner.NetReturnAccumulator()
+    t = datetime(2027, 1, 31, 23, 40, tzinfo=TZ)
+    _step(acc, t, _flows())
+    _step(acc, t + timedelta(minutes=5), _flows(0.0, 1000.0))
+    fields = acc.snapshot_fields()
+    assert fields["net_today_reset"] == datetime(2027, 1, 31, tzinfo=TZ)
+    assert fields["net_month_reset"] == datetime(2027, 1, 1, tzinfo=TZ)
+    # The first refresh of 1 February: values and resets move together.
+    today, month = _step(acc, t + timedelta(minutes=25), _flows())
+    fields = acc.snapshot_fields()
+    assert fields["net_today_reset"] == datetime(2027, 2, 1, tzinfo=TZ)
+    assert fields["net_month_reset"] == datetime(2027, 2, 1, tzinfo=TZ)
+    assert today is not None and today == month

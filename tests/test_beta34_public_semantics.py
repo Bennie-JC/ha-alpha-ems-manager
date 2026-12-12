@@ -87,6 +87,10 @@ class _Published:
     def __init__(self, outcome) -> None:
         self.data = {"economic": outcome}
 
+    def lp_plan_view(self):
+        """DP steering: no LP view."""
+        return None
+
 
 def test_a_plan_that_starts_later_reads_idle_now() -> None:
     """**The 14:00 misreport, on the value function that produced it.**

@@ -316,6 +316,7 @@ def test_the_pip_install_jobs_are_the_expected_ones():
             if _container_image(job) is not None:
                 found.add(f"{path.name}:{name}")
     assert found == {
+        "ci.yml:install",
         "ci.yml:test",
         "ems-ng-ci.yml:targeted",
         "ems-ng-ci.yml:guard-checks",

@@ -49,10 +49,15 @@ from .const import (
 )
 from .coordinator import AlphaEmsCoordinator, SourceConfig
 from .ems.planner.fallback import FallbackReason
+from .ems.tariffs.registry_source import async_setup_registry_update
 from .ems_flow_store import NetReturnStore
 from .ems_ledger_store import LedgerStore
 from .ems_price_store import PriceStore
-from .ems_runtime import clear_owner_issues
+from .ems_runtime import (
+    clear_deprecation_issues,
+    clear_owner_issues,
+    sync_deprecation_issues,
+)
 from .ems_store import EmsLearnedStore, EvWriteStore
 from .history_store import ForecastHistoryStore
 from .services import async_register_services, async_unregister_services
@@ -227,6 +232,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     await coordinator.async_config_entry_first_refresh()
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    sync_deprecation_issues(hass, entry.entry_id)
 
     # Listeners and timers are registered after the platforms exist, and every
     # one of them is unregistered by async_on_unload on reload. Nothing is
@@ -241,6 +247,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     entry.async_on_unload(
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _flush_on_stop)
     )
+    entry.async_on_unload(async_setup_registry_update(hass, entry))
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
     if not hass.services.has_service(DOMAIN, SERVICE_TAKE_OVER):
         async_register_services(hass)
@@ -257,6 +264,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
         # could otherwise fire after teardown and run against a dead entry.
         await coordinator.async_shutdown()
         clear_owner_issues(hass, entry.entry_id)
+        clear_deprecation_issues(hass, entry.entry_id)
         # Flush before the entry goes away so a reload resumes from the last
         # finalised interval rather than from the last debounced write.
         await coordinator.async_shutdown_store()

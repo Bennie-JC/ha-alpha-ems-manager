@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -24,6 +24,7 @@ from custom_components.alpha_ems_manager.ems.insight.explain import (
     Explanation,
 )
 from custom_components.alpha_ems_manager.ems.insight.snapshot import InsightSnapshot
+from custom_components.alpha_ems_manager.ems_runner import NetReturnAccumulator
 from custom_components.alpha_ems_manager.sensor import SENSORS, AlphaEmsSensor
 
 AMS = ZoneInfo("Europe/Amsterdam")
@@ -164,6 +165,22 @@ def ams_tz():
     dt_util.set_default_time_zone(old)
 
 
+def _snapshot_at(now_utc: datetime, **over) -> InsightSnapshot:
+    """A snapshot whose reset moments come from an accumulator cycle at ``now``."""
+    acc = NetReturnAccumulator()
+    flows = SimpleNamespace(
+        house_load_w=1000.0,
+        pv_w=0.0,
+        grid_import_w=1000.0,
+        grid_export_w=0.0,
+        battery_charge_w=0.0,
+        battery_discharge_w=0.0,
+    )
+    acc.add(now_utc - timedelta(minutes=5), flows, 5.0, (0.3, 0.1), AMS, 0.0)
+    acc.add(now_utc, flows, 5.0, (0.3, 0.1), AMS, 0.0)
+    return _snapshot(**acc.snapshot_fields(), **over)
+
+
 @pytest.mark.parametrize(
     ("now_utc", "day", "month"),
     [
@@ -187,13 +204,38 @@ def ams_tz():
     ],
 )
 def test_last_reset_is_local_midnight(ams_tz, now_utc, day, month) -> None:
-    with freeze_time(now_utc):
-        today = _sensor("ng_net_return_today", _snapshot()).last_reset
-        this_month = _sensor("ng_net_return_month", _snapshot()).last_reset
+    snap = _snapshot_at(now_utc)
+    today = _sensor("ng_net_return_today", snap).last_reset
+    this_month = _sensor("ng_net_return_month", snap).last_reset
     assert today.tzinfo is not None and this_month.tzinfo is not None
     assert today == day and this_month == month
     assert today.utcoffset() == day.utcoffset()
     assert this_month.utcoffset() == month.utcoffset()
+
+
+def test_last_reset_does_not_depend_on_the_clock_at_read_time(ams_tz) -> None:
+    """Just after midnight an old value must not carry the new ``last_reset``."""
+    snap = _snapshot_at(datetime(2026, 10, 31, 22, 55, tzinfo=ZoneInfo("UTC")))
+    sensor = _sensor("ng_net_return_today", snap)
+    with freeze_time(datetime(2026, 11, 1, 0, 5, tzinfo=ZoneInfo("UTC"))):
+        assert sensor.last_reset == datetime(2026, 10, 31, 0, 0, tzinfo=AMS)
+    assert _sensor("ng_net_return_today", _snapshot()).last_reset is None
+
+
+def test_net_return_sensors_expose_the_soc_revaluation_as_attribute() -> None:
+    snap = _snapshot(soc_revaluation_today_eur=-0.2, soc_revaluation_month_eur=0.3)
+    today = _sensor("ng_net_return_today", snap).extra_state_attributes
+    month = _sensor("ng_net_return_month", snap).extra_state_attributes
+    assert today["soc_revaluation_eur"] == -0.2
+    assert month["soc_revaluation_eur"] == 0.3
+    bare = _sensor("ng_net_return_today", _snapshot()).extra_state_attributes
+    assert "soc_revaluation_eur" not in bare
+
+
+def test_net_return_state_is_unknown_without_data() -> None:
+    snap = _snapshot(net_today_eur=None, net_month_eur=None, net_today=None)
+    assert _sensor("ng_net_return_today", snap).native_value is None
+    assert _sensor("ng_net_return_month", snap).native_value is None
 
 
 def test_start_advice_sensor_state_attributes_and_availability() -> None:
@@ -252,6 +294,47 @@ def test_wear_sensors_unavailable_without_throughput_or_snapshot() -> None:
         assert _sensor(key, _snapshot(net_today=None), plan).native_value is None
 
 
+@pytest.mark.parametrize(
+    ("now_utc", "day", "month"),
+    [
+        # Ordinary day.
+        (
+            datetime(2026, 6, 15, 10, 0, tzinfo=ZoneInfo("UTC")),
+            datetime(2026, 6, 15, 0, 0, tzinfo=AMS),
+            datetime(2026, 6, 1, 0, 0, tzinfo=AMS),
+        ),
+        # DST starts on Sunday 2026-03-29 (23 hours long).
+        (
+            datetime(2026, 3, 29, 12, 0, tzinfo=ZoneInfo("UTC")),
+            datetime(2026, 3, 29, 0, 0, tzinfo=AMS),
+            datetime(2026, 3, 1, 0, 0, tzinfo=AMS),
+        ),
+        # DST ends on Sunday 2026-10-25 (25 hours long).
+        (
+            datetime(2026, 10, 25, 23, 30, tzinfo=ZoneInfo("UTC")),
+            datetime(2026, 10, 26, 0, 0, tzinfo=AMS),
+            datetime(2026, 10, 1, 0, 0, tzinfo=AMS),
+        ),
+    ],
+)
+def test_daily_financial_sensors_pin_total_units_and_reset(
+    ams_tz, now_utc, day, month
+) -> None:
+    pinned = {
+        "ng_net_return_today": (SensorStateClass.TOTAL, CURRENCY_EURO, day),
+        "ng_net_return_month": (SensorStateClass.TOTAL, CURRENCY_EURO, month),
+        "ng_throughput_today": (SensorStateClass.TOTAL, "kWh", day),
+        "ng_equivalent_cycles_today": (SensorStateClass.TOTAL, "cycles", day),
+    }
+    snap = _snapshot_at(now_utc, net_today=NetReturn(0, 0, 0, 0, 0, 1.0))
+    plan = SimpleNamespace(usable_energy_kwh=3.0)
+    for key, (state_class, unit, reset) in pinned.items():
+        assert NG[key].state_class == state_class, key
+        assert NG[key].native_unit_of_measurement == unit, key
+        got = _sensor(key, snap, plan).last_reset
+        assert got == reset and got.utcoffset() == reset.utcoffset(), key
+
+
 def test_wear_sensors_rounding_category_and_class() -> None:
     plan = SimpleNamespace(usable_energy_kwh=3.0)
     snap = _wear_snapshot(1.23456)
@@ -264,6 +347,49 @@ def test_wear_sensors_rounding_category_and_class() -> None:
     assert NG["ng_throughput_today"].device_class == SensorDeviceClass.ENERGY
     assert NG["ng_throughput_today"].native_unit_of_measurement == "kWh"
     assert NG["ng_equivalent_cycles_today"].native_unit_of_measurement == "cycles"
+
+
+def _battery_throughput(snap, plan):
+    coordinator = SimpleNamespace(
+        insight=snap,
+        battery_plan=plan,
+        last_update_success=True,
+        entry=SimpleNamespace(entry_id="e1", title="t"),
+    )
+    desc = next(d for d in SENSORS if d.key == "battery_throughput")
+    return AlphaEmsSensor(coordinator, desc)
+
+
+def test_battery_throughput_has_no_energy_class_and_no_state_class() -> None:
+    desc = next(d for d in SENSORS if d.key == "battery_throughput")
+    assert desc.device_class is None
+    assert desc.state_class is None
+    assert desc.native_unit_of_measurement == "kWh"
+
+
+def test_battery_throughput_equals_the_old_sensor_and_carries_cycles() -> None:
+    snap = _wear_snapshot(20.0)
+    plan = SimpleNamespace(usable_energy_kwh=5.0)
+    new = _battery_throughput(snap, plan)
+    assert new.native_value == _sensor("ng_throughput_today", snap, plan).native_value
+    assert new.native_value == 20.0
+    assert new.extra_state_attributes == {
+        "equivalent_cycles": 2.0,
+        "usable_capacity_kwh": 5.0,
+    }
+    assert _battery_throughput(None, None).native_value is None
+
+
+def test_old_throughput_sensor_keeps_its_unit_and_classes_and_is_deprecated() -> None:
+    old = NG["ng_throughput_today"]
+    assert old.device_class == "energy"
+    assert old.state_class == "total"
+    assert old.native_unit_of_measurement == "kWh"
+    snap = _wear_snapshot(20.0)
+    sensor = _sensor(
+        "ng_throughput_today", snap, SimpleNamespace(usable_energy_kwh=5.0)
+    )
+    assert sensor.extra_state_attributes == {"deprecated_use": "battery_throughput"}
 
 
 def test_net_return_sensors_expose_incomplete_minutes() -> None:
