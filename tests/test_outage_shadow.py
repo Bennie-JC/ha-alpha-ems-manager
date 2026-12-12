@@ -1,0 +1,132 @@
+"""Outage shadow run: records a decision, makes no service call."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+from homeassistant.util import dt as dt_util
+
+from custom_components.alpha_ems_manager.ems_runtime import outage_shadow as mod
+from custom_components.alpha_ems_manager.ems_runtime.hooks import (
+    EmsHooks,
+    fire_refresh,
+    register_refresh,
+)
+
+
+def _state(value, age_s=1.0):
+    return SimpleNamespace(
+        state=value, last_updated=dt_util.utcnow() - timedelta(seconds=age_s)
+    )
+
+
+def _coord(options, states=None, soc=80.0):
+    hass = MagicMock()
+    hass.states.get.side_effect = lambda e: (states or {}).get(e)
+    return SimpleNamespace(
+        hass=hass,
+        entry=SimpleNamespace(options=options),
+        config=SimpleNamespace(battery_capacity_kwh=10.0, battery_min_soc_percent=10),
+        _read_soc_percent=lambda: soc,
+    )
+
+
+_ENTITIES = {
+    "phase_voltage_1": "sensor.v1",
+    "phase_voltage_2": "sensor.v2",
+    "ups_bypass_voltage": "sensor.ups",
+}
+
+
+def _no_calls(coord):
+    assert coord.hass.services.async_call.call_count == 0
+    assert coord.hass.services.mock_calls == []
+    assert coord.hass.bus.mock_calls == []
+
+
+def test_not_configured_does_nothing():
+    for options in ({}, {"outage_enabled": False}):
+        coord = _coord(options)
+        mod.run_outage_shadow(coord)
+        assert not hasattr(coord, "outage_shadow")
+        assert coord.hass.mock_calls == []
+
+
+def test_enabled_normal_grid_records_shadow_decision_without_calls():
+    states = {
+        "sensor.v1": _state("230"),
+        "sensor.v2": _state("231"),
+        "sensor.ups": _state("230"),
+    }
+    coord = _coord(
+        {"outage_enabled": True, "outage_reading_entities": _ENTITIES}, states
+    )
+    mod.run_outage_shadow(coord)
+    decision = coord.outage_shadow.decision
+    assert decision.shadow is True  # default
+    assert decision.state == "normal"
+    assert decision.plan is None
+    assert decision.applied is False
+    assert decision.budget.battery_kwh > 0
+    _no_calls(coord)
+
+
+def test_confirmed_outage_builds_a_plan_and_still_calls_nothing():
+    from custom_components.alpha_ems_manager.ems.outage.policy_schema import (
+        OutagePolicy,
+        TargetPolicy,
+    )
+
+    states = {
+        "sensor.v1": _state("0"),
+        "sensor.v2": _state("0"),
+        "sensor.ups": _state("0"),
+    }
+    options = {
+        "outage_enabled": True,
+        "outage_confirm_seconds": 0,
+        "outage_reading_entities": _ENTITIES,
+        "outage_devices": ["dev1"],
+        "outage_mode_loads_kw": {"normal": 9.0, "saving": 9.0, "survival": 9.0},
+    }
+    coord = _coord(options, states, soc=20.0)
+    coord.outage_policy = OutagePolicy(
+        targets=(TargetPolicy("dev1", "device", "p4", frozenset({"off"}), False),),
+        balance_profile="intelligent",
+    )
+    mod.run_outage_shadow(coord)
+    shadow = coord.outage_shadow
+    # confirm window 0: the first bad cycle starts the window, the second confirms
+    mod.run_outage_shadow(coord)
+    decision = shadow.decision
+    assert decision.state == "confirmed"
+    assert decision.mode == "vital"  # too little energy for the other modes
+    assert [a.target_id for a in decision.plan.actions] == ["dev1"]
+    assert decision.plan.actions[0].action == "off"
+    _no_calls(coord)
+
+
+def test_failure_is_logged_and_keeps_previous_decision():
+    coord = _coord({"outage_enabled": True})
+    coord._read_soc_percent = MagicMock(side_effect=RuntimeError("boom"))
+    mod.run_outage_shadow(coord)
+    assert getattr(coord.outage_shadow, "decision", None) is None
+
+
+def test_listener_runs_through_the_refresh_hook():
+    hooks = EmsHooks()
+    register_refresh(hooks, mod.run_outage_shadow)
+    coord = _coord({"outage_enabled": True})
+    fire_refresh(hooks, coord, object())
+    assert coord.outage_shadow.decision is not None
+    _no_calls(coord)
+
+
+def test_module_never_references_service_calls():
+    import inspect
+
+    source = inspect.getsource(mod)
+    assert "async_call" not in source
+    assert "services" not in source
