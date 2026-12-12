@@ -5365,6 +5365,38 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return summary
 
     @callback
+    def priced_quarters(
+        self,
+    ) -> list[tuple[datetime, float | None, float | None, float | None]]:
+        """Return ``(start_utc, market, import, export)`` per known quarter (#551).
+
+        Priced by ``priced_intervals``, the adapter the LP and the accounting
+        share, with the tariff options of the config. A quarter without a market
+        price keeps its finished price, or ``None`` when it has none: a hole stays
+        a hole. Sorted by start; empty without a price forecast.
+        """
+        placed = sorted(
+            (
+                i
+                for forecast in (self.price_forecasts or {}).values()
+                for i in forecast.intervals
+            ),
+            key=lambda i: i.start_utc,
+        )
+        buy, sell = priced_intervals(
+            [i.market_price_eur_kwh for i in placed],
+            [i.start_utc for i in placed],
+            options_from_config(self.config),
+            dt_util.get_default_time_zone(),
+            [i.import_price_eur_kwh for i in placed],
+            [i.export_price_eur_kwh for i in placed],
+        )
+        return [
+            (i.start_utc, i.market_price_eur_kwh, b, s)
+            for i, b, s in zip(placed, buy, sell, strict=True)
+        ]
+
+    @callback
     def lp_plan_view(self) -> LpPlanView | None:
         """Return the LP plan view only while the LP is the active source."""
         if self.ems_live.source != SOURCE_LP:

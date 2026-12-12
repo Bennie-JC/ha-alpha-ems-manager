@@ -2662,6 +2662,10 @@ SENSOR_MINIMUM_SOC_FORECAST: Final = "minimum_soc_forecast"
 #: Entity key. The per-quarter LP plan for charts (#530); its ``quarters``
 #: attribute is too large for the recorder and is excluded from it.
 SENSOR_LP_PLAN_SERIES: Final = "lp_plan_series"
+SENSOR_IMPORT_PRICE: Final = "import_price"
+SENSOR_EXPORT_PRICE: Final = "export_price"
+#: Decimals of the price sensors, EUR/kWh (#551).
+PRICE_SENSOR_PRECISION: Final = 6
 
 #: Entity key. **The only EUR-valued entity in the integration, and it stays the
 #: only one.** beta.37.
