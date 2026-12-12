@@ -1284,7 +1284,7 @@ async def test_last_ended_ignores_rows_outside_the_ended_runs_window(
 
     coordinator._completed_quarters.append(row(start - quarter, 9.0, 9.0))
     coordinator._completed_quarters.append(row(start, 2.0, 1.0))
-    coordinator._completed_quarters.append(row(start + 10 * quarter, 8.0, 8.0))
+    coordinator._completed_quarters.append(row(start + 20 * quarter, 8.0, 8.0))
     record = coordinator._ended_run_record()
     assert record["figures_source"] == "completed_quarters"
     assert record["battery_realized_kwh"] == 1.0
