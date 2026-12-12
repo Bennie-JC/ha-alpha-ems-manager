@@ -20,7 +20,7 @@ Two selection styles are used deliberately:
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import date
 from itertools import pairwise
 from typing import Any
@@ -245,6 +245,23 @@ from .const import (
     PRICE_SOURCES,
     STEERING_OPTIONS,
 )
+from .ems.outage.const import (
+    CONF_OUTAGE_AREAS,
+    CONF_OUTAGE_DEVICES,
+    CONF_OUTAGE_ENTITIES,
+    PRIORITY_P2,
+)
+from .ems.outage.policy_schema import (
+    KIND_AREA,
+    KIND_DEVICE,
+    KIND_ENTITY,
+    OutagePolicy,
+    PolicyError,
+    TargetPolicy,
+    to_dict,
+    validate_policy,
+)
+from .ems.outage.store import OutageConfigStore
 from .ems.tariffs import parse_tax_table
 from .ems.tariffs.from_options import options_from_mapping
 from .ems.tariffs.registry import Profile, Registry, profile_at
@@ -1535,6 +1552,40 @@ _EMERGENCY_OPTIONAL_KEYS = (
 )
 
 
+def _outage_schema(selected: Mapping[str, list[str]]) -> vol.Schema:
+    """Return the outage selection form; nothing is selected by default.
+
+    The stored selection is only suggested, never a default, so an empty
+    submit always stores an empty configuration.
+    """
+
+    def optional(key: str) -> vol.Optional:
+        if selected.get(key):
+            return vol.Optional(key, description={"suggested_value": selected[key]})
+        return vol.Optional(key)
+
+    return vol.Schema(
+        {
+            optional(CONF_OUTAGE_AREAS): selector.AreaSelector(
+                selector.AreaSelectorConfig(multiple=True)
+            ),
+            optional(CONF_OUTAGE_DEVICES): selector.DeviceSelector(
+                selector.DeviceSelectorConfig(multiple=True)
+            ),
+            optional(CONF_OUTAGE_ENTITIES): selector.EntitySelector(
+                selector.EntitySelectorConfig(multiple=True)
+            ),
+        }
+    )
+
+
+_OUTAGE_KINDS = (
+    (CONF_OUTAGE_AREAS, KIND_AREA),
+    (CONF_OUTAGE_DEVICES, KIND_DEVICE),
+    (CONF_OUTAGE_ENTITIES, KIND_ENTITY),
+)
+
+
 def _emergency_schema(
     current: Callable[[str, Any], Any], home: tuple[float, float]
 ) -> vol.Schema:
@@ -1647,6 +1698,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 "ev",
                 "energy",
                 "emergency",
+                "outage",
             ],
         )
 
@@ -1746,6 +1798,54 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             step_id="emergency",
             data_schema=self.add_suggested_values_to_schema(
                 _emergency_schema(current, home), user_input
+            ),
+            errors=errors,
+        )
+
+    async def async_step_outage(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Select the areas, devices and entities that take part in outages.
+
+        Nothing is selected by default and unselected targets are never
+        controlled. The selection lives in the outage store, not in the entry
+        options. A target that stays selected keeps its stored priority and
+        actions; a new one starts with an empty allowed-action set.
+        """
+        store = OutageConfigStore(self.hass, self.config_entry.entry_id)
+        policy = await store.async_load()
+        selected: dict[str, list[str]] = {key: [] for key, _ in _OUTAGE_KINDS}
+        for target in policy.targets:
+            for key, kind in _OUTAGE_KINDS:
+                if target.kind == kind:
+                    selected[key].append(target.target_id)
+
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            existing = {(t.kind, t.target_id): t for t in policy.targets}
+            targets: list[TargetPolicy] = []
+            for key, kind in _OUTAGE_KINDS:
+                for target_id in dict.fromkeys(user_input.get(key) or []):
+                    targets.append(
+                        existing.get((kind, target_id))
+                        or TargetPolicy(target_id, kind, PRIORITY_P2)
+                    )
+            try:
+                new_policy = validate_policy(
+                    to_dict(OutagePolicy(tuple(targets), policy.balance_profile))
+                )
+            except PolicyError:
+                errors["base"] = "invalid_outage_selection"
+            else:
+                await store.async_save(new_policy)
+                return self.async_create_entry(
+                    title="", data=dict(self.config_entry.options)
+                )
+
+        return self.async_show_form(
+            step_id="outage",
+            data_schema=self.add_suggested_values_to_schema(
+                _outage_schema(selected), user_input
             ),
             errors=errors,
         )
