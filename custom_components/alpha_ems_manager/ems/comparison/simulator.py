@@ -18,6 +18,13 @@ component contributes either nothing or its full amount, so it spans a range
 from 0 to its amount. The annual netting credit is a separate yearly line
 item (``netting_credit``), never part of the per-quarter prices. Only totals
 and per-component sums are returned, never per-quarter values.
+
+Fraction units: a ``feed_in_bonus`` with unit ``fraction`` and a
+``feed_in_markup`` with unit ``fraction_of_supply_tariff`` are a fraction of
+the export market value, ``market_export = sum(export_kwh[q] * market[q])``
+(EUR excl. VAT). Amount = ``value * market_export``, with no VAT factor: the
+base is the bare market value. Every other unit keeps the EUR/kWh behaviour
+(``export_kwh * value``).
 """
 
 from __future__ import annotations
@@ -81,6 +88,12 @@ def _is_confirmed(comp: Component, confirmed_conditions: Collection[str]) -> boo
     return comp.confirmed
 
 
+def _is_fraction(comp: Component) -> bool:
+    return (comp.kind == "feed_in_bonus" and comp.unit == "fraction") or (
+        comp.kind == "feed_in_markup" and comp.unit == "fraction_of_supply_tariff"
+    )
+
+
 def _status(confirmed: bool) -> str:
     return CONFIRMED if confirmed else UNCONFIRMED
 
@@ -90,6 +103,7 @@ def _build(
     *,
     vat: float,
     sums: dict[str, float],
+    market_export: float,
     confirmed_conditions: Collection[str],
     double_tax: str,
     correction: float,
@@ -104,6 +118,8 @@ def _build(
         amount_incl = _incl(comp.value, comp.incl_vat, vat)
         if comp.kind == "purchase_markup":
             amount = -imp * amount_incl
+        elif _is_fraction(comp):
+            amount = comp.value * market_export
         elif comp.kind in ("feed_in_markup", "feed_in_bonus"):
             amount = exp * amount_incl
         elif comp.kind == "feed_in_fee_per_kwh":
@@ -239,6 +255,7 @@ def simulate_annual_cost(
     kwargs = {
         "vat": vat,
         "sums": sums,
+        "market_export": market_export,
         "confirmed_conditions": confirmed_conditions,
         "correction": battery_double_tax_correction_eur,
         "overlapping": overlapping_conditions,
@@ -269,8 +286,12 @@ def simulate_annual_cost(
 
         markup = _sum_kind("purchase_markup")
         feed = _sum_kind("feed_in_markup") - _sum_kind("feed_in_fee_per_kwh")
+        # Fraction components scale with the market price of each quarter.
+        fracs = [c for c in confirmed if c.kind == "feed_in_markup" and _is_fraction(c)]
+        frac = sum(c.value for c in fracs)
+        feed -= sum(_incl(c.value, c.incl_vat, vat) for c in fracs)
         import_price = [(m + tax) * (1.0 + vat) + markup for m in market]
-        export_price = [m + feed for m in market]
+        export_price = [m * (1.0 + frac) + feed for m in market]
 
         def _masked(seq: Sequence[Any]) -> list[Any]:
             return [v for v, k in zip(seq, keep, strict=True) if k]
