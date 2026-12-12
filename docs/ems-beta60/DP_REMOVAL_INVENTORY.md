@@ -9,8 +9,8 @@ P-319 obsolete, superseded by this chain (#633 to #642, P-369 to P-377).
 This document only maps; nothing is removed by the issue that adds it. Each later
 step updates its own row when it lands. Line numbers are approximate (state of
 the branch when written) and drift; use the symbol names. The guard
-`tests/test_no_dp_references.py` is `xfail(strict=False)` until P-375 removes the
-marker. It matches constant NAMES of the retired sensors, never their string values.
+`tests/test_no_dp_references.py` is active (P-375 removed the xfail
+marker). It matches constant NAMES of the retired sensors, never their string values.
 
 Step numbers follow the proposal chain: P-369 steering/migration, P-370 runner and
 fallback, P-371 coordinator wiring, P-372 sensors and registry, P-373 economic

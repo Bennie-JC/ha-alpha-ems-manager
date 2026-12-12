@@ -253,6 +253,13 @@ def _in_range(value: Any, lo: float, hi: float) -> bool:
     return _fin(value) and lo <= value <= hi
 
 
+def effective_round_trip_percent(configured_pct: float, learned: Any) -> float:
+    """The round-trip efficiency in percent the LP uses (learned when in range)."""
+    if _in_range(learned, *ROUND_TRIP_RANGE):
+        return learned * 100.0
+    return configured_pct
+
+
 def _battery(snap: BridgeSnapshot) -> BatterySpec | None:
     cap = snap.battery_capacity_kwh
     chg, dis = snap.battery_max_charge_kw, snap.battery_max_discharge_kw
@@ -265,8 +272,7 @@ def _battery(snap: BridgeSnapshot) -> BatterySpec | None:
     standby_kw = 0.0
     if _in_range(snap.battery_standby_w, *STANDBY_W_RANGE):
         standby_kw = snap.battery_standby_w / 1000.0
-    if _in_range(snap.battery_round_trip_learned, *ROUND_TRIP_RANGE):
-        rt = snap.battery_round_trip_learned * 100.0
+    rt = effective_round_trip_percent(rt, snap.battery_round_trip_learned)
     if cap > 0 and _in_range(
         snap.battery_capacity_learned_kwh,
         CAPACITY_FRAC_RANGE[0] * cap,

@@ -14,6 +14,7 @@ from ..ems.forecast.weather_obs import ObsBuffer
 from ..ems_bridge import entry_options
 from ..ems_history import base_quarter_kwh, flex_roles
 from ..storage import DayRecord, interval_start_utc
+from ..storage_reader import learned_days
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -70,7 +71,7 @@ def teach_load_models(coord: Any, now: datetime, tz: tzinfo) -> None:
     try:
         flex = flex_roles(resolve_device_roles(entry_options(coord)))
         thermal = coord.ems_learned.thermal
-        records = coord.store.learned_days(before=now.astimezone(tz).date())
+        records = learned_days(coord, before=now.astimezone(tz).date())
         if not records:
             return
         newest = records[-1].day.isoformat()

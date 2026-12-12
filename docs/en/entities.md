@@ -2,9 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **37 sensors, one binary sensor and one select** — 39 in total.
+**In one sentence:** Alpha EMS creates **38 sensors, one binary sensor and one select** — 40 in total.
 
-<!-- entity-count: 39 -->
+<!-- entity-count: 40 -->
 
 ## Why this matters
 
@@ -43,6 +43,7 @@ itself is not loaded.
 | [Learning Days](#learning-days) | — | measured |
 | [Forecast Error Yesterday](#forecast-error-yesterday) | kWh | measured |
 | [Forecast Error 7 Days](#forecast-error-7-days) | % | measured |
+| [Campaign Starts Today](#campaign-starts-today) | — | execution |
 | [Battery Owner](#battery-owner) | — | execution |
 | [Planned Battery Power](#planned-battery-power) | kW | advisory |
 | [Usable Battery Energy](#usable-battery-energy) | kWh | measured |
@@ -172,6 +173,13 @@ systems.
 
 Who currently controls the battery: the integration, you, or another writer. See
 [Battery owner](../ems-ng/BATTERY_OWNER.md) for the kinds and the outcome mapping.
+
+### Campaign Starts Today
+
+`sensor.alpha_ems_campaign_starts_today` — count
+
+How many charge campaigns started today (local day), so pulsing is visible.
+Consecutive charging quarters count as one start; the counter resets at midnight.
 
 ### Planned Battery Power
 

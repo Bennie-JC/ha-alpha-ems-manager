@@ -429,6 +429,14 @@ consulted when the primary one has no usable forecast. Pick an entity from a
 weather integration that provides an hourly forecast, for example
 `weather.test_primary` and `weather.test_secondary`.
 
+If neither entity gives a usable forecast, Alpha EMS goes down a chain of five
+steps and uses the first that works: (1) the primary entity, (2) the second
+entity, (3) the stored forecast (future part only, at most 12 h old), (4) a
+seasonal profile per month and local hour, (5) the current temperature repeated.
+A forecast is stale, and skipped, when it is older than 3 h (hourly) or 12 h
+(daily). From step 3 on, the **Weather forecast degraded** repair issue is shown;
+it clears after 3 planning rounds on a live source.
+
 ### Check the forecast with weather.get_forecasts
 
 Before relying on a source, open **Developer tools → Actions** and call

@@ -243,8 +243,8 @@
           "weather_load_enabled": "Off by default. Uses the weather forecast and the learned temperature signature as the house load of the shadow plan. Falls back to the learned or legacy load on any problem, and is skipped while the airco is planned.",
           "airco_control_enabled": "Off by default. When on, and only in the active control mode, the planned airco setpoint is sent to the airco device with one service call per changed value; without a fresh plan for an hour it falls back to the base setpoint. This release does not enable it.",
           "airco_device": "The airco device (with a climate entity) that receives the setpoint. Optional; without it nothing is sent.",
-          "weather_entity": "Primary weather entity (weather domain) used as the forecast source. Not used yet.",
-          "weather_fallback_entity": "Optional second weather entity, used when the primary one has no usable forecast. Not used yet.",
+          "weather_entity": "Primary weather entity (weather domain), the first source of the temperature forecast. A forecast older than 3 h (hourly) or 12 h (daily) is ignored.",
+          "weather_fallback_entity": "Optional second weather entity, used when the primary one has no usable forecast. If neither works, Alpha EMS falls back to the last stored forecast, a seasonal profile and finally the current temperature.",
           "boiler_planning_enabled": "Off by default. Prepares the boiler input for the shadow plan only; nothing is ever sent to the boiler. The values below are rough estimates, not measured.",
           "boiler_power_max_kw": "Maximum electrical power of the boiler element in kW (0.5 to 10, default 2.0; a rough estimate).",
           "boiler_volume_l": "Tank volume in litres (50 to 1000, default 200; a rough estimate).",
@@ -510,6 +510,22 @@
           "stale_pv_forecast": "Stale PV forecast",
           "modelled_prices_only": "Only modelled prices"
         }
+      },
+      "ng_plan_net_cost": {
+        "state_attributes": {
+          "sign": {
+            "name": "Sign",
+            "state": {
+              "positive_is_cost": "Positive is a net cost, negative is a net gain."
+            }
+          },
+          "excludes": {
+            "name": "Excludes",
+            "state": {
+              "terminal_value": "Excludes the terminal value: the value of the energy left in the battery at the horizon end (plan_terminal_value_eur)."
+            }
+          }
+        }
       }
     }
   },
@@ -536,7 +552,7 @@
     },
     "weather_degraded": {
       "title": "Weather forecast degraded",
-      "description": "The weather forecast is running on a fallback (a stored forecast or a seasonal profile) because the configured weather sources gave no fresh data. Plans stay valid but temperature-dependent estimates are less precise. This notice clears after 3 planning rounds on a live source."
+      "description": "The weather forecast is not coming from a live source. Alpha EMS tries five steps in order: 1 the primary weather entity, 2 the second weather entity, 3 the stored forecast (future part only, at most 12 h old), 4 a seasonal profile per month and hour, 5 the current temperature repeated. A source is skipped when its forecast is stale: older than 3 h (hourly) or 12 h (daily). Plans stay valid but temperature-dependent estimates are less precise. This notice clears after 3 planning rounds on a live source."
     },
     "supplier_profile": {
       "title": "Supplier profile needs confirmation",

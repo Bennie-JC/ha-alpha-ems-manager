@@ -32,11 +32,21 @@ from .conftest import BATTERY_SOC, set_sensor
 from .forecast_helpers import NORMAL, history_before, local, refresh_at, seed
 from .frank_capture import synthetic_day
 from .live_capability import assert_charge_only_capability
-from .test_beta24_live_charge import charge_now_price, install_lp_targets
+from .test_beta24_live_charge import (
+    LiveSurface,
+    charge_now_price,
+    install_lp_targets,
+)
 from .test_control_modes import set_mode
 from .test_economic_published import allow_trading
 
 pytestmark = pytest.mark.usefixtures("control_surface")
+
+
+@pytest.fixture
+def live_surface(hass: HomeAssistant, control_surface: None) -> LiveSurface:
+    """Return a control surface that responds to writes."""
+    return LiveSurface(hass)
 
 
 async def prepared(
@@ -268,68 +278,53 @@ async def test_a_foreign_dispatch_is_reported_and_left_alone(
 # ===========================================================================
 
 
-# Skipped: needs the DP hold-state log lines; not yet ported to LP.
-@pytest.mark.skip(reason="DP-only, not ported to LP (#638)")
 async def test_a_long_run_does_not_produce_a_line_every_quarter(
-    hass: HomeAssistant,
-    setup_integration: MockConfigEntry,
-    frank,
-    writes: list,
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
 ) -> None:
     """**The requirement that the feed is not a fifteen-minute log.**
 
-    Twelve refreshes across three hours, spanning two charge campaigns -- the first
-    reaches its window end and a second is admitted. Routine rolling corrections
-    must be silent.
+    Twelve refreshes across three hours of a charge the LP route really starts and
+    keeps running. Routine rolling corrections must be silent: a steady run says
+    its start once and nothing per quarter.
 
-    **Counted per run since beta.24, which is sharper than counting unique lines.**
-    The old assertion was that no message repeated, and it was a proxy: with three
-    lifecycle events keyed on ``run_id``, two campaigns whose figures happen to
-    match legitimately produce the same sentence twice, ninety minutes apart. Two
-    real events are not spam. What is actually forbidden is a *run* saying anything
-    more than once, so that is what is asserted.
+    **Counted per run, not per unique line.** Two campaigns whose figures happen to
+    match legitimately produce the same sentence twice; what is forbidden is a
+    *run* saying anything more than once.
+
+    The run has to be physically started (a live surface that answers writes),
+    because the feed speaks only for a confirmed start or a terminal. With a
+    refusing surface it would be silent for the wrong reason.
     """
     from homeassistant.const import EVENT_LOGBOOK_ENTRY
 
+    from .test_beta24_live_charge import drive_live_charge
+
     logbook: list = []
     hass.bus.async_listen(EVENT_LOGBOOK_ENTRY, lambda event: logbook.append(event.data))
-    coordinator = await prepared(hass, setup_integration, frank, CONTROL_MODE_ACTIVE)
+    _, trace = await drive_live_charge(
+        hass, config_data, frank, live_surface, quarters=12
+    )
 
-    runs: list[str] = []
-    for quarter in range(12):
-        await refresh_at(
-            coordinator, local(NORMAL, 10 + quarter // 4, (quarter % 4) * 15)
-        )
-        execution = (coordinator.control_report or {}).get("execution") or {}
-        run_id = ((execution.get("carried") or {}).get("run") or {}).get("run_id")
-        if isinstance(run_id, str) and run_id not in runs:
-            runs.append(run_id)
+    runs = {row["run_id"] for row in trace if row["run_id"]}
+    steady = [row for row in trace if row["ownership"] == "owned"]
+    assert runs, trace
+    # A steady run lasted many quarters, or the silence below proves nothing.
+    assert len(steady) >= 4, trace
 
     messages = [entry["message"] for entry in logbook]
-    # **beta.31: every line is a plan lifecycle line**, so there is no longer an
-    # advice surface to tell the execution surface apart from -- the Phase-3
-    # sentences that churned with the reserve window are gone, and their churn with
-    # them. The whole log is the thing under test.
+    # Something was said (the start), so the feed was live and not muted.
+    assert any("Started" in m for m in messages), messages
+    # At most one line for the start and one terminal per run, however many
+    # quarters it lasted.
+    assert len(messages) <= 2 * len(runs), messages
+    assert len(messages) < len(steady), messages
     plans = {entry.get("plan_id") for entry in logbook if entry.get("plan_id")}
-
-    # Something was said, or the silence proves nothing.
-    assert messages
-    assert plans
-    # At most three lines per plan: planned once, started at most once, and one
-    # terminal. A fourth would mean the lifecycle key had stopped identifying the
-    # plan -- which is the failure this assertion exists to catch.
-    assert len(messages) <= 3 * len(plans), messages
-    # Nothing about the routine refreshes in between: twelve refreshes, and far
-    # fewer lines than refreshes.
-    assert len(messages) < 12, messages
     for plan_id in plans:
         lines = [e["message"] for e in logbook if e.get("plan_id") == plan_id]
-        assert sum(1 for m in lines if " Planned — " in m) <= 1, lines
-        assert sum(1 for m in lines if " Started — " in m) <= 1, lines
+        assert sum(1 for m in lines if "Started" in m) <= 1, lines
         assert sum(1 for m in lines if m.startswith(("Finished ", "Canceled "))) <= 1, (
             lines
         )
-    assert writes == []
 
 
 async def test_no_shadow_line_ever_claims_a_command_was_sent(

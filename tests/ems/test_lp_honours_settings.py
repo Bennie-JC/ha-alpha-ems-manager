@@ -323,3 +323,95 @@ def test_live_snapshot_carries_the_export_and_ac_limits() -> None:
         SimpleNamespace(config=SimpleNamespace(**CONFIG_FIELDS)), NOW, _view()
     )
     assert bare.max_export_kw is None and bare.inverter_max_ac_kw is None
+
+
+# --- configured minimum SoC (restored from the deleted DP-era coverage) -------
+
+
+def _floor_bat(min_soc_frac: float, capacity: float = 10.0) -> BatterySpec:
+    return BatterySpec(
+        capacity_kwh=capacity,
+        min_soc_frac=min_soc_frac,
+        max_soc_frac=1.0,
+        bands=(EfficiencyBand(5.0, ETA, ETA),),
+    )
+
+
+def _drain(min_soc_frac: float, capacity: float = 10.0):
+    """No PV, a long expensive evening: the plan wants to empty the pack."""
+    return solve_plan(
+        _problem(
+            pv_kwh=[0.0] * 4,
+            load_kwh=[0.0, 3.0, 3.0, 3.0],
+            import_price=[0.30] * 4,
+            battery=_floor_bat(min_soc_frac, capacity),
+            soc0_kwh=capacity * 0.8,
+        )
+    )
+
+
+def _lowest_soc_frac(plan, capacity: float = 10.0) -> float:
+    return min(s.soc_kwh for s in plan.steps) / capacity
+
+
+def test_a_five_percent_minimum_lets_the_plan_go_below_twenty() -> None:
+    # old: test_the_plan_actually_spends_below_the_old_floor_when_it_is_lowered
+    twenty = _lowest_soc_frac(_drain(0.20))
+    five = _lowest_soc_frac(_drain(0.05))
+    assert twenty == pytest.approx(0.20, abs=1e-6)
+    assert five < 0.20 - 1e-6, "a 5 % floor must permit going below 20 %"
+    assert five >= 0.05 - 1e-9, "and never below the configured 5 %"
+    assert five == pytest.approx(0.05, abs=1e-6)
+
+
+def test_a_zero_minimum_may_empty_the_pack_but_not_go_negative() -> None:
+    zero = _lowest_soc_frac(_drain(0.0))
+    assert zero == pytest.approx(0.0, abs=1e-6)
+    assert zero >= -1e-9
+
+
+@pytest.mark.parametrize("min_percent", [100.0, 120.0])
+def test_a_floor_at_or_above_the_ceiling_gives_no_battery_action(
+    min_percent: float,
+) -> None:
+    # old: test_a_floor_at_the_ceiling_is_the_one_case_with_no_lattice
+    # The ceiling is BATTERY_MAX_SOC_PERCENT; use it and one above it.
+    floor = max(min_percent, bridge.BATTERY_MAX_SOC_PERCENT)
+    result = bridge.build_problem_inputs(_snap(battery_min_soc_percent=floor))
+    # No plan to solve and no exception: an invalid-config result, not infeasible.
+    assert result.inputs is None
+    assert result.reason == bridge.INVALID_CONFIG
+    with pytest.raises(ValueError, match="min_soc_frac"):
+        BatterySpec(
+            capacity_kwh=10.0, min_soc_frac=floor / 100.0, max_soc_frac=floor / 100.0
+        )
+
+
+def test_a_floor_just_below_the_ceiling_still_solves() -> None:
+    floor = bridge.BATTERY_MAX_SOC_PERCENT - 1.0
+    result = bridge.build_problem_inputs(_snap(battery_min_soc_percent=floor))
+    assert result.inputs is not None
+    plan = solve_plan(result.inputs.problem)
+    lo = 10.0 * floor / 100.0
+    assert all(s.soc_kwh >= lo - 1e-6 for s in plan.steps)
+
+
+def test_twenty_percent_is_a_default_and_not_a_rule() -> None:
+    # old: test_twenty_percent_is_a_default_and_not_a_rule
+    for value in (0.0, 7.5, 10.0, 20.0, 33.3, 60.0):
+        problem = bridge.build_problem_inputs(
+            _snap(battery_min_soc_percent=value)
+        ).inputs.problem
+        assert problem.battery.min_soc_frac == pytest.approx(value / 100.0)
+
+
+def test_a_non_round_pack_gets_a_proportional_floor() -> None:
+    # old: test_a_non_round_pack_gets_a_proportional_floor_too
+    snap = _snap(battery_capacity_kwh=13.7, battery_min_soc_percent=12.0, soc_kwh=10.0)
+    problem = bridge.build_problem_inputs(snap).inputs.problem
+    assert problem.battery.capacity_kwh * problem.battery.min_soc_frac == pytest.approx(
+        1.644
+    )
+    plan = _drain(0.12, capacity=13.7)
+    assert min(s.soc_kwh for s in plan.steps) == pytest.approx(1.644, abs=1e-6)
+    assert _lowest_soc_frac(plan, 13.7) == pytest.approx(0.12, abs=1e-6)

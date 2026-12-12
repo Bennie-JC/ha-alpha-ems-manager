@@ -28,6 +28,7 @@ from ..ems_history import (
     load_basis,
     teach_pv_quarter,
 )
+from ..storage_reader import all_days
 from .quality import store_weather_quality
 
 _LOGGER = logging.getLogger(__name__)
@@ -83,7 +84,7 @@ async def learn_battery(coord: Any) -> None:
         capacity = getattr(coord.config, "battery_capacity_kwh", None)
         if store is None or not capacity or capacity <= 0:
             return
-        records = list(coord.store.days.values())
+        records = all_days(coord)
 
         def _learn() -> BatteryEstimate:
             return estimate(samples_from_records(records, capacity), capacity)

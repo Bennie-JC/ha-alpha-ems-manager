@@ -122,9 +122,10 @@ def live_surface(hass: HomeAssistant, control_surface: None) -> LiveSurface:
     return LiveSurface(hass)
 
 
-#: The first quarter only observes; the plan arms on the refresh one quarter later.
-WARMUP = local(NORMAL, 10, 0)
-MOMENT = local(NORMAL, 10, 15)
+#: The LP route only steers on its third consecutive healthy solve, so the first
+#: two quarters observe and the plan arms on the refresh after them.
+WARMUPS = (local(NORMAL, 10, 0), local(NORMAL, 10, 15))
+MOMENT = local(NORMAL, 10, 30)
 
 
 async def _armable(hass, config_data, frank, live_surface):
@@ -138,10 +139,11 @@ async def _armable(hass, config_data, frank, live_surface):
     seed(coord, history_before(NORMAL))
     frank.publish(today=synthetic_day(NORMAL, price_at=charge_now_price), tomorrow=None)
     allow_trading(coord, allow_grid_charging=True, allow_battery_export=True)
-    live_surface.at(WARMUP)
-    with frozen(WARMUP):
-        await coord.async_refresh()
-    await hass.async_block_till_done()
+    for warmup in WARMUPS:
+        live_surface.at(warmup)
+        with frozen(warmup):
+            await coord.async_refresh()
+        await hass.async_block_till_done()
     live_surface.at(MOMENT)
     return coord
 
@@ -158,21 +160,21 @@ def _refresh_at_moment(coord, calls: list[int]) -> None:
     coord.async_refresh = wrapped
 
 
-# Skipped: drives the removed DP _arm_plan_block.
-@pytest.mark.skip(reason="DP-only, not ported to LP (#638)")
 async def test_the_setup_arms_without_a_conflict(
     hass: HomeAssistant, config_data, source_entities, frank, live_surface
 ):
     """Control: the same plan really arms when no family is on."""
     coord = await _armable(hass, config_data, frank, live_surface)
-    arm_block = patch.object(coord, "_arm_plan_block", wraps=coord._arm_plan_block)
-    with arm_block as spy:
+    select = patch.object(coord.ems_live, "select", wraps=coord.ems_live.select)
+    with select as spy:
         with frozen(MOMENT):
             await coord.async_refresh()
         await hass.async_block_till_done()
+    # The arming came from the LP route, not from a stubbed-out publication.
+    assert spy.call_count >= 1
+    assert coord.ems_live.source == "lp"
     assert DISPATCH_ENABLE in {c.data["entity_id"] for c in live_surface.calls}
     assert (coord.control_report or {}).get("authorization", {}).get("authorized")
-    assert spy.call_count >= 1
 
 
 async def test_family_on_runs_the_real_update_and_arms_nothing(

@@ -491,3 +491,22 @@ the current-DP strategy and `self_consumption` on private data and writes only `
 the end SoC, the pessimistic delta (and the LP objective for `ems_lp`), up to 12 month rows (month index, days, net
 cost; thin months hidden), and the sha256 of every input. It passes `private_run.check_output` before anything is
 created. This note contains no figures; never commit a real output.
+
+## Contract comparison on private data (`twin.contract_private_run`)
+
+`python -m twin.contract_private_run --data <path> --contracts <path>/contracts.json --out <dir> [--seed 42]`
+(or `TWIN_PRIVATE_DATA`) runs every contract through the twin simulator (`ems_lp`) and writes only
+`contract_summary.json` to `--out`. `--out` follows the same rules as above (outside any git work tree and outside
+`--data`, refused before `--data` is opened). `--contracts` is a private JSON file below `--data` that never goes into
+git: a list of at most 12 objects whose keys are `TariffParams` field names, for example (invented values):
+
+```json
+[
+  {"import_markup_eur_kwh": 0.02, "energy_tax_eur_kwh": 0.09, "vat": 0.2},
+  {"import_markup_eur_kwh": 0.05, "export_markup_eur_kwh": 0.01, "net_metering": true}
+]
+```
+
+Unknown keys or wrong value types are refused naming the contract index only. The result (schema version 2) holds per
+contract its index, the total on the base frames and the total on the pessimistic frames, plus the sha256 of the five
+inputs (`prices`, `load`, `pv`, `config`, `contracts`). The same seed gives byte-identical output.

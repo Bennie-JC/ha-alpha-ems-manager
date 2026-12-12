@@ -434,6 +434,15 @@ alleen gebruikt als de primaire geen bruikbare voorspelling heeft. Kies een enti
 van een weerintegratie met een uurlijkse voorspelling, bijvoorbeeld
 `weather.test_primary` en `weather.test_secondary`.
 
+Geeft geen van beide een bruikbare voorspelling, dan doorloopt Alpha EMS een keten
+van vijf stappen en gebruikt de eerste die werkt: (1) de primaire entiteit, (2) de
+tweede entiteit, (3) de opgeslagen voorspelling (alleen het toekomstige deel,
+hoogstens 12 uur oud), (4) een seizoensprofiel per maand en lokaal uur, (5) de
+huidige temperatuur herhaald. Een voorspelling is verouderd, en wordt overgeslagen,
+als hij ouder is dan 3 uur (uurlijks) of 12 uur (dagelijks). Vanaf stap 3 verschijnt
+de melding **Weersverwachting verminderd**; die verdwijnt na 3 planningsrondes met
+een live bron.
+
 ### Check the forecast with weather.get_forecasts
 
 Controleer een bron voordat je erop vertrouwt: open **Ontwikkelhulpmiddelen → Acties**
