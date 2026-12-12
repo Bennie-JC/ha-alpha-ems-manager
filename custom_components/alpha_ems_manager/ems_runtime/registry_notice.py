@@ -8,9 +8,9 @@ Opt-in: without a selected supplier nothing here does anything.
 
 from __future__ import annotations
 
-from functools import lru_cache
 from typing import Any
 
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 
@@ -23,9 +23,21 @@ ISSUE_ID = "supplier_profile_unconfirmed"
 _LAST_KEY = f"{DOMAIN}_registry_issue_state"
 
 
-@lru_cache(maxsize=1)
+_BUNDLED: Registry | None = None
+
+
+async def async_prime_registry(hass: HomeAssistant) -> None:
+    """Load the bundled registry in the executor; the event loop never reads it."""
+    global _BUNDLED
+    if _BUNDLED is None:
+        _BUNDLED = await hass.async_add_executor_job(load_bundled)
+
+
 def _registry() -> Registry:
-    return load_bundled()
+    """The cached bundled registry; never touches the disk (event loop safe)."""
+    if _BUNDLED is None:
+        raise OSError("bundled registry not loaded yet")
+    return _BUNDLED
 
 
 def resolve_supplier(cfg: Any) -> Resolution | None:
