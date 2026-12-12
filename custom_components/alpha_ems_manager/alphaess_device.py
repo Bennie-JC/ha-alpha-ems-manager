@@ -222,6 +222,83 @@ DISPATCH_MODE_LABELS: dict[int, str] = {
     7: "Maximise Consumption (7)",
 }
 
+#: Confirmation status of a dispatch-map entry. Nothing here is verified against
+#: the official PDF or the Open API.
+DISPATCH_STATUS_CONFIRMED = "confirmed"
+DISPATCH_STATUS_PARTLY_CONFIRMED = "partly_confirmed"
+DISPATCH_STATUS_UNCONFIRMED = "unconfirmed"
+
+
+@dataclass(frozen=True)
+class DispatchModeInfo:
+    """One dispatch mode as documented externally. Data only, never executed.
+
+    ``label`` is ``None`` when the package has no label for the mode.
+    ``power_honoured`` / ``cutoff_honoured`` are ``None`` when unknown.
+    """
+
+    mode: int
+    label: str | None
+    power_honoured: bool | None
+    cutoff_honoured: bool | None
+    status: str
+    note: str
+
+
+#: Data-only map of every dispatch mode (register ``0x0880`` block, 0x0880-0x088A)
+#: with its limits. See ``docs/ems-ng/ALPHAESS_DISPATCH.md``. This does not add
+#: labels to ``DISPATCH_MODE_LABELS`` and changes no behaviour: the executable
+#: set stays ``CONTROL_EXECUTABLE_DISPATCH_MODES``. Beyond registers 0x0881,
+#: 0x0886 and 0x0887 the data comes from external pages, so it is partly
+#: confirmed at best. The PV switch is not a mode: it combines with any mode.
+DISPATCH_MODE_MAP: dict[int, DispatchModeInfo] = {
+    1: DispatchModeInfo(
+        1,
+        None,
+        None,
+        None,
+        DISPATCH_STATUS_PARTLY_CONFIRMED,
+        "Charge from PV only.",
+    ),
+    2: DispatchModeInfo(
+        2,
+        DISPATCH_MODE_LABELS[2],
+        True,
+        True,
+        DISPATCH_STATUS_PARTLY_CONFIRMED,
+        "Hold, charge, discharge and export by signed power; cutoff live.",
+    ),
+    3: DispatchModeInfo(
+        3,
+        None,
+        None,
+        None,
+        DISPATCH_STATUS_PARTLY_CONFIRMED,
+        "Not used by the package.",
+    ),
+    4: DispatchModeInfo(4, None, None, None, DISPATCH_STATUS_UNCONFIRMED, "Not used."),
+    5: DispatchModeInfo(5, None, None, None, DISPATCH_STATUS_UNCONFIRMED, "Not used."),
+    6: DispatchModeInfo(
+        6,
+        DISPATCH_MODE_LABELS[6],
+        None,
+        None,
+        DISPATCH_STATUS_UNCONFIRMED,
+        "Not used.",
+    ),
+    7: DispatchModeInfo(
+        7,
+        DISPATCH_MODE_LABELS[7],
+        None,
+        None,
+        DISPATCH_STATUS_UNCONFIRMED,
+        "Not used.",
+    ),
+    19: DispatchModeInfo(
+        19, None, None, None, DISPATCH_STATUS_UNCONFIRMED, "Not used."
+    ),
+}
+
 #: The one mode beta.25 may select in Live, and the only one that takes both a
 #: signed power and a live cutoff.
 DISPATCH_MODE_SOC_CONTROL: int = 2
