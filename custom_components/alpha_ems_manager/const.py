@@ -20,7 +20,7 @@ DEFAULT_INSTANCE_NAME: Final = "Alpha EMS"
 # ``select`` joins ``sensor`` in Phase 4. It is the integration's first
 # writable entity, and it writes only to this integration's own runtime
 # state -- never to a battery.
-PLATFORMS: Final = ["sensor", "select"]
+PLATFORMS: Final = ["sensor", "select", "binary_sensor"]
 
 # --- Learning resolution ------------------------------------------------------
 
