@@ -304,3 +304,26 @@ def test_curtail_marker_is_a_row_flag_and_a_transition_state() -> None:
     assert battery_transition_issues(direct, min_dwell_steps=1)
     via = [BATTERY_STATE_DISCHARGE, BATTERY_STATE_HOLD, BATTERY_STATE_PV_OFF]
     assert battery_transition_issues(via, min_dwell_steps=1) == []
+
+
+@pytest.mark.parametrize("owner", ["manual", "external", "returning", "bogus"])
+def test_a_non_automatic_owner_refuses_a_pv_off_arm(owner: str) -> None:
+    """A PV-off arm is a mode-2 grid-charge start with the PV switch off."""
+    steps = pv_off_arm()
+    assert len(_pv_off_steps(steps)) == 1  # the situation really is a PV-off arm
+    context = ControlContext(
+        mode=CONTROL_MODE_ACTIVE, execution_enabled=True, seconds_since_last_write=None
+    )
+    kwargs = {
+        "commands_planned": len(steps),
+        "starts_or_increases": True,
+        "action": "charge",
+        "intent": EXECUTION_INTENT_GRID_CHARGE,
+    }
+    safe = SafetyVerdict(True, None, ())
+    # Control: with an automatic owner the same start is not refused for the owner.
+    automatic = authorize_start(safe, context, owner_state="automatic", **kwargs)
+    assert automatic.refusal != REFUSE_OWNER_NOT_AUTOMATIC
+    decision = authorize_start(safe, context, owner_state=owner, **kwargs)
+    assert decision.authorized is False
+    assert decision.refusal == REFUSE_OWNER_NOT_AUTOMATIC
