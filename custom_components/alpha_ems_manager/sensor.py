@@ -106,6 +106,8 @@ from .const import (
     CONTROL_STATE_OPTIONS,
     DOMAIN,
     ECONOMIC_ACTION_CHARGE,
+    ECONOMIC_ACTION_CURTAIL,
+    ECONOMIC_ACTION_DISCHARGE,
     ECONOMIC_ACTION_EXPORT,
     ECONOMIC_ACTION_IDLE,
     ECONOMIC_ACTION_MIXED_BUY,
@@ -170,6 +172,15 @@ from .economic import (
     IMPLEMENTED_ACTIONS,
     EconomicOutcome,
     objective_boundary_for,
+)
+from .ems.execution.translate import (
+    ACTION_CHARGE,
+    ACTION_CURTAIL,
+    ACTION_DISCHARGE,
+    ACTION_EXPORT,
+    ACTION_HOLD,
+    ACTION_SELF_CONSUME,
+    _row,
 )
 from .ems.insight.accounting import equivalent_cycles
 from .ems.insight.explain import REASON_KEYS
@@ -914,6 +925,31 @@ def _executing_action(view: dict[str, Any]) -> str:
     return ECONOMIC_ACTION_IDLE
 
 
+#: ``RowSpec.action`` of the current LP step -> economic word (#534). Not the
+#: intent mapping ``next_planned_action`` uses (``_LP_INTENT_ACTION``).
+_LP_ROW_ACTION_TO_ECONOMIC = {
+    ACTION_CHARGE: ECONOMIC_ACTION_CHARGE,
+    ACTION_DISCHARGE: ECONOMIC_ACTION_DISCHARGE,
+    ACTION_EXPORT: ECONOMIC_ACTION_EXPORT,
+    ACTION_CURTAIL: ECONOMIC_ACTION_CURTAIL,
+    ACTION_HOLD: ECONOMIC_ACTION_IDLE,
+    ACTION_SELF_CONSUME: ECONOMIC_ACTION_IDLE,
+}
+
+
+def _lp_current_row_action(coordinator: AlphaEmsCoordinator) -> str:
+    """Return the economic word for the LP step that contains now, or ``idle``."""
+    view = coordinator.lp_plan_view()
+    steps = () if view is None else tuple(getattr(view.plan, "steps", ()) or ())
+    if view is None or not steps or view.step_h <= 0:
+        return ECONOMIC_ACTION_IDLE
+    elapsed_h = (dt_util.utcnow() - view.anchor).total_seconds() / 3600.0
+    k = min(max(math.floor(elapsed_h / view.step_h), 0), len(steps) - 1)
+    start = view.anchor + timedelta(hours=view.step_h * k)
+    row = _row(steps[k], start)
+    return _LP_ROW_ACTION_TO_ECONOMIC.get(row.action, ECONOMIC_ACTION_IDLE)
+
+
 def _economic_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
     """Return what Alpha EMS is economically executing **now**.
 
@@ -933,6 +969,14 @@ def _economic_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
     ``unknown`` only when no plan could be built at all -- "nothing is happening"
     and "nothing could be worked out" are different answers.
     """
+    if coordinator.lp_plan_view() is not None:
+        # Under the LP the DP outcome is not consulted (#534): the execution
+        # view first, else the action of the current LP step.
+        view = _executing_view(coordinator)
+        action = (
+            _executing_action(view) if view else _lp_current_row_action(coordinator)
+        )
+        return action if action in ECONOMIC_ACTION_OPTIONS else None
     outcome = _economic_outcome(coordinator)
     if outcome is None or not outcome.available:
         return None
@@ -951,9 +995,14 @@ def _economic_action_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, A
 
     Every field here now comes from the execution view the state came from.
     """
+    meta = _plan_meta(coordinator)
+    lp_active = coordinator.lp_plan_view() is not None
     outcome = _economic_outcome(coordinator)
-    if outcome is None or not outcome.available:
-        return {"execution_blocked_reason": ECONOMIC_BLOCKED_EXECUTION_UNAVAILABLE}
+    if not lp_active and (outcome is None or not outcome.available):
+        return {
+            "execution_blocked_reason": ECONOMIC_BLOCKED_EXECUTION_UNAVAILABLE,
+            **meta,
+        }
     view = _executing_view(coordinator)
     return {
         "owned": bool(view.get("owned")),
@@ -965,8 +1014,9 @@ def _economic_action_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, A
         "realised_kwh": _round(view.get("realised_kwh"), BATTERY_KWH_PRECISION),
         "power_kw": _round(view.get("power_kw"), BATTERY_KW_PRECISION),
         "started_at": view.get("started_at"),
-        "capability_action": outcome.capability_action,
+        "capability_action": None if lp_active else outcome.capability_action,
         "execution_blocked_reason": _economic_blocked_reason(coordinator),
+        **meta,
     }
 
 
