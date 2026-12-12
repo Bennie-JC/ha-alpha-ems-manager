@@ -181,3 +181,28 @@ def test_store_is_not_wired_into_the_integration() -> None:
         "storage_layout.py",
         "storage_migration.py",
     ]
+
+
+async def test_forecast_error_trend_round_trip_and_corrupt_reset(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.error_trend import ErrorTrend
+
+    payload = ErrorTrend().to_dict()
+    store = EmsRuntimeStore(hass, "entry1")
+    await store.async_load()
+    assert store.set_section("forecast_error_trend", payload)
+    await store.async_flush()
+    assert hass_storage[KEY]["data"]["forecast_error_trend"] == payload
+    again = EmsRuntimeStore(hass, "entry1")
+    await again.async_load()
+    assert again.get("forecast_error_trend") == payload
+    hass_storage[KEY] = {
+        "version": 1,
+        "key": KEY,
+        "data": {"forecast_error_trend": "corrupt", "cursor": {}},
+    }
+    reloaded = EmsRuntimeStore(hass, "entry1")
+    await reloaded.async_load()
+    assert reloaded.get("forecast_error_trend") is None
+    assert reloaded.set_section("forecast_error_trend", payload)  # not read-only

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import logging
 import math
@@ -200,6 +201,25 @@ def test_teach_pv_quarter_closes_the_earlier_day_and_clamps():
         state = ems_history.teach_pv_quarter(state, day3, 0.0, 0.0)
     assert state["factors"]["total"]["midday"] == pytest.approx(FACTOR_MAX)
     assert all(math.isfinite(v) for v in state["factors"]["total"].values())
+
+
+def test_teach_pv_quarter_closed_returns_the_closed_day_and_stays_pure():
+    day1 = datetime(2026, 6, 1, 9, 0, tzinfo=TZ)
+    state, closed = ems_history.teach_pv_quarter_closed({}, day1, 0.5, 1.0)
+    assert closed == []
+    state, closed = ems_history.teach_pv_quarter_closed(
+        state, day1 + timedelta(hours=4), 2.0, 1.0
+    )
+    assert closed == []
+    before = copy.deepcopy(state)
+    day2 = day1 + timedelta(days=1)
+    new, closed = ems_history.teach_pv_quarter_closed(state, day2, 0.1, 0.1)
+    assert state == before  # the input state is not mutated
+    assert closed == [(day1.date(), [0.5, 2.0], [1.0, 1.0])]  # morning, afternoon
+    assert new == ems_history.teach_pv_quarter(state, day2, 0.1, 0.1)
+    # The same quarter again closes nothing (the day is already gone).
+    _, again = ems_history.teach_pv_quarter_closed(new, day2, 0.1, 0.1)
+    assert again == []
 
 
 async def test_ingest_feeds_the_pv_correction(

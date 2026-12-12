@@ -5,7 +5,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 from collections.abc import Mapping
-from datetime import datetime, tzinfo
+from datetime import UTC, datetime, tzinfo
 from typing import Any
 
 from homeassistant.util import dt as dt_util
@@ -15,8 +15,15 @@ from ..const import EMS_STORE_DATA_KEY
 from ..ems.forecast.battery_learn import BatteryEstimate, estimate
 from ..ems.forecast.cop_learn import fit_cop, gate_cop
 from ..ems.forecast.device_roles import resolve_device_roles
+from ..ems.forecast.error_trend import (
+    LOAD_CHAMPION_ID,
+    PV_CORRECTION_ID,
+    ErrorTrend,
+)
 from ..ems.forecast.load import BiasCorrectedLoadForecaster
+from ..ems.forecast.score import score
 from ..ems.forecast.thermal import DEFAULT_COP_COOLING, DEFAULT_COP_HEATING
+from ..ems.forecast.types import ForecastSeries
 from ..ems.forecast.weather_errors import learn_error_table
 from ..ems.forecast.weather_obs import ObsBuffer
 from ..ems_bridge import entry_options
@@ -27,13 +34,14 @@ from ..ems_history import (
     flex_roles,
     load_basis,
     remember_issued,
-    teach_pv_quarter,
+    teach_pv_quarter_closed,
 )
 from ..storage_reader import all_days
-from .load_challenge import LoadScoreDay, advance_gate
+from .load_challenge import LoadScoreDay, advance_gate, record_trend
 from .quality import store_weather_quality
 
 _LOGGER = logging.getLogger(__name__)
+_EPOCH = datetime(2000, 1, 1, tzinfo=UTC)
 
 
 def persist_learned(coord: Any) -> None:
@@ -105,6 +113,32 @@ async def learn_battery(coord: Any) -> None:
 
 
 SCORE_KEY = "load_score_day"
+TREND_KEY = "forecast_error_trend"
+
+
+def error_trend(coord: Any) -> ErrorTrend:
+    """The coordinator's error trend; an empty one is restored from the store."""
+    trend = getattr(coord, "forecast_error_trend", None)
+    if trend is None:
+        trend = coord.forecast_error_trend = ErrorTrend()
+    store = getattr(coord, "runtime_store", None)
+    if store is not None and not trend.to_dict()["data"]:
+        trend = ErrorTrend.from_dict(store.get(TREND_KEY))
+        coord.forecast_error_trend = trend
+    return trend
+
+
+def persist_error_trend(coord: Any) -> None:
+    """Hand the error trend to the runtime store (debounced); never raises."""
+    store = getattr(coord, "runtime_store", None)
+    if store is None:
+        return
+    try:
+        store.set_section(TREND_KEY, coord.forecast_error_trend.to_dict())
+    except Exception as err:
+        _LOGGER.warning(
+            "EMS error trend could not be saved (%s: %s)", type(err).__name__, err
+        )
 
 
 def _load_learner(coord: Any) -> BiasCorrectedLoadForecaster:
@@ -159,6 +193,14 @@ def _score_quarter(coord: Any, result: Any, actual: float, tz: tzinfo) -> None:
         if acc is not None and acc.day < day:
             learned = advance_gate(learned, acc)
             completed = True
+            try:
+                if record_trend(error_trend(coord), acc):
+                    coord.forecast_error_trend.set_active("load", LOAD_CHAMPION_ID)
+                    persist_error_trend(coord)
+            except Exception as err:
+                _LOGGER.warning(
+                    "EMS load error trend failed (%s: %s)", type(err).__name__, err
+                )
         acc = LoadScoreDay(day)
     acc.add(actual, champion, challenger)
     coord.ems_learned = dataclasses.replace(
@@ -210,16 +252,33 @@ def teach_load(
         _LOGGER.warning("EMS load gate update failed (%s: %s)", type(err).__name__, err)
 
 
+def _record_pv_trend(coord: Any, closed: list[tuple[Any, list[float], list[float]]]):
+    """Score each closed PV day with ``score()`` and record it; never raises."""
+    try:
+        trend = error_trend(coord)
+        recorded = False
+        for day, actual, forecast in closed:
+            point = tuple(forecast)
+            series = ForecastSeries(_EPOCH, _EPOCH, 15, point, point, point)
+            recorded |= trend.record("pv", PV_CORRECTION_ID, day, score(series, actual))
+        if recorded:
+            trend.set_active("pv", PV_CORRECTION_ID)
+            persist_error_trend(coord)
+    except Exception as err:
+        _LOGGER.warning("EMS PV error trend failed (%s: %s)", type(err).__name__, err)
+
+
 def teach_pv(coord: Any, result: Any, pv_kwh: float | None, tz: tzinfo) -> None:
     """Teach the EMS-NG PV correction one realised quarter; never raises."""
     try:
         issued = coord._ems_issued_pv.get(result.start_utc)
         if issued is None or pv_kwh is None:
             return
-        state = teach_pv_quarter(
+        state, closed = teach_pv_quarter_closed(
             coord.ems_learned.pv, result.start_utc.astimezone(tz), pv_kwh, issued
         )
         coord.ems_learned = dataclasses.replace(coord.ems_learned, pv=state)
+        _record_pv_trend(coord, closed)
     except Exception as err:
         _LOGGER.warning(
             "EMS PV correction update failed (%s: %s)", type(err).__name__, err

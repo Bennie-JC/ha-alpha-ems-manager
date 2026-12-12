@@ -452,6 +452,7 @@ from .ems.emergency_reserve.runtime import physical_floor_percent
 from .ems.emergency_reserve.types import ReserveDecision
 from .ems.execution.external_writes import ExternalWriteTracker
 from .ems.forecast.battery_learn import BatteryEstimate
+from .ems.forecast.error_trend import ErrorTrend
 from .ems.forecast.load import (
     BiasCorrectedLoadForecaster,  # noqa: F401 (patched by tests)
 )
@@ -1966,6 +1967,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.airco_write_store: AircoWriteStore | None = None
         self.ems_learned: LearnedState = LearnedState()
         self.ems_cop_samples: tuple = ()
+        self.forecast_error_trend = ErrorTrend()
         #: Migration marker document, loaded read-only at setup (None = none).
         self.storage_marker: dict[str, Any] | None = None
         # Legacy baseline P50 per quarter start (UTC) as issued; lets a closed
