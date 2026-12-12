@@ -558,6 +558,14 @@ moment.
 through the interface. Fill one in and empty it later, and the old value is kept.
 Entering a different value works normally.
 
+### Tariff rules and supplier (optional)
+
+**What is this?** The optional tariff fields on the economics page: "Tariff rules from" (`tariff_rules_from`), the energy tax (`energy_tax_eur_kwh`, `energy_tax_table`), `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, and the supplier choice (`supplier_id`, `contract_id`).
+
+**Leave it empty?** Then nothing changes. The supplier choice only works when a date is set in "Tariff rules from"; supplier and contract must be chosen together or both left empty.
+
+After you choose a supplier and contract and save, a **Confirm your supplier terms** step follows: check each component, optionally enter your own value, and confirm. Values marked unconfirmed (including the 2027 rules, which are not final yet) are never applied silently. When the registry changes your profile, prices keep using the last confirmed profile and a repair issue asks you to confirm again. Details: [Economics: supplier registry](economics.md#supplier-registry-2027-rules-and-confirmation).
+
 ---
 
 ## The two sign conventions
