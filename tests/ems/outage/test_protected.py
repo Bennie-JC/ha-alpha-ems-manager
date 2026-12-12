@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import random
+import string
+
 import pytest
-from hypothesis import given
-from hypothesis import strategies as st
 
 from custom_components.alpha_ems_manager.ems.outage.protected import (
     CODE_PROTECTED,
@@ -61,8 +62,22 @@ def test_matching_is_by_category_not_name():
     assert not is_protected(DeviceRef(frozenset({"switch.ups_outlet_1"})))
 
 
-@given(st.sets(st.text(max_size=20)))
-def test_options_never_remove_a_category(extra):
-    assert protected_categories(extra) >= CODE_PROTECTED
-    for category in CODE_PROTECTED:
-        assert is_protected([category], extra)
+def _random_option_sets(count=200, seed=923):
+    """Seeded generated option sets: random strings plus code-set subsets."""
+    rng = random.Random(seed)
+    known = sorted(CODE_PROTECTED)
+    for _ in range(count):
+        extra = {
+            "".join(rng.choices(string.printable, k=rng.randint(0, 20)))
+            for _ in range(rng.randint(0, 8))
+        }
+        extra |= set(rng.sample(known, rng.randint(0, len(known))))
+        yield extra
+
+
+def test_options_never_remove_a_category():
+    option_sets = list(_random_option_sets())
+    for extra in option_sets:
+        assert protected_categories(extra) >= CODE_PROTECTED
+        for category in CODE_PROTECTED:
+            assert is_protected([category], extra)
