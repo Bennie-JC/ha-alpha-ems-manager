@@ -36,17 +36,19 @@ from .ems_private_run import (
 )
 from .private_data import MIN_QUARTERS, sha256_file
 from .private_run import (
+    MIN_MONTH_DAYS,
     build_segment_frame,
     check_output,
     day_segments,
     load_sources,
+    monthly,
     run_strategy,
 )
 from .realdata import latest_snapshot, load_price_snapshot, load_weather_snapshot
 from .run import pessimistic_frame
 from .tariff import TariffParams
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 OUT_NAME = "contract_summary.json"
 MAX_CONTRACTS = 12  # walk_schema caps every row list at 12
 INPUT_KEYS = ("prices", "load", "pv", "config", "contracts")
@@ -54,11 +56,20 @@ ROW_KEYS = (
     "scenario",
     "total_high_eur",
     "total_low_eur",
+    "end_soc_fraction",
+    "corrected_total_eur",
 )  # numeric only; scenario is an index, not a name
+GROUP_KEYS = ("scenario", "period", "days", "total_eur")  # period: month index
+MAX_GROUP_ROWS = 12  # walk_schema caps every row list at 12
+# Value of stored energy; copied from the package (lp_rerun.py
+# STORED_ENERGY_PRICE_EUR_KWH, same formula as stored_energy_correction_eur):
+# the twin cannot import the package.
+CORRECTION_PRICE_EUR_KWH = 0.10
 CONTRACT_ALLOWED_KEYS = {
     "schema_version": None,
     "input_sha256": dict.fromkeys(INPUT_KEYS),
     "contracts": ROW_KEYS,
+    "groups": GROUP_KEYS,
 }
 
 
@@ -177,6 +188,24 @@ def load_frames(data_root: Path, seed: int) -> tuple[list, dict[str, str]]:
     return frames, digests
 
 
+def _month_groups(scenario: int, daily, keep: int) -> list[dict]:
+    """Latest ``keep`` months with at least MIN_MONTH_DAYS days; period = month rank."""
+    costs, _hidden = monthly({"x": daily}, min_days=MIN_MONTH_DAYS)
+    days = daily.groupby(daily.index.str[:7]).size()
+    months = sorted(costs["x"])
+    first = len(months) - keep
+    return [
+        {
+            "scenario": scenario,
+            "period": k,
+            "days": int(days[m]),
+            "total_eur": costs["x"][m]["cost_eur"],
+        }
+        for k, m in enumerate(months)
+        if k >= first
+    ]
+
+
 def make_compare(
     contracts: list[TariffParams], seed: int, frames: list | None = None
 ) -> Callable[[Path], dict]:
@@ -186,9 +215,10 @@ def make_compare(
         base = frames if frames is not None else load_frames(data, seed)[0]
         pess = [pessimistic_frame(f, PESSIMISTIC_SCALE) for f in base]
         has_pess = all(p is not None for p in pess)
-        battery, rows = BatteryParams(), []
+        battery, rows, groups = BatteryParams(), [], []
+        keep = max(1, MAX_GROUP_ROWS // max(1, len(contracts)))
         for i, tariff in enumerate(contracts):
-            low, _ = run_strategy("ems_lp", base, tariff, battery, Namespace())
+            low, daily = run_strategy("ems_lp", base, tariff, battery, Namespace())
             high = low
             if has_pess:
                 high, _ = run_strategy("ems_lp", pess, tariff, battery, Namespace())
@@ -197,9 +227,19 @@ def make_compare(
                     "scenario": i,
                     "total_low_eur": round(float(low["total_cost_eur"]), 4),
                     "total_high_eur": round(float(high["total_cost_eur"]), 4),
+                    "end_soc_fraction": round(
+                        float(low["end_soc_kwh"]) / battery.capacity_kwh, 4
+                    ),
+                    "corrected_total_eur": round(
+                        float(low["total_cost_eur"])
+                        - (float(low["end_soc_kwh"]) - battery.initial_soc_kwh)
+                        * CORRECTION_PRICE_EUR_KWH,
+                        4,
+                    ),
                 }
             )
-        return {"contracts": rows}
+            groups.extend(_month_groups(i, daily, keep))
+        return {"contracts": rows, "groups": groups}
 
     return compare
 
