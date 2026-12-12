@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.0.0-beta.60] - 2026-12-12
 
-Full release notes: [`docs/ems-beta60/RELEASE_NOTES.md`](docs/ems-beta60/RELEASE_NOTES.md).
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.60.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.60.md).
 
 The LP is now the only optimizer and the integration builds its own day-ahead prices.
 Anything that writes to a device is still off by default. Two things are on by design:
