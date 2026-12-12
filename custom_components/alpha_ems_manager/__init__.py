@@ -30,11 +30,16 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_CONTRACT_ID,
+    CONF_FRANK_ENTRY_ID,
+    CONF_OWN_PRICE_SOURCE_ENABLED,
     CONF_STEERING,
+    CONF_SUPPLIER_ID,
     CONFIG_ENTRY_MINOR_VERSION,
     CONFIG_ENTRY_VERSION,
     DEFAULT_STEERING,
     DOMAIN,
+    DOMAIN_FRANK,
     EMS_STORE_DATA_KEY,
     LEDGER_STORE_DATA_KEY,
     LEGACY_CONF_MARKER,
@@ -120,12 +125,58 @@ def _migrate_2_2_to_2_3(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
     hass.config_entries.async_update_entry(entry, options=options, minor_version=3)
 
 
+#: Repairs issue shown after the FQP setup was mapped onto the own engine.
+ISSUE_FQP_NO_LONGER_NEEDED = "fqp_no_longer_needed"
+#: The bundled tariff-registry profile an FQP (Frank) setup maps onto.
+FRANK_SUPPLIER_ID = "frank-energie"
+FRANK_CONTRACT_ID = "dynamic"
+
+
+def _migrate_2_3_to_2_4(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+    """Map an FQP setup onto the own price engine and the Frank supplier profile.
+
+    Only adds keys: a key the user already set is kept, ``frank_entry_id`` stays,
+    and ``data``, unique ids and the stores are untouched. The supplier profile
+    is added only for an entry that names an FQP entry and has no supplier
+    chosen yet; the user confirms the terms in the options flow.
+    """
+    options = dict(entry.options)
+    options.setdefault(CONF_OWN_PRICE_SOURCE_ENABLED, True)
+    has_frank = bool(
+        entry.options.get(CONF_FRANK_ENTRY_ID) or entry.data.get(CONF_FRANK_ENTRY_ID)
+    )
+    if has_frank and CONF_SUPPLIER_ID not in options:
+        options[CONF_SUPPLIER_ID] = FRANK_SUPPLIER_ID
+        options.setdefault(CONF_CONTRACT_ID, FRANK_CONTRACT_ID)
+    hass.config_entries.async_update_entry(entry, options=options, minor_version=4)
+    if has_frank:
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            ISSUE_FQP_NO_LONGER_NEEDED,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_FQP_NO_LONGER_NEEDED,
+        )
+
+
+def _clear_fqp_notice(hass: HomeAssistant) -> None:
+    """Drop the FQP notice once no FQP config entry remains (the user removed it)."""
+    if not hass.config_entries.async_entries(DOMAIN_FRANK):
+        ir.async_delete_issue(hass, DOMAIN, ISSUE_FQP_NO_LONGER_NEEDED)
+
+
 #: Table-driven minor steps keyed by (major, minor) they migrate *from*.
-_MINOR_STEPS = {(2, 1): _migrate_2_1_to_2_2, (2, 2): _migrate_2_2_to_2_3}
+_MINOR_STEPS = {
+    (2, 1): _migrate_2_1_to_2_2,
+    (2, 2): _migrate_2_2_to_2_3,
+    (2, 3): _migrate_2_3_to_2_4,
+}
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> bool:
     """Set up one Alpha EMS Manager instance."""
+    _clear_fqp_notice(hass)
     config = SourceConfig.from_entry(entry)
 
     # Nothing downstream can learn without this, and an integration that loads
@@ -245,6 +296,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     is removed: the index is what names the partitions, and without reading it
     first every month file but the current one would survive.
     """
+    _clear_fqp_notice(hass)
     await LearningStore(hass, entry.entry_id).async_remove()
     await EmsLearnedStore(hass, entry.entry_id).async_remove()
     await EvWriteStore(hass, entry.entry_id).async_remove()
