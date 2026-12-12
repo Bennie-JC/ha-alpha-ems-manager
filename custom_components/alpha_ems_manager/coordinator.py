@@ -11109,6 +11109,32 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.hass.bus.async_fire(EVENT_CAMPAIGN_LIFECYCLE, {"kind": kind, **data})
 
     @callback
+    def _campaign_trade_result(
+        self, mark: dict[str, Any] | None, now: datetime
+    ) -> float | None:
+        """Return the money the campaign's quarters made, ``None`` if unknown.
+
+        Read from the net-return accumulator's per-quarter ledger between the
+        start of the campaign and its stop (else ``now``). Never a partial sum.
+        """
+        try:
+            started = (mark or {}).get("started_at")
+            if not started:
+                return None
+            start = datetime.fromisoformat(started)
+            stopped = (mark or {}).get("stopped_at")
+            end = datetime.fromisoformat(stopped) if stopped else now
+            if start.tzinfo is None or end.tzinfo is None:
+                return None
+            value = self.ems_shadow.net_return.trade_result_eur(
+                start, end, dt_util.get_default_time_zone()
+            )
+        except Exception:
+            _LOGGER.debug("Campaign trade result failed", exc_info=True)
+            return None
+        return None if value is None else round(value, 6)
+
+    @callback
     def _owner_fields(self, stop_reason: str | None) -> dict[str, Any]:
         """Return ``interruption`` and ``owner_state`` for a closing event.
 
@@ -11642,6 +11668,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             **self._owner_fields(
                 (mark.get("stop_reason") if mark else None) or completion_reason
             ),
+            "trade_result_eur": self._campaign_trade_result(mark, now),
         }
         # **The physical context travels with the result. beta.56.** The event is
         # what an automation and the Trading Log read; leaving these in the
@@ -11970,6 +11997,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "objective_measurable": measurable,
             "success_tolerance_kwh": mark.get("success_tolerance_kwh"),
             **self._recovered_owner_fields(mark),
+            "trade_result_eur": self._campaign_trade_result(mark, now),
         }
         self.store.note_lifecycle_closed(instance_id)
         self.store.campaign_lifecycle = None
@@ -13141,6 +13169,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for interval, b, s in zip(placed, priced_buy, priced_sell, strict=True):
                 buy[interval.index] = b
                 sell[interval.index] = s
+            self._fill_price_holes_from_store(day, buy, sell)
             return buy, sell, PRICE_BASIS_LIVE_FORECAST
 
         snapshot = self.history.latest_price_snapshot(day)
@@ -13150,7 +13179,37 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         stored_sell = list(snapshot.export_price[:count])
         stored_buy += [None] * (count - len(stored_buy))
         stored_sell += [None] * (count - len(stored_sell))
+        self._fill_price_holes_from_store(day, stored_buy, stored_sell)
         return stored_buy, stored_sell, PRICE_BASIS_STORED_SNAPSHOT
+
+    def _fill_price_holes_from_store(
+        self, day: date, buy: list[float | None], sell: list[float | None]
+    ) -> None:
+        """Fill ``None`` slots in place from the persisted own price store.
+
+        Read only, and only the gaps: a slot another source already priced is never
+        overwritten, and a quarter the store lacks stays ``None`` so the seal check
+        still refuses with ``price_hole``. Stored values are the day's published
+        final prices (the same reading as :meth:`_own_price_forecast`, no adjustment
+        or VAT), so history is never re-priced under today's options and the basis
+        label of the day is unchanged.
+        """
+        if self.price_store is None or all(
+            b is not None and s is not None for b, s in zip(buy, sell, strict=True)
+        ):
+            return
+        stored = self.price_store.get_day(day)
+        if stored is None:
+            return
+        index_of = self._price_index_resolver(day, dt_util.get_default_time_zone())
+        for start, price in stored.prices:
+            index = index_of(start)
+            if index is None or index >= len(buy):
+                continue
+            if buy[index] is None:
+                buy[index] = price
+            if sell[index] is None:
+                sell[index] = price
 
     def _realized_series(
         self,
