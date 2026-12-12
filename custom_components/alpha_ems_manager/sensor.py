@@ -185,6 +185,7 @@ from .ems.execution.translate import (
 )
 from .ems.insight.accounting import equivalent_cycles
 from .ems.insight.explain import REASON_KEYS
+from .ems.outage.publisher import outage_detection_configured
 from .ems_bridge import MAX_STEPS, MAX_STEPS_EXTENDED, STEP_H, entry_options
 from .ems_plan_view import (
     PLAN_BASIS_DP,
@@ -2730,18 +2731,54 @@ async def async_setup_entry(
 ) -> None:
     """Set up the Alpha EMS sensors."""
     coordinator: AlphaEmsCoordinator = entry.runtime_data
+    options = entry_options(coordinator)
+    descriptions = (
+        SENSORS + EMERGENCY_RESERVE_SENSORS
+        if options.get(
+            CONF_EMERGENCY_RESERVE_ENABLED, DEFAULT_EMERGENCY_RESERVE_ENABLED
+        )
+        else SENSORS
+    )
+    if outage_detection_configured(options):
+        descriptions = descriptions + OUTAGE_SENSORS
     async_add_entities(
         (AlphaEmsUnrecordedSensor if description.unrecorded else AlphaEmsSensor)(
             coordinator, description
         )
-        for description in (
-            SENSORS + EMERGENCY_RESERVE_SENSORS
-            if entry_options(coordinator).get(
-                CONF_EMERGENCY_RESERVE_ENABLED, DEFAULT_EMERGENCY_RESERVE_ENABLED
-            )
-            else SENSORS
-        )
+        for description in descriptions
     )
+
+
+def _outage_data(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
+    data = coordinator.data
+    outage = data.get("outage") if isinstance(data, dict) else None
+    return outage if isinstance(outage, dict) else None
+
+
+def _outage_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    outage = _outage_data(coordinator)
+    if outage is None:
+        return {}
+    return {
+        "since": outage.get("since"),
+        "reason": outage.get("reason"),
+        "sources": dict(outage.get("sources") or {}),
+    }
+
+
+SENSOR_OUTAGE_STATE = "outage_state"
+
+OUTAGE_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
+    AlphaEmsSensorDescription(
+        key=SENSOR_OUTAGE_STATE,
+        name="Outage state",
+        icon="mdi:transmission-tower-off",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda c: (_outage_data(c) or {}).get("state"),
+        attributes_fn=_outage_attributes,
+        available_fn=lambda c: _outage_data(c) is not None,
+    ),
+)
 
 
 class AlphaEmsSensor(CoordinatorEntity[AlphaEmsCoordinator], SensorEntity):
