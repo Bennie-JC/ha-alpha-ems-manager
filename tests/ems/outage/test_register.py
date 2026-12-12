@@ -95,5 +95,5 @@ async def test_invalid_rows_are_skipped_and_counted(
 )
 def test_entry_validation(kwargs: dict) -> None:
     base = {"device_id": "a", "device_kind": "generic", "previous_state": 1}
-    with pytest.raises(ValueError, match="device_id|device_kind|min_off"):
+    with pytest.raises(ValueError, match=r"device_id|device_kind|min_off"):
         RegisterEntry(changed_at=0.0, **{**base, **kwargs})
