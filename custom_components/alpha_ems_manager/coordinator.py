@@ -2136,6 +2136,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._insight_day: date | None = None
         #: Picks the LP's targets when steering is ``ems_lp``; data only.
         self.ems_live = LiveSelector()
+        self.ems_shadow.non_steerable_source = self.ems_live
         self.ems_fallback_notices = FallbackNotices()
         self.weather: WeatherState = WeatherState()
         self.ems_weather_notice = WeatherNotice()

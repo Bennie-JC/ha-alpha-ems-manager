@@ -45,6 +45,7 @@ their *states* are translated. Their translation blocks deliberately carry no
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -148,6 +149,7 @@ from .const import (
     SENSOR_LAST_CAMPAIGN_RESULT,
     SENSOR_LEARNING_CONFIDENCE,
     SENSOR_LEARNING_DAYS,
+    SENSOR_LP_PLAN_SERIES,
     SENSOR_MINIMUM_SOC_FORECAST,
     SENSOR_NEXT_PLANNED_ACTION,
     SENSOR_NG_ACTIVE_STRATEGY,
@@ -177,6 +179,7 @@ from .ems_plan_view import (
     PLAN_SOURCE_DP,
     PLAN_SOURCE_LP,
     LpPlanView,
+    lp_series_rows,
 )
 from .plan import BatteryPlan
 from .realized import _basis_map
@@ -205,6 +208,9 @@ class AlphaEmsSensorDescription(SensorEntityDescription):
     last_reset_fn: Callable[[AlphaEmsCoordinator], datetime | None] | None = None
     #: Optional. When set and false, the entity is unavailable (not just unknown).
     available_fn: Callable[[AlphaEmsCoordinator], bool] | None = None
+    #: When true the entity is an ``AlphaEmsUnrecordedSensor``: the names in
+    #: ``UNRECORDED_ATTRIBUTES`` stay out of the recorder (#530).
+    unrecorded: bool = False
 
 
 def _insight(coordinator: AlphaEmsCoordinator) -> Any:
@@ -260,6 +266,9 @@ def _ng_net_return_attributes(
             return {}
         incomplete = getattr(snapshot, f"incomplete_minutes_{field[4:]}", 0.0)
         attrs: dict[str, Any] = {"incomplete_minutes": float(incomplete or 0.0)}
+        soc = getattr(snapshot, f"soc_revaluation_{field[4:]}_eur", None)
+        if soc is not None:
+            attrs["soc_revaluation_eur"] = soc
         net = getattr(snapshot, field, None)
         if net is not None:
             attrs |= {
@@ -325,13 +334,16 @@ def _ng_cycles_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
 
 
 def _ng_last_reset(monthly: bool) -> Callable[[AlphaEmsCoordinator], datetime | None]:
-    """Local midnight of today or of the first of the month (HA time zone)."""
+    """Local midnight of today or of the first of the month.
+
+    Read from the insight snapshot, where it is set in the same cycle as the
+    value; never derived from the clock at read time.
+    """
+    field = "net_month_reset" if monthly else "net_today_reset"
 
     def last_reset(coordinator: AlphaEmsCoordinator) -> datetime | None:
-        if _insight(coordinator) is None:
-            return None
-        now = dt_util.now()
-        return dt_util.start_of_local_day(now.replace(day=1) if monthly else now)
+        snapshot = _insight(coordinator)
+        return None if snapshot is None else getattr(snapshot, field, None)
 
     return last_reset
 
@@ -591,6 +603,37 @@ def _battery_owner_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
     return attributes
 
 
+def _lp_current_step(
+    coordinator: AlphaEmsCoordinator,
+) -> tuple[datetime, float] | None:
+    """Return (start, kW) of the LP step that contains now, or None (#532).
+
+    ``k = floor((now - anchor) / step)``, clamped to the horizon: step 0 may be
+    partly elapsed, so it is not used blindly. kW is positive when charging.
+    """
+    view = coordinator.lp_plan_view()
+    steps = () if view is None else tuple(getattr(view.plan, "steps", ()) or ())
+    if view is None or not steps or view.step_h <= 0:
+        return None
+    elapsed_h = (dt_util.utcnow() - view.anchor).total_seconds() / 3600.0
+    k = min(max(math.floor(elapsed_h / view.step_h), 0), len(steps) - 1)
+    step = steps[k]
+    kw = (float(step.charge_ac_kwh) - float(step.discharge_ac_kwh)) / view.step_h
+    return view.anchor + timedelta(hours=view.step_h * k), kw
+
+
+def _lp_step_attributes(
+    current: tuple[datetime, float], coordinator: AlphaEmsCoordinator
+) -> dict[str, Any]:
+    """Return the attributes both battery sensors publish under the LP (#532)."""
+    return {
+        "planned_power_kw": _round(current[1], BATTERY_KW_PRECISION),
+        "step_start": current[0].isoformat(),
+        "sign_convention": _SIGN_CONVENTION,
+        **_plan_meta(coordinator),
+    }
+
+
 def _recommendation_value(coordinator: AlphaEmsCoordinator) -> str | None:
     """Return the recommended action, or ``None`` when none could be reached.
 
@@ -602,6 +645,10 @@ def _recommendation_value(coordinator: AlphaEmsCoordinator) -> str | None:
     mean two things at once, and every other sensor here already uses ``unknown``
     for "nothing honest to report".
     """
+    current = _lp_current_step(coordinator)
+    if current is not None:
+        kw = _round(current[1], BATTERY_KW_PRECISION) or 0.0
+        return "charge" if kw > 0 else "discharge" if kw < 0 else "hold"
     plan = _plan(coordinator)
     if plan is None or not plan.decision.decided:
         return None
@@ -609,6 +656,14 @@ def _recommendation_value(coordinator: AlphaEmsCoordinator) -> str | None:
 
 
 def _recommendation_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Return the recommendation's attributes: the LP step, else the DP reasons."""
+    current = _lp_current_step(coordinator)
+    if current is not None:
+        return _lp_step_attributes(current, coordinator)
+    return {**_dp_recommendation_attributes(coordinator), "plan_source": PLAN_SOURCE_DP}
+
+
+def _dp_recommendation_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Return why the recommendation is what it is.
 
     The reason survives a non-decision: an entity reading ``unknown`` with no
@@ -658,6 +713,9 @@ def _planned_power_value(coordinator: AlphaEmsCoordinator) -> float | None:
     configured ``battery_power_sign``, which describes how the user's own sensor
     reports and is resolved away long before this point.
     """
+    current = _lp_current_step(coordinator)
+    if current is not None:
+        return _round(current[1], BATTERY_KW_PRECISION)
     plan = _plan(coordinator)
     if plan is None or not plan.decision.decided:
         return None
@@ -665,6 +723,14 @@ def _planned_power_value(coordinator: AlphaEmsCoordinator) -> float | None:
 
 
 def _planned_power_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Return the LP step's power facts, else what the DP asked for and allowed."""
+    current = _lp_current_step(coordinator)
+    if current is not None:
+        return _lp_step_attributes(current, coordinator)
+    return {**_dp_planned_power_attributes(coordinator), "plan_source": PLAN_SOURCE_DP}
+
+
+def _dp_planned_power_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Return what was asked for and what the limits allowed."""
     plan = _plan(coordinator)
     if plan is None:
@@ -1123,6 +1189,37 @@ def _minimum_soc_forecast_attributes(
     return {
         "minutes_until": projection.get("minutes_until_reserve_floor"),
         "reason": projection.get("reserve_floor_reason"),
+        **_plan_meta(coordinator),
+    }
+
+
+def _lp_series(coordinator: AlphaEmsCoordinator) -> list[dict[str, Any]]:
+    """Return the per-quarter LP series, empty without an LP view (#530)."""
+    view = coordinator.lp_plan_view()
+    if view is None:
+        return []
+    plan = coordinator.battery_plan
+    state = None if plan is None else plan.state
+    config = getattr(coordinator, "config", None)
+    return lp_series_rows(
+        view,
+        None if state is None else state.limits,
+        bool(getattr(config, "allow_grid_charging", True)),
+    )
+
+
+def _lp_plan_series_value(coordinator: AlphaEmsCoordinator) -> int | None:
+    """Return the number of quarters in the LP plan, or None without one (#530)."""
+    return len(_lp_series(coordinator)) or None
+
+
+def _lp_plan_series_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Return the quarter series and what it means (#530)."""
+    view = coordinator.lp_plan_view()
+    return {
+        "quarters": _lp_series(coordinator),
+        "battery_kw_sign": "positive = charging, negative = discharging",
+        "step_minutes": None if view is None else round(view.step_h * 60.0),
         **_plan_meta(coordinator),
     }
 
@@ -2389,6 +2486,16 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         attributes_fn=_minimum_soc_forecast_attributes,
     ),
     AlphaEmsSensorDescription(
+        key=SENSOR_LP_PLAN_SERIES,
+        name="LP Plan Series",
+        icon="mdi:chart-timeline-variant",
+        # The state is a count of quarters; no unit, and no state class so it is
+        # not turned into long-term statistics.
+        value_fn=_lp_plan_series_value,
+        attributes_fn=_lp_plan_series_attributes,
+        unrecorded=True,
+    ),
+    AlphaEmsSensorDescription(
         key=SENSOR_CONTROL_STATE,
         name="Control State",
         icon="mdi:shield-check-outline",
@@ -2414,6 +2521,8 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         native_unit_of_measurement=CURRENCY_EURO,
         value_fn=_economic_value_value,
         attributes_fn=_economic_value_attributes,
+        # Its two largest nested blocks stay out of the recorder (#531).
+        unrecorded=True,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_BATTERY_ROI,
@@ -2576,7 +2685,10 @@ async def async_setup_entry(
     """Set up the Alpha EMS sensors."""
     coordinator: AlphaEmsCoordinator = entry.runtime_data
     async_add_entities(
-        AlphaEmsSensor(coordinator, description) for description in SENSORS
+        (AlphaEmsUnrecordedSensor if description.unrecorded else AlphaEmsSensor)(
+            coordinator, description
+        )
+        for description in SENSORS
     )
 
 
@@ -2673,3 +2785,20 @@ class AlphaEmsSensor(CoordinatorEntity[AlphaEmsCoordinator], SensorEntity):
         # than swallowing the transition it failed on.
         self._activity = entry.state
         self.hass.bus.async_fire(EVENT_LOGBOOK_ENTRY, payload)
+
+
+#: Attribute names kept out of the recorder, for sensors with ``unrecorded=True``.
+#: Home Assistant reads ``_unrecorded_attributes`` per entity class, so the set
+#: is shared by every sensor that uses the subclass below.
+#: ``quarters``: the LP series (#530). ``today_accounting`` and ``plan``: the two
+#: largest nested blocks of ``economic_value`` (#531); both stay in the
+#: diagnostics download, and the flat ``realised_*`` projections stay recorded.
+UNRECORDED_ATTRIBUTES: frozenset[str] = frozenset(
+    {"quarters", "today_accounting", "plan"}
+)
+
+
+class AlphaEmsUnrecordedSensor(AlphaEmsSensor):
+    """An Alpha EMS sensor whose large attributes are not recorded (#530)."""
+
+    _unrecorded_attributes = UNRECORDED_ATTRIBUTES

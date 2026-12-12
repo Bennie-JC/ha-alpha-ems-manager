@@ -43,6 +43,13 @@ class InsightSnapshot:
     #: Minutes of today / this month that could not be integrated into the totals.
     incomplete_minutes_today: float = 0.0
     incomplete_minutes_month: float = 0.0
+    #: Revaluation of the stored energy, kept apart from the realized totals.
+    soc_revaluation_today_eur: float | None = None
+    soc_revaluation_month_eur: float | None = None
+    #: Local start of the day / month the totals belong to; they change in the
+    #: same cycle as the values (``None`` until the first totals).
+    net_today_reset: datetime | None = None
+    net_month_reset: datetime | None = None
 
 
 def build_snapshot(
@@ -60,6 +67,10 @@ def build_snapshot(
     start_advice: StartAdvice | None = None,
     incomplete_minutes_today: float = 0.0,
     incomplete_minutes_month: float = 0.0,
+    soc_revaluation_today_eur: float | None = None,
+    soc_revaluation_month_eur: float | None = None,
+    net_today_reset: datetime | None = None,
+    net_month_reset: datetime | None = None,
 ) -> InsightSnapshot:
     """Build the snapshot; step 0 of ``result`` is the current quarter.
 
@@ -76,6 +87,10 @@ def build_snapshot(
         "net_month_eur": net_month_eur,
         "incomplete_minutes_today": incomplete_minutes_today,
         "incomplete_minutes_month": incomplete_minutes_month,
+        "soc_revaluation_today_eur": soc_revaluation_today_eur,
+        "soc_revaluation_month_eur": soc_revaluation_month_eur,
+        "net_today_reset": net_today_reset,
+        "net_month_reset": net_month_reset,
     }
     advice_at = (
         None

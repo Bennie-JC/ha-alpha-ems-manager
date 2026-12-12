@@ -39,6 +39,11 @@ class NetReturn:
     total_eur: float
     throughput_dc_kwh: float | None = None
 
+    @property
+    def realized_eur(self) -> float:
+        """Import saving, export gain and wear: no revaluation of the SoC."""
+        return self.import_saving_eur + self.export_gain_eur + self.wear_eur
+
 
 @dataclass(frozen=True)
 class PeriodReturn:
