@@ -246,3 +246,110 @@ async def test_ingest_without_issued_value_teaches_nothing(
     )
     coordinator._ingest([q], [], [q])
     assert coordinator.ems_learned.pv == {}
+
+
+# --- later outlook (#628) -------------------------------------------------
+
+DAY2 = TODAY + timedelta(days=2)
+
+
+def _day2(level: float | None = 0.5, **kw) -> PvForecast:
+    values = (level,) * COUNT if level is not None else (None,) * COUNT
+    return PvForecast(
+        target_day=DAY2,
+        tz_key="Europe/Amsterdam",
+        interval_count=COUNT,
+        intervals=values,
+        **kw,
+    )
+
+
+def _outlook_snapshot(day2=None, extended=False, view=None):
+    view = view or _view()
+    if day2 is not None:
+        view = dataclasses.replace(view, pv_forecasts={**view.pv_forecasts, DAY2: day2})
+    coord = _coordinator()
+    coord.config = SimpleNamespace(**ems_runner_config())
+    coord.entry = SimpleNamespace(
+        data={}, options={"horizon_extended_enabled": extended}
+    )
+    return ems_runner.snapshot_from_refresh(coord, NOW, view)
+
+
+def ems_runner_config() -> dict:
+    from tests.test_ems_shadow_runner import CONFIG_FIELDS
+
+    return CONFIG_FIELDS
+
+
+def _first_slope(snap) -> float:
+    from custom_components.alpha_ems_manager import ems_bridge
+
+    result = ems_bridge.build_problem_inputs(snap)
+    assert result.inputs is not None
+    terminal = result.inputs.problem.terminal
+    assert terminal is not None
+    return terminal.slopes_eur_kwh[0]
+
+
+def test_outlook_surplus_is_day2_pv_minus_load_floored_at_zero():
+    outlook = _outlook_snapshot(_day2(0.5)).later_outlook
+    assert outlook is not None
+    # Load repeats the last 96 quarters: 96 * 0.2; day +2 PV: 96 * 0.5.
+    assert outlook.expected_load_kwh == pytest.approx(19.2)
+    assert outlook.expected_surplus_kwh == pytest.approx(48.0 - 19.2)
+    assert len(outlook.import_prices) == len(outlook.export_prices) == 96
+
+
+def test_outlook_surplus_floors_at_zero_for_low_pv():
+    outlook = _outlook_snapshot(_day2(0.1)).later_outlook
+    assert outlook is not None
+    assert outlook.expected_surplus_kwh == 0.0
+
+
+def test_outlook_uses_trailing_prices_of_the_horizon():
+    snap = _outlook_snapshot(_day2())
+    assert snap.later_outlook.import_prices == snap.import_prices[-96:]
+    assert snap.later_outlook.export_prices == snap.export_prices[-96:]
+
+
+def test_low_pv_day2_gives_first_slope_at_least_that_of_high_pv():
+    low = _first_slope(_outlook_snapshot(_day2(0.1)))
+    high = _first_slope(_outlook_snapshot(_day2(0.5)))
+    assert low >= high
+
+
+def test_missing_day2_pv_gives_no_outlook_and_unchanged_snapshot():
+    snap = _outlook_snapshot()
+    assert snap.later_outlook is None
+    assert snap == _snapshot(_coordinator(), _view())
+
+
+def test_day2_pv_with_none_value_gives_no_outlook():
+    values = (0.5,) * (COUNT - 1) + (None,)
+    day2 = dataclasses.replace(_day2(), intervals=values)
+    assert _outlook_snapshot(day2).later_outlook is None
+
+
+def test_unavailable_day2_pv_gives_no_outlook():
+    assert _outlook_snapshot(_day2(available=False)).later_outlook is None
+
+
+def test_extended_horizon_gives_no_outlook():
+    assert _outlook_snapshot(_day2(), extended=True).later_outlook is None
+
+
+def test_fewer_than_96_price_quarters_give_no_outlook():
+    view = _view()
+    load = ems_runner._make(NOW, NOW, [0.2] * 192)
+    view = dataclasses.replace(view, pv_forecasts={DAY2: _day2()})
+    assert ems_runner._later_outlook(view, load, [0.3] * 95, [0.1] * 96, False) is None
+    assert ems_runner._later_outlook(view, load, [0.3] * 96, [0.1] * 95, False) is None
+    assert ems_runner._later_outlook(view, load, [0.3] * 96, [0.1] * 96, False)
+
+
+def test_short_load_gives_no_outlook():
+    view = dataclasses.replace(_view(), pv_forecasts={DAY2: _day2()})
+    load = ems_runner._make(NOW, NOW, [0.2] * 95)
+    assert ems_runner._later_outlook(view, load, [0.3] * 96, [0.1] * 96, False) is None
+    assert ems_runner._later_outlook(view, None, [0.3] * 96, [0.1] * 96, False) is None

@@ -115,3 +115,28 @@ def test_start_advice_at_is_plan_start_plus_steps():
     )
     assert build(plan()).start_advice is None
     assert build(plan()).start_advice_at is None
+
+
+def test_reset_and_soc_revaluation_fields_default_to_none_and_are_the_last() -> None:
+    from dataclasses import fields
+
+    from custom_components.alpha_ems_manager.ems.insight.snapshot import (
+        InsightSnapshot,
+    )
+
+    names = [f.name for f in fields(InsightSnapshot)]
+    assert names[-2:] == ["net_today_reset", "net_month_reset"]
+    snap = build_snapshot(
+        None,
+        plan_start=None,
+        step_h=0.25,
+        import_price_now=None,
+        export_price_now=None,
+        active_strategy="lp",
+        fallback_reason=None,
+        solve_time_ms=None,
+        net_today_eur=None,
+        net_month_eur=None,
+    )
+    assert snap.net_today_reset is None and snap.net_month_reset is None
+    assert snap.soc_revaluation_today_eur is None

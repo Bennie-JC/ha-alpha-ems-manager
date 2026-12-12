@@ -80,6 +80,8 @@ RECOMMENDATION_ATTRIBUTES = {
     # eight entries -- are untouched.
     "pv_aware",
     "basis",
+    # #532: which planner the entity describes.
+    "plan_source",
 }
 PLANNED_POWER_ATTRIBUTES = {
     "requested_mode",
@@ -90,6 +92,8 @@ PLANNED_POWER_ATTRIBUTES = {
     "policy_version",
     "sign_convention",
     "basis",
+    # #532: which planner the entity describes.
+    "plan_source",
 }
 USABLE_ENERGY_ATTRIBUTES = {
     "battery_soc_percent",
