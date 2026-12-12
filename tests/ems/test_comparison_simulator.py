@@ -1,0 +1,236 @@
+"""Annual cost simulator: invented household and invented prices only."""
+
+from __future__ import annotations
+
+from datetime import date
+
+import pytest
+
+from custom_components.alpha_ems_manager.ems.comparison import (
+    netting_credit,
+    simulate_annual_cost,
+)
+from custom_components.alpha_ems_manager.ems.tariffs.registry import (
+    Component,
+    Profile,
+    Source,
+)
+from custom_components.alpha_ems_manager.ems.tariffs.rules import (
+    CONFIRMED,
+    UNCONFIRMED,
+    RuleSet,
+    RuleValue,
+    YearRules,
+)
+
+N = 365 * 96
+IMPORT = [3500.0 / N] * N
+EXPORT = [1200.0 / N] * N
+MARKET = [0.10] * N
+YEARS = [2030] * N
+VAT = 0.21
+
+
+def _rules(tax_status=CONFIRMED, reduction=0.0, netting_ends=date(2000, 1, 1)):
+    year = YearRules(
+        2030,
+        RuleValue(0.05, tax_status, "invented"),
+        RuleValue(reduction, CONFIRMED if reduction is not None else UNCONFIRMED, ""),
+    )
+    return RuleSet((year,), RuleValue(VAT, CONFIRMED, "invented"), netting_ends)
+
+
+def comp(kind, value, *, incl=True, condition=None, confirmed=True):
+    return Component(kind, value, "eur", incl, condition, confirmed, None)
+
+
+def profile(*components, double_tax="no"):
+    return Profile(
+        "demo",
+        "flat",
+        date(2030, 1, 1),
+        None,
+        1,
+        Source("https://example.invalid", date(2030, 1, 2), date(2030, 1, 1)),
+        "quarter",
+        double_tax,
+        tuple(components),
+    )
+
+
+def run(prof, **kw):
+    kw.setdefault("rule_set", _rules())
+    return simulate_annual_cost(
+        prof,
+        local_date=date(2030, 6, 1),
+        market=MARKET,
+        import_kwh=IMPORT,
+        export_kwh=EXPORT,
+        years=YEARS,
+        **kw,
+    )
+
+
+def by_name(result):
+    return {c.name: c for c in result.components}
+
+
+def test_household_total_matches_hand_computation() -> None:
+    prof = profile(
+        comp("purchase_markup", 0.02, incl=False),
+        comp("feed_in_markup", 0.01),
+        comp("fixed_monthly", 5.0),
+    )
+    r = run(prof)
+    imp = -3500 * (0.10 + 0.05) * 1.21 - 3500 * 0.02 * 1.21
+    exp = 1200 * 0.10 + 1200 * 0.01
+    fixed = -12 * 5.0
+    assert r.total_low == pytest.approx(imp + exp + fixed)
+    assert r.total_high == pytest.approx(r.total_low)
+    assert r.provisional is False
+
+
+def test_fixed_monthly_added_once_per_month_not_per_kwh() -> None:
+    base = run(profile())
+    with_fixed = run(profile(comp("fixed_monthly", 4.0)))
+    assert with_fixed.total_low - base.total_low == pytest.approx(-48.0)
+    assert by_name(with_fixed)["fixed_monthly"].low == pytest.approx(-48.0)
+
+
+def test_vat_flag_per_component() -> None:
+    comps = [
+        comp("fixed_monthly", 10.0, incl=False),
+        comp("feed_in_bonus", 0.02, incl=False),
+        comp("feed_in_fee_fixed_month", 1.0, incl=True),
+    ]
+    r = by_name(run(profile(*comps)))
+    assert r["fixed_monthly"].low == pytest.approx(-120 * 1.21)
+    assert r["feed_in_bonus"].low == pytest.approx(1200 * 0.02 * 1.21)
+    assert r["feed_in_fee_fixed_month"].low == pytest.approx(-12.0)
+
+
+def test_unconfirmed_bonus_adds_nothing_to_low() -> None:
+    prof = profile(comp("feed_in_bonus", 0.03, condition="slim"))
+    r = run(prof)
+    b = by_name(r)["feed_in_bonus"]
+    assert b.status == UNCONFIRMED
+    assert b.low == 0.0
+    assert b.high == pytest.approx(1200 * 0.03)
+    assert r.total_low < r.total_high
+    assert r.provisional is True
+    ok = by_name(run(prof, confirmed_conditions={"slim"}))["feed_in_bonus"]
+    assert ok.status == CONFIRMED
+    assert ok.low == ok.high == pytest.approx(36.0)
+
+
+def test_unconfirmed_registry_cost_spans_zero_to_cost() -> None:
+    r = by_name(run(profile(comp("fixed_monthly", 3.0, confirmed=False))))
+    assert r["fixed_monthly"].low == pytest.approx(-36.0)
+    assert r["fixed_monthly"].high == 0.0
+
+
+def test_negative_feed_in_markup_is_a_deduction() -> None:
+    r = by_name(run(profile(comp("feed_in_markup", -0.02))))
+    assert r["feed_in_markup"].low == pytest.approx(-24.0)
+
+
+def _double_tax_profile(state):
+    return profile(comp("feed_in_bonus", 0.05, condition="batt"), double_tax=state)
+
+
+def test_double_tax_yes_excludes_overlapping_bonus() -> None:
+    r = run(
+        _double_tax_profile("yes"),
+        confirmed_conditions={"batt"},
+        overlapping_conditions={"batt"},
+        battery_double_tax_correction_eur=100.0,
+    )
+    c = by_name(r)
+    assert c["feed_in_bonus"].status == "excluded"
+    assert c["battery_double_tax_correction"].low == 100.0
+    base = run(profile())
+    assert r.total_low - base.total_low == pytest.approx(100.0)
+
+
+def test_double_tax_unknown_returns_both_outcomes() -> None:
+    kw = {
+        "confirmed_conditions": {"batt"},
+        "overlapping_conditions": {"batt"},
+        "battery_double_tax_correction_eur": 100.0,
+    }
+    base = run(profile()).total_low
+    r = run(_double_tax_profile("unknown"), **kw)
+    # outcomes: correction only (+100) or bonus only (+60); never both
+    assert r.total_high - base == pytest.approx(100.0)
+    assert r.total_low - base == pytest.approx(60.0)
+    assert r.provisional is True
+    no = run(_double_tax_profile("no"), **kw)
+    assert no.total_low - base == pytest.approx(60.0)
+
+
+def test_netting_credit_is_separate_yearly_line() -> None:
+    prof = profile()
+    ended = run(prof)
+    assert "netting_credit" not in by_name(ended)
+    active = run(prof, rule_set=_rules(netting_ends=date(2031, 1, 1)))
+    credit = by_name(active)["netting_credit"]
+    imp_price = [(0.10 + 0.05) * 1.21] * N
+    expected = netting_credit(YEARS, IMPORT, EXPORT, imp_price, MARKET)
+    assert credit.low == credit.high == pytest.approx(expected)
+    assert expected == pytest.approx(1200 * (0.15 * 1.21 - 0.10))
+    assert active.total_low - ended.total_low == pytest.approx(expected)
+
+
+def test_range_when_unconfirmed_and_point_when_confirmed() -> None:
+    r = run(
+        profile(),
+        rule_set=_rules(tax_status=UNCONFIRMED),
+    )
+    assert by_name(r)["energy_tax"].status == UNCONFIRMED
+    assert r.provisional is True
+    r2 = run(
+        profile(),
+        rule_set=_rules(tax_status=UNCONFIRMED),
+        energy_tax_alt_eur_kwh=0.04,
+    )
+    assert r2.total_low < r2.total_high
+    assert r2.total_high - r2.total_low == pytest.approx(3500 * 0.01 * 1.21)
+    assert run(profile()).total_low == run(profile()).total_high
+
+
+def test_tax_reduction_unknown_is_not_counted_but_flagged() -> None:
+    r = run(profile(), rule_set=_rules(reduction=None))
+    c = by_name(r)["tax_reduction"]
+    assert c.low == c.high == 0.0
+    assert c.status == UNCONFIRMED
+    known = by_name(run(profile(), rule_set=_rules(reduction=500.0)))
+    assert known["tax_reduction"].low == pytest.approx(500 * 1.21)
+
+
+def test_any_quarter_count_and_length_check() -> None:
+    r = simulate_annual_cost(
+        profile(),
+        local_date=date(2030, 3, 30),
+        market=[0.1] * 92,
+        import_kwh=[1.0] * 92,
+        export_kwh=[0.0] * 92,
+        years=[2030] * 92,
+        rule_set=_rules(),
+    )
+    assert by_name(r)["market_import"].low == pytest.approx(-92 * 0.1 * 1.21)
+    with pytest.raises(ValueError, match="same length"):
+        simulate_annual_cost(
+            profile(),
+            local_date=date(2030, 3, 30),
+            market=[0.1] * 3,
+            import_kwh=[1.0] * 2,
+            export_kwh=[0.0] * 3,
+            years=[2030] * 3,
+            rule_set=_rules(),
+        )
+
+
+def test_components_carry_source_date_and_totals_only() -> None:
+    r = run(profile(comp("fixed_monthly", 1.0)))
+    assert by_name(r)["fixed_monthly"].source_date == date(2030, 1, 1)
+    assert all(isinstance(c.low, float) for c in r.components)
