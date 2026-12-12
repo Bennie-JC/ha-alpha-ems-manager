@@ -98,6 +98,7 @@ from .const import (
     AUTHORITY_BASIS_ADMITTED_PLAN,
     AUTHORITY_BASIS_CARRIED_RUN,
     AUTHORITY_BASIS_NONE,
+    BALANCE_REGIME_STEADY_STATE,
     BATTERY_MAX_SOC_PERCENT,
     BATTERY_OWNER_EXTERNAL,
     BATTERY_OWNER_MANUAL,
@@ -484,6 +485,7 @@ from .ems_runtime import (
     learn_battery,
     live_targets,
     persist_learned,
+    record_issued_champion,
     record_outdoor,
     register_finalised_quarter,
     run_shadow,
@@ -586,6 +588,7 @@ from .price_forecast import (
     build_price_forecast,
     build_price_snapshot,
     cross_check,
+    cross_check_import,
     unavailable_price_forecast,
 )
 from .pv_forecast import (
@@ -643,6 +646,7 @@ from .storage import (
     interval_start_utc,
     utc_midnight,
 )
+from .storage_dual_write import _RUNTIME_KEYS, dual_write_sealed_day
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -1936,6 +1940,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Legacy baseline P50 per quarter start (UTC) as issued; lets a closed
         # quarter teach the EMS-NG load learner. Lost on restart, never guessed.
         self._ems_issued_load: dict[datetime, float] = {}
+        # Weather-driven (challenger) and bias-corrected (champion) load P50 per
+        # quarter start (UTC) as issued; they feed the daily challenger gate.
+        self._ems_issued_challenger: dict[datetime, float] = {}
+        self._ems_issued_champion: dict[datetime, float] = {}
         # The same for the legacy PV P50, teaching the PV correction.
         self._ems_issued_pv: dict[datetime, float] = {}
         #: Forecast quality per closed local day (``QualityReport`` objects),
@@ -8886,9 +8894,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # for the comparison to mean anything. Recorded in diagnostics only.
             return
 
-        # The persisted tally now counts eligible samples only, so the stored
-        # pass rate carries the same meaning as the in-memory one.
-        self.store.balance.record(sample.within_tolerance)
+        # The persisted tally counts eligible *steady-state* samples only: a
+        # sample taken right after a setpoint write or a large step says how the
+        # battery follows a command, not how well the identity closes, and must
+        # not drag the stored score (and so the forecast confidence) down. A run
+        # of transition samples therefore leaves the persisted score unchanged.
+        # The in-memory ``pass_rate`` above still counts every eligible sample.
+        if sample.regime == BALANCE_REGIME_STEADY_STATE:
+            self.store.balance.record(sample.within_tolerance)
 
         if sample.within_tolerance:
             self._log.clear(_BALANCE_LOG_MODERATE)
@@ -9142,6 +9155,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self._async_dispatch(control, now)
         try:
             self._ems_issued_load = issued_base_by_quarter(shadow_view, tz)
+            record_issued_champion(self, self._ems_issued_load, tz)
         except Exception as err:
             _LOGGER.warning(
                 "EMS issued load buffer not refreshed (%s: %s)", type(err).__name__, err
@@ -9334,6 +9348,52 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     @callback
+    def _ended_run_record(self) -> dict[str, Any] | None:
+        """Return ``_last_ended`` with its quarter figures from the completed row.
+
+        The latest ``_completed_quarters`` row starting inside the ended run's
+        window supplies target, realized, remaining and the quarter window. When
+        that row has not been recorded yet, the run's own target stands and
+        nothing is recorded yet, so realized is 0.0 (``figures_source`` says so).
+        """
+        if self._last_ended is None:
+            return None
+        record = dict(self._last_ended)
+        try:
+            start = datetime.fromisoformat(record["window_start"])
+            end = datetime.fromisoformat(record["window_end"])
+        except (KeyError, TypeError, ValueError):
+            start = end = None
+        row = None
+        if start is not None and end is not None:
+            for candidate in reversed(self._completed_quarters):
+                try:
+                    row_start = datetime.fromisoformat(candidate["quarter_start"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if start <= row_start < end:
+                    row = candidate
+                    break
+        if row is None:
+            record["battery_realized_kwh"] = 0.0
+            record["remaining_battery_kwh"] = record["battery_target_kwh"]
+            record["figures_source"] = "pending_completed_quarters_row"
+            return record
+        target = float(row["planned_battery_kwh"])
+        realized = float(row["realized_battery_kwh"])
+        record.update(
+            {
+                "battery_target_kwh": round(target, 3),
+                "battery_realized_kwh": round(realized, 3),
+                "remaining_battery_kwh": round(max(0.0, target - realized), 3),
+                "window_start": row["quarter_start"],
+                "window_end": row["quarter_end"],
+                "figures_source": "completed_quarters",
+            }
+        )
+        return record
+
+    @callback
     def _remember_ended_run(
         self, reason: str, run: Any, plan: Any, now: datetime
     ) -> None:
@@ -9343,22 +9403,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         publication, a prepared state or an ordinary armed refresh -- so the record
         always describes a real lifecycle event rather than the latest refresh.
 
-        The progress figures are read for the *ended* run's own key, which is still
-        the accumulator's key at this moment, so they are its closing figures and
-        not the next run's opening ones.
+        The closing row may not have reached ``_completed_quarters`` yet (it is
+        recorded after the terminal), so the figures are resolved at publication.
         """
-        progress = self._execution_progress(run.run_id, plan)
-        realized = max(0.0, float(progress.realized_kwh))
-        target = float(run.target.battery_target_kwh)
+        # Lifecycle facts only. The quarter figures (realized, remaining, window)
+        # are not computed here: ``_ended_run_record`` takes them from the matching
+        # ``_completed_quarters`` row when it is published, so the two bookkeepings
+        # cannot disagree. The target is the run's own, a plan fact.
         self._last_ended = {
             "reason": reason,
             "run_id": run.run_id,
             "plan_id": run.plan_id,
             "intent": run.intent,
             "ended_at": now.isoformat(),
-            "battery_target_kwh": round(target, 3),
-            "battery_realized_kwh": round(realized, 3),
-            "remaining_battery_kwh": round(max(0.0, target - realized), 3),
+            "battery_target_kwh": round(float(run.target.battery_target_kwh), 3),
             "window_start": run.window_start.isoformat(),
             "window_end": run.window_end.isoformat(),
             # What the lifecycle machine observed, restated in one token.
@@ -10464,7 +10522,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "ended_reason": outcome.ended,
             # Truthful on the ending refresh only, which is why ``last_ended``
             # exists beside it.
-            "last_ended": self._last_ended,
+            "last_ended": self._ended_run_record(),
             "window_open": None if carried is None else carried.actionable_at(now),
             "rule": (
                 "a published target always opens one interval from now, so the run "
@@ -12756,10 +12814,40 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 basis_version=REALIZED_BENEFIT_BASIS_VERSION,
             ):
                 sealed += 1
+                await self._dual_write_sealed(day, record)
         if sealed:
             self.store.schedule_save()
         self._last_seal_count = sealed
         return sealed
+
+    async def _dual_write_sealed(self, day: date, record: Any) -> None:
+        """Mirror one just-sealed day into the new layout while that is on.
+
+        Skipped when a store is not attached. Never raises into the refresh.
+        """
+        stores = (
+            getattr(self, "quarter_store", None),
+            getattr(self, "net_return_store", None),
+            getattr(self, "runtime_store", None),
+        )
+        if any(store is None for store in stores) or record.final_benefit is None:
+            return
+        quarter_store, flow_store, runtime_store = stores
+        try:
+            document = self.store.to_dict()
+            await dual_write_sealed_day(
+                day=day.isoformat(),
+                day_record=record.to_dict(),
+                sealed_row={"bf": dict(record.final_benefit)},
+                runtime={k: document[k] for k in _RUNTIME_KEYS if k in document},
+                quarter_store=quarter_store,
+                flow_store=flow_store,
+                runtime_store=runtime_store,
+                learning=self.store,
+                coord=self,
+            )
+        except Exception as err:
+            _LOGGER.warning("Dual write of sealed day %s failed: %s", day, err)
 
     @callback
     def _day_benefit_eur(self, record: Any, day: date, limits: Any) -> float | None:
@@ -14337,7 +14425,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return forecast
 
         their_import, their_export = read_current_prices(self.hass, capability)
-        import_result = cross_check(current.import_price_eur_kwh, their_import)
+        import_result = cross_check_import(
+            current.import_price_eur_kwh,
+            their_import,
+            forecast.provenance.energy_tax_eur_kwh,
+        )
         export_result = cross_check(current.export_price_eur_kwh, their_export)
 
         flags = list(forecast.flags)

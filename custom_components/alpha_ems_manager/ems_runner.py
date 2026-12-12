@@ -152,6 +152,7 @@ from .ems_history import (
     flex_roles,
     history_from_days,
     learned_load_series,
+    remember_issued,
     role_quarter_means,
 )
 from .ems_plan_view import LpPlanView, build_plan_view
@@ -542,8 +543,9 @@ def _tariff_options(cfg: Any) -> TariffOptions | None:
 
     Opt-in: with no ``supplier_id`` this is the plain option path. With a
     supplier whose profile resolves, the profile's terms replace the default
-    margin and export adjustment; the energy tax stays the user's own option and
-    is applied once by the shared price builder.
+    margin and feed-in terms (compensation and per-kWh fee
+    kept apart); the energy tax stays the user's own option and is applied once
+    by the shared price builder.
     """
     base = options_from_config(cfg)
     if base is None or not getattr(cfg, "supplier_id", ""):
@@ -556,9 +558,13 @@ def _tariff_options(cfg: Any) -> TariffOptions | None:
     resolution = resolve_supplier(cfg)
     if resolution is None or resolution.profile is None:
         return base
-    margin, adjustment = profile_terms_excl_vat(resolution.profile)
+    terms = profile_terms_excl_vat(resolution.profile)
     return replace(
-        base, purchase_margin_eur_kwh=margin, export_adjustment_eur_kwh=adjustment
+        base,
+        purchase_margin_eur_kwh=terms.purchase_margin,
+        export_adjustment_eur_kwh=terms.feed_in_compensation,
+        feed_in_fee_profile_eur_kwh=terms.feed_in_fee_per_kwh,
+        feed_in_fee_fixed_month_eur=terms.feed_in_fee_fixed_month_eur,
     )
 
 
@@ -772,7 +778,30 @@ def _weather_load(
             err,
         )
         return None
-    return series if len(series.p50) == steps else None
+    if len(series.p50) != steps:
+        return None
+    if not flex:
+        _remember_challenger(coordinator, series, start)
+    return series
+
+
+def _remember_challenger(
+    coordinator: Any, series: ForecastSeries, floor: datetime
+) -> None:
+    """Keep the weather P50 per UTC quarter start, strictly after ``floor``."""
+    try:
+        store = getattr(coordinator, "_ems_issued_challenger", None)
+        if store is None:
+            return
+        floor_utc = floor.astimezone(UTC)
+        items = []
+        for i, value in enumerate(series.p50):
+            key = (series.start + i * _STEP).astimezone(UTC)
+            if key > floor_utc and _finite(value):
+                items.append((key, value))
+        remember_issued(store, items)
+    except Exception as err:
+        _LOGGER.debug("EMS challenger series not remembered (%s)", err)
 
 
 def _load_series(

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import math
 from collections import deque
-from datetime import datetime, timedelta
+from collections.abc import Callable
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from .types import STEP_MINUTES, Forecaster, ForecastSeries, History
@@ -13,11 +14,16 @@ MIN_FORECAST_KWH = 0.05
 ERROR_WINDOW = 672
 MIN_ERRORS_FOR_BAND = 96
 N_BUCKETS = 48
+# Drift: the last DRIFT_MIN_ERRORS errors and the DRIFT_MIN_ERRORS before them
+# must both have a mean beyond DRIFT_THRESHOLD, with the same sign.
+DRIFT_MIN_ERRORS = 96
+DRIFT_THRESHOLD = 0.25
 
 
-def _bucket(ts: datetime) -> int:
-    """Hour of day x (weekday | weekend), from the timestamp's own local time."""
-    return ts.hour + (24 if ts.weekday() >= 5 else 0)
+def _bucket(ts: datetime, is_holiday: Callable[[date], bool] | None = None) -> int:
+    """Hour of day x (weekday | weekend or holiday), from the timestamp's local time."""
+    weekend = ts.weekday() >= 5 or (is_holiday is not None and is_holiday(ts.date()))
+    return ts.hour + (24 if weekend else 0)
 
 
 def _percentile(sorted_values: list[float], q: float) -> float:
@@ -38,6 +44,8 @@ class BiasCorrectedLoadForecaster:
         alpha: float = 0.1,
         min_samples: int = 8,
         clamp: tuple[float, float] = (0.5, 2.0),
+        is_holiday: Callable[[date], bool] | None = None,
+        drift_threshold: float = DRIFT_THRESHOLD,
     ) -> None:
         if not 0 < alpha <= 1:
             raise ValueError("alpha must be in (0, 1]")
@@ -52,11 +60,20 @@ class BiasCorrectedLoadForecaster:
         self._ratio = [1.0] * N_BUCKETS
         self._count = [0] * N_BUCKETS
         self._errors: deque[float] = deque(maxlen=ERROR_WINDOW)
+        self._is_holiday = is_holiday
+        self._drift_threshold = drift_threshold
+        # (bucket, actual / base forecast) of the most recent errors.
+        self._recent: deque[tuple[int, float]] = deque(maxlen=DRIFT_MIN_ERRORS)
+        self._resets = 0
 
     def _correction(self, bucket: int) -> float:
         if self._count[bucket] < self._min_samples:
             return 1.0
         return self._ratio[bucket]
+
+    def correction_for(self, ts: datetime) -> float:
+        """Bias correction of the bucket of ``ts`` (local time), 1.0 when unlearned."""
+        return self._correction(_bucket(ts, self._is_holiday))
 
     def record(self, ts: datetime, actual_kwh: float, forecast_kwh: float) -> None:
         """Learn from one realised quarter; ``forecast_kwh`` is the base forecast."""
@@ -64,7 +81,7 @@ class BiasCorrectedLoadForecaster:
             return
         if forecast_kwh < MIN_FORECAST_KWH or actual_kwh < 0:
             return
-        b = _bucket(ts)
+        b = _bucket(ts, self._is_holiday)
         corrected = self._correction(b) * forecast_kwh
         self._errors.append(actual_kwh / corrected - 1.0)
         r = (1 - self._alpha) * self._ratio[b] + self._alpha * (
@@ -72,6 +89,28 @@ class BiasCorrectedLoadForecaster:
         )
         self._ratio[b] = min(max(r, self._clamp[0]), self._clamp[1])
         self._count[b] += 1
+        self._recent.append((b, actual_kwh / forecast_kwh))
+        self._check_drift()
+
+    def _check_drift(self) -> None:
+        n = DRIFT_MIN_ERRORS
+        if len(self._errors) < 2 * n:
+            return
+        errs = list(self._errors)
+        last = sum(errs[-n:]) / n
+        before = sum(errs[-2 * n : -n]) / n
+        t = self._drift_threshold
+        if not (abs(last) > t and abs(before) > t and (last > 0) == (before > 0)):
+            return
+        sums: dict[int, list[float]] = {}
+        for b, ratio in self._recent:
+            sums.setdefault(b, []).append(ratio)
+        for b, ratios in sums.items():
+            r = sum(ratios) / len(ratios)
+            self._ratio[b] = min(max(r, self._clamp[0]), self._clamp[1])
+        self._errors.clear()
+        self._recent.clear()
+        self._resets += 1
 
     def forecast(
         self, history: History, issued_at: datetime, horizon_steps: int
@@ -89,7 +128,7 @@ class BiasCorrectedLoadForecaster:
         for i, (b10, b50, b90) in enumerate(
             zip(base.p10, base.p50, base.p90, strict=True)
         ):
-            r = self._correction(_bucket(base.start + i * step))
+            r = self._correction(_bucket(base.start + i * step, self._is_holiday))
             mid = b50 * r
             if use_band:
                 p10.append(mid * (1 + lo))
@@ -113,6 +152,7 @@ class BiasCorrectedLoadForecaster:
             "ratio": list(self._ratio),
             "count": list(self._count),
             "errors": list(self._errors),
+            "resets": self._resets,
         }
 
     def load_state(self, state: dict[str, Any]) -> None:
@@ -124,6 +164,8 @@ class BiasCorrectedLoadForecaster:
         self._ratio = [min(max(r, self._clamp[0]), self._clamp[1]) for r in ratio]
         self._count = count
         self._errors = deque(errors[-ERROR_WINDOW:], maxlen=ERROR_WINDOW)
+        self._resets = int(state.get("resets", 0))
+        self._recent.clear()
 
     @classmethod
     def from_state(

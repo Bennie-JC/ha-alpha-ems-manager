@@ -1,7 +1,8 @@
 """Reader adapter: the one place that knows which storage layout is live.
 
 The new layout (S1 quarter partitions, S2 daily rows) is active only for a
-migration marker that is ``verified`` and not ``failed``. Setup loads
+migration marker that is ``verified`` and neither ``failed`` nor
+``rolled_back``. Setup loads
 the marker onto the coordinator; until the new stores are attached every reader
 keeps using the old ``LearningStore``.
 Internal: no option, no config field, no write site, no service caller.

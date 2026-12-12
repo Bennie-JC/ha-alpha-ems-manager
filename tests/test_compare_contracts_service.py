@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import date
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -75,8 +75,8 @@ async def _report(hass: HomeAssistant, entry, registry=None):
     """The service response; the registry and date are the invented ones."""
     with (
         patch(
-            "custom_components.alpha_ems_manager.services.load_bundled",
-            return_value=registry or _registry(),
+            "custom_components.alpha_ems_manager.services.async_load_registry",
+            new=AsyncMock(return_value=registry or _registry()),
         ),
         patch("custom_components.alpha_ems_manager.services.dt_util.now") as now,
     ):
@@ -122,6 +122,7 @@ async def test_quarters_without_price_or_flow_are_skipped(
     del coordinator.price_history[interval_start_utc(record.day, 1, record.tz)]
     inputs = comparison_inputs(coordinator)
     assert len(inputs["market"]) == N - 2
+    assert inputs["dates"] == [record.day] * (N - 2)
 
 
 @pytest.mark.parametrize(
@@ -166,8 +167,8 @@ async def test_unavailable_reasons_in_service_and_diagnostics(
     assert out["unavailable_reason"] == reason
     assert out["disclaimer"] == DISCLAIMERS
     with patch(
-        "custom_components.alpha_ems_manager.diagnostics.load_bundled",
-        return_value=_registry(),
+        "custom_components.alpha_ems_manager.diagnostics.async_load_registry",
+        new=AsyncMock(return_value=_registry()),
     ):
         payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     assert payload["contract_comparison"]["unavailable_reason"] == reason
@@ -180,8 +181,8 @@ async def test_diagnostics_carries_the_report_when_data_exists(
     _select(coordinator)
     _seed(coordinator)
     with patch(
-        "custom_components.alpha_ems_manager.diagnostics.load_bundled",
-        return_value=_registry(),
+        "custom_components.alpha_ems_manager.diagnostics.async_load_registry",
+        new=AsyncMock(return_value=_registry()),
     ):
         payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     assert len(payload["contract_comparison"]["contracts"]) == 2

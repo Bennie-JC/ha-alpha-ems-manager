@@ -17,6 +17,7 @@ from custom_components.alpha_ems_manager.ems.tariffs.registry import load_regist
 from custom_components.alpha_ems_manager.ems_runtime import registry_notice
 from custom_components.alpha_ems_manager.ems_runtime.registry_notice import (
     ISSUE_ID,
+    ProfileTerms,
     profile_terms_excl_vat,
     resolve_supplier,
     sync_registry_issue,
@@ -111,17 +112,20 @@ def test_resolved_profile_sets_margin_and_adjustment(at):
     at(date(2027, 2, 1), _registry())
     opts = ems_runner._tariff_options(_cfg())
     assert opts.purchase_margin_eur_kwh == 0.0
-    # 0.1 bonus minus the 0.02 per-kWh fee; the energy tax stays the user's.
-    assert opts.export_adjustment_eur_kwh == pytest.approx(0.08)
+    # Compensation (the 0.1 bonus) and the 0.02 per-kWh fee stay separate; the
+    # energy tax stays the user's.
+    assert opts.export_adjustment_eur_kwh == pytest.approx(0.1)
+    assert opts.feed_in_fee_profile_eur_kwh == pytest.approx(0.02)
+    assert opts.feed_in_fee_fixed_month_eur == 0.0
     assert opts.energy_tax_eur_kwh == 0.1
 
 
 def test_a_bonus_without_a_confirmed_condition_never_counts(at):
     at(date(2027, 2, 1), _registry())
     cfg = _cfg(user_terms={"confirmed_profile_version": 1})
-    assert ems_runner._tariff_options(cfg).export_adjustment_eur_kwh == (
-        pytest.approx(-0.02)
-    )
+    opts = ems_runner._tariff_options(cfg)
+    assert opts.export_adjustment_eur_kwh == pytest.approx(0.0)
+    assert opts.feed_in_fee_profile_eur_kwh == pytest.approx(0.02)
 
 
 def test_tax_and_vat_applied_once(at):
@@ -147,7 +151,76 @@ def test_unresolved_profile_keeps_the_plain_path(at):
 
 def test_unconfirmed_components_are_not_priced():
     profile = _registry(confirmed=False).profiles[0]
-    assert profile_terms_excl_vat(profile) == (0.0, 0.0)
+    assert profile_terms_excl_vat(profile) == ProfileTerms(0.0, 0.0, 0.0, 0.0)
+
+
+def test_fixed_monthly_fee_is_separate_and_never_per_kwh(at):
+    from dataclasses import replace
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.ems.tariffs.from_options import (
+        prices_for_quarters,
+    )
+
+    reg = _registry()
+    prof = reg.profiles[0]
+    fixed = replace(prof.components[0], kind="feed_in_fee_fixed_month", value=1.5)
+    prof = replace(prof, components=(*prof.components, fixed))
+    terms = profile_terms_excl_vat(prof)
+    assert terms.feed_in_fee_fixed_month_eur == pytest.approx(1.5)
+    assert terms.feed_in_fee_per_kwh == pytest.approx(0.02)
+    assert terms.feed_in_compensation == pytest.approx(0.1)
+    start = datetime(2027, 2, 1, 12, tzinfo=ZoneInfo("UTC"))
+    tz = ZoneInfo("Europe/Amsterdam")
+    base = ems_runner.options_from_config(_cfg())
+    with_fixed = replace(base, feed_in_fee_fixed_month_eur=1.5)
+    assert prices_for_quarters([0.1], [start], with_fixed, tz) == prices_for_quarters(
+        [0.1], [start], base, tz
+    )
+
+
+def test_resolution_exposes_the_fixed_monthly_fee(at):
+    at(date(2027, 2, 1), _registry())
+    assert resolve_supplier(_cfg()).feed_in_fee_fixed_month_eur == 0.0
+
+
+def test_bundled_profiles_price_like_the_folded_adjustment():
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.ems.tariffs.from_options import (
+        TariffOptions,
+        prices_for_quarters,
+    )
+
+    doc = json.loads(BUNDLED.read_text(encoding="utf-8"))
+    reg = load_registry(doc)
+    market = [-0.05, 0.0, 0.1, 0.3]
+    tz = ZoneInfo("Europe/Amsterdam")
+    starts = [datetime(2027, 2, 1, 12, 15 * i, tzinfo=tz) for i in range(4)]
+    for prof in reg.profiles:
+        t = profile_terms_excl_vat(prof)
+        for user_fee, floor in ((0.0, None), (0.01, None), (0.01, 0.0)):
+            common = {
+                "rules_from": date(2027, 1, 1),
+                "energy_tax_eur_kwh": 0.1,
+                "export_floor_eur_kwh": floor,
+                "feed_in_fee_eur_kwh": user_fee,
+                "purchase_margin_eur_kwh": t.purchase_margin,
+            }
+            new = TariffOptions(
+                **common,
+                export_adjustment_eur_kwh=t.feed_in_compensation,
+                feed_in_fee_profile_eur_kwh=t.feed_in_fee_per_kwh,
+            )
+            old = TariffOptions(
+                **common,
+                export_adjustment_eur_kwh=t.feed_in_compensation
+                - t.feed_in_fee_per_kwh,
+            )
+            ni, ne = prices_for_quarters(market, starts, new, tz)
+            oi, oe = prices_for_quarters(market, starts, old, tz)
+            assert ni == oi
+            assert ne == pytest.approx(oe, abs=1e-12)
 
 
 def test_changed_version_keeps_old_profile_and_raises_one_issue(at, spies):
@@ -157,7 +230,7 @@ def test_changed_version_keeps_old_profile_and_raises_one_issue(at, spies):
     res = resolve_supplier(cfg)
     assert res.needs_confirmation and res.profile.version == 1
     assert ems_runner._tariff_options(cfg).export_adjustment_eur_kwh == pytest.approx(
-        0.08
+        0.1
     )
     coord = _coord(cfg)
     sync_registry_issue(coord)
@@ -227,6 +300,8 @@ async def test_bundled_registry_is_never_read_inside_the_event_loop(monkeypatch)
         return real(self, *a, **kw)
 
     class _Hass:
+        config = SimpleNamespace(path=lambda *parts: str(Path("/nonexistent", *parts)))
+
         async def async_add_executor_job(self, func, *args):
             import asyncio
 
@@ -242,3 +317,122 @@ async def test_bundled_registry_is_never_read_inside_the_event_loop(monkeypatch)
     registry_notice._registry()
     await registry_notice.async_prime_registry(_Hass())
     assert len(reads) == 1  # cached
+
+
+class _ThreadHass:
+    """Hass double that runs executor jobs in a thread and records the path."""
+
+    def __init__(self, override: Path) -> None:
+        self.override = override
+        self.config = SimpleNamespace(path=self._path)
+
+    def _path(self, *parts: str) -> str:
+        assert parts == ("alpha_ems_manager", "registry_override.json")
+        return str(self.override)
+
+    async def async_add_executor_job(self, func, *args):
+        import asyncio
+
+        return await asyncio.to_thread(func, *args)
+
+
+def _override_doc() -> dict:
+    doc = json.loads(BUNDLED.read_text(encoding="utf-8"))
+    doc["data_version"] = 987654
+    return doc
+
+
+def _reset(monkeypatch) -> None:
+    monkeypatch.setattr(registry_notice, "_BUNDLED", None)
+    monkeypatch.setattr(
+        registry_notice, "_STATE", registry_notice.RegistryState("none", "x")
+    )
+
+
+async def test_valid_override_replaces_bundled_and_is_read_off_the_loop(
+    monkeypatch, tmp_path
+):
+    import threading
+
+    path = tmp_path / "registry_override.json"
+    path.write_text(json.dumps(_override_doc()), encoding="utf-8")
+    before = path.read_bytes()
+    loop_thread = threading.get_ident()
+    real = Path.read_text
+    reads: list[int] = []
+
+    def spy(self, *a, **kw):
+        if self.name == "registry_override.json":
+            reads.append(threading.get_ident())
+        return real(self, *a, **kw)
+
+    _reset(monkeypatch)
+    monkeypatch.setattr(Path, "read_text", spy)
+    hass = _ThreadHass(path)
+    registry = await registry_notice.async_load_registry(hass)
+    assert registry.data_version == 987654
+    assert registry_notice.registry_state() == registry_notice.RegistryState(
+        "override", None
+    )
+    assert len(reads) == 1 and reads[0] != loop_thread
+    assert path.read_bytes() == before  # only read, never written
+
+
+@pytest.mark.parametrize(
+    ("content", "reason"),
+    [
+        (None, "override_missing"),
+        ("{not json", "override_invalid"),
+        (b"\xff\xfe", "override_invalid"),
+        (json.dumps({"schema_version": 1}), "override_invalid"),
+        ("DIR", "override_unreadable"),
+    ],
+)
+async def test_bad_override_falls_back_to_bundled_with_a_reason(
+    monkeypatch, tmp_path, content, reason
+):
+    path = tmp_path / "registry_override.json"
+    if content == "DIR":
+        path.mkdir()
+    elif isinstance(content, bytes):
+        path.write_bytes(content)
+    elif content is not None:
+        path.write_text(content, encoding="utf-8")
+    _reset(monkeypatch)
+    registry = await registry_notice.async_load_registry(_ThreadHass(path))
+    assert registry.data_version != 987654
+    assert registry == load_registry(json.loads(BUNDLED.read_text(encoding="utf-8")))
+    assert registry_notice.registry_state() == registry_notice.RegistryState(
+        "bundled", reason
+    )
+
+
+async def test_schema_invalid_override_is_not_relaxed(monkeypatch, tmp_path):
+    doc = _override_doc()
+    doc["profiles"][0]["valid_from"] = "not-a-date"
+    path = tmp_path / "registry_override.json"
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    _reset(monkeypatch)
+    registry = await registry_notice.async_load_registry(_ThreadHass(path))
+    assert registry.data_version != 987654
+    assert registry_notice.registry_state().reason == "override_invalid"
+
+
+async def test_corrupt_bundled_does_not_raise_and_resolves_none(
+    monkeypatch, tmp_path, caplog
+):
+    bad = tmp_path / "bundled.json"
+    bad.write_text("{broken", encoding="utf-8")
+    monkeypatch.setattr(
+        "custom_components.alpha_ems_manager.ems.tariffs.registry.BUNDLED_PATH", bad
+    )
+    _reset(monkeypatch)
+    hass = _ThreadHass(tmp_path / "absent.json")
+    await registry_notice.async_prime_registry(hass)  # must not raise
+    assert registry_notice.registry_state() == registry_notice.RegistryState(
+        "none", "bundled_unreadable"
+    )
+    assert resolve_supplier(_cfg(supplier_id="zonneplan", contract_id="x")) is None
+    with pytest.raises(OSError, match="not loaded"):
+        await registry_notice.async_load_registry(hass)
+    assert "unreadable" in caplog.text

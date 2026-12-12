@@ -291,7 +291,7 @@ class ReserveProjection:
         says where the curve actually binds, and the exact compulsory quantity per
         run is the one the reserve-relaxed counterfactual declines to buy.
         """
-        required = self.required_now_dc_kwh
+        required = self.actionable_required_now_dc_kwh
         if required is None or stored_dc_kwh is None:
             return None
         return max(0.0, required - stored_dc_kwh)
@@ -310,6 +310,20 @@ class ReserveProjection:
         if not self.intervals:
             return None
         return self.intervals[0].required_dc_kwh
+
+    @property
+    def actionable_required_now_dc_kwh(self) -> float | None:
+        """Return the requirement capped at what the pack can hold.
+
+        :attr:`required_now_dc_kwh` stays uncapped on purpose: the gap above the
+        ceiling is what :attr:`reachable` reports. But a requirement above the
+        ceiling can never be met by charging, so anything that turns the figure
+        into energy to *buy* (the bridge, the shortfall) must read this one.
+        """
+        energy = self.required_now_dc_kwh
+        if energy is None:
+            return None
+        return min(energy, self.ceiling_energy_kwh)
 
     @property
     def required_now_soc_percent(self) -> float | None:
@@ -997,10 +1011,11 @@ def shortfall(
     requirement already includes the floor, so subtracting it twice would report
     a shortfall the size of the floor on a satisfied battery.
     """
-    required = projection.required_now_dc_kwh
+    required = projection.actionable_required_now_dc_kwh
     if required is None or state is None:
         return {
             "required_reserve_kwh": None,
+            "required_reserve_reachable_kwh": None,
             "stored_energy_kwh": (
                 None if state is None else _round_kwh(state.energy_kwh)
             ),
@@ -1009,7 +1024,8 @@ def shortfall(
             "reserve_met": None,
         }
     return {
-        "required_reserve_kwh": _round_kwh(required),
+        "required_reserve_kwh": _round_kwh(projection.required_now_dc_kwh),
+        "required_reserve_reachable_kwh": _round_kwh(required),
         "stored_energy_kwh": _round_kwh(state.energy_kwh),
         "reserve_shortfall_kwh": _round_kwh(max(0.0, required - state.energy_kwh)),
         "margin_to_reserve_kwh": _round_kwh(max(0.0, state.energy_kwh - required)),

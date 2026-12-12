@@ -234,3 +234,79 @@ def test_components_carry_source_date_and_totals_only() -> None:
     r = run(profile(comp("fixed_monthly", 1.0)))
     assert by_name(r)["fixed_monthly"].source_date == date(2030, 1, 1)
     assert all(isinstance(c.low, float) for c in r.components)
+
+
+def _boundary_run(dates, **kw):
+    n = len(dates)
+    imp, exp, mkt = [2.0] * n, [1.0] * n, [0.10] * n
+    rules = _rules(netting_ends=date(2027, 1, 1))
+    res = simulate_annual_cost(
+        profile(),
+        local_date=date(2030, 6, 1),
+        market=mkt,
+        import_kwh=imp,
+        export_kwh=exp,
+        years=[d.year for d in dates],
+        quarter_dates=dates,
+        rule_set=rules,
+        **kw,
+    )
+    return res, imp, exp, mkt
+
+
+def _expected_credit(years, imp, exp, mkt):
+    imp_price = [(m + 0.05) * (1.0 + VAT) for m in mkt]
+    return netting_credit(years, imp, exp, imp_price, mkt)
+
+
+def test_series_crossing_the_end_date_nets_only_the_earlier_quarter() -> None:
+    dates = [date(2026, 12, 31), date(2027, 1, 1)]
+    res, imp, exp, mkt = _boundary_run(dates)
+    expected = _expected_credit([2026], imp[:1], exp[:1], mkt[:1])
+    assert expected != 0.0
+    assert by_name(res)["netting_credit"].low == pytest.approx(expected)
+
+
+def test_series_before_the_end_date_matches_the_whole_series_switch() -> None:
+    dates = [date(2026, 3, 1), date(2026, 12, 31)]
+    res, imp, exp, mkt = _boundary_run(dates)
+    old = simulate_annual_cost(
+        profile(),
+        local_date=date(2026, 6, 1),
+        market=mkt,
+        import_kwh=imp,
+        export_kwh=exp,
+        years=[2026, 2026],
+        rule_set=_rules(netting_ends=date(2027, 1, 1)),
+    )
+    assert by_name(res)["netting_credit"].low == pytest.approx(
+        by_name(old)["netting_credit"].low
+    )
+    assert res.total_low == pytest.approx(old.total_low)
+
+
+def test_series_on_or_after_the_end_date_has_no_netting_component() -> None:
+    res, *_ = _boundary_run([date(2027, 1, 1), date(2027, 2, 1)])
+    assert "netting_credit" not in by_name(res)
+
+
+def test_multi_month_series_nets_only_the_2026_quarters() -> None:
+    dates = [date(2026, 11, 1)] * 3 + [date(2026, 12, 15)] * 2
+    dates += [date(2027, 1, 10)] * 4 + [date(2027, 2, 20)] * 3
+    res, imp, exp, mkt = _boundary_run(dates)
+    expected = _expected_credit([2026] * 5, imp[:5], exp[:5], mkt[:5])
+    assert by_name(res)["netting_credit"].low == pytest.approx(expected)
+
+
+def test_quarter_dates_length_is_checked() -> None:
+    with pytest.raises(ValueError, match="same length"):
+        simulate_annual_cost(
+            profile(),
+            local_date=date(2030, 6, 1),
+            market=[0.1, 0.1],
+            import_kwh=[1.0, 1.0],
+            export_kwh=[1.0, 1.0],
+            years=[2026, 2026],
+            quarter_dates=[date(2026, 1, 1)],
+            rule_set=_rules(),
+        )

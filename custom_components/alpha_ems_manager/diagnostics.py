@@ -55,13 +55,15 @@ from .easee_write import EvWriteState
 from .economic_snapshot import (
     ECONOMIC_DECIDES_NOTHING,
 )
+from .ems.forecast.challenger import read_gate
+from .ems.forecast.state import LearnedState
 from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.report import insight_report
 from .ems.tariffs.from_options import TARIFF_RULES_WARN_FROM, tariff_rules_missing
-from .ems.tariffs.registry import load_bundled
 from .ems_bridge import effective_round_trip_percent
 from .ems_price_service import RefreshStatus
+from .ems_runtime.registry_notice import async_load_registry
 from .forecast import REASON_NOT_BUILT, DayForecast
 from .forecast_history import (
     LIFECYCLE_PENDING,
@@ -1091,7 +1093,7 @@ async def _comparison_report(
     hass: HomeAssistant, coordinator: AlphaEmsCoordinator
 ) -> dict[str, Any]:
     """The compare_contracts report; empty with a reason when inputs are missing."""
-    registry = await hass.async_add_executor_job(load_bundled)
+    registry = await async_load_registry(hass)
     return build_comparison(coordinator, registry, dt_util.now().date())
 
 
@@ -1382,6 +1384,12 @@ async def async_get_config_entry_diagnostics(
             ),
             "persisted_pass_rate": persisted_balance.score,
             "persisted_samples": persisted_balance.total_samples,
+            "persisted_pass_rate_basis": (
+                "steady-state samples only (not within the command-transition "
+                "window); feeds the confidence score. From this release the "
+                "stored score no longer counts transition samples, so its "
+                "history changes meaning"
+            ),
         },
         "storage": {
             "schema_version": STORAGE_VERSION,
@@ -1613,6 +1621,14 @@ async def async_get_config_entry_diagnostics(
             "partial": weather_status.partial,
             "sigma": _sigma_source(coordinator),
             "cop_status": _cop_status(coordinator),
+        }
+    learned = getattr(coordinator, "ems_learned", None)
+    gate = read_gate(learned) if isinstance(learned, LearnedState) else None
+    if gate is not None and gate["last_day"] is not None:
+        report["ems_load_gate"] = {
+            "streak": gate["streak"],
+            "last_day": gate["last_day"],
+            "switched": gate["switched"],
         }
     ev_shadow = getattr(ems_shadow, "ev_shadow", None)
     if ev_shadow is not None:

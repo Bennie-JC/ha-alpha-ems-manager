@@ -215,8 +215,9 @@ from .const import (
 )
 from .ems.tariffs import parse_tax_table
 from .ems.tariffs.from_options import options_from_mapping
-from .ems.tariffs.registry import Profile, Registry, load_bundled, profile_at
+from .ems.tariffs.registry import Profile, Registry, profile_at
 from .ems.tariffs.terms import UserTerms
+from .ems_runtime.registry_notice import async_load_registry
 from .energy_adapter import async_read_energy_prefs
 from .solcast_source import discover as discover_solcast
 from .solcast_source import read_facts
@@ -1630,7 +1631,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         def current(key: str, default: Any = None) -> Any:
             return entry.options.get(key, entry.data.get(key, default))
 
-        registry = await self.hass.async_add_executor_job(load_bundled)
+        registry = await async_load_registry(self.hass)
         today = dt_util.now().date()
         errors: dict[str, str] = {}
         if user_input is not None:
@@ -1689,7 +1690,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         data = dict(getattr(self, "_pending_options", None) or {})
         if not data.get(CONF_SUPPLIER_ID):
             return await self.async_step_economics()
-        registry = await self.hass.async_add_executor_job(load_bundled)
+        registry = await async_load_registry(self.hass)
         profile = profile_at(
             registry,
             data[CONF_SUPPLIER_ID],

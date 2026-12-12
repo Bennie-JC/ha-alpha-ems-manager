@@ -827,7 +827,13 @@ def _numeric_list(raw: Any, count: int) -> list[float | None]:
 
 @dataclass(slots=True)
 class BalanceStats:
-    """Rolling tally of the optional energy-balance sanity check."""
+    """Rolling tally of the optional energy-balance sanity check.
+
+    Only steady-state samples are recorded here (the coordinator filters out
+    command-transition samples), so the score is the steady-state pass rate.
+    Scores persisted by earlier releases mixed both regimes; the history changes
+    meaning at this release.
+    """
 
     ok_samples: int = 0
     total_samples: int = 0

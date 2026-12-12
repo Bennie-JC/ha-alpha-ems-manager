@@ -26,9 +26,11 @@ from ..ems_history import (
     ensure_load_basis,
     flex_roles,
     load_basis,
+    remember_issued,
     teach_pv_quarter,
 )
 from ..storage_reader import all_days
+from .load_challenge import LoadScoreDay, advance_gate
 from .quality import store_weather_quality
 
 _LOGGER = logging.getLogger(__name__)
@@ -102,6 +104,70 @@ async def learn_battery(coord: Any) -> None:
         _LOGGER.debug("battery learning skipped: %s", err)
 
 
+SCORE_KEY = "load_score_day"
+
+
+def _load_learner(coord: Any) -> BiasCorrectedLoadForecaster:
+    state = coord.ems_learned.load
+    if state:
+        return BiasCorrectedLoadForecaster.from_state(
+            state, FixedSeriesForecaster(None)
+        )
+    return BiasCorrectedLoadForecaster(FixedSeriesForecaster(None))
+
+
+def record_issued_champion(coord: Any, issued: Mapping[Any, float], tz: tzinfo) -> None:
+    """Store ``issued * bucket correction`` per quarter at issue time; never raises.
+
+    Only on the base-load basis (no flexible sub-meters). A value stored
+    earlier is kept, so the champion is the one issued before its quarter.
+    """
+    try:
+        store = getattr(coord, "_ems_issued_champion", None)
+        if store is None or flex_roles(resolve_device_roles(entry_options(coord))):
+            return
+        learner = _load_learner(coord)
+        remember_issued(
+            store,
+            [
+                (key, value * learner.correction_for(key.astimezone(tz)))
+                for key, value in issued.items()
+            ],
+        )
+    except Exception as err:
+        _LOGGER.warning(
+            "EMS champion load not recorded (%s: %s)", type(err).__name__, err
+        )
+
+
+def _score_quarter(coord: Any, result: Any, actual: float, tz: tzinfo) -> None:
+    """Add the quarter to the day accumulator; advance the gate at a day change."""
+    start = result.start_utc
+    champion = getattr(coord, "_ems_issued_champion", {}).get(start)
+    challenger = getattr(coord, "_ems_issued_challenger", {}).get(start)
+    if champion is None or challenger is None:
+        return
+    day = start.astimezone(tz).date()
+    learned = coord.ems_learned
+    raw = learned.extra.get(SCORE_KEY)
+    try:
+        acc = LoadScoreDay.from_dict(raw) if raw else None
+    except (KeyError, TypeError, ValueError):
+        acc = None
+    completed = False
+    if acc is None or acc.day != day:
+        if acc is not None and acc.day < day:
+            learned = advance_gate(learned, acc)
+            completed = True
+        acc = LoadScoreDay(day)
+    acc.add(actual, champion, challenger)
+    coord.ems_learned = dataclasses.replace(
+        learned, extra={**learned.extra, SCORE_KEY: acc.to_dict()}
+    )
+    if completed:
+        persist_learned(coord)
+
+
 def teach_load(
     coord: Any,
     result: Any,
@@ -126,13 +192,7 @@ def teach_load(
         )
         if actual is None:
             return
-        state = coord.ems_learned.load
-        if state:
-            learner = BiasCorrectedLoadForecaster.from_state(
-                state, FixedSeriesForecaster(None)
-            )
-        else:
-            learner = BiasCorrectedLoadForecaster(FixedSeriesForecaster(None))
+        learner = _load_learner(coord)
         learner.record(result.start_utc.astimezone(tz), actual, issued)
         coord.ems_learned = dataclasses.replace(
             coord.ems_learned, load=learner.to_state()
@@ -141,6 +201,13 @@ def teach_load(
         _LOGGER.warning(
             "EMS load learner update failed (%s: %s)", type(err).__name__, err
         )
+        return
+    if flex:
+        return
+    try:
+        _score_quarter(coord, result, actual, tz)
+    except Exception as err:
+        _LOGGER.warning("EMS load gate update failed (%s: %s)", type(err).__name__, err)
 
 
 def teach_pv(coord: Any, result: Any, pv_kwh: float | None, tz: tzinfo) -> None:

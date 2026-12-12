@@ -1,0 +1,26 @@
+# Coverage for the integration package. Report only: there is no fail-under gate.
+#
+# `source` makes coverage report package files that no test imports (as 0%) and
+# keeps tests/ and scripts/ out of the report.
+#
+# `parallel = true` writes one `.coverage.<host>.<pid>.<rand>` data file per
+# process (every xdist worker), so the workers never overwrite each other and
+# the shards' files can be merged later with `coverage combine`.
+[run]
+source = custom_components/alpha_ems_manager
+parallel = true
+branch = false
+# Shards run in separate jobs on different paths; relative paths let the
+# coverage-report job combine them regardless of the checkout location.
+relative_files = true
+
+[paths]
+source =
+    custom_components/alpha_ems_manager
+    */custom_components/alpha_ems_manager
+
+[report]
+precision = 1
+exclude_also =
+    if TYPE_CHECKING:
+    raise NotImplementedError
