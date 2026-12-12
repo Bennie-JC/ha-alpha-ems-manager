@@ -256,7 +256,7 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         "sensor.alpha_ems_grid_power": f"{entry_id}_grid_power",
         "sensor.alpha_ems_battery_power": f"{entry_id}_battery_power",
         "sensor.alpha_ems_battery_soc": f"{entry_id}_battery_soc",
-        "binary_sensor.alpha_ems_problem": f"{entry_id}_problem",
+        "sensor.alpha_ems_battery_throughput": f"{entry_id}_battery_throughput",
         "sensor.alpha_ems_economic_value": f"{entry_id}_economic_value",
         "sensor.alpha_ems_control_state": f"{entry_id}_control_state",
         # beta.42's three. **Unique ids matter more here than names**: this file
@@ -283,6 +283,7 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         "sensor.alpha_ems_equivalent_cycles_today": (
             f"{entry_id}_ng_equivalent_cycles_today"
         ),
+        "binary_sensor.alpha_ems_problem": f"{entry_id}_problem",
         "select.alpha_ems_control_mode": f"{entry_id}_control_mode",
     }
 

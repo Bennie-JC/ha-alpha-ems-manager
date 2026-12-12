@@ -278,6 +278,16 @@ CONTRACT: dict[str, dict[str, object]] = {
         "state_class": "measurement",
         "icon": None,
     },
+    # #556: DC throughput without an energy device_class or a state_class.
+    "sensor.alpha_ems_battery_throughput": {
+        "unique_id_suffix": "battery_throughput",
+        "name": "Alpha EMS Battery Throughput",
+        "unit": "kWh",
+        "device_class": None,
+        "state_class": None,
+        "icon": "mdi:battery-sync",
+        "entity_category": "diagnostic",
+    },
     # #553: the five measured mirror sensors are the five rows above.
     "sensor.alpha_ems_control_state": {
         "unique_id_suffix": "control_state",
@@ -322,8 +332,8 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
     # 31 -> 32 with the minimum-SoC forecast sensor (#529), 32 -> 33 with the
     # LP plan series sensor (#530), 33 -> 35 with the import and export price sensors
     # (#551), 35 -> 40 with the five measured mirror sensors (#553), 40 -> 41 with the
-    # problem binary sensor (#554).
-    assert len(created) == len(CONTRACT) + len(INSIGHT_ENTITIES) == 41
+    # problem binary sensor (#554), 41 -> 42 with the battery throughput sensor (#556).
+    assert len(created) == len(CONTRACT) + len(INSIGHT_ENTITIES) == 42
 
 
 #: The entity surface, phase by phase. Named rather than counted, so a new
@@ -407,6 +417,7 @@ PHASE_EIGHT_ENTITIES = {
     "sensor.alpha_ems_grid_power",
     "sensor.alpha_ems_battery_power",
     "sensor.alpha_ems_battery_soc",
+    "sensor.alpha_ems_battery_throughput",  # #556
     # #554: the problem binary sensor.
     "binary_sensor.alpha_ems_problem",
     # The battery owner (who controls the battery) is one enum sensor.
@@ -610,7 +621,8 @@ def test_registry_metadata(hass: HomeAssistant, entity_id: str) -> None:
     assert entry.unit_of_measurement == expected["unit"]
     assert entry.original_device_class == expected["device_class"]
     assert entry.original_icon == expected["icon"]
-    assert entry.entity_category is None
+    expected_category = expected.get("entity_category")
+    assert entry.entity_category == expected_category
     assert entry.disabled_by is None
     assert entry.hidden_by is None
 

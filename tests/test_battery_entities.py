@@ -784,3 +784,69 @@ async def test_midnight_does_not_disturb_the_battery_plan(
 
     assert hass.states.get(USABLE_ENERGY).state == before
     assert hass.states.get(RECOMMENDATION).state in BATTERY_ACTION_OPTIONS
+
+
+# -- deprecated learning and forecast-error sensors (issue #555) -------------
+
+LEARNING_DAYS = "sensor.alpha_ems_learning_days"
+LEARNING_CONFIDENCE = "sensor.alpha_ems_learning_confidence"
+ERROR_YESTERDAY = "sensor.alpha_ems_forecast_error_yesterday"
+ERROR_7D = "sensor.alpha_ems_forecast_error_7_days"
+
+
+async def test_learning_confidence_learned_days_equals_the_learning_days_state(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    await drive(setup_integration.runtime_data)
+    days = hass.states.get(LEARNING_DAYS)
+    assert days.state not in ("unknown", "unavailable")
+    confidence = attributes_of(hass, LEARNING_CONFIDENCE)
+    assert confidence["learned_days"] == int(days.state)
+
+
+async def test_the_deprecated_sensors_still_exist_and_name_their_replacement(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    await drive(setup_integration.runtime_data)
+    assert attributes_of(hass, LEARNING_DAYS)["deprecated_use"] == (
+        "learning_confidence"
+    )
+    assert attributes_of(hass, ERROR_YESTERDAY)["deprecated_use"] == (
+        "forecast_error_7d"
+    )
+    # The replacement itself carries no deprecation marker.
+    assert "deprecated_use" not in attributes_of(hass, ERROR_7D)
+    assert "deprecated_use" not in attributes_of(hass, LEARNING_CONFIDENCE)
+
+
+def test_forecast_error_7d_carries_yesterdays_error_equal_to_the_old_sensor() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.sensor import (
+        _forecast_error_window_attributes,
+        _forecast_error_yesterday_attributes,
+        _forecast_error_yesterday_value,
+    )
+
+    facts = {"signed_error_kwh": -1.25, "error_percent": 7.5}
+    coordinator = SimpleNamespace(data={"forecast_yesterday_error": facts})
+    attrs = _forecast_error_window_attributes(coordinator)
+    assert attrs["yesterday_error_kwh"] == _forecast_error_yesterday_value(coordinator)
+    assert attrs["yesterday_error_kwh"] == -1.25
+    assert (
+        attrs["yesterday_error_percent"]
+        == (_forecast_error_yesterday_attributes(coordinator)["error_percent"])
+    )
+    assert attrs["yesterday_error_percent"] == 7.5
+
+
+def test_forecast_error_7d_yesterday_keys_are_none_without_facts() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.sensor import (
+        _forecast_error_window_attributes,
+    )
+
+    attrs = _forecast_error_window_attributes(SimpleNamespace(data={}))
+    assert attrs["yesterday_error_kwh"] is None
+    assert attrs["yesterday_error_percent"] is None

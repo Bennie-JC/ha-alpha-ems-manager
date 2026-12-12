@@ -1,0 +1,80 @@
+"""The generic dashboard in docs/dashboards must only use real entity ids."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import yaml
+
+from tests.entity_ids import ALL_ENTITY_IDS
+
+DASHBOARD = (
+    Path(__file__).resolve().parents[1] / "docs" / "dashboards" / "alpha-ems.yaml"
+)
+ENTITY_ID = re.compile(r"\b(?:sensor|binary_sensor|select)\.[a-z0-9_]+")
+CORE_CARDS = {
+    "entities",
+    "statistic",
+    "history-graph",
+    "horizontal-stack",
+    "vertical-stack",
+    "gauge",
+    "glance",
+    "markdown",
+}
+
+
+def _load(text: str | None = None) -> dict:
+    return yaml.safe_load(
+        DASHBOARD.read_text(encoding="utf-8") if text is None else text
+    )
+
+
+def _unknown_ids(text: str) -> set[str]:
+    """Return entity ids in ``text`` (any place, also templates) not in the list."""
+    return set(ENTITY_ID.findall(text)) - set(ALL_ENTITY_IDS)
+
+
+def _cards(node):
+    yield node
+    for child in node.get("cards", []):
+        yield from _cards(child)
+
+
+def test_dashboard_has_six_views():
+    views = _load()["views"]
+    assert len(views) == 6
+    assert len({view["path"] for view in views}) == 6
+
+
+def test_every_entity_id_exists():
+    text = DASHBOARD.read_text(encoding="utf-8")
+    assert len(set(ENTITY_ID.findall(text))) >= 20
+    assert _unknown_ids(text) == set()
+
+
+def test_made_up_entity_id_is_caught():
+    text = DASHBOARD.read_text(encoding="utf-8")
+    broken = text.replace(
+        "sensor.alpha_ems_net_return_today", "sensor.alpha_ems_net_benefit", 1
+    )
+    assert _unknown_ids(broken) == {"sensor.alpha_ems_net_benefit"}
+    # In a target block and in a template as well.
+    extra = text + "\n# target:\n#   entity_id: sensor.alpha_ems_made_up\n"
+    assert _unknown_ids(extra) == {"sensor.alpha_ems_made_up"}
+    templated = text + "\n# {{ states('sensor.alpha_ems_plan_deviation') }}\n"
+    assert _unknown_ids(templated) == {"sensor.alpha_ems_plan_deviation"}
+
+
+def test_last_view_uses_core_cards_only():
+    view = _load()["views"][5]
+    types = {card["type"] for top in view["cards"] for card in _cards(top)}
+    assert types <= CORE_CARDS, types
+
+
+def test_future_charts_use_apexcharts():
+    views = _load()["views"]
+    for view in views[:5]:
+        types = {card["type"] for top in view["cards"] for card in _cards(top)}
+        assert "custom:apexcharts-card" in types, view["title"]

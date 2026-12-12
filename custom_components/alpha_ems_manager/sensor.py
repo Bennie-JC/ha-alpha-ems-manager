@@ -143,6 +143,7 @@ from .const import (
     SENSOR_BATTERY_RECOMMENDATION,
     SENSOR_BATTERY_ROI,
     SENSOR_BATTERY_SOC,
+    SENSOR_BATTERY_THROUGHPUT,
     SENSOR_BATTERY_USABLE_ENERGY,
     SENSOR_CONTROL_STATE,
     SENSOR_CURRENT_CAMPAIGN,
@@ -203,6 +204,7 @@ from .ems_plan_view import (
     iso_utc,
     lp_series_rows,
 )
+from .ems_runtime.deprecation_notices import deprecated_use
 from .plan import BatteryPlan
 from .realized import _basis_map
 from .reserve import RESERVE_BASIS, shortfall
@@ -353,6 +355,14 @@ def _ng_equivalent_cycles_today(coordinator: AlphaEmsCoordinator) -> float | Non
 def _ng_cycles_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """State the divisor: cycles are a proxy, not a battery-health measure."""
     return {"usable_capacity_kwh": _ng_usable_kwh(coordinator)}
+
+
+def _battery_throughput_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Cycles and the divisor behind them, as a proxy and not a health measure."""
+    return {
+        "equivalent_cycles": _ng_equivalent_cycles_today(coordinator),
+        **_ng_cycles_attributes(coordinator),
+    }
 
 
 def _ng_last_reset(monthly: bool) -> Callable[[AlphaEmsCoordinator], datetime | None]:
@@ -578,6 +588,21 @@ def _forecast_error_yesterday_attributes(
     }
 
 
+def _with_deprecated_use(
+    sensor_key: str,
+    attributes_fn: Callable[[AlphaEmsCoordinator], dict[str, Any]],
+) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
+    """Return ``attributes_fn`` plus ``deprecated_use`` naming the replacement."""
+
+    def _attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+        return {
+            **attributes_fn(coordinator),
+            "deprecated_use": deprecated_use(sensor_key),
+        }
+
+    return _attributes
+
+
 def _forecast_error_window_value(coordinator: AlphaEmsCoordinator) -> float | None:
     """Return the rolling weighted absolute percentage error.
 
@@ -596,10 +621,18 @@ def _forecast_error_window_attributes(
 ) -> dict[str, Any]:
     """Return the derivation behind the rolling error figure."""
     window = (coordinator.data or {}).get("forecast_error_window")
+    facts = (coordinator.data or {}).get("forecast_yesterday_error") or {}
+    # Yesterday's figures, equal to the deprecated forecast_error_yesterday
+    # sensor's state and its error_percent attribute.
+    yesterday = {
+        "yesterday_error_kwh": facts.get("signed_error_kwh"),
+        "yesterday_error_percent": facts.get("error_percent"),
+    }
     if window is None:
-        return {"window_days": FORECAST_ERROR_WINDOW_DAYS}
+        return {"window_days": FORECAST_ERROR_WINDOW_DAYS, **yesterday}
     return {
         "window_days": FORECAST_ERROR_WINDOW_DAYS,
+        **yesterday,
         "days_compared": window.days_compared,
         "intervals_compared": window.intervals_compared,
         "mae_kwh_per_interval": _round(window.mae_kwh, 5),
@@ -2619,7 +2652,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         icon="mdi:calendar-check",
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=_days_value,
-        attributes_fn=_days_attributes,
+        attributes_fn=_with_deprecated_use(SENSOR_LEARNING_DAYS, _days_attributes),
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_FORECAST_ERROR_YESTERDAY,
@@ -2630,7 +2663,9 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         # SensorDeviceClass.ENERGY would offer it to the Energy dashboard.
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=_forecast_error_yesterday_value,
-        attributes_fn=_forecast_error_yesterday_attributes,
+        attributes_fn=_with_deprecated_use(
+            SENSOR_FORECAST_ERROR_YESTERDAY, _forecast_error_yesterday_attributes
+        ),
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_FORECAST_ERROR_WINDOW,
@@ -2817,6 +2852,17 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         value_fn=_battery_soc_value,
         attributes_fn=_mirror_attributes("battery_soc_entity", _UNSIGNED_SIGN),
     ),
+    # No device_class and no state_class: never an Energy dashboard source and never
+    # written to long-term statistics. Resets with the in-memory accumulator.
+    AlphaEmsSensorDescription(
+        key=SENSOR_BATTERY_THROUGHPUT,
+        name="Battery Throughput",
+        icon="mdi:battery-sync",
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_ng_throughput_today,
+        attributes_fn=_battery_throughput_attributes,
+    ),
     AlphaEmsSensorDescription(
         key=SENSOR_CONTROL_STATE,
         name="Control State",
@@ -2983,6 +3029,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         state_class=SensorStateClass.TOTAL,
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=_ng_throughput_today,
+        attributes_fn=_with_deprecated_use(SENSOR_NG_THROUGHPUT_TODAY, lambda _c: {}),
         last_reset_fn=_ng_last_reset(False),
     ),
     AlphaEmsSensorDescription(

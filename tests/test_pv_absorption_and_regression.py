@@ -441,6 +441,7 @@ async def test_the_entity_set_is_unchanged(
         "sensor.alpha_ems_battery_recommendation",
         "sensor.alpha_ems_battery_return",
         "sensor.alpha_ems_battery_soc",  # #553
+        "sensor.alpha_ems_battery_throughput",  # #556
         "sensor.alpha_ems_control_state",
         "sensor.alpha_ems_current_campaign",
         "sensor.alpha_ems_decision_reason",
