@@ -144,6 +144,24 @@ async def test_diagnostics_weather_section(
     assert set(after) == set(before) | {"ems_weather"}
 
 
+async def test_diagnostics_load_gate_section(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    import dataclasses
+
+    coordinator = setup_integration.runtime_data
+    before = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert "ems_load_gate" not in before
+    gate = {"streak": 4, "last_day": "2026-03-02", "switched": False}
+    coordinator.ems_learned = dataclasses.replace(
+        coordinator.ems_learned,
+        extra={**coordinator.ems_learned.extra, "challenger": gate},
+    )
+    after = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert after["ems_load_gate"] == gate
+    assert set(after) == set(before) | {"ems_load_gate"}
+
+
 async def test_cop_status_in_diagnostics(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
