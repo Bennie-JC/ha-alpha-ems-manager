@@ -536,6 +536,10 @@
     "weather_degraded": {
       "title": "Weersverwachting verminderd",
       "description": "De weersverwachting draait op een terugval (een opgeslagen verwachting of een seizoensprofiel) omdat de ingestelde weerbronnen geen verse data gaven. Plannen blijven geldig maar temperatuurafhankelijke schattingen zijn minder nauwkeurig. Deze melding verdwijnt na 3 planningsrondes met een live bron."
+    },
+    "supplier_profile": {
+      "title": "Leveranciersprofiel moet worden bevestigd",
+      "description": "Het tariefprofiel van {supplier} is gewijzigd of heeft een onbevestigde component ({reasons}). De prijzen blijven het laatst bevestigde profiel gebruiken. Open de opties van de integratie, ga naar de pagina economie en bevestig de leveranciersvoorwaarden om het nieuwe profiel toe te passen."
     }
   },
   "services": {
