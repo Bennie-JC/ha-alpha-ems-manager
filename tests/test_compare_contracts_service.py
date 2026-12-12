@@ -135,7 +135,11 @@ async def test_quarters_without_price_or_flow_are_skipped(
     ],
 )
 async def test_unavailable_reasons_in_service_and_diagnostics(
-    hass: HomeAssistant, setup_integration, setup: str, reason: str
+    hass: HomeAssistant,
+    setup_integration,
+    request: pytest.FixtureRequest,
+    setup: str,
+    reason: str,
 ) -> None:
     coordinator = setup_integration.runtime_data
     if setup == "none":
@@ -151,7 +155,12 @@ async def test_unavailable_reasons_in_service_and_diagnostics(
     if setup == "unknown_contract":
         _configure(coordinator, contract_id="missing")
     if setup == "bad_flows":
-        next(iter(coordinator.store.days.values())).grid_import = 5
+        bad_day = next(iter(coordinator.store.days.values()))
+        good_grid_import = bad_day.grid_import
+        bad_day.grid_import = 5
+        # The service only reads the store. Put the record back at teardown so
+        # the unload save does not serialise the planted invalid record.
+        request.addfinalizer(lambda: setattr(bad_day, "grid_import", good_grid_import))
     out = await _report(hass, setup_integration)
     assert out["contracts"] == []
     assert out["unavailable_reason"] == reason
