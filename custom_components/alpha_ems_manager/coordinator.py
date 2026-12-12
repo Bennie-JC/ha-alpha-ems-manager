@@ -3779,6 +3779,38 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         delivered = self._run_battery_delivered_kwh(run.run_id)
         return max(0.0, float(target_kwh) - delivered)
 
+    def campaign_starts_today(self) -> int:
+        """Return how many charge campaigns started on the current local day. #780.
+
+        Read from ``_completed_quarters`` only: a start is a charge row that does
+        not continue the row before it, i.e. the previous row is not a charge row
+        or does not end where this one begins. Consecutive charging quarters are
+        therefore one start. The row before midnight still counts as "before", so
+        a campaign running across midnight is not counted again on the new day.
+        The open quarter is not counted until it is recorded.
+        """
+        today = dt_util.now().date()
+        starts = 0
+        previous: dict[str, Any] | None = None
+        for row in self._completed_quarters:
+            charging = row.get("intent") == EXECUTION_INTENT_GRID_CHARGE
+            if charging:
+                continues = (
+                    previous is not None
+                    and previous.get("intent") == EXECUTION_INTENT_GRID_CHARGE
+                    and previous.get("quarter_end") == row.get("quarter_start")
+                )
+                raw = row.get("quarter_start")
+                start = dt_util.parse_datetime(raw) if isinstance(raw, str) else None
+                if (
+                    not continues
+                    and start is not None
+                    and dt_util.as_local(start).date() == today
+                ):
+                    starts += 1
+            previous = row
+        return starts
+
     @callback
     def _battery_delivered_since(self, moment: datetime) -> float:
         """Return the battery objective delivered from ``moment`` onward. beta.58.

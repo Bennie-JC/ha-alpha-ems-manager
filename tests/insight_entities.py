@@ -25,4 +25,5 @@ INSIGHT_ENTITIES = frozenset(
 # the five measured mirror sensors (#553), 28 -> 29 with the problem binary sensor
 # (#554), 29 -> 30 with the battery throughput sensor (#556), 30 -> 27 with the
 # three retired DP-tied sensors (#637).
-LEGACY_ENTITY_COUNT = 27
+# 27 -> 28 with the campaign starts counter (#780).
+LEGACY_ENTITY_COUNT = 28
