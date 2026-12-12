@@ -136,6 +136,8 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "control_execution_enabled",
         # Dry run: the send site logs the command list instead of writing.
         "dry_run",
+        # AlphaESS extended dispatch allowlist (default empty = mode 2 only).
+        "alphaess_extended_allowlist",
         # Who steers (planner choice), separate from the control mode.
         "steering",
         "horizon_extended_enabled",

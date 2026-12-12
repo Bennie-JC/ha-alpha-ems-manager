@@ -204,7 +204,10 @@ def simulate_annual_cost(
     )
 
     tax_rule = year_rules.energy_tax_eur_kwh
-    tax = tax_rule.value if tax_rule.value is not None else 0.0
+    if tax_rule.value is None and energy_tax_alt_eur_kwh is None:
+        # An unset tax is never priced as 0: the caller must give a bound.
+        raise ValueError("energy tax is not known; pass energy_tax_alt_eur_kwh")
+    tax = tax_rule.value if tax_rule.value is not None else energy_tax_alt_eur_kwh
     tax_cost = -imp_total * tax * (1.0 + vat)
     if tax_rule.status == CONFIRMED:
         lo = hi = tax_cost

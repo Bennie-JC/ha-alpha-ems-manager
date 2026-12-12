@@ -71,6 +71,7 @@ history_store.py::ForecastHistoryStore.async_save_now::async_save storage immedi
 history_store.py::ForecastHistoryStore.schedule_save::async_delay_save storage delayed write of our own history store
 sensor.py::AlphaEmsSensor._file_activity::async_fire event logbook entry only; informational
 services.py::async_unregister_services::async_remove storage unregisters our own two services (hass.services.async_remove) with the last entry; no store or actuator effect
+ems/emergency_reserve/sources/calendar.py::CalendarSource._fetch::async_call service read-only calendar.get_events query with return_response; no state change
 solcast_source.py::read_facts::async_call service read-only query action with return_response; no state change
 solcast_source.py::read_forecast::async_call service read-only query action with return_response; no state change
 storage_migration.py::_async_save_marker::async_save storage writes the migration marker document; run by the background activation task at setup and by the rollback helper
@@ -81,13 +82,21 @@ storage.py::LearningStore.schedule_save::async_delay_save storage delayed write 
 weather_source.py::_get_forecasts::async_call service read-only query action with return_response; no state change; only the weather domain and get_forecasts
 -->
 
-`ems/`, `ems_runtime/` and `ems_runner.py` have no `service` site. A `Store` import is allowed
+`ems/`, `ems_runtime/` and `ems_runner.py` have no `service` site, except the read-only `calendar.get_events` query in `ems/emergency_reserve/sources/calendar.py`. A `Store` import is allowed
 only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`, `ems_flow_store.py`, `ems_price_store.py`, `ems_quarter_store.py`, `ems_runtime_store.py` and `storage_migration.py`.
 
 ## 2. Default-off flags
 
 - Steering defaults to `legacy_dp`; the LP path (`ems_lp`) is opt-in.
 - Shadow mode plans and compares only; it never reaches the adapter.
+- The extended AlphaESS dispatch features (mode 1, PV switch, curtail) are behind
+  a gate in `alphaess_adapter.py::extended_dispatch_gate`: the release constant
+  `ALPHAESS_EXTENDED_DISPATCH_AVAILABLE` (shipped false), the option
+  `alphaess_extended_allowlist` (default empty, comma-separated `model|firmware`
+  entries), the Hillview helper entities, and a PV-switch readback equal to the
+  last commanded value. Unknown or unreadable means refuse; a refusal keeps the
+  mode-2-only behaviour. The gate adds no write site; diagnostics report it as
+  `control.extended_dispatch_gate`.
 - The EV charger write path (`easee_write.py`) is off by default and has three
   gates that must all hold: the release constant `EV_CONTROL_EXECUTION_AVAILABLE`
   (shipped false), the option `ev_control_enabled` (default false) and control

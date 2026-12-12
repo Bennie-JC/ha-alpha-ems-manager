@@ -1282,6 +1282,16 @@ CONF_CONTROL_EXECUTION_ENABLED: Final = "control_execution_enabled"
 CONF_DRY_RUN: Final = "dry_run"
 DEFAULT_DRY_RUN: Final = False
 
+#: Release flag for the extended AlphaESS dispatch features (mode 1, PV switch,
+#: curtail). Shipped false: the gate in ``alphaess_adapter`` stays closed until a
+#: release flips this after a model and firmware was verified on real hardware.
+ALPHAESS_EXTENDED_DISPATCH_AVAILABLE: Final = False
+
+#: Allowlist for the extended dispatch gate: comma-separated ``model|firmware``
+#: entries, matched exactly (case-insensitive). Empty allows nothing.
+CONF_ALPHAESS_EXTENDED_ALLOWLIST: Final = "alphaess_extended_allowlist"
+DEFAULT_ALPHAESS_EXTENDED_ALLOWLIST: Final = ""
+
 #: The Stage-B control horizon, in minutes. **Internal since beta.33.**
 #:
 #: It was a user setting through beta.32, shown as "Command duration" -- and it
