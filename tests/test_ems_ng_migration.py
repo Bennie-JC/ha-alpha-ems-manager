@@ -1,4 +1,4 @@
-"""Config-entry minor migration (2, 1) -> (2, 3): the defaulted steering, legacy_dp retired."""
+"""Config-entry minor migrations up to (2, 3): steering default, legacy_dp retired."""
 
 from __future__ import annotations
 
@@ -22,7 +22,6 @@ from custom_components.alpha_ems_manager.const import (
 )
 from custom_components.alpha_ems_manager.history_store import ForecastHistoryStore
 from custom_components.alpha_ems_manager.storage import LearningStore
-
 
 DATA = {"name": "Home", "house_load_entity": "sensor.load"}
 OPTIONS = {"control_horizon_minutes": 35, "custom": [1, 2]}

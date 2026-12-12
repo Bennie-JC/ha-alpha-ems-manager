@@ -279,7 +279,12 @@ async def test_the_lp_signal_survives_the_refresh(setup_integration) -> None:
     assert coord.last_update_success is True
     assert coord._last_refresh_used_lp is True
     assert coord._lp_ran_this_refresh is False
-    await coord.async_refresh()  # a refresh without the LP clears the copy
+
+    async def no_lp(legacy, now, view, published_before=()):
+        return legacy
+
+    with patch.object(coord, "_async_live_targets", side_effect=no_lp):
+        await coord.async_refresh()  # a refresh without the LP clears the copy
     assert coord._last_refresh_used_lp is False
 
 

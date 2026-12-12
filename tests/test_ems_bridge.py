@@ -250,7 +250,7 @@ def test_snapshot_reads_learned_battery_from_the_coordinator():
         (True, "legacy_dp", True),
         (True, "alphaess_own", True),
         (True, "ems_lp", False),
-        (True, "bogus", True),
+        (True, "bogus", False),  # unknown parses to the default, ems_lp
     ],
 )
 def test_curtail_follows_option_and_steering(option, steering, expected):
