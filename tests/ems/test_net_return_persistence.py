@@ -227,3 +227,28 @@ def test_a_day_with_incomplete_minutes_is_flagged() -> None:
     (sealed,) = acc.sealed_days()
     assert sealed.complete is False
     assert sealed.incomplete_minutes == 50.0
+
+
+def test_reset_moments_survive_a_round_trip_and_old_documents_load() -> None:
+    acc = NetReturnAccumulator()
+    last = _drive(acc, datetime(2027, 3, 10, 22, 0, tzinfo=TZ), 3)
+    doc = json.loads(json.dumps(acc.to_dict(last, TZ)))
+    assert doc["last_reset_day"] == "2027-03-10T00:00:00+01:00"
+    assert doc["last_reset_month"] == "2027-03-01T00:00:00+01:00"
+    fresh = NetReturnAccumulator()
+    assert fresh.restore(doc, last, TZ) is True
+    assert fresh.snapshot_fields()["net_today_reset"] == datetime(
+        2027, 3, 10, tzinfo=TZ
+    )
+    assert fresh.snapshot_fields()["net_month_reset"] == datetime(2027, 3, 1, tzinfo=TZ)
+    del doc["last_reset_day"], doc["last_reset_month"]
+    older = NetReturnAccumulator()
+    assert older.restore(doc, last, TZ) is True
+    assert older.snapshot_fields()["net_today_reset"] is None
+
+
+def test_naive_reset_moment_makes_the_document_unusable() -> None:
+    acc, later = _with_gap()
+    doc = acc.to_dict(later, TZ)
+    doc["last_reset_day"] = "2027-03-10T00:00:00"
+    assert NetReturnAccumulator().restore(doc, later, TZ) is False

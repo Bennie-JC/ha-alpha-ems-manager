@@ -1068,6 +1068,20 @@ def _quarter_parts(start: datetime, end: datetime) -> list[tuple[datetime, datet
     return parts
 
 
+def _iso(moment: datetime | None) -> str | None:
+    return None if moment is None else moment.isoformat()
+
+
+def _aware(raw: Any) -> datetime | None:
+    """Parse a saved ISO moment; ``None`` stays ``None``, naive is an error."""
+    if raw is None:
+        return None
+    moment = datetime.fromisoformat(raw)
+    if moment.tzinfo is None:
+        raise ValueError("moment has no timezone")
+    return moment
+
+
 #: Number of sealed LP days kept in the net-return document.
 SEALED_DAYS_KEPT = 400
 
@@ -1095,6 +1109,11 @@ class SealedDay:
     steps: int
     incomplete_minutes: float
     complete: bool
+
+    @property
+    def realized_eur(self) -> float:
+        """The realized part of ``total_eur`` (without the SoC revaluation)."""
+        return self.import_saving_eur + self.export_gain_eur + self.wear_eur
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -1151,6 +1170,8 @@ class NetReturnAccumulator:
 
     Persisted document (``to_dict``/``from_dict``-style ``restore``), version 1:
     ``month``, ``flows``, ``prices``, ``soc_start``, ``last_at`` and
+    ``last_reset_day`` / ``last_reset_month`` (ISO local start of the day and
+    month of the last totals, timezone-aware; absent in older documents) and
     ``incomplete_minutes`` (``{"YYYY-MM-DD": float}``, local days of the
     current month; absent in older documents and then read as empty), ``day``
     (the last seen local date) and ``sealed_days`` (see ``SealedDay``; absent
@@ -1177,6 +1198,11 @@ class NetReturnAccumulator:
         #: Last seen local date (ISO); a change triggers the sealing.
         self._day: str | None = None
         self._sealed_days: list[SealedDay] = []
+        #: Reset moments and SoC revaluation of the last ``_totals`` call; they
+        #: change in the same call as the values they belong to.
+        self._last_reset_day: datetime | None = None
+        self._last_reset_month: datetime | None = None
+        self._soc_revaluation: tuple[float | None, float | None] = (None, None)
         self.restored = False
 
     def to_dict(self, now: datetime, tz: tzinfo) -> dict[str, Any]:
@@ -1190,7 +1216,18 @@ class NetReturnAccumulator:
             "last_at": self._last_at.isoformat() if self._last_at else None,
             "incomplete_minutes": dict(self._incomplete_minutes),
             "day": self._day,
+            "last_reset_day": _iso(self._last_reset_day),
+            "last_reset_month": _iso(self._last_reset_month),
             "sealed_days": [d.to_dict() for d in self._sealed_days],
+        }
+
+    def snapshot_fields(self) -> dict[str, Any]:
+        """Insight-snapshot fields of the last totals: resets, SoC revaluation."""
+        return {
+            "soc_revaluation_today_eur": self._soc_revaluation[0],
+            "soc_revaluation_month_eur": self._soc_revaluation[1],
+            "net_today_reset": self._last_reset_day,
+            "net_month_reset": self._last_reset_month,
         }
 
     def sealed_days(self) -> tuple[SealedDay, ...]:
@@ -1236,6 +1273,8 @@ class NetReturnAccumulator:
             day = data.get("day")
             if day is not None:
                 date.fromisoformat(day)
+            reset_day = _aware(data.get("last_reset_day"))
+            reset_month = _aware(data.get("last_reset_month"))
             incomplete = {}
             for day_key, minutes in (data.get("incomplete_minutes") or {}).items():
                 date.fromisoformat(day_key)
@@ -1250,6 +1289,7 @@ class NetReturnAccumulator:
         self._last_at = last_at
         self._incomplete_minutes = incomplete
         self._day = day
+        self._last_reset_day, self._last_reset_month = reset_day, reset_month
         self._drop_old_months(now, tz)
         return True
 
@@ -1404,16 +1444,30 @@ class NetReturnAccumulator:
         wear: float,
         price: tuple[float, float],
     ) -> tuple[float | None, float | None]:
+        """Realized ``(today_eur, month_eur)``; ``None`` for a period without data.
+
+        Realized means import saving, export gain and wear. The revaluation of
+        the stored energy is not part of the value: it is kept apart in
+        ``snapshot_fields``. The reset moments are set in this same call.
+        """
+        local = now.astimezone(tz)
+        midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
+        self._last_reset_day = midnight
+        self._last_reset_month = midnight.replace(day=1)
+        self._soc_revaluation = (None, None)
         if self._soc_start is None:
             return None, None
-        local = now.astimezone(tz)
         # Stored energy is valued at the export price, never below zero.
         args = (self._prices, wear, self._soc_start, max(0.0, price[1]), tz)
         day = aggregate(self._flows, *args, "day").get(local.strftime("%Y-%m-%d"))
         month = aggregate(self._flows, *args, "month").get(local.strftime("%Y-%m"))
+        self._soc_revaluation = (
+            None if day is None else day.net.soc_adjust_eur,
+            None if month is None else month.net.soc_adjust_eur,
+        )
         return (
-            0.0 if day is None else day.net.total_eur,
-            0.0 if month is None else month.net.total_eur,
+            None if day is None else day.net.realized_eur,
+            None if month is None else month.net.realized_eur,
         )
 
 
@@ -1445,24 +1499,21 @@ def _apply_totals(
     today: float | None,
     month: float | None,
     incomplete: tuple[float, float] = (0.0, 0.0),
+    extra: Mapping[str, Any] | None = None,
 ) -> None:
     current = getattr(coordinator, "insight", None)
     if current is None:
         return
-    if (
-        current.net_today_eur == today
-        and current.net_month_eur == month
-        and (current.incomplete_minutes_today, current.incomplete_minutes_month)
-        == incomplete
-    ):
+    changes = {
+        "net_today_eur": today,
+        "net_month_eur": month,
+        "incomplete_minutes_today": incomplete[0],
+        "incomplete_minutes_month": incomplete[1],
+        **(extra or {}),
+    }
+    if all(getattr(current, key) == value for key, value in changes.items()):
         return  # nothing changed: keep the same snapshot object
-    coordinator.insight = replace(
-        current,
-        net_today_eur=today,
-        net_month_eur=month,
-        incomplete_minutes_today=incomplete[0],
-        incomplete_minutes_month=incomplete[1],
-    )
+    coordinator.insight = replace(current, **changes)
 
 
 #: A quarter of the deferrable sub-meter above this many kWh counts as running.
@@ -1731,7 +1782,13 @@ class ShadowRunner:
             )
             incomplete = self.net_return.incomplete_minutes(now, view.tz)
             if outcome.plan is None:
-                _apply_totals(coordinator, today, month, incomplete)
+                _apply_totals(
+                    coordinator,
+                    today,
+                    month,
+                    incomplete,
+                    self.net_return.snapshot_fields(),
+                )
                 return
             strategy, reason = strategy_fields(getattr(coordinator, "ems_live", None))
             coordinator.insight = build_snapshot(
@@ -1748,6 +1805,7 @@ class ShadowRunner:
                 incomplete_minutes_today=incomplete[0],
                 incomplete_minutes_month=incomplete[1],
                 start_advice=_start_advice(coordinator, problem.import_price),
+                **self.net_return.snapshot_fields(),
             )
         except Exception:
             _LOGGER.debug("Insight snapshot failed", exc_info=True)
