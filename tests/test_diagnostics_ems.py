@@ -195,3 +195,28 @@ async def test_weather_block_has_no_entity_id(
         for s in _strings(block):
             assert s in CLOSED
             assert not ENTITY_ID.match(s)
+
+
+def test_non_steerable_block_holds_only_numbers_and_counts() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.ems.execution.steerability import (
+        NonSteerableStats,
+    )
+
+    runner = _ran_runner(1)
+    assert runner.diagnostics()["non_steerable"] is None
+    runner.non_steerable_source = SimpleNamespace(
+        non_steerable=NonSteerableStats(4, 1, {"soc_window": 1}, {"lp_no_charge": 2})
+    )
+    block = runner.diagnostics()["non_steerable"]
+    assert set(block) == {
+        "total_quarters",
+        "steerable_quarters",
+        "non_steerable_quarters",
+        "non_steerable_share",
+        "violations_by_code",
+        "not_executable_by_reason",
+    }
+    assert block["non_steerable_share"] == 0.75
+    assert not any(ENTITY_ID.match(k) for k in block["not_executable_by_reason"])
