@@ -25,6 +25,7 @@ from ...const import (
     CONTROL_TICK_ENERGY_HORIZON_SECONDS,
     EXECUTION_INTENT_GRID_CHARGE,
     EXECUTION_INTENT_NET_EXPORT,
+    EXECUTION_INTENT_PV_ONLY_CHARGE,
     MIN_CONTROLLABLE_QUARTER_KWH,
     MIN_EXECUTABLE_QUARTER_KWH,
     QUARTER_SECONDS,
@@ -38,6 +39,8 @@ EXECUTABLE_ROW_KINDS: tuple[str, ...] = (
     EXECUTION_INTENT_GRID_CHARGE,
     EXECUTION_INTENT_NET_EXPORT,
 )
+#: Added to the row kinds only while the extended-dispatch gate is open.
+GATED_ROW_KINDS: tuple[str, ...] = (EXECUTION_INTENT_PV_ONLY_CHARGE,)
 #: Actions that cannot be commanded at all.
 UNCOMMANDABLE_ACTIONS: tuple[str, ...] = ("self_consume", "curtail", "target_soc")
 
@@ -75,6 +78,7 @@ class ActuatorCapability:
         battery: BatterySpec,
         inverter: InverterSpec,
         max_export_kw: float | None,
+        extended_dispatch_open: bool = False,
     ) -> ActuatorCapability:
         limits = PlanLimits.from_specs(battery, inverter, max_export_kw)
         return cls(
@@ -89,7 +93,8 @@ class ActuatorCapability:
             cutoff_percent_per_bit=CONTROL_CUTOFF_PERCENT_PER_BIT,
             tick_seconds=QUARTER_SECONDS,
             horizon_seconds=CONTROL_TICK_ENERGY_HORIZON_SECONDS,
-            executable_row_kinds=EXECUTABLE_ROW_KINDS,
+            executable_row_kinds=EXECUTABLE_ROW_KINDS
+            + (GATED_ROW_KINDS if extended_dispatch_open else ()),
             uncommandable_actions=UNCOMMANDABLE_ACTIONS,
             max_charge_kw=limits.max_charge_kw,
             max_discharge_kw=limits.max_discharge_kw,
