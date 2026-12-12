@@ -11107,6 +11107,32 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.hass.bus.async_fire(EVENT_CAMPAIGN_LIFECYCLE, {"kind": kind, **data})
 
     @callback
+    def _campaign_trade_result(
+        self, mark: dict[str, Any] | None, now: datetime
+    ) -> float | None:
+        """Return the money the campaign's quarters made, ``None`` if unknown.
+
+        Read from the net-return accumulator's per-quarter ledger between the
+        start of the campaign and its stop (else ``now``). Never a partial sum.
+        """
+        try:
+            started = (mark or {}).get("started_at")
+            if not started:
+                return None
+            start = datetime.fromisoformat(started)
+            stopped = (mark or {}).get("stopped_at")
+            end = datetime.fromisoformat(stopped) if stopped else now
+            if start.tzinfo is None or end.tzinfo is None:
+                return None
+            value = self.ems_shadow.net_return.trade_result_eur(
+                start, end, dt_util.get_default_time_zone()
+            )
+        except Exception:
+            _LOGGER.debug("Campaign trade result failed", exc_info=True)
+            return None
+        return None if value is None else round(value, 6)
+
+    @callback
     def _owner_fields(self, stop_reason: str | None) -> dict[str, Any]:
         """Return ``interruption`` and ``owner_state`` for a closing event.
 
@@ -11640,6 +11666,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             **self._owner_fields(
                 (mark.get("stop_reason") if mark else None) or completion_reason
             ),
+            "trade_result_eur": self._campaign_trade_result(mark, now),
         }
         # **The physical context travels with the result. beta.56.** The event is
         # what an automation and the Trading Log read; leaving these in the
@@ -11968,6 +11995,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "objective_measurable": measurable,
             "success_tolerance_kwh": mark.get("success_tolerance_kwh"),
             **self._recovered_owner_fields(mark),
+            "trade_result_eur": self._campaign_trade_result(mark, now),
         }
         self.store.note_lifecycle_closed(instance_id)
         self.store.campaign_lifecycle = None

@@ -258,13 +258,31 @@ def _ng_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     return {"binding": list(reason.binding), **dict(reason.params)}
 
 
+def last_campaign_trade_fields(coordinator: Any) -> dict[str, Any]:
+    """The last finished campaign's trade result and end time (``None`` if none).
+
+    Read from the terminal payload the coordinator keeps (``trade_result_eur``,
+    ``finished_at``); it does not survive a restart, so an empty value is not
+    proof that no campaign ever ran.
+    """
+    payload = getattr(coordinator, "_last_campaign_result", None)
+    if not isinstance(payload, dict):
+        payload = {}
+    return {
+        "last_campaign_trade_result_eur": payload.get("trade_result_eur"),
+        "last_campaign_ended_at": payload.get("finished_at"),
+    }
+
+
 def _ng_net_return_attributes(
     field: str,
 ) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
     def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+        # Campaign money is a monthly-scale figure: shown on the month sensor only.
+        extra = last_campaign_trade_fields(coordinator) if field == "net_month" else {}
         snapshot = _insight(coordinator)
         if snapshot is None:
-            return {}
+            return extra
         incomplete = getattr(snapshot, f"incomplete_minutes_{field[4:]}", 0.0)
         attrs: dict[str, Any] = {"incomplete_minutes": float(incomplete or 0.0)}
         soc = getattr(snapshot, f"soc_revaluation_{field[4:]}_eur", None)
@@ -279,7 +297,7 @@ def _ng_net_return_attributes(
                 "soc_adjust_eur": net.soc_adjust_eur,
                 "total_eur": net.total_eur,
             }
-        return attrs
+        return attrs | extra
 
     return attributes
 

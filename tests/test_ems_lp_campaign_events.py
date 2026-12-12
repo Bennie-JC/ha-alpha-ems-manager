@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.util import dt as dt_util
 
 from custom_components.alpha_ems_manager.const import (
     CONF_STEERING,
@@ -32,6 +33,7 @@ from custom_components.alpha_ems_manager.ems_runner import (
     lp_campaign_id,
     lp_target,
 )
+from custom_components.alpha_ems_manager.sensor import SENSORS
 
 #: The retired option value, spelled out for these tests.
 STEERING_LEGACY_DP = "legacy_dp"
@@ -612,3 +614,79 @@ async def test_a_never_started_campaign_closed_publishes_no_interruption(
 
     assert [event["kind"] for event in events] == [LIFECYCLE_KIND_REMOVED]
     assert events[0]["interruption"] is None
+
+
+# --- trade_result_eur on the terminal event ------------------------------------
+
+_TRADING = SimpleNamespace(
+    house_load_w=0.0,
+    pv_w=0.0,
+    grid_import_w=2000.0,
+    grid_export_w=1000.0,
+    battery_charge_w=0.0,
+    battery_discharge_w=0.0,
+)
+
+
+def _feed(coordinator, minutes: int, price=(0.3, 0.1), skip: range = range(0)):
+    """Five-minute refreshes from five minutes before START."""
+    tz = dt_util.get_default_time_zone()
+    for i in range(-1, minutes // 5 + 1):
+        at = START + timedelta(minutes=5 * i)
+        if i in skip:
+            continue
+        coordinator.ems_shadow.net_return.add(at, _TRADING, 5.0, price, tz, 0.0)
+
+
+async def test_removed_carries_the_trade_result(
+    hass: HomeAssistant, config_data: dict
+) -> None:
+    coordinator, events = await _started_campaign(hass, config_data)
+    _feed(coordinator, 50)
+    before = dict(events[-1])
+    coordinator._lifecycle_removed(
+        START + timedelta(minutes=45),
+        result="partial",
+        completion_reason=None,
+        terminal=_terminal(0.6),
+    )
+    await hass.async_block_till_done()
+    removed = events[-1]
+    # 0.75 h: export 0.75 kWh at 0.1, import 1.5 kWh at 0.3
+    assert removed["trade_result_eur"] == pytest.approx(0.075 - 0.45, abs=1e-9)
+    assert before["kind"] == LIFECYCLE_KIND_STARTED
+    attrs = SENSOR_BY_KEY["ng_net_return_month"].attributes_fn(coordinator)
+    assert attrs["last_campaign_trade_result_eur"] == removed["trade_result_eur"]
+    assert attrs["last_campaign_ended_at"] == removed["finished_at"]
+    assert block_of(coordinator)["last_campaign_trade_result_eur"] == pytest.approx(
+        0.075 - 0.45, abs=1e-9
+    )
+    assert "plan_source" not in removed and "basis" not in removed
+    assert removed["economic_buy_kwh"] == pytest.approx(0.6)
+
+
+async def test_trade_result_is_none_without_a_ledger_or_with_a_gap(
+    hass: HomeAssistant, config_data: dict
+) -> None:
+    removed = await _removed_with(hass, config_data, _terminal(0.6))
+    assert removed["trade_result_eur"] is None
+
+    coordinator, events = await _started_campaign(hass, config_data)
+    _feed(coordinator, 50, skip=range(2, 9))  # a gap beyond the integration limit
+    coordinator._lifecycle_removed(
+        START + timedelta(minutes=45),
+        result="partial",
+        completion_reason=None,
+        terminal=_terminal(0.6),
+    )
+    await hass.async_block_till_done()
+    assert events[-1]["trade_result_eur"] is None
+
+
+def block_of(coordinator) -> dict[str, Any]:
+    from custom_components.alpha_ems_manager.diagnostics import _insight_report
+
+    return _insight_report(coordinator)
+
+
+SENSOR_BY_KEY = {d.key: d for d in SENSORS}

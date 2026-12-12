@@ -7,6 +7,8 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from custom_components.alpha_ems_manager.ems.insight.accounting import aggregate
 from custom_components.alpha_ems_manager.ems_runner import (
     SEALED_DAYS_KEPT,
@@ -252,3 +254,86 @@ def test_naive_reset_moment_makes_the_document_unusable() -> None:
     doc = acc.to_dict(later, TZ)
     doc["last_reset_day"] = "2027-03-10T00:00:00"
     assert NetReturnAccumulator().restore(doc, later, TZ) is False
+
+
+# --- per-quarter trade ledger (campaign trade result) -------------------------
+
+LEDGER_START = datetime(2027, 3, 10, 9, 0, tzinfo=TZ)
+TRADING = SimpleNamespace(
+    house_load_w=0.0,
+    pv_w=0.0,
+    grid_import_w=2000.0,
+    grid_export_w=1000.0,
+    battery_charge_w=0.0,
+    battery_discharge_w=0.0,
+)
+
+
+def _trade_acc() -> tuple[NetReturnAccumulator, datetime]:
+    """Five-minute refreshes for one hour: 2 kW import, 1 kW export at 0.3 / 0.1."""
+    acc = NetReturnAccumulator()
+    at = LEDGER_START
+    for i in range(13):
+        at = LEDGER_START + timedelta(minutes=5 * i)
+        acc.add(at, TRADING, 5.0, (0.3, 0.1), TZ, 0.0)
+    return acc, at
+
+
+def test_trade_result_is_flows_times_prices() -> None:
+    acc, _ = _trade_acc()
+    end = LEDGER_START + timedelta(minutes=45)
+    # 0.75 h: import 1.5 kWh at 0.3, export 0.75 kWh at 0.1
+    assert acc.trade_result_eur(LEDGER_START, end, TZ) == pytest.approx(
+        0.1 * 0.75 - 0.3 * 1.5, abs=1e-9
+    )
+
+
+def test_trade_result_survives_a_restart_and_keeps_sealed_days() -> None:
+    acc, at = _trade_acc()
+    acc._sealed_days = [SealedDay.from_dict(_sealed_dict())]
+    doc = json.loads(json.dumps(acc.to_dict(at, TZ)))
+    assert "trade_ledger" in doc and doc["sealed_days"]
+    fresh = NetReturnAccumulator()
+    assert fresh.restore(doc, at, TZ) is True
+    end = LEDGER_START + timedelta(minutes=45)
+    assert fresh.trade_result_eur(LEDGER_START, end, TZ) == pytest.approx(-0.375)
+    assert len(fresh.sealed_days()) == 1
+
+
+def test_trade_result_is_none_without_a_stored_ledger() -> None:
+    acc, at = _trade_acc()
+    doc = acc.to_dict(at, TZ)
+    del doc["trade_ledger"]
+    fresh = NetReturnAccumulator()
+    assert fresh.restore(doc, at, TZ) is True
+    assert fresh.trade_result_eur(LEDGER_START, at, TZ) is None
+
+
+def test_trade_result_is_none_after_a_month_rollover_restore() -> None:
+    acc, at = _trade_acc()
+    doc = acc.to_dict(at, TZ)
+    fresh = NetReturnAccumulator()
+    later = at + timedelta(days=30)
+    assert fresh.restore(doc, later, TZ) is False
+    assert fresh.trade_result_eur(LEDGER_START, at, TZ) is None
+
+
+def test_trade_result_is_none_before_the_ledger_began_or_with_gaps() -> None:
+    acc, at = _trade_acc()
+    early = LEDGER_START - timedelta(minutes=30)
+    assert acc.trade_result_eur(early, at, TZ) is None
+    acc.add(at + timedelta(minutes=40), TRADING, 5.0, (0.3, 0.1), TZ, 0.0)
+    assert acc.trade_result_eur(LEDGER_START, at, TZ) is None
+
+
+def test_corrupt_ledger_leaves_the_rest_of_the_document() -> None:
+    acc, at = _trade_acc()
+    doc = acc.to_dict(at, TZ)
+    doc["trade_ledger"] = {"quarters": [["2027-03-10T09:00:00+01:00", "x"]]}
+    fresh = NetReturnAccumulator()
+    assert fresh.restore(doc, at, TZ) is True
+    assert fresh.trade_result_eur(LEDGER_START, at, TZ) is None
+
+
+def _sealed_dict() -> dict:
+    return SealedDay("2027-03-09", 1.0, 0.5, -0.1, 0.0, 1.4, 96, 0.0, True).to_dict()
