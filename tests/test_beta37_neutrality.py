@@ -25,11 +25,8 @@ import pathlib
 import pytest
 from homeassistant.core import HomeAssistant
 
-from custom_components.alpha_ems_manager.economic import (
-    build_outcome,
-    economic_value_summary,
-    hold_cost,
-)
+from custom_components.alpha_ems_manager.economic import build_outcome, hold_cost
+from custom_components.alpha_ems_manager.economic_snapshot import economic_value_summary
 
 from .beta34_shape import solve_at
 

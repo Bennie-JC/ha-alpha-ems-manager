@@ -52,12 +52,8 @@ from custom_components.alpha_ems_manager.const import (
     ECONOMIC_DIRECTION_CHARGE,
     ECONOMIC_DIRECTION_DISCHARGE,
 )
-from custom_components.alpha_ems_manager.economic import (
-    IntervalPrice,
-    build_horizon,
-    hold_cost,
-    solve,
-)
+from custom_components.alpha_ems_manager.economic import build_horizon, hold_cost, solve
+from custom_components.alpha_ems_manager.economic_snapshot import IntervalPrice
 from custom_components.alpha_ems_manager.policy import HoldPolicy
 from custom_components.alpha_ems_manager.simulation import IntervalDemand, simulate
 
@@ -192,9 +188,9 @@ def test_absorption_still_breaks_a_discharge_run() -> None:
         _RUN_ABSORB,
         _RUN_CHARGE,
         _RUN_DISCHARGE,
-        _RUN_IDLE,
         _resolved_run_state,
     )
+    from custom_components.alpha_ems_manager.economic_snapshot import _RUN_IDLE
 
     assert _resolved_run_state(_RUN_ABSORB, _RUN_CHARGE) == _RUN_CHARGE
     assert _resolved_run_state(_RUN_ABSORB, _RUN_DISCHARGE) == _RUN_IDLE
@@ -209,9 +205,9 @@ def test_a_true_idle_interval_still_breaks_a_run() -> None:
     """Deliberate, and unchanged: doing nothing for a quarter is a real break."""
     from custom_components.alpha_ems_manager.economic import (
         _RUN_CHARGE,
-        _RUN_IDLE,
         _resolved_run_state,
     )
+    from custom_components.alpha_ems_manager.economic_snapshot import _RUN_IDLE
 
     assert _resolved_run_state(_RUN_IDLE, _RUN_CHARGE) == _RUN_IDLE
 

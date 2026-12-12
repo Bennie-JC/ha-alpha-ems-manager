@@ -39,6 +39,8 @@ from custom_components.alpha_ems_manager.const import (
 from custom_components.alpha_ems_manager.economic import (
     ECONOMIC_DIRECTION_CHARGE,
     ECONOMIC_DIRECTION_DISCHARGE,
+)
+from custom_components.alpha_ems_manager.economic_snapshot import (
     EconomicInterval,
     EconomicRun,
     execution_target,

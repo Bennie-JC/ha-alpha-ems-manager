@@ -311,7 +311,7 @@ def test_the_per_quarter_reserve_belongs_to_its_own_interval() -> None:
     Asserted against the horizon the solve actually ran on, so the two axes can
     never drift apart again.
     """
-    from custom_components.alpha_ems_manager.economic import economic_as_dict
+    from custom_components.alpha_ems_manager.economic_snapshot import economic_as_dict
 
     from .test_economic_run_intervals import outcome_for
 
@@ -340,7 +340,7 @@ def test_the_per_quarter_reserve_belongs_to_its_own_interval() -> None:
 
 def test_no_published_quarter_is_missing_its_reserve() -> None:
     """The null tail was the visible half of the same off-by-the-horizon-start."""
-    from custom_components.alpha_ems_manager.economic import economic_as_dict
+    from custom_components.alpha_ems_manager.economic_snapshot import economic_as_dict
 
     from .test_economic_run_intervals import outcome_for
 
@@ -445,12 +445,14 @@ def test_the_reserve_alignment_survives_a_horizon_that_does_not_start_at_zero() 
     """
     from custom_components.alpha_ems_manager.battery import build_limits
     from custom_components.alpha_ems_manager.economic import (
-        IntervalPrice,
         build_horizon,
         build_outcome,
         build_physics_table,
-        economic_as_dict,
         select_bucket_kwh,
+    )
+    from custom_components.alpha_ems_manager.economic_snapshot import (
+        IntervalPrice,
+        economic_as_dict,
     )
     from custom_components.alpha_ems_manager.simulation import IntervalDemand
 

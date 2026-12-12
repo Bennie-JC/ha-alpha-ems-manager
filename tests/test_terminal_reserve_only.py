@@ -53,11 +53,11 @@ from custom_components.alpha_ems_manager.const import (
     ECONOMIC_ACTION_EXPORT,
 )
 from custom_components.alpha_ems_manager.economic import (
-    IntervalPrice,
     build_horizon,
     build_outcome,
     solve,
 )
+from custom_components.alpha_ems_manager.economic_snapshot import IntervalPrice
 from custom_components.alpha_ems_manager.reserve import build_reserve
 from custom_components.alpha_ems_manager.simulation import IntervalDemand
 

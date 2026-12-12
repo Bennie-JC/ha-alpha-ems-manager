@@ -38,13 +38,12 @@ from custom_components.alpha_ems_manager.const import (
     ECONOMIC_REASON_RESERVE_RECOVERY,
     ECONOMIC_REASON_SAFETY_BUY,
 )
-from custom_components.alpha_ems_manager.economic import (
+from custom_components.alpha_ems_manager.economic import PhysicsTable, build_outcome
+from custom_components.alpha_ems_manager.economic_snapshot import (
     IMPLEMENTED_ACTIONS,
     EconomicHorizon,
     EconomicOutcome,
     IntervalPrice,
-    PhysicsTable,
-    build_outcome,
 )
 from custom_components.alpha_ems_manager.simulation import IntervalDemand
 

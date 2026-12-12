@@ -187,7 +187,9 @@ def test_a_two_quarter_export_run_publishes_exactly_two_rows() -> None:
     figure is the ceiling; for a charge it is the other way round. Both are read
     off the solved rows, never recomputed.
     """
-    from custom_components.alpha_ems_manager.economic import quarter_schedule_for
+    from custom_components.alpha_ems_manager.economic_snapshot import (
+        quarter_schedule_for,
+    )
 
     class Interval:
         """A stand-in carrying only the fields the builder reads."""
@@ -230,7 +232,9 @@ def test_a_two_quarter_export_run_publishes_exactly_two_rows() -> None:
 
 def test_a_charge_run_takes_its_objective_and_ceiling_from_the_other_fields() -> None:
     """The charge half of the same builder, so the asymmetry is pinned here too."""
-    from custom_components.alpha_ems_manager.economic import quarter_schedule_for
+    from custom_components.alpha_ems_manager.economic_snapshot import (
+        quarter_schedule_for,
+    )
 
     class Interval:
         def __init__(self, index: int) -> None:
@@ -267,7 +271,7 @@ def test_execution_target_cannot_silently_publish_an_empty_schedule() -> None:
     """
     import inspect
 
-    from custom_components.alpha_ems_manager import economic
+    from custom_components.alpha_ems_manager import economic_snapshot as economic
 
     signature = inspect.signature(economic.execution_target)
 

@@ -42,7 +42,7 @@ from custom_components.alpha_ems_manager.const import (
     EXECUTION_INTENTS,
     EXECUTION_TARGET_STALE_MINUTES,
 )
-from custom_components.alpha_ems_manager.economic import (
+from custom_components.alpha_ems_manager.economic_snapshot import (
     EconomicRun,
     execution_intent,
     execution_revision,

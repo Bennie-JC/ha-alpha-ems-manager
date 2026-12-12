@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import pytest
 
-from custom_components.alpha_ems_manager.economic import economic_value_summary
+from custom_components.alpha_ems_manager.economic_snapshot import economic_value_summary
 
 from .beta34_shape import DAY_INTERVALS, hour_of, risk_of, solve_at
 

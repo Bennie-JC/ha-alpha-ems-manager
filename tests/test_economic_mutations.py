@@ -63,15 +63,17 @@ from custom_components.alpha_ems_manager.const import (
     ECONOMIC_GAP_NONE,
 )
 from custom_components.alpha_ems_manager.economic import (
-    IntervalPrice,
     build_horizon,
     build_physics_table,
-    economic_as_dict,
-    fingerprint_economic,
     hold_cost,
     select_bucket_kwh,
 )
 from custom_components.alpha_ems_manager.economic import solve as economic_solve
+from custom_components.alpha_ems_manager.economic_snapshot import (
+    IntervalPrice,
+    economic_as_dict,
+    fingerprint_economic,
+)
 from custom_components.alpha_ems_manager.reserve import build_reserve
 from custom_components.alpha_ems_manager.simulation import IntervalDemand
 
@@ -996,9 +998,9 @@ def test_letting_absorption_reset_a_charge_run_is_caught() -> None:
     from custom_components.alpha_ems_manager.economic import (
         _RUN_ABSORB,
         _RUN_CHARGE,
-        _RUN_IDLE,
         _resolved_run_state,
     )
+    from custom_components.alpha_ems_manager.economic_snapshot import _RUN_IDLE
 
     from .test_economic_model import reference_table
 
@@ -1044,9 +1046,9 @@ def test_letting_absorption_continue_a_discharge_run_is_caught() -> None:
     from custom_components.alpha_ems_manager.economic import (
         _RUN_ABSORB,
         _RUN_DISCHARGE,
-        _RUN_IDLE,
         _resolved_run_state,
     )
+    from custom_components.alpha_ems_manager.economic_snapshot import _RUN_IDLE
 
     assert _resolved_run_state(_RUN_ABSORB, _RUN_DISCHARGE) == _RUN_IDLE
     assert _resolved_run_state(_RUN_ABSORB, _RUN_DISCHARGE) != _RUN_DISCHARGE
@@ -1822,7 +1824,7 @@ def test_keying_the_execution_target_on_a_horizon_index_is_caught() -> None:
     hashing the index -- would give them different ones and make a future Stage B
     abandon its own dispatch every fifteen minutes.
     """
-    from custom_components.alpha_ems_manager.economic import execution_target
+    from custom_components.alpha_ems_manager.economic_snapshot import execution_target
 
     opens = datetime(2026, 8, 22, 18, 30, tzinfo=UTC)
     closes = opens + timedelta(minutes=60)
@@ -1852,7 +1854,7 @@ def test_keying_the_execution_target_on_a_horizon_index_is_caught() -> None:
 
 def test_revision_churn_on_insignificant_noise_is_caught() -> None:
     """A revision that moved on floating-point drift would cause control jitter."""
-    from custom_components.alpha_ems_manager.economic import (
+    from custom_components.alpha_ems_manager.economic_snapshot import (
         execution_revision,
         execution_target,
     )
@@ -1888,7 +1890,7 @@ def test_using_the_grid_target_as_a_battery_setpoint_is_caught() -> None:
     The contract keeps them in separate, separately named fields, and the grid
     field is absent entirely unless the meter is what the plan aims at.
     """
-    from custom_components.alpha_ems_manager.economic import execution_target
+    from custom_components.alpha_ems_manager.economic_snapshot import execution_target
 
     opens = datetime(2026, 8, 22, 18, 30, tzinfo=UTC)
     exporting = execution_target(
@@ -1922,7 +1924,7 @@ def test_using_the_grid_target_as_a_battery_setpoint_is_caught() -> None:
 
 def test_a_missing_staleness_stamp_is_caught() -> None:
     """Every target carries the instant beyond which it must not be trusted."""
-    from custom_components.alpha_ems_manager.economic import execution_target
+    from custom_components.alpha_ems_manager.economic_snapshot import execution_target
 
     opens = datetime(2026, 8, 22, 18, 30, tzinfo=UTC)
     target = execution_target(
@@ -1948,7 +1950,7 @@ def _target_run(
     action=ECONOMIC_ACTION_CHARGE,
 ):
     """Return one run for the execution-contract mutations."""
-    from custom_components.alpha_ems_manager.economic import EconomicRun
+    from custom_components.alpha_ems_manager.economic_snapshot import EconomicRun
 
     return EconomicRun(
         action=action,

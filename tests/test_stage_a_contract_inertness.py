@@ -25,7 +25,7 @@ from custom_components.alpha_ems_manager.const import (
     ECONOMIC_ACTION_CHARGE,
     ECONOMIC_BLOCKED_EXECUTION_UNAVAILABLE,
 )
-from custom_components.alpha_ems_manager.economic import (
+from custom_components.alpha_ems_manager.economic_snapshot import (
     charge_window_balance,
     economic_as_dict,
 )

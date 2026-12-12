@@ -62,7 +62,7 @@ def test_the_action_entity_reads_the_current_run_and_nothing_further() -> None:
     import inspect
     import textwrap
 
-    from custom_components.alpha_ems_manager import economic as module
+    from custom_components.alpha_ems_manager import economic_snapshot as module
 
     source = textwrap.dedent(
         inspect.getsource(module.EconomicOutcome.current_action.fget)
@@ -169,7 +169,7 @@ def test_the_upcoming_run_starts_strictly_after_the_head() -> None:
     import inspect
     import textwrap
 
-    from custom_components.alpha_ems_manager import economic as module
+    from custom_components.alpha_ems_manager import economic_snapshot as module
 
     upcoming = textwrap.dedent(inspect.getsource(module.EconomicPlan.upcoming_run.fget))
     assert "run.start_index > head" in upcoming

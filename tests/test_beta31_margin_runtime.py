@@ -31,7 +31,7 @@ from custom_components.alpha_ems_manager.const import (
     DOMAIN,
 )
 from custom_components.alpha_ems_manager.coordinator import SourceConfig
-from custom_components.alpha_ems_manager.economic import fingerprint_settings
+from custom_components.alpha_ems_manager.economic_snapshot import fingerprint_settings
 
 #: What the installation's UI shows, and therefore what the persisted options must
 #: carry if the form was saved.

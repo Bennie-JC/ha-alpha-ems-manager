@@ -30,7 +30,7 @@ from custom_components.alpha_ems_manager.const import (
     RETENTION_GATE_AUTHORISED,
     RETENTION_GATE_NOT_A_CHARGE,
 )
-from custom_components.alpha_ems_manager.economic import (
+from custom_components.alpha_ems_manager.economic_snapshot import (
     RetentionGate,
     purchase_purpose,
     quarter_schedule_for,

@@ -25,12 +25,14 @@ from custom_components.alpha_ems_manager.const import (
     MAX_ECONOMIC_RUNS_REPORTED,
 )
 from custom_components.alpha_ems_manager.economic import (
-    IntervalPrice,
     build_horizon,
     build_outcome,
     build_physics_table,
-    economic_as_dict,
     select_bucket_kwh,
+)
+from custom_components.alpha_ems_manager.economic_snapshot import (
+    IntervalPrice,
+    economic_as_dict,
 )
 from custom_components.alpha_ems_manager.simulation import IntervalDemand
 

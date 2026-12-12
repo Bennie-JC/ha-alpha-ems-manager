@@ -43,10 +43,8 @@ from custom_components.alpha_ems_manager.const import (
     HEADROOM_REASONS,
     HEADROOM_RULE,
 )
-from custom_components.alpha_ems_manager.economic import (
-    RetentionGate,
-    edge_creditable_energy_kwh,
-)
+from custom_components.alpha_ems_manager.economic import edge_creditable_energy_kwh
+from custom_components.alpha_ems_manager.economic_snapshot import RetentionGate
 
 from .beta34_shape import LIMITS, load_29aug, price_29aug
 from .solve_cache import cached_solve_at
@@ -453,7 +451,9 @@ def _published_rows(*, ceiling: float | None):
     """Return the real published rows for a curve that pays to the top."""
     from datetime import timedelta
 
-    from custom_components.alpha_ems_manager.economic import quarter_schedule_for
+    from custom_components.alpha_ems_manager.economic_snapshot import (
+        quarter_schedule_for,
+    )
 
     from .test_beta40_safety_buy_unchanged import BASE, Interval
 
@@ -508,7 +508,9 @@ def test_the_clamp_never_raises_a_bound_the_economics_set_lower() -> None:
     """
     from datetime import timedelta
 
-    from custom_components.alpha_ems_manager.economic import quarter_schedule_for
+    from custom_components.alpha_ems_manager.economic_snapshot import (
+        quarter_schedule_for,
+    )
 
     from .test_beta40_safety_buy_unchanged import BASE, Interval
 

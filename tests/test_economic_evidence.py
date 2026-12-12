@@ -39,7 +39,7 @@ from custom_components.alpha_ems_manager.const import (
     ECONOMIC_UNAVAILABLE_HORIZON_EMPTY,
     FORECAST_STORAGE_MINOR_VERSION,
 )
-from custom_components.alpha_ems_manager.economic import (
+from custom_components.alpha_ems_manager.economic_snapshot import (
     EconomicSnapshot,
     build_economic_snapshot,
     fingerprint_economic,

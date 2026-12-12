@@ -260,7 +260,7 @@ def test_both_endpoints_are_published_with_their_basis_named() -> None:
     *Mutation: drop ``end_energy_basis`` or ``planned_end_energy_dc_kwh`` and this
     fails.*
     """
-    from custom_components.alpha_ems_manager.economic import economic_as_dict
+    from custom_components.alpha_ems_manager.economic_snapshot import economic_as_dict
 
     report = economic_as_dict(
         solve_at(**SHAPES["zero_pv"]).outcome, execution_blocked_reason="none"
@@ -294,7 +294,7 @@ def test_the_capability_plan_publishes_the_same_distinction() -> None:
     energy is doubly non-binding -- a projection of a plan that is itself a
     counterfactual -- and it was published with no basis at all.
     """
-    from custom_components.alpha_ems_manager.economic import economic_as_dict
+    from custom_components.alpha_ems_manager.economic_snapshot import economic_as_dict
 
     totals = economic_as_dict(
         solve_at(**SHAPES["zero_pv"]).outcome, execution_blocked_reason="none"

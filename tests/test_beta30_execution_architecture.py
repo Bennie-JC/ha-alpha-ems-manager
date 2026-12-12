@@ -474,7 +474,9 @@ async def test_the_tick_refuses_a_sub_resolution_objective_as_a_backstop(
 
 def test_stage_a_marks_a_tiny_export_row_non_executable() -> None:
     """The economics decide it, because "is this run worth forming" is economic."""
-    from custom_components.alpha_ems_manager.economic import quarter_schedule_for
+    from custom_components.alpha_ems_manager.economic_snapshot import (
+        quarter_schedule_for,
+    )
 
     class Interval:
         def __init__(self, index: int, export: float) -> None:

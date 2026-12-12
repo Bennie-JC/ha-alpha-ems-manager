@@ -33,7 +33,7 @@ from custom_components.alpha_ems_manager.const import (
     SURVIVAL_WINDOW_ACTIONABLE_PREFIX,
     SURVIVAL_WINDOW_PLAN_CAMPAIGN,
 )
-from custom_components.alpha_ems_manager.economic import survival_window_end
+from custom_components.alpha_ems_manager.economic_snapshot import survival_window_end
 
 from .beta34_shape import CAPACITY, solve_at
 

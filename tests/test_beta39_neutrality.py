@@ -456,7 +456,7 @@ def test_the_no_battery_property_is_arithmetic_on_fields_already_there() -> None
     forecast could differ from the one published beside it. Pinned on the source
     because it is the property that makes the release free.
     """
-    from custom_components.alpha_ems_manager.economic import EconomicInterval
+    from custom_components.alpha_ems_manager.economic_snapshot import EconomicInterval
 
     for name in ("no_battery_import_kwh", "avoided_import_no_battery_kwh"):
         source = inspect.getsource(getattr(EconomicInterval, name).fget)

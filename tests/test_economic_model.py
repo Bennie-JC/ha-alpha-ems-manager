@@ -50,14 +50,16 @@ from custom_components.alpha_ems_manager.const import (
     ECONOMIC_UNAVAILABLE_HORIZON_EMPTY,
 )
 from custom_components.alpha_ems_manager.economic import (
-    EconomicHorizon,
-    EconomicPlan,
-    IntervalPrice,
     PhysicsTable,
     build_horizon,
     build_physics_table,
     hold_cost,
     solve,
+)
+from custom_components.alpha_ems_manager.economic_snapshot import (
+    EconomicHorizon,
+    EconomicPlan,
+    IntervalPrice,
 )
 from custom_components.alpha_ems_manager.simulation import IntervalDemand
 
@@ -996,7 +998,7 @@ def test_the_published_energy_is_the_flow_the_action_controls(
     load; a curtailment is production declined. Reporting one figure for all of
     them would be wrong for three.
     """
-    from custom_components.alpha_ems_manager.economic import EconomicRun
+    from custom_components.alpha_ems_manager.economic_snapshot import EconomicRun
 
     run = EconomicRun(
         action=action,
@@ -1020,7 +1022,7 @@ def test_the_published_energy_is_the_flow_the_action_controls(
 
 def test_a_hold_reports_a_known_zero_rather_than_an_unknown() -> None:
     """``hold`` is 0.0 kWh, which is a fact, not a missing value."""
-    from custom_components.alpha_ems_manager.economic import EconomicRun
+    from custom_components.alpha_ems_manager.economic_snapshot import EconomicRun
 
     run = EconomicRun(
         action=ECONOMIC_ACTION_HOLD,

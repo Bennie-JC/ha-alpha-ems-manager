@@ -43,7 +43,7 @@ from custom_components.alpha_ems_manager.const import (
     STORED_VALUE_UNDEFINED_TOP_BUCKET,
     STORED_VALUE_UNDEFINED_VIOLATION,
 )
-from custom_components.alpha_ems_manager.economic import (
+from custom_components.alpha_ems_manager.economic_snapshot import (
     bucket_at_or_below_kwh,
     economic_value_summary,
 )

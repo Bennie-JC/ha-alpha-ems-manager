@@ -34,7 +34,7 @@ from custom_components.alpha_ems_manager.const import (
     TERMINAL_VALUE_BASIS_DEMAND_BOUNDED,
     TERMINAL_VALUE_BASIS_FLAT_EDGE,
 )
-from custom_components.alpha_ems_manager.economic import TerminalValue
+from custom_components.alpha_ems_manager.economic_snapshot import TerminalValue
 
 from .beta34_shape import solve_at
 

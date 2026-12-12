@@ -48,11 +48,11 @@ from custom_components.alpha_ems_manager.const import (
 )
 from custom_components.alpha_ems_manager.coordinator import plan_projection
 from custom_components.alpha_ems_manager.economic import (
-    EconomicInterval,
     floor_reached_index,
     interval_end_energy_dc_kwh,
     start_energy_at_index,
 )
+from custom_components.alpha_ems_manager.economic_snapshot import EconomicInterval
 from custom_components.alpha_ems_manager.ems_plan_view import iso_utc
 
 from .conftest import FakeFrank

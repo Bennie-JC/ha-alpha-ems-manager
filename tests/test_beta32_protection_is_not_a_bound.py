@@ -192,7 +192,7 @@ def test_a_large_measured_error_with_no_bridge_buys_nothing() -> None:
     hold, and no protection quantity in this release is allowed to create that
     condition.
     """
-    from custom_components.alpha_ems_manager.economic import ForecastRisk
+    from custom_components.alpha_ems_manager.economic_snapshot import ForecastRisk
 
     alarming = ForecastRisk(mae_kwh=1.0, bias_kwh=-0.5)
     plain = solve_shape(load_fn=flat(0.3), price_fn=_priced, n=48, stored=20.0)

@@ -634,7 +634,7 @@ def _economic_args(coordinator, today, tz):
 def test_economic_prices_unchanged_without_options(sealable) -> None:
     from homeassistant.util import dt as dt_util
 
-    from custom_components.alpha_ems_manager.economic import IntervalPrice
+    from custom_components.alpha_ems_manager.economic_snapshot import IntervalPrice
     from custom_components.alpha_ems_manager.storage import interval_start_utc
 
     coordinator, _plan, _yesterday, today = sealable
@@ -665,7 +665,7 @@ def test_economic_prices_unchanged_without_options(sealable) -> None:
 def test_economic_prices_use_adapter_and_keep_holes(sealable) -> None:
     from homeassistant.util import dt as dt_util
 
-    from custom_components.alpha_ems_manager.economic import IntervalPrice
+    from custom_components.alpha_ems_manager.economic_snapshot import IntervalPrice
 
     coordinator, _plan, _yesterday, today = sealable
     _with_options(coordinator)

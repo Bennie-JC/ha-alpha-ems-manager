@@ -41,11 +41,11 @@ from custom_components.alpha_ems_manager.const import (
     UNCERTAINTY_BINDING_CAP,
     UNCERTAINTY_CAP_FRACTION,
 )
-from custom_components.alpha_ems_manager.economic import (
+from custom_components.alpha_ems_manager.economic import edge_creditable_energy_kwh
+from custom_components.alpha_ems_manager.economic_snapshot import (
     IntervalPrice,
     actionable_intervals,
     classify_purchase,
-    edge_creditable_energy_kwh,
     edge_value_eur_per_kwh,
     future_spread_for,
 )
@@ -715,7 +715,7 @@ def test_the_new_architecture_beats_the_old_one_on_the_reference_shape() -> None
 
 def test_a_purchase_explains_itself() -> None:
     """Every grid charge answers why now, why this much, and why not wait."""
-    from custom_components.alpha_ems_manager.economic import classify_purchase
+    from custom_components.alpha_ems_manager.economic_snapshot import classify_purchase
 
     decision = decide(
         start_soc=25.0,
@@ -957,7 +957,7 @@ def test_a_run_with_no_price_can_claim_no_spread() -> None:
 
 def test_an_underivable_figure_is_null_rather_than_guessed() -> None:
     """The difference from ``safety_buy``, which always had an answer."""
-    from custom_components.alpha_ems_manager.economic import classify_purchase
+    from custom_components.alpha_ems_manager.economic_snapshot import classify_purchase
 
     class _Run:
         action = "charge"

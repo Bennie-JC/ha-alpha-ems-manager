@@ -26,11 +26,11 @@ from __future__ import annotations
 import pytest
 
 from custom_components.alpha_ems_manager.economic import (
-    IntervalPrice,
     _safety_buy_attribution,
     _safety_buy_runs,
     solve,
 )
+from custom_components.alpha_ems_manager.economic_snapshot import IntervalPrice
 from custom_components.alpha_ems_manager.simulation import IntervalDemand
 
 from .test_economic_model import (

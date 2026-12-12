@@ -49,7 +49,7 @@ from custom_components.alpha_ems_manager.const import (
     ECONOMIC_DIRECTION_CHARGE,
     EXECUTION_INTENT_GRID_CHARGE,
 )
-from custom_components.alpha_ems_manager.economic import (
+from custom_components.alpha_ems_manager.economic_snapshot import (
     EconomicRun,
     execution_target,
     purchase_purpose,

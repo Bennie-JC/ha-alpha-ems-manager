@@ -34,12 +34,12 @@ from custom_components.alpha_ems_manager.const import (
     ECONOMIC_ACTION_EXPORT,
 )
 from custom_components.alpha_ems_manager.economic import (
-    IntervalPrice,
     build_outcome,
     build_physics_table,
     select_bucket_kwh,
     solve,
 )
+from custom_components.alpha_ems_manager.economic_snapshot import IntervalPrice
 from custom_components.alpha_ems_manager.simulation import IntervalDemand
 
 from .test_economic_model import (

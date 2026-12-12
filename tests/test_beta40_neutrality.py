@@ -44,7 +44,7 @@ from datetime import timedelta
 import pytest
 
 from custom_components.alpha_ems_manager.const import EXECUTION_INTENT_GRID_CHARGE
-from custom_components.alpha_ems_manager.economic import (
+from custom_components.alpha_ems_manager.economic_snapshot import (
     RetentionGate,
     quarter_schedule_for,
 )

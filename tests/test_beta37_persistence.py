@@ -32,7 +32,7 @@ from custom_components.alpha_ems_manager.const import (
     STORAGE_MINOR_VERSION,
     STORAGE_VERSION,
 )
-from custom_components.alpha_ems_manager.economic import (
+from custom_components.alpha_ems_manager.economic_snapshot import (
     EconomicSnapshot,
     build_economic_snapshot,
     economic_value_summary,

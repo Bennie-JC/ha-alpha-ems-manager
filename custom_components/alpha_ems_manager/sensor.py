@@ -165,10 +165,7 @@ from .const import (
     SENSOR_SOLAR_POWER,
 )
 from .coordinator import AlphaEmsCoordinator, grid_purchase_blocks
-from .economic import (
-    IMPLEMENTED_ACTIONS,
-    EconomicOutcome,
-)
+from .economic_snapshot import IMPLEMENTED_ACTIONS, EconomicOutcome
 from .ems.execution.translate import (
     ACTION_CHARGE,
     ACTION_CURTAIL,

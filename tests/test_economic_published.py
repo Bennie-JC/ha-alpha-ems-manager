@@ -33,7 +33,7 @@ from custom_components.alpha_ems_manager.const import (
 from custom_components.alpha_ems_manager.diagnostics import (
     async_get_config_entry_diagnostics,
 )
-from custom_components.alpha_ems_manager.economic import TERMINAL_BASIS
+from custom_components.alpha_ems_manager.economic_snapshot import TERMINAL_BASIS
 
 from .conftest import FakeFrank
 from .forecast_helpers import NORMAL, history_before, local, refresh_at, seed

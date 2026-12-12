@@ -33,7 +33,7 @@ from custom_components.alpha_ems_manager.const import (
     ECONOMIC_ACTION_CHARGE,
     ECONOMIC_ACTION_EXPORT,
 )
-from custom_components.alpha_ems_manager.economic import TerminalValue
+from custom_components.alpha_ems_manager.economic_snapshot import TerminalValue
 
 from .beta34_shape import LIMITS, solve_at
 
@@ -302,7 +302,7 @@ def test_an_unknown_price_is_never_treated_as_a_cheap_one() -> None:
     problem at all. Proved by shortening the known series and requiring the plan
     to end with it.
     """
-    from custom_components.alpha_ems_manager.economic import IntervalPrice
+    from custom_components.alpha_ems_manager.economic_snapshot import IntervalPrice
 
     full = solved()
     assert full.horizon.intervals == END - HEAD

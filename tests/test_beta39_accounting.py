@@ -678,7 +678,9 @@ def test_the_marginal_shortcut_is_not_the_position_value() -> None:
     Measured on a solved horizon rather than argued, and the discrepancy is a
     material fraction rather than a rounding difference.
     """
-    from custom_components.alpha_ems_manager.economic import economic_value_summary
+    from custom_components.alpha_ems_manager.economic_snapshot import (
+        economic_value_summary,
+    )
 
     outcome = _solve("sell")
     summary = economic_value_summary(outcome, today_interval_count=96)

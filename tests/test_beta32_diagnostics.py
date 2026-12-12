@@ -26,7 +26,10 @@ from custom_components.alpha_ems_manager.const import (
     ECONOMIC_DIRECTION_CHARGE,
     ECONOMIC_DIRECTION_DISCHARGE,
 )
-from custom_components.alpha_ems_manager.economic import ForecastRisk, economic_as_dict
+from custom_components.alpha_ems_manager.economic_snapshot import (
+    ForecastRisk,
+    economic_as_dict,
+)
 
 from .beta32_harness import FLOOR, LIMITS, live_shape
 from .test_beta32_export_gate import MEASURED

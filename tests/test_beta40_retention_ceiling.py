@@ -38,7 +38,7 @@ from custom_components.alpha_ems_manager.dispatch import (
     QuarterProgress,
     decide_charge,
 )
-from custom_components.alpha_ems_manager.economic import RetentionGate
+from custom_components.alpha_ems_manager.economic_snapshot import RetentionGate
 
 from .beta34_shape import solve_at
 from .beta40_trace import (
@@ -389,7 +389,9 @@ def test_an_authorised_row_publishes_its_ceiling() -> None:
     from datetime import timedelta
 
     from custom_components.alpha_ems_manager.const import EXECUTION_INTENT_GRID_CHARGE
-    from custom_components.alpha_ems_manager.economic import quarter_schedule_for
+    from custom_components.alpha_ems_manager.economic_snapshot import (
+        quarter_schedule_for,
+    )
 
     from .forecast_helpers import NORMAL, local
     from .test_beta40_safety_buy_unchanged import Interval
@@ -419,7 +421,9 @@ def test_a_refused_row_publishes_no_ceiling() -> None:
     from datetime import timedelta
 
     from custom_components.alpha_ems_manager.const import EXECUTION_INTENT_GRID_CHARGE
-    from custom_components.alpha_ems_manager.economic import quarter_schedule_for
+    from custom_components.alpha_ems_manager.economic_snapshot import (
+        quarter_schedule_for,
+    )
 
     from .forecast_helpers import NORMAL, local
     from .test_beta40_safety_buy_unchanged import Interval

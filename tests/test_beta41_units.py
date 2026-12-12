@@ -24,7 +24,6 @@ from custom_components.alpha_ems_manager.const import (
     TERMINAL_WINDOW_CLOCK_MATCHED,
 )
 from custom_components.alpha_ems_manager.economic import (
-    IntervalPrice,
     _ambient_carry_steps,
     _carry_compelled_forward,
     _coverage_runs,
@@ -32,6 +31,7 @@ from custom_components.alpha_ems_manager.economic import (
     _physical_energy_kwh,
     post_horizon_window,
 )
+from custom_components.alpha_ems_manager.economic_snapshot import IntervalPrice
 from custom_components.alpha_ems_manager.simulation import IntervalDemand
 
 BUCKET = 0.2635230352303523
