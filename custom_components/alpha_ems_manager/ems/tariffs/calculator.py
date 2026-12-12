@@ -31,12 +31,19 @@ class QuarterTariff:
     feed_in_fixed_month_eur: float
 
 
+# Kinds that are added as EUR/kWh; a fraction unit would be silently wrong.
+_PER_KWH_ONLY = ("feed_in_markup", "feed_in_bonus")
+
+
 def _sum(profile: Profile, kind: str, *, confirmed_only: bool = True) -> float:
-    return sum(
-        c.value
-        for c in profile.components
-        if c.kind == kind and (c.confirmed or not confirmed_only)
-    )
+    total = 0.0
+    for c in profile.components:
+        if c.kind != kind or not (c.confirmed or not confirmed_only):
+            continue
+        if kind in _PER_KWH_ONLY and c.unit != "eur_per_kwh":
+            raise ValueError(f"unsupported unit {c.unit!r} for {kind}")
+        total += c.value
+    return total
 
 
 def _markup_excl_vat(profile: Profile, vat: float) -> float:
@@ -92,6 +99,11 @@ def supplier_quarter_tariffs(
     export_floor: float | None = None,
 ) -> list[QuarterTariff | None]:
     """Return one ``QuarterTariff`` per quarter, ``None`` without a profile.
+
+    A confirmed ``feed_in_markup`` or ``feed_in_bonus`` whose unit is not
+    ``eur_per_kwh`` raises ``ValueError`` (unconfirmed ones are skipped first).
+    This includes the confirmed Zonneplan ``fraction`` bonus of the bundled
+    registry; fraction pricing lives in the comparison simulator.
 
     ``starts`` are aware datetimes (UTC); each is converted to ``tz`` to pick
     the profile by local date, so a profile change at local midnight switches

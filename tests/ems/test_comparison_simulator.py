@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 
 import pytest
@@ -322,3 +323,43 @@ def test_unset_energy_tax_is_never_priced_as_zero() -> None:
     c = by_name(r)["energy_tax"]
     assert c.status == UNCONFIRMED
     assert c.low == c.high == pytest.approx(-3500 * 0.04 * 1.21)
+
+
+def _unit_comp(kind, value, unit, **kw):
+    return replace(comp(kind, value, incl=False, **kw), unit=unit)
+
+
+def test_fraction_bonus_is_a_share_of_export_market_value() -> None:
+    export_market = sum(e * m for e, m in zip(EXPORT, MARKET, strict=True))
+    prof = profile(_unit_comp("feed_in_bonus", 0.1, "fraction"))
+    c = by_name(run(prof))["feed_in_bonus"]
+    assert c.low == c.high == pytest.approx(0.1 * export_market)
+    assert c.status == "confirmed"
+
+
+def test_fraction_markup_uses_the_same_base() -> None:
+    export_market = sum(e * m for e, m in zip(EXPORT, MARKET, strict=True))
+    prof = profile(_unit_comp("feed_in_markup", 0.5, "fraction_of_supply_tariff"))
+    c = by_name(run(prof))["feed_in_markup"]
+    assert c.low == c.high == pytest.approx(0.5 * export_market)
+
+
+def test_unconfirmed_fraction_bonus_spans_zero_to_amount() -> None:
+    prof = profile(_unit_comp("feed_in_bonus", 0.1, "fraction", confirmed=False))
+    c = by_name(run(prof))["feed_in_bonus"]
+    assert c.low == 0.0 and c.high > 0.0 and c.status == "unconfirmed"
+
+
+def test_fraction_bonus_excluded_by_double_tax_overlap() -> None:
+    prof = profile(
+        _unit_comp("feed_in_bonus", 0.1, "fraction", condition="app"),
+        double_tax="yes",
+    )
+    c = by_name(run(prof, overlapping_conditions={"app"}))["feed_in_bonus"]
+    assert (c.low, c.high, c.status) == (0.0, 0.0, "excluded")
+
+
+def test_other_units_keep_eur_per_kwh_behaviour() -> None:
+    prof = profile(_unit_comp("feed_in_bonus", 0.02, "eur_per_kwh"))
+    c = by_name(run(prof))["feed_in_bonus"]
+    assert c.low == pytest.approx(sum(EXPORT) * 0.02 * (1 + VAT))

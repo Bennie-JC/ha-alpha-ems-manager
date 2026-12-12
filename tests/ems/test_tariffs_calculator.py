@@ -122,6 +122,37 @@ def test_bonus_only_when_confirmed():
     assert calc(unconf, [0.1], starts)[0].net_feed_in == pytest.approx(0.10)
 
 
+def _unit(kind, unit, **kw):
+    return {**comp(kind, 0.1, **kw), "unit": unit}
+
+
+def test_confirmed_fraction_bonus_is_refused():
+    starts = day_starts(date(2026, 6, 1))[:1]
+    reg = registry(profile([_unit("feed_in_bonus", "fraction")]))
+    with pytest.raises(ValueError, match="'fraction'"):
+        calc(reg, [0.1], starts)
+
+
+def test_confirmed_fraction_markup_is_refused():
+    starts = day_starts(date(2026, 6, 1))[:1]
+    reg = registry(profile([_unit("feed_in_markup", "fraction_of_supply_tariff")]))
+    with pytest.raises(ValueError, match="fraction_of_supply_tariff"):
+        calc(reg, [0.1], starts)
+
+
+def test_unconfirmed_fraction_components_contribute_nothing():
+    starts = day_starts(date(2026, 6, 1))[:1]
+    reg = registry(
+        profile(
+            [
+                _unit("feed_in_bonus", "fraction", confirmed=False),
+                _unit("feed_in_markup", "fraction_of_supply_tariff", confirmed=False),
+            ]
+        )
+    )
+    assert calc(reg, [0.1], starts)[0].net_feed_in == pytest.approx(0.10)
+
+
 def test_fixed_fees_kept_out_of_per_kwh():
     comps = [
         comp("fixed_monthly", 5.0),
