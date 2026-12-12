@@ -189,6 +189,12 @@ jobs:
           echo "files=$files" >> "$GITHUB_OUTPUT"
 
       - name: Run this shard
+        env:
+          # Lighter coverage core (Python 3.12+, line coverage only): measured on a
+          # five-file sample as ~40% test-time overhead against ~120% for the
+          # default tracer. Statement counts can differ slightly from the default
+          # core; the report is for finding untested code, not an exact figure.
+          COVERAGE_CORE: sysmon
         # **Pinned rather than `-n auto`.** The runner reports four CPUs, so `auto`
         # already resolved to four -- but a value that follows the runner's size is a
         # value that changes without a commit, and the timing artifacts this job
@@ -209,6 +215,7 @@ jobs:
         # no selection and no assertion moves.
         run: |
           python -m pytest -q -n 4 --maxschedchunk=1 \
+            --cov --cov-report= \
             --junitxml=junit-${{ matrix.shard }}.xml \
             --durations=25 \
             ${{ steps.select.outputs.files }}
@@ -221,6 +228,81 @@ jobs:
         with:
           name: timings-shard-${{ matrix.shard }}
           path: junit-${{ matrix.shard }}.xml
+          if-no-files-found: warn
+
+      - name: Upload coverage data
+        # Report only (see the coverage-report job): measured in the run above, no
+        # second test run. pytest-cov merges the xdist workers' `.coverage.*` files
+        # into one `.coverage`; it is copied to a visible name so the artifact
+        # upload (which skips hidden files) keeps it. Never a gate.
+        if: always()
+        continue-on-error: true
+        run: |
+          if [ -f .coverage ]; then
+            cp .coverage coverage-data-${{ matrix.shard }}
+          else
+            echo "no coverage data for shard ${{ matrix.shard }}"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
+        with:
+          name: coverage-data-shard-${{ matrix.shard }}
+          path: coverage-data-${{ matrix.shard }}
+          if-no-files-found: warn
+
+  coverage-report:
+    # Report only. Not a required check, no fail-under: it combines the shards'
+    # coverage data into one per-module / per-file report (lowest first). Any
+    # trouble here (missing artifacts, runner, download) must never block a merge,
+    # hence continue-on-error on the job and on its steps.
+    name: Coverage report
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
+    # Same image as the shards (digest-pinned): the pool runners have no usable
+    # pip setup of their own.
+    container: python:3.13-bookworm@sha256:24350ce1cdf71fde4eb3d42047cb2e822b461d9ec32308138e0fec7d450c4135
+    timeout-minutes: 15
+    continue-on-error: true
+    needs: [test]
+    if: ${{ always() && needs.test.result != 'skipped' }}
+    env:
+      PIP_CACHE_DIR: /github/home/.cache/pip
+    steps:
+      - uses: actions/checkout@v5
+      - name: Trust the checkout inside the container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/cache@v4
+        with:
+          path: /github/home/.cache/pip
+          key: pip-${{ runner.os }}-py3.13-bookworm-${{ hashFiles('requirements-test.txt') }}
+          restore-keys: |
+            pip-${{ runner.os }}-py3.13-bookworm-
+      - name: Install coverage
+        run: pip install "$(grep -E '^coverage==' requirements-test.txt)"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-data-shard-*
+          path: coverage-in
+      - name: Combine the shards and write the report
+        run: |
+          mkdir -p coverage-out
+          files=$(find coverage-in -type f -name 'coverage-data-*' | sort)
+          if [ -z "$files" ]; then
+            echo "No coverage data was uploaded by the shards." | tee coverage-out/coverage.md >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # shellcheck disable=SC2086
+          python -m coverage combine --keep --data-file=coverage-out/.coverage $files
+          python scripts/coverage_report.py --data-file=coverage-out/.coverage \
+            --xml=coverage-out/coverage.xml > coverage-out/coverage.md
+          cat coverage-out/coverage.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-report
+          path: |
+            coverage-out/coverage.xml
+            coverage-out/coverage.md
           if-no-files-found: warn
 
   hassfest:

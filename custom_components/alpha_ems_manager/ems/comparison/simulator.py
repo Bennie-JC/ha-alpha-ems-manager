@@ -25,6 +25,7 @@ from __future__ import annotations
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
+from typing import Any
 
 from ..tariffs.registry import Component, Profile
 from ..tariffs.rules import (
@@ -150,6 +151,7 @@ def simulate_annual_cost(
     overlapping_conditions: Collection[str] = frozenset(),
     energy_tax_alt_eur_kwh: float | None = None,
     rule_set: RuleSet = DUTCH_RULES,
+    quarter_dates: Sequence[date] | None = None,
 ) -> SimulationResult:
     """Return the annual net result of ``profile`` for the given quarter flows.
 
@@ -162,9 +164,18 @@ def simulate_annual_cost(
     ``unknown`` both outcomes form a range. Bonuses whose condition is in
     ``overlapping_conditions`` cover the same effect and are excluded when the
     correction counts. ``energy_tax_alt_eur_kwh`` is the other energy tax
-    value for the range while the rule is unconfirmed.
+    value for the range while the rule is unconfirmed. ``quarter_dates`` holds
+    the local date per quarter: only quarters before ``rule_set.netting_ends``
+    net, so a series that crosses the end date nets its earlier quarters and
+    the ``netting_credit`` component is left out when none qualifies. The
+    netting fraction of a partly netted year is computed over the netted
+    quarters only. Without ``quarter_dates`` the whole series follows
+    ``local_date``.
     """
-    if len({len(market), len(import_kwh), len(export_kwh), len(years)}) > 1:
+    lengths = {len(market), len(import_kwh), len(export_kwh), len(years)}
+    if quarter_dates is not None:
+        lengths.add(len(quarter_dates))
+    if len(lengths) > 1:
         raise ValueError("all input sequences must have the same length")
     vat_rule = rule_set.vat
     if vat_rule.value is None:
@@ -239,7 +250,11 @@ def simulate_annual_cost(
         profile_comps = _build(profile, double_tax=profile.battery_double_tax, **kwargs)  # type: ignore[arg-type]
     comps.extend(profile_comps)
 
-    if netting_active_at(local_date, rule_set):
+    if quarter_dates is None:
+        keep = [True] * len(market) if netting_active_at(local_date, rule_set) else []
+    else:
+        keep = [d < rule_set.netting_ends for d in quarter_dates]
+    if any(keep):
         confirmed = [
             c for c in profile.components if _is_confirmed(c, confirmed_conditions)
         ]
@@ -253,8 +268,16 @@ def simulate_annual_cost(
         feed = _sum_kind("feed_in_markup") - _sum_kind("feed_in_fee_per_kwh")
         import_price = [(m + tax) * (1.0 + vat) + markup for m in market]
         export_price = [m + feed for m in market]
+
+        def _masked(seq: Sequence[Any]) -> list[Any]:
+            return [v for v, k in zip(seq, keep, strict=True) if k]
+
         credit = netting_credit(
-            years, import_kwh, export_kwh, import_price, export_price
+            _masked(years),
+            _masked(import_kwh),
+            _masked(export_kwh),
+            _masked(import_price),
+            _masked(export_price),
         )
         comps.append(ComponentResult("netting_credit", credit, credit, CONFIRMED, None))
 
