@@ -13167,6 +13167,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for interval, b, s in zip(placed, priced_buy, priced_sell, strict=True):
                 buy[interval.index] = b
                 sell[interval.index] = s
+            self._fill_price_holes_from_store(day, buy, sell)
             return buy, sell, PRICE_BASIS_LIVE_FORECAST
 
         snapshot = self.history.latest_price_snapshot(day)
@@ -13176,7 +13177,37 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         stored_sell = list(snapshot.export_price[:count])
         stored_buy += [None] * (count - len(stored_buy))
         stored_sell += [None] * (count - len(stored_sell))
+        self._fill_price_holes_from_store(day, stored_buy, stored_sell)
         return stored_buy, stored_sell, PRICE_BASIS_STORED_SNAPSHOT
+
+    def _fill_price_holes_from_store(
+        self, day: date, buy: list[float | None], sell: list[float | None]
+    ) -> None:
+        """Fill ``None`` slots in place from the persisted own price store.
+
+        Read only, and only the gaps: a slot another source already priced is never
+        overwritten, and a quarter the store lacks stays ``None`` so the seal check
+        still refuses with ``price_hole``. Stored values are the day's published
+        final prices (the same reading as :meth:`_own_price_forecast`, no adjustment
+        or VAT), so history is never re-priced under today's options and the basis
+        label of the day is unchanged.
+        """
+        if self.price_store is None or all(
+            b is not None and s is not None for b, s in zip(buy, sell, strict=True)
+        ):
+            return
+        stored = self.price_store.get_day(day)
+        if stored is None:
+            return
+        index_of = self._price_index_resolver(day, dt_util.get_default_time_zone())
+        for start, price in stored.prices:
+            index = index_of(start)
+            if index is None or index >= len(buy):
+                continue
+            if buy[index] is None:
+                buy[index] = price
+            if sell[index] is None:
+                sell[index] = price
 
     def _realized_series(
         self,
