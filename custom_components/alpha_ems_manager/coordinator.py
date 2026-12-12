@@ -8815,7 +8815,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Whether the last refresh left a plan that steers under ``steering``."""
         if self.last_update_success is not True:
             return False
-        if steering == STEERING_ALPHAESS_OWN:
+        if steering == STEERING_ALPHAESS_OWN or self.ems_live.own_mode_active:
             return True  # the vendor's own mode steers; no plan is needed
         started = self._owner_return_started_at
         refreshed = self.last_refresh_at
@@ -8823,7 +8823,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return False
         if steering == STEERING_EMS_LP and self._last_refresh_used_lp:
             return True
-        return self.battery_plan is not None  # legacy_dp, or the LP's DP fallback
+        return self.battery_plan is not None
 
     async def _async_complete_owner_return(self) -> None:
         """Replan on the live SoC, then hand the battery back to automatic."""

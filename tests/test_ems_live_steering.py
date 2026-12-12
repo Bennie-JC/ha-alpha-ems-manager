@@ -32,9 +32,6 @@ from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
 from custom_components.alpha_ems_manager.execution import admit_plan, parse_target
 from custom_components.alpha_ems_manager.safety import authorize_start
 
-#: The retired option value, spelled out for these tests.
-STEERING_LEGACY_DP = "legacy_dp"
-
 TZ = ZoneInfo("Europe/Amsterdam")
 NOW = datetime(2027, 1, 5, 10, 7, tzinfo=TZ)
 PKG = Path(coord_mod.__file__).parent
@@ -103,14 +100,11 @@ def _select(steering, outcome, legacy=LEGACY, selector=None, **kw):
     return selector, out
 
 
-def test_legacy_steering_publishes_the_legacy_targets_unchanged():
-    selector, out = _select(STEERING_LEGACY_DP, CHARGING)
-    assert out is LEGACY
-    assert repr(out) == repr(LEGACY)
-    assert selector.source == "dp"
+def test_own_steering_never_returns_the_legacy_targets():
     # Steering to the AlphaESS own mode admits nothing new (issue #52).
     selector, out = _select(STEERING_ALPHAESS_OWN, CHARGING)
     assert out == () and selector.own_mode_active
+    assert selector.source == "alphaess_own"
 
 
 def test_ok_lp_is_admitted_from_the_lp_rows():
@@ -146,10 +140,10 @@ def test_simultaneous_plan_is_rejected_and_nothing_is_published():
     selector, out = _select(
         STEERING_EMS_LP, outcome, revision=execution_revision, previous={}
     )
-    # the legacy result comes back unchanged: no LP row or target is published
-    assert out is LEGACY
+    # no LP row or target is published and the native mode takes over
+    assert out == () and selector.own_mode_active
     assert selector.reason == "lp_simultaneous_battery"
-    assert selector.source != "lp"
+    assert selector.source == "alphaess_own"
 
 
 def test_charge_target_marks_export_rows_not_executable():
@@ -170,15 +164,16 @@ def test_charge_target_marks_export_rows_not_executable():
     assert [r.executable for r in parsed.quarter_schedule] == [True, False, True]
 
 
-def test_dp_choice_and_errors_keep_the_legacy_targets():
+def test_failures_and_errors_go_to_the_native_mode_not_the_legacy_targets():
     failed = _outcome([_step(0, 0.5)], status="timeout")
     for outcome in (failed, None):
         selector, out = _select(STEERING_EMS_LP, outcome)
-        assert out is LEGACY and selector.source == "dp"
+        assert out == () and selector.source == "alphaess_own"
+        assert selector.own_mode_active
     with patch.object(ems_runner, "plan_to_quarter_rows", side_effect=ValueError):
         selector, out = _select(STEERING_EMS_LP, CHARGING)
-    assert out is LEGACY and selector.source == "dp"
-    assert selector.reason == "selector_error"
+    assert out == () and selector.source == "alphaess_own"
+    assert selector.own_mode_active and selector.reason == "selector_error"
 
 
 def test_rest_plan_without_any_row_publishes_no_dp_target():
@@ -259,10 +254,10 @@ def _coord(steering, outcome):
     return coord
 
 
-def test_coordinator_hook_legacy_does_not_even_plan():
-    coord = _coord(STEERING_LEGACY_DP, CHARGING)
+def test_coordinator_hook_own_steering_does_not_even_plan():
+    coord = _coord(STEERING_ALPHAESS_OWN, CHARGING)
     out = asyncio.run(coord._async_live_targets(LEGACY, NOW, MagicMock()))
-    assert out is LEGACY
+    assert out == () and coord.ems_live.own_mode_active
     coord.ems_shadow.async_run.assert_not_called()
     assert coord._lp_ran_this_refresh is False
 
@@ -273,10 +268,10 @@ def test_coordinator_hook_lp_and_failure_paths():
     assert out != LEGACY and out[0]["plan_source"] == "lp"
     assert coord.ems_live.source == "lp" and coord._lp_ran_this_refresh is True
     assert out[0]["reserve_floor_kwh"] == 1.0
-    # Exceptions anywhere (here: the config) keep the legacy targets.
+    # Exceptions anywhere (here: the config) hand over to the native mode.
     coord.config = None
     out = asyncio.run(coord._async_live_targets(LEGACY, NOW, MagicMock()))
-    assert out is LEGACY
+    assert out == () and coord.ems_live.own_mode_active
 
 
 @pytest.mark.parametrize("mode", [CONTROL_MODE_OFF, CONTROL_MODE_SHADOW])
@@ -457,7 +452,7 @@ def test_idle_refresh_drops_plan_when_stale():
     selector = ems_runner.LiveSelector()
     _at(selector, _solved_outcome(), 0)
     _, out = _at(selector, IDLE, 31)
-    assert out is LEGACY and selector.source == "dp"
+    assert out == () and selector.source == "alphaess_own"
 
 
 def test_error_does_not_extend_last_ok_plan():
@@ -465,7 +460,7 @@ def test_error_does_not_extend_last_ok_plan():
     _at(selector, _solved_outcome(), 0)
     _at(selector, _outcome([_step(0, 0.5)], "timeout"), 5)
     _, out = _at(selector, IDLE, 10)
-    assert out is LEGACY and selector.source == "dp"
+    assert out == () and selector.source == "alphaess_own"
 
 
 def _export_problem(export_price: float, evening_load: float = 0.0, soc0: float = 5.0):
@@ -647,7 +642,7 @@ def test_source_change_logs_one_info_line_with_reason(caplog):
     records = _info_records(caplog)
     assert len(records) == 1
     message = records[0].getMessage()
-    assert "lp -> dp" in message
+    assert "lp -> alphaess_own" in message
     assert f"reason={FallbackReason.LP_TIMEOUT.value}" in message
     assert "ok_streak=" in message
 
@@ -667,7 +662,7 @@ def test_first_select_does_not_log(caplog):
 
 
 def test_flip_on_exception_and_early_return_logs_once(caplog):
-    # Exception path: lp -> dp through the selector_error fallback.
+    # Exception path: lp -> alphaess_own through the selector_error fallback.
     selector, _ = _select(STEERING_EMS_LP, CHARGING)
     with (
         caplog.at_level("INFO", logger=ems_runner.__name__),
@@ -676,7 +671,7 @@ def test_flip_on_exception_and_early_return_logs_once(caplog):
         _select(STEERING_EMS_LP, CHARGING, selector=selector)
     records = _info_records(caplog)
     assert len(records) == 1
-    assert "lp -> dp" in records[0].getMessage()
+    assert "lp -> alphaess_own" in records[0].getMessage()
     assert "reason=selector_error" in records[0].getMessage()
     # Early return path: a steering switch to the AlphaESS own mode.
     caplog.clear()
