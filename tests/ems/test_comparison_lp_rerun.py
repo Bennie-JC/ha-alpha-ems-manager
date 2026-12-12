@@ -8,6 +8,9 @@ from datetime import date
 import pytest
 
 from custom_components.alpha_ems_manager.ems.assets.battery import BatterySpec
+from custom_components.alpha_ems_manager.ems.assets.boiler_buffer import (
+    BoilerBufferLoad,
+)
 from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
 from custom_components.alpha_ems_manager.ems.comparison import lp_rerun
 from custom_components.alpha_ems_manager.ems.comparison.lp_rerun import (
@@ -149,3 +152,50 @@ def test_last_window_may_be_shorter() -> None:
     assert res.windows == 3
     assert res.max_window_steps == 40
     assert len(res.steps) == DAY
+
+
+def _boiler(lo: int, hi: int) -> BoilerBufferLoad:
+    n = hi - lo
+    return BoilerBufferLoad(
+        steps=n,
+        step_hours=0.25,
+        power_max_kw=2.0,
+        volume_l=200.0,
+        t_min_c=40.0,
+        t_max_c=65.0,
+        start_temp_c=50.0,
+        loss_per_step=0.001,
+        t_amb_c=(15.0,) * n,
+        draw_kwh_th=(0.05,) * n,
+    )
+
+
+def test_flexible_load_factory_adds_cost_and_energy() -> None:
+    base = _run(days=2)
+    with_boiler = _run(days=2, load_factories=[_boiler])
+    assert with_boiler.status == "ok"
+    assert base.load_kwh == {}
+    assert with_boiler.load_kwh["boiler_buffer"] > 0
+    assert with_boiler.objective_eur >= base.objective_eur
+
+
+def test_load_factory_is_called_per_window() -> None:
+    calls: list[tuple[int, int]] = []
+
+    def factory(lo: int, hi: int) -> BoilerBufferLoad:
+        calls.append((lo, hi))
+        return _boiler(lo, hi)
+
+    _run(days=2, window_steps=48, load_factories=[factory])
+    assert calls == [(0, 48), (48, 96), (96, 144), (144, 192)]
+
+
+def test_unavailable_solver_calls_no_load_factory(monkeypatch) -> None:
+    monkeypatch.setattr(lp_rerun, "highspy_available", lambda: False)
+
+    def factory(lo, hi):
+        raise AssertionError("factory must not be called")
+
+    res = _run(days=1, load_factories=[factory])
+    assert res.status == "unavailable"
+    assert res.load_kwh == {}
