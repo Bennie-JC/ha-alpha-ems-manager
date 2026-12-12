@@ -74,6 +74,7 @@ from .ems.execution.translate import (
     RowSpec,
     plan_to_quarter_rows,
     rows_for_intent,
+    simultaneous_battery_reason,
 )
 from .ems.forecast.device_roles import resolve_device_roles
 from .ems.forecast.multiday import extend_days
@@ -2138,6 +2139,11 @@ class LiveSelector:
             stale = stale_input_reason(guard, now)
             if stale is not None:
                 self.reason = stale
+                return legacy
+            simultaneous = simultaneous_battery_reason(outcome.plan)
+            if simultaneous is not None:
+                # Never execute a plan that charges and discharges at once.
+                self.reason = simultaneous
                 return legacy
             rows, skipped = mark_modelled_rows(
                 _rows_from(

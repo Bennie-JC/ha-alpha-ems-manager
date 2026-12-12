@@ -43,6 +43,7 @@ GRID_CHARGING_DISABLED = "grid_charging_disabled"
 SELF_CONSUME = "lp_self_consume"
 PV_EXPORT = "lp_pv_export"
 OTHER_INTENT = "lp_other_intent"
+SIMULTANEOUS_BATTERY = "lp_simultaneous_battery"
 
 #: The row action that belongs to each intent.
 _INTENT_ACTION = {"grid_charge": ACTION_CHARGE, "net_export": ACTION_EXPORT}
@@ -84,6 +85,21 @@ def _floor_quarter(now: datetime) -> datetime:
     return now.replace(minute=now.minute // 15 * 15, second=0, microsecond=0)
 
 
+def _step_simultaneous(step: StepPlan) -> bool:
+    return step.charge_ac_kwh > _TOL and step.discharge_ac_kwh > _TOL
+
+
+def simultaneous_battery_reason(plan: PlanResult) -> str | None:
+    """Return ``lp_simultaneous_battery`` when the plan charges and discharges at once.
+
+    Computed from the steps themselves (a hand-built plan is caught too) and
+    from ``plan.simultaneous_steps``. Such a plan must never be executed.
+    """
+    if plan.simultaneous_steps or any(_step_simultaneous(s) for s in plan.steps):
+        return SIMULTANEOUS_BATTERY
+    return None
+
+
 def _row(step: StepPlan, start: datetime, allow_grid_charging: bool = True) -> RowSpec:
     charge = max(0.0, step.charge_ac_kwh)
     imp = max(0.0, step.import_kwh)
@@ -107,6 +123,9 @@ def _row(step: StepPlan, start: datetime, allow_grid_charging: bool = True) -> R
         action, battery, reason, target = ACTION_CURTAIL, 0.0, NOT_SUPPORTED, 0.0
     else:
         action, battery, reason, target = ACTION_HOLD, 0.0, NO_CHARGE, 0.0
+    if _step_simultaneous(step):
+        # Never turned into an export or self-consume row: not executable.
+        reason = SIMULTANEOUS_BATTERY
     return RowSpec(
         start=start,
         end=start + STEP,
@@ -129,8 +148,15 @@ def plan_to_quarter_rows(
     refused (``grid_charging_disabled``); the other rows are untouched.
     """
     first = _floor_quarter(now)
-    return tuple(
+    simultaneous = set(plan.simultaneous_steps)
+    rows = tuple(
         _row(s, first + s.step * STEP, allow_grid_charging) for s in plan.steps
+    )
+    return tuple(
+        replace(r, not_executable=SIMULTANEOUS_BATTERY)
+        if s.step in simultaneous and r.not_executable is None
+        else r
+        for s, r in zip(plan.steps, rows, strict=True)
     )
 
 

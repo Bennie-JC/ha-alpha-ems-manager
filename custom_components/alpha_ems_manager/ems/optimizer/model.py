@@ -17,7 +17,7 @@ break-even later price of a single-band battery is
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -45,6 +45,8 @@ class SolveTimeout(SolveError):
 
 # Slack for the import >= export check (float noise on derived prices).
 _PRICE_ORDER_TOL = 1e-9
+#: Cap on quarters fixed by the simultaneity re-solve, per step of the horizon.
+_MAX_EXCLUSION_PASSES = 4
 
 
 def clamp_exports(
@@ -76,7 +78,8 @@ class Problem:
     ``import_price >= export_price`` must hold at every step (see
     ``clamp_exports``): then no step gains from buying and selling at once, so
     the invariant is the exclusivity mechanism and no binaries are needed.
-    Battery charge/discharge simultaneity is only a diagnosis afterwards.
+    Battery charge/discharge simultaneity is removed after the solve by fixing
+    the smaller direction of such a quarter to 0 and re-solving.
     """
 
     steps: int
@@ -131,10 +134,13 @@ class RawSolution:
     curtailed_kwh: np.ndarray = field(default_factory=lambda: np.zeros(0))
     forced_spill_kwh: np.ndarray = field(default_factory=lambda: np.zeros(0))
     term_values: dict[str, float] = field(default_factory=dict)
-    # Steps with both charge and discharge above 1e-6 kWh. A diagnostic, not
-    # an error: with negative import prices and no wear, burning energy
-    # through losses can be optimal.
+    # Steps with both charge and discharge above 1e-6 kWh in the final plan;
+    # empty after the exclusion re-solve (see ``build_and_solve``).
     simultaneous_steps: tuple[int, ...] = ()
+    # Diagnosis of the first (relaxed) solve: its simultaneous quarters and
+    # objective, filled only when the exclusion re-solve was needed.
+    relaxed_simultaneous_steps: tuple[int, ...] = ()
+    relaxed_objective: float | None = None
     # Dual of the SoC balance row per step (EUR per kWh of DC energy added
     # at that step). A shadow price of the final LP basis, not a guarantee.
     soc_balance_dual: np.ndarray = field(default_factory=lambda: np.zeros(0))
@@ -269,11 +275,20 @@ def _model_status(h) -> str:
 
 
 def build_and_solve(
-    problem: Problem, *, time_limit_s: float | None = None
+    problem: Problem,
+    *,
+    time_limit_s: float | None = None,
+    _zeroed: frozenset[tuple[str, int]] = frozenset(),
 ) -> RawSolution:
     """Solve the LP; ValueError on bad input, SolveError if not optimal.
 
     With ``time_limit_s`` HiGHS stops at that limit and ``SolveTimeout`` is raised.
+
+    The relaxed LP may charge and discharge in one quarter (only possible when
+    burning energy pays, e.g. negative prices). Such a plan is not executable,
+    so the lower-net-flow direction of every such quarter is fixed to 0 through
+    column bounds and the LP is solved again (a few passes at most). No cycle
+    cap or other rule is added; ``relaxed_*`` keep the first solve for diagnosis.
     """
     _validate(problem)
     import highspy
@@ -300,6 +315,8 @@ def build_and_solve(
                 width = min(width, room)
                 room -= width
             ub[idx[name][k]] = width
+    for name, t in _zeroed:
+        ub[idx[name][:, t]] = 0.0
     pv = np.maximum(np.asarray(problem.pv_kwh, dtype=float), 0.0)
     ub[idx["pv_used"]] = pv
     curtail_ok = problem.inverter.curtail_supported and problem.curtail_write_path
@@ -429,9 +446,23 @@ def build_and_solve(
     charge = x[idx["charge_ac"]].sum(axis=0)
     discharge = x[idx["discharge_ac"]].sum(axis=0)
     both = (charge > 1e-6) & (discharge > 1e-6)
+    objective = float(h.getInfo().objective_function_value)
+    if both.any() and len(_zeroed) < _MAX_EXCLUSION_PASSES * n:
+        fixed = _zeroed | {
+            ("discharge_ac" if discharge[t] < charge[t] else "charge_ac", int(t))
+            for t in np.flatnonzero(both)
+        }
+        final = build_and_solve(problem, time_limit_s=time_limit_s, _zeroed=fixed)
+        if not _zeroed:
+            return replace(
+                final,
+                relaxed_simultaneous_steps=tuple(int(i) for i in np.flatnonzero(both)),
+                relaxed_objective=objective,
+            )
+        return final
     return RawSolution(
         status=status,
-        objective=float(h.getInfo().objective_function_value),
+        objective=objective,
         import_kwh=x[idx["import"]],
         export_kwh=x[idx["export"]],
         charge_ac_kwh=charge,

@@ -127,6 +127,29 @@ def test_ok_lp_is_admitted_from_the_lp_rows():
     assert plan.rows[0].start == NOW.replace(minute=0, second=0, microsecond=0)
 
 
+def test_simultaneous_plan_is_rejected_and_nothing_is_published():
+    both = StepPlan(
+        step=1,
+        import_kwh=0.5,
+        export_kwh=0.0,
+        charge_ac_kwh=0.6,
+        discharge_ac_kwh=0.4,
+        pv_used_kwh=0.0,
+        curtailed_kwh=0.0,
+        spill_kwh=0.0,
+        soc_kwh=5.0,
+        stored_energy_value_eur_kwh=0.0,
+    )
+    outcome = _outcome([_step(0, 0.5), both, _step(2, 0.5)])
+    selector, out = _select(
+        STEERING_EMS_LP, outcome, revision=execution_revision, previous={}
+    )
+    # the legacy result comes back unchanged: no LP row or target is published
+    assert out is LEGACY
+    assert selector.reason == "lp_simultaneous_battery"
+    assert selector.source != "lp"
+
+
 def test_charge_target_marks_export_rows_not_executable():
     from custom_components.alpha_ems_manager.ems.execution.translate import (
         OTHER_INTENT,
