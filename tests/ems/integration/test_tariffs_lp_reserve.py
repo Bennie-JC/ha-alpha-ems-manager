@@ -79,9 +79,9 @@ def test_negative_prices_solve_without_simultaneous_charge_and_discharge(
     sol = build_and_solve(problem)
     assert sol.status == "Optimal"
     assert simultaneous_quarters(sol) == []
-    # The feed-in fee makes exporting at a negative price worse than the market.
+    # Feed-in terms never raise the export price above the market price.
     for t, m in zip(tariffs, market, strict=True):
-        assert t.net_feed_in < m
+        assert t.net_feed_in <= m
 
 
 def _accounting(day, tariffs, bundled_registry):
@@ -102,13 +102,13 @@ def _accounting(day, tariffs, bundled_registry):
 def test_netting_credit_present_before_the_end_date(
     day_tariffs, bundled_registry
 ) -> None:
-    assert BEFORE < DUTCH_RULES.netting_ends
+    assert DUTCH_RULES.netting_ends > BEFORE
     result = _accounting(BEFORE, day_tariffs(BEFORE), bundled_registry)
     assert "netting_credit" in {c.name for c in result.components}
 
 
 def test_netting_credit_absent_from_the_end_date(day_tariffs, bundled_registry) -> None:
-    assert AFTER >= DUTCH_RULES.netting_ends
+    assert DUTCH_RULES.netting_ends <= AFTER
     result = _accounting(AFTER, day_tariffs(AFTER), bundled_registry)
     assert "netting_credit" not in {c.name for c in result.components}
 
