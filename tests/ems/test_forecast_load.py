@@ -132,8 +132,129 @@ def test_causal() -> None:
     assert_causal(f, hist, MONDAY + timedelta(hours=12), 8)
 
 
-def test_state_round_trip() -> None:
+def test_causal_with_drift_and_holiday() -> None:
+    f = BiasCorrectedLoadForecaster(FlatBase(), is_holiday=lambda d: d.day == 9)
+    _feed(f, 2, 1.0)
+    _feed(f, 4, 1.4)
+    assert f._resets >= 1
+    hist = [(MONDAY + i * Q, 0.5) for i in range(96)]
+    assert_causal(f, hist, MONDAY + timedelta(hours=12), 8)
+
+
+NEVER = 1e9
+# With the default alpha the per-bucket EMA (4 updates per hour bucket per day)
+# absorbs a +30 % step within about a day, so sustained drift needs a slow EMA.
+SLOW = 0.02
+
+
+def _step_series(days_before=14, days_after=6, factor=1.3):
+    return [
+        0.5 * (1.0 if i < days_before * 96 else factor)
+        for i in range((days_before + days_after) * 96)
+    ]
+
+
+def _run(f, series):
+    """Return the list of (relative abs error of the corrected forecast, resets)."""
+    out = []
+    for i, actual in enumerate(series):
+        ts = MONDAY + i * Q
+        pred = f.forecast([], ts, 1).p50[0]
+        out.append((abs(actual / pred - 1.0), f._resets))
+        f.record(ts, actual, 0.5)
+    return out
+
+
+def test_drift_beats_no_detection_after_step() -> None:
+    series = _step_series()
+    a = _run(BiasCorrectedLoadForecaster(FlatBase(), alpha=SLOW), series)
+    b = _run(
+        BiasCorrectedLoadForecaster(FlatBase(), alpha=SLOW, drift_threshold=NEVER),
+        series,
+    )
+    fired = next(i for i, (_, r) in enumerate(a) if r > 0)
+    assert all(r == 0 for _, r in b)
+    window = slice(fired + 1, fired + 1 + 2 * 96)
+    mae_a = sum(e for e, _ in a[window]) / 192
+    mae_b = sum(e for e, _ in b[window]) / 192
+    assert mae_a < mae_b
+
+
+def test_no_drift_on_stable_noisy_data() -> None:
     f = BiasCorrectedLoadForecaster(FlatBase())
+    _feed(f, 14, 1.0, noise=0.05)
+    assert f._resets == 0
+
+
+def test_no_drift_below_two_windows() -> None:
+    f = BiasCorrectedLoadForecaster(FlatBase())
+    for i in range(191):
+        f.record(MONDAY + i * Q, 0.5 * 1.5, 0.5)
+    assert len(f._errors) == 191
+    assert f._resets == 0
+    f.record(MONDAY + 191 * Q, 0.5 * 1.5, 0.5)
+    assert f._resets == 1
+
+
+def test_drift_keeps_counts_and_seeds_ratios_from_recent_window() -> None:
+    f = BiasCorrectedLoadForecaster(FlatBase(), alpha=SLOW)
+    series = _step_series()
+    for i, actual in enumerate(series):
+        before = list(f._count)
+        f.record(MONDAY + i * Q, actual, 0.5)
+        if f._resets:
+            break
+    assert f._resets == 1
+    assert f._errors == type(f._errors)()
+    assert f._count == [
+        c + (1 if j == (MONDAY + i * Q).hour else 0) for j, c in enumerate(before)
+    ]
+    hour = (MONDAY + i * Q).hour
+    assert f._ratio[hour] == pytest.approx(1.3, abs=0.02)
+    assert f._ratio[hour] != 1.0
+
+
+def test_drift_fires_with_default_alpha_when_clamp_blocks_correction() -> None:
+    f = BiasCorrectedLoadForecaster(FlatBase())
+    _feed(f, 14, 3.0)  # 3x is beyond the 2.0 clamp: error stays at 0.5
+    assert f._resets >= 1
+
+
+def test_old_state_without_resets_loads() -> None:
+    f = BiasCorrectedLoadForecaster(FlatBase(), alpha=SLOW)
+    _feed(f, 3, 1.2)
+    state = f.to_state()
+    assert state["resets"] == 0
+    del state["resets"]
+    g = BiasCorrectedLoadForecaster.from_state(state, FlatBase())
+    assert g._resets == 0
+    assert g._ratio == f._ratio
+
+
+def test_resets_round_trip() -> None:
+    f = BiasCorrectedLoadForecaster(FlatBase(), alpha=SLOW)
+    for i, actual in enumerate(_step_series()):
+        f.record(MONDAY + i * Q, actual, 0.5)
+    assert f._resets >= 1
+    g = BiasCorrectedLoadForecaster.from_state(f.to_state(), FlatBase())
+    assert g._resets == f._resets
+
+
+def test_bucket_unchanged_without_holiday_and_holiday_uses_weekend() -> None:
+    bucket = _load._bucket
+    wed = MONDAY + timedelta(days=2, hours=5)
+    for i in range(14 * 24):
+        ts = MONDAY + timedelta(hours=i)
+        assert bucket(ts) == ts.hour + (24 if ts.weekday() >= 5 else 0)
+    assert bucket(wed) == 5
+    assert bucket(wed, lambda d: True) == 29
+    f = BiasCorrectedLoadForecaster(FlatBase(), is_holiday=lambda d: True)
+    f.record(wed, 0.5 * 1.5, 0.5)
+    assert f._count[29] == 1 and f._count[5] == 0
+
+
+def test_state_round_trip() -> None:
+    f = BiasCorrectedLoadForecaster(FlatBase(), alpha=SLOW)
     _feed(f, 5, 1.3, noise=0.1)
     state = json.loads(json.dumps(f.to_state()))
     g = BiasCorrectedLoadForecaster.from_state(state, FlatBase())
