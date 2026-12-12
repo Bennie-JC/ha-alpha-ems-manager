@@ -38,13 +38,6 @@ LP_BASES = {"lp_plan", "lp_ledger"}
 # A sentinel number as a whole token (never a substring of another number).
 SENTINEL = re.compile(rf"(?<![\d.])({DP_KWH}|{DP_PRICE})(?![\d])|{DP_TEXT}")
 STEPS = 100
-# Known gap (DP-removal follow-up, tracking issue number to be confirmed by the
-# manager; see #638 onward). Reported with the PR: economic_value still publishes
-# the DP summary's
-# nested ``today_accounting`` block verbatim under ems_lp (the DP outcome is computed
-# every refresh), so its four realised figures differ from the LP flat attributes.
-# Only that block is excluded from the sentinel scan; every flat field is scanned.
-KNOWN_DP_BLOCKS = {"economic_value": ("today_accounting",)}
 NOW = ANCHOR + timedelta(minutes=5)
 
 
@@ -129,16 +122,12 @@ def _lp_coordinator():
             import_saving_eur=1.2, export_gain_eur=0.8, realized_eur=1.9
         )
     )
+    # The coordinator publishes no DP plan figures any more: the payload is the
+    # unavailable summary and the realised figures come from the LP ledger.
     coord.economic_value.return_value = {
-        "available": True,
-        "state": 0.5,
-        "today_accounting": {
-            "realised_self_consumption_value_eur": DP_KWH,
-            "realised_export_value_eur": DP_KWH,
-            "realised_load_shifting_value_eur": DP_KWH,
-            "realised_energy_value_eur": DP_KWH,
-            "decomposition_unavailable_reason": None,
-        },
+        "available": False,
+        "state": None,
+        "unavailable_reason": "no_plan",
     }
     coord.today_forecast = SimpleNamespace(
         forecast_total_kwh=12.3,
@@ -186,8 +175,7 @@ def check_sensor(key: str, coord) -> None:
         assert name in attrs, (key, name)
     for name in spec["dp_only_attributes"]:
         assert name not in attrs, (key, name)
-    scanned = {k: v for k, v in attrs.items() if k not in KNOWN_DP_BLOCKS.get(key, ())}
-    hit = SENTINEL.search(json.dumps(scanned, default=str))
+    hit = SENTINEL.search(json.dumps(attrs, default=str))
     assert hit is None, (key, hit and hit.group(0))
 
 
@@ -288,15 +276,23 @@ def test_lp_sensors_do_not_consult_the_dp_read_paths(clock, monkeypatch):
     def boom(*_a, **_k):
         raise AssertionError("a DP read path was consulted under ems_lp")
 
-    monkeypatch.setattr(sensor_module, "_next_planned_run", boom)
-    monkeypatch.setattr(sensor_module, "_economic_outcome", lambda _c: _dp_outcome())
+    # The DP read paths are deleted; a re-added one must not be consulted.
+    assert not hasattr(sensor_module, "_next_planned_run")
+    assert not hasattr(sensor_module, "_economic_outcome")
+    monkeypatch.setattr(sensor_module, "_next_planned_run", boom, raising=False)
+    monkeypatch.setattr(
+        sensor_module, "_economic_outcome", lambda _c: _dp_outcome(), raising=False
+    )
     _all(_lp_coordinator())
 
 
 def test_mutation_next_planned_run_is_read_again(clock, monkeypatch):
     """A later edit that reads the DP run into next_planned_action is caught."""
     monkeypatch.setattr(
-        sensor_module, "_next_planned_run", lambda _c: (None, _dp_target())
+        sensor_module,
+        "_next_planned_run",
+        lambda _c: (None, _dp_target()),
+        raising=False,
     )
     monkeypatch.setattr(
         sensor_module,
@@ -309,7 +305,9 @@ def test_mutation_next_planned_run_is_read_again(clock, monkeypatch):
 
 def test_mutation_economic_outcome_gate_is_read_again(clock, monkeypatch):
     """A later edit that feeds the DP outcome into economic_action is caught."""
-    monkeypatch.setattr(sensor_module, "_economic_outcome", lambda _c: _dp_outcome())
+    monkeypatch.setattr(
+        sensor_module, "_economic_outcome", lambda _c: _dp_outcome(), raising=False
+    )
     monkeypatch.setattr(
         sensor_module,
         "_executing_view",
@@ -317,16 +315,6 @@ def test_mutation_economic_outcome_gate_is_read_again(clock, monkeypatch):
     )
     with pytest.raises(AssertionError):
         check_sensor("economic_action", _lp_coordinator())
-
-
-def test_known_gap_economic_value_today_accounting_is_still_dp(clock):
-    """Pins the carve-out: fails once the DP block is gone, forcing its removal.
-
-    When economic_value stops publishing the DP ``today_accounting`` block under
-    the LP, delete this test and ``KNOWN_DP_BLOCKS``.
-    """
-    attrs = _description("economic_value").attributes_fn(_lp_coordinator())
-    assert SENTINEL.search(json.dumps(attrs["today_accounting"], default=str))
 
 
 def test_mutation_plan_meta_forced_to_dp(clock, monkeypatch):

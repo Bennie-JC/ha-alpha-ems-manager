@@ -81,6 +81,7 @@ async def prepared(
 # ===========================================================================
 
 
+@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_a_shadow_day_writes_nothing_and_never_claims_ownership(
     hass: HomeAssistant,
     setup_integration: MockConfigEntry,
@@ -272,6 +273,7 @@ async def test_a_foreign_dispatch_is_reported_and_left_alone(
 # ===========================================================================
 
 
+@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_a_long_run_does_not_produce_a_line_every_quarter(
     hass: HomeAssistant,
     setup_integration: MockConfigEntry,

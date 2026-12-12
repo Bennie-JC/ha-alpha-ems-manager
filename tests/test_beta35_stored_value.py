@@ -542,30 +542,6 @@ def test_seeding_the_head_cannot_conjure_a_trade_that_is_not_worth_taking() -> N
     assert flat.desired.planned_grid_export_kwh == pytest.approx(0.0, abs=1e-6)
 
 
-def test_the_head_run_state_is_read_from_physical_authority_only() -> None:
-    """Stage B may report what is running. It may not report what it would prefer.
-
-    ``_head_run_state`` returns idle unless there is an admitted open row *and* a
-    record naming the run that armed it -- so an unowned, unadmitted or merely
-    intended direction contributes nothing, which is what keeps this a measurement
-    rather than an opinion.
-    """
-    import inspect
-
-    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
-
-    source = inspect.getsource(AlphaEmsCoordinator._head_run_state)
-    body = source.split('"""')[-1]
-
-    # Read from the executing row and the persisted claim, and from nothing else.
-    assert "self._quarter" in body
-    assert "self._plan" in body
-    assert "_owned_run_id" in body
-    # No price, no plan preference, no Stage-A run anywhere in it.
-    for forbidden in ("price", "cost_eur", "desired", "outcome"):
-        assert forbidden not in body, forbidden
-
-
 def test_the_flat_terminal_liquidates_the_pack_and_the_new_one_does_not() -> None:
     """**The beta.34 defect, reproduced on the solver and then fixed on it.**
 

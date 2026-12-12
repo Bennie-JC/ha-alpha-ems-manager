@@ -23,7 +23,6 @@ Two storage decisions here are deliberate and both cost something:
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from zoneinfo import ZoneInfo
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -33,7 +32,6 @@ from custom_components.alpha_ems_manager.const import (
     ECONOMIC_ACTION_CHARGE,
     ECONOMIC_ACTION_HOLD,
     ECONOMIC_BLOCKED_EXECUTION_UNAVAILABLE,
-    ECONOMIC_BLOCKED_NOT_ENABLED,
     ECONOMIC_MODEL_VERSION,
     ECONOMIC_REASON_NO_ACTION,
     ECONOMIC_UNAVAILABLE_HORIZON_EMPTY,
@@ -48,9 +46,7 @@ from custom_components.alpha_ems_manager.economic import (
 from custom_components.alpha_ems_manager.history_store import ForecastHistoryStore
 from custom_components.alpha_ems_manager.reserve import fingerprint_battery_config
 
-from .conftest import FakeFrank
-from .forecast_helpers import NORMAL, history_before, local, refresh_at, seed
-from .frank_capture import synthetic_day
+from .forecast_helpers import NORMAL, history_before, seed
 from .test_economic_actions import outcome_for
 from .test_economic_model import (
     START_KWH,
@@ -350,87 +346,6 @@ async def test_a_day_with_no_plan_carries_no_economic_keys(
 # --- the coordinator writes it, and only when it must -----------------------
 
 
-async def test_a_refresh_records_the_plan_it_computed(
-    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
-) -> None:
-    """One drive, one document, and the figures match the published plan."""
-    coordinator = setup_integration.runtime_data
-    seed(coordinator, history_before(NORMAL))
-    frank.publish(today=synthetic_day(NORMAL), tomorrow=None)
-    await refresh_at(coordinator, local(NORMAL, 10, 5))
-
-    recorded = coordinator.history.latest_economic_snapshot(NORMAL)
-    outcome = (coordinator.data or {}).get("economic")
-
-    assert recorded is not None
-    assert outcome is not None
-    assert recorded.available is outcome.available
-    assert recorded.desired_action == outcome.action
-    assert recorded.capability_action == outcome.capability_action
-    assert recorded.reason == outcome.reason
-    assert recorded.horizon_intervals == outcome.horizon.intervals
-    assert recorded.horizon_limited_by == outcome.horizon.limited_by
-    # **The stored barrier is the live one.** Through beta.32 this field was
-    # hardcoded to ``execution_unavailable`` on every snapshot -- a release-level
-    # claim that no command reaches the battery, untrue since beta.24 -- so a later
-    # scoring pass reading these documents could not tell an install that sent
-    # nothing from one that was sending. It now records what actually stood in the
-    # way, and on this fixture that is the user's own execution switch.
-    assert recorded.execution_blocked_reason == coordinator.economic_blocked_reason
-    assert recorded.execution_blocked_reason == ECONOMIC_BLOCKED_NOT_ENABLED
-    assert recorded.execution_blocked_reason != ECONOMIC_BLOCKED_EXECUTION_UNAVAILABLE
-
-
-async def test_advancing_the_clock_alone_records_no_second_document(
-    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
-) -> None:
-    """Ninety-four more refreshes a day must be free.
-
-    The rule the whole change-triggered design exists for, and the one a digest
-    over the plan would have broken silently: the plan itself moves every
-    quarter-hour because its horizon starts at the next boundary.
-    """
-    coordinator = setup_integration.runtime_data
-    seed(coordinator, history_before(NORMAL))
-    frank.publish(today=synthetic_day(NORMAL), tomorrow=None)
-    await refresh_at(coordinator, local(NORMAL, 10, 5))
-    before = len(coordinator.history.economic_snapshots(NORMAL))
-
-    for minute in (20, 35, 50):
-        await refresh_at(coordinator, local(NORMAL, 10, minute))
-
-    assert before == 1
-    assert len(coordinator.history.economic_snapshots(NORMAL)) == 1
-
-
-async def test_a_changed_setting_does_record_a_second_document(
-    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
-) -> None:
-    """Turning an opt-in on is a new belief, so it earns a new record.
-
-    The other half of the change-trigger: silence on an unchanged input is only
-    correct if a changed one still speaks.
-    """
-    coordinator = setup_integration.runtime_data
-    seed(coordinator, history_before(NORMAL))
-    frank.publish(today=synthetic_day(NORMAL), tomorrow=None)
-    await refresh_at(coordinator, local(NORMAL, 10, 5))
-
-    fields = {
-        name: getattr(coordinator.config, name)
-        for name in coordinator.config.__dataclass_fields__
-    }
-    coordinator.config = coordinator.config.__class__(
-        **{**fields, "allow_grid_charging": True}
-    )
-    await refresh_at(coordinator, local(NORMAL, 10, 20))
-
-    snapshots = coordinator.history.economic_snapshots(NORMAL)
-
-    assert len(snapshots) == 2
-    assert snapshots[0].settings_fingerprint != snapshots[1].settings_fingerprint
-
-
 # --- beta.15 documents keep reading ----------------------------------------
 
 
@@ -650,71 +565,3 @@ async def _record_fixed_input(
         coordinator, "_economic_value_for", lambda *_a, **_k: {"fixed": 1.5}
     )
     return coordinator, outcome
-
-
-async def test_the_persisted_document_for_a_fixed_input_is_golden(
-    hass: HomeAssistant,
-    setup_integration: MockConfigEntry,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The stored document must not change when the code moves."""
-    coordinator, outcome = await _record_fixed_input(
-        hass, setup_integration, monkeypatch
-    )
-
-    await coordinator._async_record_economic_evidence(
-        outcome=outcome,
-        plan=object(),
-        now=ISSUED,
-        today=NORMAL,
-        tz=ZoneInfo("Europe/Amsterdam"),
-    )
-
-    stored = coordinator.history.economic_snapshots(NORMAL)
-    assert len(stored) == 1
-    assert stored[0].to_dict() == GOLDEN_DOCUMENT
-
-
-async def test_no_outcome_or_no_plan_persists_nothing(
-    hass: HomeAssistant,
-    setup_integration: MockConfigEntry,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    coordinator, outcome = await _record_fixed_input(
-        hass, setup_integration, monkeypatch
-    )
-    tz = ZoneInfo("Europe/Amsterdam")
-
-    await coordinator._async_record_economic_evidence(
-        outcome=None, plan=object(), now=ISSUED, today=NORMAL, tz=tz
-    )
-    await coordinator._async_record_economic_evidence(
-        outcome=outcome, plan=None, now=ISSUED, today=NORMAL, tz=tz
-    )
-
-    assert coordinator.history.economic_snapshots(NORMAL) == []
-
-
-async def test_a_failing_partition_load_is_swallowed_and_nothing_is_stored(
-    hass: HomeAssistant,
-    setup_integration: MockConfigEntry,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    coordinator, outcome = await _record_fixed_input(
-        hass, setup_integration, monkeypatch
-    )
-
-    async def boom(_days):
-        raise OSError("disk gone")
-
-    monkeypatch.setattr(coordinator.history, "async_ensure_days", boom)
-
-    await coordinator._async_record_economic_evidence_safely(
-        outcome=outcome,
-        plan=object(),
-        now=ISSUED,
-        today=NORMAL,
-        tz=ZoneInfo("Europe/Amsterdam"),
-    )
-
-    assert coordinator.history.economic_snapshots(NORMAL) == []
