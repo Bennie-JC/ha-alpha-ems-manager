@@ -6,6 +6,7 @@ Later integration modules append fixtures here; keep existing ones unchanged.
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+from unittest.mock import AsyncMock, MagicMock
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -83,3 +84,28 @@ def day_tariffs(bundled_registry: Registry):
         return [t for t in tariffs if t is not None]
 
     return build
+
+
+class ServiceCallRecorder:
+    """Fake ``hass.services`` that records the target of every service call.
+
+    The target is the ``entity_id`` or, for the device-addressed writers, the
+    ``device_id`` of the call data.
+    """
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, str]] = []
+        self.hass = MagicMock()
+        self.hass.services.async_call = AsyncMock(side_effect=self._record)
+
+    async def _record(self, domain, service, data, **_kwargs) -> None:
+        target = data.get("entity_id") or data.get("device_id")
+        self.calls.append((domain, service, str(target)))
+
+    def targets(self) -> list[str]:
+        return [target for _d, _s, target in self.calls]
+
+
+@pytest.fixture
+def service_recorder() -> ServiceCallRecorder:
+    return ServiceCallRecorder()
