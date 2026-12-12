@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import math
 from datetime import datetime, tzinfo
 from typing import Any
 
+from ..ems.forecast.cop_learn import CopSample
 from ..ems.forecast.device_roles import resolve_device_roles
 from ..ems.forecast.signature_features import daily_rows
 from ..ems.forecast.signature_roles import LoadDay, learn_load_models
@@ -66,8 +68,22 @@ def load_days(
     return out
 
 
+def cop_samples(days: list[LoadDay]) -> tuple[CopSample, ...]:
+    """One COP sample per day with finite airco kWh and outdoor temperature."""
+    return tuple(
+        CopSample(d.row.day, d.row.mean_temp_c, d.airco_kwh)
+        for d in days
+        if d.airco_kwh is not None
+        and math.isfinite(d.airco_kwh)
+        and math.isfinite(d.row.mean_temp_c)
+    )
+
+
 def teach_load_models(coord: Any, now: datetime, tz: tzinfo) -> None:
     """Refit the base and airco models once per new day; never raises."""
+    # learned imports quality, which imports this module: import late
+    from .learned import apply_cop_gate
+
     try:
         flex = flex_roles(resolve_device_roles(entry_options(coord)))
         thermal = coord.ems_learned.thermal
@@ -83,6 +99,8 @@ def teach_load_models(coord: Any, now: datetime, tz: tzinfo) -> None:
         updated = learn_load_models(days, flex, thermal)
         if updated != thermal:
             coord.ems_learned = dataclasses.replace(coord.ems_learned, thermal=updated)
+        coord.ems_cop_samples = cop_samples(days)
+        apply_cop_gate(coord)
     except Exception as err:
         _LOGGER.warning(
             "EMS load model update failed (%s: %s)", type(err).__name__, err
