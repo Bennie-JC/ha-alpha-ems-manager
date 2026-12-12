@@ -2768,6 +2768,13 @@ NG_FALLBACK_REASON_OPTIONS: Final = (
     "stale_prices",
     "stale_pv_forecast",
     "modelled_prices_only",
+    "plan_missing",
+    "recovering",
+    "selector_error",
+    "steering_own",
+    "no_solver",
+    "runner_error",
+    "unknown_fallback",
 )
 
 #: Sanity cap on the age of the price data (minutes since the price source last

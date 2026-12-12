@@ -508,7 +508,14 @@
           "not_configured": "Not configured",
           "stale_prices": "Stale prices",
           "stale_pv_forecast": "Stale PV forecast",
-          "modelled_prices_only": "Only modelled prices"
+          "modelled_prices_only": "Only modelled prices",
+          "plan_missing": "No plan available",
+          "recovering": "Recovering the plan",
+          "selector_error": "Strategy selector error",
+          "steering_own": "Own steering",
+          "no_solver": "No solver available",
+          "runner_error": "Runner error",
+          "unknown_fallback": "Unknown fallback"
         }
       },
       "ng_plan_net_cost": {
