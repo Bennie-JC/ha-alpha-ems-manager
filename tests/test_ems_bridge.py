@@ -273,7 +273,7 @@ def test_snapshot_reads_curtail_option_from_entry_options():
     assert snap.steering == "legacy_dp"
     bare = b.snapshot_from_coordinator(SimpleNamespace(), NOW)
     assert bare.pv_curtail_supported is False
-    assert bare.steering == "legacy_dp"
+    assert bare.steering == "ems_lp"
 
 
 def test_legacy_dp_never_reads_the_option():

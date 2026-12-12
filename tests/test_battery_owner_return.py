@@ -16,10 +16,11 @@ from custom_components.alpha_ems_manager.const import (
     OWNER_RETURN_MAX_ATTEMPTS,
     STEERING_ALPHAESS_OWN,
     STEERING_EMS_LP,
-    STEERING_LEGACY_DP,
 )
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 
+#: The retired option value, spelled out for this test.
+STEERING_LEGACY_DP = "legacy_dp"
 START = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 LATER = START + timedelta(seconds=5)
 
@@ -287,6 +288,9 @@ from .test_beta36_lifecycle import (  # noqa: E402
     LiveSurface,
     start_the_charge_campaign,
 )
+
+#: The retired option value, spelled out for these tests.
+STEERING_LEGACY_DP = "legacy_dp"
 
 
 @pytest.fixture

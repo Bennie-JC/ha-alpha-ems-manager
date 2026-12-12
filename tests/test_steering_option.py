@@ -24,18 +24,21 @@ from .test_config_flow import open_options
 
 
 def test_values_match_the_option_list() -> None:
-    assert tuple(s.value for s in Steering) == STEERING_OPTIONS
-    assert Steering.LEGACY_DP.value == DEFAULT_STEERING
+    assert tuple(s.value for s in Steering if s is not Steering.LEGACY_DP) == (
+        STEERING_OPTIONS
+    )
+    assert "legacy_dp" not in STEERING_OPTIONS
+    assert Steering.EMS_LP.value == DEFAULT_STEERING
 
 
-def test_missing_value_resolves_to_legacy_dp() -> None:
-    assert parse_steering(None) is Steering.LEGACY_DP
-    assert parse_steering({}.get(CONF_STEERING)) is Steering.LEGACY_DP
+def test_missing_value_resolves_to_ems_lp() -> None:
+    assert parse_steering(None) is Steering.EMS_LP
+    assert parse_steering({}.get(CONF_STEERING)) is Steering.EMS_LP
 
 
 @pytest.mark.parametrize("raw", ["", "nonsense", "EMS_LP", 3, 1.5, [], object()])
-def test_unknown_value_resolves_to_legacy_dp(raw: Any) -> None:
-    assert parse_steering(raw) is Steering.LEGACY_DP
+def test_unknown_value_resolves_to_ems_lp(raw: Any) -> None:
+    assert parse_steering(raw) is Steering.EMS_LP
 
 
 @pytest.mark.parametrize("steering", list(Steering))

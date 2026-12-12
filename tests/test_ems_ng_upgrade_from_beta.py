@@ -29,7 +29,6 @@ from custom_components.alpha_ems_manager.const import (
     DOMAIN,
     EMS_STORAGE_KEY,
     STEERING_EMS_LP,
-    STEERING_LEGACY_DP,
     STORAGE_MINOR_VERSION,
     STORAGE_VERSION_EMS,
 )
@@ -40,6 +39,9 @@ from .test_beta6_upgrade import (
     beta6_forecast_documents,
     beta6_learning_document,
 )
+
+#: The retired option value, spelled out for these tests.
+STEERING_LEGACY_DP = "legacy_dp"
 
 OPTIONS = {"future_option": "keep me", "control_horizon_minutes": 35}
 

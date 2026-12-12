@@ -32,7 +32,6 @@ from custom_components.alpha_ems_manager.const import (
     SOLCAST_DOMAIN,
     SOLCAST_SERVICE_DIAGNOSTIC,
     SOLCAST_SERVICE_QUERY_FORECAST,
-    STEERING_LEGACY_DP,
     WEATHER_DOMAIN,
     WEATHER_SERVICE_GET_FORECASTS,
 )
@@ -45,6 +44,9 @@ from .fixtures.beta58_seed import (
     plant_documents,
 )
 from .test_config_flow import battery_step, grid_step, start, submit, user_step
+
+#: The retired option value, spelled out for these tests.
+STEERING_LEGACY_DP = "legacy_dp"
 
 COMPONENT_DIR = Path("custom_components/alpha_ems_manager")
 

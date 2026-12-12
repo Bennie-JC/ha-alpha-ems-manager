@@ -90,10 +90,12 @@ def test_none_resets_streak():
 
 
 @pytest.mark.parametrize("raw", [None, "bogus", 5, ""])
-def test_malformed_steering_is_legacy(raw):
-    assert choose(raw, None, True, 0) == Choice("dp", R.STEERING_LEGACY)
+def test_malformed_steering_is_the_default_lp(raw):
+    assert choose(raw, None, True, 0) == Choice("dp", R.LP_MISSING)
     assert choose(raw, None, False, 0) == Choice("alphaess_own", R.DP_UNAVAILABLE)
-    assert FallbackChain().update(raw, _lp("ok"), True).reason is R.STEERING_LEGACY
+    assert FallbackChain().update(raw, _lp("ok"), True) == FallbackChain().update(
+        "ems_lp", _lp("ok"), True
+    )
 
 
 def test_unknown_status_does_not_raise():

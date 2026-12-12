@@ -14,8 +14,10 @@ from custom_components.alpha_ems_manager.const import (
     BATTERY_OWNER_EXTERNAL,
     CONF_STEERING,
     DEFAULT_STEERING,
-    STEERING_LEGACY_DP,
 )
+
+#: The retired option value, spelled out for these tests.
+STEERING_LEGACY_DP = "legacy_dp"
 
 FAMILIES = (
     ("family_a", "input_boolean.test_family_a"),

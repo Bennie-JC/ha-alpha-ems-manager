@@ -256,7 +256,7 @@ PRICE_STORE_MIN_KEEP_DAYS: Final = 14
 CONFIG_ENTRY_VERSION: Final = 2
 #: Minor version within major 2. HA gives every existing entry minor 1.
 #: Minor 2 adds the defaulted ``steering`` option (EMS-NG).
-CONFIG_ENTRY_MINOR_VERSION: Final = 2
+CONFIG_ENTRY_MINOR_VERSION: Final = 3
 
 #: A key that only ever existed in the v1 configuration model, used to identify
 #: a legacy entry precisely rather than by absence of the new keys.
@@ -1048,12 +1048,11 @@ CONTROL_MODE_OPTIONS: Final = (
 
 #: Who steers the battery (the planner), a different axis from the control mode
 #: above, which is only the permission to send. An entry without the key means
-#: ``legacy_dp``.
+#: the default steering.
 CONF_STEERING: Final = "steering"
-STEERING_LEGACY_DP: Final = "legacy_dp"
 STEERING_EMS_LP: Final = "ems_lp"
 STEERING_ALPHAESS_OWN: Final = "alphaess_own"
-DEFAULT_STEERING: Final = STEERING_LEGACY_DP
+DEFAULT_STEERING: Final = STEERING_EMS_LP
 
 #: The inverter can curtail PV. Read by the shadow LP only (through the bridge),
 #: never by the legacy DP. An entry without the key means off.
@@ -1148,7 +1147,6 @@ BOILER_DEFAULT_START_TEMP_C: Final = 55.0
 #: Accepted range of a boiler temperature entity reading.
 BOILER_TEMP_RANGE_C: Final = (0.0, 100.0)
 STEERING_OPTIONS: Final = (
-    STEERING_LEGACY_DP,
     STEERING_EMS_LP,
     STEERING_ALPHAESS_OWN,
 )
