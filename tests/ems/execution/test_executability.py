@@ -396,3 +396,28 @@ def test_executability_module_is_pure() -> None:
             assert (node.module or "").split(".")[0] not in banned
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
             assert node.func.id not in {"open", "print"}
+
+
+def test_battery_dwell_and_transition_violations():
+    plan_ = _plan(
+        [
+            _step(0, charge_ac_kwh=0.5),
+            _step(1, charge_ac_kwh=0.5),
+            _step(2, export_kwh=1.0, discharge_ac_kwh=1.0),
+            _step(3),
+            _step(4, charge_ac_kwh=0.5),
+        ]
+    )
+    wanted = {ViolationCode.BATTERY_DWELL, ViolationCode.BATTERY_TRANSITION}
+    limits = replace(LIMITS, battery_min_dwell_steps=2)
+    got = [
+        (v.code, v.step)
+        for v in check_plan(plan_, limits, [0.0] * 5, DT)
+        if v.code in wanted
+    ]
+    assert got == [
+        (ViolationCode.BATTERY_TRANSITION, 2),
+        (ViolationCode.BATTERY_DWELL, 3),
+        (ViolationCode.BATTERY_DWELL, 4),
+    ]
+    assert not [v for v in check_plan(plan_, LIMITS, [0.0] * 5, DT) if v.code in wanted]

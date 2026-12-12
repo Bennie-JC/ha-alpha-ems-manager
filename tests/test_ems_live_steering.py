@@ -91,7 +91,8 @@ def _outcome(steps, status="ok") -> PlannerOutcome:
     return PlannerOutcome(plan=plan, status=status, solve_ms=5.0, trigger="x")
 
 
-CHARGING = _outcome([_step(0, 0.5), _step(1, 0.5), _step(2), _step(3, 0.4)])
+# Two idle quarters between the charges keep the plan inside the battery dwell.
+CHARGING = _outcome([_step(0, 0.5), _step(1, 0.5), _step(2), _step(3), _step(4, 0.4)])
 
 
 def _select(steering, outcome, selector=None, **kw):
@@ -153,7 +154,7 @@ def test_charge_target_marks_export_rows_not_executable():
     )
 
     outcome = _outcome([_step(0, 0.5), _export_step(1, 1.0, 0.8), _step(2, 0.5)])
-    rows = plan_to_quarter_rows(outcome.plan, NOW)
+    rows = plan_to_quarter_rows(outcome.plan, NOW, smooth_battery_states=False)
     assert rows[1].not_executable is None  # executable as a row on its own
     target = ems_runner.lp_target(rows, NOW, 0.0)
     assert target is not None
@@ -709,7 +710,7 @@ def _small_quarter_outcome() -> PlannerOutcome:
         ObjectiveBreakdown,
     )
 
-    steps = [_step(0, 0.04), _step(1, 0.5), _step(2), _step(3, 0.4)]
+    steps = [_step(0, 0.5), _step(1, 0.4), _step(2, 0.04), _step(3)]
     plan = PlanResult(
         status="optimal",
         objective_eur=0.0,
@@ -754,12 +755,12 @@ def test_sub_minimum_quarter_becomes_a_hold_row_with_the_reason():
     with patch.object(ems_runner, "lp_target", spy):
         out = selector.select(STEERING_EMS_LP, outcome, NOW)
     assert selector.source == "lp" and len(out) == 1
-    first = seen[0][0]
+    first = seen[0][2]
     assert first.action == "hold" and first.battery_kwh == 0.0
     assert first.not_executable == BELOW_MINIMUM
     # Unrounded, the same quarter would have been a 0.04 kWh charge row.
     raw = ems_runner.plan_to_quarter_rows(outcome.plan, NOW)
-    assert raw[0].action == "charge" and raw[0].battery_kwh == pytest.approx(0.04)
+    assert raw[2].action == "charge" and raw[2].battery_kwh == pytest.approx(0.04)
     # Only the two real charge quarters are steered.
     assert out[0]["battery_target_kwh"] == pytest.approx(0.9)
 

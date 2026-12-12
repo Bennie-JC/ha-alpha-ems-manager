@@ -158,17 +158,21 @@ def test_only_charge_and_export_rows_are_executable():
     rows = t.plan_to_quarter_rows(
         plan(
             step(0, imp=1.0, ch=0.9),
-            step(1, dis=1.0, exp=0.8),
-            step(2, dis=1.0, exp=0.01),
-            step(3, dis=1.0),
-            step(4, exp=0.5),
-            step(5, curt=0.5),
-            step(6),
+            step(1),
+            step(2),
+            step(3, dis=1.0, exp=0.8),
+            step(4, dis=1.0, exp=0.01),
+            step(5, dis=1.0),
+            step(6, exp=0.5),
+            step(7, curt=0.5),
+            step(8),
         ),
         NOW,
     )
-    assert [r.not_executable is None for r in rows] == [True, True] + [False] * 5
-    assert rows[2].not_executable == t.BELOW_MINIMUM
+    assert [r.not_executable is None for r in rows] == (
+        [True, False, False, True] + [False] * 5
+    )
+    assert rows[4].not_executable == t.BELOW_MINIMUM
 
 
 def test_mixed_discharge_and_export_row_is_export():
@@ -184,12 +188,18 @@ def test_mixed_discharge_and_export_row_is_export():
 
 def test_rows_for_intent_marks_other_actions():
     rows = t.plan_to_quarter_rows(
-        plan(step(0, imp=1.0, ch=0.9), step(1, dis=1.0, exp=0.8)), NOW
+        plan(
+            step(0, imp=1.0, ch=0.9),
+            step(1),
+            step(2),
+            step(3, dis=1.0, exp=0.8),
+        ),
+        NOW,
     )
     grid = t.rows_for_intent(rows, "grid_charge")
-    assert grid[0] == rows[0] and grid[1].not_executable == t.OTHER_INTENT
+    assert grid[0] == rows[0] and grid[3].not_executable == t.OTHER_INTENT
     net = t.rows_for_intent(rows, "net_export")
-    assert net[0].not_executable == t.OTHER_INTENT and net[1] == rows[1]
+    assert net[0].not_executable == t.OTHER_INTENT and net[3] == rows[3]
 
 
 def test_grid_authorised_kwh_with_house_load_does_not_raise_charge_power():
@@ -287,3 +297,71 @@ def test_simultaneous_quarter_is_never_an_executable_row():
     flagged = replace(plan(step(0, imp=1.0, ch=0.9)), simultaneous_steps=(0,))
     rows = t.plan_to_quarter_rows(flagged, NOW)
     assert rows[0].not_executable == t.SIMULTANEOUS_BATTERY
+
+
+def _kinds(rows):
+    return [(r.action, r.not_executable) for r in rows]
+
+
+def test_dwell_and_cooldown_are_tied():
+    from custom_components.alpha_ems_manager.const import (
+        CONTROL_COOLDOWN_SECONDS,
+        CONTROL_MIN_DWELL_STEPS,
+        QUARTER_SECONDS,
+    )
+
+    assert CONTROL_MIN_DWELL_STEPS * QUARTER_SECONDS >= CONTROL_COOLDOWN_SECONDS
+
+
+def test_move_inside_hold_dwell_is_smoothed_with_a_reason():
+    rows = t.plan_to_quarter_rows(
+        plan(
+            step(0, imp=1.0, ch=0.5),
+            step(1, imp=1.0, ch=0.5),
+            step(2),
+            step(3, imp=1.0, ch=0.5),
+            step(4, imp=1.0, ch=0.5),
+        ),
+        NOW,
+    )
+    assert _kinds(rows) == [
+        ("charge", None),
+        ("charge", None),
+        ("hold", "lp_no_charge"),
+        ("hold", t.DWELL_SMOOTHED),
+        ("charge", None),
+    ]
+    assert rows[3].battery_kwh == 0.0 and rows[3].grid_authorised_kwh == 0.0
+
+
+def test_direct_charge_to_export_passes_through_hold():
+    rows = t.plan_to_quarter_rows(
+        plan(
+            step(0, imp=1.0, ch=0.5),
+            step(1, imp=1.0, ch=0.5),
+            step(2, exp=1.0, dis=1.0),
+            step(3, exp=1.0, dis=1.0),
+            step(4, exp=1.0, dis=1.0),
+        ),
+        NOW,
+    )
+    assert [r.action for r in rows] == ["charge", "charge", "hold", "hold", "export"]
+    assert rows[2].not_executable == t.DWELL_SMOOTHED
+
+
+def test_plan_without_state_changes_is_untouched():
+    p = plan(
+        step(0, imp=1.0, ch=0.5), step(1, imp=1.0, ch=0.5), step(2, imp=1.0, ch=0.5)
+    )
+    assert all(r.not_executable is None for r in t.plan_to_quarter_rows(p, NOW))
+
+
+def test_transition_table_drives_the_check():
+    table = {"a": frozenset({"b"}), "b": frozenset({"a"}), "c": frozenset()}
+    assert t.battery_transition_issues(["a", "a", "b", "b"], 2, table) == []
+    assert t.battery_transition_issues(["a", "a", "c"], 2, table) == [
+        (2, t.ISSUE_DIRECT)
+    ]
+    assert t.battery_transition_issues(["a", "b", "a"], 2, table) == [
+        (2, t.ISSUE_DWELL)
+    ]
