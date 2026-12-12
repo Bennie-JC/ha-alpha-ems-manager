@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,9 @@ from ..ems.tariffs.terms import Resolution, UserTerms, resolve
 
 ISSUE_ID = "supplier_profile_unconfirmed"
 _LAST_KEY = f"{DOMAIN}_registry_issue_state"
+INVALID_ISSUE_ID = "tariff_registry_invalid"
+_LAST_INVALID_KEY = f"{DOMAIN}_registry_invalid_issue_state"
+_INVALID_OVERRIDE_REASONS = frozenset({"override_unreadable", "override_invalid"})
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -139,6 +143,74 @@ def profile_terms_excl_vat(profile: Profile) -> ProfileTerms:
     return ProfileTerms(margin, compensation, fee, fixed)
 
 
+def _state_invalid(state: RegistryState) -> bool:
+    """True when the registry in use is not the intended one.
+
+    A missing override file is the normal case (no override wanted), so it is
+    valid. A failed override or an unreadable bundled file is not. Before the
+    first load nothing is known yet, which is not an error.
+    """
+    if state.source == "none":
+        return state.reason != "not_loaded"
+    return state.reason in _INVALID_OVERRIDE_REASONS
+
+
+def registry_health(cfg: Any, today: date) -> dict[str, Any]:
+    """Diagnostics block: source, valid, expired and a reason code (no contents)."""
+    state = _STATE
+    profile = None
+    supplier = getattr(cfg, "supplier_id", "") or ""
+    contract = getattr(cfg, "contract_id", "") or ""
+    if supplier and contract and _BUNDLED is not None:
+        try:
+            resolution = resolve(
+                _BUNDLED,
+                UserTerms.from_dict(getattr(cfg, "user_terms", None) or {}),
+                supplier,
+                contract,
+                today,
+            )
+            profile = resolution.profile
+        except (ValueError, OSError):
+            profile = None
+    expired = (
+        profile is not None
+        and profile.valid_to is not None
+        and profile.valid_to <= today
+    )
+    return {
+        "source": state.source,
+        "valid": not _state_invalid(state),
+        "expired": bool(expired),
+        "reason": state.reason,
+    }
+
+
+def _sync_invalid_issue(hass: HomeAssistant, data: dict, entry_id: str) -> None:
+    """Raise ``tariff_registry_invalid`` once per state change, delete it when valid."""
+    state = registry_state()
+    bad = _state_invalid(state)
+    code = state.reason or state.source
+    wanted = code if bad else None
+    last: dict[str, str | None] = data.get(_LAST_INVALID_KEY, {})
+    if last.get(entry_id) == wanted:
+        return
+    last = data.setdefault(_LAST_INVALID_KEY, last)
+    if bad:
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            INVALID_ISSUE_ID,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="tariff_registry_invalid",
+            translation_placeholders={"reason": code},
+        )
+    elif last.get(entry_id) is not None:
+        ir.async_delete_issue(hass, DOMAIN, INVALID_ISSUE_ID)
+    last[entry_id] = wanted
+
+
 def sync_registry_issue(coord: Any) -> None:
     """Make the repair issue match the confirmation state of the profile."""
     hass = getattr(coord, "hass", None)
@@ -146,12 +218,13 @@ def sync_registry_issue(coord: Any) -> None:
     cfg = getattr(coord, "config", None)
     if hass is None or entry_id is None or cfg is None:
         return
-    resolution = resolve_supplier(cfg)
-    needs = resolution is not None and resolution.needs_confirmation
-    reasons = "; ".join(resolution.reasons) if resolution else ""
     data = getattr(hass, "data", None)
     if not isinstance(data, dict):
         return
+    _sync_invalid_issue(hass, data, entry_id)
+    resolution = resolve_supplier(cfg)
+    needs = resolution is not None and resolution.needs_confirmation
+    reasons = "; ".join(resolution.reasons) if resolution else ""
     last: dict[str, bool] = data.setdefault(_LAST_KEY, {})
     if last.get(entry_id, False) == needs:
         return
