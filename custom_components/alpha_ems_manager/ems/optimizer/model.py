@@ -103,6 +103,14 @@ class Problem:
     # columns, a signed term in each step's energy balance). Empty means the
     # base problem, unchanged.
     loads: Sequence[LoadModule] = ()
+    # Actuator limits (feasible action set per quarter). The defaults leave the
+    # model exactly as it was; they only tighten column bounds, never add rows
+    # or columns. ``max_battery_ac_kw`` caps the AC power of charge and of
+    # discharge each; ``curtail_write_path`` False fixes curtail at 0;
+    # ``grid_charge_write_path`` False charges from PV only.
+    max_battery_ac_kw: float | None = None
+    curtail_write_path: bool = True
+    grid_charge_write_path: bool = True
 
 
 @dataclass(frozen=True)
@@ -198,6 +206,8 @@ def _validate(problem: Problem) -> None:
             )
     if problem.max_export_kw is not None and not problem.max_export_kw >= 0:
         raise ValueError("max_export_kw must be >= 0 or None")
+    if problem.max_battery_ac_kw is not None and not problem.max_battery_ac_kw >= 0:
+        raise ValueError("max_battery_ac_kw must be >= 0 or None")
     b = problem.battery
     lo, hi = b.capacity_kwh * b.min_soc_frac, b.capacity_kwh * b.max_soc_frac
     if not lo - 1e-9 <= problem.soc0_kwh <= hi + 1e-9:
@@ -278,16 +288,26 @@ def build_and_solve(
 
     lb = np.zeros(total)
     ub = np.full(total, inf)
-    for k, seg in enumerate(csegs):
-        ub[idx["charge_ac"][k]] = seg.max_ac_kwh
-    for k, seg in enumerate(dsegs):
-        ub[idx["discharge_ac"][k]] = seg.max_ac_kwh
+    cap_kwh = (
+        None if problem.max_battery_ac_kw is None else problem.max_battery_ac_kw * dt
+    )
+    for name, segs in (("charge_ac", csegs), ("discharge_ac", dsegs)):
+        room = cap_kwh
+        for k, seg in enumerate(segs):
+            width = seg.max_ac_kwh
+            if room is not None:
+                # Fill the cap from the lowest band up, so the sum stays capped.
+                width = min(width, room)
+                room -= width
+            ub[idx[name][k]] = width
     pv = np.maximum(np.asarray(problem.pv_kwh, dtype=float), 0.0)
     ub[idx["pv_used"]] = pv
-    ub[idx["curtail"]] = pv if problem.inverter.curtail_supported else 0.0
+    curtail_ok = problem.inverter.curtail_supported and problem.curtail_write_path
+    ub[idx["curtail"]] = pv if curtail_ok else 0.0
     if problem.max_export_kw is not None:
         ub[idx["export"]] = problem.max_export_kw * dt
-    if not problem.allow_grid_charging:
+    grid_charging = problem.allow_grid_charging and problem.grid_charge_write_path
+    if not grid_charging:
         ub[idx["grid_charge"]] = 0.0
     lb[idx["soc"]] = soc_lo
     ub[idx["soc"]] = soc_hi
@@ -342,7 +362,7 @@ def build_and_solve(
                     cols.append(int(c))
                     vals.append(float(coef[j, t]))
         h.addRow(-load[t], -load[t], len(cols), cols, vals)
-        if problem.hurdle_eur_kwh > 0 or not problem.allow_grid_charging:
+        if problem.hurdle_eur_kwh > 0 or not grid_charging:
             # grid_charge >= charge_ac - pv_used (the part PV does not cover)
             cols = [int(idx["grid_charge"][t]), int(idx["pv_used"][t]), *ccols]
             h.addRow(0.0, inf, len(cols), cols, [1.0, 1.0] + [-1.0] * len(ccols))
