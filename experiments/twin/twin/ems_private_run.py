@@ -168,7 +168,7 @@ def build_result(data_root: Path, seed: int, pv_orientations: Path | None = None
         raise SystemExit("no segment of consecutive included days is long enough")
     snap_p, snap_w = latest_snapshot("prices"), latest_snapshot("weather")
     spot_all, wx_all = load_price_snapshot(snap_p), load_weather_snapshot(snap_w)
-    fargs = Namespace(ev_mode="include", pv_array=[], pv_kwp=5.0)
+    fargs = Namespace(ev_mode="include", pv_array=[], pv_kwp=4.0)
     frames = []
     for seg in segments:
         keys = {d.strftime("%Y-%m-%d") for d in seg}

@@ -117,3 +117,27 @@ def test_quarter_floor_is_defined_once():
 
     source = inspect.getsource(ems_runner)
     assert source.count("def _quarter_floor(") == 1
+
+
+def test_last_plan_view_is_set_on_ok_and_kept_on_idle():
+    coord = _real_coordinator()
+    runner = coord.ems_shadow
+    assert runner.last_plan_view is None
+    outcome = _run(coord)
+    view = runner.last_plan_view
+    assert view is not None and view.plan is outcome.plan
+    assert view.anchor == ems_runner._quarter_floor(NOW)
+    assert view.import_price[0] == STEP0_IMPORT
+
+    runner.loop.step = lambda now, inputs: PlannerOutcome(None, "idle", 0.0, None)
+    asyncio.run(runner.async_run(coord, NOW, _view()))
+    assert runner.last_plan_view is view
+
+
+@pytest.mark.parametrize("status", ["no_solver", "timeout", "error"])
+def test_last_plan_view_stays_empty_without_an_ok_plan(status):
+    coord = _real_coordinator()
+    runner = coord.ems_shadow
+    runner.loop.step = lambda now, inputs: PlannerOutcome(None, status, 1.0, None)
+    asyncio.run(runner.async_run(coord, NOW, _view()))
+    assert runner.last_plan_view is None

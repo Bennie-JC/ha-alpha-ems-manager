@@ -18,7 +18,7 @@ from twin.simulator import Info, _Data, simulate
 from twin.strategies import NoBattery, SelfConsumption, Strategy, solve_schedule
 from twin.tariff import TariffParams
 
-PINNED_SELF_CONSUMPTION_TOTAL = -2.2605450255314814  # computed with the code before the PV-array change
+PINNED_SELF_CONSUMPTION_TOTAL = -1.1113104020097042  # re-pinned for the neutral 10 kWh / 4 kWp defaults
 SOUTH = PVArray("south", 6.0, 180.0, 35.0)
 EAST_WEST = (PVArray("east", 3.6, 90.0, 30.0), PVArray("west", 2.4, 270.0, 30.0))
 
@@ -258,7 +258,7 @@ def test_ac_port_never_exceeds_the_limit_and_balance_holds(week, tariff, limit, 
 
 @pytest.mark.parametrize("make", [SelfConsumption, Erratic])
 def test_clipping_happens_only_when_needed(week, tariff, make):
-    limit = 3.0
+    limit = 2.0
     s = simulate(week, tariff, BatteryParams(inverter_ac_kw=limit), make()).steps
     clipped = s["curtailed_kw"] > 1e-9
     assert clipped.any()
@@ -305,7 +305,7 @@ def _lp_inputs(week):
             w.index.tz_localize(None).year.to_numpy(), t)
 
 
-@pytest.mark.parametrize("limit", [1.0, 1.5])
+@pytest.mark.parametrize("limit", [1.0, 1.25])
 def test_lp_respects_the_ac_limit_both_directions(week, limit):
     load, pv, pi, pe, years, t = _lp_inputs(week)
     b = BatteryParams(capacity_kwh=3.0, inverter_ac_kw=limit)  # small: PV above the limit cannot all be stored

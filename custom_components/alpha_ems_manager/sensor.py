@@ -170,6 +170,13 @@ from .economic import (
 )
 from .ems.insight.accounting import equivalent_cycles
 from .ems.insight.explain import REASON_KEYS
+from .ems_plan_view import (
+    PLAN_BASIS_DP,
+    PLAN_BASIS_LP,
+    PLAN_SOURCE_DP,
+    PLAN_SOURCE_LP,
+    LpPlanView,
+)
 from .plan import BatteryPlan
 from .realized import _basis_map
 from .reserve import RESERVE_BASIS, shortfall
@@ -970,8 +977,93 @@ def _next_planned_run(coordinator: AlphaEmsCoordinator) -> tuple[Any, dict[str, 
     return None, {}
 
 
+_LP_INTENT_ACTION = {
+    "grid_charge": ECONOMIC_ACTION_CHARGE,
+    "net_export": ECONOMIC_ACTION_EXPORT,
+}
+
+
+def _plan_meta(coordinator: AlphaEmsCoordinator) -> dict[str, str]:
+    """Return ``plan_source`` and ``basis``: ``lp`` exactly when the LP view exists."""
+    if coordinator.lp_plan_view() is not None:
+        return {"plan_source": PLAN_SOURCE_LP, "basis": PLAN_BASIS_LP}
+    return {"plan_source": PLAN_SOURCE_DP, "basis": PLAN_BASIS_DP}
+
+
+def _lp_next_target(
+    coordinator: AlphaEmsCoordinator, view: LpPlanView
+) -> dict[str, Any] | None:
+    """Return the earliest LP target that does not start before the plan anchor."""
+    best: tuple[datetime, dict[str, Any]] | None = None
+    for target in coordinator.execution_targets or ():
+        if target.get("plan_source") != PLAN_SOURCE_LP:
+            continue
+        if target.get("intent") not in _LP_INTENT_ACTION:
+            continue
+        try:
+            start = datetime.fromisoformat(str(target["window_start"]))
+        except (KeyError, ValueError):
+            continue
+        if start < view.anchor:
+            continue
+        if best is None or start < best[0]:
+            best = (start, target)
+    return None if best is None else best[1]
+
+
+def _lp_next_action(
+    coordinator: AlphaEmsCoordinator, view: LpPlanView
+) -> tuple[str, dict[str, Any]]:
+    """Return ``(state, attributes)`` of the next planned action from the LP."""
+    target = _lp_next_target(coordinator, view)
+    if target is None:
+        return ECONOMIC_ACTION_IDLE, {
+            "starts_at": None,
+            "ends_at": None,
+            "planned_kwh": None,
+            "price_eur_kwh": None,
+            "expected_value_eur": None,
+            "reason": coordinator.ems_live.reason,
+        }
+    action = _LP_INTENT_ACTION[target["intent"]]
+    start = datetime.fromisoformat(str(target["window_start"]))
+    end = datetime.fromisoformat(str(target["window_end"]))
+    step = timedelta(hours=view.step_h)
+    first = round((start - view.anchor) / step)
+    last = max(first + 1, round((end - view.anchor) / step))
+    prices = (
+        view.import_price if action == ECONOMIC_ACTION_CHARGE else view.export_price
+    )
+    price = prices[first] if 0 <= first < len(prices) else None
+    value = 0.0
+    for index in range(max(first, 0), last):
+        if index >= len(view.plan.steps) or index >= len(view.import_price):
+            break
+        row = view.plan.steps[index]
+        value += (
+            view.export_price[index] * row.export_kwh
+            - view.import_price[index] * row.import_kwh
+        )
+    return action, {
+        "starts_at": start.isoformat(),
+        "ends_at": end.isoformat(),
+        "planned_kwh": _round(target.get("battery_target_kwh"), BATTERY_KWH_PRECISION),
+        "price_eur_kwh": price,
+        "expected_value_eur": _round(value, ECONOMIC_EUR_PRECISION),
+        "reason": coordinator.ems_live.reason,
+    }
+
+
 def _next_planned_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
     """Return the action of the nearest campaign that has not started yet."""
+    view = coordinator.lp_plan_view()
+    if view is not None:
+        return _lp_next_action(coordinator, view)[0]
+    return _dp_next_planned_action_value(coordinator)
+
+
+def _dp_next_planned_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
+    """The DP reading: the nearest campaign of the legacy plan."""
     outcome = _economic_outcome(coordinator)
     if outcome is None or not outcome.available:
         return None
@@ -993,6 +1085,19 @@ def _next_planned_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
 
 
 def _next_planned_action_attributes(
+    coordinator: AlphaEmsCoordinator,
+) -> dict[str, Any]:
+    """Return the attributes of the next planned action, from the LP when active."""
+    view = coordinator.lp_plan_view()
+    if view is not None:
+        return {**_lp_next_action(coordinator, view)[1], **_plan_meta(coordinator)}
+    return {
+        **_dp_next_planned_action_attributes(coordinator),
+        **_plan_meta(coordinator),
+    }
+
+
+def _dp_next_planned_action_attributes(
     coordinator: AlphaEmsCoordinator,
 ) -> dict[str, Any]:
     """Return when the next planned campaign is, and what it is for.

@@ -1,0 +1,108 @@
+"""Dutch tariff rule set for 2026/2027, with a confirmation status per value.
+
+Pure Python, no Home Assistant imports. Only public rule values are held here.
+
+Re-check the 2027 values (energy tax and tax reduction) against the
+Belastingdienst tables once the Eerste Kamer has voted; until then they stay
+``unconfirmed``. A value that is not known is ``None``, never 0.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+from typing import Literal
+
+Status = Literal["confirmed", "unconfirmed"]
+
+CONFIRMED: Status = "confirmed"
+UNCONFIRMED: Status = "unconfirmed"
+
+
+@dataclass(frozen=True)
+class RuleValue:
+    """One rule value (None = not known), its status and a source note."""
+
+    value: float | None
+    status: Status
+    source: str
+
+
+@dataclass(frozen=True)
+class YearRules:
+    """Rule values valid for one calendar year; money in EUR, excl. VAT."""
+
+    year: int
+    energy_tax_eur_kwh: RuleValue
+    tax_reduction_eur_year: RuleValue
+
+
+@dataclass(frozen=True)
+class RuleSet:
+    """Dutch rule set: per-year values plus the VAT rate and the netting end."""
+
+    years: tuple[YearRules, ...]
+    vat: RuleValue
+    netting_ends: date
+
+
+RULES_2026 = YearRules(
+    year=2026,
+    energy_tax_eur_kwh=RuleValue(
+        0.09161,
+        CONFIRMED,
+        "Energy tax on electricity 2026, excl. VAT; matches a supplier tariff capture.",
+    ),
+    tax_reduction_eur_year=RuleValue(
+        None,
+        UNCONFIRMED,
+        "2026 tax reduction per connection not found.",
+    ),
+)
+
+RULES_2027 = YearRules(
+    year=2027,
+    energy_tax_eur_kwh=RuleValue(
+        0.0880,
+        UNCONFIRMED,
+        "Passed the Tweede Kamer on 2026-11-12; the Eerste Kamer has not "
+        "decided. Re-check after that vote.",
+    ),
+    tax_reduction_eur_year=RuleValue(
+        519.58,
+        UNCONFIRMED,
+        "Per connection, excl. VAT; from secondary sources only.",
+    ),
+)
+
+DUTCH_RULES = RuleSet(
+    years=(RULES_2026, RULES_2027),
+    vat=RuleValue(0.21, CONFIRMED, "Dutch standard VAT rate."),
+    netting_ends=date(2027, 1, 1),
+)
+
+
+def rules_for(local_date: date, rules: RuleSet = DUTCH_RULES) -> YearRules:
+    """Rules of the year of ``local_date``; the nearest year outside the set."""
+    first, last = rules.years[0], rules.years[-1]
+    if local_date.year <= first.year:
+        return first
+    if local_date.year >= last.year:
+        return last
+    return next(y for y in rules.years if y.year == local_date.year)
+
+
+def energy_tax_at(
+    local_date: date, rules: RuleSet = DUTCH_RULES
+) -> tuple[float | None, Status]:
+    """Energy tax (EUR/kWh excl. VAT) and its status on a local date.
+
+    Switches from the 2026 to the 2027 value on 2027-01-01.
+    """
+    tax = rules_for(local_date, rules).energy_tax_eur_kwh
+    return tax.value, tax.status
+
+
+def netting_active_at(local_date: date, rules: RuleSet = DUTCH_RULES) -> bool:
+    """True while net metering still applies (before ``netting_ends``)."""
+    return local_date < rules.netting_ends

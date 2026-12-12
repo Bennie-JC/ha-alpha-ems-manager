@@ -65,6 +65,10 @@ class _Surface:
     #: Read by ``_economic_blocked_reason``; nothing is blocked in these fixtures.
     economic_blocked_reason = ""
 
+    def lp_plan_view(self):
+        """The legacy DP steers in these fixtures: no LP plan view."""
+        return None
+
     def __init__(self, outcome=None, control: dict | None = None) -> None:
         self.data = {"economic": outcome, "control": control or {}}
 

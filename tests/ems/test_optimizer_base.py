@@ -93,3 +93,91 @@ def test_non_optimal_status_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(model_mod, "_model_status", lambda h: "Infeasible")
     with pytest.raises(SolveError):
         build_and_solve(_problem(4))
+
+
+def _shape(h):
+    return h.getNumCol(), h.getNumRow()
+
+
+def _rows_cols(monkeypatch: pytest.MonkeyPatch, p: Problem) -> tuple[int, int]:
+    import highspy
+
+    seen: list[tuple[int, int]] = []
+    real = highspy.Highs.run
+
+    def spy(self):
+        seen.append(_shape(self))
+        return real(self)
+
+    monkeypatch.setattr(highspy.Highs, "run", spy)
+    build_and_solve(p)
+    return seen[-1]
+
+
+def _cap_problem(**kw) -> Problem:
+    base = _problem(8, imp=0.3, exp=0.05, pv=0.6, soc0=5.0)
+    return Problem(**{**base.__dict__, **kw})
+
+
+def test_capability_defaults_are_byte_identical() -> None:
+    base = _problem(16, imp=[0.1] * 8 + [0.5] * 8, exp=0.02, load=0.2, pv=0.3)
+    explicit = Problem(
+        **{
+            **base.__dict__,
+            "max_battery_ac_kw": None,
+            "curtail_write_path": True,
+            "grid_charge_write_path": True,
+        }
+    )
+    a, b = build_and_solve(base), build_and_solve(explicit)
+    for name in ("import_kwh", "export_kwh", "charge_ac_kwh", "discharge_ac_kwh"):
+        assert getattr(a, name).tobytes() == getattr(b, name).tobytes()
+    assert a.objective == b.objective
+
+
+def test_capability_fields_do_not_grow_rows_or_columns(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plain = _rows_cols(monkeypatch, _cap_problem())
+    capped = _rows_cols(
+        monkeypatch, _cap_problem(max_battery_ac_kw=1.0, curtail_write_path=False)
+    )
+    assert capped == plain
+    # Blocking grid charge adds exactly the rows that allow_grid_charging=False
+    # already adds today (the PV-only coupling), nothing more.
+    legacy = _rows_cols(monkeypatch, _cap_problem(allow_grid_charging=False))
+    blocked = _rows_cols(monkeypatch, _cap_problem(grid_charge_write_path=False))
+    assert blocked == legacy
+
+
+def test_power_cap_limits_charge_and_discharge() -> None:
+    n = 16
+    p = _problem(n, imp=[0.05] * 8 + [0.8] * 8, exp=[0.0] * 8 + [0.7] * 8, soc0=5.0)
+    capped = Problem(**{**p.__dict__, "max_battery_ac_kw": 1.0})
+    free, s = build_and_solve(p), build_and_solve(capped)
+    assert free.charge_ac_kwh.max() > 1.0 * DT + 1e-6
+    assert s.charge_ac_kwh.max() <= 1.0 * DT + 1e-9
+    assert s.discharge_ac_kwh.max() <= 1.0 * DT + 1e-9
+
+
+def test_no_grid_charge_write_path_charges_from_pv_only() -> None:
+    p = _problem(16, imp=[0.05] * 8 + [0.8] * 8, exp=[0.0] * 8 + [0.7] * 8, soc0=2.0)
+    blocked = Problem(**{**p.__dict__, "grid_charge_write_path": False})
+    assert build_and_solve(p).charge_ac_kwh.sum() > 0.1
+    assert build_and_solve(blocked).charge_ac_kwh.sum() < 1e-9
+
+
+def test_no_curtail_write_path_blocks_curtailment() -> None:
+    inv = InverterSpec(max_ac_kw=5.0, curtail_supported=True)
+    p = _problem(8, imp=0.3, exp=-0.0, pv=1.0, soc0=9.4)
+    p = Problem(**{**p.__dict__, "inverter": inv, "export_price": [0.0] * 8})
+    p = Problem(**{**p.__dict__, "max_export_kw": 0.0})
+    free = build_and_solve(p)
+    blocked = build_and_solve(Problem(**{**p.__dict__, "curtail_write_path": False}))
+    assert free.curtailed_kwh.sum() > 0.1
+    assert blocked.curtailed_kwh.sum() < 1e-9
+
+
+def test_negative_power_cap_is_rejected() -> None:
+    with pytest.raises(ValueError, match="max_battery_ac_kw"):
+        build_and_solve(_cap_problem(max_battery_ac_kw=-1.0))

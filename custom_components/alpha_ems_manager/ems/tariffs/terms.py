@@ -1,0 +1,181 @@
+"""User terms and confirmation state for supplier profiles (pure Python).
+
+Nothing here imports Home Assistant. ``UserTerms`` holds what the user told us
+about their own contract; ``resolve`` decides which registry profile the
+calculator may use and whether the user must confirm something first. A new
+profile version or an unconfirmed component is never applied silently.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
+from datetime import date
+from typing import Any
+
+from .registry import COMPONENT_KINDS, Component, Profile, Registry, profile_at
+
+
+def _bool(raw: Any, name: str) -> bool:
+    if not isinstance(raw, bool):
+        raise ValueError(f"{name} must be true or false, got {raw!r}")
+    return raw
+
+
+def _number(raw: Any, name: str) -> float:
+    if isinstance(raw, bool) or not isinstance(raw, int | float):
+        raise ValueError(f"{name} must be a number, got {raw!r}")
+    if not math.isfinite(raw):
+        raise ValueError(f"{name} must be finite, got {raw!r}")
+    return float(raw)
+
+
+@dataclass(frozen=True, slots=True)
+class UserTerms:
+    """The user's own contract terms.
+
+    ``overrides`` maps a component kind to the user's own value (a personal
+    discount or deviating markup). An override counts as confirmed.
+    ``confirmed_conditions`` lists the bonus conditions the user confirmed.
+    """
+
+    overrides: tuple[tuple[str, float], ...] = ()
+    slim_terugleveren: bool = False
+    smart_battery_bonus: bool = False
+    yearly_volume_kwh: float | None = None
+    confirmed_conditions: frozenset[str] = field(default_factory=frozenset)
+    confirmed_profile_version: int | None = None
+
+    def __post_init__(self) -> None:
+        for kind, value in self.overrides:
+            if kind not in COMPONENT_KINDS:
+                raise ValueError(f"overrides has unknown kind {kind!r}")
+            _number(value, f"overrides.{kind}")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "overrides": dict(self.overrides),
+            "slim_terugleveren": self.slim_terugleveren,
+            "smart_battery_bonus": self.smart_battery_bonus,
+            "yearly_volume_kwh": self.yearly_volume_kwh,
+            "confirmed_conditions": sorted(self.confirmed_conditions),
+            "confirmed_profile_version": self.confirmed_profile_version,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Any) -> UserTerms:
+        if not isinstance(data, Mapping):
+            raise ValueError(f"user terms must be an object, got {data!r}")
+        raw_over = data.get("overrides", {})
+        if not isinstance(raw_over, Mapping):
+            raise ValueError(f"overrides must be an object, got {raw_over!r}")
+        overrides = tuple(
+            sorted((str(k), _number(v, f"overrides.{k}")) for k, v in raw_over.items())
+        )
+        volume = data.get("yearly_volume_kwh")
+        if volume is not None:
+            volume = _number(volume, "yearly_volume_kwh")
+            if volume < 0:
+                raise ValueError(f"yearly_volume_kwh must be >= 0, got {volume!r}")
+        raw_cond = data.get("confirmed_conditions", [])
+        if not isinstance(raw_cond, list | tuple | set | frozenset) or not all(
+            isinstance(c, str) and c for c in raw_cond
+        ):
+            raise ValueError(
+                f"confirmed_conditions must be a list of strings, got {raw_cond!r}"
+            )
+        version = data.get("confirmed_profile_version")
+        if version is not None and (
+            isinstance(version, bool) or not isinstance(version, int)
+        ):
+            raise ValueError(
+                f"confirmed_profile_version must be an integer or null, got {version!r}"
+            )
+        return cls(
+            overrides=overrides,
+            slim_terugleveren=_bool(
+                data.get("slim_terugleveren", False), "slim_terugleveren"
+            ),
+            smart_battery_bonus=_bool(
+                data.get("smart_battery_bonus", False), "smart_battery_bonus"
+            ),
+            yearly_volume_kwh=volume,
+            confirmed_conditions=frozenset(raw_cond),
+            confirmed_profile_version=version,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class Resolution:
+    """Profile the calculator may use and whether the user must confirm."""
+
+    profile: Profile | None
+    needs_confirmation: bool
+    reasons: tuple[str, ...]
+
+
+def _profile_version(
+    registry: Registry, supplier_id: str, contract_id: str, version: int
+) -> Profile | None:
+    for profile in registry.profiles:
+        if (
+            profile.supplier_id == supplier_id
+            and profile.contract_id == contract_id
+            and profile.version == version
+        ):
+            return profile
+    return None
+
+
+def _apply(profile: Profile, terms: UserTerms) -> tuple[Profile, list[str]]:
+    """Apply overrides and bonus gating; return the profile and reasons."""
+    overrides = dict(terms.overrides)
+    reasons: list[str] = []
+    used: list[Component] = []
+    for comp in profile.components:
+        if comp.kind in overrides:
+            used.append(replace(comp, value=overrides[comp.kind], confirmed=True))
+            continue
+        if comp.condition is not None and comp.condition not in (
+            terms.confirmed_conditions
+        ):
+            continue  # bonus without a confirmed condition never counts
+        if not comp.confirmed:
+            reasons.append(f"component {comp.kind} is unconfirmed")
+        used.append(comp)
+    return replace(profile, components=tuple(used)), reasons
+
+
+def resolve(
+    registry: Registry,
+    terms: UserTerms,
+    supplier_id: str,
+    contract_id: str,
+    local_date: date,
+) -> Resolution:
+    """Decide which profile may be used on ``local_date``.
+
+    A profile version other than ``confirmed_profile_version`` needs
+    confirmation; until then the last confirmed version is used while the
+    registry still holds it, else no profile.
+    """
+    current = profile_at(registry, supplier_id, contract_id, local_date)
+    if current is None:
+        return Resolution(None, False, ("no profile valid on this date",))
+    confirmed = terms.confirmed_profile_version
+    if confirmed == current.version:
+        profile, reasons = _apply(current, terms)
+        return Resolution(profile, bool(reasons), tuple(reasons))
+    reasons = [
+        f"profile version {current.version} is not confirmed (confirmed: {confirmed})"
+    ]
+    old = (
+        None
+        if confirmed is None
+        else _profile_version(registry, supplier_id, contract_id, confirmed)
+    )
+    if old is None:
+        return Resolution(None, True, tuple(reasons))
+    applied, extra = _apply(old, terms)
+    return Resolution(applied, True, tuple(reasons + extra))

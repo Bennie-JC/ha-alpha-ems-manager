@@ -85,7 +85,12 @@ from .ems.forecast.types import ForecastSeries
 from .ems.forecast.weather_fallback import select_weather
 from .ems.forecast.weather_load import SLOTS_PER_DAY, weather_load_series
 from .ems.forecast.weather_sigma import sigma_k
-from .ems.insight.accounting import StepFlow, aggregate
+from .ems.insight.accounting import (
+    StepFlow,
+    aggregate,
+    step_flow_from_dict,
+    step_flow_to_dict,
+)
 from .ems.insight.comparison import Comparison
 from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metrics
 from .ems.insight.snapshot import build_snapshot
@@ -112,6 +117,7 @@ from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTi
 from .ems.tariffs.from_options import (
     TARIFF_RULES_WARN_FROM,
     TariffOptions,
+    energy_tax_unset,
     options_from_config,
     priced_intervals,
     prices_for_quarters,
@@ -136,6 +142,7 @@ from .ems_history import (
     learned_load_series,
     role_quarter_means,
 )
+from .ems_plan_view import LpPlanView, build_plan_view
 from .storage import interval_start_utc
 from .weather_select import learned_sigma_table, select_inputs
 
@@ -161,6 +168,26 @@ def _warn_tariff_rules_missing(cfg: Any, now: datetime, tz: tzinfo) -> None:
         "Tariff rules date is not set: prices keep the supplier values; set "
         "'tariff_rules_from' before the 2027 rules start (warning since %s)",
         TARIFF_RULES_WARN_FROM.isoformat(),
+    )
+
+
+#: Local date of the last "energy tax unset" warning (one per day).
+_energy_tax_warned_on: date | None = None
+
+
+def _warn_energy_tax_unset(cfg: Any, now: datetime, tz: tzinfo) -> None:
+    """Log one warning per local day when tariff rules are on without energy tax."""
+    global _energy_tax_warned_on
+    today = now.astimezone(tz).date()
+    if _energy_tax_warned_on == today:
+        return
+    if not energy_tax_unset(options_from_config(cfg)):
+        return
+    _energy_tax_warned_on = today
+    _LOGGER.warning(
+        "Tariff rules are on but the energy tax is not set: imports are priced "
+        "without energy tax and will sit below the supplier price; set "
+        "'energy_tax_eur_kwh' or 'energy_tax_table'"
     )
 
 
@@ -876,6 +903,7 @@ def snapshot_from_refresh(
     """
     cfg = coordinator.config
     _warn_tariff_rules_missing(cfg, now, view.tz)
+    _warn_energy_tax_unset(cfg, now, view.tz)
     options = entry_options(coordinator)
     midnight = interval_start_utc(view.today, 0, view.tz)
     state = getattr(view.plan, "state", None)
@@ -1002,7 +1030,7 @@ _SOURCE_TO_STRATEGY = {"lp": "lp", "dp": "dp", "alphaess_own": "native"}
 
 
 class NetReturnAccumulator:
-    """In-memory net-return totals from metered flows; lost on restart.
+    """Net-return totals from metered flows; persisted by ``NetReturnStore``.
 
     One ``StepFlow`` per refresh is appended (power at the refresh times the
     time since the previous one) and the totals are aggregated by the
@@ -1015,6 +1043,57 @@ class NetReturnAccumulator:
         self._prices: list[tuple[float, float]] = []
         self._soc_start: float | None = None
         self._last_at: datetime | None = None
+        self.restored = False
+
+    def to_dict(self, now: datetime, tz: tzinfo) -> dict[str, Any]:
+        """Return the JSON-safe document that ``restore`` accepts."""
+        return {
+            "version": 1,
+            "month": now.astimezone(tz).strftime("%Y-%m"),
+            "flows": [step_flow_to_dict(f) for f in self._flows],
+            "prices": [[p[0], p[1]] for p in self._prices],
+            "soc_start": self._soc_start,
+            "last_at": self._last_at.isoformat() if self._last_at else None,
+        }
+
+    def restore(self, data: Any, now: datetime, tz: tzinfo) -> bool:
+        """Load a saved document of the current local month; never raises.
+
+        A missing, corrupt, newer-version or other-month document leaves the
+        accumulator empty and returns ``False``.
+        """
+        self.restored = True
+        if data is None:
+            return False
+        try:
+            if not isinstance(data, Mapping) or data.get("version") != 1:
+                raise ValueError("unknown version")
+            if data.get("month") != now.astimezone(tz).strftime("%Y-%m"):
+                return False
+            flows = [step_flow_from_dict(f) for f in data["flows"]]
+            prices = []
+            for pair in data["prices"]:
+                imp, exp = pair
+                if not (_finite(imp) and _finite(exp)):
+                    raise ValueError("price is not finite")
+                prices.append((float(imp), float(exp)))
+            if len(prices) != len(flows):
+                raise ValueError("flows and prices differ in length")
+            soc_start = data.get("soc_start")
+            if soc_start is not None and not _finite(soc_start):
+                raise ValueError("soc_start is not finite")
+            last_raw = data.get("last_at")
+            last_at = datetime.fromisoformat(last_raw) if last_raw else None
+            if last_at is not None and last_at.tzinfo is None:
+                raise ValueError("last_at has no timezone")
+        except Exception:
+            _LOGGER.warning("Net-return document unusable; starting empty")
+            return False
+        self._flows, self._prices = flows, prices
+        self._soc_start = None if soc_start is None else float(soc_start)
+        self._last_at = last_at
+        self._drop_old_months(now, tz)
+        return True
 
     def add(
         self,
@@ -1198,6 +1277,8 @@ class ShadowRunner:
     )
     timings: SolveTimings = field(default_factory=SolveTimings)
     last_outcome: PlannerOutcome | None = None
+    #: The last good LP plan with its inputs; idle cycles keep the previous one.
+    last_plan_view: LpPlanView | None = None
     last_reason: str | None = None
     #: Trigger of the last replan that actually ran (closed set, see loop.py).
     last_trigger: str | None = None
@@ -1269,6 +1350,10 @@ class ShadowRunner:
             self.loop.step, now, inputs
         )
         self.last_outcome = outcome
+        if outcome.status == STATUS_OK and outcome.plan is not None:
+            self.last_plan_view = build_plan_view(
+                outcome.plan, result.inputs.problem, now
+            )
         if outcome.horizon_fallback:
             _LOGGER.info(
                 "EMS extended horizon timed out, planned the 48 h fallback instead"
@@ -1388,7 +1473,10 @@ class ShadowRunner:
         ``wear`` is the LP's DC wear rate, charged on DC discharge only.
         """
         try:
-            return self.net_return.add(
+            store = getattr(coordinator, "net_return_store", None)
+            if not self.net_return.restored:
+                self.net_return.restore(getattr(store, "loaded", None), now, view.tz)
+            totals = self.net_return.add(
                 now,
                 coordinator.read_flows(),
                 getattr(coordinator, "soc_kwh", None),
@@ -1396,6 +1484,9 @@ class ShadowRunner:
                 view.tz,
                 wear if _finite(wear) else 0.0,
             )
+            if store is not None:
+                store.schedule_save(self.net_return.to_dict(now, view.tz))
+            return totals
         except Exception:
             _LOGGER.debug("Net-return accounting failed", exc_info=True)
             return None, None
@@ -1846,8 +1937,12 @@ def lp_export_target(
     }
 
 
-#: LP cycles that must steer again before a fallback repair issue is deleted.
+#: Healthy cycles (LP or DP steering) before a fallback repair issue is deleted.
 NOTICE_CLEAR_CYCLES = 3
+#: Consecutive cycles ``dp_unavailable`` must last before its issue is raised.
+#: The first refresh after a start has no outcome yet and must not alarm.
+DP_GRACE_CYCLES = 3
+DP_UNAVAILABLE_REASON = "dp_unavailable"
 SOURCE_OWN = "alphaess_own"
 
 
@@ -1855,25 +1950,37 @@ class FallbackNotices:
     """Pure bookkeeping for the fallback repair issues (data in, data out).
 
     ``update`` returns the reasons to raise and the reasons to delete. A reason is
-    raised once however many cycles it lasts, and all are deleted after the LP
-    has steered for ``NOTICE_CLEAR_CYCLES`` consecutive cycles.
+    raised once however many cycles it lasts (``dp_unavailable`` only after
+    ``DP_GRACE_CYCLES`` consecutive cycles) and all are deleted after the LP or
+    the DP has steered for ``NOTICE_CLEAR_CYCLES`` consecutive cycles.
     """
 
     def __init__(self) -> None:
         self.raised: set[str] = set()
         self._lp_cycles = 0
+        self._dp_cycles = 0
 
     def update(
-        self, own_mode: bool, reason: str | None, lp_steering: bool
+        self,
+        own_mode: bool,
+        reason: str | None,
+        lp_steering: bool,
+        dp_steering: bool = False,
     ) -> tuple[tuple[str, ...], tuple[str, ...]]:
         create: tuple[str, ...] = ()
         delete: tuple[str, ...] = ()
+        if own_mode and reason == DP_UNAVAILABLE_REASON:
+            self._dp_cycles += 1
+        else:
+            self._dp_cycles = 0
         if own_mode and reason:
             self._lp_cycles = 0
-            if reason not in self.raised:
+            if reason not in self.raised and (
+                reason != DP_UNAVAILABLE_REASON or self._dp_cycles >= DP_GRACE_CYCLES
+            ):
                 self.raised.add(reason)
                 create = (reason,)
-        elif lp_steering:
+        elif lp_steering or dp_steering:
             self._lp_cycles += 1
             if self._lp_cycles >= NOTICE_CLEAR_CYCLES and self.raised:
                 delete = tuple(sorted(self.raised))

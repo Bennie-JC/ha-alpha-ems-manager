@@ -8,7 +8,7 @@ Results: `results/price-scenarios/<A..E>/deg<0.01|0.07>/`, each holding exactly 
 ## Setup
 
 - Command per run (10 runs, by hand, in parallel shells; a directory that already held a `summary.json` was skipped):
-  `python -m twin.run --data nl-real --year 2025 --scenario 2027 --capacity-kwh 21.6 --power-kw 10 --seed 42
+  `python -m twin.run --data nl-real --year 2025 --scenario 2027 --capacity-kwh 10 --power-kw 5 --seed 42
   --degradation-eur-kwh <0.01|0.07> --price-scenario <A..E> --strategies no_battery,self_consumption,ems_lp,perfect_foresight_lp
   --out results/price-scenarios/<A..E>/deg<wear>`
 - Flags from #156: `--price-scenario` (choices `A`-`E`, independent of `--scenario`, the 2026/2027 tariff). The
@@ -115,7 +115,7 @@ that the existing relaxation collapses to the net setpoint, unrelated to the gri
 
 A fully synthetic seven-day case for the multi-day question: a warm-up Friday, a negative-price weekend
 (spot -0.08 EUR/kWh from 11:00 to 16:00), three sunny weekdays (midday spot 0.02) and one dark day (PV at
-10 % of a sunny day). All numbers are invented and generic (5 kWp, clear-sky yield 5 kWh/kWp, load 0.4 kW plus
+10 % of a sunny day). All numbers are invented and generic (4 kWp, clear-sky yield 5 kWh/kWp, load 0.4 kW plus
 1.2 kW from 18:00 to 21:00, weekend load +10 %); no file is read and the calibration is `none`.
 
 ```
@@ -133,3 +133,5 @@ python -m twin.sun_week --out <dir> --seed 42
 - A week is short: the figures illustrate the multi-day effect and are no savings claim. Results are only
   meaningful for the multi-day question once the LP handles negative prices (P-170) and has a terminal value
   (P-193); until then they show the current LP, not the intended one.
+
+Note: the numbers above were computed from `results/`, which was generated with other battery defaults and is not regenerated.

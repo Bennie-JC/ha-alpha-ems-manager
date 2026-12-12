@@ -69,7 +69,7 @@ def generate_load(
 def generate(
     year: int = 2025,
     seed: int = 42,
-    kwp: float = 5.0,
+    kwp: float = 4.0,
     annual_load_kwh: float = 3500.0,
     pv_yield_kwh_per_kwp: float = 900.0,
     tz: str = DEFAULT_TZ,
@@ -145,7 +145,7 @@ SUN_YIELD_KWH_PER_KWP = 5.0  # clear-sky day (invented, generic)
 SUN_DARK_FACTOR = 0.1  # last day: PV scaled to this share of a sunny day
 
 
-def generate_sun_week(seed: int = 42, kwp: float = 5.0) -> pd.DataFrame:
+def generate_sun_week(seed: int = 42, kwp: float = 4.0) -> pd.DataFrame:
     """Synthetic week: warm-up Friday, negative-price weekend, 3 sunny days, 1 dark day.
 
     Every number is invented (ASSUMPTION, no calibration, no file is read). The

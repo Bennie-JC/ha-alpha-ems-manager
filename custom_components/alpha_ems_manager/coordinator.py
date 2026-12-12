@@ -495,6 +495,7 @@ from .ems_bridge import entry_options
 from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
 from .ems_insight_inputs import capture_day_prices
 from .ems_ledger_store import LedgerStore
+from .ems_plan_view import PLAN_SOURCE_DP, LpPlanView, lp_plan_projection
 from .ems_runner import (
     SOURCE_LP,
     FallbackNotices,
@@ -1820,6 +1821,7 @@ def plan_projection(
     payload: dict[str, Any] = dict.fromkeys(_PROJECTION_FIELDS)
     payload["projection_basis"] = PROJECTION_BASIS
     payload["projection_unavailable_reason"] = None
+    payload["plan_source"] = PLAN_SOURCE_DP
     if not intervals:
         payload["projection_unavailable_reason"] = PROJECTION_UNAVAILABLE_NO_PLAN
         return payload
@@ -5359,6 +5361,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return summary
 
     @callback
+    def lp_plan_view(self) -> LpPlanView | None:
+        """Return the LP plan view only while the LP is the active source."""
+        if self.ems_live.source != SOURCE_LP:
+            return None
+        return self.ems_shadow.last_plan_view
+
+    @callback
     def plan_projection(self, now: datetime | None = None) -> dict[str, Any]:
         """Return the projection scalars for this refresh. Publish-only. beta.53.
 
@@ -5374,6 +5383,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         outcome = (self.data or {}).get("economic")
         plan = self.battery_plan
+        view = self.lp_plan_view()
+        if view is not None:
+            lp_state = None if plan is None else plan.state
+            return lp_plan_projection(
+                view,
+                self.execution_targets,
+                None if lp_state is None else lp_state.limits,
+                0.0 if lp_state is None else lp_state.floor_energy_kwh,
+                dt_util.now() if now is None else now,
+                purchase_blocks=grid_purchase_blocks(self.execution_targets),
+            )
         if (
             not isinstance(outcome, EconomicOutcome)
             or not outcome.available

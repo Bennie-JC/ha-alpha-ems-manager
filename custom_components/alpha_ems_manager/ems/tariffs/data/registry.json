@@ -1,0 +1,152 @@
+{
+  "schema_version": 1,
+  "data_version": 1,
+  "generated_at": "2026-12-11T00:00:00+00:00",
+  "profiles": [
+    {
+      "supplier_id": "frank-energie",
+      "contract_id": "dynamic",
+      "valid_from": "2026-01-01",
+      "valid_to": "2027-01-01",
+      "version": 1,
+      "source": {
+        "url": "https://frankenergie.nl/nl/kennisbank/zonnepanelen/terugleververgoeding",
+        "retrieved_at": "2026-12-11",
+        "doc_date": "2026-06-17"
+      },
+      "resolution": "quarter",
+      "battery_double_tax": "unknown",
+      "components": [
+        {
+          "kind": "purchase_markup",
+          "value": 0.01815,
+          "unit": "eur_per_kwh",
+          "incl_vat": true,
+          "condition": null,
+          "confirmed": false,
+          "note": "Unconfirmed: value comes from a contract capture, not from the official page above."
+        },
+        {
+          "kind": "feed_in_fee_per_kwh",
+          "value": 0.0182,
+          "unit": "eur_per_kwh",
+          "incl_vat": false,
+          "condition": null,
+          "confirmed": false,
+          "note": "Feed-in compensation of 0.0182 EUR/kWh is on the official page; whether it includes VAT is unresolved, so unconfirmed."
+        }
+      ]
+    },
+    {
+      "supplier_id": "frank-energie",
+      "contract_id": "dynamic",
+      "valid_from": "2027-01-01",
+      "valid_to": null,
+      "version": 1,
+      "source": {
+        "url": "https://frankenergie.nl/nl/kennisbank/zonnepanelen/terugleververgoeding",
+        "retrieved_at": "2026-12-11",
+        "doc_date": "2026-06-17"
+      },
+      "resolution": "quarter",
+      "battery_double_tax": "unknown",
+      "components": [
+        {
+          "kind": "purchase_markup",
+          "value": 0.01815,
+          "unit": "eur_per_kwh",
+          "incl_vat": true,
+          "condition": null,
+          "confirmed": false,
+          "note": "Unconfirmed: value comes from a contract capture, not from the official page above."
+        },
+        {
+          "kind": "feed_in_markup",
+          "value": 0.5,
+          "unit": "fraction_of_supply_tariff",
+          "incl_vat": false,
+          "condition": null,
+          "confirmed": false,
+          "note": "Official page: from 2027 at least 50% of the bare supply tariff (lower bound, not an exact value). No energy tax or VAT on feed-in from 2027."
+        },
+        {
+          "kind": "feed_in_bonus",
+          "value": 0.15,
+          "unit": "fraction",
+          "incl_vat": false,
+          "condition": "inverter_controlled_by_supplier",
+          "confirmed": false,
+          "note": "Slim Terugleveren bonus of about 15% (approximate on the page)."
+        }
+      ]
+    },
+    {
+      "supplier_id": "zonneplan",
+      "contract_id": "dynamic",
+      "valid_from": "2026-01-01",
+      "valid_to": "2027-01-01",
+      "version": 1,
+      "source": {
+        "url": "https://www.zonneplan.nl/energie/dynamische-energie-en-zonnepanelen",
+        "retrieved_at": "2026-12-11",
+        "doc_date": "2026-11-13"
+      },
+      "resolution": "quarter",
+      "battery_double_tax": "unknown",
+      "components": [
+        {
+          "kind": "feed_in_fee_per_kwh",
+          "value": 0.02,
+          "unit": "eur_per_kwh",
+          "incl_vat": true,
+          "condition": null,
+          "confirmed": true,
+          "note": "Feed-in fee (inkoopvergoeding) of 0.02 EUR/kWh incl. VAT; not an import markup."
+        },
+        {
+          "kind": "feed_in_bonus",
+          "value": 0.1,
+          "unit": "fraction",
+          "incl_vat": false,
+          "condition": "daytime_positive_price",
+          "confirmed": true,
+          "note": "Zonnebonus: 10% on feed-in between sunrise and sunset at a positive price; no maximum stated."
+        }
+      ]
+    },
+    {
+      "supplier_id": "zonneplan",
+      "contract_id": "dynamic",
+      "valid_from": "2027-01-01",
+      "valid_to": null,
+      "version": 1,
+      "source": {
+        "url": "https://www.zonneplan.nl/energie/dynamische-energie-en-zonnepanelen",
+        "retrieved_at": "2026-12-11",
+        "doc_date": "2026-11-13"
+      },
+      "resolution": "quarter",
+      "battery_double_tax": "unknown",
+      "components": [
+        {
+          "kind": "feed_in_fee_per_kwh",
+          "value": 0.02,
+          "unit": "eur_per_kwh",
+          "incl_vat": true,
+          "condition": null,
+          "confirmed": true,
+          "note": "Feed-in fee (inkoopvergoeding) of 0.02 EUR/kWh incl. VAT; not an import markup. No feed-in costs, also after 2027."
+        },
+        {
+          "kind": "feed_in_bonus",
+          "value": 0.1,
+          "unit": "fraction",
+          "incl_vat": false,
+          "condition": "daytime_positive_price",
+          "confirmed": true,
+          "note": "Zonnebonus: 10% on feed-in between sunrise and sunset at a positive price; no maximum stated."
+        }
+      ]
+    }
+  ]
+}

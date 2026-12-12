@@ -32,7 +32,7 @@ capped ``upcoming`` list.
 from __future__ import annotations
 
 import inspect
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -869,3 +869,109 @@ async def test_the_projection_moves_no_other_published_figure(
         # The projection is attributes on one other entity; nothing here may have
         # become unknown because of it.
         assert state.state not in ("unavailable",), entity_id
+
+
+# ===========================================================================
+# the LP trajectory (plan_source == "lp")
+# ===========================================================================
+
+
+class _LpStep:
+    def __init__(self, soc_kwh: float) -> None:
+        self.soc_kwh = soc_kwh
+
+
+class _LpPlan:
+    def __init__(self, socs: tuple[float, ...]) -> None:
+        self.steps = tuple(_LpStep(s) for s in socs)
+
+
+def _lp_view(socs: tuple[float, ...], soc0: float):
+    from custom_components.alpha_ems_manager.ems_plan_view import LpPlanView
+
+    anchor = MIDNIGHT.replace(tzinfo=UTC)
+    return LpPlanView(
+        anchor=anchor,
+        step_h=0.25,
+        plan=_LpPlan(socs),
+        import_price=(),
+        export_price=(),
+        load_kwh=(),
+        pv_kwh=(),
+        soc0_kwh=soc0,
+    )
+
+
+def _utc_targets(**kwargs) -> dict:
+    target = targets_for(**kwargs)
+    for row in target["quarter_schedule"]:
+        row["start"] = (
+            datetime.fromisoformat(row["start"]).replace(tzinfo=UTC).isoformat()
+        )
+        row["end"] = datetime.fromisoformat(row["end"]).replace(tzinfo=UTC).isoformat()
+    return target
+
+
+def test_lp_projection_reads_the_start_of_step_from_the_previous_end() -> None:
+    from custom_components.alpha_ems_manager.ems_plan_view import lp_plan_projection
+
+    view = _lp_view((9.0, 8.0, 6.0, 7.0), soc0=10.0)
+    targets = (
+        _utc_targets(
+            campaign_id="c-charge",
+            intent=EXECUTION_INTENT_GRID_CHARGE,
+            first_index=2,
+            last_index=3,
+        ),
+        _utc_targets(
+            campaign_id="c-export",
+            intent=EXECUTION_INTENT_NET_EXPORT,
+            first_index=0,
+            last_index=0,
+        ),
+    )
+
+    payload = lp_plan_projection(
+        view, targets, FakeLimits(), 2.0, moment_of(0).replace(tzinfo=UTC)
+    )
+
+    # step 2 starts where step 1 ended; step 0 starts at soc0.
+    assert payload["battery_before_next_charge_dc_kwh"] == 8.0
+    assert payload["battery_before_next_charge_soc_percent"] == 40.0
+    assert payload["battery_before_next_export_dc_kwh"] == 10.0
+    assert payload["battery_before_next_export_soc_percent"] == 50.0
+    assert payload["next_charge_campaign_id"] == "c-charge"
+    assert payload["next_charge_projection_end_at"].startswith("2026-09-08T01:00")
+    assert payload["plan_source"] == "lp"
+    assert payload["basis"] == "lp_plan"
+    assert payload["reserve_floor_reached_at"] is None
+
+
+def test_lp_projection_without_limits_names_the_missing_battery_state() -> None:
+    from custom_components.alpha_ems_manager.ems_plan_view import lp_plan_projection
+
+    payload = lp_plan_projection(
+        _lp_view((9.0,), soc0=10.0), (), None, 0.0, MIDNIGHT.replace(tzinfo=UTC)
+    )
+
+    assert payload["projection_unavailable_reason"] == "no_battery_state"
+    assert payload["battery_before_next_charge_dc_kwh"] is None
+
+
+def test_the_dp_projection_is_tagged_and_the_coordinator_branches_on_the_lp_view() -> (
+    None
+):
+    payload = plan_projection(
+        intervals=(),
+        plan_end_energy_dc_kwh=0.0,
+        floor_energy_kwh=0.0,
+        limits=None,
+        targets=(),
+        moment=lambda _index: None,
+        now=MIDNIGHT,
+    )
+
+    assert payload["plan_source"] == "dp"
+    source = inspect.getsource(coordinator_module.AlphaEmsCoordinator.plan_projection)
+    assert "self.lp_plan_view()" in source
+    assert "lp_plan_projection" in source
