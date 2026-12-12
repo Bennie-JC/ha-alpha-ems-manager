@@ -60,7 +60,12 @@ from .ems_runtime import (
     clear_owner_issues,
     sync_deprecation_issues,
 )
-from .ems_store import EmsLearnedStore, EvWriteStore
+from .ems_store import (
+    AircoWriteStore,
+    BoilerWriteStore,
+    EmsLearnedStore,
+    EvWriteStore,
+)
 from .history_store import ForecastHistoryStore
 from .services import async_register_services, async_unregister_services
 from .storage import LearningStore
@@ -291,6 +296,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
         await ev_write_store.async_load(), dt_util.utcnow()
     )
 
+    # The last written boiler and airco setpoints are restored the same way
+    # (never written) so a restart can still clear them.
+    boiler_write_store = BoilerWriteStore(hass, entry.entry_id)
+    coordinator.boiler_write_store = boiler_write_store
+    coordinator.ems_shadow.boiler_write.restore(
+        await boiler_write_store.async_load(), dt_util.utcnow()
+    )
+    airco_write_store = AircoWriteStore(hass, entry.entry_id)
+    coordinator.airco_write_store = airco_write_store
+    coordinator.ems_shadow.airco_write.restore(
+        await airco_write_store.async_load(), dt_util.utcnow()
+    )
+
     # The weekly shadow ledger has its own file; a missing or unreadable file
     # starts an empty ledger.
     ledger = LedgerStore(hass, entry.entry_id)
@@ -392,6 +410,8 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     await LearningStore(hass, entry.entry_id).async_remove()
     await EmsLearnedStore(hass, entry.entry_id).async_remove()
     await EvWriteStore(hass, entry.entry_id).async_remove()
+    await BoilerWriteStore(hass, entry.entry_id).async_remove()
+    await AircoWriteStore(hass, entry.entry_id).async_remove()
     # A fresh instance: unload already popped the live one from ``hass.data``.
     await LedgerStore(hass, entry.entry_id).async_remove()
     await NetReturnStore(hass, entry.entry_id).async_remove()
