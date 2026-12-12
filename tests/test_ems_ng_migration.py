@@ -1,4 +1,4 @@
-"""Config-entry minor migrations up to (2, 3): steering default, legacy_dp retired."""
+"""Config-entry minor migrations up to (2, 4): steering, legacy_dp, DP sensors."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import pytest
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager import async_migrate_entry
@@ -41,17 +42,17 @@ def _entry(hass, *, version=2, minor=1, data=None, options=None):
 
 def test_versions_are_declared() -> None:
     assert CONFIG_ENTRY_VERSION == 2
-    assert CONFIG_ENTRY_MINOR_VERSION == 3
+    assert CONFIG_ENTRY_MINOR_VERSION == 4
     assert AlphaEmsConfigFlow.VERSION == 2
-    assert AlphaEmsConfigFlow.MINOR_VERSION == 3
+    assert AlphaEmsConfigFlow.MINOR_VERSION == 4
 
 
-async def test_2_1_migrates_to_2_3_and_preserves_everything(
+async def test_2_1_migrates_to_2_4_and_preserves_everything(
     hass: HomeAssistant,
 ) -> None:
     entry = _entry(hass)
     assert await async_migrate_entry(hass, entry) is True
-    assert (entry.version, entry.minor_version) == (2, 3)
+    assert (entry.version, entry.minor_version) == (2, 4)
     assert dict(entry.data) == DATA
     assert dict(entry.options) == {**OPTIONS, CONF_STEERING: STEERING_EMS_LP}
     assert DEFAULT_STEERING == STEERING_EMS_LP
@@ -71,7 +72,7 @@ async def test_2_2_steering_table(
 ) -> None:
     entry = _entry(hass, minor=2, options={**OPTIONS, CONF_STEERING: stored})
     assert await async_migrate_entry(hass, entry) is True
-    assert (entry.version, entry.minor_version) == (2, 3)
+    assert (entry.version, entry.minor_version) == (2, 4)
     assert dict(entry.data) == DATA
     assert dict(entry.options) == {**OPTIONS, CONF_STEERING: expected}
     # A second pass changes nothing.
@@ -82,14 +83,14 @@ async def test_2_2_steering_table(
 async def test_2_2_without_steering_stays_without_it(hass: HomeAssistant) -> None:
     entry = _entry(hass, minor=2)
     assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == 3
+    assert entry.minor_version == 4
     assert dict(entry.options) == OPTIONS
 
 
 async def test_existing_steering_is_kept(hass: HomeAssistant) -> None:
     entry = _entry(hass, options={CONF_STEERING: STEERING_EMS_LP})
     assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == 3
+    assert entry.minor_version == 4
     assert entry.options[CONF_STEERING] == STEERING_EMS_LP
 
 
@@ -119,9 +120,9 @@ async def test_newer_major_returns_false(hass: HomeAssistant) -> None:
 
 
 async def test_newer_minor_is_left_unchanged(hass: HomeAssistant) -> None:
-    entry = _entry(hass, minor=4)
+    entry = _entry(hass, minor=5)
     assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == 4
+    assert entry.minor_version == 5
     assert dict(entry.data) == DATA
     assert dict(entry.options) == OPTIONS
 
@@ -138,4 +139,60 @@ async def test_migration_never_touches_the_stores(hass: HomeAssistant) -> None:
         patch.object(ForecastHistoryStore, "async_save", side_effect=boom, create=True),
     ):
         assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == 3
+    assert entry.minor_version == 4
+
+
+def _register(hass, entry, suffix, *, prefix=None, domain="sensor", platform=DOMAIN):
+    registry = er.async_get(hass)
+    unique_id = f"{entry.entry_id if prefix is None else prefix}_{suffix}"
+    return registry.async_get_or_create(
+        domain,
+        platform,
+        unique_id,
+        config_entry=entry,
+        suggested_object_id=f"invented_{suffix}",
+    )
+
+
+async def test_2_3_removes_only_the_three_retired_sensors(hass: HomeAssistant) -> None:
+    """#637: match by unique_id suffix; economic_value and planned power survive."""
+    entry = _entry(hass, minor=3)
+    other = _entry(hass, minor=3)
+    retired = [
+        _register(hass, entry, key)
+        for key in (
+            "battery_recommendation",
+            "current_campaign",
+            "last_campaign_result",
+        )
+    ]
+    kept = [
+        _register(hass, entry, key)
+        for key in ("economic_value", "battery_planned_power")
+    ]
+    # Another config entry with the same suffix, and another platform.
+    foreign = _register(hass, other, "current_campaign")
+    other_platform = _register(hass, entry, "last_campaign_result", platform="other")
+
+    assert await async_migrate_entry(hass, entry) is True
+
+    registry = er.async_get(hass)
+    assert entry.minor_version == 4
+    for registered in retired:
+        assert registry.async_get(registered.entity_id) is None
+    for registered in (*kept, foreign, other_platform):
+        assert registry.async_get(registered.entity_id) is not None
+    # A second pass is a no-op.
+    assert await async_migrate_entry(hass, entry) is True
+    for registered in kept:
+        assert registry.async_get(registered.entity_id) is not None
+
+
+async def test_2_3_cleanup_needs_no_prefix_match_beyond_the_suffix(
+    hass: HomeAssistant,
+) -> None:
+    """An id that merely ends in the literal after an underscore is removed."""
+    entry = _entry(hass, minor=3)
+    registered = _register(hass, entry, "current_campaign", prefix="legacy")
+    assert await async_migrate_entry(hass, entry) is True
+    assert er.async_get(hass).async_get(registered.entity_id) is None

@@ -84,7 +84,6 @@ CORE_ATTRIBUTES = {
 #: The five figures beta.13 published. Named rather than counted, so a change to
 #: any one of them is visible in a diff.
 UNCHANGED = (
-    "sensor.alpha_ems_battery_recommendation",
     "sensor.alpha_ems_planned_battery_power",
     "sensor.alpha_ems_usable_battery_energy",
     "sensor.alpha_ems_dynamic_battery_reserve",
@@ -252,44 +251,6 @@ async def test_an_unavailable_plan_still_says_why_nothing_is_sent(
     assert (
         attributes["execution_blocked_reason"] == ECONOMIC_BLOCKED_EXECUTION_UNAVAILABLE
     )
-
-
-async def test_the_published_power_and_energy_agree_with_the_plan(
-    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
-) -> None:
-    """The plan view is a view of the plan, not a second calculation of it.
-
-    **Asked of ``Next Planned Action`` since beta.35.** The figures are the same
-    figures; what changed is which entity is allowed to carry them. ``Economic
-    Action`` now describes the execution its state describes, and asking it for the
-    plan's power was asking one entity to be two -- which is exactly the confusion
-    that let ``idle`` be published beside a 21:00 sale's price and energy.
-    """
-    coordinator = setup_integration.runtime_data
-    allow_trading(coordinator, allow_grid_charging=True)
-    await drive(coordinator, frank)
-
-    outcome = (coordinator.data or {}).get("economic")
-    if outcome is None or not outcome.available:
-        pytest.skip("no economic plan for this fixture")
-    attributes = attributes_of(hass, PLANNED_ENTITY)
-
-    from custom_components.alpha_ems_manager.sensor import _next_planned_run
-
-    run, _target = _next_planned_run(coordinator)
-    if run is None:
-        assert attributes["planned_kwh"] is None
-        return
-    assert attributes["planned_kwh"] == pytest.approx(
-        round(run.energy_kwh, 2), abs=0.005
-    )
-    assert attributes["power_kw"] == pytest.approx(
-        round(run.first_power_kw, 2), abs=0.005
-    )
-    # The optimiser's rationale follows ``published_run``, so it is carried only
-    # where it actually describes this run -- never borrowed for a different one.
-    published = outcome.desired.published_run
-    assert attributes["reason"] == (outcome.reason if published is run else None)
 
 
 # --- diagnostics ------------------------------------------------------------

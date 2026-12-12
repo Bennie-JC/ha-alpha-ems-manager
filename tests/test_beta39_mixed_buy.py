@@ -535,35 +535,6 @@ def test_the_economic_action_entity_relays_the_mixed_word() -> None:
         assert _executing_action(view) == expected, purpose
 
 
-def test_the_next_planned_action_entity_does_not_overwrite_the_mixed_word() -> None:
-    """**The ordering trap, and it is the one this surface had.**
-
-    The target's own purpose is relayed as it is: a truthful ``mixed_buy`` must
-    not be flattened to a plain charge on this entity while the Economic Action
-    entity beside it reads correctly.
-
-    *Mutation: drop the purpose relay and this fails.*
-    """
-    import types
-
-    from custom_components.alpha_ems_manager import sensor as module
-
-    run = _run(battery_kwh=8.06)
-    target = _target(safety_kwh=0.83, economic_kwh=7.22)
-    outcome = types.SimpleNamespace(available=True)
-
-    stub = types.SimpleNamespace()
-    original_outcome = module._economic_outcome
-    original_next = module._next_planned_run
-    try:
-        module._economic_outcome = lambda coordinator: outcome
-        module._next_planned_run = lambda coordinator: (run, target)
-        assert module._dp_next_planned_action_value(stub) == ECONOMIC_ACTION_MIXED_BUY
-    finally:
-        module._economic_outcome = original_outcome
-        module._next_planned_run = original_next
-
-
 async def test_both_enum_entities_can_state_the_new_word(
     hass: HomeAssistant, config_data: dict, source_entities: None, setup_integration
 ) -> None:

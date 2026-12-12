@@ -41,7 +41,6 @@ itself is not loaded.
 | [Learning Days](#learning-days) | — | measured |
 | [Forecast Error Yesterday](#forecast-error-yesterday) | kWh | measured |
 | [Forecast Error 7 Days](#forecast-error-7-days) | % | measured |
-| [Battery Recommendation](#battery-recommendation) | — | advisory |
 | [Planned Battery Power](#planned-battery-power) | kW | advisory |
 | [Usable Battery Energy](#usable-battery-energy) | kWh | measured |
 | [Dynamic Battery Reserve](#dynamic-battery-reserve) | kWh | advisory |
@@ -50,8 +49,6 @@ itself is not loaded.
 | [Control State](#control-state) | — | control |
 | [Economic Value](#economic-value) | EUR | mixed |
 | [Battery Return](#battery-return) | % | measured |
-| [Current Campaign](#current-campaign) | — | execution |
-| [Last Campaign Result](#last-campaign-result) | — | measured |
 | [Control Mode](#control-mode) | — | **control (writable)** |
 
 ---
@@ -143,18 +140,6 @@ systems.
 ---
 
 ## The battery
-
-### Battery Recommendation
-
-`sensor.alpha_ems_battery_recommendation` — `hold` · `charge` · `discharge`
-
-What the planning says the battery should do. **Advisory.**
-
-**Attributes:** `reason`, `planned_power_kw`, `usable_energy_kwh`, `battery_soc_percent`,
-`configured_min_soc_percent`, `effective_min_soc_percent`, `constraints`, `pv_aware`
-(is a solar forecast behind it?), `basis`.
-
-**When `unknown`?** When a hardware fact is missing — usually the capacity.
 
 ### Planned Battery Power
 
@@ -292,89 +277,6 @@ What the control pipeline made of the recommendation.
 **This is a different question from *Economic Action*, and they may disagree.** *Economic
 Action* asks "what is economically best?", *Control State* asks "would a command be
 allowed at all right now?". So `export` beside `inhibited` is not a contradiction.
-
-### Current Campaign
-
-`sensor.alpha_ems_current_campaign` — `planned` · `created` · `started` · `idle`
-
-The action running now.
-
-**Attributes:** `campaign_id`, `campaign_instance_id`, `purpose`, `classification`,
-`classification_at_creation` (frozen at creation), `planned_kwh`, `realised_kwh`,
-`window_start`, `window_end`, `first_executable_at`, `started_at`, `revision`,
-`objective_boundary`, plus the breakdown: `safety_buy_kwh`, `coverage_buy_kwh`,
-`economic_buy_kwh` for a charge campaign, or `grid_export_kwh` for a sale.
-
-There is deliberately no `stopped` state; it would not be observable.
-
-### Last Campaign Result
-
-`sensor.alpha_ems_last_campaign_result` — `success` · `partial` · `canceled` · `failed` ·
-`not_executed` · `superseded`
-
-How the previous campaign ended.
-
-**Attributes:** `available`, `planned_kwh`, `realised_kwh`, `shortfall_kwh`, `result`,
-`completion_reason`, `objective_measurable`, `success_tolerance_kwh`,
-`final_classification`, the timestamps, and the same breakdown as above.
-
-**Since beta.56 it also carries what physically happened:**
-
-| Attribute | What it means |
-|---|---|
-| `battery_measured_total_kwh` | Every kWh the pack took under this campaign, uncapped |
-| `absorbed_extra_kwh` | How much of that arrived as free solar, beyond what the plan set out to achieve |
-| `battery_full_at_close` | Whether the battery was full when the campaign ended |
-| `headroom_at_close_kwh` | How much room was left in the pack |
-
-**A delivered amount is not by itself a success.** Only the frozen objective, within
-`success_tolerance_kwh`, counts as met. `not_executed` means created and never started;
-`superseded` means started and replaced by a newer plan.
-
-#### Why a charge can be `partial` and still have finished
-
-This is the most common surprise, and it is not a fault.
-
-A charge campaign's objective counts only the energy the plan set out to move. Free solar
-the battery absorbed **on top of that** is deliberately not counted as progress: if it
-were, a sunny afternoon would push the figure past a target the plan had not finished
-buying towards, and the campaign would stop early.
-
-So on a sunny day a completed charge legitimately reads:
-
-```
-result                      partial
-completion_reason           window_ended
-planned_kwh                 15.63
-realised_kwh                14.22
-battery_measured_total_kwh  15.65
-absorbed_extra_kwh          1.43
-battery_full_at_close       true
-```
-
-Read together: the plan wanted 15.63 kWh, 14.22 of it counted towards the objective, the
-pack actually took 15.65 kWh because extra sun arrived, and it ended full. **Nothing went
-wrong.** The battery could not have held any more.
-
-If `battery_full_at_close` is `false` and `absorbed_extra_kwh` is around zero, then the
-shortfall is a real one — see [Troubleshooting](troubleshooting.md).
-
-`absorbed_extra_kwh` is absent for a **sell** campaign. There the objective is measured at
-the meter while the pack figure is battery energy, so their difference is house load the
-battery covered, not absorbed solar — and reporting it as absorbed solar would be an
-invention.
-
-`completion_reason` distinguishes the two ordinary endings from a real interruption:
-`window_ended` means the campaign reached the end of its own schedule, while
-`plan_replaced` means a newer plan took over — and that now reads `superseded` rather than
-`canceled`, because Stage A revising the future is not something that happened *to* your
-battery.
-
-⚠️ **This sensor does not survive a restart.** Afterwards it reads `unknown` with
-`no_campaign_closed_yet` until the next campaign ends. Do not read that as a campaign
-that disappeared.
-
----
 
 ## Insight sensors
 

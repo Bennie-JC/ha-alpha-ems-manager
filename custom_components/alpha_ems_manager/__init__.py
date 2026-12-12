@@ -26,6 +26,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 
@@ -120,8 +121,31 @@ def _migrate_2_2_to_2_3(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
     hass.config_entries.async_update_entry(entry, options=options, minor_version=3)
 
 
+def _migrate_2_3_to_2_4(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+    """Remove the three registry entries of the retired DP-tied sensors.
+
+    The keys are plain string literals on purpose: the constants are gone with the
+    sensors. Registry unique ids are ``<entry_id>_<key>``, so an entry matches by
+    that suffix, and only within this config entry and the sensor platform. Nothing
+    else is removed: ``economic_value`` and ``battery_planned_power`` live on.
+    """
+    retired = ("battery_recommendation", "current_campaign", "last_campaign_result")
+    registry = er.async_get(hass)
+    for registered in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if registered.domain != "sensor" or registered.platform != DOMAIN:
+            continue
+        unique_id = registered.unique_id
+        if any(unique_id.endswith(f"_{key}") for key in retired):
+            registry.async_remove(registered.entity_id)
+    hass.config_entries.async_update_entry(entry, minor_version=4)
+
+
 #: Table-driven minor steps keyed by (major, minor) they migrate *from*.
-_MINOR_STEPS = {(2, 1): _migrate_2_1_to_2_2, (2, 2): _migrate_2_2_to_2_3}
+_MINOR_STEPS = {
+    (2, 1): _migrate_2_1_to_2_2,
+    (2, 2): _migrate_2_2_to_2_3,
+    (2, 3): _migrate_2_3_to_2_4,
+}
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> bool:

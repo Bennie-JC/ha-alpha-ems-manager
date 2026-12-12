@@ -460,14 +460,6 @@
           "returning": "Returning"
         }
       },
-      "battery_recommendation": {
-        "name": "Battery Recommendation",
-        "state": {
-          "hold": "Hold",
-          "charge": "Charge",
-          "discharge": "Discharge"
-        }
-      },
       "economic_action": {
         "name": "Economic Action",
         "state": {

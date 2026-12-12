@@ -237,9 +237,6 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
             f"{entry_id}_forecast_error_yesterday"
         ),
         "sensor.alpha_ems_forecast_error_7_days": f"{entry_id}_forecast_error_7d",
-        "sensor.alpha_ems_battery_recommendation": (
-            f"{entry_id}_battery_recommendation"
-        ),
         "sensor.alpha_ems_planned_battery_power": f"{entry_id}_battery_planned_power",
         "sensor.alpha_ems_usable_battery_energy": (f"{entry_id}_battery_usable_energy"),
         "sensor.alpha_ems_dynamic_battery_reserve": (
@@ -256,8 +253,6 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         # named "Battery Return" and keyed ``battery_roi`` deliberately -- the key
         # is the identity and is frozen; the name is presentation.
         "sensor.alpha_ems_battery_return": f"{entry_id}_battery_roi",
-        "sensor.alpha_ems_current_campaign": f"{entry_id}_current_campaign",
-        "sensor.alpha_ems_last_campaign_result": (f"{entry_id}_last_campaign_result"),
         "sensor.alpha_ems_battery_owner": f"{entry_id}_battery_owner",
         # The insight sensors (EMS next generation) are additive.
         "sensor.alpha_ems_next_action": f"{entry_id}_ng_next_action",

@@ -54,7 +54,6 @@ CORE_ATTRIBUTES = {
 #: The four figures beta.12 published. Named rather than counted, so a change to
 #: any one of them is visible in a diff.
 PUBLISHED = (
-    "sensor.alpha_ems_battery_recommendation",
     "sensor.alpha_ems_planned_battery_power",
     "sensor.alpha_ems_usable_battery_energy",
     "sensor.alpha_ems_control_state",
@@ -343,11 +342,7 @@ async def test_the_published_battery_figures_are_untouched(
     assert plan.reserve_projection is not None
     assert plan.reserve_projection.required_now_dc_kwh > plan.state.floor_energy_kwh
 
-    assert hass.states.get(PUBLISHED[0]).state == plan.decision.action
     assert float(hass.states.get(PUBLISHED[1]).state) == pytest.approx(
-        plan.decision.published_power_kw, abs=0.001
-    )
-    assert float(hass.states.get(PUBLISHED[2]).state) == pytest.approx(
         plan.usable_energy_kwh, abs=0.01
     )
     # And the reserve the plan was built against is still the configured one.

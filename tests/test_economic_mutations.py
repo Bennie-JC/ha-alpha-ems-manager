@@ -1382,7 +1382,8 @@ def test_the_structural_contracts_are_unchanged_by_beta16() -> None:
     # test is about. What it holds is that
     # beta.16's structural change added none of its own.
     # 19 -> 20 with the minimum-SoC forecast sensor (#529).
-    assert len(CONTRACT) == 20
+    # 20 -> 17 with the retired battery recommendation and campaign sensors (#637).
+    assert len(CONTRACT) == 17
     assert_charge_only_capability()
     assert len(PERMITTED_SERVICES) == 4
     assert set(FAMILIES) == {ACTION_DISCHARGE, ACTION_CHARGE}

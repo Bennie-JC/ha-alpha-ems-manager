@@ -13,7 +13,6 @@ ALL_ENTITY_IDS = (
     "sensor.alpha_ems_forecast_error_yesterday",
     "sensor.alpha_ems_forecast_error_7_days",
     "sensor.alpha_ems_battery_owner",
-    "sensor.alpha_ems_battery_recommendation",
     "sensor.alpha_ems_planned_battery_power",
     "sensor.alpha_ems_usable_battery_energy",
     "sensor.alpha_ems_dynamic_battery_reserve",
@@ -26,8 +25,6 @@ ALL_ENTITY_IDS = (
     # rows. Listed here rather than counted, so a *missing* one fails as loudly
     # as an extra one -- a length check alone passes on a swap.
     "sensor.alpha_ems_battery_return",
-    "sensor.alpha_ems_current_campaign",
-    "sensor.alpha_ems_last_campaign_result",
     # The nine insight sensors (EMS next generation).
     "sensor.alpha_ems_next_action",
     "sensor.alpha_ems_decision_reason",

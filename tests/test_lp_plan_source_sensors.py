@@ -227,3 +227,60 @@ def test_minimum_soc_forecast_is_unknown_when_not_reached():
 def test_minimum_soc_forecast_is_unknown_without_a_projection():
     coord = fake_coordinator(source="lp", view=make_view())
     assert sensor_module._minimum_soc_forecast_value(coord) is None
+
+
+# -- battery_planned_power is fed from the LP plan (#637) ---------------------
+
+
+def _power_view() -> LpPlanView:
+    """Charges 1.0 kWh in step 0, discharges 0.5 kWh in step 1, rests in step 2."""
+    rows = (
+        SimpleNamespace(charge_ac_kwh=1.0, discharge_ac_kwh=0.0),
+        SimpleNamespace(charge_ac_kwh=0.0, discharge_ac_kwh=0.5),
+        SimpleNamespace(charge_ac_kwh=0.0, discharge_ac_kwh=0.0),
+    )
+    return LpPlanView(
+        anchor=ANCHOR,
+        step_h=0.25,
+        plan=SimpleNamespace(steps=rows),
+        import_price=(0.3,) * 3,
+        export_price=(0.05,) * 3,
+        load_kwh=(0.2,) * 3,
+        pv_kwh=(0.0,) * 3,
+        soc0_kwh=3.0,
+    )
+
+
+@pytest.mark.parametrize(("minutes", "expected"), [(1, 4.0), (16, -2.0), (31, 0.0)])
+def test_planned_power_is_the_signed_lp_step_power(monkeypatch, minutes, expected):
+    now = ANCHOR + timedelta(minutes=minutes)
+    monkeypatch.setattr(sensor_module.dt_util, "utcnow", lambda: now)
+    coord = fake_coordinator(source="lp", view=_power_view())
+    assert sensor_module._planned_power_value(coord) == expected
+    attrs = sensor_module._planned_power_attributes(coord)
+    assert attrs["plan_source"] == "lp"
+    assert (
+        attrs["step_start"]
+        == (ANCHOR + timedelta(minutes=minutes // 15 * 15)).isoformat()
+    )
+
+
+def test_planned_power_is_unknown_without_an_lp_plan(monkeypatch):
+    monkeypatch.setattr(sensor_module.dt_util, "utcnow", lambda: ANCHOR)
+    coord = fake_coordinator(source="native", view=_power_view())
+    assert sensor_module._planned_power_value(coord) is None
+    assert "step_start" not in sensor_module._planned_power_attributes(coord)
+
+
+def test_planned_power_is_unknown_once_the_plan_no_longer_covers_now(monkeypatch):
+    monkeypatch.setattr(
+        sensor_module.dt_util, "utcnow", lambda: ANCHOR + timedelta(hours=2)
+    )
+    coord = fake_coordinator(source="lp", view=_power_view())
+    assert sensor_module._planned_power_value(coord) is None
+
+
+def test_next_planned_action_has_no_dp_branch_without_an_lp_view():
+    coord = fake_coordinator(source="native", view=make_view())
+    assert sensor_module._next_planned_action_value(coord) is None
+    assert not hasattr(sensor_module, "_dp_next_planned_action_value")

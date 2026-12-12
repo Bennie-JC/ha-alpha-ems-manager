@@ -47,7 +47,6 @@ from custom_components.alpha_ems_manager.const import (
     ACTIVITY_CATEGORY_ECONOMIC_BUY,
     ACTIVITY_CATEGORY_ECONOMIC_SELL,
     ACTIVITY_CATEGORY_MIXED_BUY,
-    BATTERY_ACTION_OPTIONS,
     CONTROL_STATE_OPTIONS,
     ECONOMIC_ACTION_CHARGE,
     ECONOMIC_ACTION_EXPORT,
@@ -1106,10 +1105,7 @@ def test_the_other_two_enum_sensors_are_labelled_too() -> None:
     for language in ("en", "nl"):
         sensors = _translations(language)["entity"]["sensor"]
 
-        for key, options in (
-            ("battery_recommendation", BATTERY_ACTION_OPTIONS),
-            ("economic_action", ECONOMIC_ACTION_OPTIONS),
-        ):
+        for key, options in (("economic_action", ECONOMIC_ACTION_OPTIONS),):
             states = sensors[key]["state"]
             assert set(states) == set(options), (language, key)
             for label in states.values():

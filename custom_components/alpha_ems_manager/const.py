@@ -255,8 +255,10 @@ PRICE_STORE_MIN_KEEP_DAYS: Final = 14
 #: it. See ``async_migrate_entry``.
 CONFIG_ENTRY_VERSION: Final = 2
 #: Minor version within major 2. HA gives every existing entry minor 1.
-#: Minor 2 adds the defaulted ``steering`` option (EMS-NG).
-CONFIG_ENTRY_MINOR_VERSION: Final = 3
+#: Minor 2 adds the defaulted ``steering`` option (EMS-NG). Minor 3 retires
+#: ``legacy_dp`` steering; minor 4 removes the registry entries of the three
+#: retired DP-tied sensors.
+CONFIG_ENTRY_MINOR_VERSION: Final = 4
 
 #: A key that only ever existed in the v1 configuration model, used to identify
 #: a legacy entry precisely rather than by absence of the new keys.
@@ -1590,7 +1592,6 @@ SENSOR_CONTROL_STATE: Final = "control_state"
 # the reduced trajectory, the per-band split, the binding-constraint tally, the
 # what-if comparison and the PV-blind projection -- is diagnostics-only.
 SENSOR_BATTERY_OWNER: Final = "battery_owner"
-SENSOR_BATTERY_RECOMMENDATION: Final = "battery_recommendation"
 SENSOR_BATTERY_PLANNED_POWER: Final = "battery_planned_power"
 SENSOR_BATTERY_USABLE_ENERGY: Final = "battery_usable_energy"
 
@@ -2737,8 +2738,6 @@ EMS_MAX_PRICE_AGE_MINUTES: Final = 2400
 #: steering for the cycle (reason ``stale_pv_forecast``).
 EMS_MAX_PV_FORECAST_AGE_MINUTES: Final = 360
 
-SENSOR_CURRENT_CAMPAIGN: Final = "current_campaign"
-SENSOR_LAST_CAMPAIGN_RESULT: Final = "last_campaign_result"
 
 CAMPAIGN_STATE_CREATED: Final = "created"
 CAMPAIGN_STATE_STARTED: Final = "started"

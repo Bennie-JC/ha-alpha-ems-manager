@@ -20,4 +20,4 @@ INSIGHT_ENTITIES = frozenset(
         "sensor.alpha_ems_equivalent_cycles_today",
     }
 )
-LEGACY_ENTITY_COUNT = 19
+LEGACY_ENTITY_COUNT = 17  # 20 - 3 retired sensors (#637)
