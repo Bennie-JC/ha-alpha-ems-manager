@@ -99,7 +99,6 @@ views:
         title: Plan summary
         entities:
           - sensor.alpha_ems_lp_plan_series
-          - sensor.alpha_ems_battery_recommendation
           - sensor.alpha_ems_planned_battery_power
           - sensor.alpha_ems_minimum_soc_forecast
           - sensor.alpha_ems_plan_horizon
@@ -186,10 +185,8 @@ views:
           - sensor.alpha_ems_battery_owner
           - sensor.alpha_ems_dynamic_battery_reserve
       - type: entities
-        title: Campaigns and battery wear
+        title: Battery wear
         entities:
-          - sensor.alpha_ems_current_campaign
-          - sensor.alpha_ems_last_campaign_result
           - sensor.alpha_ems_battery_throughput
           - sensor.alpha_ems_equivalent_cycles_today
       - type: custom:apexcharts-card
@@ -209,7 +206,6 @@ views:
         entities:
           - sensor.alpha_ems_next_planned_action
           - sensor.alpha_ems_economic_action
-          - sensor.alpha_ems_battery_recommendation
           - sensor.alpha_ems_planned_battery_power
           - sensor.alpha_ems_minimum_soc_forecast
           - sensor.alpha_ems_plan_horizon

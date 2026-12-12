@@ -103,7 +103,7 @@ beat keeping.
 
 ## Did the campaign reach its target?
 
-**Look in:** `sensor.alpha_ems_last_campaign_result`
+**Look in:** the `removed` campaign lifecycle event (the sensor was retired in 2.4)
 
 | Field | Meaning |
 |---|---|

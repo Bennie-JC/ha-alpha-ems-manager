@@ -47,10 +47,9 @@ from .forecast_helpers import (
 
 pytestmark = pytest.mark.usefixtures("setup_integration")
 
-RECOMMENDATION = "sensor.alpha_ems_battery_recommendation"
 PLANNED_POWER = "sensor.alpha_ems_planned_battery_power"
 USABLE_ENERGY = "sensor.alpha_ems_usable_battery_energy"
-BATTERY_ENTITIES = (RECOMMENDATION, PLANNED_POWER, USABLE_ENERGY)
+BATTERY_ENTITIES = (PLANNED_POWER, USABLE_ENERGY)
 
 LEARNING_ENTITIES = (
     "sensor.alpha_ems_expected_house_load_today",
@@ -65,36 +64,8 @@ FORECAST_ERROR_ENTITIES = (
 
 #: The closed attribute surface. A debugging field cannot become part of the
 #: public contract by accident, and a removal is a visible change.
-RECOMMENDATION_ATTRIBUTES = {
-    "reason",
-    "planned_power_kw",
-    "usable_energy_kwh",
-    "battery_soc_percent",
-    "configured_min_soc_percent",
-    "effective_min_soc_percent",
-    "constraints",
-    # Widened deliberately in Phase 5, from eight to nine. "Eight" was a
-    # convention rather than a rule, and this is the one fact a user needs in
-    # order to read the recommendation that cannot live in the prose beside it:
-    # prose cannot be automated against. The hard caps -- no dicts, no list above
-    # eight entries -- are untouched.
-    "pv_aware",
-    "basis",
-    # #532: which planner the entity describes.
-    "plan_source",
-}
-PLANNED_POWER_ATTRIBUTES = {
-    "requested_mode",
-    "requested_power_kw",
-    "allowed_energy_kwh",
-    "limiting_constraints",
-    "policy",
-    "policy_version",
-    "sign_convention",
-    "basis",
-    # #532: which planner the entity describes.
-    "plan_source",
-}
+# LP-fed since #637; the step attributes appear only while an LP plan covers now.
+PLANNED_POWER_ATTRIBUTES = {"sign_convention", "basis", "plan_source"}
 USABLE_ENERGY_ATTRIBUTES = {
     "battery_soc_percent",
     "capacity_kwh",
@@ -128,6 +99,27 @@ def attributes_of(hass: HomeAssistant, entity_id: str) -> dict:
     return dict(state.attributes)
 
 
+def _plan_of(hass: HomeAssistant):
+    """Return the shadow battery plan of the one config entry."""
+    return hass.config_entries.async_entries("alpha_ems_manager")[
+        0
+    ].runtime_data.battery_plan
+
+
+def recommended_action(hass: HomeAssistant) -> str:
+    """Return the plan's decided action, or ``unknown`` (#637 retired the sensor)."""
+    plan = _plan_of(hass)
+    if plan is None or not plan.decision.decided:
+        return "unknown"
+    return plan.decision.action
+
+
+def recommended_reason(hass: HomeAssistant) -> str | None:
+    """Return the plan decision's reason, as the retired sensor published it."""
+    plan = _plan_of(hass)
+    return None if plan is None else plan.decision.reason
+
+
 def reconfigure(entry: MockConfigEntry, hass: HomeAssistant, **options) -> None:
     """Replace the coordinator's effective configuration in place."""
     coordinator = entry.runtime_data
@@ -151,12 +143,9 @@ async def test_the_three_entities_agree_with_each_other(
     """
     await drive(setup_integration.runtime_data)
 
-    recommendation = hass.states.get(RECOMMENDATION)
-    assert recommendation.state == ACTION_DISCHARGE
-    assert recommendation.attributes["battery_soc_percent"] == 55.0
-    assert recommendation.attributes["usable_energy_kwh"] == 3.32
-    assert recommendation.attributes["configured_min_soc_percent"] == 20.0
-    assert recommendation.attributes["effective_min_soc_percent"] == 20.0
+    plan = _plan_of(hass)
+    assert recommended_action(hass) == ACTION_DISCHARGE
+    assert plan.state.soc_percent == pytest.approx(55.0)
 
     usable = hass.states.get(USABLE_ENERGY)
     assert float(usable.state) == 3.32
@@ -166,35 +155,8 @@ async def test_the_three_entities_agree_with_each_other(
     # 3.32 kWh against a 0.5 kW predicted mean is 6.64 hours.
     assert usable.attributes["coverage_hours"] == 6.64
 
-    power = hass.states.get(PLANNED_POWER)
-    # Negative because the plan is to discharge; 0.125 kWh over a quarter-hour.
-    assert float(power.state) == -0.5
-    assert power.attributes["requested_mode"] == "discharge"
-    assert power.attributes["requested_power_kw"] == 0.5
-    assert power.attributes["allowed_energy_kwh"] == 0.12
-
-    # The recommendation's own copy of the planned power cannot disagree.
-    assert recommendation.attributes["planned_power_kw"] == float(power.state)
-
-
-async def test_the_planned_power_is_signed_only_here(
-    hass: HomeAssistant, setup_integration: MockConfigEntry
-) -> None:
-    """Positive means into the battery, and it says so.
-
-    The convention is the plan's own. The configured ``battery_power_sign``
-    describes how the *user's sensor* reports and is resolved away long before
-    this point, and conflating the two is the trap this attribute exists to
-    close.
-    """
-    await drive(setup_integration.runtime_data)
-    attributes = attributes_of(hass, PLANNED_POWER)
-
-    assert float(hass.states.get(PLANNED_POWER).state) < 0.0
-    assert "positive is energy into the battery" in attributes["sign_convention"]
-    assert "configured battery power sign" in attributes["sign_convention"]
-    # An interval average, and not an inverter setpoint.
-    assert "not an instantaneous inverter setpoint" in attributes["basis"]
+    # The planned power is LP-fed since #637: no LP plan means ``unknown``.
+    assert hass.states.get(PLANNED_POWER).state == "unknown"
 
 
 async def test_every_battery_entity_says_it_controls_nothing(
@@ -212,25 +174,9 @@ async def test_every_battery_entity_says_it_controls_nothing(
         ), entity_id
 
 
-async def test_the_recommendation_is_a_closed_enum(
-    hass: HomeAssistant, setup_integration: MockConfigEntry
-) -> None:
-    """Three states and no more, so a dashboard can be built against it."""
-    await drive(setup_integration.runtime_data)
-    state = hass.states.get(RECOMMENDATION)
-
-    assert state.attributes["device_class"] == "enum"
-    assert state.attributes["options"] == list(BATTERY_ACTION_OPTIONS)
-    assert state.state in BATTERY_ACTION_OPTIONS
-    # An enum permits no state class, and a statistic over a category is
-    # meaningless anyway.
-    assert "state_class" not in state.attributes
-
-
 @pytest.mark.parametrize(
     ("entity_id", "allowed"),
     [
-        (RECOMMENDATION, RECOMMENDATION_ATTRIBUTES),
         (PLANNED_POWER, PLANNED_POWER_ATTRIBUTES),
         (USABLE_ENERGY, USABLE_ENERGY_ATTRIBUTES),
     ],
@@ -295,9 +241,7 @@ async def test_a_missing_hardware_fact_reads_unknown_and_names_itself(
     for entity_id in BATTERY_ENTITIES:
         assert hass.states.get(entity_id).state == "unknown", entity_id
 
-    assert attributes_of(hass, RECOMMENDATION)["reason"] == reason
-    assert attributes_of(hass, RECOMMENDATION)["usable_energy_kwh"] is None
-    assert attributes_of(hass, PLANNED_POWER)["allowed_energy_kwh"] is None
+    assert recommended_reason(hass) == reason
 
 
 @pytest.mark.parametrize(
@@ -348,7 +292,7 @@ async def test_an_unreadable_state_of_charge_reads_unknown(
 
     for entity_id in BATTERY_ENTITIES:
         assert hass.states.get(entity_id).state == "unknown", entity_id
-    assert attributes_of(hass, RECOMMENDATION)["reason"] == REASON_MISSING_SOC
+    assert recommended_reason(hass) == REASON_MISSING_SOC
 
 
 @pytest.mark.parametrize("value", [-20, 150, 1e9])
@@ -364,8 +308,8 @@ async def test_an_implausible_state_of_charge_is_refused(
     set_sensor(hass, BATTERY_SOC, value, "%", "battery")
     await drive(setup_integration.runtime_data)
 
-    assert hass.states.get(RECOMMENDATION).state == "unknown"
-    assert attributes_of(hass, RECOMMENDATION)["reason"] == REASON_MISSING_SOC
+    assert recommended_action(hass) == "unknown"
+    assert recommended_reason(hass) == REASON_MISSING_SOC
 
 
 async def test_a_state_of_charge_sensor_in_the_wrong_unit_is_refused(
@@ -375,8 +319,8 @@ async def test_a_state_of_charge_sensor_in_the_wrong_unit_is_refused(
     set_sensor(hass, BATTERY_SOC, 2000, "W", "power")
     await drive(setup_integration.runtime_data)
 
-    assert hass.states.get(RECOMMENDATION).state == "unknown"
-    assert attributes_of(hass, RECOMMENDATION)["reason"] == REASON_MISSING_SOC
+    assert recommended_action(hass) == "unknown"
+    assert recommended_reason(hass) == REASON_MISSING_SOC
 
 
 async def test_a_withheld_forecast_still_leaves_the_usable_energy_published(
@@ -392,10 +336,9 @@ async def test_a_withheld_forecast_still_leaves_the_usable_energy_published(
     seed(coordinator, {})
     await refresh_at(coordinator, local(NORMAL, 12, 5))
 
-    assert hass.states.get(RECOMMENDATION).state == ACTION_HOLD
-    assert attributes_of(hass, RECOMMENDATION)["reason"] == REASON_FORECAST_UNAVAILABLE
+    assert recommended_action(hass) == ACTION_HOLD
+    assert recommended_reason(hass) == REASON_FORECAST_UNAVAILABLE
     assert float(hass.states.get(USABLE_ENERGY).state) == 3.32
-    assert float(hass.states.get(PLANNED_POWER).state) == 0.0
     # No forecast, so no hours -- rather than the entity going unavailable.
     assert attributes_of(hass, USABLE_ENERGY)["coverage_hours"] is None
 
@@ -415,9 +358,8 @@ async def test_at_and_below_the_reserve_the_recommendation_is_hold(
     set_sensor(hass, BATTERY_SOC, soc, "%", "battery")
     await drive(setup_integration.runtime_data)
 
-    assert hass.states.get(RECOMMENDATION).state == expected_state
-    assert attributes_of(hass, RECOMMENDATION)["reason"] == reason
-    assert float(hass.states.get(PLANNED_POWER).state) == 0.0
+    assert recommended_action(hass) == expected_state
+    assert recommended_reason(hass) == reason
     assert float(hass.states.get(USABLE_ENERGY).state) == 0.0
 
 
@@ -459,9 +401,9 @@ async def test_diagnostics_publishes_exactly_what_the_entities_show(
         payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     published = payload["battery_plan"]["published"]
 
-    assert published["battery_recommendation"] == hass.states.get(RECOMMENDATION).state
-    assert published["planned_battery_power_kw"] == float(
-        hass.states.get(PLANNED_POWER).state
+    assert published["battery_recommendation"] == recommended_action(hass)
+    assert published["planned_battery_power_kw"] == (
+        _plan_of(hass).decision.published_power_kw
     )
     assert published["usable_battery_energy_kwh"] == float(
         hass.states.get(USABLE_ENERGY).state
@@ -674,7 +616,7 @@ async def test_a_refresh_failure_makes_the_battery_entities_unavailable(
     """A stale recommendation after a fault would be worse than none."""
     coordinator = setup_integration.runtime_data
     await drive(coordinator)
-    assert hass.states.get(RECOMMENDATION).state == ACTION_DISCHARGE
+    assert recommended_action(hass) == ACTION_DISCHARGE
 
     with patch.object(
         coordinator, "_async_update_data", side_effect=RuntimeError("source gone")
@@ -783,7 +725,7 @@ async def test_midnight_does_not_disturb_the_battery_plan(
     await refresh_at(coordinator, local(NORMAL + timedelta(days=1), 0, 5))
 
     assert hass.states.get(USABLE_ENERGY).state == before
-    assert hass.states.get(RECOMMENDATION).state in BATTERY_ACTION_OPTIONS
+    assert recommended_action(hass) in BATTERY_ACTION_OPTIONS
 
 
 # -- deprecated learning and forecast-error sensors (issue #555) -------------

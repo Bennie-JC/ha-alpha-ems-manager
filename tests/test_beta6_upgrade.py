@@ -62,11 +62,11 @@ from .conftest import (
 )
 from .forecast_helpers import NORMAL, frozen, history_before, local, refresh_at, seed
 from .insight_entities import INSIGHT_ENTITIES, LEGACY_ENTITY_COUNT
+from .test_battery_entities import recommended_action, recommended_reason
 
-RECOMMENDATION = "sensor.alpha_ems_battery_recommendation"
 PLANNED_POWER = "sensor.alpha_ems_planned_battery_power"
 USABLE_ENERGY = "sensor.alpha_ems_usable_battery_energy"
-BATTERY_ENTITIES = (RECOMMENDATION, PLANNED_POWER, USABLE_ENERGY)
+BATTERY_ENTITIES = (PLANNED_POWER, USABLE_ENERGY)
 
 PHASE_ONE_TWO_ENTITIES = (
     "sensor.alpha_ems_expected_house_load_today",
@@ -413,11 +413,7 @@ async def test_the_battery_entities_read_unknown_and_say_why(
     for entity_id in BATTERY_ENTITIES:
         assert hass.states.get(entity_id).state == "unknown", entity_id
 
-    attributes = hass.states.get(RECOMMENDATION).attributes
-    assert attributes["reason"] == REASON_MISSING_CAPACITY
-    assert attributes["usable_energy_kwh"] is None
-    # The default minimum is still reported, so the user can see what it would be.
-    assert attributes["configured_min_soc_percent"] == DEFAULT_BATTERY_MIN_SOC_PERCENT
+    assert recommended_reason(hass) == REASON_MISSING_CAPACITY
 
 
 async def test_diagnostics_tells_the_user_what_to_enter(
@@ -455,7 +451,7 @@ async def test_entering_the_values_through_options_makes_phase_three_work(
     coordinator = upgraded.runtime_data
     seed(coordinator, history_before(DAY_ONE))
     await refresh_at(coordinator, local(DAY_ONE, 12, 5))
-    assert hass.states.get(RECOMMENDATION).state == "unknown"
+    assert recommended_action(hass) == "unknown"
     await coordinator.async_shutdown_store()
 
     result = await open_options(hass, upgraded.entry_id, "battery")
@@ -475,7 +471,7 @@ async def test_entering_the_values_through_options_makes_phase_three_work(
     await refresh_at(reloaded, local(DAY_ONE, 12, 15))
 
     # 55 % of 10 kWh above a 25 % floor is 3 kWh DC.
-    assert hass.states.get(RECOMMENDATION).state == ACTION_DISCHARGE
+    assert recommended_action(hass) == ACTION_DISCHARGE
     assert float(hass.states.get(USABLE_ENERGY).state) == pytest.approx(2.85, abs=0.01)
     assert (
         hass.states.get(USABLE_ENERGY).attributes["configured_min_soc_percent"] == 25.0
@@ -517,10 +513,8 @@ async def test_a_partially_configured_battery_still_declines(
     seed(reloaded, history_before(DAY_ONE))
     await refresh_at(reloaded, local(DAY_ONE, 12, 15))
 
-    assert hass.states.get(RECOMMENDATION).state == "unknown"
-    assert (
-        hass.states.get(RECOMMENDATION).attributes["reason"] == "missing_power_limits"
-    )
+    assert recommended_action(hass) == "unknown"
+    assert recommended_reason(hass) == "missing_power_limits"
 
 
 async def test_the_minimum_can_be_changed_without_touching_history(

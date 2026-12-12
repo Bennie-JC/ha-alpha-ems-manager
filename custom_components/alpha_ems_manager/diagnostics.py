@@ -621,11 +621,7 @@ async def _forecast_history_report(
 
 def _insight_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Return the insight block; every source may be absent (then ``None``)."""
-    ring = getattr(getattr(coordinator, "ems_shadow", None), "comparisons", None)
-    try:
-        comparison = ring[-1] if ring else None
-    except (IndexError, KeyError, TypeError):
-        comparison = None
+    comparison = None  # the DP-versus-LP comparison is gone with the DP
     reports = getattr(coordinator, "insight_reports", None)
     get = reports.get if isinstance(reports, dict) else (lambda _key: None)
     block = insight_report(

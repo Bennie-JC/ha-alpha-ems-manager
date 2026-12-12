@@ -33,7 +33,6 @@ from custom_components.alpha_ems_manager.activity import (
 from custom_components.alpha_ems_manager.const import (
     ACTIVITY_CATEGORY_ECONOMIC_BUY,
     ACTIVITY_CATEGORY_ECONOMIC_SELL,
-    ACTIVITY_CATEGORY_SAFETY_BUY,
     ECONOMIC_ACTION_DISCHARGE,
     ECONOMIC_ACTION_EXPORT,
     ECONOMIC_ANNOUNCE_LEAD_MINUTES,
@@ -52,7 +51,7 @@ def make_run(
     *,
     start_minutes: float,
     duration_minutes: float = 60.0,
-    category: str = ACTIVITY_CATEGORY_SAFETY_BUY,
+    category: str = ACTIVITY_CATEGORY_ECONOMIC_BUY,
     energy_kwh: float = 6.5,
     now: datetime = NOW,
 ) -> PlannedRun:
@@ -110,7 +109,7 @@ def test_a_run_within_one_interval_is_announced_once(lead_minutes: float) -> Non
 
     assert entry is not None
     assert entry.kind == ECONOMIC_EVENT_PLANNED
-    assert "Safety Buy Planned" in entry.message
+    assert "Economic Buy Planned" in entry.message
     assert "6.50 kWh" in entry.message
     # It must not read as though the battery had already moved.
     assert "Started" not in entry.message
@@ -129,7 +128,7 @@ def test_a_distant_run_beside_an_imminent_one_stays_silent() -> None:
     entry = next_activity(previous=None, runs=(imminent, distant), now=NOW)
     assert entry is not None
     assert entry.kind == ECONOMIC_EVENT_PLANNED
-    assert "Safety Buy" in entry.message
+    assert "Economic Buy" in entry.message
 
     assert (
         next_activity(previous=entry.state, runs=(imminent, distant), now=NOW) is None
@@ -166,7 +165,7 @@ def test_ten_refreshes_during_a_running_charge_produce_no_further_entries() -> N
                 direction=ECONOMIC_DIRECTION_CHARGE, start_utc=start + step * QUARTER
             ),
             content=RunContent(
-                category=ACTIVITY_CATEGORY_SAFETY_BUY,
+                category=ACTIVITY_CATEGORY_ECONOMIC_BUY,
                 energy_kwh=remaining,
                 end_utc=end,
                 window=f"{start + step * QUARTER:%H:%M}-{end:%H:%M}",
