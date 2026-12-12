@@ -8,6 +8,16 @@ sha256 over the raw bytes goes into the marker document
 sha256 and the backup always describe the original bytes. ``.ev_write`` is
 backed up and hashed like the others although it is never migrated.
 
+The step engine (:func:`async_run_migration_steps`) then converts the backed-up
+documents, one step at a time: each step writes its target documents (whole,
+atomic) and only then sets its flag in the marker. A restart repeats a step
+without a flag in full and, because every converter is pure, rewrites the same
+bytes. The old files are only read (from their ``.beta59.bak`` copies), never
+saved. A source that cannot be parsed gives ``skipped:corrupt`` for the steps
+that need it; a source written by a newer version refuses the whole run before
+any target is written. The marker ends at ``state == "steps_done"``; the
+``complete`` step stays separate.
+
 This module is not wired into the integration: ``async_setup_entry`` and
 ``async_remove_entry`` do not call it and the migration stays off. Wiring it is
 a named follow-up; a half-finished migration must never be active.
@@ -15,7 +25,9 @@ a named follow-up; a half-finished migration must never be active.
 
 from __future__ import annotations
 
+import copy
 import hashlib
+import json
 import os
 from datetime import datetime
 from pathlib import Path
@@ -31,9 +43,15 @@ from .const import (
     FORECAST_INDEX_KEY_TEMPLATE,
     FORECAST_MONTH_KEY_TEMPLATE,
     LEDGER_STORAGE_KEY,
+    LEDGER_STORAGE_VERSION,
     RUNTIME_STORAGE_KEY,
     STORAGE_KEY_TEMPLATE,
+    STORAGE_VERSION,
+    STORAGE_VERSION_EMS,
 )
+from .ems.forecast.state import LearnedState, UnsupportedVersion
+from .ems_flow_store import NET_RETURN_STORAGE_KEY, NET_RETURN_STORAGE_VERSION
+from .storage_layout import convert_learning, convert_ledger, convert_runtime
 
 BACKUP_SUFFIX = ".beta59.bak"
 MIGRATION_STORAGE_KEY = f"{DOMAIN}.{{entry_id}}.migration"
@@ -42,10 +60,29 @@ MARKER_LAYOUT = 1
 STEP_BACKUP = "backup"
 STEP_COMPLETE = "complete"
 #: Stores the new layout adds; removed together with the marker and backups.
+S1_PARTITION_KEY = f"{DOMAIN}.{{entry_id}}.learning.{{month}}"
+LEARNED_CARRY_KEY = f"{DOMAIN}.{{entry_id}}.learned"
 NEW_STORE_KEYS = (
     RUNTIME_STORAGE_KEY,
-    "alpha_ems_manager.net_return.{entry_id}",
+    NET_RETURN_STORAGE_KEY,
+    LEARNED_CARRY_KEY,
 )
+STEP_S1 = "s1"
+STEP_S2 = "s2"
+STEP_S5 = "s5"
+STEP_RUNTIME = "runtime"
+STEP_LEARNED = "learned"
+#: The conversion steps in run order.
+CONVERSION_STEPS = (STEP_S1, STEP_S2, STEP_S5, STEP_RUNTIME, STEP_LEARNED)
+STATE_STEPS_DONE = "steps_done"
+STATE_REFUSED = "refused:newer_than_known"
+SKIPPED_CORRUPT = "skipped:corrupt"
+#: Old document -> (file suffix, newest major version this code reads).
+_SOURCES = {
+    "learning": ("learning", STORAGE_VERSION),
+    "ems": ("ems", STORAGE_VERSION_EMS),
+    "ledger": ("ledger", LEDGER_STORAGE_VERSION),
+}
 
 _FIXED_KEYS = (
     STORAGE_KEY_TEMPLATE,
@@ -107,6 +144,11 @@ def build_marker(
         "counts": {"files": len(source_sha256)},
         "source_sha256": dict(source_sha256),
     }
+
+
+def is_steps_done(marker: Any) -> bool:
+    """True once every conversion step has its flag and the state says so."""
+    return isinstance(marker, dict) and marker.get("state") == STATE_STEPS_DONE
 
 
 def is_complete(marker: Any) -> bool:
@@ -177,3 +219,172 @@ async def async_remove_migration_files(hass: HomeAssistant, entry_id: str) -> li
     return await hass.async_add_executor_job(
         remove_migration_files, storage_dir, entry_id
     )
+
+
+def _read_envelope(storage_dir: Path, entry_id: str, kind: str) -> Any:
+    """Return the ``data`` of one backed-up old document, or a skip/refuse reason.
+
+    ``{}`` when the document does not exist (nothing to convert).
+    """
+    suffix, known = _SOURCES[kind]
+    path = storage_dir / f"{DOMAIN}.{entry_id}.{suffix}{BACKUP_SUFFIX}"
+    if not path.is_file():
+        return {}
+    try:
+        envelope = json.loads(path.read_bytes())
+        version, data = envelope["version"], envelope["data"]
+    except (ValueError, KeyError, TypeError):
+        return SKIPPED_CORRUPT
+    if isinstance(version, bool) or not isinstance(version, int):
+        return SKIPPED_CORRUPT
+    if version > known:
+        return STATE_REFUSED
+    return data if isinstance(data, dict) else SKIPPED_CORRUPT
+
+
+def read_sources(storage_dir: Path, entry_id: str) -> dict[str, Any]:
+    """Read the old documents from their backups (a pure read, nothing saved)."""
+    return {k: _read_envelope(storage_dir, entry_id, k) for k in _SOURCES}
+
+
+def _unusable(*docs: Any) -> bool:
+    return any(isinstance(d, str) for d in docs)
+
+
+def step_s1(learning: Any, entry_id: str) -> dict[str, Any] | str:
+    """S1: one partition per month of the old ``.learning`` days."""
+    if _unusable(learning):
+        return SKIPPED_CORRUPT
+    if not learning:
+        return {}
+    return {
+        S1_PARTITION_KEY.format(entry_id=entry_id, month=month): part
+        for month, part in convert_learning(learning)["s1"].items()
+    }
+
+
+def step_s2(learning: Any, entry_id: str) -> dict[str, Any] | str:
+    """S2: per-day totals and the carried ``sealed`` block (net-return ``daily``)."""
+    if _unusable(learning):
+        return SKIPPED_CORRUPT
+    if not learning:
+        return {}
+    s2 = convert_learning(learning)["s2"]
+    daily: dict[str, Any] = {"days": s2["days"]}
+    if "sealed" in s2:
+        daily["sealed"] = {
+            **s2["sealed"],
+            "bf": {d: r["bf"] for d, r in s2["days"].items() if "bf" in r},
+        }
+    return {NET_RETURN_STORAGE_KEY.format(entry_id=entry_id): {"daily": daily}}
+
+
+def step_s5(ledger: Any, entry_id: str) -> dict[str, Any] | str:
+    """S5: ``lp`` and ``baseline`` week aggregates (net-return ``daily``)."""
+    if _unusable(ledger):
+        return SKIPPED_CORRUPT
+    if not ledger:
+        return {}
+    weeks = convert_ledger(ledger)
+    return {
+        NET_RETURN_STORAGE_KEY.format(entry_id=entry_id): {"daily": {"weeks": weeks}}
+    }
+
+
+def step_runtime(learning: Any, ledger: Any, entry_id: str) -> dict[str, Any] | str:
+    """Runtime document: balance, open integration, execution and cursors."""
+    if _unusable(learning, ledger):
+        return SKIPPED_CORRUPT
+    if not learning and not ledger:
+        return {}
+    return {
+        RUNTIME_STORAGE_KEY.format(entry_id=entry_id): convert_runtime(learning, ledger)
+    }
+
+
+def step_learned(ems: Any, entry_id: str) -> dict[str, Any] | str:
+    """Learned-state carry-over; the state keeps version 3, ``extra`` carries."""
+    if _unusable(ems):
+        return SKIPPED_CORRUPT
+    if not ems:
+        return {}
+    try:
+        carried = LearnedState.from_dict(ems).to_dict()
+    except UnsupportedVersion:
+        return STATE_REFUSED
+    except ValueError:
+        return SKIPPED_CORRUPT
+    return {LEARNED_CARRY_KEY.format(entry_id=entry_id): carried}
+
+
+def plan_steps(sources: dict[str, Any], entry_id: str) -> dict[str, Any]:
+    """Pure: ``{step: {storage key: document} | skip/refuse reason}``."""
+    learning, ems, ledger = sources["learning"], sources["ems"], sources["ledger"]
+    return {
+        STEP_S1: step_s1(learning, entry_id),
+        STEP_S2: step_s2(learning, entry_id),
+        STEP_S5: step_s5(ledger, entry_id),
+        STEP_RUNTIME: step_runtime(learning, ledger, entry_id),
+        STEP_LEARNED: step_learned(ems, entry_id),
+    }
+
+
+async def _async_save_target(hass: HomeAssistant, key: str, data: Any) -> None:
+    """Write one target document whole and atomically."""
+    await Store(hass, 1, key, atomic_writes=True).async_save(data)
+
+
+async def _async_write_target(
+    hass: HomeAssistant, entry_id: str, key: str, document: Any
+) -> None:
+    if key == NET_RETURN_STORAGE_KEY.format(entry_id=entry_id):
+        # The net-return document is shared with the accumulator: only the
+        # keys of this step in ``daily`` are replaced, the rest is kept.
+        existing = await Store(hass, NET_RETURN_STORAGE_VERSION, key).async_load()
+        merged: dict[str, Any] = (
+            copy.deepcopy(existing) if isinstance(existing, dict) else {}
+        )
+        merged["version"] = NET_RETURN_STORAGE_VERSION
+        daily = merged.get("daily")
+        merged["daily"] = {
+            **(daily if isinstance(daily, dict) else {}),
+            **document["daily"],
+        }
+        document = merged
+    await _async_save_target(hass, key, document)
+
+
+async def async_run_migration_steps(
+    hass: HomeAssistant, entry_id: str, version: str, now: datetime
+) -> dict[str, Any]:
+    """Back up, then run the conversion steps; return the marker.
+
+    Passive: nothing calls this at runtime. A marker at ``steps_done`` comes
+    back untouched, so a re-run changes no bytes. A step without a flag is
+    repeated whole. A newer source refuses before any target is written.
+    """
+    marker = await async_backup_and_mark(hass, entry_id, version, now)
+    if is_steps_done(marker) or is_complete(marker):
+        return marker
+    storage_dir = Path(hass.config.path(".storage"))
+    sources = await hass.async_add_executor_job(read_sources, storage_dir, entry_id)
+    plan = plan_steps(sources, entry_id)
+    if STATE_REFUSED in [*sources.values(), *plan.values()]:
+        marker["state"] = STATE_REFUSED
+        await _async_save_marker(hass, entry_id, marker)
+        return marker
+    marker.pop("state", None)
+    for step in CONVERSION_STEPS:
+        if step in marker["steps"]:
+            continue
+        result = plan[step]
+        if isinstance(result, str):
+            marker.setdefault("skipped", {})[step] = result
+        else:
+            for key, document in result.items():
+                await _async_write_target(hass, entry_id, key, document)
+        marker["steps"] = [*marker["steps"], step]
+        await _async_save_marker(hass, entry_id, marker)
+    marker["state"] = STATE_STEPS_DONE
+    await _async_save_marker(hass, entry_id, marker)
+    return marker
