@@ -27,7 +27,8 @@ class Budget:
     sheddable_load_w: float | None = None
     # UPS autonomy in seconds, reported separately from the energy budget.
     ups_autonomy_s: float | None = None
-    # True when UPS telemetry was not supplied or carries no usable network load.
+    # True when UPS telemetry was not supplied or carries no usable network
+    # load; autonomy is then also ``None``.
     ups_unknown: bool = True
 
 
@@ -64,6 +65,10 @@ def compute_budget(
     total = _finite_nonneg(load_w)
     network = _finite_nonneg(ups.network_power_w) if ups is not None else None
     autonomy = _finite_nonneg(ups.runtime_s) if ups is not None else None
+    if network is None:
+        # Partially known UPS data counts as unknown: the budget stays equal
+        # to the one built without ``ups``.
+        autonomy = None
     if network is not None and total is not None:
         # Never report less total load than the essential part it contains.
         total = max(total, network)

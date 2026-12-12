@@ -75,7 +75,7 @@ def test_network_load_above_total_is_not_sheddable():
     assert b.load_w == 60.0
 
 
-@pytest.mark.parametrize("ups_arg", ["none", "empty", "nan"])
+@pytest.mark.parametrize("ups_arg", ["none", "empty", "nan", "runtime_only"])
 def test_unknown_telemetry_leaves_budget_unchanged_and_flags(ups_arg):
     from custom_components.alpha_ems_manager.ems.outage.ups import UpsTelemetry
 
@@ -83,11 +83,13 @@ def test_unknown_telemetry_leaves_budget_unchanged_and_flags(ups_arg):
         "none": None,
         "empty": UpsTelemetry(),
         "nan": UpsTelemetry(network_power_w=float("nan")),
+        "runtime_only": UpsTelemetry(runtime_s=1800.0, charge_pct=90.0),
     }[ups_arg]
     base = compute_budget(0.8, 20.0, 0.15, 0.94, 1.0, load_w=500.0)
     b = compute_budget(0.8, 20.0, 0.15, 0.94, 1.0, load_w=500.0, ups=ups)
     assert b == base
     assert b.ups_unknown is True
     assert b.network_load_w is None
+    assert b.ups_autonomy_s is None
     assert b.sheddable_load_w == 500.0
     assert b.total_kwh == compute_budget(0.8, 20.0, 0.15, 0.94, 1.0).total_kwh
