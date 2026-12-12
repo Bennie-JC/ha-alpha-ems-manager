@@ -32,3 +32,4 @@ values or contract details, not even derived ones.
 - [Frank-parity inventory for the own price source](PRICE_PARITY.md)
 - [DP and safety_buy removal inventory](DP_REMOVAL_INVENTORY.md)
 - [Release notes for v1.0.0-beta.60](RELEASE_NOTES.md)
+- [Storage layout and migration](STORAGE.md)
