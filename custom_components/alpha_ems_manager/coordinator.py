@@ -8696,6 +8696,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         entry.update(self._quarter_ring_fields(now))
         self._physical_decisions.append(entry)
 
+    @property
+    def coherence_state(self) -> ControlCoherence | None:
+        """Return the last control coherence, read-only; ``None`` before a tick."""
+        return self._coherence
+
     @callback
     def _update_coherence(self, now: datetime) -> ControlCoherence:
         """Advance the control-grade coherence state by one physical tick."""

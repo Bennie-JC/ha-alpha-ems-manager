@@ -295,6 +295,14 @@ CONTRACT: dict[str, dict[str, object]] = {
         "state_class": None,
         "icon": "mdi:tune-variant",
     },
+    "binary_sensor.alpha_ems_problem": {
+        "unique_id_suffix": "problem",
+        "name": "Alpha EMS Problem",
+        "unit": None,
+        "device_class": "problem",
+        "state_class": None,
+        "icon": None,
+    },
 }
 
 
@@ -313,8 +321,9 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
     assert created == set(CONTRACT) | INSIGHT_ENTITIES
     # 31 -> 32 with the minimum-SoC forecast sensor (#529), 32 -> 33 with the
     # LP plan series sensor (#530), 33 -> 35 with the import and export price sensors
-    # (#551), 35 -> 40 with the five measured mirror sensors (#553).
-    assert len(created) == len(CONTRACT) + len(INSIGHT_ENTITIES) == 40
+    # (#551), 35 -> 40 with the five measured mirror sensors (#553), 40 -> 41 with the
+    # problem binary sensor (#554).
+    assert len(created) == len(CONTRACT) + len(INSIGHT_ENTITIES) == 41
 
 
 #: The entity surface, phase by phase. Named rather than counted, so a new
@@ -398,6 +407,8 @@ PHASE_EIGHT_ENTITIES = {
     "sensor.alpha_ems_grid_power",
     "sensor.alpha_ems_battery_power",
     "sensor.alpha_ems_battery_soc",
+    # #554: the problem binary sensor.
+    "binary_sensor.alpha_ems_problem",
     # The battery owner (who controls the battery) is one enum sensor.
     "sensor.alpha_ems_battery_owner",
     *BETA_THIRTY_SEVEN_ENTITIES,
@@ -583,7 +594,7 @@ def test_no_binary_sensors_or_other_platforms(hass: HomeAssistant) -> None:
     # third platform appearing still fails. The control mode has to be a runtime
     # control rather than a configuration field -- a user stopping the
     # integration should not have to open a dialog to do it.
-    assert domains == {"sensor", "select"}
+    assert domains == {"sensor", "select", "binary_sensor"}
 
 
 @pytest.mark.parametrize("entity_id", sorted(CONTRACT))
