@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **40 sensoren, één binaire sensor en één keuze-entiteit** aan — samen 42.
+**In één zin:** Alpha EMS maakt **37 sensoren, één binaire sensor en één keuze-entiteit** aan — samen 39.
 
-<!-- entity-count: 42 -->
+<!-- entity-count: 39 -->
 
 ## Waarom dit belangrijk is
 
@@ -44,7 +44,6 @@ integratie zelf niet geladen is.
 | [Forecast Error Yesterday](#forecast-error-yesterday) | kWh | meting |
 | [Forecast Error 7 Days](#forecast-error-7-days) | % | meting |
 | [Battery Owner](#battery-owner) | — | uitvoering |
-| [Battery Recommendation](#battery-recommendation) | — | advies |
 | [Planned Battery Power](#planned-battery-power) | kW | advies |
 | [Usable Battery Energy](#usable-battery-energy) | kWh | meting |
 | [Dynamic Battery Reserve](#dynamic-battery-reserve) | kWh | advies |
@@ -53,8 +52,6 @@ integratie zelf niet geladen is.
 | [Control State](#control-state) | — | bediening |
 | [Economic Value](#economic-value) | EUR | gemengd |
 | [Battery Return](#battery-return) | % | meting |
-| [Current Campaign](#current-campaign) | — | uitvoering |
-| [Last Campaign Result](#last-campaign-result) | — | meting |
 | [Minimum SoC Forecast](#plansensoren-en-plan_source) | tijdstip | plan |
 | [LP Plan Series](#plansensoren-en-plan_source) | kwartieren | plan |
 | [Import Price](#prijssensoren) | valuta/kWh | prijs |
@@ -179,18 +176,6 @@ waarmee het niets te maken heeft.
 
 Wie de batterij op dit moment bestuurt: de integratie, jij of een andere schrijver. Zie
 [Battery owner](../ems-ng/BATTERY_OWNER.md) voor de soorten en de uitkomsttabel.
-
-### Battery Recommendation
-
-`sensor.alpha_ems_battery_recommendation` — `hold` · `charge` · `discharge`
-
-Wat de batterij volgens de planning zou moeten doen. **Advies.**
-
-**Attributen:** `reason`, `planned_power_kw`, `usable_energy_kwh`, `battery_soc_percent`,
-`configured_min_soc_percent`, `effective_min_soc_percent`, `constraints`, `pv_aware`
-(staat er zonvoorspelling achter?), `basis`.
-
-**Wanneer `unknown`?** Als er een hardwaregegeven ontbreekt — meestal de capaciteit.
 
 ### Planned Battery Power
 
@@ -329,89 +314,6 @@ Wat de bedieningsketen van het advies vond.
 **Dit is een andere vraag dan *Economic Action*, en ze mogen verschillen.** *Economic
 Action* vraagt "wat is economisch het beste?", *Control State* vraagt "zou er nu
 überhaupt een commando mogen?". `export` naast `inhibited` is dus geen tegenspraak.
-
-### Current Campaign
-
-`sensor.alpha_ems_current_campaign` — `planned` · `created` · `started` · `idle`
-
-De actie die nu loopt.
-
-**Attributen:** `campaign_id`, `campaign_instance_id`, `purpose`, `classification`,
-`classification_at_creation` (vastgezet bij aanmaak), `planned_kwh`, `realised_kwh`,
-`window_start`, `window_end`, `first_executable_at`, `started_at`, `revision`,
-`objective_boundary`, plus de opsplitsing: `safety_buy_kwh`, `coverage_buy_kwh`,
-`economic_buy_kwh` bij een laadcampagne, of `grid_export_kwh` bij een verkoop.
-
-Er is bewust geen `stopped`-toestand; die zou niet waarneembaar zijn.
-
-### Last Campaign Result
-
-`sensor.alpha_ems_last_campaign_result` — `success` · `partial` · `canceled` · `failed` ·
-`not_executed` · `superseded`
-
-Hoe de vorige campagne is afgelopen.
-
-**Attributen:** `available`, `planned_kwh`, `realised_kwh`, `shortfall_kwh`, `result`,
-`completion_reason`, `objective_measurable`, `success_tolerance_kwh`,
-`final_classification`, de tijdstippen, en dezelfde opsplitsing als hierboven.
-
-**Sinds beta.56 staat er ook bij wat er fysiek is gebeurd:**
-
-| Attribuut | Wat het betekent |
-|---|---|
-| `battery_measured_total_kwh` | Elke kWh die de accu onder deze campagne heeft opgenomen, ongemaximeerd |
-| `absorbed_extra_kwh` | Hoeveel daarvan als gratis zon binnenkwam, bovenop wat het plan zich had voorgenomen |
-| `battery_full_at_close` | Of de accu vol was toen de campagne eindigde |
-| `headroom_at_close_kwh` | Hoeveel ruimte er nog in de accu zat |
-
-**Een geleverde hoeveelheid betekent op zichzelf geen succes.** Alleen het bevroren doel,
-binnen `success_tolerance_kwh`, telt als geslaagd. `not_executed` betekent: aangemaakt en
-nooit gestart. `superseded`: gestart en door een nieuwer plan vervangen.
-
-#### Waarom een laadsessie `partial` kan zijn en tóch klaar is
-
-Dit is de meest voorkomende verrassing, en het is geen storing.
-
-Het doel van een laadcampagne telt alleen de energie die het plan zich had voorgenomen te
-verplaatsen. Gratis zon die de accu **daarbovenop** heeft opgenomen, telt bewust niet mee
-als voortgang: zou dat wel zo zijn, dan schoot het cijfer op een zonnige middag voorbij
-een doel waar het plan nog niet klaar mee was, en stopte de campagne te vroeg.
-
-Op een zonnige dag leest een afgeronde laadsessie dus terecht:
-
-```
-result                      partial
-completion_reason           window_ended
-planned_kwh                 15,63
-realised_kwh                14,22
-battery_measured_total_kwh  15,65
-absorbed_extra_kwh          1,43
-battery_full_at_close       true
-```
-
-Samen gelezen: het plan wilde 15,63 kWh, daarvan telde 14,22 mee voor het doel, de accu
-heeft in werkelijkheid 15,65 kWh opgenomen doordat er extra zon bij kwam, en hij eindigde
-vol. **Er is niets misgegaan.** Er kon simpelweg niets meer bij.
-
-Staat `battery_full_at_close` op `false` en is `absorbed_extra_kwh` ongeveer nul, dan is
-het tekort een echt tekort — zie [Problemen oplossen](troubleshooting.md).
-
-Bij een **verkoop**campagne is `absorbed_extra_kwh` afwezig. Daar wordt het doel aan de
-meter gemeten terwijl het accucijfer batterij-energie is, dus hun verschil is huisverbruik
-dat de accu heeft gedekt en geen opgenomen zon — dat als opgenomen zon melden zou een
-verzinsel zijn.
-
-`completion_reason` houdt de twee gewone eindes uit elkaar van een echte onderbreking:
-`window_ended` betekent dat de campagne het einde van haar eigen schema heeft gehaald, en
-`plan_replaced` dat een nieuwer plan het heeft overgenomen — en dat leest nu `superseded`
-in plaats van `canceled`, want dat Stage A de toekomst herziet is niet iets wat er *met*
-je accu is gebeurd.
-
-⚠️ **Deze sensor overleeft een herstart niet.** Na een herstart staat hij op `unknown`
-met `no_campaign_closed_yet`, tot de volgende campagne afloopt. Lees dat niet als een
-campagne die is verdwenen.
-
----
 
 ## Plan, prijzen en gemeten waarden
 

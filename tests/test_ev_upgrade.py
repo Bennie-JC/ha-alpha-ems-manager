@@ -89,7 +89,11 @@ async def test_setup_changes_neither_data_nor_options(
 async def test_an_older_minor_adds_only_the_steering_key(
     hass: HomeAssistant, stored: MockConfigEntry
 ) -> None:
-    """The one pre-existing minor step must not drag any EV key along."""
+    """The minor steps add only their own keys and never an EV key.
+
+    Steering comes from 2.1 -> 2.2; the own-engine keys and the Frank supplier
+    profile come from the FQP step 2.3 -> 2.4 (this entry names an FQP entry).
+    """
     hass.config_entries.async_update_entry(
         stored, options={"future_option": "keep me"}, minor_version=1
     )
@@ -100,7 +104,12 @@ async def test_an_older_minor_adds_only_the_steering_key(
 
     assert stored.state.name == "LOADED"
     assert dict(stored.data) == before_data
-    assert dict(stored.options) == OPTIONS
+    assert dict(stored.options) == {
+        **OPTIONS,
+        "own_price_source_enabled": True,
+        "supplier_id": "frank-energie",
+        "contract_id": "dynamic",
+    }
     assert not EV_KEYS & set(stored.options)
 
 

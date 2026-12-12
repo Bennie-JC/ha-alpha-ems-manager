@@ -497,22 +497,20 @@ def test_a_campaign_that_sells_gets_one_category_whatever_the_label_does() -> No
     campaign two categories -- and a category is half of ``PlanIdentity``, so it gave
     one sale two lifecycles, two Planned lines and two terminals.
     """
-    selling = activity_module.category_of(ECONOMIC_ACTION_DISCHARGE, None, sells=True)
-    exporting = activity_module.category_of(ECONOMIC_ACTION_EXPORT, None, sells=True)
+    selling = activity_module.category_of(ECONOMIC_ACTION_DISCHARGE, sells=True)
+    exporting = activity_module.category_of(ECONOMIC_ACTION_EXPORT, sells=True)
     assert selling == exporting == ACTIVITY_CATEGORY_ECONOMIC_SELL
 
     # And a campaign that sells nothing is not a sale: it is self-consumption,
     # which is inverter behaviour and not an event.
-    consuming = activity_module.category_of(
-        ECONOMIC_ACTION_DISCHARGE, None, sells=False
-    )
+    consuming = activity_module.category_of(ECONOMIC_ACTION_DISCHARGE, sells=False)
     assert consuming != ACTIVITY_CATEGORY_ECONOMIC_SELL
 
     # ``None`` keeps the label-derived answer, so a pre-campaign caller still
     # describes the behaviour it was written for.
     assert activity_module.category_of(
-        ECONOMIC_ACTION_DISCHARGE, None
-    ) == activity_module.category_of(ECONOMIC_ACTION_DISCHARGE, None, sells=False)
+        ECONOMIC_ACTION_DISCHARGE
+    ) == activity_module.category_of(ECONOMIC_ACTION_DISCHARGE, sells=False)
 
 
 def test_the_completion_tolerance_has_left_the_activity_surface() -> None:

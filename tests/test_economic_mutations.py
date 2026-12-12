@@ -1386,7 +1386,8 @@ def test_the_structural_contracts_are_unchanged_by_beta16() -> None:
     # sensors (#551), 23 -> 28 with the five measured mirror sensors (#553),
     # 28 -> 30 with the problem binary sensor (#554) and the battery throughput
     # sensor (#556).
-    assert len(CONTRACT) == 30
+    # 30 -> 27 with the retired battery recommendation and campaign sensors (#637).
+    assert len(CONTRACT) == 27
     assert_charge_only_capability()
     assert len(PERMITTED_SERVICES) == 4
     assert set(FAMILIES) == {ACTION_DISCHARGE, ACTION_CHARGE}

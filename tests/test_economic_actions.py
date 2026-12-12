@@ -237,7 +237,6 @@ def test_every_published_action_is_in_the_declared_option_set() -> None:
         ECONOMIC_ACTION_DISCHARGE,
         ECONOMIC_ACTION_EXPORT,
         ECONOMIC_ACTION_CURTAIL,
-        ECONOMIC_ACTION_SAFETY_BUY,
         # beta.34. Not a synonym for ``hold``: that is a verdict on the prices,
         # and this says only that no run occupies the present interval. Published
         # by ``Economic Action`` once it stopped reaching forward to a run that

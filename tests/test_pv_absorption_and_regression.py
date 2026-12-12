@@ -202,12 +202,6 @@ async def test_the_projection_is_labelled_pv_blind_without_a_forecast(
 
     assert "PV-blind" in plan["projected_soc_note"]
     assert "no photovoltaic production term" in plan["trajectory"]["basis"]
-    assert (
-        hass.states.get("sensor.alpha_ems_battery_recommendation").attributes[
-            "pv_aware"
-        ]
-        is False
-    )
 
 
 async def test_the_projection_is_labelled_pv_aware_with_a_forecast(
@@ -237,12 +231,6 @@ async def test_the_projection_is_labelled_pv_aware_with_a_forecast(
     assert "PV-aware" in plan["projected_soc_note"]
     assert "PV-aware" in plan["trajectory"]["basis"]
     assert plan["trajectory"]["intervals_pv_aware"] > 0
-    assert (
-        hass.states.get("sensor.alpha_ems_battery_recommendation").attributes[
-            "pv_aware"
-        ]
-        is True
-    )
 
 
 async def test_a_suppressed_absorption_says_the_projection_is_a_lower_bound(
@@ -438,12 +426,10 @@ async def test_the_entity_set_is_unchanged(
         "sensor.alpha_ems_active_strategy",
         "sensor.alpha_ems_battery_owner",
         "sensor.alpha_ems_battery_power",  # #553
-        "sensor.alpha_ems_battery_recommendation",
         "sensor.alpha_ems_battery_return",
         "sensor.alpha_ems_battery_soc",  # #553
         "sensor.alpha_ems_battery_throughput",  # #556
         "sensor.alpha_ems_control_state",
-        "sensor.alpha_ems_current_campaign",
         "sensor.alpha_ems_decision_reason",
         "sensor.alpha_ems_dynamic_battery_reserve",
         "sensor.alpha_ems_economic_action",
@@ -458,7 +444,6 @@ async def test_the_entity_set_is_unchanged(
         "sensor.alpha_ems_grid_power",  # #553
         "sensor.alpha_ems_house_load_power",  # #553
         "sensor.alpha_ems_import_price",  # #551
-        "sensor.alpha_ems_last_campaign_result",
         "sensor.alpha_ems_learning_confidence",
         "sensor.alpha_ems_learning_days",
         "sensor.alpha_ems_lp_plan_series",  # #530

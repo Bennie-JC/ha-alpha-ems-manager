@@ -47,8 +47,8 @@ async def prepared(
 
     # The refresh's own plan is the input of these suites. The LP is not available
     # in them, so the published targets pass through instead of the native mode.
-    async def published_targets(legacy, now, view, published_before=()):
-        return legacy
+    async def published_targets(now, view, published_before=()):
+        return coordinator.execution_targets
 
     coordinator._async_live_targets = published_targets
     seed(coordinator, history_before(NORMAL))

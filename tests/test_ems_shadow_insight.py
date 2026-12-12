@@ -67,14 +67,15 @@ def test_run_sets_the_snapshot_from_the_plan_and_the_problem():
         step_h=0.25,
         import_price_now=STEP0_IMPORT,
         export_price_now=0.05,
-        active_strategy="dp",
+        active_strategy="native",
         fallback_reason=None,
         solve_time_ms=outcome.solve_ms,
         net_today_eur=None,
         net_month_eur=None,
     )
     assert snap == expected
-    assert snap.active_strategy == "dp"
+    # No DP anywhere: until the selector chooses the LP, the native mode runs.
+    assert snap.active_strategy == "native"
     assert snap.solve_time_ms == outcome.solve_ms
     assert snap.fallback_reason is None
     assert snap.net_today_eur is None and snap.net_month_eur is None
