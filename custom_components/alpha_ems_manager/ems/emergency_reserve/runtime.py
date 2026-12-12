@@ -229,8 +229,14 @@ class SourceRefresher:
         _LOGGER.debug("Emergency reserve source %s failed: %s", sid, detail)
         cached = self._cache.get(sid)
         if cached is not None:
-            # Kept as fetched: the risk model ages it out by its own max_age.
-            return dataclasses.replace(cached, detail=detail)
+            # Kept as fetched, but no longer reported as healthy: the risk model
+            # ages it out by its own max_age.
+            status = (
+                SourceStatus.STALE
+                if cached.status is SourceStatus.OK
+                else cached.status
+            )
+            return dataclasses.replace(cached, status=status, detail=detail)
         return SourceReport(
             source_id=sid,
             status=SourceStatus.ERROR,

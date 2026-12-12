@@ -119,6 +119,8 @@ class RiskAssessment:
     window_end: datetime | None
     expected_duration: timedelta | None
     since: datetime
+    #: Last assessment that still supported this level (``None``: ``since``).
+    last_supported: datetime | None = None
 
 
 @dataclass(frozen=True)
