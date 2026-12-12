@@ -78,6 +78,7 @@ from .policy import DEFAULT_POLICY, SHIPPED_POLICIES
 from .price_forecast import PriceForecast
 from .pv_forecast import PvForecast, pv_error_metrics
 from .reserve import reserve_as_dict
+from .sensor import last_campaign_trade_fields
 from .solcast_source import SolcastFacts
 from .solcast_source import discover as discover_solcast
 from .storage import (
@@ -627,6 +628,7 @@ def _insight_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         weather_quality=get("weather_quality"),
     )
     block["weekly_ledger"] = _weekly_ledger(coordinator)
+    block |= last_campaign_trade_fields(coordinator)
     block["reconciliation"] = reconciliation_as_dict(get("reconciliation"))
     return block
 

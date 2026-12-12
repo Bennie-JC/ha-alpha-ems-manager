@@ -525,6 +525,8 @@ async def test_insight_block_has_all_keys_and_none_without_data(
         "plan_terminal_value_eur",
         "net_today_eur",
         "net_month_eur",
+        "last_campaign_trade_result_eur",
+        "last_campaign_ended_at",
         "comparison",
         "forecast_quality",
         "missed",

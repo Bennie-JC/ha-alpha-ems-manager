@@ -33,6 +33,7 @@ from custom_components.alpha_ems_manager.ems_runner import (
     lp_campaign_id,
     lp_target,
 )
+from custom_components.alpha_ems_manager.sensor import SENSORS
 
 #: The retired option value, spelled out for these tests.
 STEERING_LEGACY_DP = "legacy_dp"
@@ -654,6 +655,12 @@ async def test_removed_carries_the_trade_result(
     # 0.75 h: export 0.75 kWh at 0.1, import 1.5 kWh at 0.3
     assert removed["trade_result_eur"] == pytest.approx(0.075 - 0.45, abs=1e-9)
     assert before["kind"] == LIFECYCLE_KIND_STARTED
+    attrs = SENSOR_BY_KEY["ng_net_return_month"].attributes_fn(coordinator)
+    assert attrs["last_campaign_trade_result_eur"] == removed["trade_result_eur"]
+    assert attrs["last_campaign_ended_at"] == removed["finished_at"]
+    assert block_of(coordinator)["last_campaign_trade_result_eur"] == pytest.approx(
+        0.075 - 0.45, abs=1e-9
+    )
     assert "plan_source" not in removed and "basis" not in removed
     assert removed["economic_buy_kwh"] == pytest.approx(0.6)
 
@@ -674,3 +681,12 @@ async def test_trade_result_is_none_without_a_ledger_or_with_a_gap(
     )
     await hass.async_block_till_done()
     assert events[-1]["trade_result_eur"] is None
+
+
+def block_of(coordinator) -> dict[str, Any]:
+    from custom_components.alpha_ems_manager.diagnostics import _insight_report
+
+    return _insight_report(coordinator)
+
+
+SENSOR_BY_KEY = {d.key: d for d in SENSORS}
