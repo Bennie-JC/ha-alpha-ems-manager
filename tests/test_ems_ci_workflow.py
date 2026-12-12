@@ -246,7 +246,10 @@ def test_heavy_commands_match_ci_yml():
     assert _step(heavy, "select")["run"] == _step(ci, "select")["run"]
     ci_run = _step(ci, "Run this shard")["run"]
     ci_run = "".join(
-        line + "\n" for line in ci_run.splitlines() if "--junitxml" not in line
+        line + "\n"
+        for line in ci_run.splitlines()
+        # Timings and the report-only coverage run belong to main's ci.yml.
+        if "--junitxml" not in line and "--cov" not in line
     )
     assert _step(heavy, "Run this shard")["run"] == ci_run
 
