@@ -20,7 +20,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from . import AlphaEmsConfigEntry
+from . import AlphaEmsConfigEntry, storage_reader
 from .const import (
     BATTERY_KW_PRECISION,
     CONFIG_ENTRY_VERSION,
@@ -86,6 +86,12 @@ from .storage import (
     elapsed_quarters_for,
     expected_quarters_for,
 )
+from .weather_select import learned_sigma_table
+
+
+def _sigma_source(coordinator: Any) -> str:
+    """``learned`` when the runner uses a learned sigma table, else ``default``."""
+    return "learned" if learned_sigma_table(coordinator) is not None else "default"
 
 
 def _cop_status(coordinator: Any) -> str:
@@ -354,6 +360,7 @@ async def _forecast_history_report(
     history = coordinator.history
     recorder = coordinator.recorder
     oldest, newest = history.span
+    decision_records = storage_reader.decision_records(coordinator)
 
     provenance = {
         "forecast_schema_version": FORECAST_STORAGE_VERSION,
@@ -584,11 +591,9 @@ async def _forecast_history_report(
         # Bounded twice over: the store keeps two days, and only the most recent
         # entries are published, because a payload is read by a person.
         "decision_records": {
-            "retained": len(coordinator.store.decisions),
-            "published": min(
-                len(coordinator.store.decisions), MAX_DECISION_RECORDS_PUBLISHED
-            ),
-            "records": coordinator.store.decisions[-MAX_DECISION_RECORDS_PUBLISHED:],
+            "retained": len(decision_records),
+            "published": min(len(decision_records), MAX_DECISION_RECORDS_PUBLISHED),
+            "records": decision_records[-MAX_DECISION_RECORDS_PUBLISHED:],
             "rule": (
                 "one record per Stage-A refresh, oldest first. relaxed_cost_eur is "
                 "the same solve with the reserve relaxed to the hard floor, so its "
@@ -1110,7 +1115,8 @@ async def async_get_config_entry_diagnostics(
     tz = dt_util.get_default_time_zone()
     today_date = now.date()
 
-    records = list(store.days.values())
+    records = storage_reader.all_days(coordinator)
+    days_by_date = {record.day: record for record in records}
     real_intervals = sum(record.interval_count for record in records)
     # Denominator for every *so-far* coverage figure. Counting a running day
     # against its whole civil length reports the unlived remainder of today as
@@ -1137,7 +1143,11 @@ async def async_get_config_entry_diagnostics(
         # No successful refresh yet, so there is no published value to agree
         # with. Fall back to the same filtered computation the coordinator uses,
         # which keeps the field an integer rather than turning it null.
-        learned_days = len(coordinator.learned_day_dates())
+        learned_days = len(
+            storage_reader.learned_days(coordinator, before=dt_util.now().date())
+        )
+
+    persisted_balance = storage_reader.balance_stats(coordinator)
 
     ems_shadow = getattr(coordinator, "ems_shadow", None)
     ems_shadow_report = None if ems_shadow is None else ems_shadow.diagnostics()
@@ -1190,8 +1200,8 @@ async def async_get_config_entry_diagnostics(
                     (coordinator.data or {}).get("measured_so_far_kwh"),
                     _fraction(
                         0
-                        if store.days.get(today_date) is None
-                        else store.days[today_date].measured_valid_count,
+                        if days_by_date.get(today_date) is None
+                        else days_by_date[today_date].measured_valid_count,
                         elapsed_quarters_for(today_date, tz, now),
                     ),
                 )
@@ -1207,7 +1217,7 @@ async def async_get_config_entry_diagnostics(
             # learned day than the entity showed. Reading the published value
             # makes the two incapable of disagreeing.
             "learned_days": learned_days,
-            "retained_days": len(store.days),
+            "retained_days": len(days_by_date),
             # Real quarter-hours, so a fall-back day contributes 100 and a
             # spring-forward day 92.
             "retained_real_intervals": real_intervals,
@@ -1240,7 +1250,7 @@ async def async_get_config_entry_diagnostics(
             # score and cannot be an input to its own forecast until it is
             # finalised at midnight.
             "current_day": _current_day_report(
-                store.days.get(today_date), today_date, tz, now
+                days_by_date.get(today_date), today_date, tz, now
             ),
             "rejected_quarters": coordinator.rejected_quarters,
             # Why quarters were rejected, not merely how many. Every route to a
@@ -1354,8 +1364,8 @@ async def async_get_config_entry_diagnostics(
                 or coordinator.last_balance.coherence is None
                 else round(coordinator.last_balance.coherence.skew_seconds, 1)
             ),
-            "persisted_pass_rate": store.balance.score,
-            "persisted_samples": store.balance.total_samples,
+            "persisted_pass_rate": persisted_balance.score,
+            "persisted_samples": persisted_balance.total_samples,
         },
         "storage": {
             "schema_version": STORAGE_VERSION,
@@ -1464,7 +1474,7 @@ async def async_get_config_entry_diagnostics(
             ),
             "absorption": (coordinator.data or {}).get("pv_absorption"),
             "actual_today": _pv_actual_report(
-                store.days.get(today_date),
+                days_by_date.get(today_date),
                 elapsed_quarters_for(today_date, tz, now),
             ),
             "evidence": _pv_evidence_report(coordinator.history, today_date),
@@ -1583,7 +1593,7 @@ async def async_get_config_entry_diagnostics(
             "age_h": weather_status.age_h,
             "points": weather_status.points,
             "partial": weather_status.partial,
-            "sigma": "default",
+            "sigma": _sigma_source(coordinator),
             "cop_status": _cop_status(coordinator),
         }
     ev_shadow = getattr(ems_shadow, "ev_shadow", None)

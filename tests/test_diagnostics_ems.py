@@ -43,6 +43,7 @@ CLOSED = {
     "stored",
     "seasonal",
     "current",
+    "learned",
     "default",
 }
 
@@ -211,3 +212,56 @@ def test_non_steerable_block_holds_only_numbers_and_counts() -> None:
     }
     assert block["non_steerable_share"] == 0.75
     assert not any(ENTITY_ID.match(k) for k in block["not_executable_by_reason"])
+
+
+async def test_weather_sigma_reports_the_real_source(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    coordinator.weather.status = WeatherStatus(3, "stored", 2.5, 96, False)
+    saved = coordinator.ems_learned
+    try:
+        coordinator.ems_learned = dataclasses.replace(
+            saved,
+            weather={"error_table": {"0": {"n": 100, "bias_k": 0.2, "sigma_k": 1.4}}},
+        )
+        block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+            "ems_weather"
+        ]
+        assert block["sigma"] == "learned"
+        coordinator.ems_learned = dataclasses.replace(saved, weather={})
+        block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+            "ems_weather"
+        ]
+        assert block["sigma"] == "default"
+    finally:
+        coordinator.ems_learned = saved
+
+
+async def test_decision_records_key_is_present_in_both_compat_modes(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, monkeypatch
+) -> None:
+    from custom_components.alpha_ems_manager import const
+
+    coordinator = setup_integration.runtime_data
+    coordinator.store.decisions[:] = [{"cost_eur": 1.0}]
+    monkeypatch.setattr(const, "STORAGE_LAYOUT_COMPAT", False)
+    off = await async_get_config_entry_diagnostics(hass, setup_integration)
+    monkeypatch.setattr(const, "STORAGE_LAYOUT_COMPAT", True)
+    on = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    def block(payload):
+        def walk(value):
+            if isinstance(value, dict):
+                if "decision_records" in value:
+                    return value["decision_records"]
+                for v in value.values():
+                    found = walk(v)
+                    if found is not None:
+                        return found
+            return None
+
+        return walk(payload)
+
+    assert block(off)["records"] == [] and block(off)["retained"] == 0
+    assert block(on)["records"] == [{"cost_eur": 1.0}]

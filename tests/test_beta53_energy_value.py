@@ -27,6 +27,7 @@ the components honest, and the components are the entire point.
 from __future__ import annotations
 
 import inspect
+from datetime import UTC, datetime
 
 import pytest
 
@@ -37,6 +38,10 @@ from custom_components.alpha_ems_manager.const import (
     DECOMPOSITION_UNAVAILABLE_SELL_PRICE_MISSING,
     LEDGER_BASIS_MEASURED,
     LEDGER_BASIS_UNCLASSIFIED,
+)
+from custom_components.alpha_ems_manager.ems.insight.accounting import (
+    StepFlow,
+    baseline_step,
 )
 from custom_components.alpha_ems_manager.realized import (
     _basis_map,
@@ -403,3 +408,72 @@ def test_a_day_with_no_realised_window_publishes_the_refusal_not_a_zero() -> Non
         block["decomposition_unavailable_reason"]
         == DECOMPOSITION_UNAVAILABLE_NO_EVIDENCE
     )
+
+
+# ===========================================================================
+# the two "no battery" baselines
+# ===========================================================================
+
+
+def _both_baselines(load: float, pv: float, sell: float | None):
+    """Return the realized window and ``baseline_step``'s (import, export)."""
+    window = realized_window(
+        grid_import_kwh=[max(0.0, load - pv)],
+        # An unpriced export leaves the interval unmeasured on that leg: the
+        # interval still counts for the counterfactual, as in production.
+        grid_export_kwh=[max(0.0, pv - load) if sell is not None else None],
+        import_price_eur_kwh=[0.30],
+        export_price_eur_kwh=[sell],
+        load_kwh=[load],
+        production_kwh=[pv],
+    )
+    flow = StepFlow(
+        start=datetime(2026, 1, 1, tzinfo=UTC),
+        dt_h=0.25,
+        load_kwh=load,
+        pv_kwh=pv,
+        grid_import_kwh=0.0,
+        grid_export_kwh=0.0,
+        throughput_dc_kwh=0.0,
+        soc_end_kwh=0.0,
+    )
+    price = (0.30, sell if sell is not None else 0.0)
+    return window, baseline_step(flow, price)
+
+
+@pytest.mark.parametrize("sell", [0.10, 0.0])
+@pytest.mark.parametrize(("load", "pv"), [(0.5, 2.0), (2.0, 0.5), (1.0, 1.0)])
+def test_the_two_baselines_agree_for_a_non_negative_sell_price(load, pv, sell) -> None:
+    window, (imp, exp) = _both_baselines(load, pv, sell)
+
+    assert window.realized_no_battery_import_kwh == pytest.approx(imp)
+    assert window.realized_no_battery_export_kwh == pytest.approx(exp)
+    assert window.realized_no_battery_export_revenue_eur == pytest.approx(exp * sell)
+    assert window.counterfactual_intervals_missing_sell_price == 0
+
+
+def test_the_baselines_differ_at_a_negative_sell_price() -> None:
+    """Known, sealed difference: ``baseline_step`` curtails, ``realized`` does not.
+
+    ``realized_window`` books the spill at the negative price (negative revenue);
+    ``baseline_step`` exports nothing. Repairing it changes a sealed figure.
+    """
+    window, (imp, exp) = _both_baselines(0.5, 2.0, -0.05)
+
+    assert exp == 0.0
+    assert window.realized_no_battery_import_kwh == pytest.approx(imp)
+    assert window.realized_no_battery_export_kwh == pytest.approx(1.5)
+    assert window.realized_no_battery_export_revenue_eur == pytest.approx(-0.075)
+
+
+def test_the_baselines_differ_when_the_sell_price_is_missing() -> None:
+    """Known, sealed difference: kWh are counted but earn no revenue.
+
+    ``baseline_step`` has no missing-price case. ``realized_window`` adds the spill
+    to ``no_battery_export`` without revenue and increments the counter.
+    """
+    window, _ = _both_baselines(0.5, 2.0, None)
+
+    assert window.realized_no_battery_export_kwh == pytest.approx(1.5)
+    assert window.realized_no_battery_export_revenue_eur == pytest.approx(0.0)
+    assert window.counterfactual_intervals_missing_sell_price == 1

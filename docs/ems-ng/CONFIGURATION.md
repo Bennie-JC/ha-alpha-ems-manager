@@ -40,7 +40,12 @@ forecast entries must come back; an error or an empty list means the entity
 cannot serve as a source. A stale forecast is ignored (the hourly limit is 3 h,
 the daily limit 12 h).
 
-Selecting a weather entity does not change any behaviour by itself.
+The forecast comes from a five-step chain, tried in order: (1) the primary
+entity, (2) the second entity, (3) the stored forecast (future part only, at most
+12 h old), (4) a seasonal profile per month and local hour, (5) the current
+temperature repeated. A source whose forecast is stale (older than 3 h hourly or
+12 h daily) is skipped. When the forecast comes from step 3, 4 or 5, the
+`weather_degraded` repair issue is raised.
 
 ## 2. Set the tariff start date
 

@@ -43,6 +43,7 @@ from homeassistant.helpers.sun import get_astral_event_date
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
+from . import storage_reader as _storage_reader
 from .alphaess_adapter import (
     ControlActionNotPermitted,
     ControlExecutionUnavailable,
@@ -8975,7 +8976,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             baseline_today, measured_baseline, baseline_so_far, elapsed
         )
 
-        learned = self.store.learned_days(before=today)
+        learned = _storage_reader.learned_days(self, before=today)
         breakdown = compute_confidence(learned, today, self.store.balance.score)
 
         record = await self._async_record_forecast_evidence(
@@ -12766,9 +12767,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         property of the record rather than of the question being asked of it, and the
         caller needs it to work out where the bound goes in the first place.
         """
+        sealed_records = {
+            record.day: record for record in _storage_reader.all_days(self)
+        }
         finalised = {
             day: record.benefit_eur_final
-            for day, record in self.store.days.items()
+            for day, record in sealed_records.items()
             if record.benefit_eur_final is not None
         }
         in_scope = {
@@ -12811,7 +12815,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # honest about its own coverage or it is not a lifetime total.
         unsealed = sorted(
             day
-            for day, record in self.store.days.items()
+            for day, record in sealed_records.items()
             if day < today and record.final_benefit is None
         )
         return {
@@ -16133,5 +16137,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         return [
             record.day
-            for record in self.store.learned_days(before=dt_util.now().date())
+            for record in _storage_reader.learned_days(
+                self, before=dt_util.now().date()
+            )
         ]

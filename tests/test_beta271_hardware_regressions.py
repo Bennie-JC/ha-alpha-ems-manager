@@ -90,8 +90,6 @@ def live_context() -> ControlContext:
 # ===========================================================================
 
 
-# Skipped: asserts the DP desired.intervals call site and quarter_schedule_source.
-@pytest.mark.skip(reason="DP-only, not ported to LP (#638)")
 async def test_a_live_run_publishes_a_non_empty_quarter_schedule(
     hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
 ) -> None:
@@ -109,7 +107,8 @@ async def test_a_live_run_publishes_a_non_empty_quarter_schedule(
     for target in targets:
         schedule = target["quarter_schedule"]
         assert schedule, f"{target['intent']} published an empty schedule"
-        assert target["quarter_schedule_source"] == "solved_intervals"
+        assert target["plan_source"] == "lp"
+        assert any(row.get("battery_kwh") for row in schedule), schedule
 
 
 async def test_every_published_row_carries_the_approved_fields(
@@ -180,24 +179,6 @@ async def test_a_quarter_is_actually_admitted_from_the_published_schedule(
     # Admitted before it opened, which is the R1 rule.
     assert quarter.admitted_at < quarter.quarter_start
     assert quarter.battery_target_kwh > 0.0 or quarter.grid_export_target_kwh > 0.0
-
-
-# Skipped: asserts the DP desired.intervals call site and quarter_schedule_source.
-@pytest.mark.skip(reason="DP-only, not ported to LP (#638)")
-def test_the_production_call_site_passes_the_solved_rows() -> None:
-    """Asserted structurally, because the omission *was* the defect.
-
-    Every behavioural test above would pass again if this call site dropped the
-    argument -- they would simply be testing the builder rather than the pipeline.
-    """
-    import inspect
-
-    from custom_components.alpha_ems_manager import coordinator as module
-
-    source = inspect.getsource(module)
-
-    assert "intervals=outcome.desired.intervals" in source
-    assert "moment=moment," in source
 
 
 # ===========================================================================

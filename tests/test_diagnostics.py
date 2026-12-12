@@ -2,9 +2,18 @@
 
 from __future__ import annotations
 
+import re
+from typing import Any
+
+import pytest
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.alpha_ems_manager.alphaess_device import (
+    BOOLEAN_EXECUTION_OWNER,
+    CHARGE_FAMILY,
+    DISPATCH_TIMER,
+)
 from custom_components.alpha_ems_manager.diagnostics import (
     async_get_config_entry_diagnostics,
 )
@@ -576,3 +585,154 @@ async def test_unloaded_entry_reports_the_price_source_disabled(
 
     assert payload["price_source"] == {"enabled": False}
     assert payload["integration"]["loaded"] is False
+
+
+# --- Privacy scan -----------------------------------------------------------
+#
+# The repository is public and diagnostics downloads get pasted into issues, so
+# the payload must not carry identifying strings beyond what is documented. The
+# scan walks every string (and every key) of the payload.
+
+#: Home Assistant entity-id shape: ``<domain>.<object_id>`` for the domains an
+#: energy setup uses. Anchoring on real domains keeps prose such as "beta.19"
+#: or "e.g." from matching.
+_ENTITY_ID = re.compile(
+    r"\b(?:sensor|binary_sensor|switch|input_boolean|input_number|input_select|"
+    r"input_text|input_datetime|timer|number|select|button|climate|light|"
+    r"device_tracker|person|zone|weather|water_heater|cover|fan|lock|"
+    r"automation|script|scene|sun|calendar)\.[a-z0-9][a-z0-9_]*\b"
+)
+#: A long opaque run with both a letter and a digit (API keys, JWTs, ULIDs, hex
+#: digests). Snake_case reason codes have no digits and ISO timestamps contain
+#: ``:`` so neither matches.
+_TOKEN_RUN = re.compile(r"[A-Za-z0-9+/_=\-]{20,}")
+#: Well-known credential prefixes, whatever their length.
+_TOKEN_PREFIX = re.compile(r"\b(?:eyJ|sk-|xox[bp]-|Bearer\s)", re.IGNORECASE)
+#: Address-like values: IPv4, e-mail, URL, MAC address.
+_ADDRESS_VALUE = re.compile(
+    r"\b\d{1,3}(?:\.\d{1,3}){3}\b"
+    r"|[^\s@]+@[^\s@]+\.[a-z]{2,}"
+    r"|\b[a-z][a-z0-9+.-]*://"
+    r"|\b[0-9a-f]{2}(?::[0-9a-f]{2}){5}\b",
+    re.IGNORECASE,
+)
+#: Config-field names that carry an address, even when the value looks harmless.
+_ADDRESS_KEY = re.compile(
+    r"(?:^|_)(?:address|street|postcode|postal|zip|city|latitude|longitude|host|"
+    r"hostname|url|email|mail|phone|ssid)(?:_|$)",
+    re.IGNORECASE,
+)
+
+
+def _privacy_allow_list(entry: MockConfigEntry) -> dict[str, set[str]]:
+    """Return the only places an entity id or opaque id may appear.
+
+    Narrow on purpose: a payload path (list indexes collapsed to ``[]``) maps to
+    the exact values allowed there, so the same id turning up anywhere else, or
+    a different id turning up at an allowed path, still fails.
+    """
+    configured = {
+        value
+        for key, value in entry.data.items()
+        if key.endswith("_entity") and isinstance(value, str)
+    }
+    # Documented: the user's own configured source sensors, reported so a support
+    # request can see which sensors are wired and whether they exist.
+    allowed = {
+        f"sources.{name}.entity_id": configured
+        for name in (
+            "house_load",
+            "daily_house_load_validation",
+            "battery_soc",
+            "battery_power",
+            "pv_power",
+            "grid_power",
+        )
+    }
+    allowed["energy_balance.source_entities[]"] = configured
+    # Documented: helper entities the integration (or the vendor integration it
+    # drives) owns. These are constants of the code base, not user data.
+    allowed["control.device.owner_marker_entity"] = {BOOLEAN_EXECUTION_OWNER}
+    allowed["control.device.charge_timer_entity"] = {CHARGE_FAMILY.timer}
+    allowed["control.device.dispatch_timer_entity"] = {DISPATCH_TIMER}
+    # Documented: the config-entry id of the Frank Energie entry, an opaque
+    # Home Assistant id rather than a credential.
+    allowed["consumed_integrations.frank_entry_id"] = {
+        str(entry.data["frank_entry_id"])
+    }
+    return allowed
+
+
+def _privacy_findings(
+    payload: object, allowed: dict[str, set[str]], path: str = ""
+) -> list[str]:
+    """Return one finding per privacy-sensitive string in ``payload``."""
+    findings: list[str] = []
+    if isinstance(payload, dict):
+        for key, value in payload.items():
+            if _ADDRESS_KEY.search(str(key)) and value not in (None, "", False):
+                findings.append(f"{path}.{key}: address-like key")
+            findings += _privacy_findings(value, allowed, f"{path}.{key}".lstrip("."))
+    elif isinstance(payload, (list, tuple, set)):
+        for item in payload:
+            findings += _privacy_findings(item, allowed, f"{path}[]")
+    elif isinstance(payload, str):
+        if payload in allowed.get(path, ()):
+            return findings
+        if _ENTITY_ID.search(payload):
+            findings.append(f"{path}: entity id {payload!r}")
+        if _ADDRESS_VALUE.search(payload):
+            findings.append(f"{path}: address {payload!r}")
+        if _TOKEN_PREFIX.search(payload) or any(
+            re.search(r"\d", run) and re.search(r"[A-Za-z]", run)
+            for run in _TOKEN_RUN.findall(payload)
+        ):
+            findings.append(f"{path}: token-like value {payload!r}")
+    return findings
+
+
+async def test_diagnostics_payload_passes_the_privacy_scan(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """No entity id, token or address outside the documented allow-list."""
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    assert _privacy_findings(payload, _privacy_allow_list(setup_integration)) == []
+
+
+@pytest.mark.parametrize(
+    ("where", "value"),
+    [
+        # A configured entity id in a block that has no business carrying one.
+        (("integration", "note"), "sensor.example_x"),
+        # The same id inside a list, and inside free text.
+        (("learning", "ids"), ["sensor.example_x"]),
+        (("forecast", "detail"), "reads sensor.example_x every minute"),
+        # An unlisted id at an allow-listed path.
+        (("sources", "house_load", "entity_id"), "sensor.example_x"),
+        # Tokens and addresses.
+        (("integration", "note"), "eyJhbGciOiJIUzI1NiJ9.payload"),
+        (("integration", "note"), "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6"),
+        (("integration", "note"), "192.0.2.10"),
+        (("integration", "note"), "user@example.com"),
+        (("integration", "note"), "http://example.invalid/hook"),
+        (("integration", "host"), "example-host"),
+    ],
+)
+async def test_the_privacy_scan_fails_on_an_injected_leak(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    where: tuple[str, ...],
+    value: Any,
+) -> None:
+    """The scan is not vacuous: injecting a leak makes it report one."""
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    allowed = _privacy_allow_list(setup_integration)
+    assert _privacy_findings(payload, allowed) == []
+
+    node = payload
+    for key in where[:-1]:
+        node = node.setdefault(key, {})
+    node[where[-1]] = value
+
+    assert _privacy_findings(payload, allowed)

@@ -103,6 +103,9 @@ async def at_rest(hass, coordinator) -> None:
     hass.states.async_set(SENSOR_DISPATCH_START, "0")
     hass.states.async_set(BOOLEAN_EXECUTION_OWNER, "off")
     coordinator.store.execution_record = None
+    # No write inside the cooldown either: at 19:45 the previous quarter's last
+    # write was long past, whereas the fixture's own charge write was a minute ago.
+    coordinator._last_control_write = None
     await hass.async_block_till_done()
 
 
@@ -179,8 +182,6 @@ async def test_the_1945_export_timeline_still_starts(
     assert powers and powers[0] > 0.0, powers
 
 
-# Skipped: timeline built on DP quarter publications; not yet ported to LP.
-@pytest.mark.skip(reason="DP-only, not ported to LP (#638)")
 async def test_the_same_timeline_for_a_grid_charge(
     hass: HomeAssistant,
     config_data: dict,
@@ -345,8 +346,6 @@ def test_a_start_still_needs_an_open_quarter() -> None:
 # ===========================================================================
 
 
-# Skipped: timeline built on DP quarter publications; not yet ported to LP.
-@pytest.mark.skip(reason="DP-only, not ported to LP (#638)")
 async def test_an_export_starts_with_no_coherence_verdict_yet(
     hass: HomeAssistant,
     config_data: dict,

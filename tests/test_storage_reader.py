@@ -11,9 +11,13 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from custom_components.alpha_ems_manager import ems_runner, storage_reader
+from custom_components.alpha_ems_manager import const, ems_runner, storage_reader
 from custom_components.alpha_ems_manager.const import CONF_DEVICE_ROLES
-from custom_components.alpha_ems_manager.storage import DayRecord, LearningStore
+from custom_components.alpha_ems_manager.storage import (
+    BalanceStats,
+    DayRecord,
+    LearningStore,
+)
 from custom_components.alpha_ems_manager.storage_layout import convert_learning
 from custom_components.alpha_ems_manager.storage_migration import (
     STATE_FAILED,
@@ -281,3 +285,66 @@ def test_runner_readers_call_the_old_store_unless_verified(marker) -> None:
     ems_runner._load_series(coord, NOW, view, series)
     assert coord.store.learned_days.call_count == 4
     coord.quarter_store.days.assert_not_called()
+
+
+# --- diagnostics readers --------------------------------------------------------
+
+
+class _RuntimeStore:
+    def __init__(self, doc):
+        self._doc = doc
+
+    def get(self, key):
+        return self._doc.get(key)
+
+
+def _balance_coord(records, marker, balance, runtime=True):
+    coord = _coord_for(records, marker)
+    coord.store.balance = BalanceStats(ok_samples=balance[0], total_samples=balance[1])
+    coord.runtime_store = (
+        _RuntimeStore({"balance": {"ok": balance[0], "total": balance[1]}})
+        if runtime
+        else None
+    )
+    return coord
+
+
+def test_balance_stats_equal_on_both_paths() -> None:
+    records = _healthy()
+    old = storage_reader.balance_stats(_balance_coord(records, None, (7, 9)))
+    new = storage_reader.balance_stats(_balance_coord(records, VERIFIED, (7, 9)))
+    assert (old.score, old.total_samples) == (new.score, new.total_samples)
+    assert new.total_samples == 9
+
+
+def test_balance_stats_reads_the_runtime_store_only_when_verified() -> None:
+    records = _healthy()
+    coord = _balance_coord(records, VERIFIED, (1, 2))
+    coord.store.balance = BalanceStats(ok_samples=5, total_samples=5)
+    assert storage_reader.balance_stats(coord).total_samples == 2
+    coord.storage_marker = None  # not verified: old path wins
+    assert storage_reader.balance_stats(coord).total_samples == 5
+
+
+def test_balance_stats_falls_back_without_a_runtime_section() -> None:
+    coord = _balance_coord(_healthy(), VERIFIED, (3, 4), runtime=False)
+    assert storage_reader.balance_stats(coord).total_samples == 4
+
+
+@pytest.mark.parametrize("compat", [False, True])
+def test_decision_records_follow_the_compat_flag(monkeypatch, compat) -> None:
+    monkeypatch.setattr(const, "STORAGE_LAYOUT_COMPAT", compat)
+    coord = SimpleNamespace(store=SimpleNamespace(decisions=[{"a": 1}, {"a": 2}]))
+    assert storage_reader.decision_records(coord) == (
+        [{"a": 1}, {"a": 2}] if compat else []
+    )
+
+
+def test_learned_day_count_equal_on_both_paths_with_both_dst_days() -> None:
+    records = _healthy()
+    today = records[-1].day
+    old, new = _both(records)
+    old_days = storage_reader.learned_days(old, before=today)
+    new_days = storage_reader.learned_days(new, before=today)
+    assert [r.day for r in old_days] == [r.day for r in new_days]
+    assert {DST_SPRING, DST_AUTUMN} <= {r.day for r in new_days}

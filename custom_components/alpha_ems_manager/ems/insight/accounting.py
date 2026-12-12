@@ -1,4 +1,18 @@
-"""Net-return accounting against a no-battery baseline (pure, no Home Assistant)."""
+"""Net-return accounting against a no-battery baseline (pure, no Home Assistant).
+
+Two "no battery" baselines exist in this package and they are not the same:
+
+* ``baseline_step`` here curtails export when the export price is negative, so
+  a household without a battery earns and pays nothing for that step.
+* ``realized.realized_window`` counts ``max(0, production - load)`` as
+  ``no_battery_export`` at any price, and adds revenue only when a sell price is
+  present. A negative price therefore books negative revenue, and a missing
+  price books kWh with no revenue (counted in
+  ``counterfactual_intervals_missing_sell_price``).
+
+The realized figures are sealed (write-once), so the difference is documented
+and pinned by ``tests/test_beta53_energy_value.py`` rather than repaired.
+"""
 
 from __future__ import annotations
 
