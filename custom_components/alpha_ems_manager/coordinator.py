@@ -586,6 +586,7 @@ from .price_forecast import (
     build_price_forecast,
     build_price_snapshot,
     cross_check,
+    cross_check_import,
     unavailable_price_forecast,
 )
 from .pv_forecast import (
@@ -14337,7 +14338,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return forecast
 
         their_import, their_export = read_current_prices(self.hass, capability)
-        import_result = cross_check(current.import_price_eur_kwh, their_import)
+        import_result = cross_check_import(
+            current.import_price_eur_kwh,
+            their_import,
+            forecast.provenance.energy_tax_eur_kwh,
+        )
         export_result = cross_check(current.export_price_eur_kwh, their_export)
 
         flags = list(forecast.flags)
