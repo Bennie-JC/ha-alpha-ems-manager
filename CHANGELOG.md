@@ -2356,7 +2356,7 @@ by argument.** Across 250 solves spanning five horizon shapes, ten starting
 energies and five price/production variants, the decided trajectory **never
 discharges below the configured hard floor and never below where it started**.
 The deepest level that appears anywhere is the *seed* — `bucket_at_or_below`
-models a measured 2.0 kWh as 1.8964 kWh, one bucket down, which is the
+models a measured 2.1 kWh as 2.0 kWh, one bucket down, which is the
 conservative direction for an amount you have — and the plan then holds there
 rather than digging deeper. The only shapes whose decided state sits under the
 floor are the ones that *start* under it, at 0.3 and 1.2 kWh, and each reports a
@@ -4357,7 +4357,7 @@ controllable of the two.
 
 Measured on the live installation at 12:00 on 2026-08-28: `required_reserve_kwh` 7.31
 (**73.1 % SoC**) against a 2.0 kWh floor, `margin_to_reserve_kwh` 0.17 out of 8.0
-kWh usable — **66.4 % of the discretionary pack immobilised**. The curve peaked at
+kWh usable — **97.9 % of the discretionary pack immobilised**. The curve peaked at
 8.2 kWh at 16:45, above the 7.48 kWh actually stored, so a violation was
 unavoidable; violations outrank cost lexicographically, so the solver had to buy at
 any price. It bought 1.94 kWh at 0.244–0.258 €/kWh and exported the surplus at
@@ -6428,7 +6428,7 @@ inverter.
   why it is affordable. beta.16 costed the refinement (0.25 → 0.10 kWh: reaches
   only 4.64 kW and takes 461 ms instead of 80 ms) and rejected it correctly, then
   drew the wrong conclusion. Rounding costs nothing: the example installation
-  now solves on **40 states instead of 42**, slightly faster, and because the
+  now solves on **34 states instead of 40**, slightly faster, and because the
   bucket is still constant within a solve every surviving move is still exactly
   linear — the invariant the whole pricing table rests on is untouched.
 
@@ -6449,7 +6449,7 @@ inverter.
   **Expect a small discontinuity in your history across this upgrade.** Where the
   lattice changed, economic energies and euro figures are quantised on a slightly
   different grid, so a plan from before and a plan from after can differ by up to
-  one bucket — about 0.26 kWh on the example installation — for no reason other
+  one bucket — about 0.30 kWh on the example installation — for no reason other
   than the grid. Stored documents are **not** rewritten to hide it: the bucket has
   always been recorded, and beta.17 records the rule and both directional peaks
   beside it, so a figure can be interpreted in the terms it was computed under.
