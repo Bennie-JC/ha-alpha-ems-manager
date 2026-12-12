@@ -12,48 +12,92 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.0.0-beta.60] - 2026-12-12
 
-The LP is now the only optimizer and the integration fetches its own day-ahead prices.
-Anything that writes to a device is still off by default.
+The LP is now the only optimizer and the integration builds its own day-ahead prices.
+Anything that writes to a device is still off by default. Two things are on by design:
+the LP steering and the own price engine.
 
 ### Planning
 
-- The legacy DP planner is removed. The LP is the only optimizer; when it is
-  unavailable the inverter's own mode takes over (reason `dp_unavailable` is gone
-  from the fallback chain). Config entries that still say `legacy_dp` steering are
-  migrated to `ems_lp`.
+- **DP removal, part 1.** The DP optimizer no longer steers. The LP is the only
+  optimizer; when it is unavailable the inverter's own (native AlphaESS) mode takes
+  over. `safety_buy` is removed (its attribute `safety_buy_kwh` and the `safety_buy`
+  value of `economic_action` and `next_planned_action` are gone) and the fallback reason
+  `dp_unavailable` no longer exists.
+- Retired sensors: `battery_recommendation`, `current_campaign` and
+  `last_campaign_result`. Config entry migration 2.4 to 2.5 removes them from the entity
+  registry. `battery_planned_power` keeps its entity and now shows the LP step power
+  (kW, signed; unknown without an LP plan).
 - Price staleness is judged by coverage of the planned quarters. The age of the price
-  data is only a cap of 40 h that catches a source that stopped updating.
-- The reserve-floor projection says `not_reached_within_horizon` when the plan never
-  reaches the floor, and a new sensor `minimum_soc_forecast` publishes the moment it does.
+  data is only a 40 h cap that catches a source that stopped updating.
+- The reserve-floor projection reports `not_reached_within_horizon` when the plan never
+  reaches the floor, and the new sensor `minimum_soc_forecast` publishes the moment it does.
+- `expected_house_load_today` and `expected_house_load_tomorrow` gain the LP house-load
+  series (`lp_house_load_kw`, `lp_house_load_total_kwh`, `plan_source`, `basis`) under
+  the LP view. Their states stay the forecast totals.
+- All planning sensors publish instants in one ISO UTC format.
+- New option `dry_run`, **off by default**. When on, the full control path runs but the
+  command list is only logged and counted; nothing is written to the inverter.
 
 ### Prices
 
-- The own price engine is **on by default** (`own_price_source_enabled`). It tries
-  Nord Pool, then Energy-Charts; an ENTSO-E token is optional. Frank Quarter Prices
-  stays available as a fallback and is optional in the config flow and the docs.
-- Prices are kept in an own store (`price_retention_days`, default 400) and seed the
-  plan after a restart. A diagnostics block reports the source state without the token.
+- The own price engine is **on by default** (`own_price_source_enabled`) and leads the
+  price path. It tries Nord Pool, then Energy-Charts; an ENTSO-E token is optional.
+  Frank Quarter Prices (FQP) is only the fallback and is **optional** in the config flow
+  and the docs.
+- New sensors `import_price` and `export_price` (own all-in prices, pinned to the LP
+  tariffs).
+- Prices are kept in an own store (`price_retention_days`) and seed the plan after a
+  restart. A diagnostics block reports the source state without the token.
 - Opt-in supplier selection with a confirm/correct step and bundled profile data for
   dynamic suppliers. Nothing is stored until a supplier is chosen.
 
+### Sensors
+
+- Five measured mirror sensors: `house_load_power`, `solar_power`, `grid_power`,
+  `battery_power` (kW) and `battery_soc` (%). House load, solar and SoC are zero or
+  positive; grid is positive when importing and negative when exporting; battery is
+  positive when charging and negative when discharging. Attributes: `source_entity`
+  and `sign_convention`.
+- New `binary_sensor.alpha_ems_problem` (device class problem) with an `issues`
+  attribute (`repair_open`, `fallback_active`, `stale_data`). Informational deprecation
+  notices do not count.
+- New `battery_throughput` (kWh, no device class and no state class, so it never
+  reaches the Energy dashboard). `ng_throughput_today` is deprecated.
+- `learning_days` and `forecast_error_yesterday` are deprecated and carry a
+  `deprecated_use` attribute, with informational repair notices. `forecast_error_7d`
+  gains the yesterday attributes.
+- `economic_value` publishes its realised attributes from the LP ledger under the LP
+  view (`basis` is `lp_ledger`); the load-shifting split is unavailable there and says
+  so.
+
 ### Migration
 
-- The config entry migrates from minor **2.3 to 2.4** (`CONFIG_ENTRY_MINOR_VERSION = 4`).
-  A setup that used Frank Quarter Prices is mapped onto the own price engine and the
-  Frank supplier profile. Options are only added, never changed.
+- The config entry migrates in steps to minor **2.5** (`CONFIG_ENTRY_MINOR_VERSION = 5`):
+  2.1 to 2.2 adds the defaulted `steering` option; 2.2 to 2.3 rewrites a stored
+  `legacy_dp` steering to `ems_lp`; 2.3 to 2.4 maps an FQP setup onto the own price
+  engine and the Frank supplier profile and raises the repair notice
+  `fqp_no_longer_needed`; 2.4 to 2.5 removes the three retired sensors from the entity
+  registry. Options are only added, never overwritten (apart from the steering rewrite).
 
 ### Accounting and comparison
 
-- Net-return flows are priced in their own quarter, so sealed LP days no longer
-  mix quarter prices.
+- Net-return flows are priced in their own quarter.
 - Contract comparison: an annual cost simulator per contract (quarter flows, fixed
-  costs, VAT, bonuses, annual netting) and a per-contract LP re-run on a rolling
-  horizon.
+  costs, VAT, bonuses, annual netting), a per-contract LP re-run on a rolling horizon,
+  the `compare_contracts` service and a diagnostics report page with disclaimers.
 
 ### Storage
 
 - A quarter-measurement store with monthly partitions and a persistent price store.
-  This is groundwork only: it is passive, and no migration of existing data is wired.
+- **Not active in this release:** the storage migration (backup and marker document,
+  step engine, verification) exists as passive groundwork. Nothing calls it, so no
+  stored data is migrated or changed by it.
+
+### Documentation
+
+- A migration guide from Frank Quarter Prices to the own price sensors, generic
+  dashboard YAML, and refreshed entity docs with a migration and replacement table
+  (EN/NL).
 
 ## [1.0.0-beta.59] - 2026-12-11
 
