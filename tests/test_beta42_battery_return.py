@@ -508,3 +508,36 @@ def _code_only(source: str) -> str:
         ):
             node.body = body[1:] or [ast.Pass()]
     return ast.unparse(ast.fix_missing_locations(tree))
+
+
+async def test_dp_daily_delta_lists_only_sealed_days_ascending_and_bounded(
+    invested,
+) -> None:
+    """Gap and open days are absent; the list is ascending and ends at 31."""
+    from custom_components.alpha_ems_manager.storage import DayRecord
+
+    _sealed(invested, 40, 1.5)
+    gap = TODAY - timedelta(days=5)
+    del invested.store.days[gap]
+    open_day = TODAY - timedelta(days=3)
+    invested.store.days[open_day] = DayRecord(day=open_day, tz_key="Europe/Amsterdam")
+
+    payload = invested.battery_return(TODAY)
+    rows = payload["daily_delta_eur"]
+
+    dates = [row["date"] for row in rows]
+    assert dates == sorted(dates) and len(rows) == 31
+    assert gap.isoformat() not in dates and open_day.isoformat() not in dates
+    assert all(row["sealed"] is True and row["delta_eur"] == 1.5 for row in rows)
+    assert payload["daily_delta_through"] == dates[-1] == "2026-08-31"
+    assert payload["daily_delta_unit"] == "EUR"
+
+
+async def test_dp_daily_delta_sums_to_the_cumulative_figure(invested) -> None:
+    _sealed(invested, 12, 2.345)
+
+    payload = invested.battery_return(TODAY)
+
+    total = sum(row["delta_eur"] for row in payload["daily_delta_eur"])
+    assert abs(total - payload["cumulative_realised_benefit_eur"]) <= 0.01 * 12
+    assert len(payload["daily_delta_eur"]) == payload["sample_days"] == 12
