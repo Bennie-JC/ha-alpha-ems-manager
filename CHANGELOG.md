@@ -10,6 +10,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > Note: installation figures in the entries below (battery size, floor, power, derived
 > energies) are neutral example values, recomputed where the arithmetic still applies.
 
+## [1.0.0-beta.60] - 2026-12-12
+
+The LP is now the only optimizer and the integration fetches its own day-ahead prices.
+Anything that writes to a device is still off by default.
+
+### Planning
+
+- The legacy DP planner is removed. The LP is the only optimizer; when it is
+  unavailable the inverter's own mode takes over (reason `dp_unavailable` is gone
+  from the fallback chain). Config entries that still say `legacy_dp` steering are
+  migrated to `ems_lp`.
+- Price staleness is judged by coverage of the planned quarters. The age of the price
+  data is only a cap of 40 h that catches a source that stopped updating.
+- The reserve-floor projection says `not_reached_within_horizon` when the plan never
+  reaches the floor, and a new sensor `minimum_soc_forecast` publishes the moment it does.
+
+### Prices
+
+- The own price engine is **on by default** (`own_price_source_enabled`). It tries
+  Nord Pool, then Energy-Charts; an ENTSO-E token is optional. Frank Quarter Prices
+  stays available as a fallback and is optional in the config flow and the docs.
+- Prices are kept in an own store (`price_retention_days`, default 400) and seed the
+  plan after a restart. A diagnostics block reports the source state without the token.
+- Opt-in supplier selection with a confirm/correct step and bundled profile data for
+  dynamic suppliers. Nothing is stored until a supplier is chosen.
+
+### Migration
+
+- The config entry migrates from minor **2.3 to 2.4** (`CONFIG_ENTRY_MINOR_VERSION = 4`).
+  A setup that used Frank Quarter Prices is mapped onto the own price engine and the
+  Frank supplier profile. Options are only added, never changed.
+
+### Accounting and comparison
+
+- Net-return flows are priced in their own quarter, so sealed LP days no longer
+  mix quarter prices.
+- Contract comparison: an annual cost simulator per contract (quarter flows, fixed
+  costs, VAT, bonuses, annual netting) and a per-contract LP re-run on a rolling
+  horizon.
+
+### Storage
+
+- A quarter-measurement store with monthly partitions and a persistent price store.
+  This is groundwork only: it is passive, and no migration of existing data is wired.
+
 ## [1.0.0-beta.59] - 2026-12-11
 
 **EMS Next Generation.** This release brings an LP-based planner next to the legacy

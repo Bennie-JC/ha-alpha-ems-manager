@@ -32,7 +32,7 @@ Controleer eerst de [Vereisten](requirements.md). Frank Quarter Prices is
    - **Type:** `Integration`
 4. Klik **Add**.
 5. Zoek in HACS naar **Alpha EMS Manager** en klik op **Download**.
-   - Dit is een pre-release. Zet **Show beta versions** aan als `1.0.0-beta.59` niet
+   - Dit is een pre-release. Zet **Show beta versions** aan als `1.0.0-beta.60` niet
      wordt aangeboden.
 6. **Herstart Home Assistant.**
 7. Ga verder met [Configuratie](configuration.md).

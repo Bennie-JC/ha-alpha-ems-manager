@@ -1,7 +1,7 @@
 # EMS Next Generation
 
 **EMS Next Generation** is the planning and control engine of the Alpha EMS
-Manager integration. It ships in `1.0.0-beta.59`, a public pre-release that you
+Manager integration. It ships in `1.0.0-beta.60`, a public pre-release that you
 install through HACS like any other version of this repository. The work
 landed through pull requests labelled `programma:ems-ng`.
 
@@ -9,15 +9,16 @@ Architecture and rollout rules: [`docs/EMS_NG_ARCHITECTURE.md`](../EMS_NG_ARCHIT
 
 ## Release state
 
-- Everything new is **off by default**: steering stays on `legacy_dp`, control
-  execution is off, and EV, boiler, airco, weather-driven load and the 96 h
-  horizon are off. An upgraded installation behaves as before until you change
-  an option.
+- Everything that writes is **off by default**: control execution is off, and
+  EV, boiler, airco, weather-driven load and the 96 h horizon are off. Two
+  things are on by design: the LP is the only optimizer (the legacy DP planner
+  is removed, the inverter's own mode is the fallback) and the own price engine
+  leads the price path.
 - Install or update: [`INSTALLATION.md`](INSTALLATION.md).
 - Choose a weather source and turn steering and control on step by step:
   [`CONFIGURATION.md`](CONFIGURATION.md).
 - Go back to beta.58: [`BACKUP_AND_ROLLBACK.md`](BACKUP_AND_ROLLBACK.md).
-- Release notes for this version: [`RELEASE_NOTES_1.0.0-beta.59.md`](RELEASE_NOTES_1.0.0-beta.59.md).
+- Release notes for this version: [`RELEASE_NOTES_1.0.0-beta.60.md`](RELEASE_NOTES_1.0.0-beta.60.md).
 
 Write sites and the release gate: [`SAFETY_CHECKLIST.md`](SAFETY_CHECKLIST.md).
 
