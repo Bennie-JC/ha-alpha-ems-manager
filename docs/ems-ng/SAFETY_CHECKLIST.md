@@ -98,6 +98,10 @@ only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`,
   Without a fresh intent for one hour it falls back to the owner's base setpoint.
   Option: `boiler_device` (device id, no default, nothing is sent without it).
   The owner confirms the service contract before any live use.
+  The shadow runner now calls it once per cycle (`_write_boiler`), with the
+  gate still false, so nothing is written. There is no boiler read-back yet, so
+  an external change to the boiler is not detected; a yield happens only while
+  a yield window is open.
 - The airco write path (`airco_write.py`) is off by default and has the same
   three gates: the release constant `AIRCO_CONTROL_EXECUTION_AVAILABLE` (shipped
   false), the option `airco_control_enabled` (default false) and control mode
