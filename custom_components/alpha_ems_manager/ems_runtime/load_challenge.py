@@ -3,8 +3,9 @@
 One completed day of quarter values (actual, champion forecast, challenger
 forecast) becomes a ``challenger.DailyInput`` and moves the gate. The
 forecasts must be the ones issued before each quarter's actual was known;
-nothing here recomputes them. The accumulator is JSON-safe so it can live in
-``LearnedState.extra["load_score_day"]`` later.
+nothing here recomputes them. The module itself has no Home Assistant import
+(importing it still runs the package __init__, which does). The accumulator
+is JSON-safe so it can live in ``LearnedState.extra["load_score_day"]`` later.
 """
 
 from __future__ import annotations
@@ -91,8 +92,17 @@ def _series(values: list[float]) -> ForecastSeries:
 
 
 def advance_gate(state: LearnedState, accumulator: LoadScoreDay) -> LearnedState:
-    """New state with the gate advanced by the completed day."""
-    gate = challenger.update(
-        challenger.read_gate(state), accumulator.to_daily_input(), accumulator.day
-    )
+    """New state with the gate advanced by the completed day.
+
+    A day with fewer than ``MIN_SCORED_STEPS`` valid quarters (or ragged
+    series) is not scored: the state is returned unchanged. The next scored
+    day is then no longer contiguous with ``last_day``, so the gate itself
+    resets the streak at that point.
+    """
+    day_input = accumulator.to_daily_input()
+    if day_input is None or min(day_input.champion_n, day_input.challenger_n) < (
+        challenger.MIN_SCORED_STEPS
+    ):
+        return state
+    gate = challenger.update(challenger.read_gate(state), day_input, accumulator.day)
     return challenger.with_gate(state, gate)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import copy
 import math
 from datetime import date, timedelta
 from pathlib import Path
@@ -38,9 +39,31 @@ def test_better_challenger_extends_streak_worse_resets():
     assert read_gate(state)["streak"] == 0
 
 
-def test_too_few_quarters_leave_streak_at_zero_and_unswitched():
-    state = advance_gate(LearnedState(), make_day(0, n=MIN_SCORED_STEPS - 1))
-    assert read_gate(state)["streak"] == 0
+def _state_with_streak(days=3):
+    state = LearnedState(extra={"future": {"q": [1]}})
+    for i in range(days):
+        state = advance_gate(state, make_day(i))
+    assert read_gate(state)["streak"] == days
+    return state
+
+
+def test_too_few_quarters_leave_the_whole_state_unchanged():
+    state = _state_with_streak()
+    before = copy.deepcopy(state)
+    for n in (0, 5, MIN_SCORED_STEPS - 1):
+        assert advance_gate(state, make_day(3, n=n)) == before
+    # Sanity: exactly MIN_SCORED_STEPS quarters does advance the gate.
+    assert (
+        read_gate(advance_gate(state, make_day(3, n=MIN_SCORED_STEPS)))["streak"] == 4
+    )
+
+
+def test_too_few_valid_quarters_after_nan_leave_state_unchanged():
+    state = _state_with_streak()
+    acc = make_day(3, n=MIN_SCORED_STEPS)
+    acc.add(math.nan, 1.0, 1.0)
+    acc.actual[0] = math.nan  # leaves MIN_SCORED_STEPS - 1 valid quarters
+    assert advance_gate(state, acc) == state
 
 
 def test_nan_quarters_are_excluded_from_both_scores():
@@ -51,16 +74,21 @@ def test_nan_quarters_are_excluded_from_both_scores():
     assert di.champion_n == di.challenger_n == MIN_SCORED_STEPS
 
 
-def test_causality_later_actuals_do_not_change_earlier_day():
-    a, b = make_day(0), make_day(0)
-    nxt = make_day(1)
-    nxt2 = make_day(1)
-    nxt2.actual = [v * 5 for v in nxt2.actual]
-    assert a.to_daily_input() == b.to_daily_input()
-    s1 = advance_gate(LearnedState(), a)
-    advance_gate(s1, nxt)
-    advance_gate(s1, nxt2)
-    assert read_gate(s1)["streak"] == 1
+def test_causality_later_data_does_not_change_an_earlier_day():
+    early = make_day(0)
+    alone = early.to_daily_input()
+    state_alone = advance_gate(LearnedState(), early)
+    # Later days with wildly different actuals live in separate accumulators.
+    later = make_day(1)
+    later.actual = [v * 50 for v in later.actual]
+    advance_gate(state_alone, later)
+    assert early.to_daily_input() == alone
+    assert advance_gate(LearnedState(), make_day(0)) == state_alone
+    # The score depends on the day's own lists only: changing one quarter's
+    # actual changes this day's score, nothing outside it can.
+    changed = make_day(0)
+    changed.actual[10] += 1.0
+    assert changed.to_daily_input() != alone
 
 
 def test_ragged_or_empty_gives_no_input():
