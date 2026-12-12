@@ -83,6 +83,7 @@ def volatility_sensitivity(
     overlapping_conditions: Collection[str] = frozenset(),
     energy_tax_alt_eur_kwh: float | None = None,
     rule_set: RuleSet = DUTCH_RULES,
+    quarter_dates: Sequence[date] | None = None,
 ) -> dict[str, tuple[ScenarioRange, ...]]:
     """Per contract, one range per volatility factor (label ``x<factor>``)."""
     kwargs = {
@@ -91,6 +92,7 @@ def volatility_sensitivity(
         "overlapping_conditions": overlapping_conditions,
         "energy_tax_alt_eur_kwh": energy_tax_alt_eur_kwh,
         "rule_set": rule_set,
+        "quarter_dates": quarter_dates,
     }
     table: dict[str, tuple[ScenarioRange, ...]] = {}
     for name, case in contracts.items():
@@ -129,6 +131,7 @@ def conflict_sensitivity(
     overlapping_conditions: Collection[str] = frozenset(),
     energy_tax_alt_eur_kwh: float | None = None,
     rule_set: RuleSet = DUTCH_RULES,
+    quarter_dates: Sequence[date] | None = None,
 ) -> dict[str, tuple[ScenarioRange, ...]]:
     """Per contract, one range per conflicting component.
 
@@ -143,6 +146,7 @@ def conflict_sensitivity(
         "overlapping_conditions": overlapping_conditions,
         "energy_tax_alt_eur_kwh": energy_tax_alt_eur_kwh,
         "rule_set": rule_set,
+        "quarter_dates": quarter_dates,
     }
     table: dict[str, tuple[ScenarioRange, ...]] = {}
     for name, case in contracts.items():
