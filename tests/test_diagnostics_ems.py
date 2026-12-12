@@ -92,6 +92,17 @@ def test_ring_is_capped_at_96() -> None:
     assert report["comparisons"][0]["dp_net_eur"] == -5.0
 
 
+def test_plan_execution_block_has_exactly_four_numeric_keys() -> None:
+    block = _ran_runner(1).diagnostics()["plan_execution"]
+    assert set(block) == {
+        "quarters",
+        "mean_abs_deviation_kwh",
+        "mean_signed_bias_kwh",
+        "unmeasured_quarters",
+    }
+    assert all(isinstance(v, (int, float)) for v in block.values())
+
+
 def test_strings_are_closed_enums_never_entity_ids() -> None:
     report = _ran_runner(5).diagnostics()
     runner = _ran_runner(1)
