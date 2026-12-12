@@ -277,6 +277,7 @@
           "energy_tax_table": "Energiebelasting-tabel (met datums, JSON)",
           "supplier_id": "Leverancier (optioneel)",
           "contract_id": "Contract (optioneel)",
+          "registry_remote_update": "Leveranciersregister bijwerken via GitHub (optioneel)",
           "own_price_source_enabled": "Eigen prijsbron gebruiken",
           "own_price_source_order": "Volgorde van prijsbronnen",
           "entsoe_token": "ENTSO-E-token (optioneel)",
@@ -301,6 +302,7 @@
           "energy_tax_table": "Optioneel. Je eigen aanname, geen officieel cijfer: een JSON-lijst met rijen [geldig vanaf datum, EUR/kWh excl. btw] in oplopende datumvolgorde, bijvoorbeeld [[\"2026-01-01\", 0.0916], [\"2027-01-01\", 0.0880]] (verzonnen waarden). Elk kwartier gebruikt de rij die op zijn lokale datum geldt; vóór de eerste rij geldt de vaste energiebelasting hierboven. Laat leeg voor geen tabel.",
           "supplier_id": "Optioneel. Kies je energieleverancier om de tariefonderdelen te bevestigen. Leeg laten zet dit uit; er verandert dan niets.",
           "contract_id": "Optioneel. Het contracttype bij de leverancier hierboven. Kies beide samen.",
+          "registry_remote_update": "Standaard uit. Indien aan haalt de integratie één keer per dag het openbare leveranciersregister op bij raw.githubusercontent.com (geen account, geen sleutel). Een geldige update wordt alleen bewaard en gemeld als reparatiemelding; er wordt niets toegepast tot je de leveranciersvoorwaarden bevestigt. Uit betekent geen netwerkverzoek.",
           "own_price_source_enabled": "Standaard uit. Indien aan worden prijzen opgehaald bij de bronnen hieronder in plaats van een Frank-koppeling te vereisen. Niets gebruikt deze instelling al.",
           "own_price_source_order": "De bronnen die geprobeerd worden, in volgorde. Elke bron mag één keer gekozen worden. Standaard: Nord Pool, daarna Energy-Charts.",
           "entsoe_token": "Optioneel. Alleen nodig voor ENTSO-E: je moet zelf een gratis ENTSO-E API-token aanvragen; deze integratie vraagt er geen voor je aan. Het token wordt in je opties bewaard en nooit gelogd.",
@@ -540,6 +542,10 @@
     "supplier_profile": {
       "title": "Leveranciersprofiel moet worden bevestigd",
       "description": "Het tariefprofiel van {supplier} is gewijzigd of heeft een onbevestigde component ({reasons}). De prijzen blijven het laatst bevestigde profiel gebruiken. Open de opties van de integratie, ga naar de pagina economie en bevestig de leveranciersvoorwaarden om het nieuwe profiel toe te passen."
+    },
+    "registry_update_available": {
+      "title": "Update van het leveranciersregister beschikbaar",
+      "description": "Een gevalideerde update van het leveranciersregister (versie {version}) is gedownload en bewaard. Er is nog niets toegepast. Open de opties van de integratie, ga naar de pagina economie en bevestig de leveranciersvoorwaarden."
     }
   },
   "services": {
@@ -564,6 +570,16 @@
         "entry_id": {
           "name": "Entry-ID",
           "description": "Te gebruiken config-entry; optioneel als maar één entry geladen is."
+        }
+      }
+    },
+    "compare_contracts": {
+      "name": "Contracten vergelijken",
+      "description": "Geef per contract een indicatieve jaarkostenbandbreedte terug met de bevestigingsstatus van elk onderdeel en de disclaimer. Leest alleen gegevens; er wordt niets geschreven.",
+      "fields": {
+        "entry_id": {
+          "name": "Entry ID",
+          "description": "Config entry om op uit te voeren; optioneel als er maar één entry geladen is."
         }
       }
     }

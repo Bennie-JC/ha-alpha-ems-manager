@@ -126,3 +126,37 @@ def test_error_after_idle_still_falls_back():
 def test_idle_without_prior_ok_is_lp_missing():
     chain = FallbackChain()
     assert chain.update("ems_lp", _lp("idle")) == Choice(OWN, R.LP_MISSING)
+
+
+def test_recovery_needs_exactly_recovery_cycles_ok_outcomes():
+    from custom_components.alpha_ems_manager.ems.planner.fallback import (
+        RECOVERY_CYCLES,
+    )
+
+    assert RECOVERY_CYCLES == 3
+    chain = FallbackChain()
+    chain.update(Steering.EMS_LP, _lp("error"))
+    sources = [chain.update(Steering.EMS_LP, _lp("ok")).source for _ in range(3)]
+    assert sources == [OWN, OWN, "lp"]
+
+
+def test_idle_does_not_count_towards_recovery():
+    chain = FallbackChain()
+    chain.update(Steering.EMS_LP, _lp("ok"))
+    chain.update(Steering.EMS_LP, _lp("timeout"))
+    for _ in range(5):
+        assert chain.update(Steering.EMS_LP, _lp("idle")) == Choice(
+            OWN, R.LP_RECOVERING
+        )
+    assert chain.ok_streak == 0
+
+
+def test_a_failure_during_recovery_restarts_the_count():
+    chain = FallbackChain()
+    chain.update(Steering.EMS_LP, _lp("error"))
+    chain.update(Steering.EMS_LP, _lp("ok"))
+    chain.update(Steering.EMS_LP, _lp("ok"))
+    assert chain.update(Steering.EMS_LP, _lp("infeasible")) == Choice(
+        OWN, R.LP_INFEASIBLE
+    )
+    assert chain.update(Steering.EMS_LP, _lp("ok")) == Choice(OWN, R.LP_RECOVERING)
