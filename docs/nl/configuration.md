@@ -459,8 +459,11 @@ Solcast nooit.
 
 ### The 48 h planning horizon
 
-De planner kijkt 48 uur vooruit. Temperatuurvoorspellingen voorbij die horizon
-worden niet voor het plan gebruikt. Hoe goed de temperatuurvoorspelling per
+De planner kijkt maximaal 48 uur vooruit (maximaal 96 uur met de optie uitgebreide
+horizon), afhankelijk van hoe ver de prijzen reiken. De sensor Plan horizon toont de
+geplande lengte; het attribuut `max_horizon_h` toont het maximum.
+Temperatuurvoorspellingen voorbij de geplande horizon worden niet voor het plan
+gebruikt. Hoe goed de temperatuurvoorspelling per
 voorspeltermijn is, en hoeveel het weer het verbruiksmodel verbetert, staat als
 `weather_quality` in het insight-blok van de diagnostiek-download (zie
 [Diagnostiek](diagnostics.md)). De verbruiks-R² is een in-sample-getal en dus een
