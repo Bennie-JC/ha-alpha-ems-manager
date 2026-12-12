@@ -226,6 +226,26 @@ def test_stamp_older_than_the_cap_is_stale_even_when_covered():
     assert EMS_MAX_PRICE_AGE_MINUTES == 2400
 
 
+def test_evening_source_fetched_20h_ago_is_judged_by_coverage():
+    age = 20 * 60
+    assert age < EMS_MAX_PRICE_AGE_MINUTES
+    # Late evening: the next 8 quarters are still priced (series ends exactly there).
+    covered = _guard(prices_age=age, prices_start=FIRST - 80 * _Q, prices_count=88)
+    assert ems_runner.prices_cover_horizon(covered, NOW) is True
+    assert ems_runner.stale_input_reason(covered, NOW) is None
+    # Same age, series ends one quarter short of the minimum window.
+    short = _guard(prices_age=age, prices_start=FIRST - 80 * _Q, prices_count=87)
+    assert ems_runner.prices_cover_horizon(short, NOW) is False
+    assert ems_runner.stale_input_reason(short, NOW) == "stale_prices"
+    # Same covered series, but the source is older than the age cap.
+    old = _guard(
+        prices_age=EMS_MAX_PRICE_AGE_MINUTES + 1,
+        prices_start=FIRST - 80 * _Q,
+        prices_count=88,
+    )
+    assert ems_runner.stale_input_reason(old, NOW) == "stale_prices"
+
+
 def test_pv_staleness_is_unchanged_by_price_coverage():
     guard = _guard(
         pv_age=EMS_MAX_PV_FORECAST_AGE_MINUTES + 1, prices_start=FIRST, prices_count=96
