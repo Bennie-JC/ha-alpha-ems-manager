@@ -321,3 +321,42 @@ def test_first_day_decisions_barely_change_with_a_longer_horizon():
     # Report the end SoC of both runs and where the first day ends in the long one.
     assert abs(short.end_soc_kwh - float(long.soc_kwh[95])) < tol_kwh
     assert long.end_soc_kwh == pytest.approx(short.end_soc_kwh, abs=tol_kwh)
+
+
+def _outlook(**kw) -> b.LaterOutlook:
+    base = {
+        "import_prices": (0.30,) * 40 + (0.60,) * 8,
+        "export_prices": (0.10,) * 48,
+        "expected_load_kwh": 3.0,
+        "expected_surplus_kwh": 0.0,
+    }
+    base.update(kw)
+    return b.LaterOutlook(**base)
+
+
+def test_outlook_raises_first_slope_with_expensive_later_peak():
+    base = _problem(_snap(n=96)).terminal
+    t = _problem(_snap(n=96, later_outlook=_outlook())).terminal
+    assert base is not None and t is not None
+    assert t.slopes_eur_kwh[0] > base.slopes_eur_kwh[0]
+
+
+def test_no_outlook_leaves_problem_unchanged():
+    assert _problem(_snap(n=96)) == _problem(_snap(n=96, later_outlook=None))
+
+
+def test_terminal_disabled_ignores_outlook():
+    snap = _snap(n=96, terminal_enabled=False, later_outlook=_outlook())
+    assert _problem(snap).terminal is None
+
+
+def test_outlook_selects_outlook_terminal_on_extended_horizon():
+    base = _problem(_snap()).terminal
+    t = _problem(_snap(later_outlook=_outlook())).terminal
+    assert base is not None and t is not None
+    assert t.slopes_eur_kwh[0] > base.slopes_eur_kwh[0]
+
+
+def test_invalid_outlook_gives_no_terminal():
+    snap = _snap(n=96, later_outlook=_outlook(import_prices=()))
+    assert _problem(snap).terminal is None
