@@ -78,7 +78,7 @@
           "solcast_entry_id": "Solcast PV Forecast instance"
         },
         "data_description": {
-          "frank_entry_id": "Selecting the integration instead of individual entities means renaming an entity later will not break anything.",
+          "frank_entry_id": "Optional fallback. Selecting the integration instead of individual entities means renaming an entity later will not break anything.",
           "solcast_entry_id": "Only required because you enabled the PV forecast."
         }
       }
@@ -94,14 +94,10 @@
       "min_soc_not_below_max": "The minimum state of charge must leave some usable energy, so it has to be below 100 %."
     },
     "abort": {
-      "frank_not_configured": "Frank Quarter Prices is not set up yet. Add and configure that integration first, then add Alpha EMS Manager.",
       "solcast_not_configured": "You enabled the PV forecast, but Solcast PV Forecast is not set up. Add that integration first, or go back and turn the PV forecast off."
     }
   },
   "options": {
-    "abort": {
-      "frank_not_configured": "Frank Quarter Prices is no longer set up, so the price source cannot be selected. Add and configure that integration again, then reopen these options. Your learned history is untouched."
-    },
     "error": {
       "entity_not_found": "That entity does not exist. Pick one that is currently available.",
       "invalid_power_entity": "This must be a power sensor measured in W or kW.",
@@ -165,7 +161,7 @@
           "pv_power_entity": "Required when this system has solar panels. Recorded per quarter-hour as evidence and compared against the forecast; it never changes the learned household load.",
           "grid_power_entity": "Instantaneous grid exchange in W or kW.",
           "grid_power_sign": "Most Dutch meters report a positive value while importing.",
-          "frank_entry_id": "The Frank Quarter Prices instance to read prices from.",
+          "frank_entry_id": "Optional. Frank Quarter Prices is only a fallback price source; leave this empty to use the built-in price engine alone.",
           "use_pv_forecast": "Requires a configured Solcast PV Forecast integration. When on, expected production is netted against predicted load, so the battery is not asked to supply energy the sun is already supplying.",
           "solcast_entry_id": "Required when the PV forecast is enabled.",
           "ev_power_entity": "Optional flexible load. Learned demand excludes EV charging when this is set.",

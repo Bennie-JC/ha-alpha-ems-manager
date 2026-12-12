@@ -78,7 +78,7 @@
           "solcast_entry_id": "Solcast PV Forecast-instantie"
         },
         "data_description": {
-          "frank_entry_id": "Door de integratie te kiezen in plaats van losse entiteiten blijft alles werken als je later een entiteit hernoemt.",
+          "frank_entry_id": "Optionele terugval. Door de integratie te kiezen in plaats van losse entiteiten blijft alles werken als je later een entiteit hernoemt.",
           "solcast_entry_id": "Alleen vereist omdat je de PV-voorspelling hebt ingeschakeld."
         }
       }
@@ -94,14 +94,10 @@
       "min_soc_not_below_max": "De minimale laadtoestand moet nog bruikbare energie overlaten en dus onder 100 % liggen."
     },
     "abort": {
-      "frank_not_configured": "Frank Quarter Prices is nog niet ingesteld. Voeg die integratie eerst toe en configureer hem, en voeg daarna Alpha EMS Manager toe.",
       "solcast_not_configured": "Je hebt de PV-voorspelling ingeschakeld, maar Solcast PV Forecast is niet ingesteld. Voeg die integratie eerst toe, of ga terug en zet de PV-voorspelling uit."
     }
   },
   "options": {
-    "abort": {
-      "frank_not_configured": "Frank Quarter Prices is niet langer ingesteld, waardoor de prijsbron niet gekozen kan worden. Voeg die integratie opnieuw toe en open daarna deze opties opnieuw. Je geleerde geschiedenis blijft ongewijzigd."
-    },
     "error": {
       "entity_not_found": "Die entiteit bestaat niet. Kies er een die op dit moment beschikbaar is.",
       "invalid_power_entity": "Dit moet een vermogenssensor in W of kW zijn.",
@@ -165,7 +161,7 @@
           "pv_power_entity": "Vereist wanneer dit systeem zonnepanelen heeft. Wordt per kwartier vastgelegd als bewijs en vergeleken met de voorspelling; het verandert nooit de geleerde huisbelasting.",
           "grid_power_entity": "Momentane netuitwisseling in W of kW.",
           "grid_power_sign": "De meeste Nederlandse meters rapporteren tijdens afname een positieve waarde.",
-          "frank_entry_id": "De Frank Quarter Prices-instantie waaruit prijzen worden gelezen.",
+          "frank_entry_id": "Optioneel. Frank Quarter Prices is alleen een terugvalbron voor prijzen; laat dit leeg om alleen de ingebouwde prijsmotor te gebruiken.",
           "use_pv_forecast": "Vereist een geconfigureerde Solcast PV Forecast-integratie. Wanneer dit aan staat wordt de verwachte productie van de voorspelde belasting afgetrokken, zodat de batterij geen energie hoeft te leveren die de zon al levert.",
           "solcast_entry_id": "Vereist wanneer de PV-voorspelling is ingeschakeld.",
           "ev_power_entity": "Optionele flexibele belasting. Het geleerde verbruik sluit het laden van de auto uit wanneer dit is ingesteld.",
