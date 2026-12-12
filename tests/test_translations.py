@@ -492,3 +492,26 @@ def test_weather_texts_are_not_stale() -> None:
         text = data["issues"]["weather_degraded"]["description"]
         assert "3 h" in text or "3 uur" in text
         assert "12 h" in text or "12 uur" in text
+
+
+def test_plan_net_cost_text_states_sign_and_terminal_value_in_both_languages() -> None:
+    from custom_components.alpha_ems_manager.const import SENSOR_NG_PLAN_NET_COST
+    from custom_components.alpha_ems_manager.sensor import SENSORS
+
+    description = next(d for d in SENSORS if d.key == SENSOR_NG_PLAN_NET_COST)
+    assert description.translation_key == SENSOR_NG_PLAN_NET_COST
+    attrs = description.attributes_fn(None)
+    for lang, sign_word, excl_word in (
+        ("en", "net cost", "terminal value"),
+        ("nl", "netto kosten", "eindwaarde"),
+    ):
+        data = json.loads(
+            (
+                Path(__file__).parent.parent
+                / "custom_components/alpha_ems_manager/translations"
+                / f"{lang}.json"
+            ).read_text()
+        )
+        block = data["entity"]["sensor"][SENSOR_NG_PLAN_NET_COST]["state_attributes"]
+        assert sign_word in block["sign"]["state"][attrs["sign"]].lower()
+        assert excl_word in block["excludes"]["state"][attrs["excludes"]].lower()

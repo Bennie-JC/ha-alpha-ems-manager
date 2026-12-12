@@ -510,6 +510,22 @@
           "stale_pv_forecast": "Verouderde PV-voorspelling",
           "modelled_prices_only": "Alleen gemodelleerde prijzen"
         }
+      },
+      "ng_plan_net_cost": {
+        "state_attributes": {
+          "sign": {
+            "name": "Teken",
+            "state": {
+              "positive_is_cost": "Positief is netto kosten, negatief is netto winst."
+            }
+          },
+          "excludes": {
+            "name": "Sluit uit",
+            "state": {
+              "terminal_value": "Exclusief de eindwaarde: de waarde van de energie die aan het eind van de horizon in de batterij zit (plan_terminal_value_eur)."
+            }
+          }
+        }
       }
     }
   },

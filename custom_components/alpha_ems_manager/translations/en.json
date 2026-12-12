@@ -510,6 +510,22 @@
           "stale_pv_forecast": "Stale PV forecast",
           "modelled_prices_only": "Only modelled prices"
         }
+      },
+      "ng_plan_net_cost": {
+        "state_attributes": {
+          "sign": {
+            "name": "Sign",
+            "state": {
+              "positive_is_cost": "Positive is a net cost, negative is a net gain."
+            }
+          },
+          "excludes": {
+            "name": "Excludes",
+            "state": {
+              "terminal_value": "Excludes the terminal value: the value of the energy left in the battery at the horizon end (plan_terminal_value_eur)."
+            }
+          }
+        }
       }
     }
   },
