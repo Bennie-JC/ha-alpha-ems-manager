@@ -18,7 +18,8 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
-from .storage import DayRecord
+from . import const
+from .storage import BalanceStats, DayRecord
 from .storage_migration import is_failed, is_verified
 
 _FALLBACK_TZ = "UTC"
@@ -63,3 +64,24 @@ def all_days(coord: Any) -> list[DayRecord]:
     if not new_layout_active(coord):
         return list(coord.store.days.values())
     return _new_days(coord)
+
+
+def balance_stats(coord: Any) -> BalanceStats:
+    """Same tally as ``coord.store.balance``, read from the runtime store.
+
+    Falls back to the old store while the new layout is inactive or when no
+    runtime store is attached or its ``balance`` section is absent.
+    """
+    if new_layout_active(coord):
+        runtime = getattr(coord, "runtime_store", None)
+        raw = runtime.get("balance") if runtime is not None else None
+        if raw is not None:
+            return BalanceStats.from_dict(raw)
+    return coord.store.balance
+
+
+def decision_records(coord: Any) -> list[Any]:
+    """Decision records of the old store while the dual-write flag is on, else empty."""
+    if not const.STORAGE_LAYOUT_COMPAT:
+        return []
+    return list(coord.store.decisions)
