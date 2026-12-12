@@ -294,3 +294,14 @@ async def test_clearing_the_supplier_drops_stored_terms(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     for key in (CONF_SUPPLIER_ID, CONF_CONTRACT_ID, CONF_USER_TERMS):
         assert key not in setup_integration.options
+
+
+def test_config_flow_never_loads_the_bundled_registry_directly():
+    """Every registry read in the flow goes through the override-aware helper."""
+    from pathlib import Path
+
+    import custom_components.alpha_ems_manager.config_flow as cf
+
+    source = Path(cf.__file__).read_text(encoding="utf-8")
+    assert "load_bundled" not in source
+    assert source.count("async_load_registry(self.hass)") == 2

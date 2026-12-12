@@ -15,6 +15,7 @@ import pytest
 from custom_components.alpha_ems_manager.ems.tariffs.registry import (
     BUNDLED_PATH,
     load_bundled,
+    load_effective,
     load_registry,
     profile_at,
 )
@@ -205,3 +206,29 @@ def test_bundled_tibber_conflicting_markup_is_noted_not_picked_silently():
     assert "0.0248" in kinds["purchase_markup"].note
     assert kinds["fixed_monthly"].value == 6.99
     assert profile_at(reg, "tibber", "dynamic", date(2026, 8, 31)) is None
+
+
+def test_load_effective_without_override_is_bundled():
+    reg, state = load_effective(None)
+    assert reg == load_bundled()
+    assert (state.source, state.reason) == ("bundled", None)
+
+
+def test_load_effective_uses_a_valid_override(tmp_path):
+    doc = _doc()
+    doc["data_version"] = 424242
+    path = tmp_path / "o.json"
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    reg, state = load_effective(path)
+    assert reg.data_version == 424242
+    assert (state.source, state.reason) == ("override", None)
+
+
+def test_load_effective_falls_back_on_invalid_override(tmp_path):
+    path = tmp_path / "o.json"
+    path.write_text("[1, 2", encoding="utf-8")
+    reg, state = load_effective(path)
+    assert reg == load_bundled()
+    assert (state.source, state.reason) == ("bundled", "override_invalid")
+    _, missing = load_effective(tmp_path / "absent.json")
+    assert missing.reason == "override_missing"

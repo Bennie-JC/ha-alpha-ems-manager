@@ -61,9 +61,9 @@ from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.report import insight_report
 from .ems.tariffs.from_options import TARIFF_RULES_WARN_FROM, tariff_rules_missing
-from .ems.tariffs.registry import load_bundled
 from .ems_bridge import effective_round_trip_percent
 from .ems_price_service import RefreshStatus
+from .ems_runtime.registry_notice import async_load_registry
 from .forecast import REASON_NOT_BUILT, DayForecast
 from .forecast_history import (
     LIFECYCLE_PENDING,
@@ -1093,7 +1093,7 @@ async def _comparison_report(
     hass: HomeAssistant, coordinator: AlphaEmsCoordinator
 ) -> dict[str, Any]:
     """The compare_contracts report; empty with a reason when inputs are missing."""
-    registry = await hass.async_add_executor_job(load_bundled)
+    registry = await async_load_registry(hass)
     return build_comparison(coordinator, registry, dt_util.now().date())
 
 
