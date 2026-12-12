@@ -47,13 +47,11 @@ from custom_components.alpha_ems_manager.const import (
     ACTIVITY_CATEGORY_ECONOMIC_BUY,
     ACTIVITY_CATEGORY_ECONOMIC_SELL,
     ACTIVITY_CATEGORY_MIXED_BUY,
-    ACTIVITY_CATEGORY_SAFETY_BUY,
     BATTERY_ACTION_OPTIONS,
     CONTROL_STATE_OPTIONS,
     ECONOMIC_ACTION_CHARGE,
     ECONOMIC_ACTION_EXPORT,
     ECONOMIC_ACTION_OPTIONS,
-    ECONOMIC_ACTION_SAFETY_BUY,
     ECONOMIC_DEADBAND_ENERGY_KWH,
     ECONOMIC_DIRECTION_CHARGE,
     ECONOMIC_DIRECTION_DISCHARGE,
@@ -85,7 +83,7 @@ def run_at(
     *,
     start: datetime,
     end: datetime,
-    category: str = ACTIVITY_CATEGORY_SAFETY_BUY,
+    category: str = ACTIVITY_CATEGORY_ECONOMIC_BUY,
     energy_kwh: float = 2.22,
     executable: bool = True,
 ) -> PlannedRun:
@@ -274,10 +272,10 @@ def test_a_materially_moved_window_replaces_the_plan() -> None:
     assert "Plan Replaced" in lines[1][1]
 
     old_id = plan_id_for(
-        PlanIdentity(category=ACTIVITY_CATEGORY_SAFETY_BUY, end_utc=first_end)
+        PlanIdentity(category=ACTIVITY_CATEGORY_ECONOMIC_BUY, end_utc=first_end)
     )
     new_id = plan_id_for(
-        PlanIdentity(category=ACTIVITY_CATEGORY_SAFETY_BUY, end_utc=second_end)
+        PlanIdentity(category=ACTIVITY_CATEGORY_ECONOMIC_BUY, end_utc=second_end)
     )
     assert old_id != new_id
     assert old_id in lines[0][1] and old_id in lines[1][1]
@@ -310,10 +308,10 @@ def test_a_window_end_drifting_within_one_interval_is_the_same_plan(
 def test_a_category_change_is_a_new_plan_even_in_the_same_window() -> None:
     """**Test C's other half**: the money is being spent for a different reason.
 
-    Same window, same direction, same energy -- and a Safety Buy becoming an
-    Economic Buy is a genuinely different decision: one was compulsory and the
-    other cleared the economic gates. A history that showed them as one plan would
-    hide the only thing about them worth knowing.
+    Same window, same direction, same energy -- and a Mixed Buy becoming an
+    Economic Buy is a genuinely different decision: one had a compulsory
+    component and the other cleared the economic gates. A history that showed
+    them as one plan would hide the only thing about them worth knowing.
     """
     end = NOW + 4 * QUARTER
     steps = [
@@ -321,7 +319,9 @@ def test_a_category_change_is_a_new_plan_even_in_the_same_window() -> None:
             NOW,
             (
                 run_at(
-                    start=NOW + QUARTER, end=end, category=ACTIVITY_CATEGORY_SAFETY_BUY
+                    start=NOW + QUARTER,
+                    end=end,
+                    category=ACTIVITY_CATEGORY_MIXED_BUY,
                 ),
             ),
             None,
@@ -356,7 +356,7 @@ def test_a_category_change_is_a_new_plan_even_in_the_same_window() -> None:
         ECONOMIC_EVENT_CANCELLED,
         ECONOMIC_EVENT_PLANNED,
     ], lines
-    assert "Safety Buy Planned" in lines[0][1]
+    assert "Mixed Buy Planned" in lines[0][1]
     assert "Economic Buy Planned" in lines[2][1]
 
 
@@ -415,14 +415,14 @@ def _campaign(
 
 def test_a_safety_buy_campaign_says_exactly_three_things() -> None:
     """**Test D**: Planned, Buy Started, Finished Success. Four refreshes."""
-    lines = _campaign(ACTIVITY_CATEGORY_SAFETY_BUY)
+    lines = _campaign(ACTIVITY_CATEGORY_ECONOMIC_BUY)
 
     assert [kind for kind, _ in lines] == [
         ECONOMIC_EVENT_PLANNED,
         ECONOMIC_EVENT_STARTED,
         ECONOMIC_EVENT_FINISHED,
     ], lines
-    assert "Safety Buy Planned" in lines[0][1]
+    assert "Economic Buy Planned" in lines[0][1]
     assert "Buy Started — Tracking 2.22 kWh" in lines[1][1]
     assert "Success — Target Reached — 2.22 / 2.22 kWh" in lines[2][1]
 
@@ -649,10 +649,10 @@ def test_a_plan_replaced_mid_execution_ends_once_and_the_next_is_separate() -> N
     ], lines
     assert "Plan Replaced" in lines[2][1]
     first_id = plan_id_for(
-        PlanIdentity(category=ACTIVITY_CATEGORY_SAFETY_BUY, end_utc=first_end)
+        PlanIdentity(category=ACTIVITY_CATEGORY_ECONOMIC_BUY, end_utc=first_end)
     )
     second_id = plan_id_for(
-        PlanIdentity(category=ACTIVITY_CATEGORY_SAFETY_BUY, end_utc=second_end)
+        PlanIdentity(category=ACTIVITY_CATEGORY_ECONOMIC_BUY, end_utc=second_end)
     )
     assert first_id != second_id
     assert second_id in lines[3][1]
@@ -778,7 +778,7 @@ def test_every_lifecycle_line_carries_its_plan_id() -> None:
     end = NOW + 4 * QUARTER
     run = run_at(start=NOW + QUARTER, end=end)
     plan_id = plan_id_for(
-        PlanIdentity(category=ACTIVITY_CATEGORY_SAFETY_BUY, end_utc=end)
+        PlanIdentity(category=ACTIVITY_CATEGORY_ECONOMIC_BUY, end_utc=end)
     )
     state: ActivityState | None = None
     seen = 0
@@ -815,7 +815,9 @@ def test_the_plan_id_is_short_stable_and_reproducible() -> None:
     Derived from the identity rather than minted, so a reload recovers the same id
     and a reader with a diagnostic can compute it. Six hex characters.
     """
-    identity = PlanIdentity(category=ACTIVITY_CATEGORY_SAFETY_BUY, end_utc=CAMPAIGN_END)
+    identity = PlanIdentity(
+        category=ACTIVITY_CATEGORY_ECONOMIC_BUY, end_utc=CAMPAIGN_END
+    )
     first = plan_id_for(identity)
 
     assert len(first) == 6
@@ -824,13 +826,13 @@ def test_the_plan_id_is_short_stable_and_reproducible() -> None:
     # quarter-hour boundary must agree.
     assert first == plan_id_for(
         PlanIdentity(
-            category=ACTIVITY_CATEGORY_SAFETY_BUY,
+            category=ACTIVITY_CATEGORY_ECONOMIC_BUY,
             end_utc=CAMPAIGN_END.replace(second=41, microsecond=9),
         )
     )
     # And the category is part of it, or two plans in one window would collide.
     assert first != plan_id_for(
-        PlanIdentity(category=ACTIVITY_CATEGORY_ECONOMIC_BUY, end_utc=CAMPAIGN_END)
+        PlanIdentity(category=ACTIVITY_CATEGORY_MIXED_BUY, end_utc=CAMPAIGN_END)
     )
 
 
@@ -873,7 +875,7 @@ def test_the_planned_message_matches_the_specified_format() -> None:
     start = datetime(2026, 8, 22, 15, 15, tzinfo=UTC)
     run = run_at(start=start, end=end, energy_kwh=2.22)
     plan_id = plan_id_for(
-        PlanIdentity(category=ACTIVITY_CATEGORY_SAFETY_BUY, end_utc=end)
+        PlanIdentity(category=ACTIVITY_CATEGORY_ECONOMIC_BUY, end_utc=end)
     )
 
     lines = feed([(start - QUARTER, (run,), None)])
@@ -881,7 +883,7 @@ def test_the_planned_message_matches_the_specified_format() -> None:
     assert lines == [
         (
             ECONOMIC_EVENT_PLANNED,
-            f"Plan ID: {plan_id} — Safety Buy Planned — 15:15-16:15 — 2.22 kWh",
+            f"Plan ID: {plan_id} — Economic Buy Planned — 15:15-16:15 — 2.22 kWh",
         )
     ]
 
@@ -897,7 +899,7 @@ def test_only_one_entry_is_produced_per_refresh() -> None:
         run_at(start=NOW + QUARTER, end=end + i * timedelta(hours=2), category=category)
         for i, category in enumerate(
             (
-                ACTIVITY_CATEGORY_SAFETY_BUY,
+                ACTIVITY_CATEGORY_ECONOMIC_BUY,
                 ACTIVITY_CATEGORY_ECONOMIC_BUY,
                 ACTIVITY_CATEGORY_MIXED_BUY,
             )
@@ -996,28 +998,10 @@ def test_the_module_reads_no_clock_of_its_own() -> None:
         assert forbidden not in source, forbidden
 
 
-def test_the_category_comes_from_the_attribution() -> None:
-    """The word a user reads and the figures a reader audits are one measurement.
-
-    ``safety_buy_runs`` is a set of indices and can only say yes or no; the
-    attribution says *how much*, which is what separates a Safety Buy from a
-    Mixed Buy. Both come from the same reserve-relaxed counterfactual.
-    """
-    assert (
-        category_of(ECONOMIC_ACTION_SAFETY_BUY, (2.0, 0.0))
-        == ACTIVITY_CATEGORY_SAFETY_BUY
-    )
-    assert (
-        category_of(ECONOMIC_ACTION_CHARGE, (1.0, 1.0)) == ACTIVITY_CATEGORY_MIXED_BUY
-    )
-    assert (
-        category_of(ECONOMIC_ACTION_CHARGE, (0.0, 3.0))
-        == ACTIVITY_CATEGORY_ECONOMIC_BUY
-    )
-    # No attribution at all means the counterfactual declined to buy anything,
-    # which is exactly what "nothing was compulsory" means.
-    assert category_of(ECONOMIC_ACTION_CHARGE, None) == ACTIVITY_CATEGORY_ECONOMIC_BUY
-    assert category_of(ECONOMIC_ACTION_EXPORT, None) == ACTIVITY_CATEGORY_ECONOMIC_SELL
+def test_a_charge_is_an_economic_buy_and_no_safety_category_exists() -> None:
+    """With the reservation split gone, the category follows the action alone."""
+    assert category_of(ECONOMIC_ACTION_CHARGE) == ACTIVITY_CATEGORY_ECONOMIC_BUY
+    assert category_of(ECONOMIC_ACTION_EXPORT) == ACTIVITY_CATEGORY_ECONOMIC_SELL
 
 
 def test_the_identity_is_what_decides_and_the_predicate_only_documents_it() -> None:
@@ -1040,7 +1024,7 @@ def test_the_identity_is_what_decides_and_the_predicate_only_documents_it() -> N
     )
     assert materially_changed(
         lifecycle,
-        run_at(start=NOW + QUARTER, end=end, category=ACTIVITY_CATEGORY_ECONOMIC_BUY),
+        run_at(start=NOW + QUARTER, end=end, category=ACTIVITY_CATEGORY_MIXED_BUY),
     )
     assert materially_changed(
         lifecycle,

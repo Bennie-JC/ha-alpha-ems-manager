@@ -223,10 +223,10 @@ from .const import (
     DISPATCH_LIMIT_NONE,
     DISPATCH_POWER_DEADBAND_KW,
     DOMAIN,  # noqa: F401  (patched by tests)
+    ECONOMIC_ACTION_CHARGE,
     ECONOMIC_ACTION_CURTAIL,
     ECONOMIC_ACTION_EXPORT,
     ECONOMIC_ACTION_MIXED_BUY,
-    ECONOMIC_ACTION_SAFETY_BUY,
     ECONOMIC_ANNOUNCE_LEAD_MINUTES,
     ECONOMIC_BLOCKED_ACTION_NOT_EXECUTABLE,
     ECONOMIC_BLOCKED_EXECUTION_UNAVAILABLE,
@@ -283,7 +283,6 @@ from .const import (
     LIFECYCLE_CLASS_ECONOMIC_BUY,
     LIFECYCLE_CLASS_ECONOMIC_EXPORT,
     LIFECYCLE_CLASS_MIXED_BUY,
-    LIFECYCLE_CLASS_SAFETY_BUY,
     LIFECYCLE_CLASS_SERVE_LOAD,
     LIFECYCLE_CLASS_UNKNOWN,
     LIFECYCLE_CLEANUP_COMPLETE,
@@ -6261,11 +6260,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         row's authority change underneath it, which is the class of defect beta.38
         exists to prevent.
 
-        Three answers, and the middle one is a published limitation rather than an
+        Two answers, and the first one is a published limitation rather than an
         omission:
 
-        * ``safety_buy`` -- physical reachability compelled the whole objective, so
-          all of it is compulsory;
         * ``mixed_buy`` -- reachability compelled part and the optimiser chose the
           rest on price. The split is computed by ``purchase_purpose`` and is *not*
           carried onto a row, so the compelled share is unknown here and is reported
@@ -6291,8 +6288,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # No frozen purpose is reachable for this row, which is a different
             # answer from "no compulsory component" and is reported as one.
             return None
-        if plan.purpose == ECONOMIC_ACTION_SAFETY_BUY:
-            return row.battery_allowance_kwh()
         if plan.purpose == ECONOMIC_ACTION_MIXED_BUY:
             return None
         return 0.0
@@ -8338,7 +8333,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 continue
             held[campaign_id] = {
                 "classification": classification,
-                "safety_buy_kwh": 0.0,
                 "coverage_buy_kwh": 0.0,
                 "economic_buy_kwh": round(
                     float(target.get("battery_target_kwh") or 0.0), 4
@@ -11704,8 +11698,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         targets: list[dict[str, Any]] = []
         runs_by_plan: dict[str, Any] = {}
-        # Diagnostics only, and from a solve that already happened.
-        attribution = outcome.safety_buy_attribution
         for run in outcome.desired.runs:
             opens = moment(run.start_index)
             closes = moment(run.end_index + 1)
@@ -11727,7 +11719,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 issued_at=issued_at,
                 stale_after=issued_at
                 + timedelta(minutes=EXECUTION_TARGET_STALE_MINUTES),
-                safety_buy=run.start_index in outcome.safety_buy_runs,
                 margin_passed=True,
                 expected_pv_production_kwh=production,
                 expected_house_load_kwh=baseline,
@@ -11751,8 +11742,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 desired_grid_kw=desired_grid_kw_at(
                     outcome.desired.intervals, run.start_index
                 ),
-                safety_buy_kwh=attribution.get(run.start_index, (None, None))[0],
-                economic_buy_kwh=attribution.get(run.start_index, (None, None))[1],
                 # beta.54: the compulsory half, so a row can pursue the objective
                 # reachability compelled even when forecast production fails.
                 coverage_buy_kwh=outcome.coverage_buy_attribution.get(run.start_index),
@@ -13093,7 +13082,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             payload[physical] = None if terminal is None else terminal.get(physical)
         breakdown = self._campaign_classification(common["campaign_id"])
         for key in (
-            "safety_buy_kwh",
             "coverage_buy_kwh",
             "economic_buy_kwh",
             "grid_export_kwh",
@@ -13438,25 +13426,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         buys: dict[str, dict[str, float]] = {}
         sells: dict[str, float] = {}
-        safety = outcome.safety_buy_attribution
         coverage = outcome.coverage_buy_attribution
         for run in outcome.desired.runs:
             resolved = campaign_of.get(run.start_index)
             if resolved is None:
                 continue
             identity = resolved[0]
-            if run.start_index in safety or run.start_index in coverage:
-                safety_kwh, economic_kwh = safety.get(run.start_index, (0.0, 0.0))
+            if run.action == ECONOMIC_ACTION_CHARGE or run.start_index in coverage:
                 totals = buys.setdefault(
                     identity,
-                    {
-                        "safety_buy_kwh": 0.0,
-                        "coverage_buy_kwh": 0.0,
-                        "economic_buy_kwh": 0.0,
-                    },
+                    {"coverage_buy_kwh": 0.0, "economic_buy_kwh": 0.0},
                 )
-                totals["safety_buy_kwh"] += float(safety_kwh)
-                totals["economic_buy_kwh"] += float(economic_kwh)
+                # Coverage is subtracted out of the economic half, so the two
+                # partition the run's charge.
+                coverage_kwh = float(coverage.get(run.start_index, 0.0))
+                totals["economic_buy_kwh"] += max(
+                    0.0, float(run.battery_charge_ac_kwh) - coverage_kwh
+                )
                 totals["coverage_buy_kwh"] += float(coverage.get(run.start_index, 0.0))
             else:
                 sells[identity] = sells.get(identity, 0.0) + float(
@@ -13468,7 +13454,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             present = [
                 name
                 for name, value in (
-                    (LIFECYCLE_CLASS_SAFETY_BUY, totals["safety_buy_kwh"]),
                     (LIFECYCLE_CLASS_COVERAGE_BUY, totals["coverage_buy_kwh"]),
                     (LIFECYCLE_CLASS_ECONOMIC_BUY, totals["economic_buy_kwh"]),
                 )

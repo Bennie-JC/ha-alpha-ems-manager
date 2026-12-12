@@ -2274,7 +2274,6 @@ ECONOMIC_ACTION_OPTIONS: Final = (
     ECONOMIC_ACTION_DISCHARGE,
     ECONOMIC_ACTION_EXPORT,
     ECONOMIC_ACTION_CURTAIL,
-    ECONOMIC_ACTION_SAFETY_BUY,
     # beta.34. Additive: every value beta.33 could publish is still above it, and
     # ``hold`` keeps its own meaning on the planned-action entity.
     ECONOMIC_ACTION_IDLE,
@@ -4621,7 +4620,6 @@ MAX_CAMPAIGN_LIFECYCLE_REMEMBERED: Final = 64
 #: the old one and open a fresh Planned line: exactly the churn that surface was
 #: rewritten to kill. So the Activity vocabulary stays frozen and the classification
 #: is published here instead.
-LIFECYCLE_CLASS_SAFETY_BUY: Final = "safety_buy"
 LIFECYCLE_CLASS_COVERAGE_BUY: Final = "coverage_buy"
 LIFECYCLE_CLASS_ECONOMIC_BUY: Final = "economic_buy"
 LIFECYCLE_CLASS_MIXED_BUY: Final = "mixed_buy"
@@ -4639,7 +4637,6 @@ LIFECYCLE_CLASS_UNKNOWN: Final = "unknown"
 CAMPAIGN_CLASSIFICATION_EPSILON_KWH: Final = 0.001
 
 CAMPAIGN_LIFECYCLE_CLASSES: Final = (
-    LIFECYCLE_CLASS_SAFETY_BUY,
     LIFECYCLE_CLASS_COVERAGE_BUY,
     LIFECYCLE_CLASS_ECONOMIC_BUY,
     LIFECYCLE_CLASS_MIXED_BUY,
@@ -5019,7 +5016,6 @@ ECONOMIC_IMMATERIAL_REASONS: Final = (
     ECONOMIC_IMMATERIAL_NOT_EXECUTABLE,
 )
 
-ACTIVITY_CATEGORY_SAFETY_BUY: Final = "safety_buy"
 ACTIVITY_CATEGORY_ECONOMIC_BUY: Final = "economic_buy"
 ACTIVITY_CATEGORY_MIXED_BUY: Final = "mixed_buy"
 ACTIVITY_CATEGORY_ECONOMIC_SELL: Final = "economic_sell"
@@ -5340,7 +5336,6 @@ PRICE_BASIS_STORED_SNAPSHOT: Final = "stored_snapshot"
 #: changes only when the arithmetic behind the number changes.
 REALIZED_BENEFIT_BASIS_VERSION: Final = "b42_no_battery_net_cash"
 
-ACTIVITY_PURPOSE_SAFETY: Final = "safety"
 ACTIVITY_PURPOSE_ECONOMIC: Final = "economic"
 #: **Both, in one run.** beta.39.
 #:
@@ -5353,13 +5348,11 @@ ACTIVITY_PURPOSE_ECONOMIC: Final = "economic"
 ACTIVITY_PURPOSE_MIXED: Final = "mixed"
 
 ACTIVITY_PURPOSES: Final = (
-    ACTIVITY_PURPOSE_SAFETY,
     ACTIVITY_PURPOSE_ECONOMIC,
     ACTIVITY_PURPOSE_MIXED,
 )
 
 ACTIVITY_CATEGORIES: Final = (
-    ACTIVITY_CATEGORY_SAFETY_BUY,
     ACTIVITY_CATEGORY_ECONOMIC_BUY,
     ACTIVITY_CATEGORY_MIXED_BUY,
     ACTIVITY_CATEGORY_ECONOMIC_SELL,

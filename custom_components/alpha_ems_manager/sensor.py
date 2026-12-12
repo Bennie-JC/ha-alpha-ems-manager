@@ -109,7 +109,6 @@ from .const import (
     ECONOMIC_ACTION_IDLE,
     ECONOMIC_ACTION_MIXED_BUY,
     ECONOMIC_ACTION_OPTIONS,
-    ECONOMIC_ACTION_SAFETY_BUY,
     ECONOMIC_BLOCKED_EXECUTION_UNAVAILABLE,
     ECONOMIC_CHARGE_SOURCE_MIXED,
     ECONOMIC_CHARGE_SOURCE_NONE,
@@ -826,11 +825,6 @@ def _executing_view(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
 def _executing_action(view: dict[str, Any]) -> str:
     """Return the economic word for what is executing, or ``idle``.
 
-    ``safety_buy`` comes from the published target's own ``purpose``, which
-    ``execution_target`` already sets from the solve's safety attribution -- so the
-    entity and the diagnostics cannot disagree about which purchases were
-    compelled.
-
     **``mixed_buy`` reaches the entity the same way, since beta.39.** A charge
     campaign with a compulsory *and* a discretionary component read as
     ``safety_buy`` here, so the 7.22 discretionary kilowatt-hours of the live
@@ -841,7 +835,7 @@ def _executing_action(view: dict[str, Any]) -> str:
     if not view:
         return ECONOMIC_ACTION_IDLE
     purpose = view.get("purpose")
-    if purpose in (ECONOMIC_ACTION_SAFETY_BUY, ECONOMIC_ACTION_MIXED_BUY):
+    if purpose == ECONOMIC_ACTION_MIXED_BUY:
         return purpose
     intent = view.get("intent")
     if intent == EXECUTION_INTENT_GRID_CHARGE:
@@ -1076,15 +1070,9 @@ def _dp_next_planned_action_value(coordinator: AlphaEmsCoordinator) -> str | Non
     if run is None:
         return ECONOMIC_ACTION_IDLE
     purpose = target.get("purpose")
-    # **The target's own purpose first, and it may say ``mixed_buy``. beta.39.**
-    # The fallback below is deliberately *second*: it knows only whether the run
-    # is in the Safety-Buy set, which is true of a mixed run too, so consulting it
-    # first would overwrite a truthful ``mixed_buy`` with ``safety_buy`` and
-    # reinstate the defect on the planned-action entity alone.
-    if purpose in (ECONOMIC_ACTION_SAFETY_BUY, ECONOMIC_ACTION_MIXED_BUY):
+    # The target's own purpose first, and it may say ``mixed_buy``. beta.39.
+    if purpose == ECONOMIC_ACTION_MIXED_BUY:
         return purpose
-    if run.start_index in outcome.safety_buy_runs:
-        return ECONOMIC_ACTION_SAFETY_BUY
     action = run.action
     return action if action in ECONOMIC_ACTION_OPTIONS else None
 
@@ -1394,27 +1382,13 @@ def _planned_runs(coordinator: AlphaEmsCoordinator) -> tuple[PlannedRun, ...]:
         objective = run.objective_kwh
         if not run.sell_announcement_material:
             continue
-        action = (
-            ECONOMIC_ACTION_SAFETY_BUY
-            if run.start_index in outcome.safety_buy_runs
-            else _campaign_action(run)
-        )
-        # **beta.31: the category comes from the attribution, not from the label.**
-        # ``safety_buy_runs`` is a set of indices, so it can only ever say yes or
-        # no; the attribution says *how much* of the run was compulsory, which is
-        # what separates a Safety Buy from a Mixed Buy. Both come from the same
-        # reserve-relaxed counterfactual, so the word a user reads and the figures
-        # a diagnostic reader audits cannot drift apart.
+        action = _campaign_action(run)
         category = category_of(
             action,
-            outcome.safety_buy_attribution.get(run.start_index),
             # One category per campaign, decided by whether it sells. Derived from
             # the label, this flipped mid-campaign and split one lifecycle in two.
             sells=objective > 0.0,
         )
-        # The campaign's own action rather than the display label: a safety buy
-        # *is* a charge, and an actuator exists for it. Testing the label would
-        # mark every reserve-driven buy as impossible.
         executable = _campaign_action(run) in IMPLEMENTED_ACTIONS
         runs.append(
             PlannedRun(

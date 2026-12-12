@@ -39,15 +39,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from homeassistant.core import HomeAssistant
 
-from custom_components.alpha_ems_manager.activity import category_of, direction_of
+from custom_components.alpha_ems_manager.activity import direction_of
 from custom_components.alpha_ems_manager.const import (
-    ACTIVITY_CATEGORY_ECONOMIC_BUY,
-    ACTIVITY_CATEGORY_MIXED_BUY,
-    ACTIVITY_CATEGORY_SAFETY_BUY,
-    ACTIVITY_PURPOSE_ECONOMIC,
-    ACTIVITY_PURPOSE_MIXED,
-    ACTIVITY_PURPOSE_SAFETY,
-    ACTIVITY_PURPOSES,
     ECONOMIC_ACTION_CHARGE,
     ECONOMIC_ACTION_EXPORT,
     ECONOMIC_ACTION_MIXED_BUY,
@@ -184,58 +177,6 @@ QUADRANTS = (
 )
 
 
-@pytest.mark.parametrize(("compelled", "discretionary"), QUADRANTS)
-def test_the_purpose_and_the_activity_category_cannot_disagree(
-    compelled: float, discretionary: float
-) -> None:
-    """**One predicate in two isolated modules, held to one answer.**
-
-    ``activity`` imports only ``const`` -- deliberately, so the surface a user
-    reads cannot reach the optimiser -- so ``category_of`` cannot call
-    ``purchase_purpose``. That isolation is worth keeping and the duplication is
-    not, so the agreement is pinned instead: for every possible split, the run's
-    purpose and the Activity category must describe the same shape.
-
-    *Mutation: change either branch alone and this fails on the quadrant it moved.*
-    """
-    purpose = purchase_purpose(
-        ECONOMIC_ACTION_CHARGE,
-        safety_buy=compelled > 0.0,
-        safety_buy_kwh=compelled,
-        economic_buy_kwh=discretionary,
-    )
-    category = category_of(ECONOMIC_ACTION_CHARGE, (compelled, discretionary))
-
-    expected = {
-        (False, False): (ECONOMIC_ACTION_CHARGE, ACTIVITY_CATEGORY_ECONOMIC_BUY),
-        (True, False): (ECONOMIC_ACTION_SAFETY_BUY, ACTIVITY_CATEGORY_SAFETY_BUY),
-        (False, True): (ECONOMIC_ACTION_CHARGE, ACTIVITY_CATEGORY_ECONOMIC_BUY),
-        (True, True): (ECONOMIC_ACTION_MIXED_BUY, ACTIVITY_CATEGORY_MIXED_BUY),
-    }[(compelled > 0.0, discretionary > 0.0)]
-
-    assert (purpose, category) == expected, (compelled, discretionary)
-
-
-def test_the_activity_purpose_distinguishes_all_three() -> None:
-    """``safety`` / ``economic`` / ``mixed``, and the third is new in beta.39.
-
-    ``ACTIVITY_CATEGORY_MIXED_BUY`` has existed since beta.32 and mapped to
-    ``economic``, so a campaign with a real compulsory component reported a purpose
-    saying the purchase was entirely a choice.
-
-    *Mutation: drop the mixed branch from ``_purpose_for`` and this fails.*
-    """
-    from custom_components.alpha_ems_manager.activity import _purpose_for
-
-    assert _purpose_for(ACTIVITY_CATEGORY_SAFETY_BUY) == ACTIVITY_PURPOSE_SAFETY
-    assert _purpose_for(ACTIVITY_CATEGORY_ECONOMIC_BUY) == ACTIVITY_PURPOSE_ECONOMIC
-    assert _purpose_for(ACTIVITY_CATEGORY_MIXED_BUY) == ACTIVITY_PURPOSE_MIXED
-    # An adopted lifecycle's category is genuinely unknown, and guessing would be
-    # a claim about why the user's money was spent.
-    assert _purpose_for("") is None
-    assert ACTIVITY_PURPOSE_MIXED in ACTIVITY_PURPOSES
-
-
 def test_a_mixed_buy_still_moves_the_battery_one_way() -> None:
     """``direction_of`` must call it a charge.
 
@@ -246,7 +187,6 @@ def test_a_mixed_buy_still_moves_the_battery_one_way() -> None:
     *Mutation: remove ``mixed_buy`` from the charge tuple and this fails.*
     """
     assert direction_of(ECONOMIC_ACTION_MIXED_BUY) == ECONOMIC_DIRECTION_CHARGE
-    assert direction_of(ECONOMIC_ACTION_SAFETY_BUY) == ECONOMIC_DIRECTION_CHARGE
     assert direction_of(ECONOMIC_ACTION_CHARGE) == ECONOMIC_DIRECTION_CHARGE
 
 
@@ -572,9 +512,6 @@ def test_the_solved_survival_run_is_itself_a_mixed_buy() -> None:
         )
         == ECONOMIC_ACTION_MIXED_BUY
     )
-    assert category_of(ECONOMIC_ACTION_CHARGE, (compelled, discretionary)) == (
-        ACTIVITY_CATEGORY_MIXED_BUY
-    )
 
 
 # ===========================================================================
@@ -592,7 +529,6 @@ def test_the_economic_action_entity_relays_the_mixed_word() -> None:
 
     for purpose, expected in (
         (ECONOMIC_ACTION_MIXED_BUY, ECONOMIC_ACTION_MIXED_BUY),
-        (ECONOMIC_ACTION_SAFETY_BUY, ECONOMIC_ACTION_SAFETY_BUY),
         (ECONOMIC_ACTION_CHARGE, ECONOMIC_ACTION_CHARGE),
     ):
         view = {"purpose": purpose, "intent": EXECUTION_INTENT_GRID_CHARGE}
@@ -602,13 +538,11 @@ def test_the_economic_action_entity_relays_the_mixed_word() -> None:
 def test_the_next_planned_action_entity_does_not_overwrite_the_mixed_word() -> None:
     """**The ordering trap, and it is the one this surface had.**
 
-    The fallback below the purpose knows only whether the run is *in* the
-    Safety-Buy set -- which is true of a mixed run too. Consulting it first would
-    overwrite a truthful ``mixed_buy`` with ``safety_buy`` and reinstate the whole
-    defect on this entity alone, while the Economic Action entity beside it read
-    correctly.
+    The target's own purpose is relayed as it is: a truthful ``mixed_buy`` must
+    not be flattened to a plain charge on this entity while the Economic Action
+    entity beside it reads correctly.
 
-    *Mutation: put the ``safety_buy_runs`` fallback back in front and this fails.*
+    *Mutation: drop the purpose relay and this fails.*
     """
     import types
 
@@ -616,7 +550,7 @@ def test_the_next_planned_action_entity_does_not_overwrite_the_mixed_word() -> N
 
     run = _run(battery_kwh=8.06)
     target = _target(safety_kwh=0.83, economic_kwh=7.22)
-    outcome = types.SimpleNamespace(available=True, safety_buy_runs={run.start_index})
+    outcome = types.SimpleNamespace(available=True)
 
     stub = types.SimpleNamespace()
     original_outcome = module._economic_outcome
@@ -624,7 +558,7 @@ def test_the_next_planned_action_entity_does_not_overwrite_the_mixed_word() -> N
     try:
         module._economic_outcome = lambda coordinator: outcome
         module._next_planned_run = lambda coordinator: (run, target)
-        assert module._next_planned_action_value(stub) == ECONOMIC_ACTION_MIXED_BUY
+        assert module._dp_next_planned_action_value(stub) == ECONOMIC_ACTION_MIXED_BUY
     finally:
         module._economic_outcome = original_outcome
         module._next_planned_run = original_next

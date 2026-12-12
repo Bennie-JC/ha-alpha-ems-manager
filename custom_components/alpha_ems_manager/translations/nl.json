@@ -475,7 +475,6 @@
           "charge": "Laden",
           "discharge": "Ontladen",
           "export": "Terugleveren",
-          "safety_buy": "Reserve-inkoop",
           "mixed_buy": "Gemengde inkoop",
           "curtail_pv": "Afregelen",
           "idle": "Inactief"
@@ -488,7 +487,6 @@
           "charge": "Laden",
           "discharge": "Ontladen",
           "export": "Terugleveren",
-          "safety_buy": "Reserve-inkoop",
           "mixed_buy": "Gemengde inkoop",
           "curtail_pv": "Afregelen",
           "idle": "Inactief"

@@ -475,7 +475,6 @@
           "charge": "Charge",
           "discharge": "Discharge",
           "export": "Export",
-          "safety_buy": "Safety Buy",
           "mixed_buy": "Mixed Buy",
           "curtail_pv": "Curtail",
           "idle": "Idle"
@@ -488,7 +487,6 @@
           "charge": "Charge",
           "discharge": "Discharge",
           "export": "Export",
-          "safety_buy": "Safety Buy",
           "mixed_buy": "Mixed Buy",
           "curtail_pv": "Curtail",
           "idle": "Idle"

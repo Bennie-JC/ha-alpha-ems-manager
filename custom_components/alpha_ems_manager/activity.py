@@ -85,17 +85,14 @@ from .const import (
     ACTIVITY_CATEGORY_ECONOMIC_DISCHARGE,
     ACTIVITY_CATEGORY_ECONOMIC_SELL,
     ACTIVITY_CATEGORY_MIXED_BUY,
-    ACTIVITY_CATEGORY_SAFETY_BUY,
     ACTIVITY_PURPOSE_ECONOMIC,
     ACTIVITY_PURPOSE_MIXED,
-    ACTIVITY_PURPOSE_SAFETY,
     CONTROL_EXECUTION_AVAILABLE,
     ECONOMIC_ACTION_CHARGE,
     ECONOMIC_ACTION_CURTAIL,
     ECONOMIC_ACTION_DISCHARGE,
     ECONOMIC_ACTION_EXPORT,
     ECONOMIC_ACTION_MIXED_BUY,
-    ECONOMIC_ACTION_SAFETY_BUY,
     ECONOMIC_ANNOUNCE_LEAD_MINUTES,
     ECONOMIC_DEADBAND_ENERGY_KWH,
     ECONOMIC_DEADBAND_MINUTES,
@@ -156,7 +153,6 @@ ACTIVITY_NAME = "Alpha EMS"
 
 #: How each plan category reads in front of a user.
 _CATEGORY_LABELS = {
-    ACTIVITY_CATEGORY_SAFETY_BUY: "Safety Buy",
     ACTIVITY_CATEGORY_ECONOMIC_BUY: "Economic Buy",
     ACTIVITY_CATEGORY_MIXED_BUY: "Mixed Buy",
     ACTIVITY_CATEGORY_ECONOMIC_SELL: "Economic Sell",
@@ -166,7 +162,6 @@ _CATEGORY_LABELS = {
 
 #: The one word a start and a finish are described with, per category.
 _CATEGORY_VERBS = {
-    ACTIVITY_CATEGORY_SAFETY_BUY: "Buy",
     ACTIVITY_CATEGORY_ECONOMIC_BUY: "Buy",
     ACTIVITY_CATEGORY_MIXED_BUY: "Buy",
     ACTIVITY_CATEGORY_ECONOMIC_SELL: "Sell",
@@ -184,7 +179,6 @@ _DIRECTION_VERBS = {
 
 #: Which direction each category moves the battery.
 _CATEGORY_DIRECTIONS = {
-    ACTIVITY_CATEGORY_SAFETY_BUY: ECONOMIC_DIRECTION_CHARGE,
     ACTIVITY_CATEGORY_ECONOMIC_BUY: ECONOMIC_DIRECTION_CHARGE,
     ACTIVITY_CATEGORY_MIXED_BUY: ECONOMIC_DIRECTION_CHARGE,
     ACTIVITY_CATEGORY_ECONOMIC_SELL: ECONOMIC_DIRECTION_DISCHARGE,
@@ -1524,8 +1518,6 @@ def _purpose_for(category: str) -> str | None:
     """
     if not category:
         return None
-    if category == ACTIVITY_CATEGORY_SAFETY_BUY:
-        return ACTIVITY_PURPOSE_SAFETY
     if category == ACTIVITY_CATEGORY_MIXED_BUY:
         return ACTIVITY_PURPOSE_MIXED
     return ACTIVITY_PURPOSE_ECONOMIC
@@ -1542,7 +1534,6 @@ def direction_of(action: str) -> str:
     # and the Battery Recommendation entity reads this.
     if action in (
         ECONOMIC_ACTION_CHARGE,
-        ECONOMIC_ACTION_SAFETY_BUY,
         ECONOMIC_ACTION_MIXED_BUY,
     ):
         return ECONOMIC_DIRECTION_CHARGE
@@ -1553,22 +1544,13 @@ def direction_of(action: str) -> str:
 
 def category_of(
     action: str,
-    attribution: tuple[float, float] | None,
     *,
     sells: bool | None = None,
 ) -> str:
     """Return the plan category for one run.
 
-    The buy categories come from the **purchase attribution**, which is the
-    reserve-relaxed counterfactual's own split of compelled against
-    discretionary energy -- the same pair
-    :func:`economic.classify_purchase` labels a run with. So the words a user
-    reads on the Activity line and the figures a reader audits in diagnostics
-    come from one measurement, and cannot drift apart.
-
-    A charge with no attribution at all is an economic buy: the counterfactual
-    declined to buy anything, which is precisely what "nothing was compulsory"
-    means.
+    A charge is an economic buy: the reservation split into compelled and
+    discretionary energy is gone with the DP, so nothing is labelled compulsory.
 
     **``sells`` settles the discharge side, and it is a campaign question.** The
     label alternates between ``discharge`` and ``export`` under a varying house
@@ -1578,12 +1560,7 @@ def category_of(
     that is what the caller passes here. ``None`` keeps the label-derived answer,
     so a pre-campaign caller still describes the behaviour it was written for.
     """
-    if action in (ECONOMIC_ACTION_CHARGE, ECONOMIC_ACTION_SAFETY_BUY):
-        compelled, discretionary = attribution or (0.0, 0.0)
-        if compelled > 0.0 and discretionary > 0.0:
-            return ACTIVITY_CATEGORY_MIXED_BUY
-        if compelled > 0.0:
-            return ACTIVITY_CATEGORY_SAFETY_BUY
+    if action == ECONOMIC_ACTION_CHARGE:
         return ACTIVITY_CATEGORY_ECONOMIC_BUY
     if action == ECONOMIC_ACTION_EXPORT:
         return ACTIVITY_CATEGORY_ECONOMIC_SELL
