@@ -497,6 +497,8 @@ from .ems_runtime import (
     record_issued_champion,
     record_outdoor,
     register_finalised_quarter,
+    register_refresh,
+    run_outage_shadow,
     run_shadow,
     schedule_battery_learning,
     schedule_weather_learning,
@@ -2002,6 +2004,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Weekly shadow ledger and its store; assigned at setup.
         self.ledger: LedgerStore | None = None
         register_finalised_quarter(self.ems_hooks, feed_weekly_ledger)
+        register_refresh(self.ems_hooks, run_outage_shadow)
         #: The same, as remembered across a restart. Only the fields
         #: ``execution_revision`` compares, so a reboot does not announce every
         #: target it has been tracking for hours as brand new.

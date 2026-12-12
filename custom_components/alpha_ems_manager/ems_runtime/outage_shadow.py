@@ -1,0 +1,216 @@
+"""Outage shadow run: detection, budget, mode and plan, stored and never applied.
+
+One refresh listener (see ``ems_runtime.hooks``). On every coordinator cycle it
+evaluates the outage detection, the energy budget, the mode choice and the
+per-device plan from data that is already available, and keeps the result as a
+:class:`ShadowDecision` on ``coord.outage_shadow``. It makes no service call
+and writes nothing to a device or a store: the plan is data only. Shadow mode
+is the default, and this module acts as shadow even when automatic control is
+switched on, because no actuator is wired here.
+
+It does nothing, and creates no state, when outage management is not enabled.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from ..ems.outage.budget import Budget, compute_budget
+from ..ems.outage.const import (
+    CONF_OUTAGE_AREAS,
+    CONF_OUTAGE_BALANCE_PROFILE,
+    CONF_OUTAGE_CONFIRM_SECONDS,
+    CONF_OUTAGE_DEVICES,
+    CONF_OUTAGE_ENABLED,
+    CONF_OUTAGE_SHADOW_MODE,
+    CONF_OUTAGE_STALENESS_S,
+    CONF_OUTAGE_VOLTAGE_THRESHOLD_V,
+    DEFAULTS,
+    OUTAGE_MODE_NORMAL,
+)
+from ..ems.outage.context import DecisionContext, build_context
+from ..ems.outage.detection import (
+    evaluate_phase_voltages,
+    evaluate_ups_bypass,
+    evaluate_work_mode,
+)
+from ..ems.outage.duration_model import remaining_duration
+from ..ems.outage.inputs import read_inputs
+from ..ems.outage.modes import select_mode
+from ..ems.outage.plan import Plan, build_plan
+from ..ems.outage.policy_schema import OutagePolicy
+from ..ems.outage.resolver import resolve_devices
+from ..ems.outage.state import OutageState, OutageStateMachine
+
+_LOGGER = logging.getLogger(__name__)
+
+#: Options keys read here: entity id per reading key, and expected load (kW)
+#: per outage mode. Both are optional; missing data is conservative.
+OPT_ENTITY_MAP = "outage_reading_entities"
+OPT_MODE_LOADS_KW = "outage_mode_loads_kw"
+KEY_WORK_MODE = "inverter_work_mode"
+KEY_UPS_BYPASS = "ups_bypass_voltage"
+KEY_PHASE_PREFIX = "phase_voltage"
+
+
+@dataclass(frozen=True, slots=True)
+class ShadowDecision:
+    """What the outage logic would do now; nothing of it has been applied."""
+
+    at: datetime
+    shadow: bool
+    state: str
+    state_reason: str
+    mode: str
+    mode_reason: str
+    budget: Budget | None
+    plan: Plan | None
+    applied: bool = False
+
+
+@dataclass
+class OutageShadow:
+    """Holder of the shadow state kept between cycles."""
+
+    machine: OutageStateMachine
+    mode: str = OUTAGE_MODE_NORMAL
+    mode_since: datetime | None = None
+    started_at: datetime | None = None
+    decision: ShadowDecision | None = None
+
+
+def _options(coord: Any) -> Mapping[str, Any]:
+    entry = getattr(coord, "entry", None)
+    options = getattr(entry, "options", None)
+    return options if isinstance(options, Mapping) else {}
+
+
+def _tri_states(
+    readings: Mapping[str, Any], threshold: float, max_age: float
+) -> dict[str, Any]:
+    phases = {k: v for k, v in readings.items() if k.startswith(KEY_PHASE_PREFIX)}
+    out: dict[str, Any] = {}
+    if phases:
+        out["phase_voltages"] = evaluate_phase_voltages(phases, threshold, max_age)
+    if KEY_WORK_MODE in readings:
+        out["work_mode"] = evaluate_work_mode(
+            readings[KEY_WORK_MODE], max_age_s=max_age
+        )
+    if KEY_UPS_BYPASS in readings:
+        out["ups_bypass"] = evaluate_ups_bypass(
+            readings[KEY_UPS_BYPASS], threshold, max_age
+        )
+    return out
+
+
+def evaluate(coord: Any, now: datetime, shadow: OutageShadow) -> ShadowDecision:
+    """Compute one shadow decision from the coordinator's current data."""
+    options = _options(coord)
+    cfg = {**DEFAULTS, **options}
+    states = getattr(getattr(coord, "hass", None), "states", None)
+    entity_map = options.get(OPT_ENTITY_MAP) or {}
+    stored: dict[str, Any] = {}
+    if states is not None and isinstance(entity_map, Mapping):
+        stored = {e: s for e in entity_map.values() if (s := states.get(e)) is not None}
+    staleness = float(cfg[CONF_OUTAGE_STALENESS_S])
+    readings = (
+        read_inputs(stored, entity_map, now, staleness)
+        if isinstance(entity_map, Mapping)
+        else {}
+    )
+    tri = _tri_states(readings, float(cfg[CONF_OUTAGE_VOLTAGE_THRESHOLD_V]), staleness)
+    shadow.machine.confirm_s = float(cfg[CONF_OUTAGE_CONFIRM_SECONDS])
+    state = shadow.machine.update(now.timestamp(), tri)
+    confirmed = state is OutageState.CONFIRMED
+    if confirmed and shadow.started_at is None:
+        shadow.started_at = now
+    if not confirmed and state is OutageState.NORMAL:
+        shadow.started_at = None
+        shadow.mode = OUTAGE_MODE_NORMAL
+        shadow.mode_since = None
+
+    soc = coord._read_soc_percent()
+    config = coord.config
+    capacity = float(getattr(config, "battery_capacity_kwh", 0.0) or 0.0)
+    floor = float(getattr(config, "battery_min_soc_percent", 0.0) or 0.0) / 100.0
+    budget = compute_budget(
+        (soc or 0.0) / 100.0,
+        capacity,
+        floor,
+        1.0,
+        float(cfg.get("outage_solar_credit", 0.0) or 0.0),
+    )
+    mode_reason = "no outage confirmed"
+    plan: Plan | None = None
+    if confirmed:
+        elapsed = (now - shadow.started_at).total_seconds() / 3600.0
+        duration = remaining_duration(elapsed)
+        context: DecisionContext = build_context(readings, now)
+        loads = options.get(OPT_MODE_LOADS_KW)
+        decision = select_mode(
+            budget=budget,
+            duration=duration,
+            loads_kw=loads if isinstance(loads, Mapping) else {},
+            context=context,
+            balance_profile=str(cfg[CONF_OUTAGE_BALANCE_PROFILE]),
+            current_mode=shadow.mode,
+            minutes_in_mode=(
+                0.0
+                if shadow.mode_since is None
+                else (now - shadow.mode_since).total_seconds() / 60.0
+            ),
+            now=now,
+        )
+        if decision.mode != shadow.mode:
+            shadow.mode_since = now
+        shadow.mode = decision.mode
+        mode_reason = decision.reason
+        policy = getattr(coord, "outage_policy", None)
+        devices = list(options.get(CONF_OUTAGE_DEVICES) or ())
+        targets: Mapping[str, Any] = (
+            resolve_devices(
+                policy,
+                dict.fromkeys(devices),
+                options.get(CONF_OUTAGE_AREAS) or (),
+                devices,
+            )
+            if isinstance(policy, OutagePolicy)
+            else {}
+        )
+        plan = build_plan(decision.mode, targets, True, decision)
+    return ShadowDecision(
+        at=now,
+        shadow=bool(cfg[CONF_OUTAGE_SHADOW_MODE]),
+        state=state.value,
+        state_reason=shadow.machine.reason,
+        mode=shadow.mode,
+        mode_reason=mode_reason,
+        budget=budget,
+        plan=plan,
+    )
+
+
+def run_outage_shadow(coord: Any, view: Any = None) -> None:
+    """Refresh listener: store this cycle's shadow decision; never act.
+
+    A failure is logged and leaves the previous decision in place.
+    """
+    if not _options(coord).get(CONF_OUTAGE_ENABLED):
+        return
+    try:
+        shadow = getattr(coord, "outage_shadow", None)
+        if shadow is None:
+            shadow = OutageShadow(OutageStateMachine())
+            coord.outage_shadow = shadow
+        from homeassistant.util import dt as dt_util
+
+        shadow.decision = evaluate(coord, dt_util.utcnow(), shadow)
+    except Exception:
+        _LOGGER.debug("outage shadow run failed", exc_info=True)
+
+
+__all__ = ["OutageShadow", "ShadowDecision", "run_outage_shadow"]
