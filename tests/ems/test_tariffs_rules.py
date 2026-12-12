@@ -1,5 +1,7 @@
 from datetime import date
 
+import pytest
+
 from custom_components.alpha_ems_manager.ems.tariffs import rules
 
 
@@ -37,11 +39,6 @@ def test_dates_outside_the_set_use_nearest_year():
     assert rules.energy_tax_at(date(2030, 6, 1))[0] == 0.0880
 
 
-# 2026 energy tax matches a supplier tariff capture; no official page could be
-# read for it, so it has neither a URL nor a named document (see the PR).
-_KNOWN_SOURCE_GAPS = {(2026, "energy_tax_eur_kwh")}
-
-
 def test_describe_lists_every_value_with_status_and_source():
     rows = rules.describe()
     assert [(r["year"], r["name"]) for r in rows] == [
@@ -70,12 +67,27 @@ def test_source_url_is_last_field_and_defaults_to_none():
     assert list(rules.RuleValue.__dataclass_fields__)[-1] == "source_url"
 
 
-def test_confirmed_values_have_a_url_or_a_known_gap():
-    for r in rules.describe():
-        if r["status"] != "confirmed":
-            continue
-        if (r["year"], r["name"]) in _KNOWN_SOURCE_GAPS:
-            assert not r["source_url"]
-            continue
-        url = r["source_url"]
-        assert isinstance(url, str) and url.startswith("https://")
+def _confirmed_without_source():
+    return [
+        (r["year"], r["name"])
+        for r in rules.describe()
+        if r["status"] == "confirmed"
+        and not (
+            isinstance(r["source_url"], str) and r["source_url"].startswith("https://")
+        )
+    ]
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="2026 energy tax is confirmed from a supplier tariff capture only; "
+    "no official URL or named document exists yet (issue #821 needs a decision)",
+)
+def test_every_confirmed_value_has_a_url():
+    assert _confirmed_without_source() == []
+
+
+def test_only_the_2026_energy_tax_lacks_a_source():
+    # Pins the one open gap; fails as soon as another confirmed value loses its
+    # source, and the xfail above turns red (strict) once this one is fixed.
+    assert _confirmed_without_source() == [(2026, "energy_tax_eur_kwh")]
