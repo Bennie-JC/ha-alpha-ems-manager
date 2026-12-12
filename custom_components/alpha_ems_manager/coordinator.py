@@ -34,6 +34,7 @@ from homeassistant.helpers import issue_registry as ir  # noqa: F401  (patched b
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import (
     async_call_later,
+    async_track_point_in_utc_time,
     async_track_state_change_event,
     async_track_time_change,
     async_track_time_interval,
@@ -495,6 +496,7 @@ from .ems.forecast.load import (
 )
 from .ems.forecast.state import LearnedState
 from .ems.insight.snapshot import build_snapshot
+from .ems.prices.blocks import price_day_to_blocks
 from .ems.tariffs import options_from_config, priced_intervals, prices_for_quarters
 from .ems_bridge import entry_options
 from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
@@ -502,7 +504,7 @@ from .ems_insight_inputs import capture_day_prices
 from .ems_ledger_store import LedgerStore
 from .ems_plan_view import PLAN_SOURCE_DP, LpPlanView, lp_plan_projection
 from .ems_price_client import PriceHttpClient
-from .ems_price_service import PriceService
+from .ems_price_service import PriceService, next_attempt
 from .ems_price_store import PriceStore
 from .ems_runner import (
     SOURCE_LP,
@@ -2135,6 +2137,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._insight_day: date | None = None
         #: Picks the LP's targets when steering is ``ems_lp``; data only.
         self.ems_live = LiveSelector()
+        self.ems_shadow.non_steerable_source = self.ems_live
         self.ems_fallback_notices = FallbackNotices()
         self.weather: WeatherState = WeatherState()
         self.ems_weather_notice = WeatherNotice()
@@ -2697,6 +2700,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._day_prices: dict[date, dict[datetime, tuple[float, float]]] = {}
         self.price_capability = FrankCapability()
         self.price_options = FrankOptions(readable=False)
+        self._own_price_unsub: Callable[[], None] | None = None
 
     # -- lifecycle -------------------------------------------------------
 
@@ -2720,6 +2724,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 source_order=self.config.own_price_source_order,
                 entsoe_token=self.config.entsoe_token or None,
             )
+            self._seed_own_prices()
         # Revisions survive a restart; progress deliberately does not. A revision
         # is a statement about what Stage A published and must be continuous,
         # whereas progress must be re-measured from evidence rather than trusted
@@ -2787,6 +2792,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.entry.async_on_unload(
             async_at_started(self.hass, self._handle_hass_started)
         )
+        self._start_own_price_timer()
 
         watched = [
             entity_id
@@ -9786,6 +9792,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # the decision layer entirely makes "prices change no decision" something
         # the structure guarantees rather than something a test checks.
         price_forecasts = self._price_forecasts_safely(now=now, today=today, tz=tz)
+        if self.price_store is not None:
+            price_forecasts = self._with_own_prices(price_forecasts, now, today, tz)
         self.price_forecasts = price_forecasts
         update_price_history(self.price_history, price_forecasts, now)
         capture_day_prices(self._day_prices, price_forecasts, tz)
@@ -15900,6 +15908,108 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             target_day=day,
             expected_intervals=expected_quarters_for(day, tz),
             provenance=provenance,
+        )
+
+    def _own_price_forecast(self, day: date, tz: tzinfo) -> PriceForecast | None:
+        """Build one day from the own price store, or None when it lacks it."""
+        stored = self.price_store.get_day(day) if self.price_store else None
+        if stored is None or not stored.complete:
+            return None
+        forecast = build_price_forecast(
+            (("today", price_day_to_blocks(stored)),),
+            tz_key=str(tz),
+            index_of=self._price_index_resolver(day, tz),
+            target_day=day,
+            expected_intervals=expected_quarters_for(day, tz),
+            adjustment=0.0,
+            apply_vat=False,
+            today_available=True,
+            tomorrow_available=True,
+        )
+        return forecast if forecast.available else None
+
+    def _with_own_prices(
+        self,
+        forecasts: dict[date, PriceForecast],
+        now: datetime,
+        today: date,
+        tz: tzinfo,
+    ) -> dict[date, PriceForecast]:
+        """Fill days the Frank path could not price from the own store.
+
+        Frank stays authoritative: an available Frank day is never replaced.
+        """
+        merged = dict(forecasts)
+        for day in (today, today + timedelta(days=1)):
+            current = merged.get(day)
+            if current is not None and current.available:
+                continue
+            try:
+                own = self._own_price_forecast(day, tz)
+            except Exception:
+                _LOGGER.debug("own price forecast failed", exc_info=True)
+                own = None
+            if own is not None:
+                merged[day] = own
+        return merged
+
+    def _seed_own_prices(self) -> None:
+        """Seed the price history and day capture from the store at startup."""
+        try:
+            tz = dt_util.get_default_time_zone()
+            now = dt_util.now()
+            seeded = self._with_own_prices({}, now, now.date(), tz)
+            update_price_history(self.price_history, seeded, now)
+            capture_day_prices(self._day_prices, seeded, tz)
+            if seeded:
+                self.price_forecasts = seeded
+        except Exception:
+            _LOGGER.debug("own price seeding failed", exc_info=True)
+
+    def _start_own_price_timer(self) -> None:
+        """Arm the own-price refresh, only when the own source is enabled."""
+        if self.price_service is not None:
+            self.entry.async_on_unload(self._cancel_own_price_timer)
+            self._arm_own_price_timer(dt_util.utcnow())
+
+    def _cancel_own_price_timer(self) -> None:
+        if self._own_price_unsub is not None:
+            self._own_price_unsub()
+            self._own_price_unsub = None
+
+    def _arm_own_price_timer(self, when: datetime) -> None:
+        self._cancel_own_price_timer()
+        self._own_price_unsub = async_track_point_in_utc_time(
+            self.hass, self._handle_own_price_timer, when
+        )
+
+    async def _handle_own_price_timer(self, now: datetime) -> None:
+        """Refresh the own price store, feed the price path, re-arm."""
+        self._own_price_unsub = None
+        service, store = self.price_service, self.price_store
+        if service is None or store is None:
+            return
+        try:
+            await service.async_refresh(now)
+            tz = dt_util.get_default_time_zone()
+            local = now.astimezone(tz)
+            merged = self._with_own_prices(
+                self.price_forecasts, local, local.date(), tz
+            )
+            if merged != self.price_forecasts:
+                self.price_forecasts = merged
+                update_price_history(self.price_history, merged, local)
+                capture_day_prices(self._day_prices, merged, tz)
+            store.schedule_save()
+        except Exception:
+            _LOGGER.debug("own price refresh failed", exc_info=True)
+        held = [
+            d
+            for d in store.days()
+            if (stored := store.get_day(d)) is not None and stored.complete
+        ]
+        self._arm_own_price_timer(
+            next_attempt(now, held, service.failures).astimezone(UTC)
         )
 
     def _price_forecasts_safely(

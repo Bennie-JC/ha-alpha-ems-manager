@@ -229,6 +229,73 @@ def test_minimum_soc_forecast_is_unknown_without_a_projection():
     assert sensor_module._minimum_soc_forecast_value(coord) is None
 
 
+def _economic_value_coord(*, lp: bool, net):
+    coord = fake_coordinator(
+        source="lp" if lp else "dp", view=make_view() if lp else None
+    )
+    coord.insight = SimpleNamespace(net_today=net)
+    coord.economic_value.return_value = {
+        "available": True,
+        "state": 0.5,
+        "today_accounting": {
+            "realised_self_consumption_value_eur": 7.0,
+            "realised_export_value_eur": 6.0,
+            "realised_load_shifting_value_eur": 5.0,
+            "realised_energy_value_eur": 4.0,
+            "decomposition_unavailable_reason": None,
+        },
+    }
+    return coord
+
+
+def test_economic_value_realised_attributes_follow_the_lp_ledger():
+    from custom_components.alpha_ems_manager.ems.insight.accounting import NetReturn
+
+    net = NetReturn(1.2, 0.8, -0.1, 0.9, 2.8)
+    attrs = sensor_module._economic_value_attributes(
+        _economic_value_coord(lp=True, net=net)
+    )
+    assert attrs["basis"] == "lp_ledger"
+    assert attrs["plan_source"] == "lp"
+    assert attrs["realised_export_value_eur"] == 0.8
+    assert attrs["realised_self_consumption_value_eur"] == 1.2
+    # realized total = 1.2 + 0.8 - 0.1; the SoC revaluation (0.9) is excluded.
+    assert attrs["realised_energy_value_eur"] == 1.9
+    assert attrs["realised_load_shifting_value_eur"] is None
+    assert (
+        attrs["decomposition_unavailable_reason"]
+        == "lp_basis_has_no_load_shifting_split"
+    )
+
+
+def test_economic_value_realised_attributes_are_none_without_lp_data():
+    attrs = sensor_module._economic_value_attributes(
+        _economic_value_coord(lp=True, net=None)
+    )
+    for name in (
+        "realised_export_value_eur",
+        "realised_self_consumption_value_eur",
+        "realised_energy_value_eur",
+        "realised_load_shifting_value_eur",
+    ):
+        assert attrs[name] is None
+
+
+def test_economic_value_under_dp_keeps_the_dp_ledger_and_prose_basis():
+    from custom_components.alpha_ems_manager.ems.insight.accounting import NetReturn
+
+    net = NetReturn(1.2, 0.8, -0.1, 0.9, 2.8)
+    attrs = sensor_module._economic_value_attributes(
+        _economic_value_coord(lp=False, net=net)
+    )
+    assert attrs["basis"] == sensor_module._ECONOMIC_VALUE_BASIS
+    assert attrs["plan_source"] == "dp"
+    assert attrs["realised_export_value_eur"] == 6.0
+    assert attrs["realised_self_consumption_value_eur"] == 7.0
+    assert attrs["realised_load_shifting_value_eur"] == 5.0
+    assert attrs["realised_energy_value_eur"] == 4.0
+
+
 # ---- battery_planned_power / battery_recommendation from the LP step (#532) ----
 
 

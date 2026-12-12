@@ -44,6 +44,8 @@ ems_runner.py::ShadowRunner._persist_ev_write::async_save storage hands the last
 ems_store.py::EvWriteStore.async_remove::async_remove storage method sharing the name; deletes our own EV write-state store on entry removal
 ems_store.py::EvWriteStore.async_save::async_save storage writes our own last-written EV limit store; restoring it never writes to the charger
 ems_store.py::EmsLearnedStore.async_save::async_delay_save storage delayed write of our own learned-state store
+ems/tariffs/registry_source.py::async_check_registry_update::async_save storage hands the last attempt day and a validated candidate to our own registry-cache store; the candidate is never applied, no actuator effect
+ems/tariffs/registry_source.py::RegistryCache.async_save::async_save storage writes our own registry-cache store (last attempt day, validated candidate); never applied, no actuator effect
 ems_price_store.py::PriceStore.async_flush::async_save storage writes our own price-day store; no actuator effect
 ems_price_store.py::PriceStore.async_remove::async_remove storage deletes our own price-day store on entry removal
 ems_price_store.py::PriceStore.schedule_save::async_delay_save storage delayed write of our own price-day store
