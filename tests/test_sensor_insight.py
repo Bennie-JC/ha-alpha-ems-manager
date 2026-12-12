@@ -261,3 +261,46 @@ def test_wear_sensors_rounding_category_and_class() -> None:
     assert NG["ng_throughput_today"].device_class == SensorDeviceClass.ENERGY
     assert NG["ng_throughput_today"].native_unit_of_measurement == "kWh"
     assert NG["ng_equivalent_cycles_today"].native_unit_of_measurement == "cycles"
+
+
+def _battery_throughput(snap, plan):
+    coordinator = SimpleNamespace(
+        insight=snap,
+        battery_plan=plan,
+        last_update_success=True,
+        entry=SimpleNamespace(entry_id="e1", title="t"),
+    )
+    desc = next(d for d in SENSORS if d.key == "battery_throughput")
+    return AlphaEmsSensor(coordinator, desc)
+
+
+def test_battery_throughput_has_no_energy_class_and_no_state_class() -> None:
+    desc = next(d for d in SENSORS if d.key == "battery_throughput")
+    assert desc.device_class is None
+    assert desc.state_class is None
+    assert desc.native_unit_of_measurement == "kWh"
+
+
+def test_battery_throughput_equals_the_old_sensor_and_carries_cycles() -> None:
+    snap = _wear_snapshot(20.0)
+    plan = SimpleNamespace(usable_energy_kwh=5.0)
+    new = _battery_throughput(snap, plan)
+    assert new.native_value == _sensor("ng_throughput_today", snap, plan).native_value
+    assert new.native_value == 20.0
+    assert new.extra_state_attributes == {
+        "equivalent_cycles": 2.0,
+        "usable_capacity_kwh": 5.0,
+    }
+    assert _battery_throughput(None, None).native_value is None
+
+
+def test_old_throughput_sensor_keeps_its_unit_and_classes_and_is_deprecated() -> None:
+    old = NG["ng_throughput_today"]
+    assert old.device_class == "energy"
+    assert old.state_class == "total"
+    assert old.native_unit_of_measurement == "kWh"
+    snap = _wear_snapshot(20.0)
+    sensor = _sensor(
+        "ng_throughput_today", snap, SimpleNamespace(usable_energy_kwh=5.0)
+    )
+    assert sensor.extra_state_attributes == {"deprecated_use": "battery_throughput"}

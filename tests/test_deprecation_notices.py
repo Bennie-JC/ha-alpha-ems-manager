@@ -29,11 +29,16 @@ def _ours(hass: HomeAssistant) -> dict:
     }
 
 
-def test_the_table_names_both_deprecated_sensors() -> None:
+def test_the_table_names_every_deprecated_sensor() -> None:
     assert dict(DEPRECATED_SENSORS) == {
         "learning_days": "learning_confidence",
         "forecast_error_yesterday": "forecast_error_7d",
+        "ng_throughput_today": "battery_throughput",
     }
+
+
+def issue_id_key(issue) -> str:
+    return issue.issue_id.removeprefix("deprecated_sensor_")
 
 
 async def test_one_informational_issue_per_sensor(hass: HomeAssistant) -> None:
@@ -43,7 +48,12 @@ async def test_one_informational_issue_per_sensor(hass: HomeAssistant) -> None:
     for issue in issues.values():
         assert issue.is_fixable is False
         assert issue.severity == ir.IssueSeverity.WARNING
-        assert issue.translation_key == "deprecated_sensor"
+        expected = (
+            "deprecated_sensor_energy"
+            if issue_id_key(issue) == "ng_throughput_today"
+            else "deprecated_sensor"
+        )
+        assert issue.translation_key == expected
 
 
 async def test_repeated_sync_does_not_duplicate(hass: HomeAssistant) -> None:
@@ -77,3 +87,6 @@ def test_both_translations_carry_the_issue_text() -> None:
         for field in (issue["title"], issue["description"]):
             assert "{sensor}" in field or "{replacement}" in field
         assert "{replacement}" in issue["description"]
+        energy = data["issues"]["deprecated_sensor_energy"]
+        assert "{sensor}" in energy["title"]
+        assert "{replacement}" in energy["description"]

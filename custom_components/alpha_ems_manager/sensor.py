@@ -139,6 +139,7 @@ from .const import (
     SENSOR_BATTERY_RECOMMENDATION,
     SENSOR_BATTERY_ROI,
     SENSOR_BATTERY_SOC,
+    SENSOR_BATTERY_THROUGHPUT,
     SENSOR_BATTERY_USABLE_ENERGY,
     SENSOR_CONTROL_STATE,
     SENSOR_CURRENT_CAMPAIGN,
@@ -333,6 +334,14 @@ def _ng_equivalent_cycles_today(coordinator: AlphaEmsCoordinator) -> float | Non
 def _ng_cycles_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """State the divisor: cycles are a proxy, not a battery-health measure."""
     return {"usable_capacity_kwh": _ng_usable_kwh(coordinator)}
+
+
+def _battery_throughput_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Cycles and the divisor behind them, as a proxy and not a health measure."""
+    return {
+        "equivalent_cycles": _ng_equivalent_cycles_today(coordinator),
+        **_ng_cycles_attributes(coordinator),
+    }
 
 
 def _ng_last_reset(monthly: bool) -> Callable[[AlphaEmsCoordinator], datetime | None]:
@@ -2716,6 +2725,17 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         value_fn=_battery_soc_value,
         attributes_fn=_mirror_attributes("battery_soc_entity", _UNSIGNED_SIGN),
     ),
+    # No device_class and no state_class: never an Energy dashboard source and never
+    # written to long-term statistics. Resets with the in-memory accumulator.
+    AlphaEmsSensorDescription(
+        key=SENSOR_BATTERY_THROUGHPUT,
+        name="Battery Throughput",
+        icon="mdi:battery-sync",
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_ng_throughput_today,
+        attributes_fn=_battery_throughput_attributes,
+    ),
     AlphaEmsSensorDescription(
         key=SENSOR_CONTROL_STATE,
         name="Control State",
@@ -2882,6 +2902,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         state_class=SensorStateClass.TOTAL,
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=_ng_throughput_today,
+        attributes_fn=_with_deprecated_use(SENSOR_NG_THROUGHPUT_TODAY, lambda _c: {}),
         last_reset_fn=_ng_last_reset(False),
     ),
     AlphaEmsSensorDescription(

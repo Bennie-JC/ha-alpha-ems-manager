@@ -537,6 +537,10 @@
       "title": "Sensor {sensor} is deprecated",
       "description": "The sensor {sensor} is deprecated and will be removed in a later release. Use {replacement} instead. It keeps working until then."
     },
+    "deprecated_sensor_energy": {
+      "title": "Sensor {sensor} is deprecated as an energy source",
+      "description": "The sensor {sensor} measures DC battery throughput and is not a meter, so it should not be used as an energy source. It will be removed in a later release. Use {replacement} instead. It keeps working until then."
+    },
     "weather_degraded": {
       "title": "Weather forecast degraded",
       "description": "The weather forecast is running on a fallback (a stored forecast or a seasonal profile) because the configured weather sources gave no fresh data. Plans stay valid but temperature-dependent estimates are less precise. This notice clears after 3 planning rounds on a live source."

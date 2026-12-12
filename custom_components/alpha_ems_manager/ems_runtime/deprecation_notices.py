@@ -17,10 +17,12 @@ from homeassistant.helpers import issue_registry as ir
 
 from ..const import (
     DOMAIN,
+    SENSOR_BATTERY_THROUGHPUT,
     SENSOR_FORECAST_ERROR_WINDOW,
     SENSOR_FORECAST_ERROR_YESTERDAY,
     SENSOR_LEARNING_CONFIDENCE,
     SENSOR_LEARNING_DAYS,
+    SENSOR_NG_THROUGHPUT_TODAY,
 )
 
 #: (deprecated sensor key, replacement entity key). The replacement is named in
@@ -28,9 +30,13 @@ from ..const import (
 DEPRECATED_SENSORS: tuple[tuple[str, str], ...] = (
     (SENSOR_LEARNING_DAYS, SENSOR_LEARNING_CONFIDENCE),
     (SENSOR_FORECAST_ERROR_YESTERDAY, SENSOR_FORECAST_ERROR_WINDOW),
+    (SENSOR_NG_THROUGHPUT_TODAY, SENSOR_BATTERY_THROUGHPUT),
 )
 
 ISSUE_ID_PREFIX = "deprecated_sensor_"
+
+#: Sensors whose notice also says they must not be used as an energy source.
+_ENERGY_NOTICE_KEYS = frozenset({SENSOR_NG_THROUGHPUT_TODAY})
 
 
 def deprecated_use(sensor_key: str) -> str | None:
@@ -50,7 +56,11 @@ def sync_deprecation_issues(hass: Any, entry_id: str) -> None:
             f"{ISSUE_ID_PREFIX}{key}",
             is_fixable=False,
             severity=ir.IssueSeverity.WARNING,
-            translation_key="deprecated_sensor",
+            translation_key=(
+                "deprecated_sensor_energy"
+                if key in _ENERGY_NOTICE_KEYS
+                else "deprecated_sensor"
+            ),
             translation_placeholders={"sensor": key, "replacement": replacement},
         )
 
