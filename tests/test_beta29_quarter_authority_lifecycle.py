@@ -56,6 +56,7 @@ from custom_components.alpha_ems_manager.execution import (
 from custom_components.alpha_ems_manager.safety import authorize_export
 
 from .forecast_helpers import NORMAL, local
+from .lp_targets import inject_targets
 from .test_beta24_live_charge import LiveSurface, owned_live_charge, step_once
 from .test_beta27_live_export import authorised, startable
 from .test_beta27_quarter_execution import install, quarter_at
@@ -76,9 +77,7 @@ def withdraw_publications(coordinator, monkeypatch) -> None:
     this quarter" but no publication at all. If the open quarter survives this, it
     survives every weaker version.
     """
-    monkeypatch.setattr(
-        type(coordinator), "_execution_targets", lambda self, **kwargs: ()
-    )
+    inject_targets(coordinator, monkeypatch, ())
 
 
 def orphan_the_quarter(coordinator, quarter) -> None:

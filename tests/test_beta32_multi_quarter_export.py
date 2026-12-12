@@ -31,8 +31,13 @@ from homeassistant.core import HomeAssistant
 
 from custom_components.alpha_ems_manager.const import (
     EXECUTION_INTENT_NET_EXPORT,
+    MIN_EXECUTABLE_QUARTER_KWH,
+    QUARTER_END_EXPIRED,
+    STOP_SCOPE_CAMPAIGN,
 )
 from custom_components.alpha_ems_manager.execution import (
+    AdmittedPlan,
+    CarriedQuarter,
     QuarterRow,
     carry_quarter,
     next_quarter_row,
@@ -40,7 +45,8 @@ from custom_components.alpha_ems_manager.execution import (
 )
 
 from .forecast_helpers import NORMAL, local
-from .test_beta24_live_charge import LiveSurface
+from .test_beta24_live_charge import LiveSurface, owned_live_charge
+from .test_beta27_quarter_execution import install
 
 pytestmark = pytest.mark.usefixtures("control_surface")
 
@@ -329,6 +335,231 @@ def test_an_export_reaching_its_battery_ceiling_is_not_a_completed_target() -> N
 # ===========================================================================
 
 
+async def test_a_campaign_crossing_a_boundary_records_each_quarter_once(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    """Two export quarters, and the history has one row each.
+
+    The boundary is where a quarter has previously been lost: through beta.26 a run
+    ending on a boundary could not be replaced until the following one, so the
+    quarter in between had no carrier and every tick reported "no owned run" while
+    an economically active period went by. ``CarriedQuarter`` exists for that, and
+    an export campaign is the first thing to cross two of them.
+    """
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    opens = local(NORMAL, 19, 30)
+    rows = export_rows(19, 30, 2, meter=0.6)
+    coordinator._plan = AdmittedPlan(
+        plan_id="sell-1",
+        revision=1,
+        run_id="run-1",
+        intent=EXECUTION_INTENT_NET_EXPORT,
+        purpose="export",
+        admitted_at=opens - timedelta(minutes=1),
+        rows=rows,
+        campaign_id="camp01",
+    )
+    first = coordinator._plan.executing_quarter(opens + timedelta(minutes=1))
+    assert first is not None
+    install(coordinator, first)
+    coordinator._plan = AdmittedPlan(
+        plan_id="sell-1",
+        revision=1,
+        run_id="run-1",
+        intent=EXECUTION_INTENT_NET_EXPORT,
+        purpose="export",
+        admitted_at=opens - timedelta(minutes=1),
+        rows=rows,
+        campaign_id="camp01",
+    )
+    coordinator._quarter = first
+
+    # The first quarter expires and hands over without the campaign ending.
+    coordinator._record_completed_quarter(first, QUARTER_END_EXPIRED)
+    second = coordinator._plan.executing_quarter(opens + QUARTER + timedelta(minutes=1))
+    assert second is not None
+    assert second.quarter_start == opens + QUARTER
+    assert second.campaign_id == "camp01"
+    coordinator._reset_quarter_progress(second)
+    coordinator._quarter = second
+    coordinator._record_completed_quarter(second, QUARTER_END_EXPIRED)
+
+    history = list(coordinator._completed_quarters)
+    starts = [row["quarter_start"] for row in history]
+    assert len(starts) == len(set(starts)), "a quarter may be recorded exactly once"
+    assert len(history) == 2
+    # Both rows name the campaign, at the boundary an export is judged at.
+    assert {row["campaign_id"] for row in history} == {"camp01"}
+    assert {row["objective_boundary"] for row in history} == {"meter"}
+
+
+async def test_a_short_export_quarter_publishes_no_percentage_of_nothing(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    """A sub-actuator objective has no meaningful percentage, and says so.
+
+    The observed row published ``140 %`` against a 0.01 kWh objective:
+    arithmetically correct, and useless. A percentage of a figure smaller than
+    anything a command could move is noise wearing a decimal point, so it is
+    withheld -- and the *signed* tracking error is published instead, which is the
+    figure that can actually distinguish meter-side lag from noise.
+    """
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    tiny = MIN_EXECUTABLE_QUARTER_KWH / 2.0
+    quarter = CarriedQuarter(
+        quarter_start=local(NORMAL, 19, 30),
+        quarter_end=local(NORMAL, 19, 45),
+        intent=EXECUTION_INTENT_NET_EXPORT,
+        battery_target_kwh=0.5,
+        grid_authorised_kwh=0.0,
+        grid_export_target_kwh=tiny,
+        initial_desired_grid_kw=-0.05,
+        run_id="run-1",
+        plan_id="sell-1",
+        revision=1,
+        admitted_at=local(NORMAL, 19, 29),
+        campaign_id="camp01",
+    )
+    coordinator._completed_quarters.clear()
+    coordinator._reset_quarter_progress(quarter)
+    coordinator._record_completed_quarter(quarter, QUARTER_END_EXPIRED)
+
+    row = list(coordinator._completed_quarters)[-1]
+    assert row["shortfall_percent"] is None
+    assert row["objective_tracking_error_fraction"] is None
+    # The absolute figure is still there, signed: nothing was delivered against a
+    # 0.0125 kWh objective.
+    assert row["objective_tracking_error_kwh"] == pytest.approx(-tiny, abs=1e-6)
+
+
 # ===========================================================================
 # 5. the handover, and the dead-man across it
 # ===========================================================================
+
+
+async def test_a_row_ending_inside_a_campaign_hands_over_without_stopping(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    """The difference between one continuous sale and three separate arms.
+
+    ``_async_end_row`` stops the dispatch **only when nothing follows**, and the
+    decision is ``stop=self._quarter is None`` -- taken after the next quarter has
+    been derived. Conflating the two situations is how a boundary loses a quarter:
+    a row that ends inside a multi-quarter plan hands over, the dispatch keeps
+    running, the claim stays, and only the measurements reset.
+
+    On an export this matters more than on a charge. Stopping and re-arming across
+    every boundary would return the pack to rest, re-run the whole authorisation
+    sequence and re-anchor the vendor dead-man -- three times inside one sale, each
+    with its own chance of an unverified write.
+    """
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    opens = local(NORMAL, 19, 30)
+    rows = export_rows(19, 30, 2, meter=0.6)
+    plan = AdmittedPlan(
+        plan_id="sell-1",
+        revision=1,
+        run_id="run-1",
+        intent=EXECUTION_INTENT_NET_EXPORT,
+        purpose="export",
+        admitted_at=opens - timedelta(minutes=1),
+        rows=rows,
+        campaign_id="camp01",
+    )
+    coordinator._plan = plan
+    first = plan.executing_quarter(opens + timedelta(minutes=1))
+    assert first is not None
+    install(coordinator, first)
+    coordinator._plan = plan
+    coordinator._quarter = first
+
+    # **The spy follows the scoped helper since beta.36.** ``_async_end_row`` no
+    # longer reaches the total-teardown alias: it asks ``_completion_scope`` which
+    # of the three scopes this ending has, and a row finishing inside a campaign
+    # gets none at all. Watching the old name would record nothing and pass
+    # vacuously, so the scope is captured and asserted too.
+    stops: list[bool] = []
+    scopes: list[str] = []
+    original = type(coordinator)._async_stop_dispatch
+
+    async def record(self, now, snapshot, reason, *, scope):
+        stops.append(True)
+        scopes.append(scope)
+        return await original(self, now, snapshot, reason, scope=scope)
+
+    coordinator.__class__._async_stop_dispatch = record  # type: ignore[assignment]
+    try:
+        # The boundary: the second row exists, so the handover must not stop.
+        coordinator._quarter = plan.executing_quarter(
+            opens + QUARTER + timedelta(minutes=1)
+        )
+        assert coordinator._quarter is not None
+        await coordinator._async_end_row(
+            first, opens + QUARTER, None, stop=coordinator._quarter is None
+        )
+        assert stops == [], "a handover inside a campaign must not stop the dispatch"
+
+        # And the end of the campaign: nothing follows, so it does stop.
+        last = coordinator._quarter
+        coordinator._quarter = plan.executing_quarter(opens + 2 * QUARTER)
+        assert coordinator._quarter is None
+        await coordinator._async_end_row(
+            last, opens + 2 * QUARTER, None, stop=coordinator._quarter is None
+        )
+        assert stops == [True], "the last row of a campaign must stop the dispatch"
+        # And it stops as a *campaign*, not as an abort: the plan is cleared and the
+        # lifecycle closes, but nothing is latched as abandoned. A campaign that
+        # finished is not a campaign that failed.
+        assert scopes == [STOP_SCOPE_CAMPAIGN]
+    finally:
+        coordinator.__class__._async_stop_dispatch = original  # type: ignore[assignment]
+
+
+async def test_the_handover_resets_the_measurements_and_nothing_else(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    """Only the accumulators reset. The claim and the dead-man observation stay.
+
+    The dead-man is why: a run continues **only because each refresh demonstrably
+    advances the vendor timer**, and the observation it is compared against is
+    taken at the sustaining write. Clearing it at a boundary would compare the next
+    quarter's first sustain against a deadline from a run that no longer exists --
+    which is the fault that made a timer stalling halfway through a run look
+    healthy.
+    """
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    opens = local(NORMAL, 19, 30)
+    rows = export_rows(19, 30, 2, meter=0.6)
+    plan = AdmittedPlan(
+        plan_id="sell-1",
+        revision=1,
+        run_id="run-1",
+        intent=EXECUTION_INTENT_NET_EXPORT,
+        purpose="export",
+        admitted_at=opens - timedelta(minutes=1),
+        rows=rows,
+        campaign_id="camp01",
+    )
+    coordinator._plan = plan
+    first = plan.executing_quarter(opens + timedelta(minutes=1))
+    assert first is not None
+    install(coordinator, first)
+    coordinator._plan = plan
+    coordinator._quarter = first
+    coordinator._quarter_grid_export_kwh = 0.42
+    coordinator._sustained_run_id = "run-1"
+    coordinator._sustained_deadline = opens + timedelta(minutes=20)
+    record_before = coordinator.store.execution_record
+
+    coordinator._quarter = plan.executing_quarter(
+        opens + QUARTER + timedelta(minutes=1)
+    )
+    await coordinator._async_end_row(
+        first, opens + QUARTER, None, stop=coordinator._quarter is None
+    )
+
+    # The measurements are the only thing that moved.
+    assert coordinator._quarter_grid_export_kwh == pytest.approx(0.0)
+    assert coordinator._sustained_run_id == "run-1"
+    assert coordinator._sustained_deadline == opens + timedelta(minutes=20)
+    assert coordinator.store.execution_record == record_before

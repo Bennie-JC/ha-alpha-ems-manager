@@ -147,6 +147,7 @@ from custom_components.alpha_ems_manager.execution import (
 
 from .conftest import BATTERY_POWER, GRID_POWER, HOUSE_LOAD, PV_POWER, set_sensor
 from .forecast_helpers import NORMAL, local
+from .lp_targets import inject_targets
 
 QUARTER = timedelta(minutes=15)
 TICK = timedelta(minutes=1)
@@ -332,7 +333,7 @@ def publishing(coordinator, monkeypatch) -> None:
     candidate whose first row opened more than ``PLAN_ADMISSION_LOOKBACK_SECONDS``
     ago, so a static payload stops being admissible partway through the replay and
     the fixture would then be measuring a lookback refusal. The hook is installed on
-    ``_execution_targets``, which already receives ``issued_at=now``.
+    the LP live-steering hook, which receives ``now``.
 
     Both plans carry the same ``campaign_id`` and the same ``campaign_end``, which is
     what makes this one campaign spanning two runs rather than two campaigns -- the
@@ -341,13 +342,13 @@ def publishing(coordinator, monkeypatch) -> None:
     the continuation while the run gap at row 5 has nothing to execute.
     """
 
-    def targets(self, *, issued_at: datetime, **_kwargs):
+    def targets(issued_at: datetime):
         return (
             published_target(PLAN_A, issued_at=issued_at),
             published_target(PLAN_B, issued_at=issued_at),
         )
 
-    monkeypatch.setattr(type(coordinator), "_execution_targets", targets)
+    inject_targets(coordinator, monkeypatch, targets)
 
 
 def charging_site(
