@@ -160,8 +160,15 @@ async def test_ingest_stores_the_load_models_and_keeps_thermal_keys(
         patch.object(coordinator.store, "learned_days", return_value=[_full_day()]),
     ):
         coordinator._ingest([_quarter(1.0)], [])
-    assert coordinator.ems_learned.thermal == models
-    store.async_save.assert_called_once_with(coordinator.ems_learned)
+    thermal = coordinator.ems_learned.thermal
+    # The COP learner (#891) stores its result next to the load models.
+    assert "cop" in thermal
+    assert thermal == {**models, "cop": thermal["cop"]}
+    assert thermal["keep"] == {"k": 1}
+    # One save from the COP gate (apply_cop_gate persists) and one from ingest;
+    # both carry the final state, the last one is the ingest save.
+    assert store.async_save.call_count == 2
+    store.async_save.assert_called_with(coordinator.ems_learned)
 
 
 async def test_ingest_without_accepted_quarter_does_not_save(
