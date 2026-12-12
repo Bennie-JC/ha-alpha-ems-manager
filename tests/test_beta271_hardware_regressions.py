@@ -90,8 +90,6 @@ def live_context() -> ControlContext:
 # ===========================================================================
 
 
-# Skipped: asserts the DP desired.intervals call site and quarter_schedule_source.
-@pytest.mark.skip(reason="DP-only, not ported to LP (#638)")
 async def test_a_live_run_publishes_a_non_empty_quarter_schedule(
     hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
 ) -> None:
@@ -109,7 +107,8 @@ async def test_a_live_run_publishes_a_non_empty_quarter_schedule(
     for target in targets:
         schedule = target["quarter_schedule"]
         assert schedule, f"{target['intent']} published an empty schedule"
-        assert target["quarter_schedule_source"] == "solved_intervals"
+        assert target["plan_source"] == "lp"
+        assert any(row.get("battery_kwh") for row in schedule), schedule
 
 
 async def test_every_published_row_carries_the_approved_fields(
