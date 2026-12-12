@@ -9663,13 +9663,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _async_live_targets(
         self,
-        legacy: tuple[dict[str, Any], ...],
         now: datetime,
         view: RefreshView,
         published_before: tuple[dict[str, Any], ...] = (),
     ) -> tuple[dict[str, Any], ...]:
-        """Return the targets to publish: the LP's under ``ems_lp``, else legacy."""
-        return await live_targets(self, legacy, now, view, published_before)
+        """Return the targets to publish: the LP's under ``ems_lp``, else none."""
+        return await live_targets(self, now, view, published_before)
 
     def _sync_fallback_issues(self, steering: str) -> None:
         """Raise one repair issue per fallback reason; delete after 3 LP cycles."""
@@ -9858,13 +9857,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             forecast_tomorrow=forecast_tomorrow,
             pv_forecasts=pv_forecasts,
             price_forecasts=price_forecasts,
-            economic=economic,
             price_history=dict(self.price_history),
         )
         # The one live-steering hook: the same publication path, new content only
         # when steering is ``ems_lp`` and the fallback chain picks the LP.
         self.execution_targets = await self._async_live_targets(
-            self.execution_targets, now, shadow_view, published_before
+            now, shadow_view, published_before
         )
         self._apply_lp_campaign_classifications()
         # Remembered across a restart, so a reboot does not tell Stage B that

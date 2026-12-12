@@ -35,7 +35,6 @@ async def run_shadow(coord: Any, now: datetime, view: Any) -> Any:
 
 async def live_targets(
     coord: Any,
-    legacy: tuple[dict[str, Any], ...],
     now: datetime,
     view: Any,
     published_before: tuple[dict[str, Any], ...] = (),
@@ -43,13 +42,13 @@ async def live_targets(
     """Return the targets to publish: the LP's under ``ems_lp``, else none.
 
     Only data: the result goes through ``parse_target``, ``admit_plan`` and
-    ``_async_dispatch`` like any legacy target. Any failure keeps ``legacy``.
+    ``_async_dispatch`` like any other target. Any failure runs the native mode.
     """
     coord._lp_ran_this_refresh = False
     try:
         steering = coord.entry.options.get(CONF_STEERING, DEFAULT_STEERING)
         if steering != STEERING_EMS_LP:
-            targets = coord.ems_live.select(steering, None, legacy, now)
+            targets = coord.ems_live.select(steering, None, now)
             apply_strategy(coord)
             coord._sync_fallback_issues(steering)
             return targets
@@ -60,7 +59,7 @@ async def live_targets(
             outcome = await coord.ems_shadow.async_run(coord, now, view)
         except Exception:
             _LOGGER.debug("live LP planner failed", exc_info=True)
-            targets = coord.ems_live.select(steering, None, legacy, now)
+            targets = coord.ems_live.select(steering, None, now)
             apply_strategy(coord, "native", "runner_error")
             coord._sync_fallback_issues(steering)
             return targets
@@ -72,7 +71,6 @@ async def live_targets(
         targets = coord.ems_live.select(
             steering,
             outcome,
-            legacy,
             now,
             reserve_floor_kwh=floor,
             previous=previous,
@@ -94,7 +92,7 @@ async def live_targets(
         return targets
     except Exception:
         _LOGGER.debug("live steering failed; native mode runs", exc_info=True)
-        return coord.ems_live.select(STEERING_EMS_LP, None, legacy, now)
+        return coord.ems_live.select(STEERING_EMS_LP, None, now)
 
 
 def sync_fallback_issues(coord: Any, steering: str) -> None:

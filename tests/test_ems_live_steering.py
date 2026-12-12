@@ -94,9 +94,9 @@ def _outcome(steps, status="ok") -> PlannerOutcome:
 CHARGING = _outcome([_step(0, 0.5), _step(1, 0.5), _step(2), _step(3, 0.4)])
 
 
-def _select(steering, outcome, legacy=LEGACY, selector=None, **kw):
+def _select(steering, outcome, selector=None, **kw):
     selector = selector or ems_runner.LiveSelector()
-    out = selector.select(steering, outcome, legacy, NOW, **kw)
+    out = selector.select(steering, outcome, NOW, **kw)
     return selector, out
 
 
@@ -230,7 +230,7 @@ def test_solver_rest_plan_publishes_no_dp_target():
 
 
 def test_no_legacy_plan_and_a_bad_lp_means_no_lp_steering():
-    selector, out = _select(STEERING_EMS_LP, _outcome([_step(0, 0.5)], "error"), ())
+    selector, out = _select(STEERING_EMS_LP, _outcome([_step(0, 0.5)], "error"))
     # Nothing to fall back on: the chain ends at the AlphaESS own mode.
     assert out == () and selector.source == "alphaess_own"
     assert selector.own_mode_active
@@ -256,7 +256,7 @@ def _coord(steering, outcome):
 
 def test_coordinator_hook_own_steering_does_not_even_plan():
     coord = _coord(STEERING_ALPHAESS_OWN, CHARGING)
-    out = asyncio.run(coord._async_live_targets(LEGACY, NOW, MagicMock()))
+    out = asyncio.run(coord._async_live_targets(NOW, MagicMock()))
     assert out == () and coord.ems_live.own_mode_active
     coord.ems_shadow.async_run.assert_not_called()
     assert coord._lp_ran_this_refresh is False
@@ -264,13 +264,13 @@ def test_coordinator_hook_own_steering_does_not_even_plan():
 
 def test_coordinator_hook_lp_and_failure_paths():
     coord = _coord(STEERING_EMS_LP, CHARGING)
-    out = asyncio.run(coord._async_live_targets(LEGACY, NOW, MagicMock()))
+    out = asyncio.run(coord._async_live_targets(NOW, MagicMock()))
     assert out != LEGACY and out[0]["plan_source"] == "lp"
     assert coord.ems_live.source == "lp" and coord._lp_ran_this_refresh is True
     assert out[0]["reserve_floor_kwh"] == 1.0
     # Exceptions anywhere (here: the config) hand over to the native mode.
     coord.config = None
-    out = asyncio.run(coord._async_live_targets(LEGACY, NOW, MagicMock()))
+    out = asyncio.run(coord._async_live_targets(NOW, MagicMock()))
     assert out == () and coord.ems_live.own_mode_active
 
 
@@ -400,7 +400,7 @@ IDLE = PlannerOutcome(plan=None, status="idle", solve_ms=0.0, trigger="x")
 
 def _at(selector, outcome, minutes, **kw):
     now = NOW + timedelta(minutes=minutes)
-    out = selector.select(STEERING_EMS_LP, outcome, LEGACY, now, **kw)
+    out = selector.select(STEERING_EMS_LP, outcome, now, **kw)
     return now, out
 
 
@@ -569,7 +569,7 @@ def _both_outcome(export_price: float = 1.0, soc0: float = 0.0) -> PlannerOutcom
 
 def _select_both(outcome, **kw):
     selector = ems_runner.LiveSelector()
-    out = selector.select(STEERING_EMS_LP, outcome, LEGACY, NOW, **kw)
+    out = selector.select(STEERING_EMS_LP, outcome, NOW, **kw)
     return selector, out
 
 
@@ -599,7 +599,6 @@ def test_target_revisions_are_stable_across_identical_refreshes():
         out = selector.select(
             STEERING_EMS_LP,
             outcome,
-            LEGACY,
             NOW,
             revision=execution_revision,
             previous=previous,

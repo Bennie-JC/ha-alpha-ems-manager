@@ -2721,7 +2721,6 @@ NG_FALLBACK_REASON_OPTIONS: Final = (
     "solver_failed",
     "solver_timeout",
     "inputs_missing",
-    "dp_unavailable",
     "not_configured",
     "stale_prices",
     "stale_pv_forecast",

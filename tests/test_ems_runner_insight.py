@@ -65,7 +65,7 @@ def _live_coordinator(steering: str, *, solver_available: bool = True):
 
 def _cycle(coord, now=NOW, view=None):
     view = view or _view()
-    asyncio.run(live_targets(coord, LEGACY, now, view))
+    asyncio.run(live_targets(coord, now, view))
 
 
 def test_before_any_run_the_insight_is_off_and_empty():
@@ -132,9 +132,7 @@ def test_raising_runner_keeps_plan_fields_and_updates_strategy():
         raise RuntimeError("planner broke")
 
     coord.ems_shadow = SimpleNamespace(async_run=broken)
-    targets = asyncio.run(
-        live_targets(coord, LEGACY, NOW + timedelta(minutes=15), _view())
-    )
+    targets = asyncio.run(live_targets(coord, NOW + timedelta(minutes=15), _view()))
     assert targets == ()
     after = coord.insight
     assert after.plan_net_cost_eur == before.plan_net_cost_eur

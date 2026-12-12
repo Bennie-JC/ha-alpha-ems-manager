@@ -505,7 +505,6 @@
           "solver_failed": "Solver failed",
           "solver_timeout": "Solver timed out",
           "inputs_missing": "Inputs missing",
-          "dp_unavailable": "Legacy plan unavailable",
           "not_configured": "Not configured",
           "stale_prices": "Stale prices",
           "stale_pv_forecast": "Stale PV forecast",

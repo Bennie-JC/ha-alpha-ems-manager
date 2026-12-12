@@ -1317,8 +1317,8 @@ async def live_coordinator(hass: HomeAssistant, config_data: dict):
     # These tests drive the execution layer with the plan the refresh publishes.
     # The LP is not available in them and the native-mode hand-over would admit
     # nothing, so the published targets pass through as they are.
-    async def published_targets(legacy, now, view, published_before=()):
-        return legacy
+    async def published_targets(now, view, published_before=()):
+        return coordinator.execution_targets
 
     coordinator._async_live_targets = published_targets
     return coordinator

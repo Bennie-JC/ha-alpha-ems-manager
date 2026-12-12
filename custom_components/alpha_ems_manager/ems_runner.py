@@ -92,7 +92,6 @@ from .ems.insight.accounting import (
     step_flow_from_dict,
     step_flow_to_dict,
 )
-from .ems.insight.comparison import Comparison
 from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metrics
 from .ems.insight.plan_execution import PlanExecutionTrace
 from .ems.insight.snapshot import build_snapshot
@@ -105,10 +104,6 @@ from .ems.planner.committed import (
     dedupe_samples,
 )
 from .ems.planner.compare import (
-    common_window,
-    compare_summaries,
-    comparison_for_insight,
-    summary_from_legacy_plan,
     summary_from_plan,
     window_summary,
 )
@@ -494,7 +489,6 @@ class RefreshView:
     forecast_tomorrow: Any
     pv_forecasts: Mapping[date, Any]
     price_forecasts: Mapping[date, Any]
-    economic: Any = None
     #: UTC quarter start -> market price (EUR/kWh) of the last 14 days.
     price_history: Mapping[datetime, float] = field(default_factory=dict)
 
@@ -637,30 +631,8 @@ def _quarter_floor(now: datetime) -> datetime:
     return now_utc - (now_utc - datetime(1970, 1, 1, tzinfo=UTC)) % _STEP
 
 
-def _dp_starts(view: RefreshView, desired: Any) -> list[datetime]:
-    """UTC start of every interval of the legacy DP plan."""
-    return [
-        interval_start_utc(view.today, e.index, view.tz)
-        if e.index < view.today_interval_count
-        else interval_start_utc(
-            view.tomorrow, e.index - view.today_interval_count, view.tz
-        )
-        for e in desired.intervals
-    ]
-
-
 def _finite(x: Any) -> bool:
     return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
-
-
-def _edge_value(economic: Any) -> float:
-    """The rate the DP valued terminal energy at (EUR/kWh), else 0.0."""
-    value = getattr(economic, "edge_value_eur_per_kwh", None)
-    if _finite(value):
-        return float(value)
-    terminal = getattr(getattr(economic, "desired", None), "terminal_value", None)
-    value = getattr(terminal, "edge_value_eur_per_kwh", None)
-    return float(value) if _finite(value) else 0.0
 
 
 def _modelled_roles(coordinator: Any, options: Mapping[str, Any]) -> frozenset[str]:
@@ -1394,11 +1366,8 @@ class ShadowRunner:
     last_reason: str | None = None
     #: Trigger of the last replan that actually ran (closed set, see loop.py).
     last_trigger: str | None = None
-    comparisons: deque[Comparison] = field(default_factory=lambda: deque(maxlen=96))
     #: Planned versus measured battery energy per closed quarter (96 = 24 h).
     plan_execution: PlanExecutionTrace = field(default_factory=PlanExecutionTrace)
-    #: ``no_dp_plan``, ``misaligned``, ``error`` or ``None``.
-    last_comparison_skip: str | None = None
     #: Why the last cycle had no EV (closed set, see ev_inputs.py) or ``None``.
     ev_reason: str | None = None
     #: Shadow record of the last cycle with EV planning on; ``None`` otherwise.
@@ -1485,12 +1454,6 @@ class ShadowRunner:
                 else STATUS_ERROR
             )
             self.timings.record(outcome.solve_ms, status)
-        if outcome.plan is not None:
-            try:
-                self._compare(inputs, outcome.plan, now, view)
-            except Exception:
-                _LOGGER.debug("DP versus LP comparison failed", exc_info=True)
-                self.last_comparison_skip = "error"
         if outcome.status == STATUS_OK and outcome.plan is not None:
             try:
                 self._record_committed(inputs, outcome.plan, now, view)
@@ -1555,7 +1518,7 @@ class ShadowRunner:
     ) -> None:
         """Set ``coordinator.insight`` from the LP plan; never raises.
 
-        The strategy fields follow the live selector's last choice (``dp``
+        The strategy fields follow the live selector's last choice (``native``
         until it chose otherwise). A run without a plan keeps the previous
         plan fields and only refreshes the totals.
         """
@@ -1653,21 +1616,7 @@ class ShadowRunner:
         starts a full-quarter step; for slot 1 the start is the LP projection.
         """
         problem = inputs.problem
-        economic = view.economic
-        dp = summary_from_legacy_plan(getattr(economic, "desired", None))
-        window: Any = None
-        if dp is not None and dp.soc_kwh:
-            window = common_window(
-                _dp_starts(view, economic.desired),
-                _quarter_floor(now),
-                len(dp.grid_import_kwh),
-                len(lp_plan.steps),
-                timedelta(hours=problem.step_h),
-            )
-        if isinstance(window, str) or window is None:
-            window = None
-            dp = None
-        k = window.lp_offset if window is not None else 1
+        k = 1
         b = problem.battery
         band = b.bands[0]
         committed = CommittedInputs(
@@ -1686,11 +1635,11 @@ class ShadowRunner:
             eta_charge=band.eta_charge,
             eta_discharge=band.eta_discharge,
             soc_start_kwh=problem.soc0_kwh if k == 0 else lp_plan.steps[k - 1].soc_kwh,
-            soc_value_eur_per_kwh=_edge_value(economic),
+            soc_value_eur_per_kwh=lp_plan.steps[k].stored_energy_value_eur_kwh,
         )
         new = committed_steps(
             committed,
-            dp=window_summary(dp, window.dp_offset, 1) if window is not None else None,
+            dp=None,
             lp=window_summary(summary_from_plan(lp_plan), k, 1),
             sequence=self._sequence + 1,
         )
@@ -1829,51 +1778,6 @@ class ShadowRunner:
             fallback_problem=fallback,
         )
 
-    def _compare(
-        self, inputs: Any, lp_plan: Any, now: datetime, view: RefreshView
-    ) -> None:
-        """Append one DP-versus-LP record on the common window, or set a skip."""
-        economic = view.economic
-        desired = getattr(economic, "desired", None)
-        dp = summary_from_legacy_plan(desired)
-        if dp is None:
-            self.last_comparison_skip = "no_dp_plan"
-            return
-        problem = inputs.problem
-        starts = _dp_starts(view, desired)
-        window = common_window(
-            starts,
-            _quarter_floor(now),
-            len(dp.grid_import_kwh),
-            len(lp_plan.steps),
-            timedelta(hours=problem.step_h),
-        )
-        if isinstance(window, str):
-            self.last_comparison_skip = window
-            return
-        k, n = window.lp_offset, window.n
-        dp_w = window_summary(dp, window.dp_offset, n)
-        lp_w = window_summary(summary_from_plan(lp_plan), k, n)
-        v = _edge_value(economic)
-        record = compare_summaries(
-            dp_w,
-            lp_w,
-            problem.import_price[k : k + n],
-            problem.export_price[k : k + n],
-            v,
-        )
-        comparison = comparison_for_insight(record, v)
-        self.comparisons.append(comparison)
-        self.last_comparison_skip = None
-        _LOGGER.info(
-            "EMS shadow DP vs LP: steps=%d delta_eur=%.4f dp_net_eur=%.4f "
-            "lp_net_eur=%.4f",
-            n,
-            comparison.delta_eur,
-            comparison.a_net_eur,
-            comparison.b_net_eur,
-        )
-
     def diagnostics(self) -> dict[str, Any] | None:
         """Numbers and closed-enum strings only; ``None`` before any run."""
         outcome = self.last_outcome
@@ -1884,19 +1788,6 @@ class ShadowRunner:
             "last_status": outcome.status,
             "last_trigger": self.last_trigger,
             "last_input_reason": self.last_reason,
-            "last_comparison_skip": self.last_comparison_skip,
-            "comparisons": [
-                {
-                    "dp_net_eur": c.a_net_eur,
-                    "lp_net_eur": c.b_net_eur,
-                    "delta_eur": c.delta_eur,
-                    "dp_end_soc_kwh": c.a_end_soc_kwh,
-                    "lp_end_soc_kwh": c.b_end_soc_kwh,
-                    "soc_price_eur_kwh": c.soc_price_eur_kwh,
-                    "label": c.label,
-                }
-                for c in self.comparisons
-            ],
             "plan_execution": self.plan_execution.summary(),
         }
 
@@ -2117,12 +2008,8 @@ def lp_export_target(
     }
 
 
-#: Healthy cycles (LP or DP steering) before a fallback repair issue is deleted.
+#: Healthy cycles of LP steering before a fallback repair issue is deleted.
 NOTICE_CLEAR_CYCLES = 3
-#: Consecutive cycles ``dp_unavailable`` must last before its issue is raised.
-#: The first refresh after a start has no outcome yet and must not alarm.
-DP_GRACE_CYCLES = 3
-DP_UNAVAILABLE_REASON = "dp_unavailable"
 SOURCE_OWN = "alphaess_own"
 
 
@@ -2130,37 +2017,28 @@ class FallbackNotices:
     """Pure bookkeeping for the fallback repair issues (data in, data out).
 
     ``update`` returns the reasons to raise and the reasons to delete. A reason is
-    raised once however many cycles it lasts (``dp_unavailable`` only after
-    ``DP_GRACE_CYCLES`` consecutive cycles) and all are deleted after the LP or
-    the DP has steered for ``NOTICE_CLEAR_CYCLES`` consecutive cycles.
+    raised once however many cycles it lasts and all are deleted after the LP has
+    steered for ``NOTICE_CLEAR_CYCLES`` consecutive cycles.
     """
 
     def __init__(self) -> None:
         self.raised: set[str] = set()
         self._lp_cycles = 0
-        self._dp_cycles = 0
 
     def update(
         self,
         own_mode: bool,
         reason: str | None,
         lp_steering: bool,
-        dp_steering: bool = False,
     ) -> tuple[tuple[str, ...], tuple[str, ...]]:
         create: tuple[str, ...] = ()
         delete: tuple[str, ...] = ()
-        if own_mode and reason == DP_UNAVAILABLE_REASON:
-            self._dp_cycles += 1
-        else:
-            self._dp_cycles = 0
         if own_mode and reason:
             self._lp_cycles = 0
-            if reason not in self.raised and (
-                reason != DP_UNAVAILABLE_REASON or self._dp_cycles >= DP_GRACE_CYCLES
-            ):
+            if reason not in self.raised:
                 self.raised.add(reason)
                 create = (reason,)
-        elif lp_steering or dp_steering:
+        elif lp_steering:
             self._lp_cycles += 1
             if self._lp_cycles >= NOTICE_CLEAR_CYCLES and self.raised:
                 delete = tuple(sorted(self.raised))
@@ -2220,7 +2098,6 @@ class LiveSelector:
         self,
         steering: object,
         outcome: PlannerOutcome | None,
-        legacy: tuple[dict[str, Any], ...],
         now: datetime,
         reserve_floor_kwh: float = 0.0,
         previous: Mapping[Any, dict[str, Any]] | None = None,
@@ -2233,7 +2110,6 @@ class LiveSelector:
             return self._select(
                 steering,
                 outcome,
-                legacy,
                 now,
                 reserve_floor_kwh,
                 previous,
@@ -2264,7 +2140,6 @@ class LiveSelector:
         self,
         steering: object,
         outcome: PlannerOutcome | None,
-        legacy: tuple[dict[str, Any], ...],
         now: datetime,
         reserve_floor_kwh: float = 0.0,
         previous: Mapping[Any, dict[str, Any]] | None = None,
@@ -2274,8 +2149,7 @@ class LiveSelector:
     ) -> tuple[dict[str, Any], ...]:
         """Return the targets to publish; none, in own mode, on any doubt.
 
-        ``legacy`` stays in the signature (P-373 removes it) but is never
-        returned: when the LP cannot steer, the native AlphaESS mode runs.
+        When the LP cannot steer, the native AlphaESS mode runs.
         """
         self.source, self.reason, self.chosen = SOURCE_OWN, None, SOURCE_OWN
         self.own_mode_active = False

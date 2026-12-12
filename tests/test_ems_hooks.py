@@ -213,9 +213,9 @@ async def test_refresh_hook_fires_exactly_once_per_refresh(
     register_refresh(coordinator.ems_hooks, lambda c, v: seen.append((c, v)))
     shadow = AsyncMock(return_value=None)
 
-    async def live(legacy: Any, now: Any, view: Any, before: Any = ()) -> Any:
+    async def live(now: Any, view: Any, before: Any = ()) -> Any:
         coordinator._lp_ran_this_refresh = lp_ran
-        return legacy
+        return coordinator.execution_targets
 
     with (
         patch.object(coordinator, "_async_run_shadow", shadow),
