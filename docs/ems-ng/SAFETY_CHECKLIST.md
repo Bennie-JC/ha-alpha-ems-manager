@@ -68,8 +68,8 @@ solcast_source.py::read_forecast::async_call service read-only query action with
 storage_migration.py::_async_save_marker::async_save storage writes the migration marker document; passive, no caller at runtime
 storage_migration.py::_async_save_target::async_save storage writes one migration target document (month partition, net-return daily, runtime, learned carry-over) whole and atomically; passive, no caller at runtime
 storage.py::LearningStore.async_remove::async_remove storage method sharing the name; deletes our own store on entry removal
-storage.py::LearningStore.async_save_now::async_save storage immediate write of our own learning store
-storage.py::LearningStore.schedule_save::async_delay_save storage delayed write of our own learning store
+storage.py::LearningStore.async_save_now::async_save storage immediate write of our own learning store (also serves the internal compat write)
+storage.py::LearningStore.schedule_save::async_delay_save storage delayed write of our own learning store (also serves the internal compat write)
 weather_source.py::_get_forecasts::async_call service read-only query action with return_response; no state change; only the weather domain and get_forecasts
 -->
 
