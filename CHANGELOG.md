@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+> Note: installation figures in the entries below (battery size, floor, power, derived
+> energies) are neutral example values, recomputed where the arithmetic still applies.
+
 ## [1.0.0-beta.59] - 2026-12-11
 
 **EMS Next Generation.** This release brings an LP-based planner next to the legacy
@@ -254,10 +257,10 @@ assumed.
 
 ## [1.0.0-beta.56] - 2026-09-10
 
-**Three things the reference installation reported wrongly, and one bound it could
+**Three things the example installation reported wrongly, and one bound it could
 not reach.**
 
-Validated against a live export soak on the reference installation before release: a
+Validated against a live export soak on the example installation before release: a
 9.10 kWh export objective realised 8.401 kWh at the meter against 9.226 kWh measured out
 of the pack, closing `partial` with reason `window_ended`. The ~0.70 kWh shortfall on
 that campaign is accepted for this release and is not addressed here.
@@ -269,10 +272,10 @@ objective. No storage change, no migration, no sealing change, no new entity.
 ## A charge that filled the battery, filed as an abandoned one
 
 The 2026-09-10 charge campaign ran from 09:00 to its own planned end at 16:30, took
-15.648 kWh into a 21.6 kWh pack, and finished at 100 %. The logbook recorded:
+7.2 kWh into a 10.0 kWh pack, and finished at 100 %. The logbook recorded:
 
 ```
-Campagne geannuleerd —> 14.22 kWh / 15.63 kWh        (canceled / plan_replaced)
+Campagne geannuleerd —> 6.54 kWh / 7.19 kWh        (canceled / plan_replaced)
 ```
 
 Every figure in that line is correct. The sentence is wrong three times over, and the
@@ -314,13 +317,13 @@ row's **uncapped** allowance while its realised figure sums `min(measured, allow
 *is* the absorbed production, by construction:
 
 ```
-14.217  objective        (credited against the plan)
-+ 1.431  free sun beyond the row allowances
-= 15.648  battery_measured_total_kwh
+6.54   objective        (credited against the plan)
++ 0.66   free sun beyond the row allowances
+= 7.20   battery_measured_total_kwh
 ```
 
-against a 1.4133 kWh "shortfall". The two agree to 0.018 kWh. The success tolerance was
-0.7815 kWh, so this campaign could never have been recorded as a success -- and that is
+against a 0.6423 kWh "shortfall". The two agree to 0.018 kWh. The success tolerance was
+0.36 kWh, so this campaign could never have been recorded as a success -- and that is
 a fact about the two definitions, not about the inverter.
 
 `battery_measured_total_kwh`, `absorbed_extra_kwh`, `battery_full_at_close` and
@@ -383,7 +386,7 @@ protects room for forecast production.
 It is not, and the audit is arithmetic. `edge_creditable_energy_kwh` caps how much
 terminal inventory may be *valued* at `ceiling - forecast_surplus`, inside the
 objective's cost term, and on that refresh it was live and binding at
-`21.6 - 3.2 = 18.4` -- exactly the `edge_creditable_kwh` in the dump. Beside it, every
+`10.0 - 1.5 = 8.5` -- exactly the `edge_creditable_kwh` in the dump. Beside it, every
 absorbed kilowatt-hour is charged its own foregone export revenue per interval, a full
 pack loses the absorption move outright, and the backward pass sees that from the
 afternoon. Filling to 100 % was the right answer: net demand was positive from 16:45
@@ -419,9 +422,9 @@ planning error.
 
 `retain_until_dc_kwh` walks the value curve in whole lattice buckets and returns the
 level at the top of the last paying step. The lattice is sized `ceil(ceiling / bucket)`,
-so its top level sits up to one bucket above the pack -- and the reference installation
-published **21.61 kWh** as an authorisation bound for a 21.6 kWh battery. Same error
-class as the export floor that once read 23.09 kWh on this pack and was interpreted as
+so its top level sits up to one bucket above the pack -- and the example installation
+published **10.01 kWh** as an authorisation bound for a 10.0 kWh battery. Same error
+class as the export floor that once read 10.7 kWh on this pack and was interpreted as
 "never export".
 
 No dispatch was ever endangered: Stage B has always taken `min(until, ceiling)` before
@@ -624,7 +627,7 @@ installation whose sealed days all predate its purchase -- and routed the payloa
 the one branch that omitted the refusals. `unsealed_day_reasons` is reachable through
 `_roi_provenance` alone, which was spread into the available branch alone. So the
 release that added the explanation and the release that needed it cancelled out, and
-on the reference installation the answer existed, was recomputed every refresh, and
+on the example installation the answer existed, was recomputed every refresh, and
 could not be read from the entity or the diagnostics download.
 
 Same argument beta.52 wrote twice for the three figures beside it: published even
@@ -1140,7 +1143,7 @@ nothing.
 
 ### Live validation pending
 
-The audit is **not yet hardware-validated**, and the reference installation has not
+The audit is **not yet hardware-validated**, and the example installation has not
 configured a counter entity -- which is expected, and works honestly as
 `counter_status: not_configured`. The next live export day should provide, over at
 least two export arms:
@@ -1437,7 +1440,7 @@ touched, and the diff contains no line naming any of them.
 
 The `campaign_id` churn documented above is real and remains **deferred**. It is masked
 by the frozen-schedule clause of `_campaign_row_is_final` for a campaign inside one
-admitted plan, which covers both shapes on the reference installation today.
+admitted plan, which covers both shapes on the example installation today.
 
 ### Verification
 
@@ -1575,7 +1578,7 @@ The outcome depended on something with nothing to do with the plant: a row **wit
 successor recorded zero, and a row that ended with nothing after it recorded the truth,
 because that path returns early and never resets.
 
-Measured on the reference installation, 2026-09-05. The 20:15–20:30 export row filed
+Measured on the example installation, 2026-09-05. The 20:15–20:30 export row filed
 `realized_grid_kwh: 0.0` with a 100 % shortfall while the physical decision ring held
 `grid_realized_kwh: 0.494` for that same row twenty-three seconds before it ended. All
 nine completed rows of that capture split exactly along "has a successor", across two
@@ -1812,10 +1815,10 @@ No beta.42 code has run on hardware. This is a prerelease for live validation.
 ## [1.0.0-beta.41] - 2026-09-04
 
 **The optimiser could not value stored energy above the export rate, so it stopped
-buying entirely.** On 2026-09-03 at 20:45, live on `beta.40`, the reference
-installation held 9.936 kWh in a 21.6 kWh pack against a 4.32 kWh floor, tomorrow's
-day-ahead prices were fully published, tomorrow forecast 7.79 kWh of production
-against 21.65 kWh of load, and the pack reached the floor at 02:45 and could not
+buying entirely.** On 2026-09-03 at 20:45, live on `beta.40`, the example
+installation held 4.6 kWh in a 10.0 kWh pack against a 2.0 kWh floor, tomorrow's
+day-ahead prices were fully published, tomorrow forecast 3.6 kWh of production
+against 10.1 kWh of load, and the pack reached the floor at 02:45 and could not
 refill itself. Stage A returned `runs: []`, `run_count: 0`,
 `reason_code: no_material_economic_action`.
 
@@ -1837,8 +1840,8 @@ The recursion measured the hard floor, the reserve, reachability, the terminal
 credit, the worth of storage and the export permission against the **lattice
 level** -- the addressable state -- while the forward reconstruction subtracted
 household self-consumption **afterwards**. Two representations of one physical
-quantity, and on the live horizon they were 5.4 kWh apart: the optimiser believed
-it held 9.75 kWh where the pack held 4.32, published `battery_discharge_ac_kwh:
+quantity, and on the live horizon they were 2.5 kWh apart: the optimiser believed
+it held 4.5 kWh where the pack held 2.0, published `battery_discharge_ac_kwh:
 5.15` alongside `battery_throughput_kwh: 0.0`, and paid a terminal credit on
 energy the household had already eaten. Holding cost nothing *and* depleted
 nothing, which is an unbounded free-energy source, and the same kilowatt-hour
@@ -2003,7 +2006,7 @@ what makes the pair one model rather than two accounts.
 `reserve_floor_kwh` is documented as "Stage-A physical limits Stage B must honour,
 frozen with the schedule". It was filled from the **autonomy** projection -- the
 counterfactual that asks what the pack would need if the grid vanished, which read
-21.93 kWh against a 21.6 kWh pack on the live horizon. It now carries
+10.3 kWh against a 10.0 kWh pack on the live horizon. It now carries
 `horizon.planning_reserve_kwh`, the enforced reachability curve the recursion
 actually obeyed, still floored at the hard floor.
 
@@ -2030,7 +2033,7 @@ claims parse identically.
 * **`terminal_bucket` is not raised by the drain.** On a no-production horizon that
   collapses to "end no lower than you are now", which is exactly what beta.18
   removed after measuring it selling nothing into a 1.20 EUR/kWh peak and buying
-  4.74 kWh at peak prices.
+  2.2 kWh at peak prices.
 * **`CLAIM_SCHEMA_VERSION` is still written and never read.** Validation is by
   parsing, which is the right design; the constant's docstring overstates what it
   does and is now the only thing that says so.
@@ -2081,7 +2084,7 @@ provably equivalent, each with the reason recorded beside it.
 ## [1.0.0-beta.40] - 2026-09-03
 
 **Free production stopped going to the meter while the pack had room for it.** On
-2026-09-03 at 12:14, mid-campaign and working exactly as designed, the reference
+2026-09-03 at 12:14, mid-campaign and working exactly as designed, the example
 installation had PV at 3.309 kW against a 0.792 kW house -- 2.517 kW of surplus --
 with 12.61 kWh of pack headroom, `lifecycle.state: executing`, `ownership: owned`,
 25 of 25 safety checks passing, and **8.527 kWh of grid authorisation still unspent
@@ -2329,8 +2332,8 @@ campaign still files `partial`, never `canceled`.
 ### Fixed: two plan endpoints, one name
 
 The `beta.39` diagnostic carried three figures that could not all describe one
-trajectory: a configured hard floor of **4.32 kWh**, an economic-plan
-`end_energy_dc_kwh` of **3.51 kWh** *below* it, a terminal energy of **4.74 kWh**
+trajectory: a configured hard floor of **2.0 kWh**, an economic-plan
+`end_energy_dc_kwh` of **1.6 kWh** *below* it, a terminal energy of **2.2 kWh**
 *above* it, and `violation_kwh` of **0.00**.
 
 They describe two different quantities, and only one is a decision.
@@ -2343,7 +2346,7 @@ discharge against a 0.264 kWh bucket is not representable, which the reserve
 block has recorded as deferred since `beta.31`.
 
 `edge_energy_kwh` is the **decided lattice state**, and it is now proven to equal
-the lattice walk's endpoint exactly in all seven horizon shapes. So 4.74 kWh was
+the lattice walk's endpoint exactly in all seven horizon shapes. So 2.2 kWh was
 the real planned endpoint all along, comfortably above the floor, and the
 violation of 0.00 was correct — violations are evaluated on the decided state,
 which never went below the reserve.
@@ -2353,7 +2356,7 @@ by argument.** Across 250 solves spanning five horizon shapes, ten starting
 energies and five price/production variants, the decided trajectory **never
 discharges below the configured hard floor and never below where it started**.
 The deepest level that appears anywhere is the *seed* — `bucket_at_or_below`
-models a measured 4.32 kWh as 4.2164 kWh, one bucket down, which is the
+models a measured 2.0 kWh as 1.8964 kWh, one bucket down, which is the
 conservative direction for an amount you have — and the plan then holds there
 rather than digging deeper. The only shapes whose decided state sits under the
 floor are the ones that *start* under it, at 0.3 and 1.2 kWh, and each reports a
@@ -2365,7 +2368,7 @@ basis named from a closed vocabulary —
 `planned_end_energy_dc_kwh` and `planned_end_energy_basis: decided_lattice_state`
 — with a rule stating that the projection is not an executable target and that
 Stage B executes the quarter schedule. The counterfactual `capability` plan, where
-the live 3.51 was read, carries the same distinction.
+the live 1.6 was read, carries the same distinction.
 
 ### Deliberately not changed
 
@@ -3431,7 +3434,7 @@ plan moved. Only the campaign's own terminal can close it, which is what makes
 
 `Economic Action` asked Stage A what was happening now. Stage A structurally cannot
 answer: its head is the *next* interval and never the one in progress, so a real
-owned 10 kW export read `idle`. It now reads the execution surface — the intent of
+owned 5 kW export read `idle`. It now reads the execution surface — the intent of
 the admitted open row, whether it is owned, under which mode, for which campaign —
 and its attributes describe the same execution its state does. In **Shadow** it
 shows the intent that *would* execute, marked `owned: false`: a mode that exists to
@@ -3581,7 +3584,7 @@ software-proved and hardware-unproved.
 ## [1.0.0-beta.34] - 2026-08-29
 
 **The release that read its own diagnostics.** `beta.33` ran a full supervised
-*Live* day on the reference installation, and two diagnostics captures from that
+*Live* day on the example installation, and two diagnostics captures from that
 day — 13:55:46 and 14:01:55 — are the evidence for everything below. The campaign
 machinery worked on hardware. Eleven distinct defects surfaced across four layers,
 one of them a control-safety defect and one an economic frame error that produced
@@ -3608,7 +3611,7 @@ offset is 75, the published figure was **132**. A 33-hour protection window
 instead of a 19-hour one.
 
 The floor that window produces was then never clamped to the battery's capacity.
-The live installation published **`export_floor_dc_kwh: 23.09` on a 21.6 kWh
+The live installation published **`export_floor_dc_kwh: 10.7` on a 10.0 kWh
 pack**, and the solver applies that as a hard test against `energies[move.target]`
 whose maximum *is* the ceiling. Every caused export was forbidden at every
 interval for every reachable bucket. `export_free` read `[false] × 12`: not a
@@ -3635,7 +3638,7 @@ today. Both are asserted.
 ### Fixed: a dispatch was armed that ownership could never prove was ours
 
 At 13:30:07 on 2026-08-29 the integration armed a full Mode 2 dispatch — marker
-on, mode 2, −10 kW, duration 20 — and wrote **no causal claim**. Every
+on, mode 2, −5 kW, duration 20 — and wrote **no causal claim**. Every
 sixty-second tick from 13:31 to 13:44 then read `ownership_not_owned` and declined
 to write, correctly: an unproven dispatch must never be touched. The pack charged
 3.14 kWh nobody had authorised and the vendor dead-man ended it at 13:50:28.
@@ -3659,7 +3662,7 @@ keyed on. A restart mid-campaign adopted a run whose campaign was gone.
 
 ### Fixed: a successful charge was recorded as a failure
 
-The reference installation performed a Safety Buy that delivered **1.063 kWh
+The example installation performed a Safety Buy that delivered **1.063 kWh
 against 1.11 planned** — 4.3 % short, quarter expired normally — and Home
 Assistant recorded:
 
@@ -3762,7 +3765,7 @@ survival window has two branches, and it falls through from "protect until the
 next refill" to "protect until the end of the horizon" the moment the plan stops
 intending a refill. That is what happened when the morning's buy campaign
 completed with tomorrow's prices not yet published, and the floor jumps from
-4.32 kWh to 15.46.
+2.0 kWh to 7.2.
 
 **The flip is not what cost the money.** At the live stored energy the protection
 withheld 0.56 kWh and cost **€0.136**. The remaining ~€0.78 is the cheap-buy
@@ -3898,7 +3901,7 @@ plan, and seven of the eight campaign tests fail against released `beta.32`.
 ### Fixed: a minimum state of charge at or above 50 % produced no plan at all
 
 `build_physics_table` calibrated the charge and discharge ratios by probing the
-pack at a hardcoded 50 % state of charge. On the reference installation that is a
+pack at a hardcoded 50 % state of charge. On the example installation that is a
 fine probe. With a configured floor at or above 50 % the probe state *is* the
 floor, the clamp reduces the discharge reading to zero, and the function returns
 `None` — taking the entire optimiser with it, silently, with no diagnostics reason.
@@ -4029,7 +4032,7 @@ inverter. This list is the honest state of the release, not a disclaimer.
   advance, every frozen objective, every immutability refusal and every campaign
   terminal runs for the first time on this release.
 - **A multi-quarter export across a `serve_load` gap is not hardware-validated.**
-  Live `net_export` itself has been performed on the reference installation; a sale
+  Live `net_export` itself has been performed on the example installation; a sale
   held open as one campaign across a quarter where the house takes everything the
   pack gives it has been tested and not yet observed.
 - **A minimum state of charge at or above 50 % is software-tested only.** The
@@ -4257,7 +4260,7 @@ different powers, and only physical reachability carries the first.
   economically attractive intervals via a boolean mask; it was **withdrawn**, because
   even as a boolean a price-derived mask makes the lexicographic physical reserve
   depend on economics. The physical curve therefore stays flat at `floor + margin` on
-  this installation, and that is correct physics — with a 10 kW connection the grid
+  this installation, and that is correct physics — with a 5 kW connection the grid
   genuinely can refill the pack next quarter. The defect was never the flatness; it
   was using that flat line as the only protection for a discretionary export.
 - **Self-consumption is never gated**, so the pack can always reach its floor feeding
@@ -4352,10 +4355,10 @@ price, no charge term. Future *sun* was credited 7.3 kWh of replenishment; the f
 *grid* was not representable at all — and the grid is the more reliable and more
 controllable of the two.
 
-Measured on the live installation at 12:00 on 2026-08-28: `required_reserve_kwh` 15.8
-(**73.1 % SoC**) against a 4.32 kWh floor, `margin_to_reserve_kwh` 0.36 out of 11.84
-kWh usable — **96.9 % of the discretionary pack immobilised**. The curve peaked at
-17.18 kWh at 16:45, above the 16.157 kWh actually stored, so a violation was
+Measured on the live installation at 12:00 on 2026-08-28: `required_reserve_kwh` 7.31
+(**73.1 % SoC**) against a 2.0 kWh floor, `margin_to_reserve_kwh` 0.17 out of 8.0
+kWh usable — **66.4 % of the discretionary pack immobilised**. The curve peaked at
+8.2 kWh at 16:45, above the 7.48 kWh actually stored, so a violation was
 unavoidable; violations outrank cost lexicographically, so the solver had to buy at
 any price. It bought 1.94 kWh at 0.244–0.258 €/kWh and exported the surplus at
 0.158–0.212 €/kWh in the same twelve hours. The relaxed re-solve the code already
@@ -5756,7 +5759,7 @@ still required before any Live commissioning is considered.
   This exists because a window and a total cannot distinguish "the campaign spans
   thirteen quarters" from "energy is spread across thirteen quarters", and those
   are different plans. On a real shape the answer was two quarters buying at
-  10 kW inside eleven quarters of free production absorption, reported as one
+  5 kW inside eleven quarters of free production absorption, reported as one
   campaign averaging 3.50 kW.
 
   Bounded to a shared budget of forty-eight rows across at most eight runs — a
@@ -5910,7 +5913,7 @@ carries it.
 - **A command can no longer name a power the inverter cannot hold.** With no
   headroom cap in force, a run late in its window asks for
   `remaining / remaining_hours`, which grows without bound; a real campaign
-  reached 21.68 kW against a 20 kW register. Unclamped, the safety gate refused
+  reached 5.2 kW against a 5 kW register. Unclamped, the safety gate refused
   the command outright -- so a late charge did not run at the maximum, it did not
   run at all.
 
@@ -6414,18 +6417,18 @@ inverter.
 
 ### Changed
 
-- **The battery can reach its configured power.** A quarter-hour at 10 kW is
-  2.3717 kWh at the pack, which is 9.487 of beta.16's 0.25 kWh state-space
-  buckets — so nine buckets were reachable, ten needed 10.54 kW, and **the top
+- **The battery can reach its configured power.** A quarter-hour at 5 kW is
+  1.1859 kWh at the pack, which is 4.744 of beta.16's 0.25 kWh state-space
+  buckets — so four buckets were reachable, five needed 5.27 kW, and **the top
   5.13 % of the inverter was unusable in both directions**. It is now reachable
-  exactly: 10.0000 kW charging and discharging.
+  exactly: 5.0000 kW charging and discharging.
 
   The fix is a *rounding* of the bucket rather than a refinement of it — divide a
   maximum-power quarter into a whole number of buckets — and that distinction is
   why it is affordable. beta.16 costed the refinement (0.25 → 0.10 kWh: reaches
-  only 9.87 kW and takes 461 ms instead of 80 ms) and rejected it correctly, then
-  drew the wrong conclusion. Rounding costs nothing: the reference installation
-  now solves on **84 states instead of 88**, slightly faster, and because the
+  only 4.64 kW and takes 461 ms instead of 80 ms) and rejected it correctly, then
+  drew the wrong conclusion. Rounding costs nothing: the example installation
+  now solves on **40 states instead of 42**, slightly faster, and because the
   bucket is still constant within a solve every surviving move is still exactly
   linear — the invariant the whole pricing table rests on is untouched.
 
@@ -6446,7 +6449,7 @@ inverter.
   **Expect a small discontinuity in your history across this upgrade.** Where the
   lattice changed, economic energies and euro figures are quantised on a slightly
   different grid, so a plan from before and a plan from after can differ by up to
-  one bucket — about 0.26 kWh on the reference installation — for no reason other
+  one bucket — about 0.26 kWh on the example installation — for no reason other
   than the grid. Stored documents are **not** rewritten to hide it: the bucket has
   always been recorded, and beta.17 records the rule and both directional peaks
   beside it, so a figure can be interpreted in the terms it was computed under.
@@ -6718,9 +6721,9 @@ unchanged**; what it costs is now measured and published instead.
   synthetic shape.
 
 - **`max_representable_power_kw` in the solver diagnostics.** Roughly five per cent
-  of nameplate peak power is unreachable in both directions: a 10 kW charge for a
-  quarter is 2.3717 kWh DC, which is 9.487 state-space buckets. Nine buckets need
-  9.487 kW and are reachable; ten need 10.54 kW, which the clamp reduces, so the
+  of nameplate peak power is unreachable in both directions: a 5 kW charge for a
+  quarter is 1.1859 kWh DC, which is 4.744 state-space buckets. Four buckets need
+  4.216 kW and are reachable; five need 5.27 kW, which the clamp reduces, so the
   move is correctly discarded.
 
   Quantisation, not a clamp fault and not a configured limit. Published so it is
@@ -7283,12 +7286,12 @@ selling, or a safety buy — is Phase 8, and none of it is in this release.
   superseded rather than quietly replaced, because without it the requirement
   degenerates to *all* remaining net demand to the end of the forecast: a figure
   that grows when the forecast horizon lengthens, and therefore a property of the
-  forecast rather than of the battery. On the reference installation that
+  forecast rather than of the battery. On the example installation that
   degenerate figure is 21.3 kWh against a 22 kWh pack, on a sunny August day with
   30 kWh of production forecast.
 
   `pv_absorption.modelled` is recorded beside the requirement and read by nothing.
-  On the reference installation it flipped from true to false inside fifteen
+  On the example installation it flipped from true to false inside fifteen
   minutes because a dispatch began, while both forecasts stood still — so a
   requirement that consulted it would have jumped for no physical reason, and an
   earlier belief would not be reproducible.
@@ -7353,7 +7356,7 @@ selling, or a safety buy — is Phase 8, and none of it is in this release.
 
 - **The requirement is a point estimate with no margin for forecast error.**
   `ForecastUncertainty` exists and stays deliberately unread — widening a plan by
-  measured error is Phase 9. On the reference installation the measured load bias
+  measured error is Phase 9. On the example installation the measured load bias
   is currently *negative*, meaning the model under-predicts, so the requirement may
   be biased low. The figure and the diagnostics both say so.
 
@@ -8272,7 +8275,7 @@ remove-and-re-add is required.
 - **A PV sensor resting at 0 W overnight blocked the energy-balance check for
   the whole night.** The AlphaESS PV template stops republishing while
   generation is zero, so its report age reached three hours and every sample was
-  skipped as `stale_source` -- 185 of 189 skips on the reference installation,
+  skipped as `stale_source` -- 185 of 189 skips on the example installation,
   while the identity being blocked closed to within 1 W. A PV source whose
   current value is *exactly* zero now takes no part in the timing comparison,
   because the term it contributes to the identity is exactly zero however old
@@ -8495,7 +8498,7 @@ was wrong was how they were *reported*.
   holding the comparison back.
 - `worst_excess_sample` retains the largest overshoot of an allowance rather than
   the largest residual, because a residual is only meaningful against the
-  allowance it broke: 300 W is healthy at 10 kW and a fault at 300 W.
+  allowance it broke: 300 W is healthy at 5 kW and a fault at 300 W.
 
 ### Unchanged, and intentional
 
