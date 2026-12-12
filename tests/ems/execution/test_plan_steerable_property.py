@@ -13,9 +13,8 @@ hold/native row, and that ``check_plan`` reports no errors.
 from __future__ import annotations
 
 import random
+from dataclasses import replace
 from datetime import UTC, datetime
-
-import pytest
 
 from custom_components.alpha_ems_manager.battery import (
     BatteryRequest,
@@ -38,6 +37,9 @@ from custom_components.alpha_ems_manager.ems.execution.translate import (
     plan_to_quarter_rows,
 )
 from custom_components.alpha_ems_manager.ems.optimizer import Problem, solve_plan
+from custom_components.alpha_ems_manager.ems.optimizer.hold_rounding import (
+    round_to_hold,
+)
 from custom_components.alpha_ems_manager.ems.optimizer.result import PlanResult
 from custom_components.alpha_ems_manager.simulation import (
     ControlRow,
@@ -112,12 +114,25 @@ def _simulate(rows: tuple[RowSpec, ...], soc0_kwh: float):
     return simulate_commands(state, control_rows, ControlSimConfig(CAP, latency_s=0.0))
 
 
-def plan_steerability_problems(plan: PlanResult, soc0_kwh: float) -> list[str]:
-    """Every reason ``plan`` is not steerable; empty when it is."""
+def plan_steerability_problems(
+    plan: PlanResult, soc0_kwh: float, soc_slack_kwh: float = 0.0
+) -> list[str]:
+    """Every reason ``plan`` is not steerable; empty when it is.
+
+    ``soc_slack_kwh`` widens the SoC window: rounding a sub-minimum quarter to
+    hold moves the SoC by less than the controllable minimum (documented in
+    ``hold_rounding``), and that is the accepted cost of the rounding.
+    """
     problems: list[str] = []
+    limits = CAP.plan_limits()
+    limits = replace(
+        limits,
+        soc_min_kwh=limits.soc_min_kwh - soc_slack_kwh,
+        soc_max_kwh=limits.soc_max_kwh + soc_slack_kwh,
+    )
     errors = [
         v
-        for v in check_plan(plan, CAP.plan_limits(), [0.0] * len(plan.steps), STEP_H)
+        for v in check_plan(plan, limits, [0.0] * len(plan.steps), STEP_H)
         if v.severity == "error"
     ]
     problems += [f"check_plan: {v}" for v in errors]
@@ -163,18 +178,24 @@ def test_steerable_plan_passes_the_helper() -> None:
     assert plan_steerability_problems(plan, soc0) == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "LP capability bounds part B (#602) is not merged: small actions "
-        "below the minimum command are still planned"
-    ),
-)
 def test_every_lp_quarter_is_steerable() -> None:
     rng = random.Random(SEED)
     failures: list[str] = []
     for case in range(CASES):
         problem, soc0 = _scenario(rng)
-        found = plan_steerability_problems(solve_plan(problem), soc0)
+        plan, held = round_to_hold(solve_plan(problem), CAP, problem)
+        slack = len(held) * CAP.min_controllable_quarter_kwh
+        found = plan_steerability_problems(plan, soc0, slack)
         failures += [f"case {case}: {p}" for p in found]
     assert not failures, "\n".join(failures[:10])
+
+
+def test_unrounded_lp_plan_is_not_always_steerable() -> None:
+    """The rounding is what makes the property hold: without it a case fails."""
+    rng = random.Random(SEED)
+    unrounded = 0
+    for _ in range(CASES):
+        problem, soc0 = _scenario(rng)
+        if plan_steerability_problems(solve_plan(problem), soc0):
+            unrounded += 1
+    assert unrounded > 0

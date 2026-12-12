@@ -54,6 +54,7 @@ from .const import (
     SLOTS_PER_DAY,
     STORAGE_VERSION,
 )
+from .contract_comparison import build_comparison
 from .coordinator import AlphaEmsCoordinator
 from .easee_write import EvWriteState
 from .economic import (
@@ -64,6 +65,7 @@ from .economic import (
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.report import insight_report
 from .ems.tariffs.from_options import TARIFF_RULES_WARN_FROM, tariff_rules_missing
+from .ems.tariffs.registry import load_bundled
 from .ems_price_service import RefreshStatus
 from .forecast import REASON_NOT_BUILT, DayForecast
 from .forecast_history import (
@@ -1323,6 +1325,14 @@ def _price_source_report(coordinator: Any) -> dict[str, Any]:
     )
 
 
+async def _comparison_report(
+    hass: HomeAssistant, coordinator: AlphaEmsCoordinator
+) -> dict[str, Any]:
+    """The compare_contracts report; empty with a reason when inputs are missing."""
+    registry = await hass.async_add_executor_job(load_bundled)
+    return build_comparison(coordinator, registry, dt_util.now().date())
+
+
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: AlphaEmsConfigEntry
 ) -> dict[str, Any]:
@@ -1644,6 +1654,9 @@ async def async_get_config_entry_diagnostics(
         # Insight: plan summary, net return, forecast quality, missed value.
         # Aggregates and closed-enum strings only.
         "insight": _insight_report(coordinator),
+        # Neutral contract comparison: aggregate ranges, component status and
+        # disclaimers. No per-quarter values, no ranking.
+        "contract_comparison": await _comparison_report(hass, coordinator),
         # Phase 4. What the control pipeline made of that decision: which parts
         # of the control surface were found, what the inverter is doing, the
         # intent, the quantised command, the exact ordered command list, the
@@ -1764,6 +1777,14 @@ async def async_get_config_entry_diagnostics(
                     config.tariff_rules_from, dt_util.now().date()
                 ),
                 "warn_from": TARIFF_RULES_WARN_FROM.isoformat(),
+            },
+            "leading_source": {
+                day.isoformat(): source
+                for day, source in sorted(coordinator.price_leading_source.items())
+            },
+            "own_rejected": {
+                day.isoformat(): reason
+                for day, reason in sorted(coordinator.price_own_rejected.items())
             },
             "today": _price_report(coordinator.price_forecasts.get(today_date)),
             "tomorrow": _price_report(

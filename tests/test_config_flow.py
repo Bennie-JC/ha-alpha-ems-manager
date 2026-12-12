@@ -282,14 +282,36 @@ async def test_both_sign_conventions_can_be_chosen(
 # -- missing prerequisites ---------------------------------------------------
 
 
-async def test_without_frank_the_flow_aborts_immediately(
+async def test_without_frank_the_flow_continues_and_creates_the_entry(
     hass: HomeAssistant, source_entities: None
 ) -> None:
-    """The hard requirement is reported before any form is filled in."""
+    """No FQP instance installed: setup still completes, with no Frank id stored."""
     result = await start(hass)
+    assert result["type"] is FlowResultType.FORM
+    result = await submit(hass, result["flow_id"], user_step(**{CONF_HAS_PV: False}))
+    result = await submit(hass, result["flow_id"], battery_step())
+    result = await submit(hass, result["flow_id"], grid_step())
 
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "frank_not_configured"
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert CONF_FRANK_ENTRY_ID not in result["data"]
+
+
+async def test_with_frank_the_field_is_offered_and_optional(
+    hass: HomeAssistant, source_entities: None, frank_config_entry: MockConfigEntry
+) -> None:
+    """An installed FQP entry is offered in the sources step but may be skipped."""
+    result = await start(hass)
+    result = await submit(hass, result["flow_id"], user_step(**{CONF_HAS_PV: False}))
+    result = await submit(hass, result["flow_id"], battery_step())
+    result = await submit(hass, result["flow_id"], grid_step())
+
+    assert result["step_id"] == "sources"
+    markers = {str(marker): marker for marker in result["data_schema"].schema}
+    assert isinstance(markers[CONF_FRANK_ENTRY_ID], vol.Optional)
+
+    result = await submit(hass, result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert CONF_FRANK_ENTRY_ID not in result["data"]
 
 
 async def test_pv_forecast_without_solcast_is_reported_inline(
@@ -779,3 +801,69 @@ async def test_options_flow_max_export_kw_is_optional(
     await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert CONF_MAX_EXPORT_KW not in setup_integration.options
+
+
+async def test_options_without_frank_offer_no_field_and_save(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    frank_config_entry: MockConfigEntry,
+) -> None:
+    """With no FQP entry installed the sources page renders without the field."""
+    await hass.config_entries.async_remove(frank_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    result = await open_options(hass, setup_integration.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    keys = {str(marker) for marker in result["data_schema"].schema}
+    assert CONF_FRANK_ENTRY_ID not in keys
+
+    payload = options_payload("unused")
+    payload.pop(CONF_FRANK_ENTRY_ID)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], payload
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_options_with_a_stale_frank_id_still_save(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    frank_config_entry: MockConfigEntry,
+) -> None:
+    """A stored id of a removed FQP entry gets no default and does not block saving."""
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, CONF_FRANK_ENTRY_ID: "gone-entry-id"},
+    )
+    result = await open_options(hass, setup_integration.entry_id)
+    markers = {str(marker): marker for marker in result["data_schema"].schema}
+    assert isinstance(markers[CONF_FRANK_ENTRY_ID], vol.Optional)
+    suggested = markers[CONF_FRANK_ENTRY_ID].description["suggested_value"]
+    assert suggested is vol.UNDEFINED
+
+    payload = options_payload(frank_config_entry.entry_id)
+    payload.pop(CONF_FRANK_ENTRY_ID)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], payload
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options[CONF_FRANK_ENTRY_ID] is None
+
+
+async def test_options_with_frank_offer_an_optional_field(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    frank_config_entry: MockConfigEntry,
+) -> None:
+    """With an FQP entry the field is offered, optional and can be cleared."""
+    result = await open_options(hass, setup_integration.entry_id)
+    markers = {str(marker): marker for marker in result["data_schema"].schema}
+    assert isinstance(markers[CONF_FRANK_ENTRY_ID], vol.Optional)
+
+    payload = options_payload(frank_config_entry.entry_id)
+    payload.pop(CONF_FRANK_ENTRY_ID)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], payload
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options[CONF_FRANK_ENTRY_ID] is None

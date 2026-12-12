@@ -23,7 +23,7 @@ cannot even add the integration.
 |---|---|---|
 | [AlphaESS package (Hillview Lodge)](#1-the-alphaess-package) | **Required** | Battery data and the control surface |
 | [`input_boolean.alpha_ems_dispatch_owner`](#2-the-ownership-helper) | **Required** | Recognising its own dispatches |
-| [Frank Quarter Prices](#3-frank-quarter-prices) | **Required** | Quarter-hour prices |
+| [Frank Quarter Prices](#3-frank-quarter-prices) | Optional | Fallback for the quarter-hour prices |
 | [Smart meter / P1](#4-smart-meter--p1-metering) | **Required** | What really happens at the grid connection |
 | [Home Assistant 2025.1.0+](#5-home-assistant) | **Required** | The APIs it uses |
 | [Solcast PV Forecast](#6-solcast-optional) | Optional | Expected solar production |
@@ -121,16 +121,16 @@ behaviour, but it also means a manually started charge simply keeps running.
 
 ## 3. Frank Quarter Prices
 
-**Required** — <https://github.com/Bennie-JC/ha-frank-quarter-prices>
+**Optional** — <https://github.com/Bennie-JC/ha-frank-quarter-prices>
 
 Provides Frank Energie's dynamic quarter-hour prices: an import price and an export rate
 per quarter, for today and (from about 13:00) tomorrow.
 
-**What you do:** install and configure this **before** Alpha EMS Manager. Without a
-configured Frank instance you cannot add Alpha EMS — the form stops with a message
-saying Frank must be set up first.
+**What you do:** nothing is required. Alpha EMS fetches the prices itself and uses Frank
+only as a fallback. If you already run it, the setup and options pages offer it as an
+optional selection; you can leave it empty or remove the integration.
 
-**What Alpha EMS does with it:** everything involving money. When buying pays, when
+**What Alpha EMS does with the prices:** everything involving money. When buying pays, when
 holding is worth more than selling, and what a day earned.
 
 **About tomorrow.** Frank publishes the next day's prices only around 13:00–14:00. Until

@@ -26,8 +26,9 @@ there.
 
 ### I cannot add Alpha EMS
 
-**"Frank Quarter Prices is not set up yet"** — Frank is mandatory and must be configured
-before Alpha EMS. See [Requirements](requirements.md#3-frank-quarter-prices).
+**Frank Quarter Prices is no longer needed** — Alpha EMS fetches prices itself, so setup
+no longer stops when Frank is missing. Frank is only an optional fallback. See
+[Requirements](requirements.md#3-frank-quarter-prices).
 
 **An error on the Solcast toggle** — you enabled *Use a PV forecast source* without a
 configured Solcast integration. Switch it off, or install [Solcast](solar.md) first.

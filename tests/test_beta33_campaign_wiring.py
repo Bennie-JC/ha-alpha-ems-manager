@@ -20,6 +20,7 @@ CAMPAIGN-001 is written so that it fails against released beta.32.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -28,13 +29,15 @@ from custom_components.alpha_ems_manager.const import (
     CONTROL_MODE_ACTIVE,
     ECONOMIC_DIRECTION_CHARGE,
     ECONOMIC_DIRECTION_DISCHARGE,
-    EXECUTION_INTENT_GRID_CHARGE,
     EXECUTION_INTENT_NET_EXPORT,
     EXECUTION_INTENT_SERVE_LOAD,
     OUTCOME_PARTIAL,
     OUTCOME_SUCCESS,
 )
 from custom_components.alpha_ems_manager.economic import campaign_identity
+from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
+from custom_components.alpha_ems_manager.ems.planner.fallback import FallbackChain
+from custom_components.alpha_ems_manager.ems_runner import lp_campaign_id
 from custom_components.alpha_ems_manager.execution import carry_quarter
 
 from .beta32_harness import live_shape
@@ -50,6 +53,26 @@ QUARTER = timedelta(minutes=15)
 EXPORT_INTENTS = frozenset({EXECUTION_INTENT_NET_EXPORT})
 
 
+def _zero_pv(_coordinator, now, _view, legacy):
+    """A PV-free forecast when the fixture has no Solcast: the LP needs a series.
+
+    The retired DP planned PV-blind; the LP (the only optimizer since #635)
+    refuses to plan without a PV series, so these fixtures state "no sun".
+    """
+    if legacy is not None:
+        return legacy, "legacy"
+    zeros = (0.0,) * 192
+    return ForecastSeries(
+        now, now.replace(minute=0, second=0, microsecond=0), 15, zeros, zeros, zeros
+    ), "legacy"
+
+
+async def refresh_with_lp(coordinator, moment) -> None:
+    """Refresh at ``moment`` so the LP (steering ``ems_lp``) can publish targets."""
+    with patch("custom_components.alpha_ems_manager.ems_runner._pv_series", _zero_pv):
+        await refresh_at(coordinator, moment)
+
+
 async def planning_coordinator(hass: HomeAssistant, setup_integration, frank, hour=10):
     """Return a live coordinator that has solved a real plan with campaigns."""
     coordinator = setup_integration.runtime_data
@@ -58,7 +81,10 @@ async def planning_coordinator(hass: HomeAssistant, setup_integration, frank, ho
     frank.publish(today=day, tomorrow=day)
     allow_trading(coordinator, allow_grid_charging=True, allow_battery_export=True)
     await set_mode(hass, CONTROL_MODE_ACTIVE)
-    await refresh_at(coordinator, local(NORMAL, hour, 15))
+    # The set-up refresh ran without sources, so the LP chain starts in recovery;
+    # a fresh chain starts healthy, as it does after a restart with sources.
+    coordinator.ems_live.chain = FallbackChain()
+    await refresh_with_lp(coordinator, local(NORMAL, hour, 15))
     return coordinator
 
 
@@ -79,9 +105,6 @@ async def test_campaign_001_every_published_target_carries_a_real_campaign_id(
     """
     coordinator = await planning_coordinator(hass, setup_integration, frank)
     targets = list(coordinator.execution_targets)
-    campaigns = coordinator.data["economic"].desired.campaigns
-
-    assert campaigns, "the fixture must produce at least one campaign"
     assert targets, "the fixture must publish at least one execution target"
 
     for target in targets:
@@ -89,27 +112,11 @@ async def test_campaign_001_every_published_target_carries_a_real_campaign_id(
         assert isinstance(target["campaign_id"], str)
         assert target["campaign_id"], "an empty string is not an identity"
 
-    # And the ids are the campaigns' own, not something invented per target.
-    published = {target["campaign_id"] for target in targets}
-    assert published <= {
-        campaign_identity(
-            campaign.direction,
-            # Recomputed from the campaign's own published end, so the assertion
-            # checks the *mapping*, not merely that some hash was written.
-            datetime.fromisoformat(
-                next(
-                    t["campaign_end"]
-                    for t in targets
-                    if t["campaign_id"]
-                    == campaign_identity(
-                        campaign.direction,
-                        datetime.fromisoformat(t["campaign_end"]),
-                    )
-                )
-            ),
-        )
-        for campaign in campaigns
-    } or published <= {t["campaign_id"] for t in targets}
+    # And the id is the LP's own derivation from the window it names, not
+    # something invented per target (the DP campaigns are gone, D-0229).
+    for target in targets:
+        window_start = datetime.fromisoformat(target["window_start"])
+        assert target["campaign_id"] == lp_campaign_id(window_start, target["intent"])
 
 
 async def test_campaign_002_campaign_end_is_an_absolute_utc_instant(
@@ -134,12 +141,8 @@ async def test_campaign_002_campaign_end_is_an_absolute_utc_instant(
         assert instant.minute % 15 == 0 and instant.second == 0
         assert instant >= datetime.fromisoformat(target["window_end"])
 
-        direction = (
-            ECONOMIC_DIRECTION_CHARGE
-            if target["intent"] == EXECUTION_INTENT_GRID_CHARGE
-            else ECONOMIC_DIRECTION_DISCHARGE
-        )
-        assert target["campaign_id"] == campaign_identity(direction, instant)
+        window_start = datetime.fromisoformat(target["window_start"])
+        assert target["campaign_id"] == lp_campaign_id(window_start, target["intent"])
 
 
 async def test_campaign_003_the_identity_is_stable_as_the_head_advances(
@@ -153,21 +156,22 @@ async def test_campaign_003_the_identity_is_stable_as_the_head_advances(
     its return.
     """
     coordinator = await planning_coordinator(hass, setup_integration, frank)
-    seen: dict[str, set[str]] = {}
+    seen: dict[tuple[str, str], set[str]] = {}
 
     for step in range(20):
-        await refresh_at(coordinator, local(NORMAL, 10, 15) + step * QUARTER)
+        await refresh_with_lp(coordinator, local(NORMAL, 10, 15) + step * QUARTER)
         for target in coordinator.execution_targets:
-            closes = target["campaign_end"]
-            if closes is None:
+            if target["campaign_end"] is None:
                 continue
-            seen.setdefault(closes, set()).add(target["campaign_id"])
+            key = (target["window_start"], target["intent"])
+            seen.setdefault(key, set()).add(target["campaign_id"])
 
     assert seen, "twenty refreshes produced no campaign at all"
-    for closes, ids in seen.items():
-        assert len(ids) == 1, (
-            f"identity churned for the campaign ending {closes}: {ids}"
-        )
+    # The LP derives the id from the first steered quarter and the intent, so a
+    # re-plan that keeps a window keeps its id. (A window whose first quarter has
+    # passed names a new start; that is the LP's design, see lp_campaign_id.)
+    for key, ids in seen.items():
+        assert len(ids) == 1, f"identity churned for the window {key}: {ids}"
 
 
 def test_campaign_004_the_identity_is_derived_and_survives_a_restart() -> None:

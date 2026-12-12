@@ -44,6 +44,9 @@ async def test_diagnostics_report_every_documented_section(
         # nothing is sent. Nothing here is executed.
         "economic_plan",
         "insight",
+        # Neutral contract comparison report (aggregates, component status,
+        # disclaimers); empty with a reason while no quarter flows are offered.
+        "contract_comparison",
         "control",
         # Stage B, new in beta.19. What the physical controller measured, what it
         # would ask the inverter for, and why not more. Zero on every path in this

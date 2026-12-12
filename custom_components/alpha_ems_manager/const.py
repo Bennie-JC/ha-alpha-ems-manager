@@ -245,6 +245,10 @@ QUARTER_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.q.{{month}}"
 QUARTER_STORAGE_VERSION: Final = 1
 DEFAULT_QUARTER_RETENTION_DAYS: Final = 400
 QUARTER_STORE_SAVE_DELAY: Final = 30
+# Runtime store (balance, open integration, execution, ledger cursor): new key.
+RUNTIME_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.runtime"
+RUNTIME_STORAGE_VERSION: Final = 1
+RUNTIME_STORE_SAVE_DELAY: Final = 30
 #: Retention of stored price days; 0 keeps everything. Never below 14 days.
 DEFAULT_PRICE_RETENTION_DAYS: Final = 400
 PRICE_STORE_SAVE_DELAY: Final = 30
@@ -255,8 +259,10 @@ PRICE_STORE_MIN_KEEP_DAYS: Final = 14
 #: it. See ``async_migrate_entry``.
 CONFIG_ENTRY_VERSION: Final = 2
 #: Minor version within major 2. HA gives every existing entry minor 1.
-#: Minor 2 adds the defaulted ``steering`` option (EMS-NG).
-CONFIG_ENTRY_MINOR_VERSION: Final = 3
+#: Minor 2 adds the defaulted ``steering`` option (EMS-NG). Minor 3 retires
+#: ``legacy_dp`` steering. Minor 4 maps an FQP setup onto the own price engine
+#: and the Frank supplier profile (options are only added, never changed).
+CONFIG_ENTRY_MINOR_VERSION: Final = 4
 
 #: A key that only ever existed in the v1 configuration model, used to identify
 #: a legacy entry precisely rather than by absence of the new keys.
@@ -1255,6 +1261,12 @@ CONF_CONTROL_EXPORT_MARGIN_PERCENT: Final = "control_export_margin_percent"
 #: reaches the inverter at all. The other is the Control Mode select, and neither
 #: implies the other.
 CONF_CONTROL_EXECUTION_ENABLED: Final = "control_execution_enabled"
+
+#: Dry run, default off. When on, the whole control path runs but the single send
+#: site logs the command list and counts it instead of writing. Unlike the shadow
+#: mode it stops only at the send, so it shows what active mode would have written.
+CONF_DRY_RUN: Final = "dry_run"
+DEFAULT_DRY_RUN: Final = False
 
 #: The Stage-B control horizon, in minutes. **Internal since beta.33.**
 #:
@@ -2678,6 +2690,17 @@ SENSOR_MINIMUM_SOC_FORECAST: Final = "minimum_soc_forecast"
 #: Entity key. The per-quarter LP plan for charts (#530); its ``quarters``
 #: attribute is too large for the recorder and is excluded from it.
 SENSOR_LP_PLAN_SERIES: Final = "lp_plan_series"
+SENSOR_IMPORT_PRICE: Final = "import_price"
+SENSOR_EXPORT_PRICE: Final = "export_price"
+#: Decimals of the price sensors, EUR/kWh (#551).
+PRICE_SENSOR_PRECISION: Final = 6
+
+#: Entity keys of the measured mirror sensors (#553).
+SENSOR_HOUSE_LOAD_POWER: Final = "house_load_power"
+SENSOR_SOLAR_POWER: Final = "solar_power"
+SENSOR_GRID_POWER: Final = "grid_power"
+SENSOR_BATTERY_POWER: Final = "battery_power"
+SENSOR_BATTERY_SOC: Final = "battery_soc"
 
 #: Entity key. **The only EUR-valued entity in the integration, and it stays the
 #: only one.** beta.37.
@@ -5537,6 +5560,7 @@ OWNER_RETURN_MAX_ATTEMPTS: Final = 5
 #: Admin services that take over / release the battery owner model.
 SERVICE_TAKE_OVER: Final = "take_over"
 SERVICE_RELEASE: Final = "release"
+SERVICE_COMPARE_CONTRACTS: Final = "compare_contracts"
 ATTR_DURATION: Final = "duration"
 ATTR_ENTRY_ID: Final = "entry_id"
 
@@ -5560,7 +5584,7 @@ PRICE_SOURCES: Final = (
     PRICE_SOURCE_ENERGYCHARTS,
     PRICE_SOURCE_ENTSOE,
 )
-DEFAULT_OWN_PRICE_SOURCE_ENABLED: Final = False
+DEFAULT_OWN_PRICE_SOURCE_ENABLED: Final = True
 DEFAULT_OWN_PRICE_SOURCE_ORDER: Final = (
     PRICE_SOURCE_NORDPOOL,
     PRICE_SOURCE_ENERGYCHARTS,

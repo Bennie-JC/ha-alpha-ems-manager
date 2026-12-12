@@ -21,5 +21,6 @@ INSIGHT_ENTITIES = frozenset(
     }
 )
 # 19 -> 20 with the minimum-SoC forecast (#529), 20 -> 21 with the LP plan series
-# (#530).
-LEGACY_ENTITY_COUNT = 21
+# (#530), 21 -> 23 with the import and export price sensors (#551), 23 -> 28 with
+# the five measured mirror sensors (#553).
+LEGACY_ENTITY_COUNT = 28

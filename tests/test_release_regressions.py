@@ -379,21 +379,13 @@ async def test_diagnostics_report_the_flexible_load_consistently(
 # -- the options flow must never lock the user out ---------------------------
 
 
-async def test_the_options_flow_aborts_when_the_price_source_is_gone(
+async def test_the_options_flow_continues_when_the_price_source_is_gone(
     hass: HomeAssistant, setup_integration: MockConfigEntry, frank_config_entry
 ) -> None:
-    """Removing Frank must not make every option permanently unsaveable.
+    """Removing Frank must neither lock the options nor abort them.
 
-    The price source is a required dropdown built from the entries that exist
-    now. With none left, the stored id is not a valid choice, and voluptuous
-    rejected the form on submit -- so the user could not change *any* setting,
-    including repointing an unrelated sensor. The only escape was deleting the
-    entry, which loses all learned history.
-
-    Since Phase 3 the options flow is a menu, so the abort surfaces on the
-    sources page rather than on opening. That makes the lockout strictly smaller,
-    which this test now also proves: the battery-planning page still works with
-    no price source at all, so a user is never locked out of everything.
+    Frank Quarter Prices is an optional fallback. With no entry left, the
+    sources page renders without the dropdown and every other page still works.
     """
     from .test_config_flow import open_options
 
@@ -402,11 +394,9 @@ async def test_the_options_flow_aborts_when_the_price_source_is_gone(
 
     result = await open_options(hass, setup_integration.entry_id, "sources")
 
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "frank_not_configured"
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "sources"
 
-    # ... and the other page is unaffected, which the old single-page form could
-    # not have offered.
     battery = await open_options(hass, setup_integration.entry_id, "battery")
     assert battery["type"] is FlowResultType.FORM
     assert battery["step_id"] == "battery"

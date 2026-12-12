@@ -36,6 +36,8 @@ STORE_MODULES = {
     "ems_price_store.py",
     "registry_source.py",
     "ems_quarter_store.py",
+    "ems_runtime_store.py",
+    "storage_migration.py",
 }
 BLOCK_RE = re.compile(r"<!-- write-sites\n(.*?)-->", re.S)
 RELEASE_GATE = (

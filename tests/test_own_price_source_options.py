@@ -38,7 +38,7 @@ async def test_form_defaults(
     )
     schema = form["data_schema"].schema
     defaults = {str(k): k.default() for k in schema if k.default is not vol.UNDEFINED}
-    assert defaults[CONF_OWN_PRICE_SOURCE_ENABLED] is False
+    assert defaults[CONF_OWN_PRICE_SOURCE_ENABLED] is True
     assert defaults[CONF_OWN_PRICE_SOURCE_ORDER] == ["nordpool", "energycharts"]
     assert defaults[CONF_PRICE_RETENTION_DAYS] == 400
     token_key = next(k for k in schema if str(k) == CONF_ENTSOE_TOKEN)
@@ -48,7 +48,7 @@ async def test_form_defaults(
 def test_fresh_entry_reads_defaults() -> None:
     entry = MockConfigEntry(domain="alpha_ems_manager", data={}, options={})
     cfg = SourceConfig.from_entry(entry)
-    assert cfg.own_price_source_enabled is False
+    assert cfg.own_price_source_enabled is True
     assert cfg.own_price_source_order == ("nordpool", "energycharts")
     assert cfg.entsoe_token == ""
     assert cfg.price_retention_days == 400

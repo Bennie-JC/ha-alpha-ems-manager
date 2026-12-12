@@ -1,4 +1,4 @@
-"""Config-entry minor migrations up to (2, 3): steering default, legacy_dp retired."""
+"""Config-entry minor migrations up to (2, 4): steering, legacy_dp, FQP."""
 
 from __future__ import annotations
 
@@ -7,23 +7,32 @@ from unittest.mock import patch
 
 import pytest
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryError
+from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager import async_migrate_entry
 from custom_components.alpha_ems_manager.config_flow import AlphaEmsConfigFlow
 from custom_components.alpha_ems_manager.const import (
+    CONF_CONTRACT_ID,
+    CONF_FRANK_ENTRY_ID,
+    CONF_OWN_PRICE_SOURCE_ENABLED,
     CONF_STEERING,
+    CONF_SUPPLIER_ID,
     CONFIG_ENTRY_MINOR_VERSION,
     CONFIG_ENTRY_VERSION,
     DEFAULT_STEERING,
     DOMAIN,
+    DOMAIN_FRANK,
     STEERING_ALPHAESS_OWN,
     STEERING_EMS_LP,
 )
 from custom_components.alpha_ems_manager.history_store import ForecastHistoryStore
 from custom_components.alpha_ems_manager.storage import LearningStore
+from tests.fixtures.beta59 import entry as beta59
 
 DATA = {"name": "Home", "house_load_entity": "sensor.load"}
+OWN = {CONF_OWN_PRICE_SOURCE_ENABLED: True}
 OPTIONS = {"control_horizon_minutes": 35, "custom": [1, 2]}
 
 
@@ -41,19 +50,19 @@ def _entry(hass, *, version=2, minor=1, data=None, options=None):
 
 def test_versions_are_declared() -> None:
     assert CONFIG_ENTRY_VERSION == 2
-    assert CONFIG_ENTRY_MINOR_VERSION == 3
+    assert CONFIG_ENTRY_MINOR_VERSION == 4
     assert AlphaEmsConfigFlow.VERSION == 2
-    assert AlphaEmsConfigFlow.MINOR_VERSION == 3
+    assert AlphaEmsConfigFlow.MINOR_VERSION == 4
 
 
-async def test_2_1_migrates_to_2_3_and_preserves_everything(
+async def test_2_1_migrates_to_2_4_and_preserves_everything(
     hass: HomeAssistant,
 ) -> None:
     entry = _entry(hass)
     assert await async_migrate_entry(hass, entry) is True
-    assert (entry.version, entry.minor_version) == (2, 3)
+    assert (entry.version, entry.minor_version) == (2, 4)
     assert dict(entry.data) == DATA
-    assert dict(entry.options) == {**OPTIONS, CONF_STEERING: STEERING_EMS_LP}
+    assert dict(entry.options) == {**OPTIONS, CONF_STEERING: STEERING_EMS_LP, **OWN}
     assert DEFAULT_STEERING == STEERING_EMS_LP
 
 
@@ -71,25 +80,25 @@ async def test_2_2_steering_table(
 ) -> None:
     entry = _entry(hass, minor=2, options={**OPTIONS, CONF_STEERING: stored})
     assert await async_migrate_entry(hass, entry) is True
-    assert (entry.version, entry.minor_version) == (2, 3)
+    assert (entry.version, entry.minor_version) == (2, 4)
     assert dict(entry.data) == DATA
-    assert dict(entry.options) == {**OPTIONS, CONF_STEERING: expected}
+    assert dict(entry.options) == {**OPTIONS, CONF_STEERING: expected, **OWN}
     # A second pass changes nothing.
     assert await async_migrate_entry(hass, entry) is True
-    assert dict(entry.options) == {**OPTIONS, CONF_STEERING: expected}
+    assert dict(entry.options) == {**OPTIONS, CONF_STEERING: expected, **OWN}
 
 
 async def test_2_2_without_steering_stays_without_it(hass: HomeAssistant) -> None:
     entry = _entry(hass, minor=2)
     assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == 3
-    assert dict(entry.options) == OPTIONS
+    assert entry.minor_version == 4
+    assert dict(entry.options) == {**OPTIONS, **OWN}
 
 
 async def test_existing_steering_is_kept(hass: HomeAssistant) -> None:
     entry = _entry(hass, options={CONF_STEERING: STEERING_EMS_LP})
     assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == 3
+    assert entry.minor_version == 4
     assert entry.options[CONF_STEERING] == STEERING_EMS_LP
 
 
@@ -119,9 +128,9 @@ async def test_newer_major_returns_false(hass: HomeAssistant) -> None:
 
 
 async def test_newer_minor_is_left_unchanged(hass: HomeAssistant) -> None:
-    entry = _entry(hass, minor=4)
+    entry = _entry(hass, minor=5)
     assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == 4
+    assert entry.minor_version == 5
     assert dict(entry.data) == DATA
     assert dict(entry.options) == OPTIONS
 
@@ -138,4 +147,142 @@ async def test_migration_never_touches_the_stores(hass: HomeAssistant) -> None:
         patch.object(ForecastHistoryStore, "async_save", side_effect=boom, create=True),
     ):
         assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == 3
+    assert entry.minor_version == 4
+
+
+# --- (2, 3) -> (2, 4): FQP setup onto the own engine and the Frank profile ---
+
+FQP_KEYS = {
+    CONF_OWN_PRICE_SOURCE_ENABLED: True,
+    CONF_SUPPLIER_ID: "frank-energie",
+    CONF_CONTRACT_ID: "dynamic",
+}
+
+
+def _beta59(hass, *, data=None, options=None, minor=3):
+    return _entry(
+        hass,
+        minor=minor,
+        data=beta59.DATA_WITH_FRANK if data is None else data,
+        options=beta59.OPTIONS if options is None else options,
+    )
+
+
+def _issue(hass):
+    return ir.async_get(hass).async_get_issue(DOMAIN, "fqp_no_longer_needed")
+
+
+async def test_2_3_fqp_entry_migrates_losslessly_to_the_own_engine(
+    hass: HomeAssistant,
+) -> None:
+    entry = _beta59(hass)
+    unique_id, entry_id = entry.unique_id, entry.entry_id
+    assert await async_migrate_entry(hass, entry) is True
+    assert (entry.version, entry.minor_version) == (2, 4)
+    assert dict(entry.data) == beta59.DATA_WITH_FRANK
+    assert entry.data[CONF_FRANK_ENTRY_ID] == beta59.FRANK_ENTRY_ID
+    assert dict(entry.options) == {**beta59.OPTIONS, **FQP_KEYS}
+    assert (entry.unique_id, entry.entry_id) == (unique_id, entry_id)
+
+
+async def test_2_3_without_frank_adds_only_the_own_engine_and_no_issue(
+    hass: HomeAssistant,
+) -> None:
+    entry = _beta59(hass, data=beta59.DATA_WITHOUT_FRANK)
+    assert await async_migrate_entry(hass, entry) is True
+    assert entry.minor_version == 4
+    assert dict(entry.options) == {**beta59.OPTIONS, **OWN}
+    assert _issue(hass) is None
+
+
+async def test_user_set_keys_are_never_overwritten(hass: HomeAssistant) -> None:
+    mine = {
+        CONF_OWN_PRICE_SOURCE_ENABLED: False,
+        CONF_SUPPLIER_ID: "tibber",
+        CONF_CONTRACT_ID: "fixed",
+    }
+    entry = _beta59(hass, options={**beta59.OPTIONS, **mine})
+    assert await async_migrate_entry(hass, entry) is True
+    assert dict(entry.options) == {**beta59.OPTIONS, **mine}
+
+
+async def test_a_user_supplier_without_contract_gets_no_frank_contract(
+    hass: HomeAssistant,
+) -> None:
+    entry = _beta59(hass, options={**beta59.OPTIONS, CONF_SUPPLIER_ID: "tibber"})
+    assert await async_migrate_entry(hass, entry) is True
+    assert entry.options[CONF_SUPPLIER_ID] == "tibber"
+    assert CONF_CONTRACT_ID not in entry.options
+
+
+async def test_migration_raises_the_fqp_repairs_issue(hass: HomeAssistant) -> None:
+    entry = _beta59(hass)
+    assert await async_migrate_entry(hass, entry) is True
+    issue = _issue(hass)
+    assert issue is not None
+    assert issue.is_fixable is False
+    assert issue.severity is ir.IssueSeverity.WARNING
+    assert issue.translation_key == "fqp_no_longer_needed"
+
+
+async def test_2_4_entry_is_untouched_and_raises_no_issue(
+    hass: HomeAssistant,
+) -> None:
+    entry = _beta59(hass, minor=4)
+    before = (dict(entry.data), dict(entry.options))
+    assert await async_migrate_entry(hass, entry) is True
+    assert entry.minor_version == 4
+    assert (dict(entry.data), dict(entry.options)) == before
+    assert _issue(hass) is None
+
+
+async def test_issue_is_deleted_on_setup_when_no_fqp_entry_remains(
+    hass: HomeAssistant,
+) -> None:
+    from custom_components.alpha_ems_manager import async_setup_entry
+
+    entry = _beta59(
+        hass, minor=4, data={**beta59.DATA_WITH_FRANK, "house_load_entity": ""}
+    )
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        "fqp_no_longer_needed",
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="fqp_no_longer_needed",
+    )
+    # An FQP entry exists: the notice stays (setup then fails on the empty source).
+    MockConfigEntry(domain=DOMAIN_FRANK).add_to_hass(hass)
+    with pytest.raises(ConfigEntryError):
+        await async_setup_entry(hass, entry)
+    assert _issue(hass) is not None
+    # The user removed FQP: the next setup clears it.
+    for frank in hass.config_entries.async_entries(DOMAIN_FRANK):
+        await hass.config_entries.async_remove(frank.entry_id)
+    with pytest.raises(ConfigEntryError):
+        await async_setup_entry(hass, entry)
+    assert _issue(hass) is None
+
+
+async def test_issue_is_deleted_on_entry_removal_when_no_fqp_entry_remains(
+    hass: HomeAssistant,
+) -> None:
+    from custom_components.alpha_ems_manager import async_remove_entry
+
+    entry = _beta59(hass, minor=4)
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        "fqp_no_longer_needed",
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="fqp_no_longer_needed",
+    )
+    frank = MockConfigEntry(domain=DOMAIN_FRANK)
+    frank.add_to_hass(hass)
+    await async_remove_entry(hass, entry)
+    assert _issue(hass) is not None
+    await hass.config_entries.async_remove(frank.entry_id)
+    await async_remove_entry(hass, entry)
+    assert _issue(hass) is None
