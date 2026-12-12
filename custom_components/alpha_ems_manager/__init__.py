@@ -63,6 +63,7 @@ from .ems_store import EmsLearnedStore, EvWriteStore
 from .history_store import ForecastHistoryStore
 from .services import async_register_services, async_unregister_services
 from .storage import LearningStore
+from .storage_migration import async_load_marker
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -215,6 +216,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
 
     coordinator = AlphaEmsCoordinator(hass, entry)
     await coordinator.async_prepare()
+    # Read-only: the marker is loaded before the first refresh, never written.
+    coordinator.storage_marker = await async_load_marker(hass, entry.entry_id)
     entry.runtime_data = coordinator
 
     # The learned state is loaded before the first refresh so nothing that runs

@@ -123,7 +123,9 @@ def _both(records):
 )
 def test_layout_inactive_without_a_verified_marker(marker) -> None:
     assert (
-        storage_reader.new_layout_active(SimpleNamespace(storage_marker=marker))
+        storage_reader.new_layout_active(
+            SimpleNamespace(storage_marker=marker, quarter_store=object())
+        )
         is False
     )
 
@@ -133,7 +135,18 @@ def test_layout_inactive_when_the_coordinator_has_no_marker_at_all() -> None:
 
 
 def test_layout_active_only_for_a_verified_marker() -> None:
-    assert storage_reader.new_layout_active(SimpleNamespace(storage_marker=VERIFIED))
+    assert storage_reader.new_layout_active(
+        SimpleNamespace(storage_marker=VERIFIED, quarter_store=object())
+    )
+
+
+def test_layout_inactive_for_a_verified_marker_without_the_stores() -> None:
+    assert not storage_reader.new_layout_active(
+        SimpleNamespace(storage_marker=VERIFIED)
+    )
+    assert not storage_reader.new_layout_active(
+        SimpleNamespace(storage_marker=VERIFIED, quarter_store=None)
+    )
 
 
 @pytest.mark.parametrize(
