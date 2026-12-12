@@ -60,7 +60,8 @@ async def test_setup_without_a_marker_keeps_the_old_layout(
     from custom_components.alpha_ems_manager.storage_reader import new_layout_active
 
     coordinator = setup_integration.runtime_data
-    assert coordinator.storage_marker is None
+    # The background activation may already have written a marker; the new
+    # stores are not attached, so reads stay on the old layout either way.
     assert new_layout_active(coordinator) is False
 
 
@@ -353,3 +354,113 @@ async def test_two_instances_coexist_without_sharing_state(
     # Two entries, thirteen entities each, no id shared between them.
     assert len(ours) == 2 * len(SENSORS)
     assert len(set(ours)) == 2 * len(SENSORS)
+
+
+# -- storage activation at startup -------------------------------------------
+
+
+def _patch_marker(mock_config_entry: MockConfigEntry, marker):
+    from homeassistant.helpers.storage import Store
+
+    from custom_components.alpha_ems_manager import storage_migration as sm
+
+    real_load = Store.async_load
+
+    async def fake_load(self):
+        if self.key == sm.MIGRATION_STORAGE_KEY.format(
+            entry_id=mock_config_entry.entry_id
+        ):
+            return marker
+        return await real_load(self)
+
+    return patch.object(Store, "async_load", fake_load)
+
+
+async def test_setup_starts_activation_without_waiting_and_unload_cancels_it(
+    hass: HomeAssistant, freezer, mock_config_entry: MockConfigEntry
+) -> None:
+    import asyncio
+
+    started = asyncio.Event()
+
+    async def slow(*_args):
+        started.set()
+        await asyncio.sleep(3600)
+
+    with (
+        _patch_marker(mock_config_entry, {"state": "steps_done", "steps": ["s1"]}),
+        patch("custom_components.alpha_ems_manager.async_activate_storage", slow),
+    ):
+        await hass.config.async_set_time_zone(TEST_TIMEZONE)
+        freezer.move_to(START)
+        set_sensor(hass, HOUSE_LOAD, 2000, "W", "power")
+        mock_config_entry.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await started.wait()
+        tasks = [
+            t
+            for t in mock_config_entry._background_tasks
+            if "storage_activation" in (t.get_name() or "")
+        ]
+        assert len(tasks) == 1 and not tasks[0].done()
+        assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+        assert tasks[0].cancelled()
+
+
+async def test_setup_activation_failure_is_logged_not_raised(
+    hass: HomeAssistant, freezer, mock_config_entry: MockConfigEntry, caplog
+) -> None:
+    async def boom(*_args):
+        raise RuntimeError("nope")
+
+    with (
+        _patch_marker(mock_config_entry, None),
+        patch("custom_components.alpha_ems_manager.async_activate_storage", boom),
+    ):
+        await setup_at(hass, freezer, mock_config_entry, START)
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert "Storage activation failed: nope" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "marker",
+    [
+        {"state": "rolled_back", "steps": ["s1", "s2"]},
+        {"state": "refused:newer_than_known", "steps": []},
+        {"state": "verified", "steps": ["s1", "verified"]},
+    ],
+)
+async def test_setup_does_not_start_activation_for_settled_markers(
+    hass: HomeAssistant, freezer, mock_config_entry: MockConfigEntry, marker
+) -> None:
+    calls = []
+
+    async def spy(*args):
+        calls.append(args)
+
+    with (
+        _patch_marker(mock_config_entry, marker),
+        patch("custom_components.alpha_ems_manager.async_activate_storage", spy),
+    ):
+        await setup_at(hass, freezer, mock_config_entry, START)
+    assert calls == []
+    assert mock_config_entry.runtime_data.storage_marker == marker
+
+
+async def test_setup_with_steps_done_marker_activates_and_refreshes_marker(
+    hass: HomeAssistant, freezer, mock_config_entry: MockConfigEntry
+) -> None:
+    calls = []
+
+    async def spy(*args):
+        calls.append(args)
+
+    with (
+        _patch_marker(mock_config_entry, {"state": "steps_done", "steps": ["s1"]}),
+        patch("custom_components.alpha_ems_manager.async_activate_storage", spy),
+    ):
+        await setup_at(hass, freezer, mock_config_entry, START)
+        await hass.async_block_till_done()
+    assert len(calls) == 1
+    assert calls[0][1] == mock_config_entry.entry_id

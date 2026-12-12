@@ -20,6 +20,7 @@ release can perform at all.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from homeassistant.config_entries import ConfigEntry
@@ -63,9 +64,39 @@ from .ems_store import EmsLearnedStore, EvWriteStore
 from .history_store import ForecastHistoryStore
 from .services import async_register_services, async_unregister_services
 from .storage import LearningStore
-from .storage_migration import async_load_marker
+from .storage_migration import (
+    async_activate_storage,
+    async_load_marker,
+    needs_activation,
+)
 
 _LOGGER = logging.getLogger(__name__)
+
+
+async def _async_activate_in_background(
+    hass: HomeAssistant, entry: ConfigEntry, coordinator: AlphaEmsCoordinator
+) -> None:
+    """Run the storage activation and refresh the coordinator's marker.
+
+    Never raises into the caller: a failure is logged at warning level and the
+    marker stays as saved. A cancel (unload) is passed on.
+    """
+    try:
+        from homeassistant.loader import async_get_integration
+
+        integration = await async_get_integration(hass, DOMAIN)
+        await async_activate_storage(
+            hass, entry.entry_id, str(integration.version), dt_util.utcnow()
+        )
+    except asyncio.CancelledError:
+        raise
+    except Exception as err:
+        _LOGGER.warning("Storage activation failed: %s", err)
+    try:
+        coordinator.storage_marker = await async_load_marker(hass, entry.entry_id)
+    except Exception as err:
+        _LOGGER.warning("Storage marker refresh failed: %s", err)
+
 
 type AlphaEmsConfigEntry = ConfigEntry[AlphaEmsCoordinator]
 
@@ -218,6 +249,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     await coordinator.async_prepare()
     # Read-only: the marker is loaded before the first refresh, never written.
     coordinator.storage_marker = await async_load_marker(hass, entry.entry_id)
+    # Activation runs after setup returns; setup never waits for it. A rolled
+    # back, refused, complete or verified marker is left alone, so a restart
+    # never undoes a rollback. Unload cancels the task.
+    if needs_activation(coordinator.storage_marker):
+        entry.async_create_background_task(
+            hass,
+            _async_activate_in_background(hass, entry, coordinator),
+            name=f"{DOMAIN}_storage_activation_{entry.entry_id}",
+        )
     entry.runtime_data = coordinator
 
     # The learned state is loaded before the first refresh so nothing that runs
