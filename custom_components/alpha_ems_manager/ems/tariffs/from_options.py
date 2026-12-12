@@ -13,6 +13,7 @@ from datetime import date, datetime, tzinfo
 from typing import Any
 
 from .model import TariffRules, quarter_prices
+from .rules import DUTCH_RULES, netting_active_at
 
 #: From this local date an empty ``tariff_rules_from`` is worth a warning: the
 #: 2027 rules start soon and without the option the supplier prices stay as is.
@@ -200,9 +201,12 @@ def prices_for_quarters(
     imports: list[float] = []
     exports: list[float] = []
 
-    def segment(k: int) -> tuple[bool, float]:
+    def segment(k: int) -> tuple[bool, bool, float]:
         local = starts[k].astimezone(tz).date()
-        return local >= rules_from, tax_at(options, local)
+        is_post = local >= rules_from
+        # Netting ends by law on ``netting_ends``, whatever ``rules_from`` is.
+        netting = (not is_post) and netting_active_at(local, DUTCH_RULES)
+        return is_post, netting, tax_at(options, local)
 
     i = 0
     n = len(market)
@@ -211,7 +215,7 @@ def prices_for_quarters(
         j = i + 1
         while j < n and segment(j) == key:
             j += 1
-        is_post, tax = key
+        is_post, netting, tax = key
         extra: dict[str, float] = {}
         if options.purchase_margin_eur_kwh is not None:
             extra["purchase_margin"] = options.purchase_margin_eur_kwh
@@ -227,7 +231,7 @@ def prices_for_quarters(
                 **extra,
             )
         else:
-            rules = TariffRules(energy_tax=tax, netting=True, **extra)
+            rules = TariffRules(energy_tax=tax, netting=netting, **extra)
         imp, exp = quarter_prices(market[i:j], rules)
         imports.extend(imp)
         exports.extend(exp)

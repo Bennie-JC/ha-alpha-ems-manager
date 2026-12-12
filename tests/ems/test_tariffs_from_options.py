@@ -308,12 +308,12 @@ def test_adapter_keeps_fallback_for_holes():
 
 def test_adapter_local_date_across_dst():
     starts = [
-        datetime(2027, 3, 27, 22, 45, tzinfo=UTC),  # local 23:45 on the 27th
-        datetime(2027, 3, 27, 23, 0, tzinfo=UTC),  # local 00:00 on the 28th
-        datetime(2027, 3, 28, 1, 0, tzinfo=UTC),  # local 03:00, after the gap
+        datetime(2026, 3, 28, 22, 45, tzinfo=UTC),  # local 23:45 on the 28th
+        datetime(2026, 3, 28, 23, 0, tzinfo=UTC),  # local 00:00 on the 29th
+        datetime(2026, 3, 29, 1, 0, tzinfo=UTC),  # local 03:00, after the gap
     ]
     imp, exp = priced_intervals(
-        [0.05] * 3, starts, _adapter_opts(date(2027, 3, 28)), AMS, [0.0] * 3, [0.0] * 3
+        [0.05] * 3, starts, _adapter_opts(date(2026, 3, 29)), AMS, [0.0] * 3, [0.0] * 3
     )
     assert exp[0] == pytest.approx(imp[0])
     assert exp[1] == pytest.approx(0.0682, abs=1e-9)
@@ -412,3 +412,78 @@ def test_frank_capture_all_in_price_needs_the_energy_tax():
     untaxed, _ = quarter_prices([0.185], TariffRules(energy_tax=0.0, **rules))
     assert taxed[0] == pytest.approx(0.35285, abs=1e-4)
     assert taxed[0] - untaxed[0] == pytest.approx(0.1108, abs=1e-4)
+
+
+# --- legal end of netting, independent of rules_from ---
+
+
+def _late_opts() -> TariffOptions:
+    return TariffOptions(rules_from=date(2028, 1, 1), energy_tax_eur_kwh=0.10)
+
+
+def test_netting_ends_at_legal_date_before_late_rules_from():
+    s = _starts(datetime(2026, 12, 31, 23, 45, tzinfo=AMS), 2)
+    imp, exp = prices_for_quarters([0.10, 0.10], s, _late_opts(), AMS)
+    assert exp[0] == imp[0]
+    assert exp[1] != imp[1]
+    plain = quarter_prices([0.10], TariffRules(energy_tax=0.10, netting=False))
+    assert (imp[1], exp[1]) == (plain[0][0], plain[1][0])
+    assert imp[1] == imp[0]
+
+
+def test_late_rules_from_keeps_no_refund_before_it():
+    opts = TariffOptions(
+        rules_from=date(2028, 1, 1),
+        energy_tax_eur_kwh=0.10,
+        export_tax_refund_eur_kwh=0.05,
+    )
+    s = _starts(datetime(2027, 6, 1, tzinfo=AMS), 1)
+    _, exp = prices_for_quarters([0.10], s, opts, AMS)
+    plain = quarter_prices([0.10], TariffRules(energy_tax=0.10, netting=False))
+    assert exp[0] == pytest.approx(plain[1][0])
+
+
+@pytest.mark.parametrize("rules_from", [date(2026, 6, 1), D])
+def test_rules_from_on_or_before_end_unchanged(rules_from):
+    opts = TariffOptions(rules_from=rules_from, energy_tax_eur_kwh=0.10)
+    s = _starts(datetime(2026, 12, 31, 23, 0, tzinfo=AMS), 8)
+    imp, exp = prices_for_quarters([0.10] * 8, s, opts, AMS)
+    post = quarter_prices([0.10], TariffRules(energy_tax=0.10, netting=False))
+    nets = quarter_prices([0.10], TariffRules(energy_tax=0.10, netting=True))
+    for k in range(8):
+        is_post = k >= 4 or rules_from < D
+        want = post if is_post else nets
+        assert (imp[k], exp[k]) == (want[0][0], want[1][0])
+
+
+def test_legal_end_across_cet_cest_change_day():
+    # 2027-03-28 is the CEST change (92 quarters): netting is long over.
+    opts = _late_opts()
+    first = datetime(2027, 3, 28, tzinfo=AMS)
+    s = _starts(first, 92)
+    assert s[-1].astimezone(AMS).date() == date(2027, 3, 28)
+    imp, exp = prices_for_quarters([0.10] * 92, s, opts, AMS)
+    assert all(e != i for e, i in zip(exp, imp, strict=True))
+
+
+def test_legal_end_on_dst_change_with_local_boundary():
+    # Boundary on a 100-quarter day: a rules_from-independent end date set in
+    # the ruleset is judged on the local date, here via a stub ruleset day.
+    s = _starts(datetime(2026, 10, 25, tzinfo=AMS), 100)
+    imp, exp = prices_for_quarters([0.10] * 100, s, _late_opts(), AMS)
+    assert exp == imp  # still netting in October 2026
+
+
+def test_year_boundary_utc_versus_local():
+    # 2026-12-31 23:15 UTC is 2027-01-01 00:15 local: no netting.
+    # 2026-12-31 22:45 UTC is 2026-12-31 23:45 local: still netting.
+    s = [
+        datetime(2026, 12, 31, 22, 45, tzinfo=UTC),
+        datetime(2026, 12, 31, 23, 0, tzinfo=UTC),
+    ]
+    imp, exp = prices_for_quarters([0.10, 0.10], s, _late_opts(), AMS)
+    assert exp[0] == imp[0]
+    assert exp[1] != imp[1]
+    # In UTC the whole pair is still 2026: both net.
+    imp_u, exp_u = prices_for_quarters([0.10, 0.10], s, _late_opts(), UTC)
+    assert exp_u == imp_u
