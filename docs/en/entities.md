@@ -597,6 +597,7 @@ get a repair notice and a `deprecated_use` attribute, and are removed in a later
 | `sensor.alpha_ems_learning_days` | `sensor.alpha_ems_learning_confidence` (attribute `learned_days`) | Same `unique_id`: history is kept until removal |
 | `sensor.alpha_ems_forecast_error_yesterday` | `sensor.alpha_ems_forecast_error_7_days` | Same `unique_id`: history is kept until removal |
 | `sensor.alpha_ems_throughput_today` (ng_throughput_today) | `sensor.alpha_ems_battery_throughput` (not an energy sensor) | Same `unique_id`: history is kept until removal. The old sensor must not be used as an energy source |
+| Frank Quarter Prices price sensors | `sensor.alpha_ems_import_price` / `sensor.alpha_ems_export_price` | See [Migrating from Frank Quarter Prices](migration-frank-quarter-prices.md) |
 
 - An entity that keeps its `unique_id` keeps its history.
 - After a deprecated entity is removed, its long-term statistics stay in Home Assistant as

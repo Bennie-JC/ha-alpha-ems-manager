@@ -606,6 +606,7 @@ een latere release.
 | `sensor.alpha_ems_learning_days` | `sensor.alpha_ems_learning_confidence` (attribuut `learned_days`) | Zelfde `unique_id`: historie blijft tot verwijdering |
 | `sensor.alpha_ems_forecast_error_yesterday` | `sensor.alpha_ems_forecast_error_7_days` | Zelfde `unique_id`: historie blijft tot verwijdering |
 | `sensor.alpha_ems_throughput_today` (ng_throughput_today) | `sensor.alpha_ems_battery_throughput` (geen energiesensor) | Zelfde `unique_id`: historie blijft tot verwijdering. De oude sensor mag niet als energiebron worden gebruikt |
+| Prijssensoren van Frank Quarter Prices | `sensor.alpha_ems_import_price` / `sensor.alpha_ems_export_price` | Zie [Migreren van Frank Quarter Prices](migration-frank-quarter-prices.md) |
 
 - Een entiteit met dezelfde `unique_id` behoudt zijn historie.
 - Na verwijdering van een verouderde entiteit blijven de langetermijnstatistieken in Home
