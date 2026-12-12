@@ -168,3 +168,21 @@ async def test_the_sensor_survives_two_reloads(
         await hass.async_block_till_done()
         _healthy(setup_integration)
         assert _read(hass, setup_integration) == ("off", [])
+
+
+async def test_grid_outage_entities_exist_only_when_detection_is_configured(
+    hass: HomeAssistant, setup_integration: ConfigEntry
+) -> None:
+    assert hass.states.get("binary_sensor.alpha_ems_grid_outage") is None
+    assert hass.states.get("sensor.alpha_ems_outage_state") is None
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            "outage_detect_ups_bypass": "sensor.invented_ups",
+        },
+    )
+    await hass.config_entries.async_reload(setup_integration.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get("binary_sensor.alpha_ems_grid_outage") is not None
+    assert hass.states.get("sensor.alpha_ems_outage_state") is not None

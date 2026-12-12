@@ -459,6 +459,7 @@ from .ems.forecast.load import (
 from .ems.forecast.price_plausibility import price_plausibility
 from .ems.forecast.state import LearnedState
 from .ems.insight.snapshot import build_snapshot
+from .ems.outage.publisher import OutagePublisher, outage_detection_configured
 from .ems.prices.blocks import price_day_to_blocks
 from .ems.prices.quarters import market_day_quarters
 from .ems.tariffs import options_from_config, priced_intervals, prices_for_quarters
@@ -1987,6 +1988,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._insight_day: date | None = None
         #: Picks the LP's targets when steering is ``ems_lp``; data only.
         self.ems_live = LiveSelector()
+        #: Outage detection state machine, built on the first configured update.
+        self._outage_publisher: OutagePublisher | None = None
         self.ems_shadow.non_steerable_source = self.ems_live
         self.ems_fallback_notices = FallbackNotices()
         self.weather: WeatherState = WeatherState()
@@ -9013,6 +9016,25 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Raise one repair issue per fallback reason; delete after 3 LP cycles."""
         sync_fallback_issues(self, steering)
 
+    def _publish_outage(self, now: datetime) -> dict[str, Any] | None:
+        """Run outage detection on HA states; ``None`` when off or failing.
+
+        Reads no device and writes nothing. A failure is logged and never
+        reaches the coordinator update.
+        """
+        try:
+            options = entry_options(self)
+            if not outage_detection_configured(options):
+                self._outage_publisher = None
+                return None
+            publisher = getattr(self, "_outage_publisher", None)
+            if publisher is None:
+                publisher = self._outage_publisher = OutagePublisher(options)
+            return publisher.update(self.hass.states, now)
+        except Exception as err:
+            _LOGGER.warning("Outage detection failed (%s: %s)", type(err).__name__, err)
+            return None
+
     async def _async_update_data(self) -> dict[str, Any]:
         """Recompute forecasts and confidence from the learned history."""
         now = dt_util.now()
@@ -9208,8 +9230,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # describe facts the write boundary has only just settled; this re-renders
         # them into the same dict before it becomes ``self.data``.
         self._settle_execution_payload(control)
+        outage = self._publish_outage(now)
 
         return {
+            "outage": outage,
             "today": adapted,
             "today_baseline": baseline_today,
             "tomorrow": forecast_tomorrow,

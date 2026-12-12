@@ -23,6 +23,7 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
@@ -38,8 +39,12 @@ from .const import (
     STEERING_EMS_LP,
 )
 from .coordinator import AlphaEmsCoordinator
+from .ems.outage.publisher import GRID_LOST_STATES, outage_detection_configured
+from .ems.outage.state import OutageState
+from .ems_bridge import entry_options
 
 BINARY_SENSOR_PROBLEM: Final = "problem"
+BINARY_SENSOR_GRID_OUTAGE: Final = "grid_outage"
 
 ISSUE_REPAIR_OPEN: Final = "repair_open"
 ISSUE_FALLBACK_ACTIVE: Final = "fallback_active"
@@ -65,7 +70,10 @@ async def async_setup_entry(
 ) -> None:
     """Set up the Alpha EMS problem binary sensor."""
     coordinator: AlphaEmsCoordinator = entry.runtime_data
-    async_add_entities([AlphaEmsProblemBinarySensor(coordinator)])
+    entities: list[BinarySensorEntity] = [AlphaEmsProblemBinarySensor(coordinator)]
+    if outage_detection_configured(entry_options(coordinator)):
+        entities.append(AlphaEmsGridOutageBinarySensor(coordinator))
+    async_add_entities(entities)
 
 
 class AlphaEmsProblemBinarySensor(
@@ -121,3 +129,45 @@ class AlphaEmsProblemBinarySensor(
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the list of active problem codes."""
         return {"issues": self._issues()}
+
+
+class AlphaEmsGridOutageBinarySensor(
+    CoordinatorEntity[AlphaEmsCoordinator], BinarySensorEntity
+):
+    """On while the outage state is confirmed or partial (diagnostic)."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Grid outage"
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: AlphaEmsCoordinator) -> None:
+        """Bind the sensor to its coordinator."""
+        super().__init__(coordinator)
+        entry = coordinator.entry
+        self._attr_unique_id = f"{entry.entry_id}_{BINARY_SENSOR_GRID_OUTAGE}"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry.entry_id)},
+            name=entry.title,
+            manufacturer="Alpha EMS",
+            model=NAME,
+            entry_type=DeviceEntryType.SERVICE,
+        )
+
+    def _outage(self) -> dict[str, Any] | None:
+        data = self.coordinator.data
+        outage = data.get("outage") if isinstance(data, dict) else None
+        return outage if isinstance(outage, dict) else None
+
+    @property
+    def available(self) -> bool:
+        """Unavailable while no outage state is published."""
+        return super().available and self._outage() is not None
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return whether the grid is confirmed or partly lost."""
+        outage = self._outage()
+        if outage is None:
+            return None
+        return OutageState(outage["state"]) in GRID_LOST_STATES
