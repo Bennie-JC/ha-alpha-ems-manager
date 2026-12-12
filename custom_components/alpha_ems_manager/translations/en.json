@@ -536,6 +536,10 @@
     "weather_degraded": {
       "title": "Weather forecast degraded",
       "description": "The weather forecast is running on a fallback (a stored forecast or a seasonal profile) because the configured weather sources gave no fresh data. Plans stay valid but temperature-dependent estimates are less precise. This notice clears after 3 planning rounds on a live source."
+    },
+    "supplier_profile": {
+      "title": "Supplier profile needs confirmation",
+      "description": "The tariff profile of {supplier} changed or has an unconfirmed component ({reasons}). Prices keep using the last confirmed profile. Open the integration options, go to the economics page and confirm the supplier terms to apply the new profile."
     }
   },
   "services": {
