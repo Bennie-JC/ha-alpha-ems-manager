@@ -9542,6 +9542,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return {
             "mode": CONTROL_MODE_OFF,
             "state": CONTROL_STATE_OFF,
+            "extended_dispatch_gate": self._extended_dispatch_gate_report(snapshot),
             "execution_available": CONTROL_EXECUTION_AVAILABLE,
             "execution_enabled": self.config.control_execution_enabled,
             "authorization": decision.as_dict(),
@@ -9568,6 +9569,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ),
             "execution_scope": _EXECUTION_SCOPE,
         }
+
+    def _extended_dispatch_gate_report(self, snapshot: Any) -> dict[str, Any]:
+        """The extended dispatch gate as reported in the control block.
+
+        Nothing commands the PV switch yet, so no last command is known and the
+        PV-switch feature refuses. The gate is reported, never acted on here.
+        """
+        gate = extended_dispatch_gate(
+            snapshot,
+            parse_extended_allowlist(self.config.alphaess_extended_allowlist),
+            None,
+        )
+        return {"open": gate.open, "reason": gate.reason}
 
     @callback
     def _owned_run_action(self) -> str | None:
@@ -10558,14 +10572,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "enabled": self.config.dry_run,
             "dry_run_commands": self._dry_run_commands,
         }
-        # Nothing commands the PV switch yet, so no last command is known and the
-        # PV-switch feature refuses; the gate is reported, never acted on here.
-        gate = extended_dispatch_gate(
-            snapshot,
-            parse_extended_allowlist(self.config.alphaess_extended_allowlist),
-            None,
-        )
-        report["extended_dispatch_gate"] = {"open": gate.open, "reason": gate.reason}
         report["last_successful_write"] = (
             None
             if self._last_control_write is None
@@ -15890,6 +15896,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return {
             "mode": mode,
             "state": state,
+            "extended_dispatch_gate": self._extended_dispatch_gate_report(snapshot),
             "execution_available": CONTROL_EXECUTION_AVAILABLE,
             "execution_enabled": self.config.control_execution_enabled,
             "capability": capability.as_dict(),

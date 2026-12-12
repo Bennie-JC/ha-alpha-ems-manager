@@ -772,9 +772,8 @@ def test_the_snapshot_dict_carries_model_and_firmware():
     assert out["inverter_firmware"] == "1.2.3"
 
 
-def test_option_runner_and_diagnostics_are_wired():
+def test_the_coordinator_reads_the_option_and_keeps_eight_snapshot_reads():
     src = inspect.getsource(coord_mod)
-    assert "alphaess_extended_allowlist=str(" in src
-    assert 'report["extended_dispatch_gate"]' in src
-    assert "extended_allowlist" in inspect.getsource(ems_runner)
     assert src.count("read_snapshot(self.hass, options=self._schedule_options)") == 8
+    cfg = coord_mod.SourceConfig
+    assert cfg.__dataclass_fields__["alphaess_extended_allowlist"].default == ""

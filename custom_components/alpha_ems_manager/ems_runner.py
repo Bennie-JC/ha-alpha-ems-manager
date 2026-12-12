@@ -1855,11 +1855,6 @@ class ShadowRunner:
             "source": PRICE_SOURCE_LOCAL if filled else PRICE_SOURCE_SUPPLIER,
         }
         self.input_guard = input_guard(snapshot)
-        #: The extended-dispatch allowlist option, as configured; parsed and
-        #: enforced by the adapter gate, never here.
-        self.extended_allowlist = str(
-            getattr(coordinator.config, "alphaess_extended_allowlist", "") or ""
-        )
         result = build_problem_inputs(snapshot)
         self.last_reason = result.reason
         if result.reason != OK or result.inputs is None:
