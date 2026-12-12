@@ -1234,3 +1234,32 @@ def test_the_direct_path_reports_its_own_reason_without_the_shell() -> None:
     assert decision.reset_required is False
     assert decision.target is not None
     assert decision.target.battery_target_kwh == pytest.approx(TARGET_KWH)
+
+
+async def test_last_ended_figures_come_from_the_completed_quarters_row(
+    hass, setup_integration
+) -> None:
+    """The published figures are the last completed row's, not a second sum."""
+    coordinator = await stage_b_coordinator(hass, setup_integration)
+    replay_into(coordinator)
+    pending = coordinator._ended_run_record()
+    assert pending is not None
+    assert pending["battery_realized_kwh"] == 0.0
+    assert pending["figures_source"] == "pending_completed_quarters_row"
+
+    start = datetime.fromisoformat(pending["window_start"])
+    coordinator._completed_quarters.append(
+        {
+            "quarter_start": start.isoformat(),
+            "quarter_end": (start + timedelta(minutes=15)).isoformat(),
+            "planned_battery_kwh": 1.25,
+            "realized_battery_kwh": 0.75,
+        }
+    )
+    record = coordinator._ended_run_record()
+    assert record["battery_target_kwh"] == 1.25
+    assert record["battery_realized_kwh"] == 0.75
+    assert record["remaining_battery_kwh"] == 0.5
+    assert record["window_end"] == (start + timedelta(minutes=15)).isoformat()
+    assert record["reason"] == pending["reason"]
+    assert record["figures_source"] == "completed_quarters"
