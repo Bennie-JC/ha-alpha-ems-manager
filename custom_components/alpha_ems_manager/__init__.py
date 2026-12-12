@@ -250,6 +250,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     for reason in FallbackReason:
         ir.async_delete_issue(hass, DOMAIN, f"ems_fallback_{reason.value}")
 
+    from .ems_runtime.registry_notice import async_prime_registry
+
+    await async_prime_registry(hass)
     await coordinator.async_config_entry_first_refresh()
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

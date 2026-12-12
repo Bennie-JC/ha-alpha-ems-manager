@@ -19,6 +19,7 @@ from ..ems.insight.quality import (
 from ..ems_bridge import entry_options
 from ..ems_history import flex_roles, history_from_days
 from ..storage import DayRecord, interval_start_utc
+from ..storage_reader import learned_days
 from .load_models import load_days
 
 _LOGGER = logging.getLogger(__name__)
@@ -145,7 +146,7 @@ def store_weather_quality(coord: Any, now: datetime, tz: Any) -> None:
             coord.insight_reports.pop("weather_quality", None)
             return
         with_r2 = without_r2 = None
-        records = coord.store.learned_days(before=now.astimezone(tz).date())
+        records = learned_days(coord, before=now.astimezone(tz).date())
         flex = flex_roles(resolve_device_roles(entry_options(coord)))
         rows = [
             (d.row.mean_temp_c, d.base_kwh)

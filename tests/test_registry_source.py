@@ -54,6 +54,12 @@ class _Session:
         return out
 
 
+def _hass():
+    hass = MagicMock()
+    hass.async_add_executor_job = AsyncMock(side_effect=lambda f, *a: f(*a))
+    return hass
+
+
 def _candidate(version: int = 3, mutate=None) -> tuple[bytes, bytes]:
     doc = json.loads(EXAMPLE.read_text(encoding="utf-8"))
     doc["data_version"] = version
@@ -150,7 +156,7 @@ async def test_valid_update_is_cached_and_surfaced_not_applied():
     session, cache = _session(raw, index), _Cache()
     with patch.object(rs.ir, "async_create_issue") as create:
         assert await rs.async_check_registry_update(
-            MagicMock(), cache, session, lambda: NOW
+            _hass(), cache, session, lambda: NOW
         )
     assert session.calls == [const.REGISTRY_INDEX_URL, const.REGISTRY_DATA_URL]
     assert cache.state["candidate_version"] == 3
@@ -164,7 +170,7 @@ async def test_invalid_update_is_ignored_and_bundled_stays():
     session, cache = _session(raw, index), _Cache()
     with patch.object(rs.ir, "async_create_issue") as create:
         assert not await rs.async_check_registry_update(
-            MagicMock(), cache, session, lambda: NOW
+            _hass(), cache, session, lambda: NOW
         )
     create.assert_not_called()
     assert "candidate" not in cache.state
@@ -176,7 +182,7 @@ async def test_hash_mismatch_is_ignored():
     session, cache = _session(raw, bad), _Cache()
     with patch.object(rs.ir, "async_create_issue") as create:
         assert not await rs.async_check_registry_update(
-            MagicMock(), cache, session, lambda: NOW
+            _hass(), cache, session, lambda: NOW
         )
     create.assert_not_called()
 
@@ -185,7 +191,7 @@ async def test_stale_version_is_ignored():
     raw, index = _candidate(version=1)
     with patch.object(rs.ir, "async_create_issue") as create:
         assert not await rs.async_check_registry_update(
-            MagicMock(), _Cache(), _session(raw, index), lambda: NOW
+            _hass(), _Cache(), _session(raw, index), lambda: NOW
         )
     create.assert_not_called()
 
@@ -194,10 +200,10 @@ async def test_one_attempt_per_day_even_after_failure():
     session = _Session({const.REGISTRY_INDEX_URL: TimeoutError()})
     cache = _Cache()
     assert not await rs.async_check_registry_update(
-        MagicMock(), cache, session, lambda: NOW
+        _hass(), cache, session, lambda: NOW
     )
     assert not await rs.async_check_registry_update(
-        MagicMock(), cache, session, lambda: NOW
+        _hass(), cache, session, lambda: NOW
     )
     assert session.calls == [const.REGISTRY_INDEX_URL]
 

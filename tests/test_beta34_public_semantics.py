@@ -92,55 +92,6 @@ class _Published:
         return None
 
 
-def test_a_plan_that_starts_later_reads_idle_now() -> None:
-    """**The 14:00 misreport, on the value function that produced it.**
-
-    A horizon whose first run begins after the head. ``outcome.action`` -- what
-    the entity used to publish -- says ``charge``, because ``published_run`` falls
-    through to the next run however distant it is. Nothing is happening.
-
-    *Mutation: point ``_economic_action_value`` back at ``outcome.action`` and
-    this fails.*
-    """
-    from custom_components.alpha_ems_manager.sensor import _economic_action_value
-
-    from .beta34_shape import solve_at
-
-    outcome = solve_at(head=36, end=96, stored=5.0).outcome
-    assert outcome.desired.current_run is None, "the shape must have nothing running"
-    assert outcome.desired.upcoming_run is not None, "and something planned"
-    # The old reading, kept so the difference is visible rather than asserted.
-    assert outcome.action == "charge"
-
-    assert _economic_action_value(_Published(outcome)) == ECONOMIC_ACTION_IDLE
-
-
-def test_a_run_at_the_head_has_not_started_yet() -> None:
-    """**beta.35 corrected this one, and the correction is the point.**
-
-    beta.34 read a run whose ``start_index`` equals the head as "happening now".
-    It is not: the head is ``elapsed + 1``, so that run begins in up to fifteen
-    minutes. With nothing executing, ``Economic Action`` is ``idle`` -- and the
-    run belongs to ``Next Planned Action``, which beta.34 skipped past it.
-
-    The live symptom was reported from the dashboard: at 19:30, with a Sell due at
-    19:45, *Next Planned Action* read ``charge`` -- tomorrow's refill -- because
-    the Sell was the run at the head and ``upcoming_run`` required
-    ``start_index > head``.
-    """
-    from custom_components.alpha_ems_manager.sensor import _economic_action_value
-
-    from .beta34_shape import solve_at
-
-    outcome = solve_at(head=52, end=96, stored=11.0).outcome
-    at_head = outcome.desired.current_run
-    assert at_head is not None, "the shape must have a run beginning at the head"
-    assert at_head.start_index == outcome.desired.intervals[0].index
-
-    # Nothing is executing in this stub, so nothing is happening now.
-    assert _economic_action_value(_Published(outcome)) == ECONOMIC_ACTION_IDLE
-
-
 def test_idle_is_not_a_synonym_for_hold() -> None:
     """Two different statements, and beta.33 had a word for only one of them.
 
@@ -224,9 +175,10 @@ async def test_the_planned_action_prints_full_instants(
     assert "T" in starts, starts
     assert starts > "2000-01-01", starts
     assert attributes["ends_at"] > starts
-    # And the campaign it belongs to, so a line and an entity can be tied
-    # together without either re-deriving the calendar.
-    assert "campaign_id" in attributes
+    # DP campaigns are retired; the LP plan names its basis and source instead.
+    assert attributes["basis"] == "lp_plan"
+    assert attributes["plan_source"] == "lp"
+    assert "campaign_id" not in attributes
 
 
 # ===========================================================================

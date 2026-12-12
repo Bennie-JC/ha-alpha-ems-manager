@@ -15,6 +15,7 @@ line-length = 88
 exclude = [
     "custom_components/*/translations",
     "tests/fixtures/beta58",
+    "tests/fixtures/beta59/loader",
     "experiments",
 ]
 

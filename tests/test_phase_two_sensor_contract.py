@@ -66,7 +66,12 @@ WINDOW_ATTRIBUTES = {
     "predicted_kwh",
     "actual_kwh",
     "comparison_basis",
+    # The replacement for the deprecated yesterday sensor carries its figures.
+    "yesterday_error_kwh",
+    "yesterday_error_percent",
 }
+#: Both sensors are deprecated since beta.60 and name their replacement here.
+DEPRECATION_ATTRIBUTES = {"deprecated_use"}
 #: Attributes Home Assistant itself adds.
 CORE_ATTRIBUTES = {
     "state_class",
@@ -74,7 +79,7 @@ CORE_ATTRIBUTES = {
     "icon",
     "friendly_name",
     "device_class",
-}
+} | DEPRECATION_ATTRIBUTES
 
 
 async def drive_two_days(coordinator) -> None:

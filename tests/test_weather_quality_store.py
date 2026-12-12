@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
 from custom_components.alpha_ems_manager.ems_runtime.quality import (
@@ -37,3 +37,52 @@ def test_no_pairs_stores_nothing_and_never_raises() -> None:
     store_weather_quality(coord, NOW, UTC)
     assert "weather_quality" not in coord.insight_reports
     store_weather_quality(SimpleNamespace(), NOW, UTC)  # logs, does not raise
+
+
+def _quality_coord(marker):
+    from custom_components.alpha_ems_manager.ems.forecast.weather_obs import ObsBuffer
+    from tests.test_storage_reader import _coord_for, _record
+
+    records = [_record(date(2030, 1, 1) + timedelta(days=n), seed=n) for n in range(8)]
+    coord = _coord_for(records, marker)
+    buf = ObsBuffer()
+    for n in range(10):
+        for quarter in range(96):
+            ts = datetime(2030, 1, 1, tzinfo=UTC) + timedelta(
+                days=n, minutes=15 * quarter
+            )
+            buf.add(ts, float(3 + n % 5))
+    issued = NOW - timedelta(hours=10)
+    coord.ems_learned = SimpleNamespace(
+        weather={"obs": buf.to_state(), "issues": [_issue(issued, 4, 7.0)]}
+    )
+    coord.insight_reports = {}
+    coord.entry = SimpleNamespace(data={}, options={})
+    return coord
+
+
+def test_store_weather_quality_same_r2_pair_on_both_paths() -> None:
+    from tests.test_storage_reader import VERIFIED
+
+    old, new = _quality_coord(None), _quality_coord(VERIFIED)
+    store_weather_quality(old, NOW, UTC)
+    store_weather_quality(new, NOW, UTC)
+    assert (
+        new.insight_reports["weather_quality"] == old.insight_reports["weather_quality"]
+    )
+
+
+def test_store_weather_quality_reads_the_old_store_unless_verified() -> None:
+    from unittest.mock import MagicMock
+
+    from tests.test_storage_reader import _marker
+
+    for marker in (None, _marker("s1"), _marker("s1", "verified", state="failed")):
+        coord = _quality_coord(marker)
+        coord.store = MagicMock()
+        coord.store.learned_days.return_value = []
+        coord.quarter_store = MagicMock()
+        coord.quarter_store.days.side_effect = AssertionError("new store read")
+        store_weather_quality(coord, NOW, UTC)
+        coord.store.learned_days.assert_called_once()
+        coord.quarter_store.days.assert_not_called()

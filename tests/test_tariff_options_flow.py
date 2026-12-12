@@ -228,10 +228,13 @@ async def test_no_supplier_stores_nothing_and_skips_the_terms_step(
 async def test_half_chosen_or_unknown_supplier_is_rejected(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
+    # The 2.3 -> 2.4 migration maps the fixture's FQP entry onto a supplier, so
+    # the choice stored before the flow is the baseline, not an empty one.
+    before = dict(setup_integration.options)
     half = await submit(hass, setup_integration.entry_id, supplier_id="zonneplan")
     assert half["type"] is FlowResultType.FORM
     assert half["errors"] == {"base": "supplier_incomplete"}
-    assert CONF_SUPPLIER_ID not in setup_integration.options
+    assert dict(setup_integration.options) == before
 
 
 def test_unknown_pair_is_rejected_by_the_validator() -> None:
@@ -247,6 +250,7 @@ def test_unknown_pair_is_rejected_by_the_validator() -> None:
 async def test_supplier_shows_components_and_stores_confirmation_and_correction(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
+    before = dict(setup_integration.options)
     step = await submit(
         hass,
         setup_integration.entry_id,
@@ -257,7 +261,7 @@ async def test_supplier_shows_components_and_stores_confirmation_and_correction(
     assert step["step_id"] == "supplier_terms"
     assert "UNCONFIRMED" in step["description_placeholders"]["components"]
     # Nothing is stored before the terms step is submitted.
-    assert CONF_SUPPLIER_ID not in setup_integration.options
+    assert dict(setup_integration.options) == before
     result = await hass.config_entries.options.async_configure(
         step["flow_id"],
         {"confirm_profile": True, "override_purchase_markup": 0.01},

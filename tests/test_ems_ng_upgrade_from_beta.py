@@ -165,10 +165,9 @@ async def test_full_setup_keeps_entities_and_learned_data(
     assert beta_entry.options[CONF_STEERING] == STEERING_EMS_LP
 
     for unique_id, entity_id in snapshot.items():
-        assert registry.async_get_entity_id(
-            "sensor", DOMAIN, unique_id
-        ) == entity_id or (
-            registry.async_get_entity_id("select", DOMAIN, unique_id) == entity_id
+        assert any(
+            registry.async_get_entity_id(platform, DOMAIN, unique_id) == entity_id
+            for platform in ("sensor", "select", "binary_sensor")
         )
         assert hass.states.get(entity_id) is not None
     ours = {

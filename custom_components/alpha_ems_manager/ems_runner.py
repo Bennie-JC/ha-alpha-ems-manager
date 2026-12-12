@@ -152,6 +152,7 @@ from .ems_history import (
 )
 from .ems_plan_view import LpPlanView, build_plan_view
 from .storage import interval_start_utc
+from .storage_reader import learned_days
 from .weather_select import learned_sigma_table, select_inputs
 
 _LOGGER = logging.getLogger(__name__)
@@ -654,7 +655,7 @@ def _add_back(
     coordinator: Any, series: ForecastSeries, flex: frozenset[str], tz: Any
 ) -> ForecastSeries:
     """Add the 14-day mean of every classified flexible role that is not modelled."""
-    days = coordinator.store.learned_days()
+    days = learned_days(coordinator)
     modelled = _modelled_roles(coordinator, entry_options(coordinator))
     steps = len(series.p50)
     local = [
@@ -699,7 +700,7 @@ def _base_profile(coordinator: Any, view: RefreshView, flex: frozenset[str]) -> 
     """Mean base kWh per wall-clock quarter slot of the learned days (NaN = none)."""
     sums = [0.0] * SLOTS_PER_DAY
     counts = [0] * SLOTS_PER_DAY
-    for record in coordinator.store.learned_days(before=view.today):
+    for record in learned_days(coordinator, before=view.today):
         if record.interval_count != SLOTS_PER_DAY:
             continue
         for i in range(SLOTS_PER_DAY):
@@ -789,7 +790,7 @@ def _load_series(
             return legacy, LOAD_SOURCE_LEGACY
         flex = flex_roles(resolve_device_roles(entry_options(coordinator)))
         history = history_from_days(
-            coordinator.store.learned_days(before=view.today),
+            learned_days(coordinator, before=view.today),
             view.today,
             view.tz,
             flex,
@@ -1651,8 +1652,12 @@ class ShadowRunner:
         from .ems_runtime.weather_notice import sync_weather_issue
 
         sync_weather_issue(coordinator)
-        from .ems_runtime.registry_notice import sync_registry_issue
+        from .ems_runtime.registry_notice import (
+            async_prime_registry,
+            sync_registry_issue,
+        )
 
+        await async_prime_registry(coordinator.hass)
         sync_registry_issue(coordinator)
         source = sources.get("load")
         if source != self.load_source:

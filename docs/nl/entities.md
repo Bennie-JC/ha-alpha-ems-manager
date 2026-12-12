@@ -231,6 +231,51 @@ een verzonnen nul.
 
 ## Plan en uitvoering
 
+### Waar elke planningswaarde vandaan komt
+
+Het LP-plan (`ems_lp`) is de enige optimizer. Elke planningssensor hieronder komt uit
+het LP-plan of uit het LP-grootboek. Twee attributen zeggen welke:
+
+- `plan_source` — altijd `lp`.
+- `basis` — `lp_plan` als de waarde uit het huidige LP-plan komt, `lp_ledger` als ze uit
+  het LP-grootboek met gerealiseerde resultaten komt.
+
+De vroegere waarden `dp`, `dp_plan` en `dp_ledger` zijn in beta.60 vervallen.
+
+| Sensorsleutel | Attributen | Bron |
+|---|---|---|
+| `next_planned_action` | `plan_source`, `basis` (`lp` / `lp_plan`), `starts_at`, `ends_at` | LP-plan |
+| `battery_planned_power` | `plan_source`, `basis`, `sign_convention` (`lp` / `lp_plan`) | LP-plan, huidige stap |
+| `economic_action` | `plan_source`, `basis` (`lp` / `lp_plan`) | LP-plan |
+| `economic_value` | `plan_source`, `basis` (`lp` / `lp_ledger`), `realised_export_value_eur`, `realised_self_consumption_value_eur`, `realised_energy_value_eur` | LP-grootboek |
+| `battery_roi` (entiteit `battery_return`) | `plan_source`, `basis` (`lp` / `lp_ledger`), `lp_sealed_days`, `lp_incomplete_days`, `daily_delta_eur` | LP-grootboek, alleen afgesloten dagen |
+| `minimum_soc_forecast` | `plan_source`, `basis` (`lp` / `lp_plan`), `reason`, `minutes_until` | LP-plan; `reason` is de reden voor de reservegrens van het plan |
+| `lp_plan_series` | `plan_source`, `basis` (`lp` / `lp_plan`), `quarters`, `step_minutes`, `battery_kw_sign` | LP-plan, hele horizon |
+| `expected_house_load_today` | `plan_source`, `basis` (`lp` / `lp_plan`), `lp_house_load_kw`, `lp_house_load_total_kwh` | LP-plan, verbruiksreeks |
+| `expected_house_load_tomorrow` | `plan_source`, `basis` (`lp` / `lp_plan`), `lp_house_load_kw`, `lp_house_load_total_kwh` | LP-plan, verbruiksreeks |
+| `dynamic_battery_reserve` | no plan_source; eigen `basis` (geen LP-waarde), `required_reserve_raw_percent` | Reserveberekening, niet uit het plan |
+
+Toelichting:
+
+- **Teken van `battery_kw`.** In de `quarters` van `lp_plan_series` is `battery_kw`
+  positief als de batterij laadt en negatief als ze ontlaadt. Het is de AC-energie van de
+  stap (laden min ontladen, kWh) gedeeld door de staplengte in uren. Dezelfde afspraak
+  geldt voor `planned_power_kw` op `battery_planned_power`; die is van het plan zelf en
+  staat los van de ingestelde `battery_power_sign`.
+- **`quarters`** is een lijst met één item per LP-stap over de hele rekenhorizon, met
+  `start`, `soc_pct`, `soc_kwh`, `battery_kw`, `house_load_kw`, `pv_kw`, `import_kw`,
+  `export_kw`, `import_price`, `export_price` en `action`. De lijst wordt niet in de
+  geschiedenisdatabase vastgelegd.
+- **Tijdstippen** zoals `start` hebben één ISO-8601-UTC-notatie.
+- **`reason`** op `minimum_soc_forecast` is de reden voor de reservegrens in de
+  planprojectie.
+- **`incomplete_minutes`** op de nettorendementsensoren telt de minuten van een dag
+  waarvoor het grootboek gegevens mist.
+- **`daily_delta_eur`** somt de nieuwste afgesloten dagen op als `date`, `delta_eur`,
+  `sealed`.
+- **`required_reserve_raw_percent`** op `dynamic_battery_reserve` is de vereiste reserve
+  vóór begrenzing op 100 %.
+
 ### Economic Action
 
 `sensor.alpha_ems_economic_action` — `charge` · `export` · `safety_buy` · `mixed_buy` ·

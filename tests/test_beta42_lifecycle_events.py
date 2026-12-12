@@ -193,6 +193,11 @@ async def test_row_a_a_never_started_campaign_closes_without_a_stopped_event(
     execution that never happened.
     """
     coordinator = restarted
+    # The fixture's live plan is an LP plan with its own campaign id, which
+    # differs from the mark's and so reads as a newer plan covering the window
+    # (``plan_replaced`` has precedence). This row is the window-ended answer, so
+    # no plan may be present.
+    coordinator._plan = None
     coordinator.store.campaign_lifecycle = _mark()
 
     assert coordinator._recover_campaign_lifecycle(NOW) == OUTCOME_NOT_EXECUTED

@@ -1,0 +1,65 @@
+"""Reader adapter: the one place that knows which storage layout is live.
+
+The new layout (S1 quarter partitions, S2 daily rows) is active only for a
+migration marker that is ``verified`` and not ``failed``. Nothing sets that
+marker in beta.60, so every reader keeps using the old ``LearningStore``.
+Internal: no option, no config field, no write site, no service caller.
+
+Where the in-memory copies live on the coordinator:
+
+* ``storage_marker``: the migration marker document (absent = no migration);
+* ``quarter_store``: the ``EmsQuarterStore`` holding the S1 partitions;
+* ``daily_rows``: optional S2 rows ``{day: row}``; ``bf`` and ``ov`` are merged
+  back into the day record so the record equals the old one.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import Any
+
+from .storage import DayRecord
+from .storage_migration import is_failed, is_verified
+
+_FALLBACK_TZ = "UTC"
+
+
+def new_layout_active(coord: Any) -> bool:
+    """True only for a verified, not failed marker; anything else is False."""
+    marker = getattr(coord, "storage_marker", None)
+    return is_verified(marker) and not is_failed(marker)
+
+
+def _new_days(coord: Any) -> list[DayRecord]:
+    quarter = coord.quarter_store
+    rows = getattr(coord, "daily_rows", None) or {}
+    records: list[DayRecord] = []
+    for iso in quarter.days():
+        raw = dict(quarter.get_day(iso) or {})
+        row = rows.get(iso)
+        if isinstance(row, dict):
+            for key in ("bf", "ov"):
+                if key in row:
+                    raw[key] = row[key]
+        record = DayRecord.from_dict(date.fromisoformat(iso), raw, _FALLBACK_TZ)
+        if record is not None:
+            records.append(record)
+    return records
+
+
+def learned_days(coord: Any, before: date | None = None) -> list[DayRecord]:
+    """Same records as ``coord.store.learned_days(before)``, oldest first."""
+    if not new_layout_active(coord):
+        return coord.store.learned_days(before=before)
+    return [
+        record
+        for record in _new_days(coord)
+        if record.is_learned and (before is None or record.day < before)
+    ]
+
+
+def all_days(coord: Any) -> list[DayRecord]:
+    """Same records as ``list(coord.store.days.values())``, in-progress day included."""
+    if not new_layout_active(coord):
+        return list(coord.store.days.values())
+    return _new_days(coord)
