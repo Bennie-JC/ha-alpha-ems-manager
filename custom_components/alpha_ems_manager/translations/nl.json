@@ -441,7 +441,7 @@
           "outage_target": "Doel",
           "outage_target_priority": "Prioriteit",
           "outage_target_actions": "Toegestane acties",
-          "outage_balance_profile": "Balansprofiel (max_comfort, intelligent of max_autonomy)",
+          "outage_balance_profile": "Balansprofiel",
           "outage_phase_limit_kw": "Limiet per fase (kW)",
           "outage_voltage_threshold_v": "Spanningsdrempel voor uitval (V)",
           "outage_duration_p50_hours": "Typische uitvalduur, P50 (uur)",
@@ -503,6 +503,41 @@
         "coteq": "Coteq",
         "rendo": "Rendo",
         "other": "Overig"
+      }
+    },
+    "outage_target_priority": {
+      "options": {
+        "p0": "P0 - Kritiek (nooit uitgeschakeld)",
+        "p1": "P1 - Essentieel",
+        "p2": "P2 - Belangrijk",
+        "p3": "P3 - Comfort",
+        "p4": "P4 - Optioneel (als eerste beperkt)"
+      }
+    },
+    "outage_target_actions": {
+      "options": {
+        "limit": "Vermogen beperken",
+        "pause": "Pauzeren",
+        "off": "Uitschakelen"
+      }
+    },
+    "outage_balance_profile": {
+      "options": {
+        "max_comfort": "Maximaal comfort",
+        "intelligent": "Intelligent",
+        "max_autonomy": "Maximale autonomie"
+      }
+    },
+    "outage_protected_extra": {
+      "options": {
+        "medical": "Medisch",
+        "refrigeration": "Koeling",
+        "network": "Netwerk",
+        "security": "Beveiliging",
+        "water": "Water",
+        "heating_safety": "Verwarmingsveiligheid",
+        "garage": "Garage",
+        "pets": "Huisdieren"
       }
     }
   },
