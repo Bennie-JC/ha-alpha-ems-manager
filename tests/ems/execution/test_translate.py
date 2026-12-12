@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 from custom_components.alpha_ems_manager import ems_bridge as b
@@ -256,3 +257,33 @@ def test_grid_authorised_kwh_with_house_load_does_not_raise_charge_power():
         f"OBSERVED applied_kw={decision.applied_kw}, energy={energy_kwh:.3f} kWh, "
         f"battery_kwh={row.battery_kwh}, grid_authorised_kwh={row.grid_authorised_kwh}"
     )
+
+
+def test_simultaneous_reason_from_steps_and_from_the_flag():
+    assert (
+        t.simultaneous_battery_reason(plan(step(0, ch=1.0), step(1, dis=1.0))) is None
+    )
+    both = plan(step(0, ch=1.0), step(1, imp=0.5, ch=0.6, dis=0.4))
+    assert t.simultaneous_battery_reason(both) == "lp_simultaneous_battery"
+    # below the tolerance on one side is not simultaneous
+    assert t.simultaneous_battery_reason(plan(step(0, ch=1.0, dis=1e-9))) is None
+    flagged = replace(plan(step(0, ch=1.0)), simultaneous_steps=(0,))
+    assert t.simultaneous_battery_reason(flagged) == t.SIMULTANEOUS_BATTERY
+
+
+def test_simultaneous_quarter_is_never_an_executable_row():
+    # discharge with export would otherwise read as an executable export row
+    sim = step(1, imp=0.0, exp=0.8, ch=0.5, dis=1.0)
+    rows = t.plan_to_quarter_rows(plan(step(0, imp=1.0, ch=0.9), sim), NOW)
+    assert rows[0].not_executable is None
+    assert rows[1].not_executable == t.SIMULTANEOUS_BATTERY
+    d = b.rows_to_target_dict(rows, plan_id="p1", issued_at=NOW)
+    target = parse_target(d)
+    assert target is not None
+    admitted = admit_plan(target, run=None, now=NOW)
+    assert admitted is not None
+    assert [r.executable for r in admitted.rows] == [True, False]
+    # a flagged quarter is marked even when its own flows look harmless
+    flagged = replace(plan(step(0, imp=1.0, ch=0.9)), simultaneous_steps=(0,))
+    rows = t.plan_to_quarter_rows(flagged, NOW)
+    assert rows[0].not_executable == t.SIMULTANEOUS_BATTERY

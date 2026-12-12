@@ -227,13 +227,12 @@ def check_plan(
                 )
             )
         if i in simultaneous:
-            negative = i < len(prices) and prices[i] < 0
             out.append(
                 Violation(
                     ViolationCode.SIMULTANEOUS_BATTERY,
                     i,
                     "simultaneous charge and discharge",
-                    "note" if negative else "error",
+                    "error",
                 )
             )
     if limits.ev is not None and ev_kw is not None:
