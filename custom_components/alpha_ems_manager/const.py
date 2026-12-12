@@ -1365,6 +1365,19 @@ MAX_CONTROL_EVENTS_REPORTED: Final = 16
 #: that *reduces* movement is exempt, since reducing can only reduce risk.
 CONTROL_COOLDOWN_SECONDS: Final = QUARTER_SECONDS
 
+#: Minimum number of plan steps (quarters) a battery dispatch state is held
+#: before the plan may change it. Counted in steps like ``min_dwell_steps`` of the
+#: EV check; a test pins ``CONTROL_MIN_DWELL_STEPS * QUARTER_SECONDS`` at or above
+#: ``CONTROL_COOLDOWN_SECONDS`` so the dwell is never shorter than the cooldown.
+CONTROL_MIN_DWELL_STEPS: Final = 2
+
+#: Battery dispatch state names used by the plan transition table. New states
+#: (for example PV-only charge or PV-off) are added here and in the table in
+#: ``ems/execution/translate.py``; the check itself does not change.
+BATTERY_STATE_HOLD: Final = "hold"
+BATTERY_STATE_CHARGE: Final = "charge"
+BATTERY_STATE_DISCHARGE: Final = "discharge"
+
 # --- Phase 4: why control was inhibited ---------------------------------------
 #
 # A bounded vocabulary, like every other reason space here. Each names one

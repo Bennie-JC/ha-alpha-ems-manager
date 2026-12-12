@@ -21,6 +21,12 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
+from ...const import (
+    BATTERY_STATE_CHARGE,
+    BATTERY_STATE_DISCHARGE,
+    BATTERY_STATE_HOLD,
+    CONTROL_MIN_DWELL_STEPS,
+)
 from ..optimizer.result import PlanResult, StepPlan
 
 STEP = timedelta(minutes=15)
@@ -44,6 +50,21 @@ SELF_CONSUME = "lp_self_consume"
 PV_EXPORT = "lp_pv_export"
 OTHER_INTENT = "lp_other_intent"
 SIMULTANEOUS_BATTERY = "lp_simultaneous_battery"
+#: A row was smoothed to hold because the plan changed battery state inside the
+#: minimum dwell, or switched directly between states that must pass through hold.
+DWELL_SMOOTHED = "battery_dwell_smoothed"
+
+#: Which battery state may follow which one directly. Every other change must
+#: pass through hold. Extend this table (and the state constants in ``const``)
+#: for a new state; ``battery_transition_issues`` reads only the table.
+ALLOWED_DIRECT_TRANSITIONS: dict[str, frozenset[str]] = {
+    BATTERY_STATE_HOLD: frozenset({BATTERY_STATE_CHARGE, BATTERY_STATE_DISCHARGE}),
+    BATTERY_STATE_CHARGE: frozenset({BATTERY_STATE_HOLD}),
+    BATTERY_STATE_DISCHARGE: frozenset({BATTERY_STATE_HOLD}),
+}
+
+ISSUE_DWELL = "dwell"
+ISSUE_DIRECT = "direct_transition"
 
 #: The row action that belongs to each intent.
 _INTENT_ACTION = {"grid_charge": ACTION_CHARGE, "net_export": ACTION_EXPORT}
@@ -139,25 +160,117 @@ def _row(step: StepPlan, start: datetime, allow_grid_charging: bool = True) -> R
     )
 
 
+def row_battery_state(row: RowSpec) -> str:
+    """The battery dispatch state a row commands; unexecutable rows are hold."""
+    if row.not_executable is None:
+        if row.action == ACTION_CHARGE:
+            return BATTERY_STATE_CHARGE
+        if row.action == ACTION_EXPORT:
+            return BATTERY_STATE_DISCHARGE
+    return BATTERY_STATE_HOLD
+
+
+def plan_battery_states(plan: PlanResult) -> list[str]:
+    """The battery state of every plan step, as the translation would row it."""
+    start = datetime(2000, 1, 1, tzinfo=UTC)
+    return [row_battery_state(_row(s, start)) for s in plan.steps]
+
+
+def battery_transition_issues(
+    states: Iterable[str],
+    min_dwell_steps: int = CONTROL_MIN_DWELL_STEPS,
+    table: dict[str, frozenset[str]] | None = None,
+) -> list[tuple[int, str]]:
+    """Return ``(index, issue)`` for every state change that breaks the rules.
+
+    ``ISSUE_DIRECT`` is a change the table does not allow directly;
+    ``ISSUE_DWELL`` is a change before the previous state was held for
+    ``min_dwell_steps`` steps. The first state is taken as already settled,
+    as nothing is known about what came before the plan.
+    """
+    table = ALLOWED_DIRECT_TRANSITIONS if table is None else table
+    out: list[tuple[int, str]] = []
+    prev: str | None = None
+    run = 0
+    for i, state in enumerate(states):
+        if prev is not None and state != prev:
+            if state not in table.get(prev, frozenset()):
+                out.append((i, ISSUE_DIRECT))
+            elif run < min_dwell_steps:
+                out.append((i, ISSUE_DWELL))
+            run = 0
+        elif prev is None:
+            run = min_dwell_steps
+        prev = state
+        run += 1
+    return out
+
+
+def _held(row: RowSpec) -> RowSpec:
+    return replace(
+        row,
+        action=ACTION_HOLD,
+        battery_kwh=0.0,
+        grid_authorised_kwh=0.0,
+        grid_export_target_kwh=0.0,
+        not_executable=DWELL_SMOOTHED,
+    )
+
+
+def _smooth_battery_states(rows: tuple[RowSpec, ...]) -> tuple[RowSpec, ...]:
+    """Replace a moving row by hold when its state change is not allowed.
+
+    Only a change *into* movement is smoothed, and only to hold, which never
+    moves the battery: a direct switch between moving states, or a move that
+    starts before hold was kept for the minimum dwell. Leaving a moving state
+    early is left alone (extending a move is not known to be safe) and is
+    reported by the plan check instead.
+    """
+    out: list[RowSpec] = []
+    states: list[str] = []
+    for row in rows:
+        state = row_battery_state(row)
+        if states and state != BATTERY_STATE_HOLD:
+            issues = battery_transition_issues([*states, state])
+            smooth = (
+                bool(issues)
+                and issues[-1][0] == len(states)
+                and (issues[-1][1] == ISSUE_DIRECT or states[-1] == BATTERY_STATE_HOLD)
+            )
+            if smooth:
+                row, state = _held(row), BATTERY_STATE_HOLD
+        states.append(state)
+        out.append(row)
+    return tuple(out)
+
+
 def plan_to_quarter_rows(
-    plan: PlanResult, now: datetime, allow_grid_charging: bool = True
+    plan: PlanResult,
+    now: datetime,
+    allow_grid_charging: bool = True,
+    smooth_battery_states: bool = True,
 ) -> tuple[RowSpec, ...]:
     """Return one row per plan step, step 0 starting on the quarter of ``now``.
 
     With ``allow_grid_charging`` False a charge row that imports energy is
     refused (``grid_charging_disabled``); the other rows are untouched.
+
+    A move that breaks the battery dwell or transition table is smoothed to a
+    hold row marked ``battery_dwell_smoothed``, so it is never silent.
+    ``smooth_battery_states`` False returns the rows as the LP planned them.
     """
     first = _floor_quarter(now)
     simultaneous = set(plan.simultaneous_steps)
     rows = tuple(
         _row(s, first + s.step * STEP, allow_grid_charging) for s in plan.steps
     )
-    return tuple(
+    rows = tuple(
         replace(r, not_executable=SIMULTANEOUS_BATTERY)
         if s.step in simultaneous and r.not_executable is None
         else r
         for s, r in zip(plan.steps, rows, strict=True)
     )
+    return _smooth_battery_states(rows) if smooth_battery_states else rows
 
 
 def rows_for_intent(rows: Iterable[RowSpec], intent: str) -> tuple[RowSpec, ...]:

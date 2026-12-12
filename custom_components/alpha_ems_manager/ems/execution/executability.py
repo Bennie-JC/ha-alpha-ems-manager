@@ -41,6 +41,8 @@ class ViolationCode(StrEnum):
     AIRCO_MODE_GATED = "airco_mode_gated"
     AIRCO_HEAT_AND_COOL = "airco_heat_and_cool"
     AIRCO_BAND = "airco_band"
+    BATTERY_DWELL = "battery_dwell"
+    BATTERY_TRANSITION = "battery_transition"
 
 
 @dataclass(frozen=True)
@@ -121,6 +123,8 @@ class PlanLimits:
     ev: EvLimits | None = None
     boiler: BoilerLimits | None = None
     airco: AircoLimits | None = None
+    #: Minimum steps a battery dispatch state is held; None skips the check.
+    battery_min_dwell_steps: int | None = None
 
     @classmethod
     def from_specs(
@@ -235,12 +239,39 @@ def check_plan(
                     "error",
                 )
             )
+    if limits.battery_min_dwell_steps is not None:
+        out.extend(check_battery_dwell(plan, limits.battery_min_dwell_steps))
     if limits.ev is not None and ev_kw is not None:
         out.extend(check_ev(ev_kw, limits.ev, dt_h))
     if limits.boiler is not None and boiler is not None:
         out.extend(check_boiler(boiler, limits.boiler, dt_h))
     if limits.airco is not None and airco is not None:
         out.extend(check_airco(airco, limits.airco))
+    return out
+
+
+def check_battery_dwell(plan: PlanResult, min_dwell_steps: int) -> list[Violation]:
+    """Return the battery state changes that break the dwell or transition table.
+
+    The states come from the same translation the executor uses, so the check and
+    the smoothing in ``plan_to_quarter_rows`` agree. Direct changes the table
+    forbids are ``BATTERY_TRANSITION``; changes inside the dwell are ``BATTERY_DWELL``.
+    """
+    from . import translate
+
+    states = translate.plan_battery_states(plan)
+    out: list[Violation] = []
+    for i, issue in translate.battery_transition_issues(states, min_dwell_steps):
+        if issue == translate.ISSUE_DIRECT:
+            code = ViolationCode.BATTERY_TRANSITION
+            msg = f"{states[i - 1]} to {states[i]} must pass through hold"
+        else:
+            code = ViolationCode.BATTERY_DWELL
+            msg = (
+                f"{states[i - 1]} to {states[i]} before {min_dwell_steps} steps "
+                "of dwell"
+            )
+        out.append(Violation(code, i, msg, "error"))
     return out
 
 
