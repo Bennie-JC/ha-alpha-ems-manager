@@ -1263,3 +1263,30 @@ async def test_last_ended_figures_come_from_the_completed_quarters_row(
     assert record["window_end"] == (start + timedelta(minutes=15)).isoformat()
     assert record["reason"] == pending["reason"]
     assert record["figures_source"] == "completed_quarters"
+
+
+async def test_last_ended_ignores_rows_outside_the_ended_runs_window(
+    hass, setup_integration
+) -> None:
+    """Only the latest row inside the ended run window supplies the figures."""
+    coordinator = await stage_b_coordinator(hass, setup_integration)
+    replay_into(coordinator)
+    start = datetime.fromisoformat(coordinator._ended_run_record()["window_start"])
+    quarter = timedelta(minutes=15)
+
+    def row(at, planned, realized):
+        return {
+            "quarter_start": at.isoformat(),
+            "quarter_end": (at + quarter).isoformat(),
+            "planned_battery_kwh": planned,
+            "realized_battery_kwh": realized,
+        }
+
+    coordinator._completed_quarters.append(row(start - quarter, 9.0, 9.0))
+    coordinator._completed_quarters.append(row(start, 2.0, 1.0))
+    coordinator._completed_quarters.append(row(start + 10 * quarter, 8.0, 8.0))
+    record = coordinator._ended_run_record()
+    assert record["figures_source"] == "completed_quarters"
+    assert record["battery_realized_kwh"] == 1.0
+    assert record["remaining_battery_kwh"] == 1.0
+    assert coordinator._last_ended["window_start"] == start.isoformat()
