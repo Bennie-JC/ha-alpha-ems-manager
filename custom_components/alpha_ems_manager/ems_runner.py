@@ -2596,7 +2596,9 @@ def lp_export_target(
 
     Mirrors ``lp_target``: only executable export rows count, and export rows in
     modelled-price quarters are not steered. ``grid_target_kwh`` is the meter
-    export energy, ``battery_target_kwh`` the discharge ceiling. Not selected yet.
+    export energy, ``battery_target_kwh`` the discharge ceiling. The live selector
+    calls it in every planning cycle next to ``lp_target``; an LP export quarter
+    with an actual price becomes a published ``net_export`` target.
     """
     rows, _ = mark_modelled_rows(rows, modelled_starts, ACTION_EXPORT)
     executable = [r for r in rows if r.action == ACTION_EXPORT and not r.not_executable]

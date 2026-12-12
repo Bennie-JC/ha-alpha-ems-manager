@@ -557,6 +557,49 @@ def test_export_target_skips_modelled_price_quarters():
     assert ems_runner.lp_export_target(rows, NOW, 0.0, export_starts) is None
 
 
+def _executable_starts(target) -> set[str]:
+    return {
+        q["start"] for q in target["quarter_schedule"] if not q.get("not_executable")
+    }
+
+
+def test_export_row_flows_from_the_selector_to_execution_admission():
+    selector, out = _select_both(_both_outcome(soc0=5.0), allow_grid_charging=False)
+    assert selector.source == "lp"
+    (target,) = out
+    assert target["intent"] == "net_export"
+    assert target["grid_target_kwh"] > 0 and target["battery_target_kwh"] > 0
+    parsed = parse_target(target)
+    assert parsed is not None
+    admitted = admit_plan(parsed, run=None, now=NOW)
+    assert admitted is not None and admitted.intent == "net_export"
+    export_rows = [r for r in admitted.rows if r.executable]
+    assert export_rows and all(r.grid_export_target_kwh > 0 for r in export_rows)
+    assert {r.start.isoformat() for r in export_rows} == _executable_starts(target)
+    assert parsed.grid_target_kwh == pytest.approx(target["grid_target_kwh"])
+    assert parsed.battery_target_kwh == pytest.approx(target["battery_target_kwh"])
+
+
+def test_modelled_price_export_quarters_are_not_steered_through_the_selector():
+    outcome = _both_outcome(soc0=5.0)
+    _, base = _select_both(outcome, allow_grid_charging=False)
+    starts = sorted(datetime.fromisoformat(s) for s in _executable_starts(base[0]))
+    assert starts
+    # Every export quarter modelled: nothing is published for steering.
+    all_modelled = ems_runner.InputGuard(modelled_starts=frozenset(starts))
+    _, out = _select_both(outcome, allow_grid_charging=False, guard=all_modelled)
+    assert not [t for t in out if t["intent"] == "net_export"]
+    # Only the first one modelled: it drops out, the others stay steered.
+    if len(starts) > 1:
+        guard = ems_runner.InputGuard(modelled_starts=frozenset(starts[:1]))
+        _, out = _select_both(outcome, allow_grid_charging=False, guard=guard)
+        (target,) = out
+        kept = _executable_starts(target)
+        assert starts[0].isoformat() not in kept
+        assert kept == {s.isoformat() for s in starts[1:]}
+        assert target["grid_target_kwh"] < base[0]["grid_target_kwh"]
+
+
 # --- Charge and export targets of one plan (issue #322) -----------------------
 
 
