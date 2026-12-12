@@ -3,8 +3,7 @@
 Management decision D-0229: the LP with capability bounds is the only economic
 decision maker. ``docs/ems-beta60/DP_REMOVAL_INVENTORY.md`` maps every path. This
 test scans the package (py and json) and the public docs for the forbidden
-strings below and fails while any exist, so it is ``xfail(strict=False)`` until
-P-375 removes the marker.
+strings below and fails while any exist.
 
 Scope notes:
 
@@ -26,8 +25,6 @@ from __future__ import annotations
 import ast
 import re
 from pathlib import Path
-
-import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = ROOT / "custom_components" / "alpha_ems_manager"
@@ -95,7 +92,6 @@ def scan() -> list[str]:
     return hits
 
 
-@pytest.mark.xfail(strict=False, reason="DP removal in progress, D-0229")
 def test_no_dp_or_safety_buy_references_remain() -> None:
     hits = scan()
     assert not hits, "DP references remain:\n" + "\n".join(hits)

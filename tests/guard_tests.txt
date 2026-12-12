@@ -10,6 +10,7 @@ tests/test_stage_b_boundaries.py
 tests/test_ems_write_sites.py
 tests/test_ev_write_site.py
 tests/test_entity_contract.py
+tests/test_no_dp_references.py
 tests/test_beta47_observation.py
 #
 # Node ids: the file also holds slower rig or mutation tests.
