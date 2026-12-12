@@ -14,6 +14,9 @@ healthy price source still moves none of it.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
 import pytest
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -22,9 +25,12 @@ from custom_components.alpha_ems_manager.const import (
     CONTROL_MODE_ACTIVE,
     RESERVE_CONFIGURED,
 )
+from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 from custom_components.alpha_ems_manager.diagnostics import (
     async_get_config_entry_diagnostics,
 )
+from custom_components.alpha_ems_manager.ems_plan_view import LpPlanView
+from custom_components.alpha_ems_manager.sensor import _minimum_soc_forecast_value
 
 from .forecast_helpers import NORMAL, history_before, local, refresh_at, seed
 from .live_capability import assert_charge_only_capability
@@ -467,3 +473,114 @@ def test_a_requirement_below_the_pack_is_unchanged_and_reachable(monkeypatch) ->
     assert attributes["required_reserve_raw_kwh"] == pytest.approx(4.0)
     assert attributes["required_reserve_raw_percent"] == pytest.approx(40.0)
     assert attributes["reserve_reachable"] is True
+
+
+# --- the reserve-floor projection is read off the plan (#744) ----------------
+
+MIDNIGHT = datetime(2027, 1, 6, 0, 0, tzinfo=UTC)
+#: The head sits half an hour before midnight, so the horizon crosses the day.
+HEAD = MIDNIGHT - timedelta(minutes=30)
+
+
+def _lp_view(soc_after: tuple[float, ...], *, soc0: float = 5.0) -> LpPlanView:
+    """Return a view whose steps end at the stated energies, anchored at HEAD."""
+    return LpPlanView(
+        anchor=HEAD,
+        step_h=0.25,
+        plan=SimpleNamespace(
+            steps=tuple(SimpleNamespace(soc_kwh=energy) for energy in soc_after)
+        ),
+        import_price=(),
+        export_price=(),
+        load_kwh=(),
+        pv_kwh=(),
+        soc0_kwh=soc0,
+    )
+
+
+def _limits() -> SimpleNamespace:
+    return SimpleNamespace(soc_for_energy=lambda energy: energy * 10.0)
+
+
+def _fake_coordinator(view: LpPlanView, targets=(), floor: float = 2.0):
+    """Return the minimum a real ``plan_projection`` call reads from ``self``."""
+    fake = SimpleNamespace(
+        battery_plan=SimpleNamespace(
+            state=SimpleNamespace(limits=_limits(), floor_energy_kwh=floor)
+        ),
+        execution_targets=targets,
+        lp_plan_view=lambda: view,
+    )
+    fake.plan_projection = lambda now=None: AlphaEmsCoordinator.plan_projection(
+        fake, now
+    )
+    return fake
+
+
+def test_the_floor_instant_is_read_from_the_plan_and_never_recomputed() -> None:
+    """Move the plan's own trajectory and the published instant moves with it.
+
+    The trajectory carries energies no recomputation from the house inputs could
+    produce (the view holds no load, PV or price series at all), so the only source
+    of the instant is the plan's steps. A projection that re-derived the floor
+    crossing itself would not follow the edit below.
+
+    *Mutation: replace the scan over ``steps`` with a recomputed trajectory and the
+    first assertion fails.*
+    """
+    view = _lp_view((4.0, 3.0, 2.0, 1.0))
+    fake = _fake_coordinator(view)
+
+    first = fake.plan_projection(HEAD)
+    # The third step ends at HEAD + 3 quarters = 00:15, across midnight.
+    assert first["reserve_floor_reached_at"] == "2027-01-06T00:15:00+00:00"
+    assert first["minutes_until_reserve_floor"] == 45
+
+    # Asking twice changes nothing, and an edited trajectory moves the instant.
+    assert fake.plan_projection(HEAD) == first
+    moved = _fake_coordinator(_lp_view((4.0, 2.0, 2.0, 1.0)))
+    assert moved.plan_projection(HEAD)["reserve_floor_reached_at"] == (
+        "2027-01-06T00:00:00+00:00"
+    )
+    # The sensor reads the coordinator's projection and does nothing else to it.
+    assert _minimum_soc_forecast_value(fake) == datetime(2027, 1, 6, 0, 15, tzinfo=UTC)
+
+
+def test_a_floor_reached_after_midnight_resolves_into_the_next_day() -> None:
+    view = _lp_view((4.0, 3.5, 3.0, 2.0, 1.5))
+    projection = _fake_coordinator(view).plan_projection(HEAD)
+
+    # Index 3 ends at HEAD + 4 quarters = 00:30 on the following day.
+    assert projection["reserve_floor_reached_at"] == "2027-01-06T00:30:00+00:00"
+    assert projection["minutes_until_reserve_floor"] == 60
+
+
+def test_a_campaign_opening_across_midnight_takes_the_energy_before_its_index() -> None:
+    view = _lp_view((4.5, 4.0, 3.2, 3.0, 2.8))
+    # Opens at 00:00, which is index 2: the energy before it is step 1's end.
+    row = {
+        "start": MIDNIGHT.isoformat(),
+        "end": (MIDNIGHT + timedelta(minutes=15)).isoformat(),
+        "not_executable": None,
+    }
+    targets = (
+        {
+            "campaign_id": "c-midnight",
+            "intent": "grid_charge",
+            "quarter_schedule": [row],
+        },
+    )
+    projection = _fake_coordinator(view, targets).plan_projection(HEAD)
+
+    assert projection["next_charge_projection_at"] == MIDNIGHT.isoformat()
+    assert projection["battery_before_next_charge_dc_kwh"] == pytest.approx(4.0)
+    assert projection["next_charge_campaign_id"] == "c-midnight"
+
+
+def test_the_projection_publishes_no_array_and_no_mapping() -> None:
+    view = _lp_view((4.0, 3.0, 2.0, 1.0))
+    projection = _fake_coordinator(view).plan_projection(HEAD)
+
+    assert projection
+    for key, value in projection.items():
+        assert value is None or isinstance(value, str | int | float | bool), key

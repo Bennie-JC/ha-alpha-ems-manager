@@ -18,6 +18,8 @@ from homeassistant.core import HomeAssistant, callback
 from custom_components.alpha_ems_manager.const import (
     CONF_STEERING,
     EVENT_CAMPAIGN_LIFECYCLE,
+    EXECUTION_STOP_CAMPAIGN_COMPLETE,
+    EXECUTION_STOP_PLAN_REPLACED,
     LIFECYCLE_CLASS_ECONOMIC_BUY,
     LIFECYCLE_CLASS_ECONOMIC_EXPORT,
     LIFECYCLE_CLASS_UNKNOWN,
@@ -612,3 +614,83 @@ async def test_a_never_started_campaign_closed_publishes_no_interruption(
 
     assert [event["kind"] for event in events] == [LIFECYCLE_KIND_REMOVED]
     assert events[0]["interruption"] is None
+
+
+# --- the terminal results of an LP campaign (#744) ---------------------------
+
+
+async def _closed_with(
+    hass: HomeAssistant,
+    config_data: dict,
+    *,
+    target: float,
+    realised: float,
+    stop_reason: str,
+    measurable: bool = True,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Close the started LP campaign; return its latched terminal and event."""
+    coordinator, events = await _started_campaign(hass, config_data)
+    coordinator._campaign_frozen_target_kwh = target
+    coordinator._campaign_realized_kwh = realised
+    coordinator._campaign_quarters_admitted = 3
+    coordinator._campaign_objective_rows = 3
+    coordinator._campaign_measurable = measurable
+    coordinator._close_campaign(START + timedelta(minutes=50), stop_reason)
+    await hass.async_block_till_done()
+
+    assert coordinator._closed_campaign is not None
+    return coordinator._closed_campaign, events[-1]
+
+
+async def test_a_replaced_lp_campaign_is_superseded_and_not_canceled(
+    hass: HomeAssistant, config_data: dict
+) -> None:
+    """A different plan overtook the campaign: ``superseded``, never ``canceled``.
+
+    *Mutation: delete the ``EXECUTION_STOP_PLAN_REPLACED`` rung in
+    ``_close_campaign`` and this fails with ``canceled``.*
+    """
+    terminal, removed = await _closed_with(
+        hass,
+        config_data,
+        target=1.5,
+        realised=0.6,
+        stop_reason=EXECUTION_STOP_PLAN_REPLACED,
+    )
+
+    assert terminal["outcome"] == "superseded"
+    assert terminal["reason"] == EXECUTION_STOP_PLAN_REPLACED
+    assert removed["kind"] == LIFECYCLE_KIND_REMOVED
+    assert removed["result"] == "superseded"
+
+
+async def test_a_completed_lp_campaign_reads_as_a_success(
+    hass: HomeAssistant, config_data: dict
+) -> None:
+    terminal, removed = await _closed_with(
+        hass,
+        config_data,
+        target=1.5,
+        realised=1.5,
+        stop_reason=EXECUTION_STOP_CAMPAIGN_COMPLETE,
+    )
+
+    assert terminal["outcome"] == "success"
+    assert removed["result"] == "success"
+
+
+async def test_an_unmeasurable_lp_campaign_outranks_a_withdrawal(
+    hass: HomeAssistant, config_data: dict
+) -> None:
+    """A total that is not a measurement cannot prove a campaign was superseded."""
+    terminal, removed = await _closed_with(
+        hass,
+        config_data,
+        target=1.5,
+        realised=0.6,
+        stop_reason=EXECUTION_STOP_PLAN_REPLACED,
+        measurable=False,
+    )
+
+    assert terminal["outcome"] == "failed"
+    assert removed["result"] == "failed"
