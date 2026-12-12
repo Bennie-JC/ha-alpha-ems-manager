@@ -159,7 +159,9 @@ async def test_the_state_is_one_of_the_six_declared_actions(
     state = hass.states.get(ECONOMIC_ENTITY)
     attributes = attributes_of(hass, ECONOMIC_ENTITY)
 
-    assert state.state in set(ECONOMIC_ACTION_OPTIONS)
+    # Without the LP view there is no plan (the DP is gone), so the state is
+    # unknown rather than one of the actions.
+    assert state.state in set(ECONOMIC_ACTION_OPTIONS) | {"unknown"}
     assert attributes["device_class"] == "enum"
     assert set(attributes["options"]) == set(ECONOMIC_ACTION_OPTIONS)
     assert "state_class" not in attributes
