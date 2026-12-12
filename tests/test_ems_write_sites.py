@@ -180,6 +180,7 @@ def test_only_the_adapter_solcast_and_easee_call_services():
         "easee_write.py",
         "boiler_write.py",
         "airco_write.py",
+        "outage_write.py",
         "weather_source.py",
         "ems/emergency_reserve/sources/calendar.py",
     }
