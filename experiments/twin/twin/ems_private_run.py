@@ -48,7 +48,6 @@ MIN_SEGMENT_DAYS = 3
 # names never come from input
 STRATEGIES = {
     "ems_lp": "ems_lp",
-    "current_dp": "current_integration",
     "self_consumption": "self_consumption",
 }
 INPUT_KEYS = ("prices", "load", "pv", "config", "pv_orientations", "forecast_history")
@@ -79,7 +78,6 @@ ALLOWED_KEYS = {
     "input_sha256": dict.fromkeys(INPUT_KEYS),
     "strategies": {
         "ems_lp": {**dict.fromkeys(STRATEGY_FIELDS), "lp_objective_eur": None},
-        "current_dp": dict.fromkeys(STRATEGY_FIELDS),
         "self_consumption": dict.fromkeys(STRATEGY_FIELDS),
     },
     "months": dict.fromkeys(STRATEGIES, MONTH_FIELDS),

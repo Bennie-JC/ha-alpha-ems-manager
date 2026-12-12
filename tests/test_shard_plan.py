@@ -363,3 +363,29 @@ def test_an_unmeasured_file_is_costed_at_the_median_not_at_zero() -> None:
     _buckets, totals = shard_plan.plan(costs, files, 2)
 
     assert sum(totals) == pytest.approx(sum(costs.values()) + 5.0)
+
+
+def test_a_manifest_entry_for_a_deleted_file_is_not_selected(
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_kept.py").write_text("", encoding="utf-8")
+    manifest = tmp_path / "shards.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "shards": 2,
+                "files": [["tests/test_gone.py", "tests/test_kept.py"], []],
+                "projected_seconds": [1.0, 0.0],
+            }
+        ),
+        encoding="utf-8",
+    )
+    argv = ["shard_plan.py", "--manifest", str(manifest), "--root", str(tmp_path)]
+    for shard in ("1", "2"):
+        monkeypatch.setattr(sys, "argv", [*argv, "--shard", shard])
+        assert shard_plan.main() == 0
+    out = capsys.readouterr().out.split()
+    assert out == ["tests/test_kept.py"]
