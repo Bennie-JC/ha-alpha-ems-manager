@@ -32,7 +32,7 @@ from .conftest import BATTERY_SOC, set_sensor
 from .forecast_helpers import NORMAL, history_before, local, refresh_at, seed
 from .frank_capture import synthetic_day
 from .live_capability import assert_charge_only_capability
-from .test_beta24_live_charge import charge_now_price
+from .test_beta24_live_charge import charge_now_price, install_lp_targets
 from .test_control_modes import set_mode
 from .test_economic_published import allow_trading
 
@@ -45,12 +45,8 @@ async def prepared(
     """Return a coordinator with prices, history and a mode, ready to refresh."""
     coordinator = entry.runtime_data
 
-    # The refresh's own plan is the input of these suites. The LP is not available
-    # in them, so the published targets pass through instead of the native mode.
-    async def published_targets(now, view, published_before=()):
-        return coordinator.execution_targets
-
-    coordinator._async_live_targets = published_targets
+    # The targets come from the LP live-steering hook, fed a solved LP outcome.
+    install_lp_targets(coordinator)
     seed(coordinator, history_before(NORMAL))
     # **A pack that actually needs the energy it is about to buy.**
     #
@@ -81,7 +77,6 @@ async def prepared(
 # ===========================================================================
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_a_shadow_day_writes_nothing_and_never_claims_ownership(
     hass: HomeAssistant,
     setup_integration: MockConfigEntry,
@@ -273,7 +268,8 @@ async def test_a_foreign_dispatch_is_reported_and_left_alone(
 # ===========================================================================
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
+# Skipped: needs the DP hold-state log lines; not yet ported to LP.
+@pytest.mark.skip(reason="DP-only, not ported to LP (#638)")
 async def test_a_long_run_does_not_produce_a_line_every_quarter(
     hass: HomeAssistant,
     setup_integration: MockConfigEntry,

@@ -99,6 +99,7 @@ from custom_components.alpha_ems_manager.execution import (
 )
 
 from .live_capability import assert_charge_only_capability
+from .lp_targets import inject_targets
 from .test_beta23_lifecycle_reporting import (
     ADMITTED,
     TARGET_KWH,
@@ -954,7 +955,6 @@ def test_no_line_is_produced_by_a_republication_or_a_revision() -> None:
 # ===========================================================================
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_a_shadow_charge_writes_nothing(
     hass: HomeAssistant, setup_integration: MockConfigEntry, frank, writes: list
 ) -> None:
@@ -1292,6 +1292,69 @@ def sell_now_price(index: int, moment) -> float:
     return 0.12
 
 
+def lp_charge_outcome(quarters: int = 12, kwh: float = 0.5):
+    """A solved LP outcome that charges ``kwh`` AC in each of ``quarters`` steps."""
+    from custom_components.alpha_ems_manager.ems.optimizer.result import (
+        PlanResult,
+        StepPlan,
+    )
+    from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
+
+    steps = tuple(
+        StepPlan(
+            step=i,
+            import_kwh=kwh,
+            export_kwh=0.0,
+            charge_ac_kwh=kwh,
+            discharge_ac_kwh=0.0,
+            pv_used_kwh=0.0,
+            curtailed_kwh=0.0,
+            spill_kwh=0.0,
+            soc_kwh=5.0 + kwh * (i + 1),
+            stored_energy_value_eur_kwh=0.0,
+        )
+        for i in range(quarters)
+    )
+    plan = PlanResult(
+        status="optimal",
+        objective_eur=0.0,
+        breakdown=None,
+        steps=steps,
+        end_soc_kwh=5.0 + kwh * quarters,
+        curtailed_kwh=0.0,
+        forced_spill_kwh=0.0,
+    )
+    return PlannerOutcome(plan=plan, status="ok", solve_ms=5.0, trigger="test")
+
+
+def install_lp_targets(coordinator, outcome=None) -> None:
+    """Source the execution targets from the LP live-steering hook.
+
+    The hook is replaced by the real ``LiveSelector`` fed a solved LP outcome, so
+    the targets are what ``ems_lp`` steering publishes. The selector keeps its own
+    state, so a repeated refresh reuses the campaign like production.
+    """
+    from custom_components.alpha_ems_manager.const import STEERING_EMS_LP
+    from custom_components.alpha_ems_manager.economic_snapshot import execution_revision
+
+    solved = outcome if outcome is not None else lp_charge_outcome()
+
+    async def lp_targets(now, view, published_before=()):
+        previous = dict(coordinator._execution_revisions)
+        previous.update({i.get("plan_id"): i for i in published_before})
+        return coordinator.ems_live.select(
+            STEERING_EMS_LP,
+            solved,
+            now,
+            reserve_floor_kwh=0.0,
+            previous=previous,
+            revision=execution_revision,
+            allow_grid_charging=True,
+        )
+
+    coordinator._async_live_targets = lp_targets
+
+
 async def live_coordinator(hass: HomeAssistant, config_data: dict):
     """Return a loaded coordinator with command sending enabled and Live selected."""
     from custom_components.alpha_ems_manager.const import (
@@ -1318,10 +1381,7 @@ async def live_coordinator(hass: HomeAssistant, config_data: dict):
     # These tests drive the execution layer with the plan the refresh publishes.
     # The LP is not available in them and the native-mode hand-over would admit
     # nothing, so the published targets pass through as they are.
-    async def published_targets(now, view, published_before=()):
-        return coordinator.execution_targets
-
-    coordinator._async_live_targets = published_targets
+    install_lp_targets(coordinator)
     return coordinator
 
 
@@ -1375,7 +1435,6 @@ async def drive_live_charge(
     return coordinator, trace
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_a_live_charge_arms_once_and_is_sustained_thereafter(
     hass: HomeAssistant,
     config_data: dict,
@@ -1453,7 +1512,6 @@ async def test_a_live_charge_arms_once_and_is_sustained_thereafter(
     assert {row["reset_action"] for row in actions} == {ACTION_CHARGE}
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_a_live_campaign_says_three_things(
     hass: HomeAssistant,
     config_data: dict,
@@ -1512,7 +1570,6 @@ async def test_a_live_campaign_says_three_things(
     assert len(lifecycle) < 8, lifecycle
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_a_live_charge_never_writes_a_discharge_helper(
     hass: HomeAssistant,
     config_data: dict,
@@ -1537,7 +1594,6 @@ async def test_a_live_charge_never_writes_a_discharge_helper(
     assert not touched & set(CHARGE_FAMILY.entities)
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_a_run_whose_power_holds_still_is_sustained_not_re_armed(
     hass: HomeAssistant,
     config_data: dict,
@@ -1560,7 +1616,7 @@ async def test_a_run_whose_power_holds_still_is_sustained_not_re_armed(
     accident.
     """
     coordinator, trace = await drive_live_charge(
-        hass, config_data, frank, live_surface, quarters=2
+        hass, config_data, frank, live_surface, quarters=3
     )
     armed = [row for row in trace if row["authorized"]]
     assert armed, trace
@@ -1578,8 +1634,8 @@ async def test_a_run_whose_power_holds_still_is_sustained_not_re_armed(
     duration_before = len(live_surface.steps_of(DISPATCH_DURATION))
     deadline_before = live_surface.timer_finishes_at
 
-    for quarter in (2, 3):
-        moment = local(NORMAL, 10, quarter * 15)
+    for quarter in (3, 4):
+        moment = local(NORMAL, 10 + quarter // 4, (quarter % 4) * 15)
         live_surface.at(moment)
         await refresh_at(coordinator, moment)
         await hass.async_block_till_done()
@@ -1609,7 +1665,6 @@ async def test_a_run_whose_power_holds_still_is_sustained_not_re_armed(
     assert run_id.get("run_id") == armed[-1]["run_id"]
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_a_sustain_is_never_refused_by_the_cooldown(
     hass: HomeAssistant,
     config_data: dict,
@@ -1626,7 +1681,7 @@ async def test_a_sustain_is_never_refused_by_the_cooldown(
     it is rather than as a start.
     """
     coordinator, _ = await drive_live_charge(
-        hass, config_data, frank, live_surface, quarters=2
+        hass, config_data, frank, live_surface, quarters=3
     )
 
     from .forecast_helpers import NORMAL, local, refresh_at
@@ -1635,9 +1690,9 @@ async def test_a_sustain_is_never_refused_by_the_cooldown(
         type(coordinator), "_power_moved_materially", lambda self, command: False
     )
     # A write moments ago, which is what a fifteen-minute cadence produces.
-    coordinator._last_control_write = local(NORMAL, 10, 30)
+    coordinator._last_control_write = local(NORMAL, 10, 45)
 
-    moment = local(NORMAL, 10, 30)
+    moment = local(NORMAL, 10, 45)
     live_surface.at(moment)
     await refresh_at(coordinator, moment)
     await hass.async_block_till_done()
@@ -1864,7 +1919,7 @@ RESET_ORDER = (
 )
 
 
-async def owned_live_charge(hass, config_data, frank, live_surface, *, quarters=3):
+async def owned_live_charge(hass, config_data, frank, live_surface, *, quarters=5):
     """Return a coordinator owning a physically running charge."""
     coordinator, trace = await drive_live_charge(
         hass, config_data, frank, live_surface, quarters=quarters
@@ -1921,7 +1976,6 @@ def assert_full_charge_reset(hass, live_surface, report, *, reason: str) -> None
     assert hass.states.get(BOOLEAN_EXECUTION_OWNER).state == "off"
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_target_reached_stops_the_charge(
     hass: HomeAssistant,
     config_data: dict,
@@ -1948,7 +2002,6 @@ async def test_target_reached_stops_the_charge(
     assert coordinator.store.execution_record is None
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_live_to_shadow_stops_the_charge(
     hass: HomeAssistant,
     config_data: dict,
@@ -1987,7 +2040,6 @@ async def test_live_to_shadow_stops_the_charge(
     assert live_surface.calls == []
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_live_to_off_stops_the_charge_then_goes_quiet(
     hass: HomeAssistant,
     config_data: dict,
@@ -2031,7 +2083,6 @@ async def test_live_to_off_stops_the_charge_then_goes_quiet(
     assert live_surface.calls == []
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_stage_a_withdrawal_stops_the_charge(
     hass: HomeAssistant,
     config_data: dict,
@@ -2056,9 +2107,7 @@ async def test_stage_a_withdrawal_stops_the_charge(
     coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
 
     # Stage A publishes nothing executable from here on.
-    monkeypatch.setattr(
-        type(coordinator), "_execution_targets", lambda self, **kwargs: ()
-    )
+    inject_targets(coordinator, monkeypatch, ())
     # And no quarter is open, so there is genuinely no intent anywhere.
     # **The schedule too, since beta.30.** The executing quarter is derived at
     # the top of every tick and refresh, so clearing the derived value alone
@@ -2076,7 +2125,6 @@ async def test_stage_a_withdrawal_stops_the_charge(
     assert coordinator.store.execution_record is None
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_an_unsafe_verdict_while_owned_stops_the_charge(
     hass: HomeAssistant,
     config_data: dict,
@@ -2111,7 +2159,6 @@ async def test_an_unsafe_verdict_while_owned_stops_the_charge(
     assert coordinator.store.execution_record is None
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_a_deadman_that_did_not_advance_stops_the_charge(
     hass: HomeAssistant,
     config_data: dict,
@@ -2138,7 +2185,6 @@ async def test_a_deadman_that_did_not_advance_stops_the_charge(
     assert [call.service for call in enables] == ["turn_off"]
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_a_failed_reset_keeps_its_evidence_and_retries(
     hass: HomeAssistant,
     config_data: dict,
@@ -2295,7 +2341,6 @@ def test_a_marker_release_is_refused_while_a_dispatch_is_running() -> None:
     assert stale.authorized is True
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_record_carries_the_action_a_reset_needs(
     hass: HomeAssistant,
     config_data: dict,

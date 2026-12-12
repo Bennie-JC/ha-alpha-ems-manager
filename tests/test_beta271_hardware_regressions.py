@@ -90,7 +90,8 @@ def live_context() -> ControlContext:
 # ===========================================================================
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
+# Skipped: asserts the DP desired.intervals call site and quarter_schedule_source.
+@pytest.mark.skip(reason="DP-only, not ported to LP (#638)")
 async def test_a_live_run_publishes_a_non_empty_quarter_schedule(
     hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
 ) -> None:
@@ -111,7 +112,6 @@ async def test_a_live_run_publishes_a_non_empty_quarter_schedule(
         assert target["quarter_schedule_source"] == "solved_intervals"
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_every_published_row_carries_the_approved_fields(
     hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
 ) -> None:
@@ -132,7 +132,6 @@ async def test_every_published_row_carries_the_approved_fields(
                 assert field in row, (target["intent"], field)
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_rows_are_one_per_solved_interval_and_chronological(
     hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
 ) -> None:
@@ -164,7 +163,6 @@ async def test_the_rows_are_one_per_solved_interval_and_chronological(
             assert earlier.end == later.start
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_a_quarter_is_actually_admitted_from_the_published_schedule(
     hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
 ) -> None:
@@ -184,7 +182,8 @@ async def test_a_quarter_is_actually_admitted_from_the_published_schedule(
     assert quarter.battery_target_kwh > 0.0 or quarter.grid_export_target_kwh > 0.0
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
+# Skipped: asserts the DP desired.intervals call site and quarter_schedule_source.
+@pytest.mark.skip(reason="DP-only, not ported to LP (#638)")
 def test_the_production_call_site_passes_the_solved_rows() -> None:
     """Asserted structurally, because the omission *was* the defect.
 
@@ -390,7 +389,6 @@ def test_carry_forward_is_called_with_both_executable_intents() -> None:
     assert "carry_forward(self._carried, self.execution_targets, now)" not in source
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_an_export_run_is_carried_and_suppresses_the_reserve_guard(
     hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
 ) -> None:

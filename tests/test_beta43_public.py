@@ -65,7 +65,6 @@ async def _started(hass, config_data, frank, live_surface, monkeypatch):  # noqa
     return coordinator
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_target_grows_when_the_campaign_does(
     hass: HomeAssistant,
     config_data: dict,
@@ -89,7 +88,6 @@ async def test_the_target_grows_when_the_campaign_does(
     assert coordinator._campaign_frozen_target_kwh == pytest.approx(grown)
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_target_never_shrinks(
     hass: HomeAssistant,
     config_data: dict,
@@ -114,7 +112,6 @@ async def test_the_target_never_shrinks(
     assert coordinator._campaign_frozen_target_kwh == pytest.approx(frozen)
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_an_unpublished_campaign_cannot_move_the_target(
     hass: HomeAssistant,
     config_data: dict,
@@ -137,7 +134,6 @@ async def test_an_unpublished_campaign_cannot_move_the_target(
     assert coordinator._campaign_frozen_target_kwh == pytest.approx(frozen)
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_growth_is_asked_only_of_the_open_started_instance(
     hass: HomeAssistant,
     config_data: dict,
@@ -170,7 +166,6 @@ async def test_growth_is_asked_only_of_the_open_started_instance(
     )
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_terminal_is_judged_against_the_grown_target(
     hass: HomeAssistant,
     config_data: dict,
@@ -214,7 +209,6 @@ async def test_the_terminal_is_judged_against_the_grown_target(
 # ===========================================================================
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_open_campaign_can_be_joined_to_its_own_events(
     hass: HomeAssistant,
     config_data: dict,
@@ -383,7 +377,6 @@ def test_a_charge_campaign_is_published_at_the_battery_boundary() -> None:
     assert upcoming[0]["purpose"] == "charge"
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_growth_happens_on_the_refresh_that_republishes_the_campaign(
     hass: HomeAssistant,
     config_data: dict,

@@ -366,7 +366,6 @@ def test_the_carried_run_does_not_gate_a_row_that_is_already_open() -> None:
 # ===========================================================================
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_a_new_claim_does_not_inherit_the_previous_one_s_progress(
     hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
 ) -> None:
@@ -388,7 +387,6 @@ async def test_a_new_claim_does_not_inherit_the_previous_one_s_progress(
     assert coordinator._quarter_battery_kwh == 0.0
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_a_new_row_does_not_inherit_the_previous_row_s_progress(
     hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
 ) -> None:
@@ -444,7 +442,6 @@ def test_a_plan_derives_no_quarter_for_a_sub_resolution_row() -> None:
     assert plan.executing_quarter(local(NORMAL, 10, 16)) is not None
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_tick_refuses_a_sub_resolution_objective_as_a_backstop(
     hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
 ) -> None:
@@ -480,7 +477,6 @@ async def test_the_tick_refuses_a_sub_resolution_objective_as_a_backstop(
 # ===========================================================================
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_probe_records_a_sample_on_every_tick_including_refusals(
     hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
 ) -> None:
@@ -498,7 +494,6 @@ async def test_the_probe_records_a_sample_on_every_tick_including_refusals(
     assert samples[-1]["ownership_state"] != OWNERSHIP_OWNED
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_probe_publishes_candidates_and_chooses_none(
     hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
 ) -> None:
@@ -533,7 +528,6 @@ async def test_the_probe_publishes_candidates_and_chooses_none(
     assert not any("correct" in key or "chosen" in key for key in sample)
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_probe_writes_nothing(
     hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
 ) -> None:
@@ -595,7 +589,6 @@ def test_the_probe_adds_no_second_cadence() -> None:
     assert source.count("read_snapshot(self.hass, options=self._schedule_options)") == 8
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_probe_is_bounded(
     hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
 ) -> None:
@@ -700,7 +693,6 @@ def test_the_ownership_surface_still_derives_nothing_itself() -> None:
         assert denied not in names, denied
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_a_live_charge_still_arms_and_is_owned_within_one_tick(
     hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
 ) -> None:
@@ -723,7 +715,6 @@ async def test_a_live_charge_still_arms_and_is_owned_within_one_tick(
     )
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_tick_writes_a_correction_once_ownership_holds(
     hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
 ) -> None:

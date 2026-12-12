@@ -163,7 +163,6 @@ async def _drive_live_refreshes(hass, config_data, frank, live_surface, owner_st
     return authorizations, seen
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_coordinator_passes_owner_state(
     hass, config_data, source_entities, frank, live_surface
 ) -> None:
@@ -178,7 +177,6 @@ async def test_coordinator_passes_owner_state(
     assert live_surface.calls == []
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_coordinator_automatic_owner_still_runs(
     hass, config_data, source_entities, frank, live_surface
 ) -> None:

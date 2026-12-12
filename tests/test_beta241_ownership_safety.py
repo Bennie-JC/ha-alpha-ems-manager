@@ -291,7 +291,6 @@ async def test_an_unavailable_marker_refuses_live_and_writes_nothing(
 # -- 4. the staged arm, closing the loop -------------------------------------
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_an_unverified_claim_never_reaches_the_activation(
     hass: HomeAssistant,
     config_data: dict,
@@ -328,7 +327,6 @@ async def test_an_unverified_claim_never_reaches_the_activation(
     ) == CONTROL_REFUSE_MARKER_NOT_VERIFIED, execution.get("result")
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_a_healthy_arm_publishes_both_stages_and_its_check(
     hass: HomeAssistant,
     config_data: dict,
@@ -356,7 +354,6 @@ async def test_a_healthy_arm_publishes_both_stages_and_its_check(
 # -- 5. the staged stop ------------------------------------------------------
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_an_unverified_stop_withholds_cleanup_and_keeps_the_evidence(
     hass: HomeAssistant,
     config_data: dict,
@@ -401,7 +398,6 @@ async def test_an_unverified_stop_withholds_cleanup_and_keeps_the_evidence(
     ) == CONTROL_REFUSE_STOP_NOT_VERIFIED, execution.get("result")
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_a_verified_stop_completes_and_releases_the_marker_last(
     hass: HomeAssistant,
     config_data: dict,
