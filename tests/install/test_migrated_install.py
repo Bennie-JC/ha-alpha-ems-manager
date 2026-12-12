@@ -94,7 +94,7 @@ async def test_migrated_beta59_entry_loads_without_errors(
 
     assert entry.state is ConfigEntryState.LOADED
     assert (entry.version, entry.minor_version) == (2, CONFIG_ENTRY_MINOR_VERSION)
-    assert CONFIG_ENTRY_MINOR_VERSION == 4
+    assert CONFIG_ENTRY_MINOR_VERSION == 5
     assert entry.data["frank_entry_id"] == FRANK_ENTRY_ID
     after = {e.unique_id: e.entity_id for e in registry.entities.values()}
     for unique_id, entity_id in before.items():
