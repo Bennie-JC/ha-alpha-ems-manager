@@ -211,3 +211,62 @@ def lp_plan_projection(
             0, round((reached_at - now).total_seconds() / 60.0)
         )
     return payload
+
+
+#: Quarter-series keys, in the published order (#530).
+LP_SERIES_KEYS: Final = (
+    "start",
+    "soc_pct",
+    "soc_kwh",
+    "battery_kw",
+    "house_load_kw",
+    "pv_kw",
+    "import_kw",
+    "export_kw",
+    "import_price",
+    "export_price",
+    "action",
+)
+
+
+def lp_series_rows(
+    view: LpPlanView | None, limits: Any, allow_grid_charging: bool = True
+) -> list[dict[str, Any]]:
+    """Return one compact dict per LP step, over the full solver horizon (#530).
+
+    ``battery_kw`` is positive when charging. House load, PV and both prices come
+    from the view's series; ``action`` from ``plan_to_quarter_rows``. ``soc`` is
+    the DC state at the end of the step. Numbers are rounded to 3 decimals
+    (prices 5). An absent view gives an empty list.
+    """
+    steps = () if view is None else tuple(getattr(view.plan, "steps", ()) or ())
+    if view is None or not steps or view.step_h <= 0:
+        return []
+    # Imported here: the translation layer is not needed by the rest of this module.
+    from .ems.execution.translate import plan_to_quarter_rows
+
+    rows = plan_to_quarter_rows(view.plan, view.anchor, allow_grid_charging)
+    h = view.step_h
+    out: list[dict[str, Any]] = []
+    for k, (step, row) in enumerate(zip(steps, rows, strict=True)):
+        soc = float(step.soc_kwh)
+        out.append(
+            {
+                "start": (view.anchor + timedelta(hours=h * k)).isoformat(),
+                "soc_pct": (
+                    None if limits is None else round(limits.soc_for_energy(soc), 3)
+                ),
+                "soc_kwh": round(soc, 3),
+                "battery_kw": round(
+                    (float(step.charge_ac_kwh) - float(step.discharge_ac_kwh)) / h, 3
+                ),
+                "house_load_kw": round(view.load_kwh[k] / h, 3),
+                "pv_kw": round(view.pv_kwh[k] / h, 3),
+                "import_kw": round(float(step.import_kwh) / h, 3),
+                "export_kw": round(float(step.export_kwh) / h, 3),
+                "import_price": round(view.import_price[k], 5),
+                "export_price": round(view.export_price[k], 5),
+                "action": row.action,
+            }
+        )
+    return out

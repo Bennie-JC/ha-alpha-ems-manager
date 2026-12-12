@@ -277,6 +277,7 @@
           "energy_tax_table": "Energy tax table (dated, JSON)",
           "supplier_id": "Supplier (optional)",
           "contract_id": "Contract (optional)",
+          "registry_remote_update": "Update supplier registry from GitHub (optional)",
           "own_price_source_enabled": "Use own price source",
           "own_price_source_order": "Price source order",
           "entsoe_token": "ENTSO-E token (optional)",
@@ -301,6 +302,7 @@
           "energy_tax_table": "Optional. Your own assumption, not an official figure: a JSON list of [valid-from date, EUR/kWh excl. VAT] rows in ascending date order, for example [[\"2026-01-01\", 0.0916], [\"2027-01-01\", 0.0880]] (invented values). Each quarter uses the row valid on its local date; before the first row the flat energy tax above applies. Leave empty for no table.",
           "supplier_id": "Optional. Choose your energy supplier to be asked to confirm its tariff components. Leave empty to switch this off; nothing changes then.",
           "contract_id": "Optional. The contract type that belongs to the supplier above. Both must be chosen together.",
+          "registry_remote_update": "Off by default. When on, the integration fetches the public supplier registry once a day from raw.githubusercontent.com (no account, no key). A valid update is only cached and reported as a repair notice; nothing is applied until you confirm the supplier terms. Off means no network request.",
           "own_price_source_enabled": "Off by default. When on, prices are fetched from the sources below instead of requiring a Frank entry. Nothing uses this setting yet.",
           "own_price_source_order": "The sources to try, in order. Each source may be chosen once. Default: Nord Pool, then Energy-Charts.",
           "entsoe_token": "Optional. Only needed for ENTSO-E: you must request a free ENTSO-E API token yourself; this integration does not request one for you. The token is stored in your options and never logged.",
@@ -540,6 +542,10 @@
     "supplier_profile": {
       "title": "Supplier profile needs confirmation",
       "description": "The tariff profile of {supplier} changed or has an unconfirmed component ({reasons}). Prices keep using the last confirmed profile. Open the integration options, go to the economics page and confirm the supplier terms to apply the new profile."
+    },
+    "registry_update_available": {
+      "title": "Supplier registry update available",
+      "description": "A validated update of the supplier registry (version {version}) was downloaded and stored. Nothing is applied yet. Open the integration options, go to the economics page and confirm the supplier terms."
     }
   },
   "services": {
