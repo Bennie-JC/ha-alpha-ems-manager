@@ -1,3 +1,4 @@
+import dataclasses
 from datetime import date
 
 from custom_components.alpha_ems_manager.ems.tariffs import rules
@@ -93,3 +94,17 @@ def test_2026_energy_tax_cites_the_wbm_article():
     assert (tax.value, tax.status) == (0.09161, "confirmed")
     assert "BWBR0007168" in tax.source_url and "artikel=59" in tax.source_url
     assert "Wet belastingen op milieugrondslag" in tax.source
+
+
+def test_unset_energy_tax_is_none_unconfirmed_never_zero():
+    unset = rules.RuleValue(None, rules.UNCONFIRMED, "not published yet")
+    unset_rules = dataclasses.replace(
+        rules.DUTCH_RULES,
+        years=tuple(
+            dataclasses.replace(y, energy_tax_eur_kwh=unset)
+            for y in rules.DUTCH_RULES.years
+        ),
+    )
+    value, status = rules.energy_tax_at(date(2027, 6, 1), unset_rules)
+    assert value is None
+    assert status == rules.UNCONFIRMED

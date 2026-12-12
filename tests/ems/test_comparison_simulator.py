@@ -31,10 +31,12 @@ YEARS = [2030] * N
 VAT = 0.21
 
 
-def _rules(tax_status=CONFIRMED, reduction=0.0, netting_ends=date(2000, 1, 1)):
+def _rules(
+    tax_status=CONFIRMED, reduction=0.0, netting_ends=date(2000, 1, 1), tax=0.05
+):
     year = YearRules(
         2030,
-        RuleValue(0.05, tax_status, "invented"),
+        RuleValue(tax, tax_status, "invented"),
         RuleValue(reduction, CONFIRMED if reduction is not None else UNCONFIRMED, ""),
     )
     return RuleSet((year,), RuleValue(VAT, CONFIRMED, "invented"), netting_ends)
@@ -310,3 +312,13 @@ def test_quarter_dates_length_is_checked() -> None:
             quarter_dates=[date(2026, 1, 1)],
             rule_set=_rules(),
         )
+
+
+def test_unset_energy_tax_is_never_priced_as_zero() -> None:
+    unset = _rules(tax=None, tax_status=UNCONFIRMED)
+    with pytest.raises(ValueError, match="energy tax is not known"):
+        run(profile(), rule_set=unset)
+    r = run(profile(), rule_set=unset, energy_tax_alt_eur_kwh=0.04)
+    c = by_name(r)["energy_tax"]
+    assert c.status == UNCONFIRMED
+    assert c.low == c.high == pytest.approx(-3500 * 0.04 * 1.21)
