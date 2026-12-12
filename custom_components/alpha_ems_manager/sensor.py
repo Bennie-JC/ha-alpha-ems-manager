@@ -45,6 +45,7 @@ their *states* are translated. Their translation blocks deliberately carry no
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -592,6 +593,37 @@ def _battery_owner_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
     return attributes
 
 
+def _lp_current_step(
+    coordinator: AlphaEmsCoordinator,
+) -> tuple[datetime, float] | None:
+    """Return (start, kW) of the LP step that contains now, or None (#532).
+
+    ``k = floor((now - anchor) / step)``, clamped to the horizon: step 0 may be
+    partly elapsed, so it is not used blindly. kW is positive when charging.
+    """
+    view = coordinator.lp_plan_view()
+    steps = () if view is None else tuple(getattr(view.plan, "steps", ()) or ())
+    if view is None or not steps or view.step_h <= 0:
+        return None
+    elapsed_h = (dt_util.utcnow() - view.anchor).total_seconds() / 3600.0
+    k = min(max(math.floor(elapsed_h / view.step_h), 0), len(steps) - 1)
+    step = steps[k]
+    kw = (float(step.charge_ac_kwh) - float(step.discharge_ac_kwh)) / view.step_h
+    return view.anchor + timedelta(hours=view.step_h * k), kw
+
+
+def _lp_step_attributes(
+    current: tuple[datetime, float], coordinator: AlphaEmsCoordinator
+) -> dict[str, Any]:
+    """Return the attributes both battery sensors publish under the LP (#532)."""
+    return {
+        "planned_power_kw": _round(current[1], BATTERY_KW_PRECISION),
+        "step_start": current[0].isoformat(),
+        "sign_convention": _SIGN_CONVENTION,
+        **_plan_meta(coordinator),
+    }
+
+
 def _recommendation_value(coordinator: AlphaEmsCoordinator) -> str | None:
     """Return the recommended action, or ``None`` when none could be reached.
 
@@ -603,6 +635,10 @@ def _recommendation_value(coordinator: AlphaEmsCoordinator) -> str | None:
     mean two things at once, and every other sensor here already uses ``unknown``
     for "nothing honest to report".
     """
+    current = _lp_current_step(coordinator)
+    if current is not None:
+        kw = _round(current[1], BATTERY_KW_PRECISION) or 0.0
+        return "charge" if kw > 0 else "discharge" if kw < 0 else "hold"
     plan = _plan(coordinator)
     if plan is None or not plan.decision.decided:
         return None
@@ -610,6 +646,14 @@ def _recommendation_value(coordinator: AlphaEmsCoordinator) -> str | None:
 
 
 def _recommendation_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Return the recommendation's attributes: the LP step, else the DP reasons."""
+    current = _lp_current_step(coordinator)
+    if current is not None:
+        return _lp_step_attributes(current, coordinator)
+    return {**_dp_recommendation_attributes(coordinator), "plan_source": PLAN_SOURCE_DP}
+
+
+def _dp_recommendation_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Return why the recommendation is what it is.
 
     The reason survives a non-decision: an entity reading ``unknown`` with no
@@ -659,6 +703,9 @@ def _planned_power_value(coordinator: AlphaEmsCoordinator) -> float | None:
     configured ``battery_power_sign``, which describes how the user's own sensor
     reports and is resolved away long before this point.
     """
+    current = _lp_current_step(coordinator)
+    if current is not None:
+        return _round(current[1], BATTERY_KW_PRECISION)
     plan = _plan(coordinator)
     if plan is None or not plan.decision.decided:
         return None
@@ -666,6 +713,14 @@ def _planned_power_value(coordinator: AlphaEmsCoordinator) -> float | None:
 
 
 def _planned_power_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Return the LP step's power facts, else what the DP asked for and allowed."""
+    current = _lp_current_step(coordinator)
+    if current is not None:
+        return _lp_step_attributes(current, coordinator)
+    return {**_dp_planned_power_attributes(coordinator), "plan_source": PLAN_SOURCE_DP}
+
+
+def _dp_planned_power_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Return what was asked for and what the limits allowed."""
     plan = _plan(coordinator)
     if plan is None:
