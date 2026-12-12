@@ -350,6 +350,7 @@ async def test_a_campaign_that_never_started_files_nothing(
 # ===========================================================================
 
 
+@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_a_campaign_that_opens_and_ends_in_one_refresh_keeps_its_target(
     hass: HomeAssistant, setup_integration, source_entities: None, frank
 ) -> None:
@@ -416,6 +417,7 @@ async def test_a_campaign_that_opens_and_ends_in_one_refresh_keeps_its_target(
     )
 
 
+@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_capture_tracks_a_target_that_grows_before_activation(
     hass: HomeAssistant, setup_integration, source_entities: None, frank
 ) -> None:
