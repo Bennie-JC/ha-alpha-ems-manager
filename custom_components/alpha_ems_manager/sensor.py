@@ -266,6 +266,9 @@ def _ng_net_return_attributes(
             return {}
         incomplete = getattr(snapshot, f"incomplete_minutes_{field[4:]}", 0.0)
         attrs: dict[str, Any] = {"incomplete_minutes": float(incomplete or 0.0)}
+        soc = getattr(snapshot, f"soc_revaluation_{field[4:]}_eur", None)
+        if soc is not None:
+            attrs["soc_revaluation_eur"] = soc
         net = getattr(snapshot, field, None)
         if net is not None:
             attrs |= {
@@ -331,13 +334,16 @@ def _ng_cycles_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
 
 
 def _ng_last_reset(monthly: bool) -> Callable[[AlphaEmsCoordinator], datetime | None]:
-    """Local midnight of today or of the first of the month (HA time zone)."""
+    """Local midnight of today or of the first of the month.
+
+    Read from the insight snapshot, where it is set in the same cycle as the
+    value; never derived from the clock at read time.
+    """
+    field = "net_month_reset" if monthly else "net_today_reset"
 
     def last_reset(coordinator: AlphaEmsCoordinator) -> datetime | None:
-        if _insight(coordinator) is None:
-            return None
-        now = dt_util.now()
-        return dt_util.start_of_local_day(now.replace(day=1) if monthly else now)
+        snapshot = _insight(coordinator)
+        return None if snapshot is None else getattr(snapshot, field, None)
 
     return last_reset
 
