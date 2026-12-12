@@ -46,6 +46,8 @@ from .const import (
     CONTROL_DURATION_STEP_MINUTES,
     CONTROL_EXECUTABLE_DISPATCH_MODES,
     CONTROL_EXECUTABLE_DISPATCH_SIGNS,
+    CONTROL_GATED_DISPATCH_MODES,
+    CONTROL_GATED_DISPATCH_SIGNS,
     CONTROL_MAX_DURATION_MINUTES,
     CONTROL_MAX_POWER_KW,
     CONTROL_MIN_DURATION_MINUTES,
@@ -220,6 +222,14 @@ DISPATCH_MODE_LABELS: dict[int, str] = {
     2: "State of Charge Control (2)",
     6: "Optimise Consumption (6)",
     7: "Maximise Consumption (7)",
+}
+
+#: Package labels of the gate-conditional modes. Kept apart from
+#: ``DISPATCH_MODE_LABELS`` (whose keys are pinned to the verified modes). The mode 1
+#: label follows the package pattern ``<name> (<number>)`` but is NOT verified on a
+#: device; the extended-dispatch gate (model/firmware allowlist) is what guards it.
+GATED_DISPATCH_MODE_LABELS: dict[int, str] = {
+    1: "Charge from PV only (1)",
 }
 
 #: Confirmation status of a dispatch-map entry. Nothing here is verified against
@@ -955,7 +965,12 @@ def write_refusal(command: DeviceCommand, steps: tuple[CommandStep, ...]) -> str
     return action_refusal(command.action, steps)
 
 
-def dispatch_refusal(intent: str | None, steps: tuple[CommandStep, ...]) -> str | None:
+def dispatch_refusal(
+    intent: str | None,
+    steps: tuple[CommandStep, ...],
+    *,
+    extended_open: bool = False,
+) -> str | None:
     """Return why a Dispatch step list must not be sent, or ``None`` if it may be.
 
     **The sign is part of the barrier, not a downstream check.** On the raw
@@ -984,15 +999,32 @@ def dispatch_refusal(intent: str | None, steps: tuple[CommandStep, ...]) -> str 
       bare 32000 for anything outside modes 1, 2, 3 and 5.
     * an **unknown intent**, refused before either of the above is considered.
 
+    **Gate-conditional intent and modes.** ``extended_open`` is the result of the
+    extended-dispatch gate and defaults to closed. Only while it is true is mode 1
+    (:data:`CONTROL_GATED_DISPATCH_MODES`) accepted and the gated intent
+    (``pv_only_charge``, negative power only) known. With the gate closed that
+    intent is refused outright, whatever mode its steps select.
+
     Trusts no caller, for the same reason :func:`action_refusal` does:
     "impossible" is a property of today's code.
     """
+    if intent in CONTROL_GATED_DISPATCH_SIGNS and not extended_open:
+        return CONTROL_REFUSE_DISPATCH_MODE
     sign = CONTROL_EXECUTABLE_DISPATCH_SIGNS.get(intent) if intent else None
+    if extended_open and intent in CONTROL_GATED_DISPATCH_SIGNS:
+        sign = CONTROL_GATED_DISPATCH_SIGNS[intent]
     executable = {
         DISPATCH_MODE_LABELS[mode]
         for mode in CONTROL_EXECUTABLE_DISPATCH_MODES
         if mode in DISPATCH_MODE_LABELS
     }
+    if extended_open and intent in CONTROL_GATED_DISPATCH_SIGNS:
+        # Mode 1 is only for the gated intent; mode 2 stays refused for it.
+        executable = {
+            GATED_DISPATCH_MODE_LABELS[mode]
+            for mode in CONTROL_GATED_DISPATCH_MODES
+            if mode in GATED_DISPATCH_MODE_LABELS
+        }
     for step in steps:
         if step.entity_id == DISPATCH_POWER:
             value = step.value or 0.0
@@ -1172,7 +1204,7 @@ def dispatch_mode_step(mode: int) -> CommandStep:
     the number out of the label, so a near-miss string chooses a different mode or
     none at all.
     """
-    label = DISPATCH_MODE_LABELS.get(mode)
+    label = DISPATCH_MODE_LABELS.get(mode) or GATED_DISPATCH_MODE_LABELS.get(mode)
     if label is None:
         raise KeyError(f"no package label is known for dispatch mode {mode}")
     return CommandStep(*SERVICE_SELECT_OPTION, DISPATCH_MODE_SELECT, option=label)

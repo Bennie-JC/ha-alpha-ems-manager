@@ -17,7 +17,12 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 from ..ems.forecast import challenger
-from ..ems.forecast.score import score
+from ..ems.forecast.error_trend import (
+    LOAD_CHALLENGER_ID,
+    LOAD_CHAMPION_ID,
+    ErrorTrend,
+)
+from ..ems.forecast.score import ForecastScore, score
 from ..ems.forecast.state import LearnedState
 from ..ems.forecast.types import ForecastSeries
 
@@ -58,11 +63,10 @@ class LoadScoreDay:
             challenger=[float(v) for v in raw["challenger"]],
         )
 
-    def to_daily_input(self) -> challenger.DailyInput | None:
-        """Score both forecasts on the quarters valid for all three series.
+    def scores(self) -> tuple[ForecastScore, ForecastScore] | None:
+        """Champion and challenger score on the quarters valid for all series.
 
-        Returns None when the series are ragged or no quarter is valid; the
-        gate then resets its streak (a missing day is not a better day).
+        None when the series are ragged or no quarter is valid.
         """
         if not len(self.actual) == len(self.champion) == len(self.challenger):
             return None
@@ -75,7 +79,17 @@ class LoadScoreDay:
             return None
         actual = [r[0] for r in rows]
         champ, chall = (_series([r[i] for r in rows]) for i in (1, 2))
-        s_champ, s_chall = score(champ, actual), score(chall, actual)
+        return score(champ, actual), score(chall, actual)
+
+    def to_daily_input(self) -> challenger.DailyInput | None:
+        """Gate input of the day; None resets the gate streak.
+
+        A missing day is not a better day, so ragged or empty series give None.
+        """
+        scored = self.scores()
+        if scored is None:
+            return None
+        s_champ, s_chall = scored
         return challenger.DailyInput(
             day=self.day,
             champion_mae_kwh=s_champ.mae_kwh,
@@ -106,3 +120,18 @@ def advance_gate(state: LearnedState, accumulator: LoadScoreDay) -> LearnedState
         return state
     gate = challenger.update(challenger.read_gate(state), day_input, accumulator.day)
     return challenger.with_gate(state, gate)
+
+
+def record_trend(trend: ErrorTrend, accumulator: LoadScoreDay) -> bool:
+    """Record both forecasters' scores of the completed day in the error trend.
+
+    Uses the same scores as the gate and the same minimum of valid quarters;
+    returns whether anything was recorded.
+    """
+    scored = accumulator.scores()
+    if scored is None or min(s.n for s in scored) < challenger.MIN_SCORED_STEPS:
+        return False
+    s_champ, s_chall = scored
+    trend.record("load", LOAD_CHAMPION_ID, accumulator.day, s_champ)
+    trend.record("load", LOAD_CHALLENGER_ID, accumulator.day, s_chall)
+    return True

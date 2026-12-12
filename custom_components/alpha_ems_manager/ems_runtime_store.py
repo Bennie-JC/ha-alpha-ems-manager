@@ -47,6 +47,9 @@ def _validate(raw: Any) -> dict[str, Any]:
         ):
             raise ValueError("last_finalized is malformed")
         doc["last_finalized"] = raw["last_finalized"]
+    trend = raw.get("forecast_error_trend")
+    if isinstance(trend, dict):  # a malformed trend resets; it never blocks the store
+        doc["forecast_error_trend"] = trend
     cursor = raw.get("cursor", {})
     if not isinstance(cursor, dict):
         raise ValueError("cursor is malformed")

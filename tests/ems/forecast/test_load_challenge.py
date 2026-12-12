@@ -8,6 +8,8 @@ import math
 from datetime import date, timedelta
 from pathlib import Path
 
+import pytest
+
 from custom_components.alpha_ems_manager.ems.forecast.challenger import (
     MIN_SCORED_STEPS,
     read_gate,
@@ -117,3 +119,21 @@ def test_no_homeassistant_import():
             assert not any(a.name.split(".")[0] == "homeassistant" for a in node.names)
         elif isinstance(node, ast.ImportFrom):
             assert (node.module or "").split(".")[0] != "homeassistant"
+
+
+def test_record_trend_uses_the_gate_scores_and_the_same_minimum():
+    from custom_components.alpha_ems_manager.ems.forecast.error_trend import ErrorTrend
+
+    acc = make_day(0, champ_err=0.2, chall_err=0.1)
+    trend = ErrorTrend()
+    assert lc.record_trend(trend, acc) is True
+    s = trend.summary(acc.day)["quantities"]["load"]
+    assert s["load_champion"]["24h"]["mae"] == pytest.approx(0.2)
+    assert s["load_challenger"]["24h"]["mae"] == pytest.approx(0.1)
+    gate_input = acc.to_daily_input()
+    assert gate_input.champion_mae_kwh == pytest.approx(
+        s["load_champion"]["24h"]["mae"]
+    )
+    short = make_day(1, n=3)
+    assert lc.record_trend(ErrorTrend(), short) is False
+    assert lc.record_trend(ErrorTrend(), lc.LoadScoreDay(date(2026, 1, 1))) is False

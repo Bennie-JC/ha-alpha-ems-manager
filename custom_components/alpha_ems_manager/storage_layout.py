@@ -26,7 +26,13 @@ LEDGER_SOURCES = ("lp", "baseline")
 #: Ledger sources whose replay cursor moves to the runtime store (``dp`` included).
 CURSOR_SOURCES = ("dp", "lp", "baseline")
 #: Top-level ``.learning`` keys copied verbatim into the runtime document.
-RUNTIME_LEARNING_KEYS = ("balance", "open_integration", "last_finalized", "execution")
+RUNTIME_LEARNING_KEYS = (
+    "balance",
+    "open_integration",
+    "last_finalized",
+    "execution",
+    "forecast_error_trend",
+)
 
 
 def canonical_bytes(document: Any) -> bytes:
