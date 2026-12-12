@@ -22,7 +22,10 @@ from custom_components.alpha_ems_manager.ems.outage.context import DecisionConte
 from custom_components.alpha_ems_manager.ems.outage.duration_model import (
     OutageDuration,
 )
-from custom_components.alpha_ems_manager.ems.outage.modes import select_mode
+from custom_components.alpha_ems_manager.ems.outage.modes import (
+    may_step_up,
+    select_mode,
+)
 
 NOW = datetime(2026, 12, 12, 12, 0, tzinfo=UTC)
 LOADS = {
@@ -190,3 +193,61 @@ def test_reason_always_filled(kwh, mode, mins):
     assert d.reason.strip()
     assert d.mode in modes_mod.MODE_ORDER
     assert d.next_check_at > NOW
+
+
+def up(
+    kwh=40.0,
+    solar=0.0,
+    credit=None,
+    mode=OUTAGE_MODE_SAVING,
+    since=90.0,
+    fit=90.0,
+    **kw,
+):
+    return may_step_up(
+        budget=Budget(battery_kwh=kwh, solar_credit_kwh=solar, total_kwh=kwh + solar),
+        duration=DUR,
+        loads_kw=LOADS,
+        current_mode=mode,
+        minutes_since_change=since,
+        higher_fit_minutes=fit,
+        now=NOW,
+        solar_credit=credit,
+        **kw,
+    )
+
+
+def test_step_up_after_stable_time_one_step_only():
+    d = up(kwh=500.0)
+    assert d.mode == OUTAGE_MODE_COMFORT  # one step, not NORMAL
+
+
+def test_step_up_refused_when_fit_too_short_then_allowed():
+    assert up(fit=59.0).mode == OUTAGE_MODE_SAVING
+    assert up(since=59.0).mode == OUTAGE_MODE_SAVING
+    assert up(fit=60.0).mode == OUTAGE_MODE_COMFORT
+
+
+def test_step_up_needs_p90_with_margin():
+    # comfort 2 kW * 16 h * 1.15 = 36.8 kWh
+    assert up(kwh=36.7).mode == OUTAGE_MODE_SAVING
+    assert up(kwh=36.8).mode == OUTAGE_MODE_COMFORT
+
+
+def test_solar_never_steps_up_with_credit_zero():
+    assert up(kwh=10.0, solar=100.0, credit=0.0).mode == OUTAGE_MODE_SAVING
+    assert up(kwh=10.0, solar=100.0).mode == OUTAGE_MODE_SAVING
+    assert up(kwh=10.0, solar=100.0, credit=0.5).mode == OUTAGE_MODE_COMFORT
+
+
+def test_step_up_time_and_margin_are_injectable():
+    assert up(fit=10.0, step_up_minutes=10.0).mode == OUTAGE_MODE_COMFORT
+    assert up(fit=90.0, step_up_minutes=120.0).mode == OUTAGE_MODE_SAVING
+    assert up(kwh=33.0, margin=0.0).mode == OUTAGE_MODE_COMFORT
+    assert up(kwh=33.0, margin=0.15).mode == OUTAGE_MODE_SAVING
+
+
+def test_step_up_edges():
+    assert up(mode=OUTAGE_MODE_NORMAL, kwh=500.0).mode == OUTAGE_MODE_NORMAL
+    with pytest.raises(ValueError, match="unknown outage mode"):
+        up(mode="bogus")
