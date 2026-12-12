@@ -5,8 +5,8 @@ Anything that writes to a device is still off by default.
 
 ## What is on and what is off
 
-- **On by design:** the LP is the only optimizer (steering `ems_lp`; the DP optimizer
-  no longer steers and the inverter's own mode is the fallback), and the own price
+- **On by design:** the LP is the only optimizer (steering `ems_lp`; the
+  dynamic-programming optimizer is removed and the inverter's own mode is the fallback), and the own price
   engine leads the price path (`own_price_source_enabled`).
 - **Off by default:** control execution; EV, boiler and airco planning and control;
   weather-driven load; the 96 h horizon; grid charging and battery export; the new
@@ -15,9 +15,9 @@ Anything that writes to a device is still off by default.
 ## Upgrading
 
 - The config entry migrates automatically to minor 2.5 (`CONFIG_ENTRY_MINOR_VERSION = 5`):
-  2.1 to 2.2 adds the `steering` option; 2.2 to 2.3 rewrites `legacy_dp` to `ems_lp`;
-  2.3 to 2.4 maps an FQP setup onto the own price engine and the Frank supplier
-  profile (repair notice `fqp_no_longer_needed`); 2.4 to 2.5 removes the retired
+  2.1 to 2.2 adds the `steering` option; 2.2 to 2.3 rewrites the former default steering value to `ems_lp`;
+  2.3 to 2.4 moves an FQP setup to `supplier_id` and `contract_id` (the Frank supplier
+  profile) and the own price engine (repair notice `fqp_no_longer_needed`); 2.4 to 2.5 removes the retired
   sensors from the entity registry.
 - Frank Quarter Prices is optional now. See
   [Migrating from Frank Quarter Prices](../en/migration-frank-quarter-prices.md).
@@ -26,7 +26,10 @@ Anything that writes to a device is still off by default.
 
 ## Highlights
 
-- **DP removal, part 1:** the DP optimizer no longer steers. `safety_buy` is removed
+- **DP removal:** the dynamic-programming optimizer is removed; the LP is the only
+  optimizer and the default, with the native AlphaESS mode as fallback when it fails.
+  A stored former default steering option migrates to LP. 197 Stage-B execution tests
+  are temporarily skipped until they are ported to LP-sourced targets in beta.61. `safety_buy` is removed
   (the `safety_buy_kwh` attribute and the `safety_buy` value of `economic_action` and
   `next_planned_action`). `battery_recommendation`, `current_campaign` and
   `last_campaign_result` are retired. `battery_planned_power` now shows the LP step
@@ -52,9 +55,21 @@ Anything that writes to a device is still off by default.
 - **Accounting:** net-return flows are priced in their own quarter.
 - **Contract comparison:** annual cost simulation per contract, a per-contract LP re-run,
   and the `compare_contracts` service. See [Contract comparison](../en/contract-comparison.md).
-- **Storage:** the quarter-measurement and price stores are new. The storage migration
-  is **passive groundwork and not active in this release**; nothing calls it and no
-  stored data is migrated by it.
+- **Supplier profile:** applied in the runner, with a repair issue when the profile
+  changes. The entity docs show the LP source per planning attribute.
+- **Storage:** new layout, migration engine and verification, a dual write behind an
+  internal flag (default off), an atomic sealed cursor and a reader adapter for the EMS
+  runner readers. **All of it is passive in beta.60**: readers stay on the old store
+  until beta.61. Rollback to beta.59 is described in
+  [BACKUP_AND_ROLLBACK.md](BACKUP_AND_ROLLBACK.md).
 - **Docs:** generic dashboard YAML, the migration guide and refreshed entity docs (EN/NL).
+
+## Known limitations, deferred to beta.61
+
+- The remaining readers and diagnostics on the new stores, and the storage layout
+  documentation.
+- The per-campaign trade result.
+- The weather entity texts.
+- Porting the skipped execution tests to LP-sourced targets.
 
 Previous release: [1.0.0-beta.59](RELEASE_NOTES_1.0.0-beta.59.md).

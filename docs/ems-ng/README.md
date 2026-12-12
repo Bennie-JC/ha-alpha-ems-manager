@@ -11,7 +11,7 @@ Architecture and rollout rules: [`docs/EMS_NG_ARCHITECTURE.md`](../EMS_NG_ARCHIT
 
 - Everything that writes is **off by default**: control execution is off, and
   EV, boiler, airco, weather-driven load and the 96 h horizon are off. Two
-  things are on by design: the LP is the only optimizer (the legacy DP planner
+  things are on by design: the LP is the only optimizer (the dynamic-programming optimizer
   is removed, the inverter's own mode is the fallback) and the own price engine
   leads the price path.
 - Install or update: [`INSTALLATION.md`](INSTALLATION.md).

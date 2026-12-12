@@ -18,11 +18,18 @@ the LP steering and the own price engine.
 
 ### Planning
 
-- **DP removal, part 1.** The DP optimizer no longer steers. The LP is the only
-  optimizer; when it is unavailable the inverter's own (native AlphaESS) mode takes
-  over. `safety_buy` is removed (its attribute `safety_buy_kwh` and the `safety_buy`
-  value of `economic_action` and `next_planned_action` are gone) and the fallback reason
-  `dp_unavailable` no longer exists.
+- **The dynamic-programming optimizer is removed.** The LP is the only optimizer and
+  the default; when the LP fails, the inverter's own (native AlphaESS) mode takes
+  over. A stored former default steering option migrates to LP. The
+  dynamic-programming sensors and the safety-buy concept are retired: `safety_buy` is
+  removed (its attribute `safety_buy_kwh` and the `safety_buy` value of
+  `economic_action` and `next_planned_action` are gone) and the fallback reason
+  `dp_unavailable` no longer exists. The runner and coordinator no longer compute a
+  dynamic-programming outcome.
+- 197 Stage-B execution tests are temporarily skipped until they are ported to
+  LP-sourced targets in beta.61.
+- The supplier profile is applied in the runner, with a repair issue when the profile
+  changes.
 - Retired sensors: `battery_recommendation`, `current_campaign` and
   `last_campaign_result`. Config entry migration 2.4 to 2.5 removes them from the entity
   registry. `battery_planned_power` keeps its entity and now shows the LP step power
@@ -34,7 +41,8 @@ the LP steering and the own price engine.
 - `expected_house_load_today` and `expected_house_load_tomorrow` gain the LP house-load
   series (`lp_house_load_kw`, `lp_house_load_total_kwh`, `plan_source`, `basis`) under
   the LP view. Their states stay the forecast totals.
-- All planning sensors publish instants in one ISO UTC format.
+- All planning sensors publish instants in one ISO UTC format. The entity docs show the
+  LP source per planning attribute.
 - New option `dry_run`, **off by default**. When on, the full control path runs but the
   command list is only logged and counted; nothing is written to the inverter.
 
@@ -73,11 +81,12 @@ the LP steering and the own price engine.
 ### Migration
 
 - The config entry migrates in steps to minor **2.5** (`CONFIG_ENTRY_MINOR_VERSION = 5`):
-  2.1 to 2.2 adds the defaulted `steering` option; 2.2 to 2.3 rewrites a stored
-  `legacy_dp` steering to `ems_lp`; 2.3 to 2.4 maps an FQP setup onto the own price
-  engine and the Frank supplier profile and raises the repair notice
-  `fqp_no_longer_needed`; 2.4 to 2.5 removes the three retired sensors from the entity
-  registry. Options are only added, never overwritten (apart from the steering rewrite).
+  2.1 to 2.2 adds the defaulted `steering` option; 2.2 to 2.3 rewrites the stored former
+  default steering value to `ems_lp`; 2.3 to 2.4 moves an FQP setup to `supplier_id` and
+  `contract_id` (the Frank supplier profile) and the own price engine, and raises the
+  repair notice `fqp_no_longer_needed`; 2.4 to 2.5 cleans the three retired sensors out of
+  the entity registry. Options are only added, never overwritten (apart from the
+  steering rewrite).
 
 ### Accounting and comparison
 
@@ -88,10 +97,22 @@ the LP steering and the own price engine.
 
 ### Storage
 
-- A quarter-measurement store with monthly partitions and a persistent price store.
-- **Not active in this release:** the storage migration (backup and marker document,
-  step engine, verification) exists as passive groundwork. Nothing calls it, so no
-  stored data is migrated or changed by it.
+- New storage layout (quarter-measurement store with monthly partitions, price store,
+  runtime store), a migration engine with verification, a dual write behind an internal
+  flag (default off), an atomic sealed cursor across the old and new stores, and a
+  reader adapter for the EMS runner readers.
+- **All of it is passive in beta.60.** Nothing calls the migration, the dual write is
+  off, and every reader stays on the old store until beta.61. Rolling back to beta.59 is
+  therefore safe; see
+  [`docs/ems-ng/BACKUP_AND_ROLLBACK.md`](docs/ems-ng/BACKUP_AND_ROLLBACK.md).
+
+### Known limitations, deferred to beta.61
+
+- The remaining readers and diagnostics on the new stores, and the storage layout
+  documentation.
+- The per-campaign trade result.
+- The weather entity texts.
+- Porting the skipped Stage-B execution tests to LP-sourced targets.
 
 ### Documentation
 
