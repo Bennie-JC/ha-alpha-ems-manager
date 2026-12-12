@@ -276,6 +276,62 @@ def test_long_gap_and_missing_values_are_not_integrated():
     assert gap == (0.0, 0.0)
     missing = _step(acc, t + timedelta(hours=3, minutes=15), PowerFlows())
     assert missing == (0.0, 0.0)
+    # 3 h gap plus the 15 min with a missing value are recorded, not skipped.
+    assert acc.incomplete_minutes(t + timedelta(hours=3, minutes=15), TZ) == (
+        195.0,
+        195.0,
+    )
+    assert len(acc._flows) == 0
+
+
+def test_refresh_across_a_quarter_boundary_is_split_and_priced_per_quarter():
+    acc = ems_runner.NetReturnAccumulator()
+    t0 = datetime(2027, 1, 5, 10, 7, tzinfo=TZ)
+    t1 = datetime(2027, 1, 5, 10, 22, tzinfo=TZ)
+    prices = {
+        datetime(2027, 1, 5, 10, 0, tzinfo=TZ): (0.30, 0.10),
+        datetime(2027, 1, 5, 10, 15, tzinfo=TZ): (0.40, 0.20),
+    }
+    acc.add(t0, _flows(), 5.0, (0.30, 0.10), TZ, 0.0, prices)
+    # 1 kW load fully covered by the battery over 15 min.
+    today, _ = acc.add(t1, _flows(0.0, 1000.0), 5.0, (0.40, 0.20), TZ, 0.0, prices)
+    # 8 min at 0.30 and 7 min at 0.40, 1 kW avoided import.
+    expected = 1.0 * (8 / 60) * 0.30 + 1.0 * (7 / 60) * 0.40
+    assert len(acc._flows) == 2
+    assert abs(today - expected) < 1e-9
+
+
+def test_quarter_price_seen_earlier_is_used_without_an_explicit_mapping():
+    acc = ems_runner.NetReturnAccumulator()
+    t0 = datetime(2027, 1, 5, 10, 7, tzinfo=TZ)
+    first = {datetime(2027, 1, 5, 10, 0, tzinfo=TZ): (0.30, 0.10)}
+    acc.add(t0, _flows(), 5.0, (0.30, 0.10), TZ, 0.0, first)
+    later = {datetime(2027, 1, 5, 10, 15, tzinfo=TZ): (0.40, 0.20)}
+    today, _ = acc.add(
+        t0 + timedelta(minutes=15),
+        _flows(0.0, 1000.0),
+        5.0,
+        (0.40, 0.20),
+        TZ,
+        0.0,
+        later,
+    )
+    expected = (8 / 60) * 0.30 + (7 / 60) * 0.40
+    assert abs(today - expected) < 1e-9
+
+
+def test_incomplete_minutes_split_by_day_and_reset_with_the_month():
+    acc = ems_runner.NetReturnAccumulator()
+    t = datetime(2027, 1, 31, 23, 50, tzinfo=TZ)
+    _step(acc, t, _flows())
+    _step(acc, t + timedelta(minutes=20), PowerFlows())  # 00:10 on 1 Feb
+    now = t + timedelta(minutes=20)
+    assert acc.incomplete_minutes(now, TZ) == (10.0, 10.0)
+    doc = acc.to_dict(now, TZ)
+    assert doc["incomplete_minutes"] == {"2027-02-01": 10.0}  # January is dropped
+    fresh = ems_runner.NetReturnAccumulator()
+    assert fresh.restore(doc, now, TZ)
+    assert fresh.incomplete_minutes(now, TZ) == (10.0, 10.0)
 
 
 def test_unknown_soc_gives_unknown_totals():

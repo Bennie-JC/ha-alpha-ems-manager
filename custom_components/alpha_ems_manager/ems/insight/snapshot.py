@@ -40,6 +40,9 @@ class InsightSnapshot:
     start_advice: StartAdvice | None = None
     #: Absolute start of that window (tz-aware); ``None`` without a plan start.
     start_advice_at: datetime | None = None
+    #: Minutes of today / this month that could not be integrated into the totals.
+    incomplete_minutes_today: float = 0.0
+    incomplete_minutes_month: float = 0.0
 
 
 def build_snapshot(
@@ -55,6 +58,8 @@ def build_snapshot(
     net_today_eur: float | None,
     net_month_eur: float | None,
     start_advice: StartAdvice | None = None,
+    incomplete_minutes_today: float = 0.0,
+    incomplete_minutes_month: float = 0.0,
 ) -> InsightSnapshot:
     """Build the snapshot; step 0 of ``result`` is the current quarter.
 
@@ -69,6 +74,8 @@ def build_snapshot(
         "solve_time_ms": solve_time_ms,
         "net_today_eur": net_today_eur,
         "net_month_eur": net_month_eur,
+        "incomplete_minutes_today": incomplete_minutes_today,
+        "incomplete_minutes_month": incomplete_minutes_month,
     }
     advice_at = (
         None

@@ -1052,18 +1052,42 @@ _MAX_FLOW_GAP_H = 0.5
 _SOURCE_TO_STRATEGY = {"lp": "lp", "dp": "dp", "alphaess_own": "native"}
 
 
+def _quarter_parts(start: datetime, end: datetime) -> list[tuple[datetime, datetime]]:
+    """Split ``[start, end]`` at quarter-hour boundaries (aware datetimes)."""
+    parts = []
+    cursor = start
+    while cursor < end:
+        boundary = min(end, _quarter_floor(cursor) + _STEP)
+        parts.append((cursor, boundary))
+        cursor = boundary
+    return parts
+
+
 class NetReturnAccumulator:
     """Net-return totals from metered flows; persisted by ``NetReturnStore``.
 
-    One ``StepFlow`` per refresh is appended (power at the refresh times the
-    time since the previous one) and the totals are aggregated by the
-    accounting module. Only the current local month is kept, so the day total
-    resets at local midnight and the month total on the first of the month.
+    The interval since the previous refresh is split at quarter-hour
+    boundaries; each part becomes one ``StepFlow`` (power at the refresh times
+    the part's duration) priced with its own quarter's price. An interval that
+    cannot be integrated (a missing value or a long gap) is not invented: its
+    minutes are recorded per local day in ``incomplete_minutes``. The totals
+    are aggregated by the accounting module. Only the current local month is
+    kept, so the day total resets at local midnight and the month total on the
+    first of the month.
+
+    Persisted document (``to_dict``/``from_dict``-style ``restore``), version 1:
+    ``month``, ``flows``, ``prices``, ``soc_start``, ``last_at`` and
+    ``incomplete_minutes`` (``{"YYYY-MM-DD": float}``, local days of the
+    current month; absent in older documents and then read as empty).
     """
 
     def __init__(self) -> None:
         self._flows: list[StepFlow] = []
         self._prices: list[tuple[float, float]] = []
+        self._incomplete_minutes: dict[str, float] = {}
+        #: Quarter prices seen so far (in memory only), so a refresh that
+        #: started in an earlier quarter finds that quarter's price.
+        self._known_prices: dict[datetime, tuple[float, float]] = {}
         self._soc_start: float | None = None
         self._last_at: datetime | None = None
         self.restored = False
@@ -1077,6 +1101,7 @@ class NetReturnAccumulator:
             "prices": [[p[0], p[1]] for p in self._prices],
             "soc_start": self._soc_start,
             "last_at": self._last_at.isoformat() if self._last_at else None,
+            "incomplete_minutes": dict(self._incomplete_minutes),
         }
 
     def restore(self, data: Any, now: datetime, tz: tzinfo) -> bool:
@@ -1109,14 +1134,31 @@ class NetReturnAccumulator:
             last_at = datetime.fromisoformat(last_raw) if last_raw else None
             if last_at is not None and last_at.tzinfo is None:
                 raise ValueError("last_at has no timezone")
+            incomplete = {}
+            for day_key, minutes in (data.get("incomplete_minutes") or {}).items():
+                date.fromisoformat(day_key)
+                if not _finite(minutes) or minutes < 0:
+                    raise ValueError("incomplete minutes are not valid")
+                incomplete[day_key] = float(minutes)
         except Exception:
             _LOGGER.warning("Net-return document unusable; starting empty")
             return False
         self._flows, self._prices = flows, prices
         self._soc_start = None if soc_start is None else float(soc_start)
         self._last_at = last_at
+        self._incomplete_minutes = incomplete
         self._drop_old_months(now, tz)
         return True
+
+    def incomplete_minutes(self, now: datetime, tz: tzinfo) -> tuple[float, float]:
+        """``(today, month)`` minutes that could not be integrated."""
+        local = now.astimezone(tz)
+        today = self._incomplete_minutes.get(local.strftime("%Y-%m-%d"), 0.0)
+        prefix = local.strftime("%Y-%m")
+        month = sum(
+            v for k, v in self._incomplete_minutes.items() if k.startswith(prefix)
+        )
+        return float(today), float(month)
 
     def add(
         self,
@@ -1126,9 +1168,20 @@ class NetReturnAccumulator:
         price: tuple[float, float],
         tz: tzinfo,
         wear_eur_per_dc_kwh: float,
+        quarter_prices: Mapping[datetime, tuple[float, float]] | None = None,
     ) -> tuple[float | None, float | None]:
-        """Record one refresh and return ``(today_eur, month_eur)``."""
+        """Record one refresh and return ``(today_eur, month_eur)``.
+
+        ``quarter_prices`` maps a quarter start to its ``(import, export)``
+        price; a quarter missing there uses the price seen for it earlier and
+        else ``price`` (the price at this refresh).
+        """
         previous, self._last_at = self._last_at, now
+        if quarter_prices:
+            self._known_prices.update(quarter_prices)
+            horizon = _quarter_floor(now) - timedelta(hours=2)
+            for key in [k for k in self._known_prices if k < horizon]:
+                del self._known_prices[key]
         if soc_kwh is not None and self._soc_start is None:
             self._soc_start = soc_kwh
         if previous is not None and soc_kwh is not None:
@@ -1144,22 +1197,35 @@ class NetReturnAccumulator:
                     "battery_discharge_w",
                 )
             ]
-            if 0 < dt_h <= _MAX_FLOW_GAP_H and all(_finite(v) for v in values):
-                load, pv, imp, exp, chg, dis = (v / 1000.0 * dt_h for v in values)
-                self._flows.append(
-                    StepFlow(
-                        previous,
-                        dt_h,
-                        load,
-                        pv,
-                        imp,
-                        exp,
-                        chg + dis,
-                        soc_kwh,
-                        discharge_dc_kwh=dis,
+            if dt_h > 0 and not (
+                dt_h <= _MAX_FLOW_GAP_H and all(_finite(v) for v in values)
+            ):
+                for seg_start, seg_end in _quarter_parts(previous, now):
+                    key = seg_start.astimezone(tz).strftime("%Y-%m-%d")
+                    minutes = (seg_end - seg_start).total_seconds() / 60.0
+                    self._incomplete_minutes[key] = (
+                        self._incomplete_minutes.get(key, 0.0) + minutes
                     )
-                )
-                self._prices.append(price)
+            elif dt_h > 0:
+                for seg_start, seg_end in _quarter_parts(previous, now):
+                    seg_h = (seg_end - seg_start).total_seconds() / 3600.0
+                    load, pv, imp, exp, chg, dis = (v / 1000.0 * seg_h for v in values)
+                    self._flows.append(
+                        StepFlow(
+                            seg_start,
+                            seg_h,
+                            load,
+                            pv,
+                            imp,
+                            exp,
+                            chg + dis,
+                            soc_kwh,
+                            discharge_dc_kwh=dis,
+                        )
+                    )
+                    self._prices.append(
+                        self._known_prices.get(_quarter_floor(seg_start), price)
+                    )
         self._drop_old_months(now, tz)
         return self._totals(now, tz, wear_eur_per_dc_kwh, price)
 
@@ -1173,6 +1239,8 @@ class NetReturnAccumulator:
         if keep:
             self._soc_start = self._flows[keep - 1].soc_end_kwh
             del self._flows[:keep], self._prices[:keep]
+        for day_key in [k for k in self._incomplete_minutes if not k.startswith(month)]:
+            del self._incomplete_minutes[day_key]
 
     def _totals(
         self,
@@ -1217,13 +1285,29 @@ def apply_strategy(
         _LOGGER.debug("Insight strategy update failed", exc_info=True)
 
 
-def _apply_totals(coordinator: Any, today: float | None, month: float | None) -> None:
+def _apply_totals(
+    coordinator: Any,
+    today: float | None,
+    month: float | None,
+    incomplete: tuple[float, float] = (0.0, 0.0),
+) -> None:
     current = getattr(coordinator, "insight", None)
     if current is None:
         return
-    if current.net_today_eur == today and current.net_month_eur == month:
+    if (
+        current.net_today_eur == today
+        and current.net_month_eur == month
+        and (current.incomplete_minutes_today, current.incomplete_minutes_month)
+        == incomplete
+    ):
         return  # nothing changed: keep the same snapshot object
-    coordinator.insight = replace(current, net_today_eur=today, net_month_eur=month)
+    coordinator.insight = replace(
+        current,
+        net_today_eur=today,
+        net_month_eur=month,
+        incomplete_minutes_today=incomplete[0],
+        incomplete_minutes_month=incomplete[1],
+    )
 
 
 #: A quarter of the deferrable sub-meter above this many kWh counts as running.
@@ -1473,11 +1557,26 @@ class ShadowRunner:
         try:
             problem = inputs.problem
             price = (problem.import_price[0], problem.export_price[0])
+            anchor = _quarter_floor(now)
+            step = timedelta(hours=problem.step_h)
+            quarter_prices = {
+                anchor + i * step: (imp, exp)
+                for i, (imp, exp) in enumerate(
+                    zip(problem.import_price, problem.export_price, strict=False)
+                )
+                if _finite(imp) and _finite(exp)
+            }
             today, month = self._net_totals(
-                coordinator, now, price, view, problem.battery.wear_eur_per_dc_kwh
+                coordinator,
+                now,
+                price,
+                view,
+                problem.battery.wear_eur_per_dc_kwh,
+                quarter_prices,
             )
+            incomplete = self.net_return.incomplete_minutes(now, view.tz)
             if outcome.plan is None:
-                _apply_totals(coordinator, today, month)
+                _apply_totals(coordinator, today, month, incomplete)
                 return
             strategy, reason = strategy_fields(getattr(coordinator, "ems_live", None))
             coordinator.insight = build_snapshot(
@@ -1491,6 +1590,8 @@ class ShadowRunner:
                 solve_time_ms=outcome.solve_ms,
                 net_today_eur=today,
                 net_month_eur=month,
+                incomplete_minutes_today=incomplete[0],
+                incomplete_minutes_month=incomplete[1],
                 start_advice=_start_advice(coordinator, problem.import_price),
             )
         except Exception:
@@ -1503,6 +1604,7 @@ class ShadowRunner:
         price: tuple[float, float],
         view: Any,
         wear: float,
+        quarter_prices: Mapping[datetime, tuple[float, float]] | None = None,
     ) -> tuple[float | None, float | None]:
         """Add this refresh's metered flows; ``(None, None)`` when unreadable.
 
@@ -1528,6 +1630,7 @@ class ShadowRunner:
                 price,
                 view.tz,
                 wear if _finite(wear) else 0.0,
+                quarter_prices,
             )
             if store is not None:
                 store.schedule_save(self.net_return.to_dict(now, view.tz))
