@@ -24,6 +24,8 @@ _FIELDS: Final = frozenset(
 class RegisterStore(Protocol):
     """The persistence methods the register needs from the store helper."""
 
+    register_corrupt: bool
+
     async def async_load_register(self) -> list[dict[str, Any]]: ...
 
     async def async_save_register(self, rows: list[dict[str, Any]]) -> None: ...
@@ -83,12 +85,15 @@ class OutageRegister:
         self._store = store
         self._entries: dict[str, RegisterEntry] = {}
         self.skipped_rows = 0
+        self.corrupt = False
 
     async def async_load(self) -> None:
         """Load stored rows; an invalid row is skipped and counted."""
         self._entries = {}
         self.skipped_rows = 0
-        for row in await self._store.async_load_register():
+        rows = await self._store.async_load_register()
+        self.corrupt = self._store.register_corrupt
+        for row in rows:
             try:
                 entry = RegisterEntry.from_dict(row)
             except (KeyError, TypeError, ValueError):

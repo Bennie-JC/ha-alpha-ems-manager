@@ -79,6 +79,7 @@ class OutageConfigStore:
             OUTAGE_STORAGE_KEY.format(entry_id=entry_id),
         )
         self.load_failed = False
+        self.register_corrupt = False
 
     async def async_load(self) -> OutagePolicy:
         """Return the stored policy, or an empty one (and flag) on any failure."""
@@ -99,15 +100,24 @@ class OutageConfigStore:
             return OutagePolicy()
 
     async def _async_read_raw(self) -> dict[str, Any]:
-        """Return the stored envelope, or an empty mapping when unusable."""
+        """Return the stored envelope, or an empty mapping when unusable.
+
+        ``register_corrupt`` is set when a file exists but cannot be used.
+        """
+        self.register_corrupt = False
         try:
             data = await self._store.async_load()
         except Exception:  # corrupt JSON, migration refusal, I/O
+            self.register_corrupt = True
+            return {}
+        if data is None:
             return {}
         if (
             not isinstance(data, dict)
             or data.get(KEY_VERSION) != OUTAGE_STORAGE_VERSION
+            or not isinstance(data.get(KEY_REGISTER, []), list)
         ):
+            self.register_corrupt = True
             return {}
         return data
 

@@ -29,6 +29,7 @@ from custom_components.alpha_ems_manager.ems.outage.register import (
 class MemStore:
     def __init__(self) -> None:
         self.rows: list[dict] = []
+        self.register_corrupt = False
 
     async def async_load_register(self) -> list[dict]:
         return list(self.rows)

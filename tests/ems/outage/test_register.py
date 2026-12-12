@@ -84,6 +84,35 @@ async def test_invalid_rows_are_skipped_and_counted(
 
 
 @pytest.mark.parametrize(
+    "stored",
+    [
+        "not a mapping",
+        {"version": 99, "policy": {}, "register": []},
+        {"version": 1, "policy": {}, "register": "junk"},
+    ],
+)
+async def test_corrupt_storage_loads_empty_with_flag(
+    hass: HomeAssistant, hass_storage: dict, stored: object
+) -> None:
+    hass_storage[KEY] = {"version": 1, "minor_version": 1, "key": KEY, "data": stored}
+    reg = OutageRegister(OutageConfigStore(hass, "abc"))
+    await reg.async_load()
+    assert reg.entries() == ()
+    assert reg.corrupt is True
+
+
+async def test_missing_or_good_storage_is_not_corrupt(hass: HomeAssistant) -> None:
+    reg = OutageRegister(OutageConfigStore(hass, "abc"))
+    await reg.async_load()
+    assert reg.corrupt is False
+    await reg.add(_entry("a"))
+    again = OutageRegister(OutageConfigStore(hass, "abc"))
+    await again.async_load()
+    assert again.corrupt is False
+    assert len(again) == 1
+
+
+@pytest.mark.parametrize(
     "kwargs",
     [
         {"device_id": ""},
