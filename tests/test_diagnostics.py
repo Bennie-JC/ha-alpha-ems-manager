@@ -70,6 +70,9 @@ async def test_diagnostics_report_every_documented_section(
         # structural reasons it changes nothing.
         "price",
         "consumed_integrations",
+        # Emergency backup reserve: level, reason, percent, kWh, hours, cost,
+        # next change and per-source health; no postcode, key or coordinates.
+        "emergency_reserve",
     }
 
 

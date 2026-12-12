@@ -492,6 +492,11 @@ def device_cutoff_percent(floor_soc_percent: float) -> int:
     conservative, and the decision layer's own clamp remains what actually bounds
     the energy.
 
+    ``floor_soc_percent`` is always the **physical** floor (see
+    ``physical_floor_percent`` in the emergency reserve runtime). The emergency
+    reserve is a planning bound only and never reaches this function, so in a
+    real grid outage the reserved energy stays available to the backup output.
+
     **A charge must not use this.** Its rounding protects a *lower* bound, and on
     a charge the cutoff is an *upper* one, so the +1 here would permit charging a
     percent past the ceiling. See :func:`device_charge_cutoff_percent`.

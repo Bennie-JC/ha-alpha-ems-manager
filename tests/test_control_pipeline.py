@@ -1369,3 +1369,29 @@ def test_no_reported_figure_is_a_nan() -> None:
         for key, value in sample.items():
             if isinstance(value, float):
                 assert math.isfinite(value), key
+
+
+def test_the_written_discharge_cutoff_comes_from_the_physical_floor() -> None:
+    """With the emergency reserve on, the manual 20 % and the reserve stay out."""
+    from custom_components.alpha_ems_manager.const import (
+        CONF_EMERGENCY_RESERVE_ENABLED,
+    )
+    from custom_components.alpha_ems_manager.ems.emergency_reserve.runtime import (
+        physical_floor_percent,
+    )
+
+    options = {CONF_EMERGENCY_RESERVE_ENABLED: True}
+    floor = physical_floor_percent(20.0, options)
+    command = build_command(make_intent(floor_soc_percent=floor))
+    assert command.cutoff_soc_percent == device_cutoff_percent(0.0)
+    assert command.cutoff_soc_percent != device_cutoff_percent(20.0)
+    # The value that is actually written to the cutoff helper.
+    written = [
+        step.value
+        for step in plan_commands(command)
+        if step.entity_id == DISCHARGE_FAMILY.cutoff_soc
+    ]
+    assert written == [float(device_cutoff_percent(0.0))]
+    # Off: the manual minimum still sets the cutoff, as before.
+    off = build_command(make_intent(floor_soc_percent=physical_floor_percent(20.0, {})))
+    assert off.cutoff_soc_percent == device_cutoff_percent(20.0)
