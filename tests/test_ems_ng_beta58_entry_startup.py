@@ -88,9 +88,15 @@ BETA58_OPTION_KEYS = [
 #: option key is a ``CONF_*`` constant, so the set is empty.
 NOT_CONF_KEYS: frozenset[str] = frozenset()
 
-#: The only option the 2.1 -> 2.2 handler adds (``_migrate_2_1_to_2_2`` sets
-#: ``steering`` and nothing else; ``git diff main -- __init__.py`` confirms it).
-MINOR2_NEW_OPTIONS = {"steering": "ems_lp"}
+#: The options the migration chain adds to this entry: ``steering`` (2.1 -> 2.2)
+#: and the own engine plus the Frank supplier profile (2.3 -> 2.4).
+MINOR2_NEW_OPTIONS = {
+    "steering": "ems_lp",
+    # 2.3 -> 2.4 (the beta.58 entry links an FQP entry): own engine on, Frank profile.
+    "own_price_source_enabled": True,
+    "supplier_id": "frank-energie",
+    "contract_id": "dynamic",
+}
 
 #: Ids of every entity beta.58 registers for this entry. Derived once by running
 #: this very test file's fixture against beta.58::

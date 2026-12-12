@@ -31,10 +31,13 @@ from .live_capability import assert_charge_only_capability
 
 RESERVE_ENTITY = "sensor.alpha_ems_dynamic_battery_reserve"
 
-#: Exactly the eight the contract allows, and no more. A requirement with six
+#: Exactly the ten the contract allows (eight, plus the two raw figures #533
+#: keeps visible beside the clamped percentage), and no more. A requirement with six
 #: ways of being wrong must not unpack all six into an entity.
 RESERVE_ATTRIBUTES = {
     "required_reserve_soc_percent",
+    "required_reserve_raw_kwh",
+    "required_reserve_raw_percent",
     "configured_min_soc_percent",
     "reserve_shortfall_kwh",
     "reserve_reachable",
@@ -119,7 +122,7 @@ async def test_the_state_is_an_energy_in_kilowatt_hours(
     )
 
 
-async def test_the_reserve_entity_carries_exactly_eight_attributes(
+async def test_the_reserve_entity_carries_exactly_ten_attributes(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     """The cap, asserted as a set rather than a count.
@@ -134,7 +137,7 @@ async def test_the_reserve_entity_carries_exactly_eight_attributes(
     attributes = attributes_of(hass, RESERVE_ENTITY)
 
     assert set(attributes) - CORE_ATTRIBUTES == RESERVE_ATTRIBUTES
-    assert len(RESERVE_ATTRIBUTES) == 8
+    assert len(RESERVE_ATTRIBUTES) == 10
 
 
 async def test_the_reserve_entity_exposes_no_array_at_all(
@@ -409,3 +412,58 @@ async def test_a_reserve_shortfall_commands_nothing_in_active_mode(
     assert report["shortfall"]["reserve_shortfall_kwh"] > 0.0
     assert plan.decision.action != "charge"
     assert call.await_count == 0
+
+
+# --- the clamp (#533) -------------------------------------------------------
+
+
+def _fake_plan(monkeypatch, *, required_kwh: float, ceiling_kwh: float = 10.0):
+    """Patch the sensor's plan with an invented projection (10 kWh pack)."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager import sensor as sensor_module
+
+    projection = SimpleNamespace(
+        required_now_dc_kwh=required_kwh,
+        required_now_soc_percent=required_kwh / ceiling_kwh * 100.0,
+        ceiling_energy_kwh=ceiling_kwh,
+        reachable=required_kwh <= ceiling_kwh,
+        lower_bound_reason=None,
+        intervals_evaluated=4,
+    )
+    plan = SimpleNamespace(
+        reserve_projection=projection,
+        reserve_same_interval_only=None,
+        reserve=SimpleNamespace(configured_min_soc_percent=10.0),
+        state=None,
+    )
+    monkeypatch.setattr(sensor_module, "_plan", lambda coordinator: plan)
+    monkeypatch.setattr(
+        sensor_module, "shortfall", lambda p, s: {"reserve_shortfall_kwh": 0.0}
+    )
+    return sensor_module
+
+
+def test_a_requirement_above_the_pack_is_clamped_and_unreachable(monkeypatch) -> None:
+    """195 % never appears: state at the ceiling, percent 100, raw kept."""
+    sensor_module = _fake_plan(monkeypatch, required_kwh=19.5)
+
+    assert sensor_module._dynamic_reserve_value(None) == pytest.approx(10.0)
+    attributes = sensor_module._dynamic_reserve_attributes(None)
+
+    assert attributes["required_reserve_soc_percent"] == 100.0
+    assert attributes["required_reserve_raw_kwh"] == pytest.approx(19.5)
+    assert attributes["required_reserve_raw_percent"] == pytest.approx(195.0)
+    assert attributes["reserve_reachable"] is False
+
+
+def test_a_requirement_below_the_pack_is_unchanged_and_reachable(monkeypatch) -> None:
+    sensor_module = _fake_plan(monkeypatch, required_kwh=4.0)
+
+    assert sensor_module._dynamic_reserve_value(None) == pytest.approx(4.0)
+    attributes = sensor_module._dynamic_reserve_attributes(None)
+
+    assert attributes["required_reserve_soc_percent"] == pytest.approx(40.0)
+    assert attributes["required_reserve_raw_kwh"] == pytest.approx(4.0)
+    assert attributes["required_reserve_raw_percent"] == pytest.approx(40.0)
+    assert attributes["reserve_reachable"] is True
