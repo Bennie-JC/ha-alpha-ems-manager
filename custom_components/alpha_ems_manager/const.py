@@ -916,6 +916,17 @@ BATTERY_MAX_SOC_PERCENT: Final = 100.0
 MIN_BATTERY_CAPACITY_KWH: Final = 0.1
 MAX_BATTERY_CAPACITY_KWH: Final = 200.0
 
+#: Smallest grid-charge campaign (consecutive charging quarters, AC kWh) the
+#: plan keeps. A shorter run is rounded to hold unless the price spread to a
+#: later quarter still covers round-trip losses and wear. A constant, not an
+#: option: nothing user-facing is wired to it.
+MIN_CHARGE_CAMPAIGN_KWH: Final = 1.0
+
+#: Hysteresis on that minimum, in AC kWh: a run that was already charging in
+#: the previous plan stays when it is at least ``MIN_CHARGE_CAMPAIGN_KWH`` minus
+#: this margin, so a marginal change does not stop an ongoing block.
+CHARGE_CAMPAIGN_HYSTERESIS_KWH: Final = 0.25
+
 #: Accepted range for a configured charge or discharge power limit, in kW.
 MIN_BATTERY_POWER_KW: Final = 0.1
 MAX_BATTERY_POWER_KW: Final = 50.0

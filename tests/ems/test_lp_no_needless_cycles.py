@@ -278,3 +278,60 @@ def test_check_plan_is_clean_for_a_final_plan_at_negative_prices():
     assert cap is not None
     plan = solve_plan(p)
     assert plan.simultaneous_steps == ()
+
+
+def _charge_blocks(plan):
+    blocks, run = [], 0.0
+    for s in plan.steps:
+        g = max(0.0, s.charge_ac_kwh - s.pv_used_kwh)
+        if g > TOL:
+            run += g
+        elif run:
+            blocks.append(run)
+            run = 0.0
+    if run:
+        blocks.append(run)
+    return blocks
+
+
+def _rounded(p):
+    from custom_components.alpha_ems_manager.const import (
+        CHARGE_CAMPAIGN_HYSTERESIS_KWH,
+        MIN_CHARGE_CAMPAIGN_KWH,
+    )
+    from custom_components.alpha_ems_manager.ems.optimizer.hold_rounding import (
+        round_to_hold,
+    )
+
+    cap = ActuatorCapability.from_specs(p.battery, p.inverter, p.max_export_kw)
+    out, _ = round_to_hold(
+        solve_plan(p),
+        cap,
+        p,
+        min_campaign_kwh=MIN_CHARGE_CAMPAIGN_KWH,
+        hysteresis_kwh=CHARGE_CAMPAIGN_HYSTERESIS_KWH,
+    )
+    return out
+
+
+def test_flat_price_night_plan_has_no_charge_block_below_the_minimum():
+    from custom_components.alpha_ems_manager.const import MIN_CHARGE_CAMPAIGN_KWH
+
+    # Invented night: near-flat prices with a tiny ripple that pulses charging.
+    prices = [0.200, 0.199, 0.200, 0.198, 0.200, 0.199, 0.200, 0.199]
+    p = make_problem(
+        prices, prices, [0.2] * 8, [0.0] * 8, battery(capacity_kwh=2.0, wear=0.0), 0.5
+    )
+    for block in _charge_blocks(_rounded(p)):
+        assert block >= MIN_CHARGE_CAMPAIGN_KWH - TOL
+
+
+def test_wide_spread_block_above_the_minimum_is_still_charged():
+    from custom_components.alpha_ems_manager.const import MIN_CHARGE_CAMPAIGN_KWH
+
+    prices = [0.05, 0.05, 0.05, 0.05, 0.60, 0.60, 0.60, 0.60]
+    p = make_problem(
+        prices, prices, [0.3] * 8, [0.0] * 8, battery(capacity_kwh=4.0, wear=0.01), 0.4
+    )
+    blocks = _charge_blocks(_rounded(p))
+    assert blocks and max(blocks) >= MIN_CHARGE_CAMPAIGN_KWH

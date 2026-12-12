@@ -31,6 +31,7 @@ from .const import (
     BOILER_LEGIONELLA_MIN_C,
     BOILER_LOSS_PER_STEP,
     BOILER_TEMP_RANGE_C,
+    CHARGE_CAMPAIGN_HYSTERESIS_KWH,
     CONF_AIRCO_COOL_ABOVE_C,
     CONF_AIRCO_HEAT_BELOW_C,
     CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY,
@@ -66,6 +67,7 @@ from .const import (
     MIN_BOILER_POWER_MAX_KW,
     MIN_BOILER_TEMP_C,
     MIN_BOILER_VOLUME_L,
+    MIN_CHARGE_CAMPAIGN_KWH,
     NG_FALLBACK_REASON_OPTIONS,
 )
 from .easee_write import EvWriteState, async_write_ev_limit
@@ -2722,6 +2724,9 @@ class LiveSelector:
         self.problem: Any = None
         #: (raw plan, rounded plan, reasons by step) of the last fresh solve.
         self._held: tuple[PlanResult, PlanResult, dict[int, str]] | None = None
+        #: Quarter starts that grid-charged in the previous fresh plan (the
+        #: hysteresis input of the charge-campaign minimum).
+        self._prev_charge_starts: frozenset[datetime] = frozenset()
 
     def _own_mode(self, reason: str) -> None:
         """Hand the battery to the native AlphaESS mode for this cycle."""
@@ -2741,18 +2746,46 @@ class LiveSelector:
             _LOGGER.debug("non-steerable measurement failed", exc_info=True)
 
     def _hold_rounded(
-        self, outcome: PlannerOutcome, plan: PlanResult
+        self,
+        outcome: PlannerOutcome,
+        plan: PlanResult,
+        anchor: datetime | None = None,
     ) -> tuple[PlanResult, dict[int, str]]:
         """The plan with sub-minimum quarters rounded to hold, and the reasons.
 
         Rounded once per fresh solve against that solve's problem; an idle
         cycle reuses it. Without capability or problem the plan is unchanged.
+        Charge runs below ``MIN_CHARGE_CAMPAIGN_KWH`` are held too, with
+        hysteresis for runs that already charged in the previous fresh plan
+        (matched by quarter start, so it needs ``anchor``).
         """
         if self._held is not None and self._held[0] is plan:
             return self._held[1], self._held[2]
         if outcome.status != "ok" or self.capability is None or self.problem is None:
             return plan, {}
-        rounded, reasons = round_to_hold(plan, self.capability, self.problem)
+        previous = (
+            {
+                st.step
+                for st in plan.steps
+                if anchor + st.step * _STEP in self._prev_charge_starts
+            }
+            if anchor is not None
+            else set()
+        )
+        rounded, reasons = round_to_hold(
+            plan,
+            self.capability,
+            self.problem,
+            min_campaign_kwh=MIN_CHARGE_CAMPAIGN_KWH,
+            hysteresis_kwh=CHARGE_CAMPAIGN_HYSTERESIS_KWH,
+            previous_charging=previous,
+        )
+        if anchor is not None:
+            self._prev_charge_starts = frozenset(
+                anchor + st.step * _STEP
+                for st in rounded.steps
+                if st.charge_ac_kwh - st.pv_used_kwh > 1e-6
+            )
         self._held = (plan, rounded, reasons)
         return rounded, reasons
 
@@ -2859,7 +2892,7 @@ class LiveSelector:
                 # Never execute a plan that charges and discharges at once.
                 self._own_mode(simultaneous)
                 return ()
-            rounded, held = self._hold_rounded(outcome, outcome.plan)
+            rounded, held = self._hold_rounded(outcome, outcome.plan, anchor)
             quarter_rows = plan_to_quarter_rows(rounded, anchor, allow_grid_charging)
             if held:
                 quarter_rows = tuple(
