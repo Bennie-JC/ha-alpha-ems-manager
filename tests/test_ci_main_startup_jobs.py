@@ -8,7 +8,7 @@ WORKFLOWS = Path(__file__).resolve().parent.parent / ".github" / "workflows"
 POOL = (
     "${{ github.event.pull_request && github.event.pull_request.head.repo.full_name"
     " != github.repository && 'ubuntu-latest' || "
-    "fromJSON('[\"self-hosted\",\"linux\",\"alpha-ems-ci\"]') }}"
+    'fromJSON(\'["self-hosted","linux","alpha-ems-ci"]\') }}'
 )
 ARM = "ubuntu-24.04-arm"
 PROGRAM_BRANCH = "agent/ems-beta60"
