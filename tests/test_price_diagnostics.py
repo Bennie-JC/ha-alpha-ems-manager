@@ -311,3 +311,115 @@ async def test_price_block_reports_tariff_rules(
     assert rules["warn_from"] == "2026-12-01"
     assert isinstance(rules["missing"], bool)
     assert rules["rules_from_set"] is False
+
+
+# --- the own price source block -------------------------------------------------
+
+import json  # noqa: E402
+from datetime import UTC, date, datetime  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+from custom_components.alpha_ems_manager.diagnostics import (  # noqa: E402
+    price_source_diagnostics,
+)
+from custom_components.alpha_ems_manager.ems_price_service import (  # noqa: E402
+    DayStatus,
+    RefreshStatus,
+)
+
+_SECRET = "s3cr3t-key-value"
+_DAY = date(2026, 12, 11)
+_AT = datetime(2026, 12, 11, 13, 5, tzinfo=UTC)
+
+
+class _Store:
+    def days(self) -> list[date]:
+        return [_DAY, date(2026, 12, 12)]
+
+    def fetched_at(self, day: date) -> datetime:
+        return _AT
+
+
+def _status() -> RefreshStatus:
+    return RefreshStatus(
+        at=_AT,
+        http_calls=2,
+        days=(
+            DayStatus(
+                _DAY,
+                True,
+                "energycharts",
+                (("nordpool", False, "http 500"), ("energycharts", True, None)),
+                "ok",
+            ),
+        ),
+        failures=0,
+    )
+
+
+def test_the_price_source_block_lists_the_allow_listed_fields() -> None:
+    block = price_source_diagnostics(
+        _status(),
+        _Store(),
+        sources=("nordpool", "energycharts"),
+        retention_days=30,
+    )
+
+    assert block["enabled"] is True
+    assert block["source_order"] == ["nordpool", "energycharts"]
+    assert block["last_attempt"]["nordpool"] == {
+        "ok": False,
+        "reason": "http 500",
+        "at": "2026-12-11T13:05:00+00:00",
+    }
+    assert block["last_attempt"]["energycharts"]["ok"] is True
+    assert block["stored_days"] == 2
+    assert block["stored_range"] == {"first": "2026-12-11", "last": "2026-12-12"}
+    assert block["retention_days"] == 30
+    assert block["last_plausibility"] == "ok"
+    assert block["fetched_at"]["2026-12-11"] == "2026-12-11T13:05:00+00:00"
+
+
+def test_the_price_source_block_without_a_status_or_store() -> None:
+    assert price_source_diagnostics(None, None) == {"enabled": False}
+    block = price_source_diagnostics(None, _Store(), sources=("nordpool",))
+    assert block["last_attempt"] == {"nordpool": None}
+    assert block["last_refresh_at"] is None
+
+
+async def test_the_price_source_is_disabled_without_a_service(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    coordinator.price_service = None
+    coordinator.price_store = None
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["price_source"] == {"enabled": False}
+
+
+async def test_the_price_block_names_the_leading_source(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    coordinator.price_leading_source = {date(2027, 3, 10): "own"}
+    coordinator.price_own_rejected = {date(2027, 3, 11): "gap"}
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["price"]["leading_source"] == {"2027-03-10": "own"}
+    assert payload["price"]["own_rejected"] == {"2027-03-11": "gap"}
+
+
+async def test_a_configured_key_never_reaches_the_download(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The key lives in the service; the block copies only allow-listed fields."""
+    coordinator = setup_integration.runtime_data
+    service = SimpleNamespace(
+        sources=("nordpool",), _token=_SECRET, last_status=_status()
+    )
+    coordinator.price_service = service
+    coordinator.price_store = _Store()
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    assert payload["price_source"]["enabled"] is True
+    assert _SECRET not in json.dumps(payload, default=str)

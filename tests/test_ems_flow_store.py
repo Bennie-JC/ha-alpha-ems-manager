@@ -207,3 +207,56 @@ def test_runner_without_a_store_still_accounts() -> None:
     now = datetime(2027, 3, 10, 9, 0, tzinfo=AMS)
     runner._net_totals(coordinator, now, PRICE, SimpleNamespace(tz=AMS), 0.0)
     assert runner.net_return.restored is True
+
+
+def _daily_store(hass: HomeAssistant) -> NetReturnStore:
+    return NetReturnStore(hass, ENTRY_ID)
+
+
+def test_daily_rows_round_trip_and_are_never_pruned(hass: HomeAssistant) -> None:
+    store = _daily_store(hass)
+    first = datetime(2030, 1, 1).date()
+    for i in range(3650):
+        day = (first + timedelta(days=i)).isoformat()
+        assert store.seal_daily_day(day, {"tot": {"load": 1.0 + i}, "bf": {"v": i}})
+    daily = store.daily
+    assert len(daily["days"]) == 3650
+    assert daily["days"]["2030-01-01"]["tot"]["load"] == 1.0
+    assert daily["sealed"]["through"] == (first + timedelta(days=3649)).isoformat()
+    assert len(daily["sealed"]["bf"]) == 3650
+    assert NetReturnStore._read_daily(json.loads(json.dumps(daily))) == daily
+
+
+def test_seal_refuses_days_at_or_below_the_cursor(hass: HomeAssistant) -> None:
+    store = _daily_store(hass)
+    assert store.seal_daily_day("2031-05-10", {"tot": {"load": 1.0}, "bf": {"v": 1}})
+    assert store.seal_daily_day("2031-05-10", {"tot": {"load": 9.0}}) is False
+    assert store.seal_daily_day("2031-05-09", {"tot": {"load": 9.0}}) is False
+    daily = store.daily
+    assert daily["days"]["2031-05-10"]["tot"]["load"] == 1.0
+    assert "2031-05-09" not in daily["days"]
+    assert store.sealed_through == "2031-05-10"
+    assert store.seal_daily_day("2031-05-11", {"tot": {"load": 2.0}}) is True
+    assert store.sealed_through == "2031-05-11"
+
+
+def test_bf_copy_survives_row_replacement(hass: HomeAssistant) -> None:
+    store = _daily_store(hass)
+    store.seal_daily_day("2031-05-10", {"bf": {"v": 7}})
+    store._daily["days"]["2031-05-10"] = {}
+    assert store.daily["sealed"]["bf"]["2031-05-10"] == {"v": 7}
+
+
+def test_unused_daily_section_leaves_the_saved_document_unchanged(
+    hass: HomeAssistant,
+) -> None:
+    store = _daily_store(hass)
+    store.schedule_save({"version": 1, "month": "2031-05"})
+    assert store._data_to_save() == {"version": 1, "month": "2031-05"}
+    store.set_weeks({"2031-W20": [1.0]})
+    assert store._data_to_save()["daily"]["weeks"] == {"2031-W20": [1.0]}
+
+
+def test_unusable_daily_section_loads_empty() -> None:
+    assert NetReturnStore._read_daily("junk") == {}
+    assert NetReturnStore._read_daily({"days": {"d": 3}}) == {"days": {}}

@@ -23,8 +23,9 @@ inverter.
 <!-- write-sites
 __init__.py::_migrate_2_1_to_2_2::async_update_entry config one-off options schema migration at setup; touches options only
 __init__.py::_migrate_2_2_to_2_3::async_update_entry config one-off options schema migration at setup; rewrites a stored legacy_dp steering to ems_lp, touches options only
+__init__.py::_migrate_2_3_to_2_4::async_update_entry config one-off options schema migration at setup; adds the own-engine and Frank supplier options for an FQP setup, never overwrites, touches options only
 __init__.py::async_remove_entry::async_remove storage runs only when the user removes the config entry; deletes our own stores
-alphaess_adapter.py::async_execute::async_call service the only inverter write; capability check, executable-set check and dispatch value check refuse first
+alphaess_adapter.py::async_execute::async_call service the only inverter write; capability check, executable-set check and dispatch value check refuse first; its coordinator callers (`_async_send_locked` and the refresh path `_async_dispatch`) skip it entirely while the option dry_run (default off) is on
 easee_write.py::async_write_ev_limit::async_call service the only EV charger write, one literal call, payload carries time_to_live (EV_WRITE_TIME_TO_LIVE_MINUTES); needs release constant EV_CONTROL_EXECUTION_AVAILABLE (shipped false), option ev_control_enabled (default off) and control mode active; refuses while the battery owner is not automatic; writes on change only; yields for 4 h when the limit was changed externally; fails closed when the limit cannot be read
 boiler_write.py::async_write_boiler_setpoint::async_call service the only boiler write, one literal call to the water heater set-temperature service; needs release constant BOILER_CONTROL_EXECUTION_AVAILABLE (shipped false), option boiler_control_enabled (default off) and control mode active; writes on change only
 airco_write.py::async_write_airco_setpoint::async_call service the only airco write, one literal call to the climate set-temperature service; needs release constant AIRCO_CONTROL_EXECUTION_AVAILABLE (shipped false), option airco_control_enabled (default off) and control mode active; writes on change only; yields to an external change
@@ -44,6 +45,8 @@ ems_runner.py::ShadowRunner._persist_ev_write::async_save storage hands the last
 ems_store.py::EvWriteStore.async_remove::async_remove storage method sharing the name; deletes our own EV write-state store on entry removal
 ems_store.py::EvWriteStore.async_save::async_save storage writes our own last-written EV limit store; restoring it never writes to the charger
 ems_store.py::EmsLearnedStore.async_save::async_delay_save storage delayed write of our own learned-state store
+ems/tariffs/registry_source.py::async_check_registry_update::async_save storage hands the last attempt day and a validated candidate to our own registry-cache store; the candidate is never applied, no actuator effect
+ems/tariffs/registry_source.py::RegistryCache.async_save::async_save storage writes our own registry-cache store (last attempt day, validated candidate); never applied, no actuator effect
 ems_price_store.py::PriceStore.async_flush::async_save storage writes our own price-day store; no actuator effect
 ems_price_store.py::PriceStore.async_remove::async_remove storage deletes our own price-day store on entry removal
 ems_price_store.py::PriceStore.schedule_save::async_delay_save storage delayed write of our own price-day store
@@ -51,6 +54,9 @@ ems_quarter_store.py::EmsQuarterStore.async_flush::async_save storage writes our
 ems_quarter_store.py::EmsQuarterStore.async_prune::async_remove storage deletes expired month partitions of our own quarter store
 ems_quarter_store.py::EmsQuarterStore.async_remove::async_remove storage deletes all our own quarter-measurement partitions on entry removal
 ems_quarter_store.py::EmsQuarterStore.schedule_save::async_delay_save storage delayed write of the dirty month partitions of our own quarter store
+ems_runtime_store.py::EmsRuntimeStore.async_flush::async_save storage writes our own runtime store (balance, execution, ledger cursor) on unload; no actuator effect
+ems_runtime_store.py::EmsRuntimeStore.async_remove::async_remove storage method sharing the name; deletes our own runtime store on entry removal
+ems_runtime_store.py::EmsRuntimeStore.schedule_save::async_delay_save storage delayed write of our own runtime store
 history_store.py::ForecastHistoryStore.async_drop_empty_months::async_remove storage deletes empty history partitions of our own store
 history_store.py::ForecastHistoryStore.async_remove::async_remove storage deletes our own history store on entry removal
 history_store.py::ForecastHistoryStore.async_save_now::async_save storage immediate write of our own history store
@@ -59,6 +65,7 @@ sensor.py::AlphaEmsSensor._file_activity::async_fire event logbook entry only; i
 services.py::async_unregister_services::async_remove storage unregisters our own two services (hass.services.async_remove) with the last entry; no store or actuator effect
 solcast_source.py::read_facts::async_call service read-only query action with return_response; no state change
 solcast_source.py::read_forecast::async_call service read-only query action with return_response; no state change
+storage_migration.py::_async_save_marker::async_save storage writes the migration marker document; passive, no caller at runtime
 storage.py::LearningStore.async_remove::async_remove storage method sharing the name; deletes our own store on entry removal
 storage.py::LearningStore.async_save_now::async_save storage immediate write of our own learning store
 storage.py::LearningStore.schedule_save::async_delay_save storage delayed write of our own learning store
@@ -66,7 +73,7 @@ weather_source.py::_get_forecasts::async_call service read-only query action wit
 -->
 
 `ems/`, `ems_runtime/` and `ems_runner.py` have no `service` site. A `Store` import is allowed
-only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`, `ems_flow_store.py`, `ems_price_store.py` and `ems_quarter_store.py`.
+only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`, `ems_flow_store.py`, `ems_price_store.py`, `ems_quarter_store.py`, `ems_runtime_store.py` and `storage_migration.py`.
 
 ## 2. Default-off flags
 
@@ -103,6 +110,14 @@ only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`,
   (`owner_not_automatic`) while the battery owner is anything other than
   `automatic`; stops, resets and marker releases stay allowed.
 
+- **Dry run** (`dry_run`, default false). When on, the full control path runs but
+  both coordinator send paths (`_async_send_locked` for ticks, stop and cleanup, and `_async_dispatch` for the refresh) log the closed-form list of
+  service names (no entity ids), counts the steps in diagnostics
+  (`control.dry_run.dry_run_commands`), leaves the last-write marker unchanged,
+  skips readback and reports success. It never writes, not even stop or cleanup;
+  a dispatch armed before the switch is covered by the device dead-man.
+  Verified in `tests/test_dispatch_surface.py` and `tests/test_beta39_lifecycle.py`.
+
 ## 3. Shadow guarantees
 
 - Shadow mode performs zero actuator writes: the only `service` sites that can
@@ -114,12 +129,37 @@ only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`,
 
 ## 4. Fallback chain
 
-LP, then DP, then the inverter's own mode.
+LP, then the inverter's own mode (`alphaess_own`). The DP planner is gone: there
+is no middle step.
 
 - LP steering goes through the existing admission path; it may write only
   what the adapter lets through.
-- DP is the legacy planner; it writes through the same adapter.
 - The inverter's own mode needs no write from us; on failure we stop writing.
+- **Trigger.** `FallbackChain` picks the native mode when the LP outcome is
+  missing, `timeout`, `infeasible`, `error` or `no_solver`. A stored plan is
+  reused on `idle` cycles for at most `LP_STALE_MINUTES` (30); after that the
+  reason is `lp_missing`. The LP steers again only after `RECOVERY_CYCLES` (3)
+  consecutive ok outcomes (reason `lp_recovering` until then). Idle cycles never
+  count towards recovery.
+- **Stop and cleanup.** A dispatch in progress ends through
+  `plan_dispatch_stop` (enable off) first. Only when the readback confirms the
+  enable helper is off does `plan_dispatch_cleanup` (resting values, PV switch
+  on, marker off) follow. Two lifecycle transitions are published: `stopped`,
+  then `cleanup_complete`.
+- **Failed readback (degraded).** The stop is sent, the cleanup is withheld, no
+  lifecycle transition is published and the ownership evidence is kept so the
+  next refresh retries. The device dead-man (20/25 min) is the backstop, so a
+  passive stop can leave a dispatch running for up to 25 minutes.
+- **Negative prices (documented behaviour).** The chooser has no price input.
+  When the LP is unavailable at a negative price the inverter runs its own
+  mode, which is the supplier's mode and not price-optimised. This is current
+  behaviour, not a goal.
+- No flash-backed helper is written in these paths (see
+  `tests/test_phase_four_boundaries.py`).
+- Verified by the four-scenario table in `tests/test_dispatch_surface.py`
+  (armed dispatch, failed readback, recovery, native at negative prices),
+  `tests/test_beta39_lifecycle.py`, `tests/ems/planner/test_fallback.py` and
+  `tests/test_ems_fallback_integration.py`.
 
 ## 5. Privacy guards
 

@@ -104,6 +104,11 @@ class PriceStore:
         self._read_only = False
 
     @property
+    def retention_days(self) -> int:
+        """Days of history kept; 0 means unlimited."""
+        return self._retention_days
+
+    @property
     def read_only(self) -> bool:
         """Whether a failed load disabled writes for this run."""
         return self._read_only

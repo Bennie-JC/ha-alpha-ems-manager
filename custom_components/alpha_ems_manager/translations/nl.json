@@ -78,7 +78,7 @@
           "solcast_entry_id": "Solcast PV Forecast-instantie"
         },
         "data_description": {
-          "frank_entry_id": "Door de integratie te kiezen in plaats van losse entiteiten blijft alles werken als je later een entiteit hernoemt.",
+          "frank_entry_id": "Optionele terugval. Door de integratie te kiezen in plaats van losse entiteiten blijft alles werken als je later een entiteit hernoemt.",
           "solcast_entry_id": "Alleen vereist omdat je de PV-voorspelling hebt ingeschakeld."
         }
       }
@@ -94,14 +94,10 @@
       "min_soc_not_below_max": "De minimale laadtoestand moet nog bruikbare energie overlaten en dus onder 100 % liggen."
     },
     "abort": {
-      "frank_not_configured": "Frank Quarter Prices is nog niet ingesteld. Voeg die integratie eerst toe en configureer hem, en voeg daarna Alpha EMS Manager toe.",
       "solcast_not_configured": "Je hebt de PV-voorspelling ingeschakeld, maar Solcast PV Forecast is niet ingesteld. Voeg die integratie eerst toe, of ga terug en zet de PV-voorspelling uit."
     }
   },
   "options": {
-    "abort": {
-      "frank_not_configured": "Frank Quarter Prices is niet langer ingesteld, waardoor de prijsbron niet gekozen kan worden. Voeg die integratie opnieuw toe en open daarna deze opties opnieuw. Je geleerde geschiedenis blijft ongewijzigd."
-    },
     "error": {
       "entity_not_found": "Die entiteit bestaat niet. Kies er een die op dit moment beschikbaar is.",
       "invalid_power_entity": "Dit moet een vermogenssensor in W of kW zijn.",
@@ -165,7 +161,7 @@
           "pv_power_entity": "Vereist wanneer dit systeem zonnepanelen heeft. Wordt per kwartier vastgelegd als bewijs en vergeleken met de voorspelling; het verandert nooit de geleerde huisbelasting.",
           "grid_power_entity": "Momentane netuitwisseling in W of kW.",
           "grid_power_sign": "De meeste Nederlandse meters rapporteren tijdens afname een positieve waarde.",
-          "frank_entry_id": "De Frank Quarter Prices-instantie waaruit prijzen worden gelezen.",
+          "frank_entry_id": "Optioneel. Frank Quarter Prices is alleen een terugvalbron voor prijzen; laat dit leeg om alleen de ingebouwde prijsmotor te gebruiken.",
           "use_pv_forecast": "Vereist een geconfigureerde Solcast PV Forecast-integratie. Wanneer dit aan staat wordt de verwachte productie van de voorspelde belasting afgetrokken, zodat de batterij geen energie hoeft te leveren die de zon al levert.",
           "solcast_entry_id": "Vereist wanneer de PV-voorspelling is ingeschakeld.",
           "ev_power_entity": "Optionele flexibele belasting. Het geleerde verbruik sluit het laden van de auto uit wanneer dit is ingesteld.",
@@ -198,6 +194,7 @@
           "control_export_margin_percent": "Veiligheidsmarge teruglevering",
           "grid_charge_budget_kwh": "Netenergie per laadronde",
           "control_execution_enabled": "Alpha EMS mag opdrachten sturen",
+          "dry_run": "Proefdraaien (geen opdrachten sturen)",
           "steering": "Wie stuurt",
           "horizon_extended_enabled": "Verlengde planningshorizon (96 u)",
           "pv_curtail_supported": "PV-begrenzing ondersteund",
@@ -228,6 +225,7 @@
           "control_export_margin_percent": "Hoeveel procent onder je huidige huisverbruik een ontlaadopdracht moet blijven. Een geforceerde ontlading stelt het vermogen van de batterij in, dus wat het huis niet gebruikt gaat naar het net -- en de teruglevergrens van de omvormer geldt daar niet voor. Zou een opdracht hierboven uitkomen, dan wordt de hele opdracht geweigerd in plaats van verkleind.",
           "grid_charge_budget_kwh": "Een inbedrijfstellingsgrens voor hoeveel energie een laadronde van het net mag kopen, in kilowattuur. Laat het op nul staan om de grens uit te zetten -- nul betekent geen extra grens, geen laadverbod. De verwachte netbijdrage uit het plan is altijd het echte plafond; dit kan een ronde alleen eerder stoppen, en daarom is het nuttig voor een eerste ronde onder toezicht. Energie die de zon in de batterij stopt telt niet mee.",
           "control_execution_enabled": "Jouw toestemming dat Alpha EMS naar de omvormer schrijft. Het is een van twee dingen die beide waar moeten zijn, en het enige waar jij over gaat: deze versie houdt de laatste stap ook in de eigen code gesloten, dus hiermee aanzetten laat op zichzelf niets gebeuren. Zet de entiteit Control Mode op Shadow om te zien wat er gestuurd zou zijn.",
+          "dry_run": "Standaard uit. Als dit aan staat, loopt het hele regelpad maar worden de opdrachten alleen gelogd en geteld; er wordt niets naar de omvormer geschreven, ook geen stop of opruiming.",
           "steering": "De planner die bepaalt wat de batterij doet. Legacy DP is de bestaande planner (standaard). EMS LP is de nieuwe gedeelde optimizer. AlphaESS eigen modus laat de sturing aan de omvormer zelf. Dit staat los van de entiteit Control Mode, die alleen bepaalt of opdrachten gestuurd mogen worden.",
           "horizon_extended_enabled": "Plan tot vier dagen vooruit in plaats van twee, met een grove PV- en verbruiksschatting voor dag 3 en 4. Het werkt alleen op het schaduwplan en maakt berekeningen langer; bij een time-out valt de planner terug op 48 uur. Standaard uit.",
           "pv_curtail_supported": "Zet aan als jouw omvormer PV-opbrengst kan begrenzen. Het werkt alleen op het schaduwplan (de vergelijkingsrun van de nieuwe optimizer); de oude planner leest het nooit. Standaard uit.",
@@ -277,6 +275,7 @@
           "energy_tax_table": "Energiebelasting-tabel (met datums, JSON)",
           "supplier_id": "Leverancier (optioneel)",
           "contract_id": "Contract (optioneel)",
+          "registry_remote_update": "Leveranciersregister bijwerken via GitHub (optioneel)",
           "own_price_source_enabled": "Eigen prijsbron gebruiken",
           "own_price_source_order": "Volgorde van prijsbronnen",
           "entsoe_token": "ENTSO-E-token (optioneel)",
@@ -301,6 +300,7 @@
           "energy_tax_table": "Optioneel. Je eigen aanname, geen officieel cijfer: een JSON-lijst met rijen [geldig vanaf datum, EUR/kWh excl. btw] in oplopende datumvolgorde, bijvoorbeeld [[\"2026-01-01\", 0.0916], [\"2027-01-01\", 0.0880]] (verzonnen waarden). Elk kwartier gebruikt de rij die op zijn lokale datum geldt; vóór de eerste rij geldt de vaste energiebelasting hierboven. Laat leeg voor geen tabel.",
           "supplier_id": "Optioneel. Kies je energieleverancier om de tariefonderdelen te bevestigen. Leeg laten zet dit uit; er verandert dan niets.",
           "contract_id": "Optioneel. Het contracttype bij de leverancier hierboven. Kies beide samen.",
+          "registry_remote_update": "Standaard uit. Indien aan haalt de integratie één keer per dag het openbare leveranciersregister op bij raw.githubusercontent.com (geen account, geen sleutel). Een geldige update wordt alleen bewaard en gemeld als reparatiemelding; er wordt niets toegepast tot je de leveranciersvoorwaarden bevestigt. Uit betekent geen netwerkverzoek.",
           "own_price_source_enabled": "Standaard uit. Indien aan worden prijzen opgehaald bij de bronnen hieronder in plaats van een Frank-koppeling te vereisen. Niets gebruikt deze instelling al.",
           "own_price_source_order": "De bronnen die geprobeerd worden, in volgorde. Elke bron mag één keer gekozen worden. Standaard: Nord Pool, daarna Energy-Charts.",
           "entsoe_token": "Optioneel. Alleen nodig voor ENTSO-E: je moet zelf een gratis ENTSO-E API-token aanvragen; deze integratie vraagt er geen voor je aan. Het token wordt in je opties bewaard en nooit gelogd.",
@@ -525,6 +525,10 @@
     }
   },
   "issues": {
+    "fqp_no_longer_needed": {
+      "title": "Frank Quarter Prices is niet meer nodig",
+      "description": "Alpha EMS Manager haalt de day-ahead prijzen nu zelf op en gebruikt de Frank Quarter Prices-integratie alleen nog als terugval. Je Frank-instelling is omgezet naar het leveranciersprofiel Frank Energie. Je kunt de Frank Quarter Prices-integratie nu verwijderen; deze melding verdwijnt dan vanzelf. Leveranciersvoorwaarden bevestigen: open Alpha EMS Manager, kies Configureren, ga naar de pagina Economie en bevestig of corrigeer de onderdelen van het profiel Frank Energie."
+    },
     "ems_fallback": {
       "title": "EMS-terugval: eigen modus van AlphaESS",
       "description": "De EMS-planner kan niet sturen (reden: {reason}). Er worden geen nieuwe plannen toegelaten en het AlphaESS-apparaat keert terug naar zijn eigen modus zodra een lopende run is afgelopen. Deze melding verdwijnt nadat de planner weer 3 cycli heeft gestuurd."
@@ -536,6 +540,14 @@
     "weather_degraded": {
       "title": "Weersverwachting verminderd",
       "description": "De weersverwachting draait op een terugval (een opgeslagen verwachting of een seizoensprofiel) omdat de ingestelde weerbronnen geen verse data gaven. Plannen blijven geldig maar temperatuurafhankelijke schattingen zijn minder nauwkeurig. Deze melding verdwijnt na 3 planningsrondes met een live bron."
+    },
+    "supplier_profile": {
+      "title": "Leveranciersprofiel moet worden bevestigd",
+      "description": "Het tariefprofiel van {supplier} is gewijzigd of heeft een onbevestigde component ({reasons}). De prijzen blijven het laatst bevestigde profiel gebruiken. Open de opties van de integratie, ga naar de pagina economie en bevestig de leveranciersvoorwaarden om het nieuwe profiel toe te passen."
+    },
+    "registry_update_available": {
+      "title": "Update van het leveranciersregister beschikbaar",
+      "description": "Een gevalideerde update van het leveranciersregister (versie {version}) is gedownload en bewaard. Er is nog niets toegepast. Open de opties van de integratie, ga naar de pagina economie en bevestig de leveranciersvoorwaarden."
     }
   },
   "services": {
@@ -560,6 +572,16 @@
         "entry_id": {
           "name": "Entry-ID",
           "description": "Te gebruiken config-entry; optioneel als maar één entry geladen is."
+        }
+      }
+    },
+    "compare_contracts": {
+      "name": "Contracten vergelijken",
+      "description": "Geef per contract een indicatieve jaarkostenbandbreedte terug met de bevestigingsstatus van elk onderdeel en de disclaimer. Leest alleen gegevens; er wordt niets geschreven.",
+      "fields": {
+        "entry_id": {
+          "name": "Entry ID",
+          "description": "Config entry om op uit te voeren; optioneel als er maar één entry geladen is."
         }
       }
     }

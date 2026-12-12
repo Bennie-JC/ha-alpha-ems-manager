@@ -74,6 +74,7 @@ from .const import (
     CONF_DAILY_HOUSE_LOAD_ENTITY,
     CONF_DEVICE_POWER_ENTITIES,
     CONF_DEVICE_ROLES,
+    CONF_DRY_RUN,
     CONF_ENERGY_PREFILL_SOURCES,
     CONF_ENERGY_TAX_EUR_KWH,
     CONF_ENERGY_TAX_TABLE,
@@ -109,6 +110,7 @@ from .const import (
     CONF_PRICE_RETENTION_DAYS,
     CONF_PV_CURTAIL_SUPPORTED,
     CONF_PV_POWER_ENTITY,
+    CONF_REGISTRY_REMOTE_UPDATE,
     CONF_SCHEDULE_CHARGE_START,
     CONF_SCHEDULE_CHARGE_STOP,
     CONF_SCHEDULE_DISCHARGE_START,
@@ -146,6 +148,7 @@ from .const import (
     DEFAULT_CONTRACT_ID,
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
+    DEFAULT_DRY_RUN,
     DEFAULT_ENERGY_TAX_EUR_KWH,
     DEFAULT_ENERGY_TAX_TABLE,
     DEFAULT_EV_CONTROL_ENABLED,
@@ -168,6 +171,7 @@ from .const import (
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_PV_CURTAIL_SUPPORTED,
+    DEFAULT_REGISTRY_REMOTE_UPDATE,
     DEFAULT_STEERING,
     DEFAULT_SUPPLIER_ID,
     DEFAULT_TARIFF_RULES_FROM,
@@ -382,6 +386,10 @@ def _control_schema(
                         DEFAULT_CONTROL_EXECUTION_ENABLED,
                     )
                 ),
+            ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_DRY_RUN,
+                default=bool(current(CONF_DRY_RUN, DEFAULT_DRY_RUN)),
             ): selector.BooleanSelector(),
             vol.Required(
                 CONF_STEERING,
@@ -835,6 +843,13 @@ def _economics_schema(
                     or None
                 },
             ): _choice_selector(sorted({p.contract_id for p in profiles})),
+            # Opt-in daily fetch of the public supplier registry (default off).
+            vol.Required(
+                CONF_REGISTRY_REMOTE_UPDATE,
+                default=current(
+                    CONF_REGISTRY_REMOTE_UPDATE, DEFAULT_REGISTRY_REMOTE_UPDATE
+                ),
+            ): selector.BooleanSelector(),
             # Own price source (default off; nothing reads these yet).
             vol.Required(
                 CONF_OWN_PRICE_SOURCE_ENABLED,
@@ -1188,11 +1203,6 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
         """Collect the instance name, learning source and system shape."""
         errors: dict[str, str] = {}
 
-        # Frank Quarter Prices is a hard requirement, so say so before the user
-        # fills in four screens of entity selections.
-        if not _entry_options(self.hass, DOMAIN_FRANK):
-            return self.async_abort(reason="frank_not_configured")
-
         if user_input is not None:
             error = validate_power_entity(self.hass, user_input[CONF_HOUSE_LOAD_ENTITY])
             if error:
@@ -1371,8 +1381,6 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Select the Frank Quarter Prices and Solcast config entries."""
         frank_options = _entry_options(self.hass, DOMAIN_FRANK)
-        if not frank_options:
-            return self.async_abort(reason="frank_not_configured")
 
         wants_forecast = bool(self._data.get(CONF_USE_PV_FORECAST))
         solcast_options = _entry_options(self.hass, DOMAIN_SOLCAST)
@@ -1386,20 +1394,28 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
                 data=self._data,
             )
 
-        fields: dict[Any, Any] = {
-            vol.Required(CONF_FRANK_ENTRY_ID): selector.SelectSelector(
+        fields: dict[Any, Any] = {}
+        if frank_options:
+            fields[vol.Optional(CONF_FRANK_ENTRY_ID)] = selector.SelectSelector(
                 selector.SelectSelectorConfig(
                     options=frank_options,
                     mode=selector.SelectSelectorMode.DROPDOWN,
                 )
             )
-        }
         if wants_forecast:
             fields[vol.Required(CONF_SOLCAST_ENTRY_ID)] = selector.SelectSelector(
                 selector.SelectSelectorConfig(
                     options=solcast_options,
                     mode=selector.SelectSelectorMode.DROPDOWN,
                 )
+            )
+
+        if not fields:
+            # Neither Frank Quarter Prices nor a PV forecast to choose: an empty
+            # form would only be a dead click, so create the entry directly.
+            return self.async_create_entry(
+                title=self._data.get(CONF_NAME) or DEFAULT_INSTANCE_NAME,
+                data=self._data,
             )
 
         return self.async_show_form(
@@ -1761,6 +1777,8 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         def current(key: str, default: Any = None) -> Any:
             return entry.options.get(key, entry.data.get(key, default))
 
+        frank_options = _entry_options(self.hass, DOMAIN_FRANK)
+
         if user_input is not None:
             errors = self._validate(user_input)
             if not errors:
@@ -1782,20 +1800,39 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 ):
                     if optional not in user_input:
                         merged[optional] = None
+                # Clearing the Frank field switches the fallback off, but only
+                # when the field was offered; a stale id with no Frank entry
+                # installed is left as stored.
+                if frank_options and CONF_FRANK_ENTRY_ID not in user_input:
+                    merged[CONF_FRANK_ENTRY_ID] = None
                 return self.async_create_entry(title="", data=merged)
 
-        frank_options = _entry_options(self.hass, DOMAIN_FRANK)
         solcast_options = _entry_options(self.hass, DOMAIN_SOLCAST)
 
-        # Frank is a required dropdown built from the config entries that exist
-        # right now. If it has been removed and re-added, the stored entry id is
-        # no longer a valid choice and voluptuous rejects the form on submit --
-        # leaving the user unable to change *any* option, including repointing an
-        # unrelated sensor, with deleting the entry (and all learned history) as
-        # the only way out. Aborting with an explanation is far better than a
-        # form that renders but can never be saved.
-        if not frank_options:
-            return self.async_abort(reason="frank_not_configured")
+        # Frank Quarter Prices is an optional fallback price source. Its dropdown
+        # is built from the config entries that exist right now and is offered
+        # only when there is one. It is a suggestion, not a default, so clearing
+        # the field really clears it. A stored id that is no longer a valid
+        # choice (Frank removed, or removed and re-added) is not suggested, so the form
+        # never rejects its own submission; with no Frank entry at all the field
+        # is simply absent and the rest of the form stays editable.
+        frank_field: dict[Any, Any] = {}
+        if frank_options:
+            frank_field[
+                vol.Optional(
+                    CONF_FRANK_ENTRY_ID,
+                    description={
+                        "suggested_value": _valid_default(
+                            current(CONF_FRANK_ENTRY_ID), frank_options
+                        )
+                    },
+                )
+            ] = selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=frank_options,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            )
 
         schema = vol.Schema(
             {
@@ -1848,19 +1885,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                         "suggested_value": current(CONF_GRID_EXPORT_ENERGY_ENTITY)
                     },
                 ): _ENERGY_SELECTOR,
-                # Only offered as a default when it is still a valid choice. A
-                # stale id -- Frank removed and re-added, so a different entry
-                # exists under a new id -- would otherwise fail schema validation
-                # on submit; leaving the field empty makes the user pick instead.
-                vol.Required(
-                    CONF_FRANK_ENTRY_ID,
-                    default=_valid_default(current(CONF_FRANK_ENTRY_ID), frank_options),
-                ): selector.SelectSelector(
-                    selector.SelectSelectorConfig(
-                        options=frank_options,
-                        mode=selector.SelectSelectorMode.DROPDOWN,
-                    )
-                ),
+                **frank_field,
                 vol.Required(
                     CONF_USE_PV_FORECAST,
                     default=bool(current(CONF_USE_PV_FORECAST, False)),
