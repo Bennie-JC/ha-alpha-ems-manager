@@ -102,10 +102,10 @@ def test_successful_lp_run_gives_lp_and_matches_build_snapshot():
     assert insight.solve_time_ms == out.solve_ms
 
 
-def test_no_solver_falls_back_to_dp_with_reason():
+def test_no_solver_falls_back_to_native_with_reason():
     coord = _live_coordinator("ems_lp", solver_available=False)
     _cycle(coord)
-    assert coord.insight.active_strategy == "dp"
+    assert coord.insight.active_strategy == "native"
     assert coord.insight.fallback_reason == "no_solver"
 
 
@@ -116,10 +116,10 @@ def test_alphaess_own_choice_gives_native():
     assert coord.insight.fallback_reason == "steering_own"
 
 
-def test_legacy_steering_reports_dp():
-    coord = _live_coordinator("legacy_dp")
+def test_lp_failure_never_reports_dp():
+    coord = _live_coordinator("ems_lp", solver_available=False)
     _cycle(coord)
-    assert coord.insight.active_strategy == "dp"
+    assert coord.insight.active_strategy != "dp"
 
 
 def test_raising_runner_keeps_plan_fields_and_updates_strategy():
@@ -135,11 +135,11 @@ def test_raising_runner_keeps_plan_fields_and_updates_strategy():
     targets = asyncio.run(
         live_targets(coord, LEGACY, NOW + timedelta(minutes=15), _view())
     )
-    assert targets == LEGACY
+    assert targets == ()
     after = coord.insight
     assert after.plan_net_cost_eur == before.plan_net_cost_eur
     assert after.plan_horizon_end == before.plan_horizon_end
-    assert after.active_strategy == "dp"
+    assert after.active_strategy == "native"
     assert after.fallback_reason == "runner_error"
 
 
@@ -152,7 +152,7 @@ def test_runner_error_before_any_plan_does_not_crash():
     coord.ems_shadow = SimpleNamespace(async_run=broken)
     _cycle(coord)
     assert coord.insight.plan_net_cost_eur is None
-    assert coord.insight.active_strategy == "dp"
+    assert coord.insight.active_strategy == "native"
 
 
 def test_unreadable_flows_leave_totals_unknown_without_crashing():

@@ -113,7 +113,12 @@ from .ems.planner.compare import (
     window_summary,
 )
 from .ems.planner.ev_inputs import EvState, ev_spec_from_state
-from .ems.planner.fallback import RECOVERY_CYCLES, FallbackChain, choose
+from .ems.planner.fallback import (
+    RECOVERY_CYCLES,
+    FallbackChain,
+    FallbackReason,
+    choose,
+)
 from .ems.planner.loop import PlannerLoop, PlannerOutcome
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
 from .ems.tariffs.from_options import (
@@ -1049,7 +1054,7 @@ def _plain_number(raw: Any) -> float | None:
 
 #: Longest gap between two refreshes that is still integrated into the totals.
 _MAX_FLOW_GAP_H = 0.5
-_SOURCE_TO_STRATEGY = {"lp": "lp", "dp": "dp", "alphaess_own": "native"}
+_SOURCE_TO_STRATEGY = {"lp": "lp", "alphaess_own": "native"}
 
 
 def _quarter_parts(start: datetime, end: datetime) -> list[tuple[datetime, datetime]]:
@@ -1266,7 +1271,7 @@ def strategy_fields(live: Any) -> tuple[str, str | None]:
     """``(active_strategy, fallback_reason)`` from the live selector's choice."""
     source = getattr(live, "chosen", None)
     reason = getattr(live, "reason", None)
-    return _SOURCE_TO_STRATEGY.get(source, "dp"), reason
+    return _SOURCE_TO_STRATEGY.get(source, "native"), reason
 
 
 def apply_strategy(
@@ -1897,7 +1902,6 @@ class ShadowRunner:
 
 
 SOURCE_LP = "lp"
-SOURCE_DP = "dp"
 #: Same intent the legacy publication uses for a grid charge.
 LP_INTENT = "grid_charge"
 LP_STALE_MINUTES = 30
@@ -2167,7 +2171,7 @@ class FallbackNotices:
 
 
 class LiveSelector:
-    """Chooses between the legacy targets and the LP's, never sends anything.
+    """Chooses between the LP's targets and the native mode, never sends anything.
 
     Only data goes in and out: the result is fed by the coordinator to the same
     publication and admission path the legacy plan uses.
@@ -2175,12 +2179,11 @@ class LiveSelector:
 
     def __init__(self) -> None:
         self.chain = FallbackChain()
-        self.source: str = SOURCE_DP
+        self.source: str = SOURCE_OWN
         self.reason: str | None = None
-        #: The chain's own choice (``lp``, ``dp`` or ``alphaess_own``) of the last
-        #: ``select``, also when the LP chose itself but had no charge row to
-        #: publish (``source`` is then ``dp``). Read by the insight snapshot.
-        self.chosen: str = SOURCE_DP
+        #: The chain's own choice (``lp`` or ``alphaess_own``) of the last
+        #: ``select``. Read by the insight snapshot.
+        self.chosen: str = SOURCE_OWN
         #: ``chosen`` as of the last logged (or first stored) ``select``.
         self._logged_choice: str | None = None
         #: Read-only for the publish site: True while the chosen strategy is
@@ -2191,6 +2194,12 @@ class LiveSelector:
         self.skipped_modelled_quarters: int = 0
         #: Last ``ok`` outcome with its solve time, reused on idle cycles.
         self._last_ok: tuple[PlannerOutcome, datetime] | None = None
+
+    def _own_mode(self, reason: str) -> None:
+        """Hand the battery to the native AlphaESS mode for this cycle."""
+        self.own_mode_active = True
+        self.source, self.reason = SOURCE_OWN, reason
+        self.chosen = SOURCE_OWN
 
     def _plan_source(
         self, outcome: PlannerOutcome | None, now: datetime
@@ -2263,42 +2272,41 @@ class LiveSelector:
         allow_grid_charging: bool = True,
         guard: InputGuard | None = None,
     ) -> tuple[dict[str, Any], ...]:
-        """Return the targets to publish; the legacy ones on any doubt."""
-        self.source, self.reason = SOURCE_DP, None
-        self.skipped_modelled_quarters = 0
-        self.chosen = SOURCE_DP
+        """Return the targets to publish; none, in own mode, on any doubt.
+
+        ``legacy`` stays in the signature (P-373 removes it) but is never
+        returned: when the LP cannot steer, the native AlphaESS mode runs.
+        """
+        self.source, self.reason, self.chosen = SOURCE_OWN, None, SOURCE_OWN
         self.own_mode_active = False
+        self.skipped_modelled_quarters = 0
         try:
             mode = parse_steering(steering)
             if mode is Steering.EMS_LP:
-                choice = self.chain.update(steering, outcome, bool(legacy))
+                choice = self.chain.update(steering, outcome)
             else:
                 # The chain's LP hysteresis is untouched outside ``ems_lp``.
-                choice = choose(mode, None, bool(legacy), RECOVERY_CYCLES)
+                choice = choose(mode, None, RECOVERY_CYCLES)
             self.chosen = choice.source
-            if choice.source == SOURCE_OWN:
+            if choice.source != SOURCE_LP:
                 # Own mode: nothing new is admitted. A run in progress ends
                 # through the existing executor and ownership logic.
-                self.own_mode_active = True
-                self.source, self.reason = SOURCE_OWN, str(choice.reason)
+                self._own_mode(str(choice.reason))
                 return ()
-            if mode is not Steering.EMS_LP:
-                return legacy
             self.reason = str(choice.reason)
-            if choice.source != SOURCE_LP:
-                return legacy
             outcome, anchor = self._plan_source(outcome, now)
             if outcome is None or outcome.plan is None:
-                return legacy
+                self._own_mode(str(FallbackReason.LP_MISSING))
+                return ()
             stale = stale_input_reason(guard, now)
             if stale is not None:
-                self.reason = stale
-                return legacy
+                self._own_mode(stale)
+                return ()
             simultaneous = simultaneous_battery_reason(outcome.plan)
             if simultaneous is not None:
                 # Never execute a plan that charges and discharges at once.
-                self.reason = simultaneous
-                return legacy
+                self._own_mode(simultaneous)
+                return ()
             rows, skipped = mark_modelled_rows(
                 _rows_from(
                     now, plan_to_quarter_rows(outcome.plan, anchor, allow_grid_charging)
@@ -2320,12 +2328,12 @@ class LiveSelector:
                 if t is not None
             ]
             if not targets and skipped:
-                # Only modelled-price charge rows: no LP target, the fallback
-                # chain (legacy DP) takes over.
-                self.reason = "modelled_prices_only"
-                return legacy
+                # Only modelled-price charge rows: no LP target, the native
+                # AlphaESS mode takes over.
+                self._own_mode("modelled_prices_only")
+                return ()
             # The LP chose itself: a rest (no executable charge or export row)
-            # publishes nothing, the legacy DP targets must not charge against it.
+            # publishes nothing and nothing else may charge against it.
             self.source = SOURCE_LP
             if revision is not None:
                 for target in targets:
@@ -2334,8 +2342,6 @@ class LiveSelector:
                     )
             return tuple(targets)
         except Exception:
-            _LOGGER.debug("live selector failed; legacy targets stay", exc_info=True)
-            self.source, self.reason = SOURCE_DP, "selector_error"
-            self.chosen = SOURCE_DP
-            self.own_mode_active = False
-            return legacy
+            _LOGGER.debug("live selector failed; native mode runs", exc_info=True)
+            self._own_mode("selector_error")
+            return ()

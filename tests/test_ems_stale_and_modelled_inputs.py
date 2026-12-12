@@ -22,9 +22,6 @@ from custom_components.alpha_ems_manager.ems_bridge import (
 )
 from tests.test_ems_live_steering import CHARGING, LEGACY, NOW, _outcome, _step
 
-#: The retired option value, spelled out for these tests.
-STEERING_LEGACY_DP = "legacy_dp"
-
 FIRST = ems_runner._quarter_floor(NOW.astimezone(UTC))
 NEW_REASONS = ("stale_prices", "stale_pv_forecast", "modelled_prices_only")
 
@@ -75,7 +72,8 @@ def test_published_quarters_are_steered_as_before():
 
 def test_only_modelled_charge_rows_means_no_lp_target():
     selector, out = _select(_guard(modelled_steps=(0, 1, 3)))
-    assert out is LEGACY and selector.source == "dp"
+    assert out == () and selector.source == "alphaess_own"
+    assert selector.own_mode_active
     assert selector.reason == "modelled_prices_only"
     assert selector.skipped_modelled_quarters == 3
 
@@ -83,7 +81,8 @@ def test_only_modelled_charge_rows_means_no_lp_target():
 def test_stale_prices_skip_lp_steering():
     limit = EMS_MAX_PRICE_AGE_MINUTES
     selector, out = _select(_guard(prices_age=limit + 1))
-    assert out is LEGACY and selector.source == "dp"
+    assert out == () and selector.source == "alphaess_own"
+    assert selector.own_mode_active
     assert selector.reason == "stale_prices"
     selector, out = _select(_guard(prices_age=limit - 1))
     assert selector.source == "lp"
@@ -92,7 +91,8 @@ def test_stale_prices_skip_lp_steering():
 def test_stale_pv_forecast_skips_lp_steering():
     limit = EMS_MAX_PV_FORECAST_AGE_MINUTES
     selector, out = _select(_guard(pv_age=limit + 1))
-    assert out is LEGACY and selector.source == "dp"
+    assert out == () and selector.source == "alphaess_own"
+    assert selector.own_mode_active
     assert selector.reason == "stale_pv_forecast"
     selector, out = _select(_guard(pv_age=limit - 1))
     assert selector.source == "lp"
@@ -103,10 +103,10 @@ def test_unknown_ages_are_not_refused():
     assert ems_runner.stale_input_reason(None, NOW) is None
 
 
-def test_legacy_steering_ignores_the_guard():
+def test_own_steering_ignores_the_guard():
     guard = _guard(modelled_steps=(0, 1, 3), prices_age=10**6, pv_age=10**6)
-    selector, out = _select(guard, steering=STEERING_LEGACY_DP)
-    assert out is LEGACY and selector.reason is None
+    selector, out = _select(guard, steering="alphaess_own")
+    assert out == () and selector.reason == "steering_own"
     assert selector.skipped_modelled_quarters == 0
 
 

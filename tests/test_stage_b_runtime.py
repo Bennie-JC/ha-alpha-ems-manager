@@ -44,6 +44,13 @@ async def prepared(
 ) -> object:
     """Return a coordinator with prices, history and a mode, ready to refresh."""
     coordinator = entry.runtime_data
+
+    # The refresh's own plan is the input of these suites. The LP is not available
+    # in them, so the published targets pass through instead of the native mode.
+    async def published_targets(legacy, now, view, published_before=()):
+        return legacy
+
+    coordinator._async_live_targets = published_targets
     seed(coordinator, history_before(NORMAL))
     # **A pack that actually needs the energy it is about to buy.**
     #
