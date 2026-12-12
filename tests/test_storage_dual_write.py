@@ -72,21 +72,24 @@ def test_flag_defaults_off_and_is_not_an_option() -> None:
         and p.suffix in {".py", ".json"}
         and "STORAGE_LAYOUT_COMPAT" in p.read_text()
     )
-    assert users == ["const.py", "storage_dual_write.py"]
+    assert users == ["const.py", "storage_dual_write.py", "storage_reader.py"]
     assert not any(
         "storage_layout_compat" in p.read_text().lower()
         for p in (root / "translations").glob("*.json")
     )
 
 
-def test_dual_write_module_is_not_wired_into_the_integration() -> None:
+def test_dual_write_module_is_wired_only_into_startup_and_sealing() -> None:
     root = pathlib.Path(__file__).parent.parent / "custom_components/alpha_ems_manager"
-    users = [
-        p.name
-        for p in root.rglob("*.py")
-        if "storage_dual_write" in p.read_text() or "dual_write_day" in p.read_text()
-    ]
-    assert users == ["storage_dual_write.py"]
+    users = sorted(
+        [
+            p.name
+            for p in root.rglob("*.py")
+            if "storage_dual_write" in p.read_text()
+            or "dual_write_day" in p.read_text()
+        ]
+    )
+    assert users == ["__init__.py", "coordinator.py", "storage_dual_write.py"]
 
 
 async def test_flag_off_writes_nothing(hass: HomeAssistant, hass_storage) -> None:

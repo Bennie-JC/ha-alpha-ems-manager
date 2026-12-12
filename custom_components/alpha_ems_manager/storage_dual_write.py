@@ -4,8 +4,9 @@ While ``STORAGE_LAYOUT_COMPAT`` is on, the finalized day record, the sealed day
 and the runtime fields go to the new stores first and then the old ``.learning``
 is saved through its existing delayed writer, so beta.59 can still read current
 data after a rollback. The flag is off by default and is not an option, so with
-it off every function here returns before touching any store. Nothing in the
-integration calls this module yet.
+it off every function here returns before touching any store. The sealing pass
+and the startup activation call it; the flag is also on at runtime while the
+storage marker is verified.
 
 The stores are passed in and used by duck typing; this module opens no Store.
 """
@@ -17,14 +18,21 @@ from datetime import date
 from typing import Any
 
 from . import const
+from .storage_reader import new_layout_active
 
 #: Runtime sections mirrored to the new runtime store (same keys as ``.learning``).
 _RUNTIME_KEYS = ("balance", "open_integration", "last_finalized", "execution")
 
 
-def compat_enabled() -> bool:
-    """Whether the internal dual-write flag is on (read at call time)."""
-    return bool(const.STORAGE_LAYOUT_COMPAT)
+def compat_enabled(coord: Any = None) -> bool:
+    """Whether dual write is on, decided at call time.
+
+    On when the internal constant is on, or when ``coord`` has a verified, not
+    failed storage marker with the new stores attached.
+    """
+    if const.STORAGE_LAYOUT_COMPAT:
+        return True
+    return coord is not None and new_layout_active(coord)
 
 
 def dual_write_day(
@@ -37,6 +45,7 @@ def dual_write_day(
     flow_store: Any,
     runtime_store: Any,
     learning: Any,
+    coord: Any = None,
 ) -> bool:
     """Write one finalized day to the new stores, then to the old learning store.
 
@@ -46,7 +55,7 @@ def dual_write_day(
     exists here. A new-store write refused by its store (read-only, too old) does
     not stop the old write: the rollback copy must stay current.
     """
-    if not compat_enabled():
+    if not compat_enabled(coord):
         return False
     quarter_store.put_day(day, dict(day_record))
     if sealed_row is not None and flow_store.seal_daily_day(day, sealed_row):
@@ -93,6 +102,7 @@ async def dual_write_sealed_day(
     flow_store: Any,
     runtime_store: Any,
     learning: Any,
+    coord: Any = None,
 ) -> bool:
     """Advance the sealed cursor in the old and the new stores, old first.
 
@@ -106,7 +116,7 @@ async def dual_write_sealed_day(
     therefore never ahead of its ``bf`` rows. Returns False, writing nothing, when
     the flag is off, the old store is unusable or its document is inconsistent.
     """
-    if not compat_enabled() or getattr(learning, "corrupt", False):
+    if not compat_enabled(coord) or getattr(learning, "corrupt", False):
         return False
     if not old_document_consistent(learning.to_dict()):
         return False
@@ -120,18 +130,19 @@ async def dual_write_sealed_day(
         flow_store=flow_store,
         runtime_store=runtime_store,
         learning=_NoSave(),
+        coord=coord,
     )
     return True
 
 
-def converge_sealed_cursor(*, learning: Any, flow_store: Any) -> int:
+def converge_sealed_cursor(*, learning: Any, flow_store: Any, coord: Any = None) -> int:
     """After a restart, bring the new cursor up to the old one; returns days added.
 
     The old document is the authority (it is written first), so the new store is
     only ever moved forward, in order, from the old ``bf`` rows. Never touches the
     old store. Does nothing while the flag is off.
     """
-    if not compat_enabled():
+    if not compat_enabled(coord):
         return 0
     through: date | None = getattr(learning, "sealed_through", None)
     if through is None:
