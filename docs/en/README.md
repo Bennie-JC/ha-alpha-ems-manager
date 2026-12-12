@@ -16,6 +16,7 @@ Back to the [project page](../../README.md) (Dutch).
 | [Sensors and entities](entities.md) | What every entity means |
 | [Dashboard example](dashboard.md) | Copy-paste Lovelace cards for the insight sensors |
 | [Economics](economics.md) | Energy value, load shifting and payback |
+| [Contract comparison](contract-comparison.md) | Indicative annual cost ranges per contract |
 | [Control and safety](control-and-safety.md) | Off, Shadow and Live |
 | [Solar](solar.md) | Solcast, forecasting and headroom |
 | [Diagnostics](diagnostics.md) | Why did Alpha EMS do that? |

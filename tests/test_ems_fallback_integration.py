@@ -364,3 +364,48 @@ def test_no_dp_wiring_is_left_in_the_selector_or_the_notices():
     assert ems_runner.FallbackNotices().update(True, "solver_failed", False)[0] == (
         "solver_failed",
     )
+
+
+def _idle() -> PlannerOutcome:
+    return PlannerOutcome(None, "idle", 0.0, "quarter")
+
+
+def test_a_stale_lp_plan_falls_back_to_native_after_lp_stale_minutes():
+    """Idle cycles reuse the last ok plan until LP_STALE_MINUTES, then native."""
+    selector = ems_runner.LiveSelector()
+    stale = timedelta(minutes=ems_runner.LP_STALE_MINUTES)
+    selector.select(STEERING_EMS_LP, CHARGING, NOW)
+    assert selector.source == "lp" and not selector.own_mode_active
+
+    # On the boundary the stored plan still steers.
+    selector.select(STEERING_EMS_LP, _idle(), NOW + stale)
+    assert selector.source == "lp" and not selector.own_mode_active
+
+    # One minute later it is stale: nothing is admitted, the native mode runs.
+    out = selector.select(STEERING_EMS_LP, _idle(), NOW + stale + timedelta(minutes=1))
+    assert out == () and selector.own_mode_active
+    assert selector.source == "alphaess_own" and selector.reason == "lp_missing"
+
+
+def test_trigger_to_native_end_to_end_with_recovery(issues):
+    """LP ok, LP fails (native, one issue), LP recovers after three ok cycles."""
+    create, _ = issues
+    coord = _issue_coord(STEERING_EMS_LP, CHARGING)
+    _run(coord)
+    assert coord.ems_live.source == "lp"
+
+    coord.ems_shadow.async_run = AsyncMock(return_value=_outcome([], status="timeout"))
+    for _ in range(2):
+        assert _run(coord) == ()
+        assert (
+            coord.ems_live.source == "alphaess_own" and coord.ems_live.own_mode_active
+        )
+    create.assert_called_once()
+    assert create.call_args.args[2] == "ems_fallback_lp_timeout"
+
+    coord.ems_shadow.async_run = AsyncMock(return_value=CHARGING)
+    sources = []
+    for _ in range(3):
+        _run(coord)
+        sources.append(coord.ems_live.source)
+    assert sources == ["alphaess_own", "alphaess_own", "lp"]
