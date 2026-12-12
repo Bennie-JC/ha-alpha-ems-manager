@@ -21,6 +21,7 @@ from custom_components.alpha_ems_manager.storage import (
 from custom_components.alpha_ems_manager.storage_layout import convert_learning
 from custom_components.alpha_ems_manager.storage_migration import (
     STATE_FAILED,
+    STATE_ROLLED_BACK,
     STATE_STEPS_DONE,
     STEP_COMPLETE,
     STEP_VERIFIED,
@@ -119,6 +120,8 @@ def _both(records):
         _marker(STEP_COMPLETE),
         _marker("s1", state=STATE_FAILED),
         _marker("s1", STEP_VERIFIED, state=STATE_FAILED),
+        _marker("s1", STEP_VERIFIED, state=STATE_ROLLED_BACK),
+        _marker("s1", state=STATE_ROLLED_BACK),
     ],
 )
 def test_layout_inactive_without_a_verified_marker(marker) -> None:
@@ -156,6 +159,7 @@ def test_layout_inactive_for_a_verified_marker_without_the_stores() -> None:
         _marker(),
         _marker("s1", "s2"),
         _marker("s1", STEP_VERIFIED, state=STATE_FAILED),
+        _marker("s1", STEP_VERIFIED, state=STATE_ROLLED_BACK),
     ],
 )
 def test_adapter_calls_the_old_store_unless_verified(marker) -> None:

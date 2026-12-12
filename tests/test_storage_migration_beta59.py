@@ -630,3 +630,72 @@ async def test_activate_refused_marker_is_returned_without_verification(
     assert result["state"] == "refused"
     verify.assert_not_called()
     assert not sm.is_verified(_stored_marker(hass_storage))
+
+
+# ------------------------------------------------ rollback and resume
+
+
+async def test_rollback_keeps_steps_but_is_not_verified(
+    hass: HomeAssistant, hass_storage: dict, storage_dir: pathlib.Path
+) -> None:
+    await _activate(hass)
+    before = _tree_sha(storage_dir)
+    marker = await sm.async_rollback_storage(hass, ENTRY)
+    stored = _stored_marker(hass_storage)
+    assert marker == stored
+    assert sm.is_rolled_back(stored)
+    assert not sm.is_verified(stored)
+    assert sm.STEP_VERIFIED not in stored["steps"]
+    assert "s1" in stored["steps"]
+    assert _tree_sha(storage_dir) == before
+
+
+async def test_rollback_is_idempotent_and_without_marker_is_a_noop(
+    hass: HomeAssistant, hass_storage: dict
+) -> None:
+    assert await sm.async_rollback_storage(hass, ENTRY) is None
+    await _activate(hass)
+    first = await sm.async_rollback_storage(hass, ENTRY)
+    second = await sm.async_rollback_storage(hass, ENTRY)
+    assert first == second == _stored_marker(hass_storage)
+
+
+async def test_activation_after_rollback_verifies_again_and_is_idempotent(
+    hass: HomeAssistant, hass_storage: dict
+) -> None:
+    await _activate(hass)
+    await sm.async_rollback_storage(hass, ENTRY)
+    assert (await _activate(hass))["state"] == "verified"
+    marker = _stored_marker(hass_storage)
+    assert sm.is_verified(marker)
+    assert marker["steps"].count(sm.STEP_VERIFIED) == 1
+    assert (await _activate(hass))["state"] == "verified"
+    assert _stored_marker(hass_storage) == marker
+
+
+async def test_activation_resumes_a_marker_interrupted_between_steps(
+    hass: HomeAssistant, hass_storage: dict
+) -> None:
+    await _activate(hass)
+    marker = dict(_stored_marker(hass_storage))
+    marker.pop("state", None)
+    marker["steps"] = [
+        s
+        for s in marker["steps"]
+        if s not in ("s5", "runtime", "learned", sm.STEP_VERIFIED)
+    ]
+    hass_storage[sm.MIGRATION_STORAGE_KEY.format(entry_id=ENTRY)]["data"] = marker
+    assert (await _activate(hass))["state"] == "verified"
+    done = _stored_marker(hass_storage)
+    assert all(s in done["steps"] for s in sm.CONVERSION_STEPS)
+    assert sm.is_verified(done)
+
+
+def test_needs_activation_rules() -> None:
+    assert sm.needs_activation(None)
+    assert sm.needs_activation({"state": sm.STATE_STEPS_DONE, "steps": ["s1"]})
+    assert sm.needs_activation({"state": sm.STATE_FAILED, "steps": ["s1"]})
+    assert sm.needs_activation({"steps": ["s1"]})
+    assert not sm.needs_activation({"state": sm.STATE_ROLLED_BACK, "steps": ["s1"]})
+    assert not sm.needs_activation({"state": sm.STATE_REFUSED, "steps": []})
+    assert not sm.needs_activation({"steps": ["s1", sm.STEP_VERIFIED]})
