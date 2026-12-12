@@ -448,9 +448,11 @@ async def test_the_entity_set_is_unchanged(
         "sensor.alpha_ems_equivalent_cycles_today",  # #247
         "sensor.alpha_ems_expected_house_load_today",
         "sensor.alpha_ems_expected_house_load_tomorrow",
+        "sensor.alpha_ems_export_price",  # #551
         "sensor.alpha_ems_fallback_reason",
         "sensor.alpha_ems_forecast_error_7_days",
         "sensor.alpha_ems_forecast_error_yesterday",
+        "sensor.alpha_ems_import_price",  # #551
         "sensor.alpha_ems_last_campaign_result",
         "sensor.alpha_ems_learning_confidence",
         "sensor.alpha_ems_learning_days",

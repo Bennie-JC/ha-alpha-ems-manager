@@ -500,7 +500,7 @@ from .ems.forecast.state import LearnedState
 from .ems.insight.snapshot import build_snapshot
 from .ems.prices.blocks import price_day_to_blocks
 from .ems.prices.quarters import market_day_quarters
-from .ems.tariffs import options_from_config, priced_intervals
+from .ems.tariffs import options_from_config, priced_intervals, prices_for_quarters
 from .ems_bridge import entry_options
 from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
 from .ems_insight_inputs import capture_day_prices
@@ -523,6 +523,7 @@ from .ems_runner import (
     ev_options,
     observed_outdoor_c,
 )
+from .ems_runner import _tariff_options as _runner_tariff_options
 from .ems_runtime import (
     EmsHooks,
     feed_weekly_ledger,
@@ -5411,6 +5412,37 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # of those belong to the solver.
         summary["today_accounting"] = self._today_accounting(outcome, plan, moment)
         return summary
+
+    @callback
+    def priced_quarters(
+        self,
+    ) -> list[tuple[datetime, float | None, float | None, float | None]]:
+        """Return ``(start_utc, market, import, export)`` per stored quarter (#551).
+
+        Reads the own price store and prices it with ``prices_for_quarters`` and
+        the runner's ``_tariff_options`` (supplier profile included), the pair the
+        LP uses. Empty, so the sensors are unknown, when the own price source is
+        off (no store) or no tariff options are configured: a market price is
+        never shown as an all-in price.
+        """
+        store = self.price_store
+        options = _runner_tariff_options(self.config)
+        if store is None or options is None:
+            return []
+        quarters = sorted(
+            quarter
+            for day in store.days()
+            if (stored := store.get_day(day)) is not None
+            for quarter in stored.prices
+        )
+        if not quarters:
+            return []
+        starts = [start for start, _ in quarters]
+        market = [price for _, price in quarters]
+        buy, sell = prices_for_quarters(
+            market, starts, options, dt_util.get_default_time_zone()
+        )
+        return list(zip(starts, market, buy, sell, strict=True))
 
     @callback
     def lp_plan_view(self) -> LpPlanView | None:
