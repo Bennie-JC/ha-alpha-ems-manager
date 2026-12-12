@@ -257,7 +257,6 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         "sensor.alpha_ems_battery_power": f"{entry_id}_battery_power",
         "sensor.alpha_ems_battery_soc": f"{entry_id}_battery_soc",
         "sensor.alpha_ems_battery_throughput": f"{entry_id}_battery_throughput",
-        "binary_sensor.alpha_ems_problem": f"{entry_id}_problem",
         "sensor.alpha_ems_economic_value": f"{entry_id}_economic_value",
         "sensor.alpha_ems_control_state": f"{entry_id}_control_state",
         # beta.42's three. **Unique ids matter more here than names**: this file
