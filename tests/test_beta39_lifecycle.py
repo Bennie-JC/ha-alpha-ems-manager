@@ -429,7 +429,6 @@ def test_the_one_state_that_stays_unused_says_why() -> None:
 # ===========================================================================
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 @pytest.mark.parametrize("intent", BOTH_INTENTS)
 async def test_the_arming_refresh_is_starting_and_says_so_truthfully(
     hass: HomeAssistant,
@@ -468,7 +467,6 @@ async def test_the_arming_refresh_is_starting_and_says_so_truthfully(
     assert ownership != OWNERSHIP_OWNED, "the pre-write reading, as in the capture"
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 @pytest.mark.parametrize("intent", BOTH_INTENTS)
 async def test_the_first_confirmed_observation_publishes_executing(
     hass: HomeAssistant,
@@ -511,7 +509,6 @@ async def test_the_first_confirmed_observation_publishes_executing(
     )
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 @pytest.mark.parametrize("intent", BOTH_INTENTS)
 async def test_the_lifecycle_holds_executing_through_the_whole_row(
     hass: HomeAssistant,
@@ -546,7 +543,6 @@ async def test_the_lifecycle_holds_executing_through_the_whole_row(
     assert seen == {LIFECYCLE_EXECUTING}, seen
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 @pytest.mark.parametrize("intent", BOTH_INTENTS)
 async def test_a_refresh_inside_a_confirmed_run_publishes_executing(
     hass: HomeAssistant,
@@ -596,7 +592,6 @@ async def test_a_refresh_inside_a_confirmed_run_publishes_executing(
     assert lifecycle_of(report).get("state") == LIFECYCLE_EXECUTING, report
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 @pytest.mark.parametrize("intent", BOTH_INTENTS)
 async def test_the_observed_bad_sequence_is_now_impossible(
     hass: HomeAssistant,
@@ -638,7 +633,6 @@ async def test_the_observed_bad_sequence_is_now_impossible(
     assert (LIFECYCLE_STARTING, LIFECYCLE_STOPPED) not in pairs, trail
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 @pytest.mark.parametrize("intent", BOTH_INTENTS)
 async def test_a_tick_that_cannot_prove_ownership_publishes_no_execution(
     hass: HomeAssistant,
@@ -689,7 +683,6 @@ async def test_a_tick_that_cannot_prove_ownership_publishes_no_execution(
 # ===========================================================================
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 @pytest.mark.parametrize("intent", BOTH_INTENTS)
 async def test_the_stop_and_its_cleanup_are_two_published_transitions(
     hass: HomeAssistant,
@@ -738,7 +731,6 @@ async def test_the_stop_and_its_cleanup_are_two_published_transitions(
     assert hass.states.get(BOOLEAN_EXECUTION_OWNER).state == "off"
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 @pytest.mark.parametrize("intent", BOTH_INTENTS)
 async def test_a_failed_stop_readback_publishes_no_cleanup_transition(
     hass: HomeAssistant,
@@ -794,7 +786,6 @@ async def test_a_failed_stop_readback_publishes_no_cleanup_transition(
     assert len(live_surface.calls) == mark + 1, "only the stop was sent"
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 @pytest.mark.parametrize("intent", BOTH_INTENTS)
 async def test_cleanup_complete_is_not_a_sticky_between_campaign_state(
     hass: HomeAssistant,
@@ -848,7 +839,6 @@ async def test_cleanup_complete_is_not_a_sticky_between_campaign_state(
     assert lifecycle_of(report).get("previous_state") == LIFECYCLE_CLEANUP_COMPLETE
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 @pytest.mark.parametrize("intent", BOTH_INTENTS)
 async def test_the_refresh_that_resets_publishes_its_terminal(
     hass: HomeAssistant,
@@ -914,7 +904,6 @@ async def test_the_refresh_that_resets_publishes_its_terminal(
 # ===========================================================================
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 @pytest.mark.parametrize("intent", BOTH_INTENTS)
 async def test_the_payload_carries_every_transition_not_only_the_latest(
     hass: HomeAssistant,
@@ -956,7 +945,6 @@ async def test_the_payload_carries_every_transition_not_only_the_latest(
     )
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_trail_is_bounded(
     hass: HomeAssistant,
     config_data: dict,
@@ -1001,7 +989,6 @@ async def test_the_trail_is_bounded(
 # ===========================================================================
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 @pytest.mark.parametrize("intent", BOTH_INTENTS)
 async def test_the_payload_cannot_report_an_unstarted_campaign_that_started(
     hass: HomeAssistant,
@@ -1039,7 +1026,6 @@ async def test_the_payload_cannot_report_an_unstarted_campaign_that_started(
     assert campaign.get("frozen_target_kwh") is not None, campaign
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 @pytest.mark.parametrize("intent", BOTH_INTENTS)
 async def test_the_post_write_patch_publishes_and_decides_nothing(
     hass: HomeAssistant,
@@ -1100,7 +1086,6 @@ async def test_the_post_write_patch_publishes_and_decides_nothing(
 # ===========================================================================
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 @pytest.mark.parametrize("intent", BOTH_INTENTS)
 async def test_the_observability_change_moved_no_physical_decision(
     hass: HomeAssistant,
@@ -1143,7 +1128,6 @@ async def test_the_observability_change_moved_no_physical_decision(
     assert coordinator._lifecycle == LIFECYCLE_EXECUTING
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 @pytest.mark.parametrize("intent", BOTH_INTENTS)
 async def test_an_opened_row_still_holds_its_authority(
     hass: HomeAssistant,

@@ -112,7 +112,6 @@ def controller(coordinator) -> dict:
 # == 1. one actuator family ==================================================
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_beta25_live_never_uses_force_charging_family(
     hass: HomeAssistant,
     config_data: dict,
@@ -145,7 +144,6 @@ async def test_beta25_live_never_uses_force_charging_family(
     assert written <= set(DISPATCH_ENTITIES) | {BOOLEAN_EXECUTION_OWNER}
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_live_charge_is_mode_two_with_a_negative_power(
     hass: HomeAssistant,
     config_data: dict,
@@ -166,7 +164,6 @@ async def test_the_live_charge_is_mode_two_with_a_negative_power(
     assert all(value <= 0.0 for value in powers), powers
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_dispatch_stays_enabled_across_a_healthy_run(
     hass: HomeAssistant,
     config_data: dict,
@@ -191,7 +188,6 @@ async def test_the_dispatch_stays_enabled_across_a_healthy_run(
 # == 2. the shared execution lock ============================================
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_a_physical_tick_during_an_actuator_sequence_writes_nothing(
     hass: HomeAssistant,
     config_data: dict,
@@ -219,7 +215,6 @@ async def test_a_physical_tick_during_an_actuator_sequence_writes_nothing(
     assert coordinator._last_tick_reason == TICK_SKIPPED_LOCK_HELD
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_a_skipped_tick_is_not_queued(
     hass: HomeAssistant,
     config_data: dict,
@@ -251,7 +246,6 @@ async def test_a_skipped_tick_is_not_queued(
     assert live_surface.calls == []
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_quarter_sequence_holds_the_lock_against_a_tick(
     hass: HomeAssistant,
     config_data: dict,
@@ -294,7 +288,6 @@ async def test_the_quarter_sequence_holds_the_lock_against_a_tick(
     assert all(seen), "every send must happen with the lock held"
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_lock_is_released_when_a_sequence_raises(
     hass: HomeAssistant,
     config_data: dict,
@@ -319,7 +312,6 @@ async def test_the_lock_is_released_when_a_sequence_raises(
     assert coordinator._last_tick_reason == "controller_error"
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_tick_writes_nothing_outside_live(
     hass: HomeAssistant,
     config_data: dict,
@@ -372,7 +364,6 @@ async def test_the_tick_writes_nothing_without_an_owned_run(
 # == 3. the sixty-second correction ==========================================
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_tick_corrects_the_setpoint_when_production_moves(
     hass: HomeAssistant,
     config_data: dict,
@@ -480,7 +471,6 @@ async def test_the_tick_corrects_the_setpoint_when_production_moves(
     assert len(powers) <= 3, powers
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_production_changes_what_the_charge_costs_not_what_it_is(
     hass: HomeAssistant,
     config_data: dict,
@@ -514,7 +504,6 @@ async def test_production_changes_what_the_charge_costs_not_what_it_is(
     assert rich < poor, (rich, poor)
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_tick_writes_nothing_for_a_sub_deadband_wobble(
     hass: HomeAssistant,
     config_data: dict,
@@ -549,7 +538,6 @@ async def test_the_tick_writes_nothing_for_a_sub_deadband_wobble(
     assert live_surface.steps_of(DISPATCH_POWER) == []
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_tick_never_rearms_the_dead_man(
     hass: HomeAssistant,
     config_data: dict,
@@ -581,7 +569,6 @@ async def test_the_tick_never_rearms_the_dead_man(
 # == 4. the dead-man ==========================================================
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_duration_alternates_so_the_vendor_automation_fires(
     hass: HomeAssistant,
     config_data: dict,
@@ -604,7 +591,6 @@ async def test_the_duration_alternates_so_the_vendor_automation_fires(
     assert set(written) <= {float(m) for m in DISPATCH_DEADMAN_MINUTES}, written
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_dead_man_moved_forward_every_time_it_was_rearmed(
     hass: HomeAssistant,
     config_data: dict,
@@ -621,7 +607,6 @@ async def test_the_dead_man_moved_forward_every_time_it_was_rearmed(
     assert all(a < b for a, b in pairwise(deadlines)), deadlines
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_a_dead_man_that_stops_advancing_stops_the_run(
     hass: HomeAssistant,
     config_data: dict,
@@ -651,7 +636,6 @@ async def test_a_dead_man_that_stops_advancing_stops_the_run(
 # == 5. degraded ownership and the emergency stop ============================
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_a_lost_marker_becomes_degraded_and_stops_the_run(
     hass: HomeAssistant,
     config_data: dict,
@@ -678,7 +662,6 @@ async def test_a_lost_marker_becomes_degraded_and_stops_the_run(
     assert hass.states.get(DISPATCH_ENABLE).state == "off"
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_a_degraded_run_never_has_its_parameters_touched(
     hass: HomeAssistant,
     config_data: dict,
@@ -702,7 +685,6 @@ async def test_a_degraded_run_never_has_its_parameters_touched(
     assert not touched(live_surface) & forbidden, touched(live_surface)
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_a_foreign_dispatch_is_never_stopped(
     hass: HomeAssistant,
     config_data: dict,
@@ -764,7 +746,6 @@ async def test_an_active_conflicting_family_refuses_the_arm(
 # == 7. the flight recorder ==================================================
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_controller_block_carries_every_required_field(
     hass: HomeAssistant,
     config_data: dict,
@@ -796,7 +777,6 @@ async def test_the_controller_block_carries_every_required_field(
         assert field in block, field
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_physical_decision_ring_is_bounded_and_populated(
     hass: HomeAssistant,
     config_data: dict,
@@ -829,7 +809,6 @@ async def test_the_physical_decision_ring_is_bounded_and_populated(
     assert all("controller_refresh_at" in entry for entry in ring)
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_the_source_says_suppressed_rather_than_reserve_guard(
     hass: HomeAssistant,
     config_data: dict,

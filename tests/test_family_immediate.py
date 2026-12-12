@@ -158,7 +158,8 @@ def _refresh_at_moment(coord, calls: list[int]) -> None:
     coord.async_refresh = wrapped
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
+# Skipped: drives the removed DP _arm_plan_block.
+@pytest.mark.skip(reason="DP-only, not ported to LP (#638)")
 async def test_the_setup_arms_without_a_conflict(
     hass: HomeAssistant, config_data, source_entities, frank, live_surface
 ):
@@ -204,7 +205,6 @@ async def test_family_on_runs_the_real_update_and_arms_nothing(
     assert "force_export" in (report.get("device") or {}).get("conflicting_active", [])
 
 
-@pytest.mark.skip(reason="needs LP-sourced targets, DP targets are gone (#638)")
 async def test_a_reset_of_the_own_dispatch_still_runs_during_a_conflict(
     hass: HomeAssistant, config_data, source_entities, frank, live_surface, monkeypatch
 ):
