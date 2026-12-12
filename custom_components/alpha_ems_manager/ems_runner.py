@@ -1468,6 +1468,7 @@ class ShadowRunner:
             self.ev_shadow = None
             return None
         inputs = self._with_ev(coordinator, now, result.inputs)
+        self._share_plan_limits(result.inputs.problem)
         outcome = await coordinator.hass.async_add_executor_job(
             self.loop.step, now, inputs
         )
@@ -1905,6 +1906,17 @@ class ShadowRunner:
             "plan_execution": self.plan_execution.summary(),
             "non_steerable": self._non_steerable_block(),
         }
+
+    def _share_plan_limits(self, problem: Any) -> None:
+        """Hand the limits of this run's problem to the shadow count; never raises."""
+        try:
+            target = self.non_steerable_source
+            if target is not None:
+                target.plan_limits = PlanLimits.from_specs(
+                    problem.battery, problem.inverter, problem.max_export_kw
+                )
+        except Exception:  # pragma: no cover - measurement must not affect the run
+            _LOGGER.debug("plan limits for the shadow count failed", exc_info=True)
 
     def _non_steerable_block(self) -> dict[str, Any] | None:
         stats = getattr(self.non_steerable_source, "non_steerable", None)
