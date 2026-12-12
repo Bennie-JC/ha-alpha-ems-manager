@@ -295,3 +295,34 @@ async def test_battery_efficiency_block(
     assert block["learned_pct"] is None
     assert block["gap_pct"] is None
     assert block["effective_pct"] == block["configured_pct"]
+
+
+async def test_diagnostics_forecast_error_trend_has_no_raw_series(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager.ems.forecast.score import ForecastScore
+
+    coordinator = setup_integration.runtime_data
+    empty = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert empty["ems_forecast_error_trend"]["quantities"] == {}
+    today = dt_util.now().date()
+    for i in range(3):
+        coordinator.forecast_error_trend.record(
+            "pv",
+            "pv_correction",
+            today - timedelta(days=i),
+            ForecastScore(2.0, 1.0, 0.1, 0.1, 0.1, 0.8, 8),
+        )
+    coordinator.forecast_error_trend.set_active("pv", "pv_correction")
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "ems_forecast_error_trend"
+    ]
+    assert block["active"] == {"pv": "pv_correction"}
+    entry = block["quantities"]["pv"]["pv_correction"]
+    assert entry["7d"] == {"mae_kwh": 2.0, "samples": 24}
+    assert entry["weeks"] >= 1
+    assert "days" not in entry and "weekly" not in entry

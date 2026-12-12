@@ -449,3 +449,82 @@ def test_fallback_reason_sensor_shows_new_options(reason):
         next_action="export", fallback_reason=reason, active_strategy="native"
     )
     assert _sensor("ng_fallback_reason", snap).native_value == reason
+
+
+# --- forecast error trend sensors (#910), synthetic data only ---------------
+
+
+def _trend_sensor(quantity: str, trend) -> AlphaEmsSensor:
+    from custom_components.alpha_ems_manager.sensor import (
+        FORECAST_ERROR_TREND_SENSORS,
+    )
+
+    desc = next(
+        d for d in FORECAST_ERROR_TREND_SENSORS if d.key.endswith(f"_{quantity}")
+    )
+    coordinator = SimpleNamespace(
+        forecast_error_trend=trend,
+        last_update_success=True,
+        entry=SimpleNamespace(entry_id="e1", title="t"),
+    )
+    return AlphaEmsSensor(coordinator, desc)
+
+
+def _filled_trend():
+    from datetime import timedelta
+
+    from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
+        ErrorTrend,
+    )
+    from custom_components.alpha_ems_manager.ems.forecast.score import ForecastScore
+
+    trend = ErrorTrend()
+    today = datetime.now(AMS).date()
+    for i in range(1, 100):
+        trend.record(
+            "load",
+            "load_champion",
+            today - timedelta(days=i % 40),
+            ForecastScore(1.0 + (i % 3), 2.0, 0.1, 0.1, 0.1, 0.8, 24),
+        )
+    trend.set_active("load", "load_champion")
+    return trend
+
+
+def test_trend_sensors_exist_for_load_pv_and_cop() -> None:
+    from custom_components.alpha_ems_manager.sensor import (
+        FORECAST_ERROR_TREND_SENSORS,
+    )
+
+    assert [d.key for d in FORECAST_ERROR_TREND_SENSORS] == [
+        "forecast_error_trend_load",
+        "forecast_error_trend_pv",
+        "forecast_error_trend_cop",
+    ]
+
+
+def test_trend_sensors_are_unknown_with_too_little_data() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
+        ErrorTrend,
+    )
+
+    for trend in (None, ErrorTrend()):
+        for q in ("load", "pv", "cop"):
+            sensor = _trend_sensor(q, trend)
+            assert sensor.native_value is None
+            attrs = sensor.extra_state_attributes
+            assert attrs["forecasters"] == {}
+    # data for load only: pv stays unknown
+    assert _trend_sensor("pv", _filled_trend()).native_value is None
+
+
+def test_trend_sensor_state_and_attributes_are_bounded() -> None:
+    sensor = _trend_sensor("load", _filled_trend())
+    assert sensor.native_value is not None and sensor.native_value > 0
+    attrs = sensor.extra_state_attributes
+    assert attrs["active_forecaster"] == "load_champion"
+    entry = attrs["forecasters"]["load_champion"]
+    assert set(entry) == {"24h", "7d", "30d", "weekly"}
+    assert entry["7d"]["samples"] > 0
+    assert 0 < len(entry["weekly"]) <= 12
+    assert entry["7d"]["mae_kwh"] == sensor.native_value

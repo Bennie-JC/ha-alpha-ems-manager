@@ -311,15 +311,41 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
         for entity in registry.entities.values()
         if entity.platform == DOMAIN
     }
-    assert created == set(CONTRACT) | INSIGHT_ENTITIES
+    assert created == set(CONTRACT) | INSIGHT_ENTITIES | TREND_ENTITIES
     # 31 -> 32 with the minimum-SoC forecast sensor (#529), 32 -> 33 with the
     # LP plan series sensor (#530), 33 -> 35 with the import and export price sensors
     # (#551), 35 -> 40 with the five measured mirror sensors (#553), 40 -> 41 with the
     # problem binary sensor (#554), 41 -> 42 with the battery throughput sensor (#556).
     # 42 -> 39 with the three retired DP-tied sensors (#637), 39 -> 40 with the
-    # campaign starts counter (#780).
-    assert len(created) == len(CONTRACT) + len(INSIGHT_ENTITIES) == 40
+    # campaign starts counter (#780), 40 -> 43 with the three forecast error trend
+    # sensors (#910; named in ``TREND_ENTITIES``, outside the phase tables).
+    assert (
+        len(created)
+        == len(CONTRACT) + len(INSIGHT_ENTITIES) + len(TREND_ENTITIES)
+        == 43
+    )
 
+
+def test_trend_sensors_registry_metadata(hass: HomeAssistant) -> None:
+    """The three forecast error trend sensors: kWh measurement, diagnostic."""
+    registry = er.async_get(hass)
+    for entity_id in sorted(TREND_ENTITIES):
+        entry = registry.async_get(entity_id)
+        assert entry is not None, entity_id
+        assert entry.unit_of_measurement == "kWh"
+        assert entry.original_device_class is None
+        assert entry.entity_category == "diagnostic"
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.attributes.get("state_class") == "measurement"
+
+
+#: Forecast error trend sensors (#910): load, PV and COP.
+TREND_ENTITIES = {
+    "sensor.alpha_ems_load_forecast_error_trend",
+    "sensor.alpha_ems_pv_forecast_error_trend",
+    "sensor.alpha_ems_cop_forecast_error_trend",
+}
 
 #: The entity surface, phase by phase. Named rather than counted, so a new
 #: entity cannot be waved through by adjusting a single number -- and so it is
