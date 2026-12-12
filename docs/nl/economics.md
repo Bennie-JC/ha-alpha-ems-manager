@@ -367,6 +367,16 @@ Laat je "bevestigen" uit, dan blijft het profiel onbevestigd en wordt het niet t
 
 **Als een profiel verandert.** Krijgt het register een nieuwe versie van je profiel, of is een component onbevestigd, dan toont Home Assistant een reparatiemelding "Supplier profile needs confirmation". Tot je de nieuwe versie bevestigt, **blijven de prijzen het laatst bevestigde profiel gebruiken** (of geen profiel als je nooit hebt bevestigd). Open de opties, ga naar de economiepagina en bevestig de leveranciersvoorwaarden om de nieuwe versie toe te passen.
 
+**Regelwaarden, status en bron.** Waarden zoals geleverd (bedragen in EUR, excl. btw). Een bronlink staat er alleen als een officiële pagina is gelezen; de overige hebben er geen.
+
+| Waarde | Jaar | Status | Bron |
+|---|---|---|---|
+| Energiebelasting 0,09161 EUR/kWh | 2026 | bevestigd | komt overeen met een tariefopname van een leverancier; geen officiële pagina gelinkt |
+| Belastingvermindering per aansluiting | 2026 | onbevestigd (onbekend, leeg) | niets gevonden |
+| Energiebelasting 0,0880 EUR/kWh | 2027 | onbevestigd | door de Tweede Kamer op 2026-11-12; geen officiële pagina gelinkt |
+| Belastingvermindering 519,58 EUR/jaar | 2027 | onbevestigd | alleen secundaire bronnen; geen officiële pagina gelinkt |
+| Btw 21% | alle | bevestigd | [business.gov.nl](https://business.gov.nl/finance-and-taxes/vat/vat-rates-and-exemptions/) |
+
 **Energiebelasting en btw worden één keer toegepast.** Het profiel levert de opslag exclusief btw; energiebelasting en btw worden één keer door de prijsopbouw toegevoegd, niet nog eens bovenop de waarde van de leverancier. Aan de terugleverkant is er vanaf de ingangsdatum van de regels geen energiebelasting of btw op de teruglevering. Negatieve marktprijzen werken zoals beschreven onder [Export](#export) hierboven.
 
 Voorbeeld (verzonnen waarden): een marktprijs van 0,10, een bevestigde opslag van 0,02 excl. btw en een energiebelasting van 0,09 geven een inkoopprijs van (0,10 + 0,02 + 0,09) x 1,21.
