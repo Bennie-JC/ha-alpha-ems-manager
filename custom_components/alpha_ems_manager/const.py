@@ -2732,10 +2732,11 @@ NG_FALLBACK_REASON_OPTIONS: Final = (
     "modelled_prices_only",
 )
 
-#: Oldest price data (minutes since the supplier price source last wrote its
-#: state) that ``ems_lp`` still steers on: three missed hourly refreshes. Older
-#: data skips LP steering for the cycle (reason ``stale_prices``).
-EMS_MAX_PRICE_AGE_MINUTES: Final = 180
+#: Sanity cap on the age of the price data (minutes since the price source last
+#: wrote its state). Coverage of the planned quarters decides staleness; this cap
+#: only catches a source that stopped updating. Sized above the longest legitimate
+#: day-ahead age (about 35 h) plus a margin for a late publication (40 h).
+EMS_MAX_PRICE_AGE_MINUTES: Final = 2400
 #: Oldest PV forecast (minutes since it was issued) that ``ems_lp`` still steers
 #: on: fits a forecast that refreshes a few times a day. Older data skips LP
 #: steering for the cycle (reason ``stale_pv_forecast``).

@@ -31,6 +31,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir  # noqa: F401  (patched by tests)
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import (
     async_call_later,
     async_track_state_change_event,
@@ -144,6 +145,7 @@ from .const import (
     CONF_BATTERY_SOC_ENTITY,
     CONF_BATTERY_SUBSIDY_EUR,
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+    CONF_CONTRACT_ID,
     CONF_CONTROL_EXECUTION_ENABLED,
     CONF_CONTROL_EXPORT_MARGIN_PERCENT,
     CONF_DAILY_HOUSE_LOAD_ENTITY,
@@ -177,8 +179,10 @@ from .const import (
     CONF_SELECTED_SOLCAST_SITE_IDS,
     CONF_SOLCAST_ENTRY_ID,
     CONF_STEERING,
+    CONF_SUPPLIER_ID,
     CONF_TARIFF_RULES_FROM,
     CONF_USE_PV_FORECAST,
+    CONF_USER_TERMS,
     CONTROL_EXECUTABLE_ACTIONS,
     CONTROL_EXECUTION_AVAILABLE,
     CONTROL_HORIZON_MINUTES,
@@ -497,6 +501,9 @@ from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
 from .ems_insight_inputs import capture_day_prices
 from .ems_ledger_store import LedgerStore
 from .ems_plan_view import PLAN_SOURCE_DP, LpPlanView, lp_plan_projection
+from .ems_price_client import PriceHttpClient
+from .ems_price_service import PriceService
+from .ems_price_store import PriceStore
 from .ems_runner import (
     SOURCE_LP,
     FallbackNotices,
@@ -1018,6 +1025,10 @@ class SourceConfig:
     export_floor_eur_kwh: float | None = None
     feed_in_fee_eur_kwh: float | None = None
     energy_tax_table: str = ""
+    #: Opt-in supplier profile (empty ``supplier_id`` = off) and the user's terms.
+    supplier_id: str = ""
+    contract_id: str = ""
+    user_terms: dict[str, Any] | None = None
     #: Site export limit in kW at the meter; ``None`` means no limit.
     max_export_kw: float | None = None
     #: Own price source (default off; read-only plumbing, no consumer yet).
@@ -1132,6 +1143,13 @@ class SourceConfig:
             export_floor_eur_kwh=_optional_number(value(CONF_EXPORT_FLOOR_EUR_KWH)),
             feed_in_fee_eur_kwh=_optional_number(value(CONF_FEED_IN_FEE_EUR_KWH)),
             energy_tax_table=str(value(CONF_ENERGY_TAX_TABLE) or ""),
+            supplier_id=str(value(CONF_SUPPLIER_ID) or ""),
+            contract_id=str(value(CONF_CONTRACT_ID) or ""),
+            user_terms=(
+                dict(value(CONF_USER_TERMS))
+                if isinstance(value(CONF_USER_TERMS), dict)
+                else None
+            ),
             max_export_kw=export_limit,
             own_price_source_enabled=bool(
                 value(CONF_OWN_PRICE_SOURCE_ENABLED, DEFAULT_OWN_PRICE_SOURCE_ENABLED)
@@ -2038,6 +2056,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.battery_owner, self.own_contexts.contains
         )
         self.config = SourceConfig.from_entry(entry)
+        #: Own price source; stay ``None`` unless the option is on.
+        self.price_store: PriceStore | None = None
+        self.price_service: PriceService | None = None
         self.store = LearningStore(hass, entry.entry_id)
         #: Phase-2 forecast evidence. Deliberately a separate document set from
         #: the learning history: the two have different retention horizons, and
@@ -2687,6 +2708,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         await self.store.async_load(str(dt_util.get_default_time_zone()))
         await self.history.async_load()
+        if self.config.own_price_source_enabled:
+            self.price_store = PriceStore(
+                self.hass, self.entry.entry_id, self.config.price_retention_days
+            )
+            await self.price_store.async_load()
+            self.price_service = PriceService(
+                self.price_store,
+                PriceHttpClient(async_get_clientsession(self.hass)),
+                source_order=self.config.own_price_source_order,
+                entsoe_token=self.config.entsoe_token or None,
+            )
         # Revisions survive a restart; progress deliberately does not. A revision
         # is a statement about what Stage A published and must be continuous,
         # whereas progress must be re-measured from evidence rather than trusted
@@ -8815,7 +8847,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Whether the last refresh left a plan that steers under ``steering``."""
         if self.last_update_success is not True:
             return False
-        if steering == STEERING_ALPHAESS_OWN:
+        if steering == STEERING_ALPHAESS_OWN or self.ems_live.own_mode_active:
             return True  # the vendor's own mode steers; no plan is needed
         started = self._owner_return_started_at
         refreshed = self.last_refresh_at
@@ -8823,7 +8855,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return False
         if steering == STEERING_EMS_LP and self._last_refresh_used_lp:
             return True
-        return self.battery_plan is not None  # legacy_dp, or the LP's DP fallback
+        return self.battery_plan is not None
 
     async def _async_complete_owner_return(self) -> None:
         """Replan on the live SoC, then hand the battery back to automatic."""

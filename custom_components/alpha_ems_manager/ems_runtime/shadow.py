@@ -40,7 +40,7 @@ async def live_targets(
     view: Any,
     published_before: tuple[dict[str, Any], ...] = (),
 ) -> tuple[dict[str, Any], ...]:
-    """Return the targets to publish: the LP's under ``ems_lp``, else legacy.
+    """Return the targets to publish: the LP's under ``ems_lp``, else none.
 
     Only data: the result goes through ``parse_target``, ``admit_plan`` and
     ``_async_dispatch`` like any legacy target. Any failure keeps ``legacy``.
@@ -60,8 +60,10 @@ async def live_targets(
             outcome = await coord.ems_shadow.async_run(coord, now, view)
         except Exception:
             _LOGGER.debug("live LP planner failed", exc_info=True)
-            apply_strategy(coord, "dp", "runner_error")
-            return legacy
+            targets = coord.ems_live.select(steering, None, legacy, now)
+            apply_strategy(coord, "native", "runner_error")
+            coord._sync_fallback_issues(steering)
+            return targets
         previous = dict(coord._execution_revisions)
         previous.update({i.get("plan_id"): i for i in published_before})
         floor = coord.config.battery_capacity_kwh * (
@@ -91,8 +93,8 @@ async def live_targets(
         coord._sync_fallback_issues(steering)
         return targets
     except Exception:
-        _LOGGER.debug("live steering failed; legacy targets stay", exc_info=True)
-        return legacy
+        _LOGGER.debug("live steering failed; native mode runs", exc_info=True)
+        return coord.ems_live.select(STEERING_EMS_LP, None, legacy, now)
 
 
 def sync_fallback_issues(coord: Any, steering: str) -> None:
@@ -105,7 +107,6 @@ def sync_fallback_issues(coord: Any, steering: str) -> None:
         live.own_mode_active,
         live.reason,
         steering == STEERING_EMS_LP and live.source == "lp",
-        dp_steering=not live.own_mode_active,
     )
     for reason in create:
         ir.async_create_issue(

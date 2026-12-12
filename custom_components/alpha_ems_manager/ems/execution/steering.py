@@ -12,7 +12,6 @@ from enum import StrEnum
 class Steering(StrEnum):
     """The planner that decides what the battery does."""
 
-    LEGACY_DP = "legacy_dp"
     EMS_LP = "ems_lp"
     ALPHAESS_OWN = "alphaess_own"
 

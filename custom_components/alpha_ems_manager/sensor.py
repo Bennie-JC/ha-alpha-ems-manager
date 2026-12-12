@@ -262,16 +262,20 @@ def _ng_net_return_attributes(
 ) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
     def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         snapshot = _insight(coordinator)
-        net = None if snapshot is None else getattr(snapshot, field, None)
-        if net is None:
+        if snapshot is None:
             return {}
-        return {
-            "import_saving_eur": net.import_saving_eur,
-            "export_gain_eur": net.export_gain_eur,
-            "wear_eur": net.wear_eur,
-            "soc_adjust_eur": net.soc_adjust_eur,
-            "total_eur": net.total_eur,
-        }
+        incomplete = getattr(snapshot, f"incomplete_minutes_{field[4:]}", 0.0)
+        attrs: dict[str, Any] = {"incomplete_minutes": float(incomplete or 0.0)}
+        net = getattr(snapshot, field, None)
+        if net is not None:
+            attrs |= {
+                "import_saving_eur": net.import_saving_eur,
+                "export_gain_eur": net.export_gain_eur,
+                "wear_eur": net.wear_eur,
+                "soc_adjust_eur": net.soc_adjust_eur,
+                "total_eur": net.total_eur,
+            }
+        return attrs
 
     return attributes
 
