@@ -1,0 +1,267 @@
+"""PriceService: publication-aware policy, store-first refresh, token hygiene."""
+
+from __future__ import annotations
+
+import json
+import logging
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+
+import pytest
+
+from custom_components.alpha_ems_manager import ems_price_service as svc
+from custom_components.alpha_ems_manager.ems.prices.quarters import (
+    MARKET_TZ,
+    market_day_quarters,
+)
+from custom_components.alpha_ems_manager.ems.prices.types import PriceDay
+from custom_components.alpha_ems_manager.ems_price_client import FetchResult
+
+TODAY = date(2026, 6, 15)
+TOMORROW = date(2026, 6, 16)
+TOKEN = "secret-token-123"
+
+
+def _local(hour: int, minute: int = 0, day: date = TODAY) -> datetime:
+    return datetime(day.year, day.month, day.day, hour, minute, tzinfo=MARKET_TZ)
+
+
+def _day(d: date, source: str = "nordpool", complete: bool = True) -> PriceDay:
+    quarters = market_day_quarters(d)
+    if not complete:
+        quarters = quarters[:10]
+    return PriceDay(
+        d,
+        source,
+        tuple((q, 0.1) for q in quarters),
+        complete,
+        None if complete else "missing quarters",
+    )
+
+
+class FakeStore:
+    def __init__(self, complete: tuple[date, ...] = ()) -> None:
+        self.days = {d: (_day(d), None) for d in complete}
+
+    def missing_days(self, window):
+        return [d for d in window if d not in self.days]
+
+    def put_day(self, day: PriceDay, fetched_at: datetime) -> bool:
+        if not day.complete:
+            return False
+        self.days[day.day] = (day, fetched_at)
+        return True
+
+
+class FakeClient:
+    """Maps a URL fragment to a body; records every call."""
+
+    def __init__(self, bodies: dict[str, str | None]) -> None:
+        self.bodies = bodies
+        self.calls: list[tuple[str, dict[str, str]]] = []
+
+    async def fetch(self, url, *, params=None, headers=None) -> FetchResult:
+        self.calls.append((url, dict(params or {})))
+        for key, body in self.bodies.items():
+            if key in url:
+                if body is None:
+                    return FetchResult(ok=False, status=503, error="http_503")
+                return FetchResult(ok=True, body=body, status=200)
+        return FetchResult(ok=False, error="no_route")
+
+
+@pytest.fixture(autouse=True)
+def _parsers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Body is JSON {"source": name, "complete": bool}; parse it to a PriceDay."""
+
+    def make(name: str):
+        def parse(document: Any, day: date, *args: Any) -> PriceDay:
+            data = json.loads(document) if isinstance(document, str) else document
+            return _day(day, name, data["complete"])
+
+        return parse
+
+    monkeypatch.setattr(svc, "parse_nordpool", make("nordpool"))
+    monkeypatch.setattr(svc, "parse_energycharts", make("energycharts"))
+    monkeypatch.setattr(svc, "parse_entsoe", make("entsoe"))
+
+
+OK = json.dumps({"complete": True})
+BAD = json.dumps({"complete": False})
+
+
+# --- policy -------------------------------------------------------------------
+
+
+def test_today_missing_is_immediate() -> None:
+    now = _local(9)
+    assert svc.next_attempt(now, set()) == now
+
+
+def test_tomorrow_missing_before_first_attempt_waits_for_1245() -> None:
+    assert svc.next_attempt(_local(9), {TODAY}) == _local(12, 45)
+
+
+def test_tomorrow_missing_in_burst_is_about_twelve_minutes() -> None:
+    now = _local(12, 50)
+    assert svc.next_attempt(now, {TODAY}) == now + timedelta(minutes=12)
+    jittered = svc.next_attempt(now, {TODAY}, jitter=0.5)
+    assert jittered == now + timedelta(minutes=13)
+
+
+def test_after_burst_is_hourly() -> None:
+    now = _local(15, 30)
+    assert svc.next_attempt(now, {TODAY}) == now + timedelta(hours=1)
+
+
+def test_both_complete_waits_for_next_1245() -> None:
+    both = {TODAY, TOMORROW}
+    assert svc.next_attempt(_local(9), both) == _local(12, 45)
+    assert svc.next_attempt(_local(14), both) == _local(12, 45, TOMORROW)
+
+
+def test_at_most_five_attempts_between_1245_and_1345() -> None:
+    now = _local(12, 50)
+    end = _local(13, 45)
+    attempts = 0
+    while now < end:
+        attempts += 1
+        now = svc.next_attempt(now, {TODAY}, jitter=0.0)
+    assert attempts <= 5
+
+
+def test_failure_streak_backs_off_up_to_cap() -> None:
+    now = _local(9)
+    waits = [
+        (svc.next_attempt(now, set(), n) - now).total_seconds() for n in range(1, 9)
+    ]
+    assert waits == sorted(waits)
+    assert waits[0] >= 35.0
+    assert waits[-1] == svc.FAILURE_CAP_S
+
+
+def test_failure_wait_never_below_source_minimum() -> None:
+    now = _local(9)
+    got = svc.next_attempt(now, set(), 1, min_interval_s=500.0)
+    assert (got - now).total_seconds() == 500.0
+
+
+def test_policy_needs_aware_time() -> None:
+    with pytest.raises(ValueError, match="timezone-aware"):
+        svc.next_attempt(datetime(2026, 6, 15, 9), set())
+
+
+# --- refresh ------------------------------------------------------------------
+
+
+async def test_both_days_stored_makes_no_http_call() -> None:
+    client = FakeClient({})
+    service = svc.PriceService(FakeStore((TODAY, TOMORROW)), client)
+    status = await service.async_refresh(_local(13))
+    assert client.calls == []
+    assert status.http_calls == 0
+    assert status.next_attempt == _local(12, 45, TOMORROW)
+
+
+async def test_primary_wins_and_is_stored_with_fetched_at() -> None:
+    store = FakeStore()
+    client = FakeClient({"nordpool": OK, "energy-charts": OK})
+    now = _local(13).astimezone(UTC)
+    status = await svc.PriceService(store, client).async_refresh(now)
+    assert status.http_calls == 2  # one per missing day, no fallback fetched
+    assert all("nordpool" in url for url, _ in client.calls)
+    assert store.days[TODAY][0].source == "nordpool"
+    assert store.days[TODAY][1] == now
+    assert status.failures == 0
+
+
+async def test_fallback_is_stored_with_source_name() -> None:
+    store = FakeStore((TODAY,))
+    client = FakeClient({"nordpool": None, "energy-charts": OK})
+    now = _local(13)
+    status = await svc.PriceService(store, client).async_refresh(now)
+    day, fetched_at = store.days[TOMORROW]
+    assert day.source == "energycharts"
+    assert fetched_at == now
+    assert status.days[0].source == "energycharts"
+    assert status.days[0].attempts[0] == ("nordpool", False, "fetch failed: http_503")
+
+
+async def test_incomplete_primary_falls_back() -> None:
+    store = FakeStore((TODAY,))
+    client = FakeClient({"nordpool": BAD, "energy-charts": OK})
+    await svc.PriceService(store, client).async_refresh(_local(13))
+    assert store.days[TOMORROW][0].source == "energycharts"
+
+
+async def test_failure_streak_counts_and_resets() -> None:
+    store = FakeStore((TODAY,))
+    client = FakeClient({"nordpool": None, "energy-charts": None})
+    service = svc.PriceService(store, client)
+    first = await service.async_refresh(_local(13))
+    assert first.failures == 1
+    assert first.errors
+    second = await service.async_refresh(_local(13, 5))
+    assert second.failures == 2
+    assert second.next_attempt - _local(13, 5) >= timedelta(seconds=120)
+    client.bodies["nordpool"] = OK
+    third = await service.async_refresh(_local(13, 20))
+    assert third.failures == 0
+    assert TOMORROW in store.days
+
+
+async def test_energycharts_minimum_interval_is_respected() -> None:
+    store = FakeStore()
+    client = FakeClient({"nordpool": None, "energy-charts": OK})
+    service = svc.PriceService(store, client)
+    status = await service.async_refresh(_local(13))
+    ec_calls = [c for c in client.calls if "energy-charts" in c[0]]
+    assert len(ec_calls) == 1  # second day is held back, not sent within 35 s
+    assert status.days[1].stored is False
+    assert status.days[1].attempts[1] == (
+        "energycharts",
+        False,
+        "fetch failed: min_interval",
+    )
+    await service.async_refresh(_local(13) + timedelta(seconds=36))
+    assert len([c for c in client.calls if "energy-charts" in c[0]]) == 2
+    assert TOMORROW in store.days
+
+
+async def test_entsoe_only_with_token() -> None:
+    order = ("nordpool", "energycharts", "entsoe")
+    assert svc.PriceService(
+        FakeStore(), FakeClient({}), source_order=order
+    ).sources == (
+        "nordpool",
+        "energycharts",
+    )
+    with_token = svc.PriceService(
+        FakeStore(), FakeClient({}), source_order=order, entsoe_token=f" {TOKEN} "
+    )
+    assert with_token.sources == order
+
+
+async def test_token_in_query_once_and_never_logged_or_in_status(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    store = FakeStore((TODAY,))
+    client = FakeClient({"web-api.tp.entsoe.eu": None})
+    service = svc.PriceService(
+        store, client, source_order=("entsoe",), entsoe_token=TOKEN
+    )
+    with caplog.at_level(logging.DEBUG):
+        status = await service.async_refresh(_local(13))
+    assert len(client.calls) == 1
+    url, params = client.calls[0]
+    assert TOKEN not in url
+    assert list(params.values()).count(TOKEN) == 1
+    assert TOKEN not in repr(status)
+    assert TOKEN not in caplog.text
+
+
+async def test_unparseable_body_is_a_failure_not_an_exception() -> None:
+    store = FakeStore((TODAY,))
+    client = FakeClient({"nordpool": "not json", "energy-charts": OK})
+    await svc.PriceService(store, client).async_refresh(_local(13))
+    assert store.days[TOMORROW][0].source == "energycharts"
