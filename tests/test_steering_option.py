@@ -70,9 +70,9 @@ async def test_menu_still_has_the_same_four_options(
 async def test_fresh_entry_shows_ems_lp(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
-    # The fixture entry is at minor version 1, so setup migrates it to (2, 3),
+    # The fixture entry is at minor version 1, so setup migrates it to (2, 4),
     # which adds the defaulted option.
-    assert setup_integration.minor_version == 3
+    assert setup_integration.minor_version == 4
     assert setup_integration.options[CONF_STEERING] == DEFAULT_STEERING
     result = await open_options(hass, setup_integration.entry_id, "control")
     assert result["step_id"] == "control"

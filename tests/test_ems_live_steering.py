@@ -682,3 +682,113 @@ def test_flip_on_exception_and_early_return_logs_once(caplog):
     records = _info_records(caplog)
     assert len(records) == 1
     assert "lp -> alphaess_own" in records[0].getMessage()
+
+
+# --- LP capability bounds, part B (#602): hold-rounding in the live selector ---
+
+
+def _invented_problem():
+    from custom_components.alpha_ems_manager.ems.assets.battery import BatterySpec
+    from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
+    from custom_components.alpha_ems_manager.ems.optimizer import Problem
+
+    return Problem(
+        steps=4,
+        step_h=0.25,
+        import_price=[0.10, 0.10, 0.30, 0.10],
+        export_price=[0.05, 0.05, 0.25, 0.05],
+        load_kwh=[0.0] * 4,
+        pv_kwh=[0.0] * 4,
+        battery=BatterySpec(capacity_kwh=10.0, max_charge_kw=5.0, max_discharge_kw=5.0),
+        inverter=InverterSpec(max_ac_kw=8.0, curtail_supported=False),
+        soc0_kwh=5.0,
+    )
+
+
+def _small_quarter_outcome() -> PlannerOutcome:
+    """Invented LP plan: a 0.04 kWh charge quarter next to real ones."""
+    from custom_components.alpha_ems_manager.ems.optimizer.result import (
+        ObjectiveBreakdown,
+    )
+
+    steps = [_step(0, 0.04), _step(1, 0.5), _step(2), _step(3, 0.4)]
+    plan = PlanResult(
+        status="optimal",
+        objective_eur=0.0,
+        breakdown=ObjectiveBreakdown(0.094, 0.0, 0.0, 0.0, 0.0, 0.0),
+        steps=tuple(steps),
+        end_soc_kwh=5.0,
+        curtailed_kwh=0.0,
+        forced_spill_kwh=0.0,
+    )
+    return PlannerOutcome(plan=plan, status="ok", solve_ms=5.0, trigger="x")
+
+
+def _shared_selector(problem):
+    selector = ems_runner.LiveSelector()
+    runner = ems_runner.ShadowRunner.__new__(ems_runner.ShadowRunner)
+    runner.non_steerable_source = selector
+    runner._share_plan_limits(problem)
+    return selector
+
+
+def test_shared_problem_builds_capability_once_and_feeds_plan_limits():
+    problem = _invented_problem()
+    selector = _shared_selector(problem)
+    assert selector.capability is not None and selector.problem is problem
+    assert selector.plan_limits == selector.capability.plan_limits()
+
+
+def test_sub_minimum_quarter_becomes_a_hold_row_with_the_reason():
+    from custom_components.alpha_ems_manager.ems.execution.translate import (
+        BELOW_MINIMUM,
+    )
+
+    selector = _shared_selector(_invented_problem())
+    outcome = _small_quarter_outcome()
+    seen = []
+    real = ems_runner.lp_target
+
+    def spy(rows, *args, **kw):
+        seen.append(rows)
+        return real(rows, *args, **kw)
+
+    with patch.object(ems_runner, "lp_target", spy):
+        out = selector.select(STEERING_EMS_LP, outcome, LEGACY, NOW)
+    assert selector.source == "lp" and len(out) == 1
+    first = seen[0][0]
+    assert first.action == "hold" and first.battery_kwh == 0.0
+    assert first.not_executable == BELOW_MINIMUM
+    # Unrounded, the same quarter would have been a 0.04 kWh charge row.
+    raw = ems_runner.plan_to_quarter_rows(outcome.plan, NOW)
+    assert raw[0].action == "charge" and raw[0].battery_kwh == pytest.approx(0.04)
+    # Only the two real charge quarters are steered.
+    assert out[0]["battery_target_kwh"] == pytest.approx(0.9)
+
+
+def test_rounding_changes_the_plan_value_by_a_small_amount():
+    selector = _shared_selector(_invented_problem())
+    outcome = _small_quarter_outcome()
+    held, _ = selector._hold_rounded(outcome, outcome.plan)
+    delta = held.objective_eur - outcome.plan.objective_eur
+    # 0.04 kWh bought at 0.10 EUR/kWh is no longer imported: -0.004 EUR.
+    assert delta == pytest.approx(-0.004, abs=1e-6)
+
+
+def test_without_capability_the_plan_is_untouched():
+    selector = ems_runner.LiveSelector()
+    outcome = _small_quarter_outcome()
+    out = selector.select(STEERING_EMS_LP, outcome, LEGACY, NOW)
+    plan, reasons = selector._hold_rounded(outcome, outcome.plan)
+    assert plan is outcome.plan and reasons == {}
+    assert out[0]["battery_target_kwh"] == pytest.approx(0.94)
+
+
+def test_idle_cycle_reuses_the_rounding_of_the_fresh_solve():
+    selector = _shared_selector(_invented_problem())
+    outcome = _small_quarter_outcome()
+    selector.select(STEERING_EMS_LP, outcome, LEGACY, NOW)
+    idle = PlannerOutcome(plan=None, status="idle", solve_ms=0.0, trigger=None)
+    later = NOW + timedelta(minutes=1)
+    out = selector.select(STEERING_EMS_LP, idle, LEGACY, later)
+    assert out and out[0]["battery_target_kwh"] == pytest.approx(0.9)

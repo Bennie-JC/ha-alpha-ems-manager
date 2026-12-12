@@ -21,6 +21,8 @@ ALL_ENTITY_IDS = (
     "sensor.alpha_ems_next_planned_action",
     "sensor.alpha_ems_minimum_soc_forecast",  # #529
     "sensor.alpha_ems_lp_plan_series",  # #530
+    "sensor.alpha_ems_import_price",  # #551
+    "sensor.alpha_ems_export_price",  # #551
     "sensor.alpha_ems_economic_value",
     "sensor.alpha_ems_control_state",
     # beta.42 adds three: the investment return, and the two campaign lifecycle
