@@ -92,3 +92,7 @@ DEFAULTS: Final[MappingProxyType[str, Any]] = MappingProxyType(
         CONF_OUTAGE_SOLAR_CREDIT: 0.0,
     }
 )
+
+# --- Detection source defaults (tunable, unconfirmed starting values) -------
+DEFAULT_DETECTION_MAX_AGE_S: Final = 120.0
+DEFAULT_OUTAGE_WORK_MODES: Final = ("backup", "off_grid", "ups", "eps")
