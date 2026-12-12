@@ -111,8 +111,11 @@ def test_the_guide_names_only_stores_beta58_has():
     assert "alpha_ems_manager.<entry_id>.forecast.<month>" in text
     assert "core.config_entries" in text
 
+    # The beta.59 section (added with the beta.60 storage migration) lists the
+    # program's own files on purpose; the beta.58 part must name them once.
+    beta58_part = text.split("## Storage migration and rollback to beta.59")[0]
     mentions = [
-        line for line in text.splitlines() if ".ems" in line or ".ledger" in line
+        line for line in beta58_part.splitlines() if ".ems" in line or ".ledger" in line
     ]
     assert len(mentions) == 1
     assert "Beta.58 ignores" in mentions[0]
