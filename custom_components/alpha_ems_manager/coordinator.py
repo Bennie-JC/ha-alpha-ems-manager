@@ -484,6 +484,7 @@ from .ems_runtime import (
     learn_battery,
     live_targets,
     persist_learned,
+    record_issued_champion,
     record_outdoor,
     register_finalised_quarter,
     run_shadow,
@@ -1937,6 +1938,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Legacy baseline P50 per quarter start (UTC) as issued; lets a closed
         # quarter teach the EMS-NG load learner. Lost on restart, never guessed.
         self._ems_issued_load: dict[datetime, float] = {}
+        # Weather-driven (challenger) and bias-corrected (champion) load P50 per
+        # quarter start (UTC) as issued; they feed the daily challenger gate.
+        self._ems_issued_challenger: dict[datetime, float] = {}
+        self._ems_issued_champion: dict[datetime, float] = {}
         # The same for the legacy PV P50, teaching the PV correction.
         self._ems_issued_pv: dict[datetime, float] = {}
         #: Forecast quality per closed local day (``QualityReport`` objects),
@@ -9143,6 +9148,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self._async_dispatch(control, now)
         try:
             self._ems_issued_load = issued_base_by_quarter(shadow_view, tz)
+            record_issued_champion(self, self._ems_issued_load, tz)
         except Exception as err:
             _LOGGER.warning(
                 "EMS issued load buffer not refreshed (%s: %s)", type(err).__name__, err

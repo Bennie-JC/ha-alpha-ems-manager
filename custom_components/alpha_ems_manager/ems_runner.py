@@ -151,6 +151,7 @@ from .ems_history import (
     flex_roles,
     history_from_days,
     learned_load_series,
+    remember_issued,
     role_quarter_means,
 )
 from .ems_plan_view import LpPlanView, build_plan_view
@@ -771,7 +772,30 @@ def _weather_load(
             err,
         )
         return None
-    return series if len(series.p50) == steps else None
+    if len(series.p50) != steps:
+        return None
+    if not flex:
+        _remember_challenger(coordinator, series, start)
+    return series
+
+
+def _remember_challenger(
+    coordinator: Any, series: ForecastSeries, floor: datetime
+) -> None:
+    """Keep the weather P50 per UTC quarter start, strictly after ``floor``."""
+    try:
+        store = getattr(coordinator, "_ems_issued_challenger", None)
+        if store is None:
+            return
+        floor_utc = floor.astimezone(UTC)
+        items = []
+        for i, value in enumerate(series.p50):
+            key = (series.start + i * _STEP).astimezone(UTC)
+            if key > floor_utc and _finite(value):
+                items.append((key, value))
+        remember_issued(store, items)
+    except Exception as err:
+        _LOGGER.debug("EMS challenger series not remembered (%s)", err)
 
 
 def _load_series(

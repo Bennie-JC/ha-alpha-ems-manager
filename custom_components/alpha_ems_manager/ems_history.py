@@ -169,6 +169,18 @@ class FixedSeriesForecaster:
         return self._series
 
 
+def remember_issued(store: dict[datetime, float], items: Any) -> None:
+    """Add ``(quarter start, value)`` pairs once; keep the newest ``ISSUED_CAP``.
+
+    A value stored earlier is never replaced, so it stays the one issued before
+    its quarter.
+    """
+    for key, value in items:
+        store.setdefault(key, float(value))
+    while len(store) > ISSUED_CAP:
+        del store[min(store)]
+
+
 def issued_base_by_quarter(view: Any, tz: Any) -> dict[datetime, float]:
     """Return the legacy baseline per quarter start (UTC), today and tomorrow."""
     issued: dict[datetime, float] = {}

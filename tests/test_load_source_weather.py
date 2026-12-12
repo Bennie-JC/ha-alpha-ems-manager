@@ -8,7 +8,7 @@ from custom_components.alpha_ems_manager import ems_bridge as b
 from custom_components.alpha_ems_manager import ems_runner
 from custom_components.alpha_ems_manager.ems.optimizer.model import build_and_solve
 from custom_components.alpha_ems_manager.weather_select import learned_sigma_table
-from tests.test_ems_load_wiring import _wcoord
+from tests.test_ems_load_wiring import _fetch, _wcoord
 from tests.test_ems_shadow_runner import NOW, _view
 
 
@@ -42,3 +42,69 @@ def test_learned_sigma_table_widens_the_load_band():
     assert learned_sigma_table(learned) is not None
     assert learned_sigma_table(plain) is None
     assert _band(learned) > _band(plain) > 0
+
+
+# --- challenger quarter values kept per UTC quarter start -------------------
+
+from datetime import UTC, timedelta  # noqa: E402
+from zoneinfo import ZoneInfo  # noqa: E402
+
+_STEP = timedelta(minutes=15)
+
+
+def _challenger_run(coord, view=None):
+    series = ems_runner._weather_load(coord, NOW, view or _view(), None)
+    return series
+
+
+def _with_store(coord):
+    coord._ems_issued_challenger = {}
+    return coord
+
+
+def test_challenger_dict_holds_p50_strictly_after_the_current_quarter():
+    coord = _with_store(_wcoord())
+    series = _challenger_run(coord)
+    assert series is not None
+    floor = ems_runner._quarter_floor(NOW)
+    store = coord._ems_issued_challenger
+    assert floor not in store and all(k > floor for k in store)
+    assert 0 < len(store) <= 192
+    for i, value in enumerate(series.p50):
+        key = (series.start + i * _STEP).astimezone(UTC)
+        if key > floor:
+            assert store[key] == value
+    assert all(k.tzinfo is UTC or k.utcoffset() == timedelta(0) for k in store)
+
+
+def test_challenger_keys_are_utc_with_a_non_utc_view_tz():
+    coord = _with_store(_wcoord())
+    view = dataclasses.replace(_view(), tz=ZoneInfo("Europe/Amsterdam"))
+    _challenger_run(coord, view)
+    assert coord._ems_issued_challenger
+    for key in coord._ems_issued_challenger:
+        assert key.utcoffset() == timedelta(0)
+        assert (key - ems_runner._quarter_floor(NOW)) % _STEP == timedelta(0)
+
+
+def test_challenger_value_is_never_overwritten_and_dict_is_capped():
+    coord = _with_store(_wcoord())
+    _challenger_run(coord)
+    before = dict(coord._ems_issued_challenger)
+    changed = _wcoord()
+    changed._ems_issued_challenger = coord._ems_issued_challenger
+    changed.weather = type(coord.weather)(primary=_fetch(temp=-5.0))
+    _challenger_run(changed)
+    assert all(coord._ems_issued_challenger[k] == v for k, v in before.items())
+    old = {NOW - timedelta(days=9, minutes=15 * i): 1.0 for i in range(300)}
+    coord._ems_issued_challenger.update(old)
+    _challenger_run(coord)
+    assert len(coord._ems_issued_challenger) <= 192
+
+
+def test_challenger_dict_untouched_when_there_is_no_series():
+    coord = _with_store(_wcoord())
+    coord._ems_issued_challenger[NOW + timedelta(days=1)] = 7.0
+    coord.weather = None
+    assert ems_runner._weather_load(coord, NOW, _view(), None) is None
+    assert coord._ems_issued_challenger == {NOW + timedelta(days=1): 7.0}

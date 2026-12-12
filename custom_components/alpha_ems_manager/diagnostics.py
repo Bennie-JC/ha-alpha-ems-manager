@@ -55,6 +55,8 @@ from .easee_write import EvWriteState
 from .economic_snapshot import (
     ECONOMIC_DECIDES_NOTHING,
 )
+from .ems.forecast.challenger import read_gate
+from .ems.forecast.state import LearnedState
 from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.report import insight_report
@@ -1613,6 +1615,14 @@ async def async_get_config_entry_diagnostics(
             "partial": weather_status.partial,
             "sigma": _sigma_source(coordinator),
             "cop_status": _cop_status(coordinator),
+        }
+    learned = getattr(coordinator, "ems_learned", None)
+    gate = read_gate(learned) if isinstance(learned, LearnedState) else None
+    if gate is not None and gate["last_day"] is not None:
+        report["ems_load_gate"] = {
+            "streak": gate["streak"],
+            "last_day": gate["last_day"],
+            "switched": gate["switched"],
         }
     ev_shadow = getattr(ems_shadow, "ev_shadow", None)
     if ev_shadow is not None:
