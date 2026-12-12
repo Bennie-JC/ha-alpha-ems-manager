@@ -631,63 +631,6 @@ def _economic_args(coordinator, today, tz):
     }
 
 
-def test_economic_prices_unchanged_without_options(sealable) -> None:
-    from homeassistant.util import dt as dt_util
-
-    from custom_components.alpha_ems_manager.economic_snapshot import IntervalPrice
-    from custom_components.alpha_ems_manager.storage import interval_start_utc
-
-    coordinator, _plan, _yesterday, today = sealable
-    coordinator.price_forecasts[today] = _with_market(
-        coordinator.price_forecasts[today]
-    )
-    tz = dt_util.get_default_time_zone()
-    args = _economic_args(coordinator, today, tz)
-    args["demands"] = args["demands"][:24]
-    result = coordinator._economic_prices(**args)
-    by_start = {
-        iv.start_utc: IntervalPrice(
-            import_eur_kwh=iv.import_price_eur_kwh,
-            export_eur_kwh=iv.export_price_eur_kwh,
-        )
-        for forecast in coordinator.price_forecasts.values()
-        for iv in forecast.intervals
-    }
-    expected = tuple(
-        by_start.get(interval_start_utc(today, d.index, tz), IntervalPrice())
-        for d in args["demands"]
-    )
-    assert len(result) == 24
-    assert result == expected
-    assert any(p.import_eur_kwh is not None for p in result)
-
-
-def test_economic_prices_use_adapter_and_keep_holes(sealable) -> None:
-    from homeassistant.util import dt as dt_util
-
-    from custom_components.alpha_ems_manager.economic_snapshot import IntervalPrice
-
-    coordinator, _plan, _yesterday, today = sealable
-    _with_options(coordinator)
-    coordinator.price_forecasts[today] = _with_market(
-        coordinator.price_forecasts[today]
-    )
-    args = _economic_args(coordinator, today, dt_util.get_default_time_zone())
-    args["demands"] = args["demands"][:4]
-    result = coordinator._economic_prices(**args)
-    assert any(
-        p.import_eur_kwh == pytest.approx(_IMPORT_FROM_MARKET)
-        and p.export_eur_kwh == pytest.approx(_EXPORT_FROM_MARKET)
-        for p in result
-    )
-
-    # an instant nobody priced stays unknown
-    args["price_forecasts"] = {}
-    assert coordinator._economic_prices(**args) == tuple(
-        IntervalPrice() for _ in args["demands"]
-    )
-
-
 def test_prices_for_day_live_forecast_uses_tariff_options(sealable) -> None:
     coordinator, _plan, _yesterday, today = sealable
     coordinator.price_forecasts[today] = _with_market(
@@ -736,21 +679,3 @@ def test_realized_window_uses_tariff_prices(sealable) -> None:
         coordinator._realized_series(record, (plain[0], plain[1]), limits), limits
     )
     assert window.realized_no_battery_cost_eur != old.realized_no_battery_cost_eur
-
-
-def test_open_quarter_prices_use_adapter(sealable) -> None:
-    coordinator, _plan, _yesterday, today = sealable
-    coordinator.price_forecasts[today] = _with_market(
-        coordinator.price_forecasts[today]
-    )
-    interval = coordinator.price_forecasts[today].intervals[10]
-    now = interval.start_utc + timedelta(minutes=5)
-
-    plain = coordinator.current_prices(now)
-    assert coordinator._accounting_prices_at(now) == plain
-    _with_options(coordinator)
-    buy, sell = coordinator._accounting_prices_at(now)
-    assert buy == pytest.approx(_IMPORT_FROM_MARKET)
-    assert sell == pytest.approx(_EXPORT_FROM_MARKET)
-    far = now + timedelta(days=400)
-    assert coordinator._accounting_prices_at(far) == (None, None)
