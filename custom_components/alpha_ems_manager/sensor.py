@@ -48,7 +48,7 @@ import logging
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -136,6 +136,7 @@ from .const import (
     NG_STRATEGY_OPTIONS,
     OBJECTIVE_BOUNDARY_RULE,
     OWNERSHIP_OWNED,
+    PRICE_SENSOR_PRECISION,
     SENSOR_BATTERY_OWNER,
     SENSOR_BATTERY_PLANNED_POWER,
     SENSOR_BATTERY_RECOMMENDATION,
@@ -148,8 +149,10 @@ from .const import (
     SENSOR_ECONOMIC_VALUE,
     SENSOR_EXPECTED_LOAD_TODAY,
     SENSOR_EXPECTED_LOAD_TOMORROW,
+    SENSOR_EXPORT_PRICE,
     SENSOR_FORECAST_ERROR_WINDOW,
     SENSOR_FORECAST_ERROR_YESTERDAY,
+    SENSOR_IMPORT_PRICE,
     SENSOR_LAST_CAMPAIGN_RESULT,
     SENSOR_LEARNING_CONFIDENCE,
     SENSOR_LEARNING_DAYS,
@@ -1279,6 +1282,81 @@ def _lp_plan_series_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
         "step_minutes": None if view is None else round(view.step_h * 60.0),
         **_plan_meta(coordinator),
     }
+
+
+_PRICE_STEP = timedelta(minutes=15)
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+#: Columns of ``AlphaEmsCoordinator.priced_quarters``.
+_IMPORT_COL = 2
+_EXPORT_COL = 3
+
+
+def _price_rows(
+    coordinator: AlphaEmsCoordinator,
+) -> list[tuple[datetime, float | None, float | None, float | None]]:
+    """Return the priced quarters from the current one on, in start order (#551)."""
+    now = dt_util.utcnow().astimezone(UTC)
+    floor = now - (now - _EPOCH) % _PRICE_STEP
+    return [r for r in coordinator.priced_quarters() if r[0] >= floor]
+
+
+def _round_price(value: float | None) -> float | None:
+    return None if value is None else round(value, PRICE_SENSOR_PRECISION)
+
+
+def _price_value(coordinator: AlphaEmsCoordinator, column: int) -> float | None:
+    """Return the current quarter's all-in price; ``None`` (unknown) if not known."""
+    rows = _price_rows(coordinator)
+    if not rows:
+        return None
+    now = dt_util.utcnow().astimezone(UTC)
+    if rows[0][0] > now:
+        return None
+    return _round_price(rows[0][column])
+
+
+def _price_attributes(coordinator: AlphaEmsCoordinator, column: int) -> dict[str, Any]:
+    """Return ``known_until`` and ``prices`` for the current and future quarters."""
+    rows = _price_rows(coordinator)
+    known = [r[0] for r in rows if r[column] is not None]
+    if not known:
+        return {"known_until": None, "prices": None}
+    first = rows[0][0]
+    by_start = {r[0]: r[column] for r in rows}
+    count = int((known[-1] - first) / _PRICE_STEP) + 1
+    until = (known[-1] + _PRICE_STEP).isoformat()
+    return {
+        "known_until": until,
+        "prices": {
+            "start": first.isoformat(),
+            "step_minutes": 15,
+            "known_until": until,
+            "values": [
+                _round_price(by_start.get(first + _PRICE_STEP * k))
+                for k in range(count)
+            ],
+        },
+    }
+
+
+def _import_price_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    return _price_value(coordinator, _IMPORT_COL)
+
+
+def _export_price_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    return _price_value(coordinator, _EXPORT_COL)
+
+
+def _import_price_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    attrs = _price_attributes(coordinator, _IMPORT_COL)
+    rows = _price_rows(coordinator)
+    attrs["market_eur_kwh"] = _round_price(rows[0][1]) if rows else None
+    return attrs
+
+
+def _export_price_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    return _price_attributes(coordinator, _EXPORT_COL)
 
 
 def _dp_next_planned_action_attributes(
@@ -2582,6 +2660,26 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         unrecorded=True,
     ),
     AlphaEmsSensorDescription(
+        key=SENSOR_IMPORT_PRICE,
+        name="Import Price",
+        icon="mdi:transmission-tower-import",
+        # No MONETARY device class: it only accepts a bare currency unit, and
+        # this unit is currency per kWh (see ``native_unit_of_measurement``).
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=_import_price_value,
+        attributes_fn=_import_price_attributes,
+        unrecorded=True,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_EXPORT_PRICE,
+        name="Export Price",
+        icon="mdi:transmission-tower-export",
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=_export_price_value,
+        attributes_fn=_export_price_attributes,
+        unrecorded=True,
+    ),
+    AlphaEmsSensorDescription(
         key=SENSOR_CONTROL_STATE,
         name="Control State",
         icon="mdi:shield-check-outline",
@@ -2819,6 +2917,13 @@ class AlphaEmsSensor(CoordinatorEntity[AlphaEmsCoordinator], SensorEntity):
         return self.entity_description.value_fn(self.coordinator)
 
     @property
+    def native_unit_of_measurement(self) -> str | None:
+        """Return the unit; the price sensors use the HA currency per kWh (#551)."""
+        if self.entity_description.key in (SENSOR_IMPORT_PRICE, SENSOR_EXPORT_PRICE):
+            return f"{self.hass.config.currency}/kWh"
+        return super().native_unit_of_measurement
+
+    @property
     def last_reset(self) -> datetime | None:
         """Return the start of the accounting period, if the sensor has one."""
         fn = self.entity_description.last_reset_fn
@@ -2876,11 +2981,12 @@ class AlphaEmsSensor(CoordinatorEntity[AlphaEmsCoordinator], SensorEntity):
 #: Attribute names kept out of the recorder, for sensors with ``unrecorded=True``.
 #: Home Assistant reads ``_unrecorded_attributes`` per entity class, so the set
 #: is shared by every sensor that uses the subclass below.
-#: ``quarters``: the LP series (#530). ``today_accounting`` and ``plan``: the two
+#: ``quarters``: the LP series (#530). ``prices``: the price series (#551).
+#: ``today_accounting`` and ``plan``: the two
 #: largest nested blocks of ``economic_value`` (#531); both stay in the
 #: diagnostics download, and the flat ``realised_*`` projections stay recorded.
 UNRECORDED_ATTRIBUTES: frozenset[str] = frozenset(
-    {"quarters", "today_accounting", "plan"}
+    {"quarters", "today_accounting", "plan", "prices"}
 )
 
 

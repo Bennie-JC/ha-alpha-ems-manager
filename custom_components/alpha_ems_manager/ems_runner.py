@@ -66,6 +66,7 @@ from .const import (
     MIN_BOILER_VOLUME_L,
 )
 from .easee_write import EvWriteState, async_write_ev_limit
+from .ems.execution.capability import ActuatorCapability
 from .ems.execution.ev import EvIntent, ev_intent
 from .ems.execution.executability import PlanLimits
 from .ems.execution.steerability import NonSteerableStats, count_non_steerable
@@ -99,6 +100,7 @@ from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metri
 from .ems.insight.plan_execution import PlanExecutionTrace
 from .ems.insight.snapshot import build_snapshot
 from .ems.insight.start_advice import StartAdvice, best_start_window
+from .ems.optimizer.hold_rounding import round_to_hold
 from .ems.optimizer.result import PlanResult, solve_plan
 from .ems.planner.committed import (
     CommittedInputs,
@@ -2158,9 +2160,12 @@ class ShadowRunner:
         try:
             target = self.non_steerable_source
             if target is not None:
-                target.plan_limits = PlanLimits.from_specs(
+                capability = ActuatorCapability.from_specs(
                     problem.battery, problem.inverter, problem.max_export_kw
                 )
+                target.capability = capability
+                target.problem = problem
+                target.plan_limits = capability.plan_limits()
         except Exception:  # pragma: no cover - measurement must not affect the run
             _LOGGER.debug("plan limits for the shadow count failed", exc_info=True)
 
@@ -2479,6 +2484,12 @@ class LiveSelector:
         self.non_steerable: NonSteerableStats | None = None
         #: Limits for ``check_plan`` in the shadow count; ``None`` skips it.
         self.plan_limits: PlanLimits | None = None
+        #: Control-path limits and the problem of the last solve; both ``None``
+        #: until the shadow runner shares them (then no rounding happens).
+        self.capability: ActuatorCapability | None = None
+        self.problem: Any = None
+        #: (raw plan, rounded plan, reasons by step) of the last fresh solve.
+        self._held: tuple[PlanResult, PlanResult, dict[int, str]] | None = None
 
     def _own_mode(self, reason: str) -> None:
         """Hand the battery to the native AlphaESS mode for this cycle."""
@@ -2496,6 +2507,22 @@ class LiveSelector:
             )
         except Exception:  # pragma: no cover - measurement must not affect steering
             _LOGGER.debug("non-steerable measurement failed", exc_info=True)
+
+    def _hold_rounded(
+        self, outcome: PlannerOutcome, plan: PlanResult
+    ) -> tuple[PlanResult, dict[int, str]]:
+        """The plan with sub-minimum quarters rounded to hold, and the reasons.
+
+        Rounded once per fresh solve against that solve's problem; an idle
+        cycle reuses it. Without capability or problem the plan is unchanged.
+        """
+        if self._held is not None and self._held[0] is plan:
+            return self._held[1], self._held[2]
+        if outcome.status != "ok" or self.capability is None or self.problem is None:
+            return plan, {}
+        rounded, reasons = round_to_hold(plan, self.capability, self.problem)
+        self._held = (plan, rounded, reasons)
+        return rounded, reasons
 
     def _plan_source(
         self, outcome: PlannerOutcome | None, now: datetime
@@ -2604,10 +2631,15 @@ class LiveSelector:
                 # Never execute a plan that charges and discharges at once.
                 self._own_mode(simultaneous)
                 return ()
+            rounded, held = self._hold_rounded(outcome, outcome.plan)
+            quarter_rows = plan_to_quarter_rows(rounded, anchor, allow_grid_charging)
+            if held:
+                quarter_rows = tuple(
+                    replace(r, not_executable=held[st.step]) if st.step in held else r
+                    for st, r in zip(rounded.steps, quarter_rows, strict=True)
+                )
             rows, skipped = mark_modelled_rows(
-                _rows_from(
-                    now, plan_to_quarter_rows(outcome.plan, anchor, allow_grid_charging)
-                ),
+                _rows_from(now, quarter_rows),
                 guard.modelled_starts if guard is not None else frozenset(),
             )
             self.skipped_modelled_quarters = skipped

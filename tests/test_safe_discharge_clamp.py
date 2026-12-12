@@ -1047,8 +1047,9 @@ async def test_the_entity_count_and_the_economic_contract_are_untouched(
     # this test is about the clamp adding none, which the ``safety_limited``
     # assertion below is what actually proves.
     # 19 -> 20 with the minimum-SoC forecast sensor (#529), 20 -> 21 with the
-    # LP plan series sensor (#530).
-    assert len(CONTRACT) == 21
+    # LP plan series sensor (#530), 21 -> 23 with the import and export price
+    # sensors (#551).
+    assert len(CONTRACT) == 23
     assert "safety_limited" not in ECONOMIC_ATTRIBUTES
 
     economic = hass.states.get("sensor.alpha_ems_economic_action")
