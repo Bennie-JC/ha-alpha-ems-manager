@@ -541,6 +541,24 @@ See [Control and safety](control-and-safety.md).
 
 ---
 
+## Emergency reserve (optional)
+
+These nine sensors exist only when the emergency reserve is switched on in the options. With it off they are not created and the count above does not change. A sensor is unavailable (never 0) until the first reserve decision exists. No postcode, coordinates or API key appears in any attribute.
+
+| Name | Entity | Unit | Attributes |
+|---|---|---|---|
+| Emergency reserve | `sensor.alpha_ems_emergency_reserve_percent` | % | — |
+| Emergency reserve energy | `sensor.alpha_ems_emergency_reserve_kwh` | kWh | — |
+| Emergency backup duration | `sensor.alpha_ems_emergency_backup_hours` | h | — |
+| Emergency reserve reason | `sensor.alpha_ems_emergency_reserve_reason` | text | level, reason_code, window_start, window_end |
+| Emergency weather warnings | `sensor.alpha_ems_emergency_weather_warnings` | count | warnings (phenomenon, level, valid_from, valid_to) |
+| Emergency grid interruptions | `sensor.alpha_ems_emergency_interruptions` | count | interruptions (start, end, planned, source) |
+| Emergency reserve next change | `sensor.alpha_ems_emergency_next_change` | timestamp | next_percent |
+| Emergency reserve cost | `sensor.alpha_ems_emergency_reserve_cost` | EUR | — |
+| Emergency sources healthy | `sensor.alpha_ems_emergency_sources` | count | sources (status, fetched_at, age_s, detail) |
+
+---
+
 ## Migration and replacement table
 
 **Nothing is removed yet.** Every entity on this page still exists. Deprecated entities
