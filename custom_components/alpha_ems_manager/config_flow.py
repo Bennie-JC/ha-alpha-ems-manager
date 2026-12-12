@@ -110,6 +110,7 @@ from .const import (
     CONF_PRICE_RETENTION_DAYS,
     CONF_PV_CURTAIL_SUPPORTED,
     CONF_PV_POWER_ENTITY,
+    CONF_REGISTRY_REMOTE_UPDATE,
     CONF_SCHEDULE_CHARGE_START,
     CONF_SCHEDULE_CHARGE_STOP,
     CONF_SCHEDULE_DISCHARGE_START,
@@ -170,6 +171,7 @@ from .const import (
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_PV_CURTAIL_SUPPORTED,
+    DEFAULT_REGISTRY_REMOTE_UPDATE,
     DEFAULT_STEERING,
     DEFAULT_SUPPLIER_ID,
     DEFAULT_TARIFF_RULES_FROM,
@@ -841,6 +843,13 @@ def _economics_schema(
                     or None
                 },
             ): _choice_selector(sorted({p.contract_id for p in profiles})),
+            # Opt-in daily fetch of the public supplier registry (default off).
+            vol.Required(
+                CONF_REGISTRY_REMOTE_UPDATE,
+                default=current(
+                    CONF_REGISTRY_REMOTE_UPDATE, DEFAULT_REGISTRY_REMOTE_UPDATE
+                ),
+            ): selector.BooleanSelector(),
             # Own price source (default off; nothing reads these yet).
             vol.Required(
                 CONF_OWN_PRICE_SOURCE_ENABLED,

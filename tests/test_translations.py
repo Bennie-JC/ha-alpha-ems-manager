@@ -195,6 +195,8 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         # Opt-in supplier selection (empty means off).
         "supplier_id",
         "contract_id",
+        # Opt-in daily registry fetch (default off).
+        "registry_remote_update",
         # Own price source (default off, inert until wired).
         "own_price_source_enabled",
         "own_price_source_order",
