@@ -26,9 +26,15 @@ Three claims here, and they are separable:
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import timedelta
+from datetime import date, timedelta
 
+from homeassistant.util import dt as dt_util
+
+from custom_components.alpha_ems_manager.const import PRICE_BASIS_STORED_SNAPSHOT
+from custom_components.alpha_ems_manager.ems.prices.quarters import market_day_quarters
+from custom_components.alpha_ems_manager.ems.prices.types import PriceDay
 from custom_components.alpha_ems_manager.history_store import month_key
+from custom_components.alpha_ems_manager.storage import index_for_start_utc
 
 from .test_beta42_battery_return import TODAY, _sealed, invested  # noqa: F401
 from .test_beta42_day_finalisation import _complete_day, sealable  # noqa: F401
@@ -270,3 +276,77 @@ async def test_the_price_basis_is_recomputed_when_a_retained_day_seals(
         "sealing a retained day must invalidate the basis cache"
     )
     assert before is not None
+
+
+# ===========================================================================
+# holes are filled from the persisted price store
+# ===========================================================================
+
+
+class _FakeStore:
+    """Read-only stand-in for the price store: only ``get_day`` is used."""
+
+    def __init__(self, prices: dict[date, PriceDay]) -> None:
+        self._prices = prices
+
+    def get_day(self, day: date) -> PriceDay | None:
+        return self._prices.get(day)
+
+    async def async_flush(self) -> None:
+        """Called by the entry unload; nothing to write."""
+
+
+def _store_day(day: date, skip: set[int], price: float = 0.321) -> PriceDay:
+    quarters = market_day_quarters(day)
+    tz = dt_util.get_default_time_zone()
+    points = tuple(
+        (start, price)
+        for start in quarters
+        if index_for_start_utc(day, start, tz) not in skip
+    )
+    return PriceDay(day=day, source="invented", prices=points, complete=not skip)
+
+
+def _hole_snapshot(coordinator, day: date, index: int) -> float:
+    """Punch a hole in the day's snapshot; return the value that was there."""
+    snapshot = coordinator.history.latest_price_snapshot(day)
+    holed = replace(
+        snapshot,
+        import_price=tuple(
+            None if i == index else v for i, v in enumerate(snapshot.import_price)
+        ),
+    )
+    partition = coordinator.history._partitions[month_key(day)]
+    partition.price_snapshots[day] = [holed]
+    return snapshot.import_price[index]
+
+
+async def test_a_hole_is_filled_from_a_complete_store_day_and_seals(
+    sealable,  # noqa: F811
+) -> None:
+    """A gap in the snapshot is read from the persisted store, so the day seals."""
+    coordinator, _plan, yesterday, today = sealable
+    _hole_snapshot(coordinator, yesterday, 12)
+    assert coordinator.day_finalizable(yesterday, today) == (False, "price_hole")
+
+    coordinator.price_store = _FakeStore({yesterday: _store_day(yesterday, set())})
+
+    assert coordinator.day_finalizable(yesterday, today) == (True, "finalizable")
+    buy, sell, basis = coordinator._prices_for_day(yesterday, 96)
+    assert buy[12] == 0.321
+    assert sell[12] != 0.321  # the snapshot priced sell, so it is not overwritten
+    # Only the gap is filled: the snapshot's own values are never overwritten, and
+    # the basis label stays the day's published one.
+    assert buy[11] != 0.321
+    assert basis == PRICE_BASIS_STORED_SNAPSHOT
+
+
+async def test_a_hole_in_both_snapshot_and_store_is_still_refused(
+    sealable,  # noqa: F811
+) -> None:
+    """The store only helps where it has the quarter."""
+    coordinator, _plan, yesterday, today = sealable
+    _hole_snapshot(coordinator, yesterday, 12)
+    coordinator.price_store = _FakeStore({yesterday: _store_day(yesterday, {12})})
+
+    assert coordinator.day_finalizable(yesterday, today) == (False, "price_hole")
