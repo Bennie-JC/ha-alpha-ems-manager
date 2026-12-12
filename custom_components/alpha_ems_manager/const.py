@@ -1343,6 +1343,10 @@ CONTROL_CUTOFF_MAX_PERCENT: Final = 100
 #: the direction that would permit a marginally deeper discharge. One extra
 #: percent is added to compensate, which is provably sufficient because the
 #: worst-case truncation loss is smaller than one percent.
+#:
+#: **Scale uncertainty:** external sources give 0.4 %/bit (250 = 100 %), not
+#: 0.392. Not verified against the official PDF or the Open API; 0.392 is kept
+#: on purpose. See ``docs/ems-ng/ALPHAESS_DISPATCH.md``.
 CONTROL_CUTOFF_PERCENT_PER_BIT: Final = 0.392
 
 #: Decimal places a commanded power is reported and written with.

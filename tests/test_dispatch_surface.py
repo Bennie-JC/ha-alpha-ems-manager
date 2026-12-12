@@ -641,3 +641,37 @@ def test_dry_run_is_off_by_default() -> None:
 
     assert DEFAULT_DRY_RUN is False
     assert coord_mod.SourceConfig.__dataclass_fields__["dry_run"].default is False
+
+
+def test_dispatch_mode_map_covers_exactly_the_documented_modes() -> None:
+    from custom_components.alpha_ems_manager.alphaess_device import (
+        DISPATCH_MODE_MAP,
+        DISPATCH_STATUS_PARTLY_CONFIRMED,
+        DISPATCH_STATUS_UNCONFIRMED,
+    )
+
+    assert set(DISPATCH_MODE_MAP) == {1, 2, 3, 4, 5, 6, 7, 19}
+    for mode, info in DISPATCH_MODE_MAP.items():
+        assert info.mode == mode
+        assert info.status in {
+            DISPATCH_STATUS_PARTLY_CONFIRMED,
+            DISPATCH_STATUS_UNCONFIRMED,
+        }
+    partly = {
+        m
+        for m, i in DISPATCH_MODE_MAP.items()
+        if i.status == DISPATCH_STATUS_PARTLY_CONFIRMED
+    }
+    assert partly == {1, 2, 3}
+    for mode, label in DISPATCH_MODE_LABELS.items():
+        assert DISPATCH_MODE_MAP[mode].label == label
+
+
+def test_dispatch_mode_map_changes_no_behaviour() -> None:
+    from custom_components.alpha_ems_manager.const import (
+        CONTROL_CUTOFF_PERCENT_PER_BIT,
+    )
+
+    assert frozenset({2}) == CONTROL_EXECUTABLE_DISPATCH_MODES
+    assert set(DISPATCH_MODE_LABELS) == {2, 6, 7}
+    assert CONTROL_CUTOFF_PERCENT_PER_BIT == 0.392
