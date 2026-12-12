@@ -436,3 +436,67 @@ async def test_corrupt_bundled_does_not_raise_and_resolves_none(
     with pytest.raises(OSError, match="not loaded"):
         await registry_notice.async_load_registry(hass)
     assert "unreadable" in caplog.text
+
+
+# --- tariff_registry_invalid issue and diagnostics block -------------------------
+
+
+def _with_state(source, reason):
+    from custom_components.alpha_ems_manager.ems.tariffs.registry import RegistryState
+
+    return patch.object(
+        registry_notice, "_STATE", RegistryState(source=source, reason=reason)
+    )
+
+
+def test_bad_override_raises_one_invalid_issue(spies):
+    create, _delete = spies
+    coord = _coord(_cfg(supplier_id="", contract_id=""))
+    with _with_state("bundled", "override_invalid"):
+        sync_registry_issue(coord)
+        sync_registry_issue(coord)
+        health = registry_notice.registry_health(coord.config, date(2027, 7, 1))
+    assert create.call_count == 1
+    args, kwargs = create.call_args
+    assert args[1:] == (DOMAIN, "tariff_registry_invalid")
+    assert kwargs["translation_key"] == "tariff_registry_invalid"
+    assert kwargs["translation_placeholders"] == {"reason": "override_invalid"}
+    assert health == {
+        "source": "bundled",
+        "valid": False,
+        "expired": False,
+        "reason": "override_invalid",
+    }
+
+
+def test_valid_registry_deletes_the_invalid_issue(spies):
+    create, delete = spies
+    coord = _coord(_cfg(supplier_id="", contract_id=""))
+    with _with_state("none", "bundled_unreadable"):
+        sync_registry_issue(coord)
+    with _with_state("override", None):
+        sync_registry_issue(coord)
+        sync_registry_issue(coord)
+        assert registry_notice.registry_health(coord.config, date(2027, 7, 1))["valid"]
+    assert create.call_count == 1
+    assert delete.call_count == 1
+
+
+def test_missing_override_file_is_not_an_error(spies):
+    create, delete = spies
+    coord = _coord(_cfg(supplier_id="", contract_id=""))
+    with _with_state("bundled", "override_missing"):
+        sync_registry_issue(coord)
+    create.assert_not_called()
+    delete.assert_not_called()
+
+
+def test_health_reports_expired_profile_without_contents(at):
+    at(date(2027, 7, 1), _registry(v2=True))
+    with (
+        _with_state("bundled", None),
+        patch.object(registry_notice, "_BUNDLED", _registry(v2=True)),
+    ):
+        health = registry_notice.registry_health(_cfg(), date(2027, 7, 1))
+    assert set(health) == {"source", "valid", "expired", "reason"}
+    assert health["expired"] is True and health["valid"] is True

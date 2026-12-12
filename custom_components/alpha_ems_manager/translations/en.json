@@ -565,6 +565,10 @@
       "title": "Supplier profile needs confirmation",
       "description": "The tariff profile of {supplier} changed or has an unconfirmed component ({reasons}). Prices keep using the last confirmed profile. Open the integration options, go to the economics page and confirm the supplier terms to apply the new profile."
     },
+    "tariff_registry_invalid": {
+      "title": "Supplier registry is not the intended one",
+      "description": "The local registry override is invalid or the bundled supplier registry is unreadable (reason code: {reason}). Alpha EMS keeps using the bundled registry when it can, otherwise no supplier profile applies. Fix or remove the override file, or reinstall the integration."
+    },
     "registry_update_available": {
       "title": "Supplier registry update available",
       "description": "A validated update of the supplier registry (version {version}) was downloaded and stored. Nothing is applied yet. Open the integration options, go to the economics page and confirm the supplier terms."
