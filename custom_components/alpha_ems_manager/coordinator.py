@@ -144,6 +144,7 @@ from .const import (
     CONF_BATTERY_SOC_ENTITY,
     CONF_BATTERY_SUBSIDY_EUR,
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+    CONF_CONTRACT_ID,
     CONF_CONTROL_EXECUTION_ENABLED,
     CONF_CONTROL_EXPORT_MARGIN_PERCENT,
     CONF_DAILY_HOUSE_LOAD_ENTITY,
@@ -177,8 +178,10 @@ from .const import (
     CONF_SELECTED_SOLCAST_SITE_IDS,
     CONF_SOLCAST_ENTRY_ID,
     CONF_STEERING,
+    CONF_SUPPLIER_ID,
     CONF_TARIFF_RULES_FROM,
     CONF_USE_PV_FORECAST,
+    CONF_USER_TERMS,
     CONTROL_EXECUTABLE_ACTIONS,
     CONTROL_EXECUTION_AVAILABLE,
     CONTROL_HORIZON_MINUTES,
@@ -1018,6 +1021,10 @@ class SourceConfig:
     export_floor_eur_kwh: float | None = None
     feed_in_fee_eur_kwh: float | None = None
     energy_tax_table: str = ""
+    #: Opt-in supplier profile (empty ``supplier_id`` = off) and the user's terms.
+    supplier_id: str = ""
+    contract_id: str = ""
+    user_terms: dict[str, Any] | None = None
     #: Site export limit in kW at the meter; ``None`` means no limit.
     max_export_kw: float | None = None
     #: Own price source (default off; read-only plumbing, no consumer yet).
@@ -1132,6 +1139,13 @@ class SourceConfig:
             export_floor_eur_kwh=_optional_number(value(CONF_EXPORT_FLOOR_EUR_KWH)),
             feed_in_fee_eur_kwh=_optional_number(value(CONF_FEED_IN_FEE_EUR_KWH)),
             energy_tax_table=str(value(CONF_ENERGY_TAX_TABLE) or ""),
+            supplier_id=str(value(CONF_SUPPLIER_ID) or ""),
+            contract_id=str(value(CONF_CONTRACT_ID) or ""),
+            user_terms=(
+                dict(value(CONF_USER_TERMS))
+                if isinstance(value(CONF_USER_TERMS), dict)
+                else None
+            ),
             max_export_kw=export_limit,
             own_price_source_enabled=bool(
                 value(CONF_OWN_PRICE_SOURCE_ENABLED, DEFAULT_OWN_PRICE_SOURCE_ENABLED)

@@ -529,8 +529,28 @@ def _day_values(forecast: Any) -> list[float | None] | None:
 
 
 def _tariff_options(cfg: Any) -> TariffOptions | None:
-    """The tariff options of the config, ``None`` when not configured."""
-    return options_from_config(cfg)
+    """The tariff options of the config, ``None`` when not configured.
+
+    Opt-in: with no ``supplier_id`` this is the plain option path. With a
+    supplier whose profile resolves, the profile's terms replace the default
+    margin and export adjustment; the energy tax stays the user's own option and
+    is applied once by the shared price builder.
+    """
+    base = options_from_config(cfg)
+    if base is None or not getattr(cfg, "supplier_id", ""):
+        return base
+    from .ems_runtime.registry_notice import (
+        profile_terms_excl_vat,
+        resolve_supplier,
+    )
+
+    resolution = resolve_supplier(cfg)
+    if resolution is None or resolution.profile is None:
+        return base
+    margin, adjustment = profile_terms_excl_vat(resolution.profile)
+    return replace(
+        base, purchase_margin_eur_kwh=margin, export_adjustment_eur_kwh=adjustment
+    )
 
 
 def _extend_prices(
@@ -1329,6 +1349,9 @@ class ShadowRunner:
         from .ems_runtime.weather_notice import sync_weather_issue
 
         sync_weather_issue(coordinator)
+        from .ems_runtime.registry_notice import sync_registry_issue
+
+        sync_registry_issue(coordinator)
         source = sources.get("load")
         if source != self.load_source:
             _LOGGER.info("EMS shadow load series source: %s", source)
