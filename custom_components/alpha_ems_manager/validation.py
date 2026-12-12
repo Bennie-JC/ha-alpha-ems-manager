@@ -13,6 +13,9 @@ would be worse than refusing the selection.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 from homeassistant.const import PERCENTAGE, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 
@@ -24,6 +27,53 @@ ERROR_INVALID_POWER = "invalid_power_entity"
 ERROR_INVALID_ENERGY = "invalid_energy_entity"
 ERROR_INVALID_PERCENTAGE = "invalid_percentage_entity"
 ERROR_NOT_NUMERIC = "entity_not_numeric"
+
+
+#: Result of :func:`classify_sensor`.
+SENSOR_POWER = "power"
+SENSOR_CUMULATIVE_ENERGY = "cumulative_energy"
+SENSOR_UNKNOWN = "unknown"
+
+_CUMULATIVE_STATE_CLASSES = frozenset({"total", "total_increasing"})
+
+
+def classify_sensor(
+    unit: str | None, device_class: str | None, state_class: str | None
+) -> str:
+    """Classify a sensor as ``power``, ``cumulative_energy`` or ``unknown``.
+
+    A cumulative counter wins over everything else: an entity that is an energy
+    unit, an ``energy`` device class or a ``total`` / ``total_increasing`` state
+    class is never accepted as a power reading, whatever its unit says.
+    """
+    if (
+        state_class in _CUMULATIVE_STATE_CLASSES
+        or device_class == "energy"
+        or is_energy_unit(unit)
+    ):
+        return SENSOR_CUMULATIVE_ENERGY
+    if is_power_unit(unit):
+        return SENSOR_POWER
+    return SENSOR_UNKNOWN
+
+
+def classify_state_attributes(attributes: Mapping[str, Any] | None) -> str:
+    """Classify a state from its ``unit_of_measurement`` / class attributes."""
+    attrs = attributes or {}
+    return classify_sensor(
+        attrs.get("unit_of_measurement"),
+        attrs.get("device_class"),
+        attrs.get("state_class"),
+    )
+
+
+def is_power_sensor(hass: HomeAssistant, entity_id: str) -> bool:
+    """Return whether ``entity_id`` exists and classifies as a power sensor."""
+    state = hass.states.get(entity_id)
+    return (
+        state is not None
+        and classify_state_attributes(state.attributes) == SENSOR_POWER
+    )
 
 
 def _unit_of(hass: HomeAssistant, entity_id: str) -> tuple[bool, str | None, str]:

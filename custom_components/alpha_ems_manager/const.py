@@ -681,6 +681,10 @@ CONF_EV_POWER_ENTITY: Final = "ev_power_entity"
 CONF_DEVICE_ROLES: Final = "device_roles"
 #: Allowed device roles, in display order.
 DEVICE_ROLES: Final = ("base", "airco", "boiler", "ev", "deferrable", "ignore")
+#: Power entity per energy device (dict[str, str]): ``{stat_consumption: power
+#: entity id}``, written from the dashboard's rate sensor when the energy page
+#: is saved. Not a form field. Roles stay keyed by the consumption statistic.
+CONF_DEVICE_POWER_ENTITIES: Final = "device_power_entities"
 #: Static boolean on the energy options page. Off by default; when on, the grid,
 #: PV and battery sensors of the energy dashboard fill the *empty* source keys.
 CONF_ENERGY_PREFILL_SOURCES: Final = "energy_prefill_sources"
