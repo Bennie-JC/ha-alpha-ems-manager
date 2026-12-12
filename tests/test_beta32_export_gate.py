@@ -17,7 +17,10 @@ from __future__ import annotations
 import pytest
 
 from custom_components.alpha_ems_manager.const import ADAPT_PROTECTION_CEILING
-from custom_components.alpha_ems_manager.economic import (survival_curves, upper_net_demand_curve)
+from custom_components.alpha_ems_manager.economic import (
+    survival_curves,
+    upper_net_demand_curve,
+)
 from custom_components.alpha_ems_manager.economic_snapshot import (
     ForecastRisk,
     IntervalPrice,

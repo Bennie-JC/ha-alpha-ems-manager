@@ -12,7 +12,13 @@ from dataclasses import dataclass
 from typing import Any
 
 from custom_components.alpha_ems_manager.battery import build_limits
-from custom_components.alpha_ems_manager.economic import (build_horizon, build_outcome, build_physics_table, edge_creditable_energy_kwh, select_bucket_kwh)
+from custom_components.alpha_ems_manager.economic import (
+    build_horizon,
+    build_outcome,
+    build_physics_table,
+    edge_creditable_energy_kwh,
+    select_bucket_kwh,
+)
 from custom_components.alpha_ems_manager.economic_snapshot import (
     IntervalPrice,
     actionable_intervals,

@@ -31,7 +31,14 @@ from custom_components.alpha_ems_manager.const import (
     ECONOMIC_ACTION_CHARGE,
     TERMINAL_WINDOW_CLOCK_MATCHED,
 )
-from custom_components.alpha_ems_manager.economic import (build_horizon, build_outcome, build_physics_table, edge_creditable_energy_kwh, post_horizon_window, select_bucket_kwh)
+from custom_components.alpha_ems_manager.economic import (
+    build_horizon,
+    build_outcome,
+    build_physics_table,
+    edge_creditable_energy_kwh,
+    post_horizon_window,
+    select_bucket_kwh,
+)
 from custom_components.alpha_ems_manager.economic_snapshot import (
     IntervalPrice,
     TerminalValue,

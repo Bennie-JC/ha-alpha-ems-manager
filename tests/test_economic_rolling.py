@@ -67,7 +67,7 @@ from custom_components.alpha_ems_manager.const import (
     ECONOMIC_ACTION_DISCHARGE,
     ECONOMIC_ACTION_EXPORT,
 )
-from custom_components.alpha_ems_manager.economic import (solve)
+from custom_components.alpha_ems_manager.economic import solve
 from custom_components.alpha_ems_manager.economic_snapshot import IntervalPrice
 from custom_components.alpha_ems_manager.simulation import IntervalDemand
 

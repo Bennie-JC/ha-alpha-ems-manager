@@ -36,7 +36,10 @@ from custom_components.alpha_ems_manager.const import (
     QUARTER_NOT_EXECUTABLE_BELOW_CONTROLLABLE,
     QUARTER_NOT_EXECUTABLE_SUB_RESOLUTION,
 )
-from custom_components.alpha_ems_manager.economic import (ECONOMIC_DIRECTION_CHARGE, ECONOMIC_DIRECTION_DISCHARGE)
+from custom_components.alpha_ems_manager.economic import (
+    ECONOMIC_DIRECTION_CHARGE,
+    ECONOMIC_DIRECTION_DISCHARGE,
+)
 from custom_components.alpha_ems_manager.economic_snapshot import (
     EconomicInterval,
     EconomicRun,

@@ -35,7 +35,14 @@ from custom_components.alpha_ems_manager.const import (
     BUY_REASON_REACHABILITY,
     BUY_REASON_UNCERTAINTY,
 )
-from custom_components.alpha_ems_manager.economic import (ECONOMIC_DIRECTION_CHARGE, build_horizon, build_outcome, build_physics_table, edge_creditable_energy_kwh, select_bucket_kwh)
+from custom_components.alpha_ems_manager.economic import (
+    ECONOMIC_DIRECTION_CHARGE,
+    build_horizon,
+    build_outcome,
+    build_physics_table,
+    edge_creditable_energy_kwh,
+    select_bucket_kwh,
+)
 from custom_components.alpha_ems_manager.economic_snapshot import (
     IntervalPrice,
     actionable_intervals,

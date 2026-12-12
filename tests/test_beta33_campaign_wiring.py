@@ -31,7 +31,7 @@ from custom_components.alpha_ems_manager.const import (
     ECONOMIC_DIRECTION_DISCHARGE,
     EXECUTION_INTENT_NET_EXPORT,
 )
-from custom_components.alpha_ems_manager.economic import (campaign_identity)
+from custom_components.alpha_ems_manager.economic import campaign_identity
 from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
 from custom_components.alpha_ems_manager.ems.planner.fallback import FallbackChain
 from custom_components.alpha_ems_manager.ems_runner import lp_campaign_id

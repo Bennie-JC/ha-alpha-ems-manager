@@ -502,7 +502,10 @@ def test_a_lower_charge_power_limit_widens_the_purchase() -> None:
     physics rather than by the objective.
     """
     from custom_components.alpha_ems_manager.battery import build_limits
-    from custom_components.alpha_ems_manager.economic import (build_physics_table, select_bucket_kwh)
+    from custom_components.alpha_ems_manager.economic import (
+        build_physics_table,
+        select_bucket_kwh,
+    )
 
     def peak_for(max_charge_kw: float) -> float:
         limits, missing = build_limits(

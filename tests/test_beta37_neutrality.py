@@ -24,7 +24,7 @@ import pathlib
 
 import pytest
 
-from custom_components.alpha_ems_manager.economic import (build_outcome, hold_cost)
+from custom_components.alpha_ems_manager.economic import build_outcome, hold_cost
 from custom_components.alpha_ems_manager.economic_snapshot import economic_value_summary
 
 from .beta34_shape import solve_at

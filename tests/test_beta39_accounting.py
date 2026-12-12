@@ -57,7 +57,7 @@ from custom_components.alpha_ems_manager.const import (
     STORAGE_MINOR_VERSION,
     STORAGE_VERSION,
 )
-from custom_components.alpha_ems_manager.economic import (day_block_for)
+from custom_components.alpha_ems_manager.economic import day_block_for
 from custom_components.alpha_ems_manager.realized import (
     RealizedWindow,
     day_accounting,

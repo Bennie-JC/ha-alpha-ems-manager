@@ -41,7 +41,7 @@ from custom_components.alpha_ems_manager.const import (
     UNCERTAINTY_BINDING_CAP,
     UNCERTAINTY_CAP_FRACTION,
 )
-from custom_components.alpha_ems_manager.economic import (edge_creditable_energy_kwh)
+from custom_components.alpha_ems_manager.economic import edge_creditable_energy_kwh
 from custom_components.alpha_ems_manager.economic_snapshot import (
     IntervalPrice,
     actionable_intervals,

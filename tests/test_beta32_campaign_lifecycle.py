@@ -53,7 +53,7 @@ from custom_components.alpha_ems_manager.const import (
     OUTCOME_PARTIAL,
     OUTCOME_SUCCESS,
 )
-from custom_components.alpha_ems_manager.economic import (campaign_identity)
+from custom_components.alpha_ems_manager.economic import campaign_identity
 
 NOW = datetime(2026, 8, 28, 17, 30, tzinfo=UTC)
 QUARTER = timedelta(minutes=15)

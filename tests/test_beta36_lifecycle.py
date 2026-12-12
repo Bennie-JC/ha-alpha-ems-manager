@@ -45,7 +45,7 @@ from custom_components.alpha_ems_manager.const import (
     MIN_EXECUTABLE_QUARTER_KWH,
     OWNERSHIP_OWNED,
 )
-from custom_components.alpha_ems_manager.economic import (campaign_identity)
+from custom_components.alpha_ems_manager.economic import campaign_identity
 from custom_components.alpha_ems_manager.execution import (
     CARRY_REFUSED_ADMISSION_ABANDONED,
     admit,

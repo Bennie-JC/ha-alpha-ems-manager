@@ -49,7 +49,7 @@ from custom_components.alpha_ems_manager.const import (
     MAX_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     MIN_GRID_CHARGE_MARGIN_EUR_PER_KWH,
 )
-from custom_components.alpha_ems_manager.economic import (solve)
+from custom_components.alpha_ems_manager.economic import solve
 from custom_components.alpha_ems_manager.economic_snapshot import IntervalPrice
 from custom_components.alpha_ems_manager.simulation import IntervalDemand
 

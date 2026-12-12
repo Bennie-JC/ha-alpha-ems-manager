@@ -41,7 +41,12 @@ from custom_components.alpha_ems_manager.const import (
     ECONOMIC_BUCKET_RULE_CONSTANT,
     ECONOMIC_BUCKET_STATE_BUDGET,
 )
-from custom_components.alpha_ems_manager.economic import (PhysicsTable, build_physics_table, select_bucket_kwh, solve)
+from custom_components.alpha_ems_manager.economic import (
+    PhysicsTable,
+    build_physics_table,
+    select_bucket_kwh,
+    solve,
+)
 from custom_components.alpha_ems_manager.economic_snapshot import IntervalPrice
 from custom_components.alpha_ems_manager.simulation import IntervalDemand
 

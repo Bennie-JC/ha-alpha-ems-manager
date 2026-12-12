@@ -47,7 +47,11 @@ from custom_components.alpha_ems_manager.const import (
     PROJECTION_UNAVAILABLE_NO_PLAN,
 )
 from custom_components.alpha_ems_manager.coordinator import plan_projection
-from custom_components.alpha_ems_manager.economic import (floor_reached_index, interval_end_energy_dc_kwh, start_energy_at_index)
+from custom_components.alpha_ems_manager.economic import (
+    floor_reached_index,
+    interval_end_energy_dc_kwh,
+    start_energy_at_index,
+)
 from custom_components.alpha_ems_manager.economic_snapshot import EconomicInterval
 from custom_components.alpha_ems_manager.ems_plan_view import iso_utc
 
