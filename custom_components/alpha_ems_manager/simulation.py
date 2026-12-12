@@ -55,6 +55,7 @@ from .battery import (
     IntervalOutcome,
     advance,
     apply_request,
+    reserve_with_floor_at_least,
     split_grid_energy,
 )
 from .const import (
@@ -767,12 +768,7 @@ def simulate_commands(
     reserve = state.reserve
     if cutoff is not None:
         limits = replace(limits, max_soc_percent=min(limits.max_soc_percent, cutoff))
-        floor = max(reserve.configured_min_soc_percent, float(cutoff))
-        reserve = replace(
-            reserve,
-            configured_min_soc_percent=floor,
-            effective_min_soc_percent=max(reserve.effective_min_soc_percent, floor),
-        )
+        reserve = reserve_with_floor_at_least(reserve, float(cutoff))
     current = BatteryState(energy_kwh=state.energy_kwh, limits=limits, reserve=reserve)
 
     prev_kw = 0.0

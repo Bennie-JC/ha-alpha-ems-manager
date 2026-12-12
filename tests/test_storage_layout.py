@@ -130,3 +130,15 @@ def test_ledger_rows_of_one_week_are_summed() -> None:
         "lp": {"2026-W05": [1.5, 3.0]},
         "baseline": {},
     }
+
+
+def test_convert_runtime_keeps_cursor_and_sections() -> None:
+    from custom_components.alpha_ems_manager.storage_layout import convert_runtime
+
+    learning = {"days": {}, "balance": {"n": 2}, "execution": {"record": {"a": 1}}}
+    ledger = {"last_slot_start": {"lp": "2026-01-01T00:00:00+00:00", "x": "bad"}}
+    assert convert_runtime(learning, ledger) == {
+        "balance": {"n": 2},
+        "execution": {"record": {"a": 1}},
+        "cursor": {"lp": "2026-01-01T00:00:00+00:00"},
+    }

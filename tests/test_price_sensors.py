@@ -19,11 +19,8 @@ import pytest
 
 from custom_components.alpha_ems_manager import sensor as sensor_module
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+from custom_components.alpha_ems_manager.ems.prices.types import PriceDay
 from custom_components.alpha_ems_manager.ems_runner import _tariff_prices
-from custom_components.alpha_ems_manager.price_forecast import (
-    PriceForecast,
-    PriceInterval,
-)
 from custom_components.alpha_ems_manager.sensor import (
     SENSORS,
     UNRECORDED_ATTRIBUTES,
@@ -54,18 +51,17 @@ IMPORT_LITERALS = (
 EXPORT_LITERALS = (0.0982, 0.0782, 0.0482, 0.0182, -0.0018, -0.0318, 0.1182, 0.1982)
 
 
-def interval(i: int, market: float | None) -> PriceInterval:
-    start = FIRST + STEP * i
-    return PriceInterval(
-        index=i,
-        start_utc=start,
-        end_utc=start + STEP,
-        source_resolution_minutes=15,
-        source_day=start.date(),
-        market_price_eur_kwh=market,
-        import_price_eur_kwh=None if market is None else 9.0,  # finished: ignored
-        export_price_eur_kwh=None if market is None else 9.0,
-    )
+class FakeStore:
+    """The two reads of the own price store that the accessor uses."""
+
+    def __init__(self, days: dict[date, PriceDay]) -> None:
+        self._days = days
+
+    def days(self) -> list[date]:
+        return sorted(self._days)
+
+    def get_day(self, day: date) -> PriceDay | None:
+        return self._days.get(day)
 
 
 def make_config(fee: float = 0.02) -> SimpleNamespace:
@@ -76,17 +72,28 @@ def make_config(fee: float = 0.02) -> SimpleNamespace:
     )
 
 
-def make_coordinator(
-    market=MARKET, config=None, with_forecast: bool = True
-) -> MagicMock:
-    """A coordinator whose ``priced_quarters`` is the real method."""
-    forecasts = {}
-    if with_forecast:
-        intervals = tuple(interval(i, m) for i, m in enumerate(market))
-        forecasts = {
-            date(2030, 1, 10): PriceForecast(tz_key="UTC", intervals=intervals)
-        }
-    state = SimpleNamespace(price_forecasts=forecasts, config=config or make_config())
+def make_store(market=MARKET) -> FakeStore:
+    """One invented market day holding the given quarters from FIRST on.
+
+    A ``None`` market price is a missing quarter: the store simply has no entry.
+    """
+    prices = tuple((FIRST + STEP * i, m) for i, m in enumerate(market) if m is not None)
+    day = PriceDay(
+        day=date(2030, 1, 10), source="invented", prices=prices, complete=False
+    )
+    return FakeStore({day.day: day})
+
+
+def make_coordinator(market=MARKET, config=None, own_source: bool = True) -> MagicMock:
+    """A coordinator whose ``priced_quarters`` is the real method.
+
+    ``own_source=False`` is the state with ``own_price_source_enabled`` off: the
+    coordinator then has no price store at all.
+    """
+    state = SimpleNamespace(
+        price_store=make_store(market) if own_source else None,
+        config=config or make_config(),
+    )
     coord = MagicMock(spec=AlphaEmsCoordinator)
     coord.priced_quarters.side_effect = lambda: AlphaEmsCoordinator.priced_quarters(
         state
@@ -149,7 +156,7 @@ def test_prices_cover_every_quarter_up_to_known_until():
 
 
 def test_known_until_is_the_end_of_the_last_known_quarter_not_the_hole():
-    coord = make_coordinator(market=(*MARKET, None))
+    coord = make_coordinator(market=(*MARKET, None, None))
     imp = attrs_of("import_price", coord)
     assert imp["known_until"] == (FIRST + STEP * 8).isoformat()
     assert len(imp["prices"]["values"]) == 8
@@ -166,11 +173,14 @@ def test_an_unknown_current_quarter_is_unknown_not_zero():
     coord = make_coordinator(market=(None, 0.10))
     assert state_of("import_price", coord) is None
     assert state_of("export_price", coord) is None
-    assert attrs_of("import_price", coord)["prices"]["values"][0] is None
+    # the series starts at the first stored quarter, not at the missing one
+    assert (
+        attrs_of("import_price", coord)["prices"]["start"] == (FIRST + STEP).isoformat()
+    )
 
 
-def test_without_prices_everything_is_unknown():
-    coord = make_coordinator(with_forecast=False)
+def test_own_source_off_everything_is_unknown_never_zero():
+    coord = make_coordinator(own_source=False)
     assert state_of("import_price", coord) is None
     assert attrs_of("export_price", coord) == {"known_until": None, "prices": None}
     assert attrs_of("import_price", coord)["market_eur_kwh"] is None
@@ -234,3 +244,15 @@ def test_one_fee_change_moves_sensor_and_optimizer_by_the_same_amount():
         assert sensor_exp[i] == pytest.approx(more_exp[i])
         assert sensor_imp[i] == pytest.approx(IMPORT_LITERALS[i])
         assert more_imp[i] == pytest.approx(base_imp[i])
+
+
+def test_no_tariff_options_means_unknown_not_a_market_price():
+    coord = make_coordinator(config=SimpleNamespace(tariff_rules_from=""))
+    assert state_of("import_price", coord) is None
+    assert state_of("export_price", coord) is None
+    assert attrs_of("import_price", coord)["prices"] is None
+
+
+def test_an_empty_store_is_unknown():
+    coord = make_coordinator(market=())
+    assert state_of("import_price", coord) is None

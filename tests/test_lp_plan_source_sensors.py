@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -229,6 +229,219 @@ def test_minimum_soc_forecast_is_unknown_without_a_projection():
     assert sensor_module._minimum_soc_forecast_value(coord) is None
 
 
+def _economic_value_coord(*, lp: bool, net):
+    coord = fake_coordinator(
+        source="lp" if lp else "dp", view=make_view() if lp else None
+    )
+    coord.insight = SimpleNamespace(net_today=net)
+    coord.economic_value.return_value = {
+        "available": True,
+        "state": 0.5,
+        "today_accounting": {
+            "realised_self_consumption_value_eur": 7.0,
+            "realised_export_value_eur": 6.0,
+            "realised_load_shifting_value_eur": 5.0,
+            "realised_energy_value_eur": 4.0,
+            "decomposition_unavailable_reason": None,
+        },
+    }
+    return coord
+
+
+def test_economic_value_realised_attributes_follow_the_lp_ledger():
+    from custom_components.alpha_ems_manager.ems.insight.accounting import NetReturn
+
+    net = NetReturn(1.2, 0.8, -0.1, 0.9, 2.8)
+    attrs = sensor_module._economic_value_attributes(
+        _economic_value_coord(lp=True, net=net)
+    )
+    assert attrs["basis"] == "lp_ledger"
+    assert attrs["plan_source"] == "lp"
+    assert attrs["realised_export_value_eur"] == 0.8
+    assert attrs["realised_self_consumption_value_eur"] == 1.2
+    # realized total = 1.2 + 0.8 - 0.1; the SoC revaluation (0.9) is excluded.
+    assert attrs["realised_energy_value_eur"] == 1.9
+    assert attrs["realised_load_shifting_value_eur"] is None
+    assert (
+        attrs["decomposition_unavailable_reason"]
+        == "lp_basis_has_no_load_shifting_split"
+    )
+
+
+def test_economic_value_realised_attributes_are_none_without_lp_data():
+    attrs = sensor_module._economic_value_attributes(
+        _economic_value_coord(lp=True, net=None)
+    )
+    for name in (
+        "realised_export_value_eur",
+        "realised_self_consumption_value_eur",
+        "realised_energy_value_eur",
+        "realised_load_shifting_value_eur",
+    ):
+        assert attrs[name] is None
+
+
+def test_economic_value_under_dp_keeps_the_dp_ledger_and_prose_basis():
+    from custom_components.alpha_ems_manager.ems.insight.accounting import NetReturn
+
+    net = NetReturn(1.2, 0.8, -0.1, 0.9, 2.8)
+    attrs = sensor_module._economic_value_attributes(
+        _economic_value_coord(lp=False, net=net)
+    )
+    assert attrs["basis"] == sensor_module._ECONOMIC_VALUE_BASIS
+    assert attrs["plan_source"] == "dp"
+    assert attrs["realised_export_value_eur"] == 6.0
+    assert attrs["realised_self_consumption_value_eur"] == 7.0
+    assert attrs["realised_load_shifting_value_eur"] == 5.0
+    assert attrs["realised_energy_value_eur"] == 4.0
+
+
+# --- battery_return under ems_lp (#540); invented data only -------------------
+
+ROI_TODAY = date(2030, 1, 10)
+_DP_MARK = {"available": False, "unavailable_reason": "dp_branch_used"}
+
+
+def _sealed_day(
+    day: date, realized: float, *, soc: float = 0.0, incomplete: float = 0.0
+):
+    from custom_components.alpha_ems_manager.ems_runner import SealedDay
+
+    return SealedDay(
+        date=day.isoformat(),
+        import_saving_eur=realized,
+        export_gain_eur=0.0,
+        wear_eur=0.0,
+        soc_adjust_eur=soc,
+        total_eur=realized + soc,
+        steps=96,
+        incomplete_minutes=incomplete,
+        complete=incomplete <= 0,
+    )
+
+
+def _roi_coord(steering: str, sealed, *, view=None, dp_total: float = 99.0):
+    coord = SimpleNamespace()
+    coord.config = SimpleNamespace(
+        battery_investment_eur=600.0,
+        battery_subsidy_eur=0.0,
+        other_one_time_credit_eur=0.0,
+        battery_investment_date=None,
+    )
+    coord.entry = SimpleNamespace(options={"steering": steering})
+    coord.ems_shadow = SimpleNamespace(
+        net_return=SimpleNamespace(sealed_days=lambda: tuple(sealed))
+    )
+    coord.lp_plan_view = lambda: view
+    coord._accounting_start = lambda today: None
+    coord.lifetime_benefit = lambda today, since=None: {
+        "cumulative_realised_benefit_eur": dp_total,
+        "sealed_days": 0,
+        "sealed_days_before_accounting_start": 0,
+        "benefit_before_accounting_start_eur": 0.0,
+    }
+    coord._roi_provenance = lambda lifetime, today: {"dp_provenance": True}
+    coord._seal_pass_report = lambda: {}
+    coord._battery_return_lp = AlphaEmsCoordinator._battery_return_lp.__get__(coord)
+    return coord
+
+
+def _roi(coord):
+    return AlphaEmsCoordinator.battery_return(coord, ROI_TODAY)
+
+
+def _three_days(**kw):
+    return [
+        _sealed_day(ROI_TODAY - timedelta(days=3), 1.0, **kw),
+        _sealed_day(ROI_TODAY - timedelta(days=2), 2.0),
+        _sealed_day(ROI_TODAY - timedelta(days=1), 3.0),
+    ]
+
+
+def test_lp_roi_sums_realised_sealed_days_to_one_percent():
+    sealed = _three_days(soc=50.0)  # SoC revaluation must not enter the numerator
+    out = _roi(_roi_coord("ems_lp", sealed))
+    assert out["available"] is True
+    assert out["cumulative_realised_benefit_eur"] == 6.0
+    assert out["recovered_percent"] == 1.0
+    assert out["basis"] == "lp_ledger" and out["plan_source"] == "lp"
+    assert out["lp_sealed_days"] == 3 and out["lp_incomplete_days"] == 0
+    assert out["lifetime_history_complete"] is True
+    assert out["unsealed_past_days"] == 0
+
+
+def test_dp_record_is_ignored_under_lp_and_used_under_dp():
+    sealed = _three_days()
+    lp = _roi(_roi_coord("ems_lp", sealed, dp_total=123.0))
+    assert lp["cumulative_realised_benefit_eur"] == 6.0
+    assert "dp_provenance" not in lp
+    dp = _roi(_roi_coord("alphaess_own", sealed, dp_total=123.0))
+    assert dp.get("dp_provenance") is True and "basis" not in dp
+
+
+def test_lp_numerator_does_not_flip_when_the_plan_view_is_absent():
+    sealed = _three_days()
+    absent = _roi(_roi_coord("ems_lp", sealed, view=None))
+    assert absent["recovered_percent"] == 1.0
+    # A non-LP steering with an LP view present still uses the existing path.
+    non_lp = _roi(_roi_coord("alphaess_own", sealed, view=make_view()))
+    assert non_lp.get("dp_provenance") is True and "basis" not in non_lp
+
+
+def test_lp_gap_day_makes_the_history_incomplete():
+    sealed = [
+        _sealed_day(ROI_TODAY - timedelta(days=4), 1.0),
+        _sealed_day(ROI_TODAY - timedelta(days=2), 1.0),
+    ]
+    out = _roi(_roi_coord("ems_lp", sealed))
+    assert out["lifetime_history_complete"] is False
+    assert out["unsealed_days_in_accounting_period"] == 2  # day -3 and day -1
+    assert out["unsealed_past_days"] == 1  # day -1 lies after the last sealed day
+
+
+def test_lp_incomplete_day_is_counted_and_flags_history():
+    sealed = _three_days(incomplete=15.0)
+    out = _roi(_roi_coord("ems_lp", sealed))
+    assert out["lp_incomplete_days"] == 1
+    assert out["lifetime_history_complete"] is False
+
+
+def test_lp_without_sealed_days_is_unavailable_no_history():
+    out = _roi(_roi_coord("ems_lp", []))
+    assert out["available"] is False
+    assert out["unavailable_reason"] == "no_finalised_days"
+    assert out["basis"] == "lp_ledger" and out["lp_sealed_days"] == 0
+
+
+def test_lp_daily_delta_is_read_from_the_lp_sealed_days_ascending_and_bounded():
+    sealed = [
+        _sealed_day(ROI_TODAY - timedelta(days=offset), 1.0 + offset / 100, soc=9.0)
+        for offset in range(45, 0, -1)
+    ]
+    sealed.reverse()  # newest first: the list must still come out ascending
+    out = _roi(_roi_coord("ems_lp", sealed))
+    rows = out["daily_delta_eur"]
+    dates = [row["date"] for row in rows]
+    assert len(rows) == 31 and dates == sorted(dates)
+    assert out["daily_delta_through"] == "2030-01-09" == dates[-1]
+    assert out["daily_delta_unit"] == "EUR"
+    assert rows[-1] == {"date": "2030-01-09", "delta_eur": 1.01, "sealed": True}
+    # the SoC revaluation never enters the per-day delta
+
+
+def test_lp_daily_delta_sums_to_the_cumulative_figure_and_skips_gaps():
+    sealed = [
+        _sealed_day(ROI_TODAY - timedelta(days=4), 1.25),
+        _sealed_day(ROI_TODAY - timedelta(days=2), 2.5),
+    ]
+    out = _roi(_roi_coord("ems_lp", sealed))
+    rows = out["daily_delta_eur"]
+    assert [row["date"] for row in rows] == ["2030-01-06", "2030-01-08"]
+    assert sum(row["delta_eur"] for row in rows) == pytest.approx(
+        out["cumulative_realised_benefit_eur"], abs=0.01
+    )
+
+
 # ---- battery_planned_power / battery_recommendation from the LP step (#532) ----
 
 
@@ -336,3 +549,238 @@ def test_the_battery_sensor_vocabulary_is_unchanged():
     assert BATTERY_ACTION_OPTIONS == ("hold", "charge", "discharge")
     power = _description("battery_planned_power")
     assert power.native_unit_of_measurement == "kW"
+
+
+# ---- LP house-load series on expected_house_load_today/tomorrow (#542) ----
+
+
+def _load_coord(view, *, source="lp"):
+    coord = fake_coordinator(source=source, view=view)
+    coord.today_forecast = SimpleNamespace(
+        forecast_total_kwh=12.3,
+        actual_so_far_kwh=1.0,
+        forecast_remaining_kwh=11.3,
+        adapted=False,
+        adaptation_ratio=1.0,
+    )
+    coord.tomorrow_forecast = SimpleNamespace(
+        available=True,
+        total_kwh=14.5,
+        source_days=5,
+        day_type="weekday",
+        day_type_pooled=False,
+        windows_used=(),
+        interval_count=96,
+    )
+    coord.confidence = None
+    coord.ev_configured = False
+    coord.data = {
+        "today_baseline": SimpleNamespace(
+            available=True, source_days=5, day_type="weekday", interval_count=96
+        )
+    }
+    return coord
+
+
+def _load_view(anchor: datetime, steps: int, tz) -> LpPlanView:
+    base = make_view(anchor)
+    return LpPlanView(
+        anchor=anchor,
+        step_h=0.25,
+        plan=SimpleNamespace(steps=()),
+        import_price=(0.3,) * steps,
+        export_price=(0.05,) * steps,
+        load_kwh=tuple(0.1 + 0.001 * i for i in range(steps)),
+        pv_kwh=(0.0,) * steps,
+        soc0_kwh=base.soc0_kwh,
+    )
+
+
+@pytest.fixture
+def local_clock(monkeypatch):
+    """A fixed local 'now' of 2030-01-10 11:00 in a +1 zone."""
+    from homeassistant.util import dt as dt_util
+
+    tz = dt_util.get_time_zone("Europe/Amsterdam")
+    original = dt_util.get_default_time_zone()
+    dt_util.set_default_time_zone(tz)
+    now = datetime(2030, 1, 10, 11, 0, tzinfo=tz)
+    monkeypatch.setattr(dt_util, "now", lambda *a, **k: now)
+    yield tz, now
+    dt_util.set_default_time_zone(original)
+
+
+def test_load_series_today_counts_the_remaining_local_quarters(local_clock):
+    tz, now = local_clock
+    view = _load_view(now.astimezone(UTC), 96 + 52, tz)
+    attrs = sensor_module._today_attributes(_load_coord(view))
+    # From 11:00 to local midnight: 52 quarters.
+    assert len(attrs["lp_house_load_kw"]) == 52
+    assert attrs["lp_house_load_total_kwh"] == pytest.approx(
+        sum(view.load_kwh[:52]), abs=0.001
+    )
+    assert attrs["lp_house_load_kw"][0] == round(view.load_kwh[0] / 0.25, 3)
+    assert attrs["plan_source"] == "lp"
+    assert attrs["basis"] == "lp_plan"
+
+
+def test_load_series_tomorrow_is_the_whole_next_day(local_clock):
+    tz, now = local_clock
+    view = _load_view(now.astimezone(UTC), 52 + 96, tz)
+    attrs = sensor_module._tomorrow_attributes(_load_coord(view))
+    assert len(attrs["lp_house_load_kw"]) == 96
+    assert attrs["lp_house_load_total_kwh"] == pytest.approx(
+        sum(view.load_kwh[52:]), abs=0.001
+    )
+
+
+def test_load_series_tomorrow_is_partial_when_the_horizon_ends(local_clock):
+    tz, now = local_clock
+    view = _load_view(now.astimezone(UTC), 52 + 40, tz)
+    attrs = sensor_module._tomorrow_attributes(_load_coord(view))
+    assert len(attrs["lp_house_load_kw"]) == 40
+
+
+def test_load_series_follows_local_dates_on_a_dst_day(monkeypatch):
+    from homeassistant.util import dt as dt_util
+
+    tz = dt_util.get_time_zone("Europe/Amsterdam")
+    original = dt_util.get_default_time_zone()
+    dt_util.set_default_time_zone(tz)
+    try:
+        # 2030-03-31 is the spring-forward day: 92 local quarters.
+        now = datetime(2030, 3, 31, 0, 0, tzinfo=tz)
+        monkeypatch.setattr(dt_util, "now", lambda *a, **k: now)
+        view = _load_view(now.astimezone(UTC), 92 + 96, tz)
+        attrs = sensor_module._today_attributes(_load_coord(view))
+        assert len(attrs["lp_house_load_kw"]) == 92
+        tomorrow = sensor_module._tomorrow_attributes(_load_coord(view))
+        assert len(tomorrow["lp_house_load_kw"]) == 96
+    finally:
+        dt_util.set_default_time_zone(original)
+
+
+def test_state_stays_the_legacy_forecast_under_lp(local_clock):
+    _tz, now = local_clock
+    coord = _load_coord(_load_view(now.astimezone(UTC), 148, _tz))
+    assert sensor_module._today_value(coord) == 12.3
+    assert sensor_module._tomorrow_value(coord) == 14.5
+
+
+def test_load_attributes_are_absent_without_an_lp_view(local_clock):
+    coord = _load_coord(None, source="dp")
+    for attrs in (
+        sensor_module._today_attributes(coord),
+        sensor_module._tomorrow_attributes(coord),
+    ):
+        assert not any(k.startswith("lp_") for k in attrs)
+        assert "plan_source" not in attrs
+        assert "basis" not in attrs
+    assert "forecast_total_kwh" in sensor_module._today_attributes(coord)
+
+
+def test_load_series_is_unrecorded_on_both_sensors():
+    from custom_components.alpha_ems_manager.const import (
+        SENSOR_EXPECTED_LOAD_TODAY,
+        SENSOR_EXPECTED_LOAD_TOMORROW,
+    )
+
+    assert "lp_house_load_kw" in sensor_module.UNRECORDED_ATTRIBUTES
+    by_key = {d.key: d for d in sensor_module.SENSORS}
+    assert by_key[SENSOR_EXPECTED_LOAD_TODAY].unrecorded is True
+    assert by_key[SENSOR_EXPECTED_LOAD_TOMORROW].unrecorded is True
+
+
+# --- economic_action under the LP (#534) ------------------------------------
+
+
+def _row_step(i: int, **kw):
+    base = {
+        "step": i,
+        "import_kwh": 0.0,
+        "export_kwh": 0.0,
+        "charge_ac_kwh": 0.0,
+        "discharge_ac_kwh": 0.0,
+        "curtailed_kwh": 0.0,
+        "soc_kwh": 3.0,
+    }
+    return SimpleNamespace(**{**base, **kw})
+
+
+def _row_view(*steps) -> LpPlanView:
+    n = len(steps)
+    return LpPlanView(
+        anchor=ANCHOR,
+        step_h=0.25,
+        plan=SimpleNamespace(steps=steps),
+        import_price=(0.3,) * n,
+        export_price=(0.05,) * n,
+        load_kwh=(0.2,) * n,
+        pv_kwh=(0.0,) * n,
+        soc0_kwh=3.0,
+    )
+
+
+_ROW_CASES = {
+    "charge": ({"charge_ac_kwh": 1.0, "import_kwh": 1.0}, ECONOMIC_ACTION_CHARGE),
+    "export": (
+        {"discharge_ac_kwh": 1.0, "export_kwh": 1.0},
+        ECONOMIC_ACTION_EXPORT,
+    ),
+    "curtail": ({"curtailed_kwh": 0.5}, "curtail_pv"),
+    "hold": ({}, ECONOMIC_ACTION_IDLE),
+    "self_consume": ({"discharge_ac_kwh": 0.5}, ECONOMIC_ACTION_IDLE),
+}
+
+
+@pytest.mark.parametrize("name", list(_ROW_CASES))
+def test_economic_action_falls_back_to_the_current_lp_step(monkeypatch, name):
+    kwargs, expected = _ROW_CASES[name]
+    coord = fake_coordinator(source="lp", view=_row_view(_row_step(0, **kwargs)))
+    monkeypatch.setattr(sensor_module, "_plan", lambda _c: None)
+    _at(monkeypatch, ANCHOR + timedelta(minutes=5))
+    value = sensor_module._economic_action_value(coord)
+    assert value == expected
+    assert value in ECONOMIC_ACTION_OPTIONS
+
+
+def test_every_row_action_maps_to_an_economic_option():
+    from custom_components.alpha_ems_manager.ems.execution import translate
+
+    actions = {getattr(translate, n) for n in dir(translate) if n.startswith("ACTION_")}
+    assert actions <= set(sensor_module._LP_ROW_ACTION_TO_ECONOMIC)
+    assert set(sensor_module._LP_ROW_ACTION_TO_ECONOMIC.values()) <= set(
+        ECONOMIC_ACTION_OPTIONS
+    )
+
+
+def test_economic_action_follows_the_execution_view_over_the_lp_step(monkeypatch):
+    coord = fake_coordinator(
+        source="lp",
+        view=_row_view(_row_step(0, charge_ac_kwh=1.0, import_kwh=1.0)),
+    )
+    monkeypatch.setattr(sensor_module, "_plan", lambda _c: None)
+    monkeypatch.setattr(
+        sensor_module, "_executing_view", lambda _c: {"intent": "net_export"}
+    )
+    monkeypatch.setattr(sensor_module, "_executing_action", lambda _v: "export")
+    _at(monkeypatch, ANCHOR + timedelta(minutes=5))
+    assert sensor_module._economic_action_value(coord) == ECONOMIC_ACTION_EXPORT
+
+
+def test_economic_action_attributes_carry_the_lp_meta(monkeypatch):
+    coord = fake_coordinator(source="lp", view=_row_view(_row_step(0)))
+    monkeypatch.setattr(sensor_module, "_plan", lambda _c: None)
+    coord.economic_blocked_reason = "none"
+    attrs = sensor_module._economic_action_attributes(coord)
+    assert attrs["plan_source"] == "lp" and attrs["basis"] == "lp_plan"
+    assert attrs["capability_action"] is None
+
+
+def test_economic_action_under_dp_is_gated_and_tagged_dp(monkeypatch):
+    coord = fake_coordinator(source="dp", view=_row_view(_row_step(0)))
+    monkeypatch.setattr(sensor_module, "_plan", lambda _c: None)
+    assert sensor_module._economic_action_value(coord) is None
+    attrs = sensor_module._economic_action_attributes(coord)
+    assert attrs["plan_source"] == "dp"
+    assert "execution_blocked_reason" in attrs

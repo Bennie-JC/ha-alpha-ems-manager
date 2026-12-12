@@ -87,6 +87,7 @@ from .activity import (
     next_activity,
 )
 from .const import (
+    ACCOUNTING_BASIS_LP,
     BATTERY_ACTION_OPTIONS,
     BATTERY_KW_PRECISION,
     BATTERY_KWH_PRECISION,
@@ -106,6 +107,8 @@ from .const import (
     CONTROL_STATE_OPTIONS,
     DOMAIN,
     ECONOMIC_ACTION_CHARGE,
+    ECONOMIC_ACTION_CURTAIL,
+    ECONOMIC_ACTION_DISCHARGE,
     ECONOMIC_ACTION_EXPORT,
     ECONOMIC_ACTION_IDLE,
     ECONOMIC_ACTION_MIXED_BUY,
@@ -125,6 +128,7 @@ from .const import (
     LEDGER_BASIS_UNCLASSIFIED,
     LIFECYCLE_KIND_CREATED,
     LIFECYCLE_KIND_STARTED,
+    LP_NO_LOAD_SHIFTING_REASON,
     MAX_UPCOMING_CAMPAIGNS_PUBLISHED,
     NAME,
     NG_ACTION_OPTIONS,
@@ -179,6 +183,15 @@ from .economic import (
     IMPLEMENTED_ACTIONS,
     EconomicOutcome,
     objective_boundary_for,
+)
+from .ems.execution.translate import (
+    ACTION_CHARGE,
+    ACTION_CURTAIL,
+    ACTION_DISCHARGE,
+    ACTION_EXPORT,
+    ACTION_HOLD,
+    ACTION_SELF_CONSUME,
+    _row,
 )
 from .ems.insight.accounting import equivalent_cycles
 from .ems.insight.explain import REASON_KEYS
@@ -272,16 +285,23 @@ def _ng_net_return_attributes(
 ) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
     def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         snapshot = _insight(coordinator)
-        net = None if snapshot is None else getattr(snapshot, field, None)
-        if net is None:
+        if snapshot is None:
             return {}
-        return {
-            "import_saving_eur": net.import_saving_eur,
-            "export_gain_eur": net.export_gain_eur,
-            "wear_eur": net.wear_eur,
-            "soc_adjust_eur": net.soc_adjust_eur,
-            "total_eur": net.total_eur,
-        }
+        incomplete = getattr(snapshot, f"incomplete_minutes_{field[4:]}", 0.0)
+        attrs: dict[str, Any] = {"incomplete_minutes": float(incomplete or 0.0)}
+        soc = getattr(snapshot, f"soc_revaluation_{field[4:]}_eur", None)
+        if soc is not None:
+            attrs["soc_revaluation_eur"] = soc
+        net = getattr(snapshot, field, None)
+        if net is not None:
+            attrs |= {
+                "import_saving_eur": net.import_saving_eur,
+                "export_gain_eur": net.export_gain_eur,
+                "wear_eur": net.wear_eur,
+                "soc_adjust_eur": net.soc_adjust_eur,
+                "total_eur": net.total_eur,
+            }
+        return attrs
 
     return attributes
 
@@ -345,13 +365,16 @@ def _battery_throughput_attributes(coordinator: AlphaEmsCoordinator) -> dict[str
 
 
 def _ng_last_reset(monthly: bool) -> Callable[[AlphaEmsCoordinator], datetime | None]:
-    """Local midnight of today or of the first of the month (HA time zone)."""
+    """Local midnight of today or of the first of the month.
+
+    Read from the insight snapshot, where it is set in the same cycle as the
+    value; never derived from the clock at read time.
+    """
+    field = "net_month_reset" if monthly else "net_today_reset"
 
     def last_reset(coordinator: AlphaEmsCoordinator) -> datetime | None:
-        if _insight(coordinator) is None:
-            return None
-        now = dt_util.now()
-        return dt_util.start_of_local_day(now.replace(day=1) if monthly else now)
+        snapshot = _insight(coordinator)
+        return None if snapshot is None else getattr(snapshot, field, None)
 
     return last_reset
 
@@ -368,6 +391,32 @@ def _today_value(coordinator: AlphaEmsCoordinator) -> float | None:
     if forecast is None or baseline is None or not baseline.available:
         return None
     return _round(forecast.forecast_total_kwh)
+
+
+def _lp_load_attributes(
+    coordinator: AlphaEmsCoordinator, day_offset: int
+) -> dict[str, Any]:
+    """Return the LP house-load series of one local day, empty without an LP view.
+
+    The sensor state stays the legacy forecast total; these ``lp_`` attributes are
+    the load the LP planned on (#542). The day is a local date, so a DST day
+    yields 92 or 100 quarters, and today starts at the plan anchor.
+    """
+    view = coordinator.lp_plan_view()
+    if view is None:
+        return {}
+    day = dt_util.now().date() + timedelta(days=day_offset)
+    step = timedelta(hours=view.step_h)
+    energy = [
+        kwh
+        for k, kwh in enumerate(view.load_kwh)
+        if dt_util.as_local(view.anchor + step * k).date() == day
+    ]
+    return {
+        "lp_house_load_kw": [round(kwh / view.step_h, 3) for kwh in energy],
+        "lp_house_load_total_kwh": round(sum(energy), 3),
+        **_plan_meta(coordinator),
+    }
 
 
 def _today_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
@@ -406,6 +455,7 @@ def _today_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         "adaptation_ratio": round(forecast.adaptation_ratio, 3),
         "day_type": baseline.day_type,
         "intervals_today": baseline.interval_count,
+        **_lp_load_attributes(coordinator, 0),
     }
 
 
@@ -440,6 +490,7 @@ def _tomorrow_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         "confidence_percent": (
             None if confidence is None else round(confidence.percent, 1)
         ),
+        **_lp_load_attributes(coordinator, 1),
     }
 
 
@@ -834,7 +885,12 @@ def _dynamic_reserve_value(coordinator: AlphaEmsCoordinator) -> float | None:
     plan = _plan(coordinator)
     if plan is None or plan.reserve_projection is None:
         return None
-    return _round(plan.reserve_projection.required_now_dc_kwh, BATTERY_KWH_PRECISION)
+    projection = plan.reserve_projection
+    required = projection.required_now_dc_kwh
+    if required is not None:
+        # Never above the pack: the unclamped need is the raw attribute (#533).
+        required = min(required, projection.ceiling_energy_kwh)
+    return _round(required, BATTERY_KWH_PRECISION)
 
 
 def _economic_outcome(coordinator: AlphaEmsCoordinator) -> EconomicOutcome | None:
@@ -950,6 +1006,31 @@ def _executing_action(view: dict[str, Any]) -> str:
     return ECONOMIC_ACTION_IDLE
 
 
+#: ``RowSpec.action`` of the current LP step -> economic word (#534). Not the
+#: intent mapping ``next_planned_action`` uses (``_LP_INTENT_ACTION``).
+_LP_ROW_ACTION_TO_ECONOMIC = {
+    ACTION_CHARGE: ECONOMIC_ACTION_CHARGE,
+    ACTION_DISCHARGE: ECONOMIC_ACTION_DISCHARGE,
+    ACTION_EXPORT: ECONOMIC_ACTION_EXPORT,
+    ACTION_CURTAIL: ECONOMIC_ACTION_CURTAIL,
+    ACTION_HOLD: ECONOMIC_ACTION_IDLE,
+    ACTION_SELF_CONSUME: ECONOMIC_ACTION_IDLE,
+}
+
+
+def _lp_current_row_action(coordinator: AlphaEmsCoordinator) -> str:
+    """Return the economic word for the LP step that contains now, or ``idle``."""
+    view = coordinator.lp_plan_view()
+    steps = () if view is None else tuple(getattr(view.plan, "steps", ()) or ())
+    if view is None or not steps or view.step_h <= 0:
+        return ECONOMIC_ACTION_IDLE
+    elapsed_h = (dt_util.utcnow() - view.anchor).total_seconds() / 3600.0
+    k = min(max(math.floor(elapsed_h / view.step_h), 0), len(steps) - 1)
+    start = view.anchor + timedelta(hours=view.step_h * k)
+    row = _row(steps[k], start)
+    return _LP_ROW_ACTION_TO_ECONOMIC.get(row.action, ECONOMIC_ACTION_IDLE)
+
+
 def _economic_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
     """Return what Alpha EMS is economically executing **now**.
 
@@ -969,6 +1050,14 @@ def _economic_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
     ``unknown`` only when no plan could be built at all -- "nothing is happening"
     and "nothing could be worked out" are different answers.
     """
+    if coordinator.lp_plan_view() is not None:
+        # Under the LP the DP outcome is not consulted (#534): the execution
+        # view first, else the action of the current LP step.
+        view = _executing_view(coordinator)
+        action = (
+            _executing_action(view) if view else _lp_current_row_action(coordinator)
+        )
+        return action if action in ECONOMIC_ACTION_OPTIONS else None
     outcome = _economic_outcome(coordinator)
     if outcome is None or not outcome.available:
         return None
@@ -987,9 +1076,14 @@ def _economic_action_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, A
 
     Every field here now comes from the execution view the state came from.
     """
+    meta = _plan_meta(coordinator)
+    lp_active = coordinator.lp_plan_view() is not None
     outcome = _economic_outcome(coordinator)
-    if outcome is None or not outcome.available:
-        return {"execution_blocked_reason": ECONOMIC_BLOCKED_EXECUTION_UNAVAILABLE}
+    if not lp_active and (outcome is None or not outcome.available):
+        return {
+            "execution_blocked_reason": ECONOMIC_BLOCKED_EXECUTION_UNAVAILABLE,
+            **meta,
+        }
     view = _executing_view(coordinator)
     return {
         "owned": bool(view.get("owned")),
@@ -1001,8 +1095,9 @@ def _economic_action_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, A
         "realised_kwh": _round(view.get("realised_kwh"), BATTERY_KWH_PRECISION),
         "power_kw": _round(view.get("power_kw"), BATTERY_KW_PRECISION),
         "started_at": view.get("started_at"),
-        "capability_action": outcome.capability_action,
+        "capability_action": None if lp_active else outcome.capability_action,
         "execution_blocked_reason": _economic_blocked_reason(coordinator),
+        **meta,
     }
 
 
@@ -1985,6 +2080,7 @@ def _dynamic_reserve_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, A
         return {"basis": RESERVE_BASIS}
     projection = plan.reserve_projection
     required = projection.required_now_dc_kwh
+    raw_percent = projection.required_now_soc_percent
     same = (
         None
         if plan.reserve_same_interval_only is None
@@ -1992,8 +2088,11 @@ def _dynamic_reserve_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, A
     )
     return {
         "required_reserve_soc_percent": _round(
-            projection.required_now_soc_percent, BATTERY_SOC_PRECISION
+            None if raw_percent is None else min(raw_percent, 100.0),
+            BATTERY_SOC_PRECISION,
         ),
+        "required_reserve_raw_kwh": _round(required, BATTERY_KWH_PRECISION),
+        "required_reserve_raw_percent": _round(raw_percent, BATTERY_SOC_PRECISION),
         "configured_min_soc_percent": plan.reserve.configured_min_soc_percent,
         "reserve_shortfall_kwh": shortfall(projection, plan.state)[
             "reserve_shortfall_kwh"
@@ -2227,7 +2326,11 @@ def _economic_value_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
     payload = _economic_value_payload(coordinator)
     if not payload:
         return {}
-    attributes: dict[str, Any] = {"basis": _ECONOMIC_VALUE_BASIS}
+    lp_ledger = coordinator.lp_plan_view() is not None
+    attributes: dict[str, Any] = {
+        "basis": ACCOUNTING_BASIS_LP if lp_ledger else _ECONOMIC_VALUE_BASIS,
+        "plan_source": PLAN_SOURCE_LP if lp_ledger else PLAN_SOURCE_DP,
+    }
     if not payload.get("available"):
         attributes["unavailable_reason"] = payload.get("unavailable_reason")
         return attributes
@@ -2269,6 +2372,27 @@ def _economic_value_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
         # reconstructed price is a different kind of number from a settled
         # invoice, and the distinction has to be readable where the figure is.
         payload["metered_export_rule"] = accounting.get("metered_export_rule")
+
+    if lp_ledger:
+        # Under the LP view the four realised figures come from the LP accounting
+        # (``insight.net_today``, what ``ng_net_return_today`` shows), not from the
+        # DP-derived block. Mapping; ``None`` stays ``None``, never 0.0:
+        #   realised_export_value_eur           <- export_gain_eur
+        #   realised_self_consumption_value_eur <- import_saving_eur
+        #   realised_energy_value_eur           <- realized_eur (the net-return
+        #                                          total, without SoC revaluation)
+        #   realised_load_shifting_value_eur    <- None (no split in the LP basis)
+        net = getattr(_insight(coordinator), "net_today", None)
+        for name, field in (
+            ("realised_export_value_eur", "export_gain_eur"),
+            ("realised_self_consumption_value_eur", "import_saving_eur"),
+            ("realised_energy_value_eur", "realized_eur"),
+        ):
+            payload[name] = _round(
+                None if net is None else getattr(net, field), ECONOMIC_EUR_PRECISION
+            )
+        payload["realised_load_shifting_value_eur"] = None
+        payload["decomposition_unavailable_reason"] = LP_NO_LOAD_SHIFTING_REASON
 
     for name in _ECONOMIC_VALUE_FLAT:
         if name in payload:
@@ -2500,6 +2624,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         # Energy dashboard entry built on a prediction would be misleading.
         value_fn=_today_value,
         attributes_fn=_today_attributes,
+        unrecorded=True,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_EXPECTED_LOAD_TOMORROW,
@@ -2509,6 +2634,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         value_fn=_tomorrow_value,
         attributes_fn=_tomorrow_attributes,
+        unrecorded=True,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_LEARNING_CONFIDENCE,
@@ -3043,8 +3169,9 @@ class AlphaEmsSensor(CoordinatorEntity[AlphaEmsCoordinator], SensorEntity):
 #: ``today_accounting`` and ``plan``: the two
 #: largest nested blocks of ``economic_value`` (#531); both stay in the
 #: diagnostics download, and the flat ``realised_*`` projections stay recorded.
+#: ``lp_house_load_kw``: the LP load series on the expected-load sensors (#542).
 UNRECORDED_ATTRIBUTES: frozenset[str] = frozenset(
-    {"quarters", "today_accounting", "plan", "prices"}
+    {"quarters", "today_accounting", "plan", "prices", "lp_house_load_kw"}
 )
 
 

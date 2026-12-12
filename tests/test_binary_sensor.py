@@ -32,7 +32,15 @@ PROBLEM = "binary_sensor.alpha_ems_problem"
 
 
 def _healthy(entry: ConfigEntry) -> None:
-    """Invented healthy state: the bare test setup has no LP outcome yet."""
+    """Invented healthy state: the bare test setup has no LP outcome yet.
+
+    Setup itself opens notices (an unconfirmed supplier profile, the LP-missing
+    fallback); drop them so each test starts from no open repair.
+    """
+    registry = ir.async_get(entry.runtime_data.hass)
+    for domain, issue_id in list(registry.issues):
+        if domain == DOMAIN:
+            ir.async_delete_issue(entry.runtime_data.hass, domain, issue_id)
     live = entry.runtime_data.ems_live
     live.own_mode_active = False
     live.reason = None

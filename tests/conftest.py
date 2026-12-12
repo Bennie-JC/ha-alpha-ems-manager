@@ -64,6 +64,7 @@ from custom_components.alpha_ems_manager.const import (
     SOLCAST_SERVICE_DIAGNOSTIC,
     SOLCAST_SERVICE_QUERY_FORECAST,
 )
+from custom_components.alpha_ems_manager.ems_price_client import FetchResult
 
 from .frank_capture import SYNTHETIC_FEED_IN_ADJUSTMENT, synthetic_day
 
@@ -102,6 +103,34 @@ EV_POWER = "sensor.ev_charger_power"
 def auto_enable_custom_integrations(enable_custom_integrations):
     """Enable loading the custom integration in every test."""
     return
+
+
+class _OfflinePriceClient:
+    """Stand-in for ``PriceHttpClient``: every fetch fails, nothing is sent."""
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        self.calls = 0
+
+    async def fetch(self, url: str, **kwargs: object) -> FetchResult:
+        self.calls += 1
+        return FetchResult(ok=False, error="offline_in_tests")
+
+
+@pytest.fixture(autouse=True)
+def no_real_price_fetches(request: pytest.FixtureRequest, monkeypatch):
+    """Keep the own price source off the network in every test.
+
+    The own price source is on by default, so any full setup builds the real
+    HTTP client and arms its refresh timer. Replace the client the coordinator
+    constructs with one that fails offline. Opt out with
+    ``@pytest.mark.real_price_client`` for a test that wires its own fakes.
+    """
+    if request.node.get_closest_marker("real_price_client"):
+        return
+    monkeypatch.setattr(
+        "custom_components.alpha_ems_manager.coordinator.PriceHttpClient",
+        _OfflinePriceClient,
+    )
 
 
 def set_sensor(

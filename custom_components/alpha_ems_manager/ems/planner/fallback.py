@@ -1,4 +1,4 @@
-"""Fallback chain LP -> DP -> AlphaESS own mode (pure, no Home Assistant).
+"""Fallback chain LP -> AlphaESS own mode (pure, no Home Assistant).
 
 ``choose`` is a pure decision table; ``FallbackChain`` adds the recovery
 hysteresis: after an LP failure, the LP steers again only after
@@ -16,13 +16,11 @@ from .loop import PlannerOutcome
 
 RECOVERY_CYCLES = 3
 
-Source = Literal["lp", "dp", "alphaess_own"]
+Source = Literal["lp", "alphaess_own"]
 
 
 class FallbackReason(StrEnum):
     STEERING_OWN = "steering_own"
-    STEERING_LEGACY = "steering_legacy"
-    DP_UNAVAILABLE = "dp_unavailable"
     LP_OK = "lp_ok"
     LP_RECOVERING = "lp_recovering"
     LP_MISSING = "lp_missing"
@@ -53,17 +51,12 @@ def _lp_status(lp: PlannerOutcome | None) -> str | None:
 def choose(
     steering: Steering | str | None,
     lp: PlannerOutcome | None,
-    dp_available: bool,
     ok_streak: int,
 ) -> Choice:
     """Pick the planner that steers this cycle; never raises."""
     mode = parse_steering(steering)
     if mode is Steering.ALPHAESS_OWN:
         return Choice("alphaess_own", FallbackReason.STEERING_OWN)
-    if mode is Steering.LEGACY_DP:
-        if dp_available:
-            return Choice("dp", FallbackReason.STEERING_LEGACY)
-        return Choice("alphaess_own", FallbackReason.DP_UNAVAILABLE)
 
     status = _lp_status(lp)
     try:
@@ -72,14 +65,14 @@ def choose(
         streak = 0
     if status in ("ok", "idle") and streak >= RECOVERY_CYCLES:
         return Choice("lp", FallbackReason.LP_OK)
-    if not dp_available:
-        return Choice("alphaess_own", FallbackReason.DP_UNAVAILABLE)
     if status in ("ok", "idle"):
-        return Choice("dp", FallbackReason.LP_RECOVERING)
+        return Choice("alphaess_own", FallbackReason.LP_RECOVERING)
     if lp is None:
-        return Choice("dp", FallbackReason.LP_MISSING)
-    # Unknown statuses count as an LP error: the DP steers.
-    return Choice("dp", _FAILURE_REASONS.get(str(status), FallbackReason.LP_ERROR))
+        return Choice("alphaess_own", FallbackReason.LP_MISSING)
+    # Unknown statuses count as an LP error: the native mode steers.
+    return Choice(
+        "alphaess_own", _FAILURE_REASONS.get(str(status), FallbackReason.LP_ERROR)
+    )
 
 
 class FallbackChain:
@@ -94,7 +87,6 @@ class FallbackChain:
         self,
         steering: Steering | str | None,
         lp: PlannerOutcome | None,
-        dp_available: bool,
     ) -> Choice:
         status = _lp_status(lp)
         if status == "ok":
@@ -107,4 +99,4 @@ class FallbackChain:
                 lp = None
         else:
             self.ok_streak = 0
-        return choose(steering, lp, dp_available, self.ok_streak)
+        return choose(steering, lp, self.ok_streak)
