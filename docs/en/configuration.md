@@ -578,6 +578,16 @@ After you choose a supplier and contract and save, a **Confirm your supplier ter
 
 ---
 
+## Emergency backup reserve
+
+Optional options page, off by default. When enabled, the manual minimum reserve is replaced
+by an automatic reserve that follows the risk of a grid outage; the physical safety limits
+stay in force. Location, postcode and API key stay on this installation. All fields,
+sources, defaults and dashboard cards are described in
+[Emergency backup reserve](emergency-reserve.md).
+
+---
+
 ## The two sign conventions
 
 This is the setting most often got wrong, and the consequences are large: with the wrong
