@@ -13,7 +13,6 @@ from custom_components.alpha_ems_manager.const import (
     EMS_MAX_PV_FORECAST_AGE_MINUTES,
     NG_FALLBACK_REASON_OPTIONS,
     STEERING_EMS_LP,
-    STEERING_LEGACY_DP,
 )
 from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
 from custom_components.alpha_ems_manager.ems_bridge import (
@@ -21,6 +20,9 @@ from custom_components.alpha_ems_manager.ems_bridge import (
     snapshot_from_coordinator,
 )
 from tests.test_ems_live_steering import CHARGING, LEGACY, NOW, _outcome, _step
+
+#: The retired option value, spelled out for these tests.
+STEERING_LEGACY_DP = "legacy_dp"
 
 FIRST = ems_runner._quarter_floor(NOW.astimezone(UTC))
 NEW_REASONS = ("stale_prices", "stale_pv_forecast", "modelled_prices_only")

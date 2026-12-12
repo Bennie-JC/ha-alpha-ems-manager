@@ -323,6 +323,21 @@ Whether you need a floor depends on your contract. The law sets a minimum of not
 
 ---
 
+## Price sources: terms of use and the ENTSO-E token
+
+The optional own price source (off by default, `own_price_source_enabled`) fetches day-ahead prices from public sources. The order is set in `own_price_source_order`: **Nord Pool** first, **Energy-Charts** as the fallback. **ENTSO-E** is optional and is only used with your own token.
+
+- **Attribution:** Energy-Charts data comes from Fraunhofer ISE. Keep the attribution "Energy-Charts (Fraunhofer ISE)" wherever you republish those prices.
+- **Licence:** Energy-Charts data is licensed under CC BY 4.0. Check the provider's current terms before reuse: [Energy-Charts](https://www.energy-charts.info/). Nord Pool and ENTSO-E have their own terms of use ([Nord Pool](https://www.nordpoolgroup.com/), [ENTSO-E Transparency Platform](https://transparency.entsoe.eu/)); check the provider's current terms. This page makes no legal claim.
+- **No needless calls:** day-ahead prices change once a day. Alpha EMS does not poll for data it already has, and you should not add automations that call these sources more often.
+- **Request budget:** the scheduler requests tomorrow's prices from 12:00 market time, at most one successful fetch per source per day, with a few spaced retries when a source has not published yet. The exact numbers follow the scheduler (issue #521); check the provider's current terms for its own limits.
+
+### Where the ENTSO-E token is entered
+
+Open **Settings → Devices & services → Alpha EMS Manager → Configure → Economics**. The field is **ENTSO-E token (optional)** (`entsoe_token`, a password field). Leave it empty to not use ENTSO-E. You request a token from ENTSO-E yourself; the token is a secret and is never logged or put in diagnostics. Do not paste it into issues or screenshots.
+
+---
+
 ## Further reading
 
 [Sensors and entities](entities.md) · [How Alpha EMS works](how-it-works.md) ·

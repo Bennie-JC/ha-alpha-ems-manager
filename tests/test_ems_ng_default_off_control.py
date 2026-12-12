@@ -32,7 +32,7 @@ from custom_components.alpha_ems_manager.const import (
     SOLCAST_DOMAIN,
     SOLCAST_SERVICE_DIAGNOSTIC,
     SOLCAST_SERVICE_QUERY_FORECAST,
-    STEERING_LEGACY_DP,
+    STEERING_EMS_LP,
     WEATHER_DOMAIN,
     WEATHER_SERVICE_GET_FORECASTS,
 )
@@ -60,7 +60,7 @@ READ_ONLY_CALLS = {
 
 #: (option key, default constant name, expected off value).
 OFF_FLAGS = (
-    (const.CONF_STEERING, "DEFAULT_STEERING", STEERING_LEGACY_DP),
+    (const.CONF_STEERING, "DEFAULT_STEERING", STEERING_EMS_LP),
     (
         const.CONF_CONTROL_EXECUTION_ENABLED,
         "DEFAULT_CONTROL_EXECUTION_ENABLED",
@@ -162,7 +162,7 @@ async def test_migrated_beta58_entry_has_every_control_path_off(
     assert entry.minor_version == CONFIG_ENTRY_MINOR_VERSION
     _assert_every_flag_off(entry)
     assert _effective(entry, const.CONF_STEERING, "DEFAULT_STEERING") == (
-        STEERING_LEGACY_DP
+        STEERING_EMS_LP
     )
     await _drive_cycles(hass, entry, freezer)
     _assert_no_write(calls)

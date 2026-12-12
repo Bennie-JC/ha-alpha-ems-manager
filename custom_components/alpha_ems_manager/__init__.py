@@ -40,6 +40,7 @@ from .const import (
     LEGACY_CONF_MARKER,
     PLATFORMS,
     SERVICE_TAKE_OVER,
+    STEERING_EMS_LP,
 )
 from .coordinator import AlphaEmsCoordinator, SourceConfig
 from .ems.planner.fallback import FallbackReason
@@ -109,8 +110,17 @@ def _migrate_2_1_to_2_2(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
     hass.config_entries.async_update_entry(entry, options=options, minor_version=2)
 
 
+def _migrate_2_2_to_2_3(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+    """Rewrite a stored ``legacy_dp`` steering to ``ems_lp``; nothing else changes."""
+    options = dict(entry.options)
+    # The only place that still names the retired value.
+    if options.get(CONF_STEERING) == "legacy_dp":
+        options[CONF_STEERING] = STEERING_EMS_LP
+    hass.config_entries.async_update_entry(entry, options=options, minor_version=3)
+
+
 #: Table-driven minor steps keyed by (major, minor) they migrate *from*.
-_MINOR_STEPS = {(2, 1): _migrate_2_1_to_2_2}
+_MINOR_STEPS = {(2, 1): _migrate_2_1_to_2_2, (2, 2): _migrate_2_2_to_2_3}
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> bool:

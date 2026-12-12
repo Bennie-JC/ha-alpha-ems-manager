@@ -16,7 +16,6 @@ from custom_components.alpha_ems_manager.const import (
     CONTROL_MODE_SHADOW,
     STEERING_ALPHAESS_OWN,
     STEERING_EMS_LP,
-    STEERING_LEGACY_DP,
 )
 from custom_components.alpha_ems_manager.execution import (
     EXECUTION_STOP_WINDOW_ENDED,
@@ -40,6 +39,9 @@ from .test_ems_live_steering import (
     _coord,
     _outcome,
 )
+
+#: The retired option value, spelled out for these tests.
+STEERING_LEGACY_DP = "legacy_dp"
 
 NO_SOLVER = _outcome([], status="no_solver")
 
