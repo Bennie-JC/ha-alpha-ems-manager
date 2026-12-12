@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import dataclasses
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 import voluptuous as vol
@@ -108,16 +109,14 @@ def test_too_short_is_still_an_error() -> None:
         b.build_problem_inputs(
             _snap(
                 horizon_steps=384,
-                import_prices=(0.3,) * 95,
-                export_prices=(0.1,) * 95,
+                import_prices=(0.3,) * 7,
+                export_prices=(0.1,) * 7,
             )
         ).reason
         == b.NO_PRICES
     )
     assert (
-        b.build_problem_inputs(
-            _snap(horizon_steps=384, pv_forecast=_fc(95, 0.1))
-        ).reason
+        b.build_problem_inputs(_snap(horizon_steps=384, pv_forecast=_fc(7, 0.1))).reason
         == b.NO_FORECAST
     )
 
@@ -159,3 +158,97 @@ def test_extended_load_repeats_tomorrows_last_day() -> None:
     # A series that does not cover today and tomorrow is left alone.
     assert r._extended_load(series, 200, T0) is series
     assert r._extended_load(None, 192, T0) is None
+
+
+# --- #620: no no_prices across midnight when only the remaining day exists ---
+
+AMS = ZoneInfo("Europe/Amsterdam")
+
+
+def _local_snap(now: datetime, n_prices: int, **kw: Any) -> b.BridgeSnapshot:
+    """Prices and forecasts that all start at the quarter of ``now``."""
+    p = (0.2,) * 400
+    fc = ForecastSeries(now, now, 15, p, p, p)
+    base = {
+        "now": now,
+        "soc_kwh": 5.0,
+        "battery_capacity_kwh": 10.0,
+        "battery_min_soc_percent": 10.0,
+        "battery_max_charge_kw": 5.0,
+        "battery_max_discharge_kw": 5.0,
+        "battery_round_trip_efficiency_percent": 90.0,
+        "prices_start": now,
+        "import_prices": tuple(0.2 + 0.01 * (i % 7) for i in range(n_prices)),
+        "export_prices": (0.05,) * n_prices,
+        "load_forecast": fc,
+        "pv_forecast": fc,
+    }
+    base.update(kw)
+    return b.BridgeSnapshot(**base)
+
+
+def _quarters_of_local_day(day: datetime) -> int:
+    end = day.replace(tzinfo=None) + timedelta(days=1)
+    start_utc = day.astimezone(UTC)
+    end_utc = end.replace(tzinfo=AMS).astimezone(UTC)
+    return (end_utc - start_utc) // timedelta(minutes=15)
+
+
+@pytest.mark.parametrize("n", [95, 48, 8])
+def test_remaining_day_prices_still_plan(n: int) -> None:
+    now = datetime(2027, 1, 5, 0, 15, tzinfo=UTC)
+    result = b.build_problem_inputs(_local_snap(now, n))
+    assert result.reason == b.OK and result.inputs is not None
+    assert result.inputs.problem.steps == n
+    assert result.inputs.problem.terminal is None
+
+
+def test_floor_boundary_is_eight_quarters() -> None:
+    now = datetime(2027, 1, 5, 0, 15, tzinfo=UTC)
+    assert b.MIN_STEPS == 8
+    assert b.build_problem_inputs(_local_snap(now, 7)).reason == b.NO_PRICES
+    assert b.build_problem_inputs(_local_snap(now, 8)).reason == b.OK
+
+
+def test_forecast_shortens_the_horizon_down_to_the_floor() -> None:
+    now = datetime(2027, 1, 5, 0, 15, tzinfo=UTC)
+    p = (0.2,) * 20
+    short = ForecastSeries(now, now, 15, p, p, p)
+    result = b.build_problem_inputs(_local_snap(now, 95, pv_forecast=short))
+    assert result.reason == b.OK and result.inputs is not None
+    assert result.inputs.problem.steps == 20
+    p = (0.2,) * 7
+    tiny = ForecastSeries(now, now, 15, p, p, p)
+    assert (
+        b.build_problem_inputs(_local_snap(now, 95, load_forecast=tiny)).reason
+        == b.NO_FORECAST
+    )
+    p = (0.2,) * 8
+    edge = ForecastSeries(now, now, 15, p, p, p)
+    edge_result = b.build_problem_inputs(_local_snap(now, 95, load_forecast=edge))
+    assert edge_result.inputs is not None and edge_result.inputs.problem.steps == 8
+
+
+@pytest.mark.parametrize(
+    ("day", "quarters"),
+    [
+        (datetime(2027, 1, 5, tzinfo=AMS), 96),
+        (datetime(2027, 3, 28, tzinfo=AMS), 92),
+        (datetime(2027, 10, 31, tzinfo=AMS), 100),
+    ],
+)
+@pytest.mark.parametrize("zone", ["utc", "ams"])
+def test_midnight_series_plans_on_dst_days(
+    day: datetime, quarters: int, zone: str
+) -> None:
+    assert _quarters_of_local_day(day) == quarters
+    midnight = day.astimezone(UTC)
+    for elapsed in (0, 1, 2, quarters // 2):
+        now = midnight + timedelta(minutes=15 * elapsed)
+        if zone == "ams":
+            now = now.astimezone(AMS)
+        remaining = quarters - elapsed
+        result = b.build_problem_inputs(_local_snap(now, remaining))
+        assert result.reason == b.OK, (zone, elapsed)
+        assert result.inputs is not None
+        assert result.inputs.problem.steps == remaining

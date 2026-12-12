@@ -271,3 +271,16 @@ def test_extended_horizon_build_uses_scenario_terminal():
         _snap(n=n, pv_forecast=_band(sun, 0.3), terminal_enabled=False, **kw)
     )
     assert off.terminal is None
+
+
+@pytest.mark.parametrize("n", [8, 48, 95])
+def test_horizons_below_96_steps_carry_no_terminal(n):
+    snap = _snap(n, terminal_enabled=True)
+    assert _problem(snap).steps == n
+    assert _problem(snap).terminal is None
+    assert (
+        b.terminal_for_horizon(
+            [0.3] * n, [0.1] * n, [0.2] * n, [0.1] * n, _battery(), 0.25
+        )
+        is None
+    )

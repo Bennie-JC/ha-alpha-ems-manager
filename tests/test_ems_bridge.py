@@ -56,10 +56,10 @@ def test_short_horizon_is_cut_to_available_data():
 
 
 def test_too_short_prices_or_forecast():
-    assert b.build_problem_inputs(_snap(market_prices=(0.1,) * 130)).reason == (
+    assert b.build_problem_inputs(_snap(market_prices=(0.1,) * (40 + 7))).reason == (
         "no_prices"
     )
-    short = _fc(40 + 50, 0.2)
+    short = _fc(40 + 7, 0.2)
     assert b.build_problem_inputs(_snap(load_forecast=short)).reason == "no_forecast"
 
 
