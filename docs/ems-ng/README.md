@@ -60,3 +60,12 @@ connected. The result is kept as `ev_reason` on the shadow runner: `disabled`,
   capped at the energy reachable before departure (`capped`); the plan
   replans every quarter.
 - Nothing is written to the charger: the shadow runner only reads its state.
+
+## No-battery baselines
+
+Two no-battery baselines exist. `baseline_step` (`ems/insight/accounting.py`)
+curtails export at a negative export price. The realized ledger
+(`realized_window`) does not: it books the spill at the negative price, and where
+the sell price is missing it counts the kWh without revenue and increments
+`counterfactual_intervals_missing_sell_price`. The realized figures are sealed, so
+this is pinned in `tests/test_beta53_energy_value.py`, not repaired.
