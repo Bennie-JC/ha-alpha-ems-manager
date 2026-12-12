@@ -583,10 +583,21 @@ def test_smoke_job_names_do_not_repeat_other_workflows():
         jobs = yaml.safe_load(path.read_text())["jobs"]
         return {job.get("name", key) for key, job in jobs.items()}
 
+    # ci.yml deliberately carries copies of the smoke jobs for pull requests to
+    # main (issue #648); tests/test_ci_main_startup_jobs.py guards those names.
+    on_main_prs = {
+        "HA 2026.11 integration smoke",
+        "HA 2026.11 integration smoke (aarch64)",
+        "HiGHS smoke (aarch64 musl, 3.14)",
+    }
     others: set[str] = set()
     for path in SMOKE.parent.glob("*.yml"):
-        if path != SMOKE:
-            others |= names(path)
+        if path == SMOKE:
+            continue
+        found = names(path)
+        if path.name == "ci.yml":
+            found -= on_main_prs
+        others |= found
     assert names(SMOKE) & others == set()
 
 
