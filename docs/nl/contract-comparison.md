@@ -5,10 +5,12 @@
 **In één zin:** een indicatieve jaarkostenbandbreedte per energiecontract, op basis van
 je eigen kwartierprofiel, met een status voor elk prijsonderdeel.
 
-> **Huidige beperking.** In deze release geeft de service `compare_contracts` op een
-> echte installatie `unavailable_reason: no_flow_data` terug, omdat er nog geen
-> kwartierstromenbron aan gekoppeld is. De methode hieronder beschrijft wat het rapport
-> bevat zodra die bron er is; nu zie je een lege lijst `contracts`.
+> **Huidige beperking.** De service prijst de stromen die je installatie heeft gemeten.
+> Hij heeft kwartieren in de leeropslag nodig met een gemeten netafname, een gemeten
+> teruglevering en een bijpassende marktprijs. Zonder zulke kwartieren (bijvoorbeeld
+> bij een verse installatie, of als er nog geen prijsgeschiedenis is) geeft hij
+> `unavailable_reason: no_flow_data` terug en een lege lijst `contracts`. Het resultaat
+> is zo goed als de hoeveelheid gemeten gegevens erachter; zie `basis` hieronder.
 
 ## Wat het is, en wat niet
 
@@ -19,14 +21,20 @@ externe dienst.
 
 ## Methode
 
-1. **Prijzen per kwartier.** Elk kwartier van je profiel krijgt de marktprijs van dat
+1. **Gemeten stromen.** De invoer is je eigen gemeten netafname en teruglevering per
+   kwartier uit de leeropslag, samen met de marktprijs van elk kwartier. Kwartieren
+   zonder afname, teruglevering of prijs worden overgeslagen.
+2. **Prijzen per kwartier.** Elk bruikbaar kwartier krijgt de marktprijs van dat
    kwartier plus de onderdelen van het contract (opslag, energiebelasting, vaste
    kosten, btw).
-2. **Jaarsimulatie.** De kwartieren tellen op tot jaarkosten, per contract.
-3. **Batterij opnieuw doorrekenen per contract.** Het batterijplan wordt onder de
-   prijzen van elk contract opnieuw berekend, zodat een contract wordt beoordeeld met
-   het batterijgedrag dat erbij past.
-4. **Gevoeligheid.** Het resultaat wordt herhaald met een meer en een minder
+3. **Geschaald naar één jaar.** De bruikbare kwartieren zijn een steekproef, geen vol
+   jaar aan gegevens. Ze worden geschaald naar één jaar van 365 dagen voordat de
+   jaarkosten worden opgeteld; hoe minder gemeten dagen, hoe minder de bandbreedte
+   zegt.
+4. **Dezelfde stromen voor elk contract.** Dezelfde gemeten stromen worden onder elk
+   contract geprijsd. Het batterijplan wordt niet per contract opnieuw berekend, dus
+   het resultaat laat niet zien hoe je gedrag onder een ander contract zou veranderen.
+5. **Gevoeligheid.** Het resultaat wordt herhaald met een meer en een minder
    volatiele markt en met elke gepubliceerde tegenstrijdige waarde van een onderdeel;
    de uiterste uitkomsten vormen de bandbreedte.
 
@@ -43,9 +51,10 @@ Velden op het hoogste niveau:
 | `report_version` | Versie van de rapportindeling |
 | `rules_reference_date` | De lokale datum waarvan de belasting- en heffingsregels zijn gebruikt |
 | `disclaimer` | De vaste disclaimer, als tekst `en` en `nl` |
+| `basis` | Aanwezig als er kwartieren zijn gevonden: `days` (aantal gebruikte dagen) en `flows` (beschrijving van de invoer) |
 | `contracts` | Eén item per contract |
 | `truncated` | `true` als er meer contracten waren dan het rapport bevat |
-| `unavailable_reason` | Alleen bij een lege `contracts`: `no_flow_data` of `no_supplier_selected` |
+| `unavailable_reason` | Alleen bij een lege `contracts`: `no_supplier_selected` (geen leverancier of contract gekozen), `terms_invalid` (je opgeslagen voorwaarden zijn onleesbaar), `own_profile_unavailable` (geen profiel van jouw contract geldt op de referentiedatum), `invalid_inputs` (de opgeslagen stromen waren onleesbaar) of `no_flow_data` |
 
 Velden per contract:
 
@@ -80,8 +89,10 @@ bandbreedte voor dit verzonnen huishouden, geen voorspelling voor het jouwe.
 ## Beperkingen
 
 - **Salderingskorting 2026.** De korting voor teruggeleverde energie hangt af van je
-  jaarvolume, dat pas aan het eind van het jaar bekend is. Het batterijplan onder de
-  regels van 2026 is daarom een benadering.
+  jaarvolume, dat pas aan het eind van het jaar bekend is. Het prijzen van gemeten
+  stromen, geschaald naar één jaar, onder de regels van 2026 is daarom een benadering.
+- **Alleen gemeten stromen.** Omdat de batterij niet per contract opnieuw wordt
+  gepland, laat de vergelijking niet zien hoe je de batterij anders zou gebruiken.
 - **Energiebelasting 2027.** Het niveau voor 2027 is onbevestigd tot de stemming in de
   Eerste Kamer op 2026-12-15. Het wordt als onbevestigd getoond; volg de status in de
   tariefregels en niet deze pagina.
@@ -104,8 +115,8 @@ gegevens. Die voer je zelf in:
 4. Vink de bonusvoorwaarden aan die echt voor jou gelden.
 
 Deze voorwaarden worden bewaard in de opties van je eigen Home Assistant-installatie.
-Ze maken geen deel uit van het rapport en worden nooit geëxporteerd of ergens heen
-gestuurd.
+Ze maken geen deel uit van het rapport of van het diagnostiekblok, en Alpha EMS stuurt
+ze nergens heen.
 
 ## Verder lezen
 

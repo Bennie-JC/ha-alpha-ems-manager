@@ -5,10 +5,12 @@
 **In one sentence:** an indicative annual cost range per energy contract, based on your
 own quarter-hour profile, with a status for every price component.
 
-> **Current limitation.** In this release the service `compare_contracts` returns
-> `unavailable_reason: no_flow_data` on a real installation, because no quarter-hour
-> flow source is wired to it yet. The method below describes what the report contains
-> once that source exists; today you will see an empty `contracts` list.
+> **Current limitation.** The service prices the flows your installation has measured.
+> It needs quarters in the learning store that have a measured grid import, a measured
+> grid export and a matching market price. Without such quarters (for example on a
+> fresh install, or when no price history is held yet) it returns
+> `unavailable_reason: no_flow_data` and an empty `contracts` list. The result is only
+> as good as the amount of measured data behind it; see `basis` below.
 
 ## What it is, and what it is not
 
@@ -19,13 +21,18 @@ service.
 
 ## Method
 
-1. **Per-quarter prices.** Every quarter-hour of your profile is priced with the market
-   price of that quarter plus the contract's components (markup, energy tax, fixed
-   fees, VAT).
-2. **Annual simulation.** The quarters add up to an annual cost, once for each contract.
-3. **Per-contract battery re-run.** The battery plan is calculated again under each
-   contract's prices, so a contract is judged with the battery behaviour that suits it.
-4. **Sensitivity.** The result is repeated with a more and a less volatile market, and
+1. **Measured flows.** The input is your own measured grid import and export per
+   quarter-hour, taken from the learning store, together with the market price of
+   each quarter. Quarters that miss an import, an export or a price are skipped.
+2. **Per-quarter prices.** Every usable quarter is priced with the market price of that
+   quarter plus the contract's components (markup, energy tax, fixed fees, VAT).
+3. **Scaled to one year.** The usable quarters are a sample, not a full year of data.
+   They are scaled to one year of 365 days before the annual cost is added up, so the
+   fewer measured days there are, the less the range tells you.
+4. **Same flows for every contract.** The same measured flows are priced under each
+   contract. The battery plan is not calculated again per contract, so the result does
+   not show how you would change your behaviour under another contract.
+5. **Sensitivity.** The result is repeated with a more and a less volatile market, and
    with each published conflicting value of a component, and the widest outcomes form
    the range.
 
@@ -42,9 +49,10 @@ Top level fields:
 | `report_version` | Version of the report layout |
 | `rules_reference_date` | The local date whose tax and levy rules were used |
 | `disclaimer` | The fixed disclaimer, as `en` and `nl` text |
+| `basis` | Present when quarters were found: `days` (number of days used) and `flows` (a description of the input) |
 | `contracts` | One entry per contract |
 | `truncated` | `true` when more contracts were given than the report holds |
-| `unavailable_reason` | Only when `contracts` is empty: `no_flow_data` or `no_supplier_selected` |
+| `unavailable_reason` | Only when `contracts` is empty: `no_supplier_selected` (no supplier or contract chosen), `terms_invalid` (your stored terms cannot be read), `own_profile_unavailable` (no profile of your contract applies on the reference date), `invalid_inputs` (the stored flows could not be read) or `no_flow_data` |
 
 Fields per contract:
 
@@ -77,8 +85,10 @@ invented household, not a prediction for yours.
 ## Limits
 
 - **2026 netting credit.** The credit for returned energy depends on your annual
-  volume, which is only known at the end of the year. The battery plan under the 2026
-  rules is therefore an approximation.
+  volume, which is only known at the end of the year. Pricing measured flows, scaled to
+  one year, under the 2026 rules is therefore an approximation.
+- **Measured flows only.** Because the battery is not re-planned per contract, the
+  comparison does not capture a change in how you would use the battery.
 - **2027 energy tax.** The 2027 level is unconfirmed until the Eerste Kamer vote on
   2026-12-15. It is shown as unconfirmed; follow the status in the tariff rules and
   not this page.
@@ -100,7 +110,7 @@ You enter them yourself:
 4. Tick the bonus conditions that really apply to you.
 
 These terms are stored in the options of your own Home Assistant installation. They
-are not part of the report and are never exported or sent anywhere.
+are not part of the report or of the diagnostics block, and Alpha EMS sends them nowhere.
 
 ## Further reading
 
