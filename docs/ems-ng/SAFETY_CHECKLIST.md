@@ -23,6 +23,7 @@ inverter.
 <!-- write-sites
 __init__.py::_migrate_2_1_to_2_2::async_update_entry config one-off options schema migration at setup; touches options only
 __init__.py::_migrate_2_2_to_2_3::async_update_entry config one-off options schema migration at setup; rewrites a stored legacy_dp steering to ems_lp, touches options only
+__init__.py::_migrate_2_3_to_2_4::async_update_entry config one-off options schema migration at setup; adds the own-engine and Frank supplier options for an FQP setup, never overwrites, touches options only
 __init__.py::async_remove_entry::async_remove storage runs only when the user removes the config entry; deletes our own stores
 alphaess_adapter.py::async_execute::async_call service the only inverter write; capability check, executable-set check and dispatch value check refuse first
 easee_write.py::async_write_ev_limit::async_call service the only EV charger write, one literal call, payload carries time_to_live (EV_WRITE_TIME_TO_LIVE_MINUTES); needs release constant EV_CONTROL_EXECUTION_AVAILABLE (shipped false), option ev_control_enabled (default off) and control mode active; refuses while the battery owner is not automatic; writes on change only; yields for 4 h when the limit was changed externally; fails closed when the limit cannot be read
