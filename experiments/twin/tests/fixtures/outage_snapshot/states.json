@@ -1,0 +1,22 @@
+[
+ {
+  "entity_id": "binary_sensor.fixture_mains_a",
+  "state": "on",
+  "attributes": {}
+ },
+ {
+  "entity_id": "binary_sensor.fixture_mains_b",
+  "state": "on",
+  "attributes": {}
+ },
+ {
+  "entity_id": "sensor.fixture_battery_soc",
+  "state": "50",
+  "attributes": {}
+ },
+ {
+  "entity_id": "sensor.fixture_house_load",
+  "state": "50",
+  "attributes": {}
+ }
+]

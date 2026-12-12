@@ -510,3 +510,11 @@ git: a list of at most 12 objects whose keys are `TariffParams` field names, for
 Unknown keys or wrong value types are refused naming the contract index only. The result (schema version 2) holds per
 contract its index, the total on the base frames and the total on the pessimistic frames, plus the sha256 of the five
 inputs (`prices`, `load`, `pv`, `config`, `contracts`). The same seed gives byte-identical output.
+
+## Outage simulation on a private snapshot
+
+`python -m twin.outage_private_run --data /inputs/<folder> --out /out` runs the outage simulation over a
+read-only snapshot folder (`states.json`, `history.json`, `statistics.json` and a `roles.json` that maps four
+roles to entities; see the module docstring) and writes `outage_summary.json`: monthly aggregates of mode hours,
+the sha256 of each input, thin groups hidden. `--out` must lie outside any git work tree and the data folder;
+`--data` defaults to `TWIN_PRIVATE_DATA`. The synthetic fixture is `tests/fixtures/outage_snapshot/`.
