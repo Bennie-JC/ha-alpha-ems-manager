@@ -96,6 +96,7 @@ from .ems.execution.translate import (
     rows_for_intent,
     simultaneous_battery_reason,
 )
+from .ems.forecast.challenger import read_gate
 from .ems.forecast.device_roles import resolve_device_roles
 from .ems.forecast.multiday import extend_days
 from .ems.forecast.price import PriceForecaster
@@ -749,11 +750,20 @@ def _weather_load(
 ) -> ForecastSeries | None:
     """The weather-driven house load, or ``None`` to use the next source.
 
-    ``None`` when the option is off, the airco is modelled (the series is a
-    whole-house total), an input is missing or anything raises.
+    ``None`` when neither the option is on nor the challenger gate has
+    switched, the airco is modelled (the series is a whole-house total), an
+    input is missing or anything raises.
     """
     options = entry_options(coordinator)
-    if options.get(CONF_WEATHER_LOAD_ENABLED, False) is not True:
+    try:
+        enabled = (
+            options.get(CONF_WEATHER_LOAD_ENABLED, False) is True
+            or read_gate(coordinator.ems_learned)["switched"] is True
+        )
+    except Exception as err:
+        _LOGGER.debug("EMS challenger gate not readable (%s)", err)
+        enabled = options.get(CONF_WEATHER_LOAD_ENABLED, False) is True
+    if not enabled:
         return None
     try:
         if "airco" in _modelled_roles(coordinator, options):
@@ -820,7 +830,7 @@ def _remember_challenger(
 def _load_series(
     coordinator: Any, now: datetime, view: RefreshView, legacy: ForecastSeries | None
 ) -> tuple[ForecastSeries | None, str]:
-    """Pick the LP load series: weather (opt-in), learned, else the legacy one.
+    """Pick the LP load series: weather (opt-in or gate), learned, else the legacy one.
 
     The learned series is a base-load series when flexible sub-meters are
     classified; their mean is then added back unless the Problem models them.

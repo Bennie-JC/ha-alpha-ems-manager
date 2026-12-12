@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from types import SimpleNamespace
 
 from custom_components.alpha_ems_manager import ems_bridge as b
 from custom_components.alpha_ems_manager import ems_runner
@@ -108,3 +109,55 @@ def test_challenger_dict_untouched_when_there_is_no_series():
     coord.weather = None
     assert ems_runner._weather_load(coord, NOW, _view(), None) is None
     assert coord._ems_issued_challenger == {NOW + timedelta(days=1): 7.0}
+
+
+# --- the challenger gate chooses the weather load ---------------------------
+
+
+def _gated(enabled: bool, switched: bool, **kw):
+    from custom_components.alpha_ems_manager.ems.forecast import challenger
+
+    coord = _wcoord(enabled=enabled, **kw)
+    gate = {"streak": 28 if switched else 3, "last_day": None, "switched": switched}
+    coord.ems_learned = challenger.with_gate(coord.ems_learned, gate)
+    return coord
+
+
+def _src(coord):
+    return ems_runner._load_series(coord, NOW, _view(), None)[1]
+
+
+def test_gate_off_option_off_keeps_learned_series():
+    assert _src(_gated(False, False)) == "legacy"
+
+
+def test_gate_switched_option_off_uses_weather():
+    assert _src(_gated(False, True)) == ems_runner.LOAD_SOURCE_WEATHER
+
+
+def test_option_on_ignores_the_gate():
+    assert _src(_gated(True, False)) == ems_runner.LOAD_SOURCE_WEATHER
+    assert _src(_gated(True, True)) == ems_runner.LOAD_SOURCE_WEATHER
+
+
+def test_switched_without_inputs_falls_back_without_raising():
+    no_base = _gated(False, True)
+    no_base.ems_learned = dataclasses.replace(no_base.ems_learned, thermal={})
+    assert _src(no_base) != ems_runner.LOAD_SOURCE_WEATHER
+    no_weather = _gated(False, True)
+    no_weather.weather = None
+    assert _src(no_weather) != ems_runner.LOAD_SOURCE_WEATHER
+    airco = _gated(
+        False,
+        True,
+        extra={
+            "airco_planning_enabled": True,
+            "airco_outdoor_temperature_entity": "sensor.test_out",
+        },
+    )
+    airco.hass = SimpleNamespace(
+        states=SimpleNamespace(
+            get=lambda eid: SimpleNamespace(state="10.0", attributes={})
+        )
+    )
+    assert ems_runner._weather_load(airco, NOW, _view(), None) is None
