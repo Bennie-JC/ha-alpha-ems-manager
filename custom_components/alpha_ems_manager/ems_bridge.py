@@ -52,7 +52,11 @@ from .ems.forecast.types import ForecastSeries
 from .ems.optimizer.margins import effective_hurdle, wear_dc_from_ac_option
 from .ems.optimizer.model import Problem, clamp_exports
 from .ems.optimizer.scenarios import expected_load_surplus, generate_scenarios
-from .ems.optimizer.terminal import TerminalValue, terminal_from_scenarios
+from .ems.optimizer.terminal import (
+    TerminalValue,
+    terminal_from_outlook,
+    terminal_from_scenarios,
+)
 from .ems.planner.loop import PlannerInputs
 from .ems.tariffs.model import TariffRules, quarter_prices
 
@@ -110,6 +114,20 @@ class BoilerInputs:
 
 
 @dataclass(frozen=True)
+class LaterOutlook:
+    """Expected period after the horizon, used for the outlook terminal value.
+
+    Prices are effective EUR/kWh per quarter; the load is the AC load not
+    covered by PV and the surplus the AC PV surplus, both in kWh.
+    """
+
+    import_prices: tuple[float, ...]
+    export_prices: tuple[float, ...]
+    expected_load_kwh: float
+    expected_surplus_kwh: float
+
+
+@dataclass(frozen=True)
 class BridgeSnapshot:
     """Everything the bridge needs, read once from the integration."""
 
@@ -145,6 +163,9 @@ class BridgeSnapshot:
     steering: str = DEFAULT_STEERING
     # Terminal value of the stored energy from the trailing 24 h of the horizon.
     terminal_enabled: bool = True
+    # Optional outlook after the horizon; when set (and the terminal value is
+    # enabled) it selects ``terminal_from_outlook`` over the horizon-based paths.
+    later_outlook: LaterOutlook | None = None
     # Shadow-only airco load; None (default) adds no load.
     airco: AircoInputs | None = None
     # Shadow-only boiler input; None (default) means no boiler.
@@ -504,7 +525,19 @@ def _make_problem(
     """``scenario_bands`` (extended horizon) selects the scenario terminal value."""
     terminal: TerminalValue | None = None
     if snap.terminal_enabled:
-        if scenario_bands is None:
+        outlook = snap.later_outlook
+        if outlook is not None:
+            try:
+                terminal = terminal_from_outlook(
+                    outlook.import_prices,
+                    outlook.export_prices,
+                    outlook.expected_load_kwh,
+                    outlook.expected_surplus_kwh,
+                    battery,
+                )
+            except ValueError:
+                terminal = None
+        elif scenario_bands is None:
             terminal = terminal_for_horizon(imports, exports, load, pv, battery, STEP_H)
         else:
             terminal = terminal_from_scenario_tail(
