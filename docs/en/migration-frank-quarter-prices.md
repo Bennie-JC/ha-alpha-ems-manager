@@ -8,7 +8,7 @@ are examples; check yours under **Settings → Devices & services**.
 
 - The own price engine is **on by default and leads**. Frank Quarter Prices is only a
   fallback.
-- An existing beta.59 entry is **migrated automatically** (config entry version 2.3 → 2.4):
+- An existing beta.59 entry is **migrated automatically** (config entry minor version 2.1 up to 2.5; the Frank step is 2.3 → 2.4, and 2.4 → 2.5 only cleans up retired sensors in the entity registry):
   - `own_price_source_enabled` is set to `true`.
   - If the entry had a `frank_entry_id`, the supplier is set to `frank-energie` with
     contract `dynamic`.

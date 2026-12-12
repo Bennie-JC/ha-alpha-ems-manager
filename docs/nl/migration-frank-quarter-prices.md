@@ -9,7 +9,7 @@ zijn voorbeelden; controleer de jouwe onder **Instellingen → Apparaten en dien
 - De eigen prijsmotor staat **standaard aan en leidt**. Frank Quarter Prices is alleen nog
   een terugval.
 - Een bestaande beta.59-entry wordt **automatisch gemigreerd** (config-entry-versie
-  2.3 → 2.4):
+  tot en met 2.5; de Frank-stap is 2.3 → 2.4 en 2.4 → 2.5 ruimt alleen vervallen sensoren in het entiteitenregister op):
   - `own_price_source_enabled` wordt `true`.
   - Had de entry een `frank_entry_id`, dan wordt de leverancier `frank-energie` met
     contract `dynamic`.

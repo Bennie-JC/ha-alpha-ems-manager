@@ -1,6 +1,6 @@
 # Installing or updating EMS Next Generation
 
-EMS Next Generation is part of Alpha EMS Manager `1.0.0-beta.59`. It is a
+EMS Next Generation is part of Alpha EMS Manager `1.0.0-beta.60`. It is a
 pre-release, so HACS only offers it when beta versions are enabled.
 
 ## Install through HACS
@@ -11,7 +11,7 @@ pre-release, so HACS only offers it when beta versions are enabled.
    - **Repository:** `https://github.com/Bennie-JC/ha-alpha-ems-manager`
    - **Type:** `Integration`
 4. Click **Add**, search HACS for **Alpha EMS Manager** and open it.
-5. Enable **Show beta versions** (see below), pick `1.0.0-beta.59` and click
+5. Enable **Show beta versions** (see below), pick `1.0.0-beta.60` and click
    **Download**.
 6. **Restart Home Assistant.**
 7. Add the integration under **Settings → Devices & services** and continue
@@ -24,7 +24,7 @@ Before you update, make a backup: see
 
 1. Open **HACS** → **Alpha EMS Manager**.
 2. Enable **Show beta versions**, then choose **Update information** or reload
-   the page so HACS sees `1.0.0-beta.59`.
+   the page so HACS sees `1.0.0-beta.60`.
 3. Click **Update** (or **Download** with that version selected) and restart
    Home Assistant.
 

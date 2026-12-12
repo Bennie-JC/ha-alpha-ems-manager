@@ -10,6 +10,121 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > Note: installation figures in the entries below (battery size, floor, power, derived
 > energies) are neutral example values, recomputed where the arithmetic still applies.
 
+## [1.0.0-beta.60] - 2026-12-12
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.60.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.60.md).
+
+The LP is now the only optimizer and the integration builds its own day-ahead prices.
+Anything that writes to a device is still off by default. Two things are on by design:
+the LP steering and the own price engine.
+
+### Planning
+
+- **The dynamic-programming optimizer is removed.** The LP is the only optimizer and
+  the default; when the LP fails, the inverter's own (native AlphaESS) mode takes
+  over. A stored former default steering option migrates to LP. The
+  dynamic-programming sensors and the safety-buy concept are retired: `safety_buy` is
+  removed (its attribute `safety_buy_kwh` and the `safety_buy` value of
+  `economic_action` and `next_planned_action` are gone) and the fallback reason
+  `dp_unavailable` no longer exists. The runner and coordinator no longer compute a
+  dynamic-programming outcome.
+- Test coverage: the tests that only asserted dynamic-programming behaviour were
+  removed. The live-execution safety tests (restart adoption, dead-man, stop order,
+  zero writes, 60 s correction, export, grid pace, ledger) were ported to LP-sourced
+  targets, and 180 previously skipped tests run again. 9 tests that assert
+  dynamic-programming-only behaviour stay skipped and are listed for beta.61.
+- The supplier profile is applied in the runner, with a repair issue when the profile
+  changes.
+- Retired sensors: `battery_recommendation`, `current_campaign` and
+  `last_campaign_result`. Config entry migration 2.4 to 2.5 removes them from the entity
+  registry. `battery_planned_power` keeps its entity and now shows the LP step power
+  (kW, signed; unknown without an LP plan).
+- Price staleness is judged by coverage of the planned quarters. The age of the price
+  data is only a 40 h cap that catches a source that stopped updating.
+- The reserve-floor projection reports `not_reached_within_horizon` when the plan never
+  reaches the floor, and the new sensor `minimum_soc_forecast` publishes the moment it does.
+- `expected_house_load_today` and `expected_house_load_tomorrow` gain the LP house-load
+  series (`lp_house_load_kw`, `lp_house_load_total_kwh`, `plan_source`, `basis`) under
+  the LP view. Their states stay the forecast totals.
+- All planning sensors publish instants in one ISO UTC format. The entity docs show the
+  LP source per planning attribute.
+- New option `dry_run`, **off by default**. When on, the full control path runs but the
+  command list is only logged and counted; nothing is written to the inverter.
+
+### Prices
+
+- The own price engine is **on by default** (`own_price_source_enabled`) and leads the
+  price path. It tries Nord Pool, then Energy-Charts; an ENTSO-E token is optional.
+  Frank Quarter Prices (FQP) is only the fallback and is **optional** in the config flow
+  and the docs.
+- New sensors `import_price` and `export_price` (own all-in prices, pinned to the LP
+  tariffs).
+- Prices are kept in an own store (`price_retention_days`) and seed the plan after a
+  restart. A diagnostics block reports the source state without the token.
+- Opt-in supplier selection with a confirm/correct step and bundled profile data for
+  dynamic suppliers. Nothing is stored until a supplier is chosen.
+
+### Sensors
+
+- Five measured mirror sensors: `house_load_power`, `solar_power`, `grid_power`,
+  `battery_power` (kW) and `battery_soc` (%). House load, solar and SoC are zero or
+  positive; grid is positive when importing and negative when exporting; battery is
+  positive when charging and negative when discharging. Attributes: `source_entity`
+  and `sign_convention`.
+- New `binary_sensor.alpha_ems_problem` (device class problem) with an `issues`
+  attribute (`repair_open`, `fallback_active`, `stale_data`). Informational deprecation
+  notices do not count.
+- New `battery_throughput` (kWh, no device class and no state class, so it never
+  reaches the Energy dashboard). `ng_throughput_today` is deprecated.
+- `learning_days` and `forecast_error_yesterday` are deprecated and carry a
+  `deprecated_use` attribute, with informational repair notices. `forecast_error_7d`
+  gains the yesterday attributes.
+- `economic_value` publishes its realised attributes from the LP ledger under the LP
+  view (`basis` is `lp_ledger`); the load-shifting split is unavailable there and says
+  so.
+
+### Migration
+
+- The config entry migrates in steps to minor **2.5** (`CONFIG_ENTRY_MINOR_VERSION = 5`):
+  2.1 to 2.2 adds the defaulted `steering` option; 2.2 to 2.3 rewrites the stored former
+  default steering value to `ems_lp`; 2.3 to 2.4 moves an FQP setup to `supplier_id` and
+  `contract_id` (the Frank supplier profile) and the own price engine, and raises the
+  repair notice `fqp_no_longer_needed`; 2.4 to 2.5 cleans the three retired sensors out of
+  the entity registry. Options are only added, never overwritten (apart from the
+  steering rewrite).
+
+### Accounting and comparison
+
+- Net-return flows are priced in their own quarter.
+- Contract comparison: an annual cost simulator per contract (quarter flows, fixed
+  costs, VAT, bonuses, annual netting), a per-contract LP re-run on a rolling horizon,
+  the `compare_contracts` service and a diagnostics report page with disclaimers.
+
+### Storage
+
+- New storage layout (quarter-measurement store with monthly partitions, price store,
+  runtime store), a migration engine with verification, a dual write behind an internal
+  flag (default off), an atomic sealed cursor across the old and new stores, and a
+  reader adapter for the EMS runner readers.
+- **All of it is passive in beta.60.** Nothing calls the migration, the dual write is
+  off, and every reader stays on the old store until beta.61. Rolling back to beta.59 is
+  therefore safe; see
+  [`docs/ems-ng/BACKUP_AND_ROLLBACK.md`](docs/ems-ng/BACKUP_AND_ROLLBACK.md).
+
+### Known limitations, deferred to beta.61
+
+- The remaining readers and diagnostics on the new stores, and the storage layout
+  documentation.
+- The per-campaign trade result.
+- The weather entity texts.
+- Review the 9 remaining skipped tests that assert dynamic-programming-only behaviour.
+
+### Documentation
+
+- A migration guide from Frank Quarter Prices to the own price sensors, generic
+  dashboard YAML, and refreshed entity docs with a migration and replacement table
+  (EN/NL).
+
 ## [1.0.0-beta.59] - 2026-12-11
 
 **EMS Next Generation.** This release brings an LP-based planner next to the legacy
