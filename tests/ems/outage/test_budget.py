@@ -50,3 +50,44 @@ def test_budget_is_frozen():
     assert isinstance(b, Budget)
     with pytest.raises(dataclasses.FrozenInstanceError):
         b.total_kwh = 1.0
+
+
+def test_network_load_is_in_load_term_and_never_sheddable():
+    from custom_components.alpha_ems_manager.ems.outage.ups import UpsTelemetry
+
+    ups = UpsTelemetry(runtime_s=1800.0, network_power_w=60.0)
+    b = compute_budget(1.0, 20.0, 0.15, 0.94, load_w=500.0, ups=ups)
+    assert b.load_w == 500.0
+    assert b.network_load_w == 60.0
+    assert b.sheddable_load_w == 440.0
+    assert b.ups_autonomy_s == 1800.0
+    assert b.ups_unknown is False
+    assert b.total_kwh == pytest.approx(15.98)
+
+
+def test_network_load_above_total_is_not_sheddable():
+    from custom_components.alpha_ems_manager.ems.outage.ups import UpsTelemetry
+
+    b = compute_budget(
+        1.0, 20.0, 0.15, 0.94, load_w=40.0, ups=UpsTelemetry(network_power_w=60.0)
+    )
+    assert b.sheddable_load_w == 0.0
+    assert b.load_w == 60.0
+
+
+@pytest.mark.parametrize("ups_arg", ["none", "empty", "nan"])
+def test_unknown_telemetry_leaves_budget_unchanged_and_flags(ups_arg):
+    from custom_components.alpha_ems_manager.ems.outage.ups import UpsTelemetry
+
+    ups = {
+        "none": None,
+        "empty": UpsTelemetry(),
+        "nan": UpsTelemetry(network_power_w=float("nan")),
+    }[ups_arg]
+    base = compute_budget(0.8, 20.0, 0.15, 0.94, 1.0, load_w=500.0)
+    b = compute_budget(0.8, 20.0, 0.15, 0.94, 1.0, load_w=500.0, ups=ups)
+    assert b == base
+    assert b.ups_unknown is True
+    assert b.network_load_w is None
+    assert b.sheddable_load_w == 500.0
+    assert b.total_kwh == compute_budget(0.8, 20.0, 0.15, 0.94, 1.0).total_kwh
