@@ -8,6 +8,7 @@ old subscriptions in place. Every timer and listener here is registered through
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -50,6 +51,54 @@ async def setup_at(
 
 
 # -- basic lifecycle ---------------------------------------------------------
+
+
+async def test_setup_without_a_marker_keeps_the_old_layout(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """No stored marker: the coordinator has none and reads stay on the old store."""
+    from custom_components.alpha_ems_manager.storage_reader import new_layout_active
+
+    coordinator = setup_integration.runtime_data
+    assert coordinator.storage_marker is None
+    assert new_layout_active(coordinator) is False
+
+
+async def test_setup_loads_a_verified_marker_and_writes_nothing(
+    hass: HomeAssistant,
+    freezer,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A stored marker reaches the coordinator; setup saves no marker or new store."""
+    from homeassistant.helpers.storage import Store
+
+    from custom_components.alpha_ems_manager import storage_migration as sm
+
+    marker = {"state": "verified", "steps": ["s1", "s2", sm.STEP_VERIFIED]}
+    real_load = Store.async_load
+
+    async def fake_load(self):
+        if self.key == sm.MIGRATION_STORAGE_KEY.format(
+            entry_id=mock_config_entry.entry_id
+        ):
+            return marker
+        return await real_load(self)
+
+    saved: list[str] = []
+    real_save = Store.async_save
+
+    async def spy_save(self, data):
+        saved.append(self.key)
+        return await real_save(self, data)
+
+    with (
+        patch.object(Store, "async_load", fake_load),
+        patch.object(Store, "async_save", spy_save),
+    ):
+        await setup_at(hass, freezer, mock_config_entry, START)
+        coordinator = mock_config_entry.runtime_data
+        assert coordinator.storage_marker == marker
+    assert not [k for k in saved if "migration" in k or "quarter" in k]
 
 
 async def test_setup_loads_and_creates_the_sensors(
