@@ -44,14 +44,17 @@ the loader is a ``ValueError`` that names the offending field.
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from itertools import pairwise
+from pathlib import Path
 from typing import Any
 
 SCHEMA_VERSION = 1
+BUNDLED_PATH = Path(__file__).parent / "data" / "registry.json"
 
 COMPONENT_KINDS = frozenset(
     {
@@ -277,3 +280,9 @@ def profile_at(
         ):
             return profile
     return None
+
+
+def load_bundled(path: Path | None = None) -> Registry:
+    """Load the registry file shipped inside the package (blocking file read)."""
+    target = BUNDLED_PATH if path is None else path
+    return load_registry(json.loads(target.read_text(encoding="utf-8")))
