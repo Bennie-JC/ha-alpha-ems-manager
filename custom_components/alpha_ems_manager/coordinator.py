@@ -83,6 +83,7 @@ from .battery import INTERVAL_HOURS, BatteryLimits, sanitize_soc_percent
 from .battery_owner import BatteryOwner
 from .confidence import ConfidenceBreakdown, compute_confidence
 from .const import (
+    ACCOUNTING_BASIS_LP,
     ACCOUNTING_OPENING_ENERGY_TOLERANCE_KWH,
     ACCOUNTING_UNAVAILABLE_AVOIDANCE_BASIS,
     ACCOUNTING_UNAVAILABLE_HORIZON_SHORT_OF_MIDNIGHT,
@@ -499,12 +500,17 @@ from .ems.forecast.state import LearnedState
 from .ems.insight.snapshot import build_snapshot
 from .ems.prices.blocks import price_day_to_blocks
 from .ems.prices.quarters import market_day_quarters
-from .ems.tariffs import options_from_config, priced_intervals
+from .ems.tariffs import options_from_config, priced_intervals, prices_for_quarters
 from .ems_bridge import entry_options
 from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
 from .ems_insight_inputs import capture_day_prices
 from .ems_ledger_store import LedgerStore
-from .ems_plan_view import PLAN_SOURCE_DP, LpPlanView, lp_plan_projection
+from .ems_plan_view import (
+    PLAN_SOURCE_DP,
+    PLAN_SOURCE_LP,
+    LpPlanView,
+    lp_plan_projection,
+)
 from .ems_price_client import PriceHttpClient
 from .ems_price_service import PriceService, next_attempt
 from .ems_price_store import PriceStore
@@ -517,6 +523,7 @@ from .ems_runner import (
     ev_options,
     observed_outdoor_c,
 )
+from .ems_runner import _tariff_options as _runner_tariff_options
 from .ems_runtime import (
     EmsHooks,
     feed_weekly_ledger,
@@ -2138,6 +2145,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._insight_day: date | None = None
         #: Picks the LP's targets when steering is ``ems_lp``; data only.
         self.ems_live = LiveSelector()
+        self.ems_shadow.non_steerable_source = self.ems_live
         self.ems_fallback_notices = FallbackNotices()
         self.weather: WeatherState = WeatherState()
         self.ems_weather_notice = WeatherNotice()
@@ -2794,9 +2802,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.entry.async_on_unload(
             async_at_started(self.hass, self._handle_hass_started)
         )
-        if self.price_service is not None:
-            self.entry.async_on_unload(self._cancel_own_price_timer)
-            self._arm_own_price_timer(dt_util.utcnow())
+        self._start_own_price_timer()
 
         watched = [
             entity_id
@@ -5406,6 +5412,37 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # of those belong to the solver.
         summary["today_accounting"] = self._today_accounting(outcome, plan, moment)
         return summary
+
+    @callback
+    def priced_quarters(
+        self,
+    ) -> list[tuple[datetime, float | None, float | None, float | None]]:
+        """Return ``(start_utc, market, import, export)`` per stored quarter (#551).
+
+        Reads the own price store and prices it with ``prices_for_quarters`` and
+        the runner's ``_tariff_options`` (supplier profile included), the pair the
+        LP uses. Empty, so the sensors are unknown, when the own price source is
+        off (no store) or no tariff options are configured: a market price is
+        never shown as an all-in price.
+        """
+        store = self.price_store
+        options = _runner_tariff_options(self.config)
+        if store is None or options is None:
+            return []
+        quarters = sorted(
+            quarter
+            for day in store.days()
+            if (stored := store.get_day(day)) is not None
+            for quarter in stored.prices
+        )
+        if not quarters:
+            return []
+        starts = [start for start, _ in quarters]
+        market = [price for _, price in quarters]
+        buy, sell = prices_for_quarters(
+            market, starts, options, dt_util.get_default_time_zone()
+        )
+        return list(zip(starts, market, buy, sell, strict=True))
 
     @callback
     def lp_plan_view(self) -> LpPlanView | None:
@@ -13576,6 +13613,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # the total then computed once, over the period, rather than computed whole
         # and explained away afterwards.
         since = self._accounting_start(today)
+        # Steering, never ``lp_plan_view()``: the view can be absent for a cycle and
+        # the lifetime figure must not flip between DP and LP then.
+        if self.entry.options.get(CONF_STEERING, DEFAULT_STEERING) == STEERING_EMS_LP:
+            return self._battery_return_lp(today, since, gross, subsidy, credit, net)
         lifetime = self.lifetime_benefit(today, since=since)
         cumulative = lifetime["cumulative_realised_benefit_eur"]
         sample_days = lifetime["sealed_days"]
@@ -13873,6 +13914,76 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "sealed_evicted_through": lifetime["sealed_evicted_through"],
             "lifetime_history_complete": complete,
             "benefit_basis_version": lifetime["basis_version"],
+        }
+
+    @callback
+    def _battery_return_lp(
+        self,
+        today: date,
+        since: date | None,
+        gross: float,
+        subsidy: float,
+        credit: float,
+        net: float,
+    ) -> dict[str, Any]:
+        """Return the investment return from the LP sealed days (``ems_lp``).
+
+        The numerator is the sum of ``realized_eur`` (import saving, export gain
+        and wear, without the SoC revaluation) of the sealed days from the
+        accounting start on, so it matches ``economic_value``'s realised figure.
+        Unsealed and completeness facts come from the LP days themselves.
+        """
+        days = []
+        for sealed in self.ems_shadow.net_return.sealed_days():
+            try:
+                day = date.fromisoformat(sealed.date)
+            except ValueError:
+                continue
+            if day < today and (since is None or day >= since):
+                days.append((day, sealed))
+        known = {day for day, _ in days}
+        incomplete = sum(1 for _, sealed in days if sealed.incomplete_minutes > 0)
+        base: dict[str, Any] = {
+            "gross_investment_eur": gross,
+            "subsidy_eur": subsidy,
+            "other_one_time_credit_eur": credit,
+            "net_investment_eur": net,
+            "accounting_start_date": None if since is None else since.isoformat(),
+            "basis": ACCOUNTING_BASIS_LP,
+            "plan_source": PLAN_SOURCE_LP,
+            "lp_sealed_days": len(days),
+            "lp_incomplete_days": incomplete,
+        }
+        if not days:
+            return {
+                "available": False,
+                "unavailable_reason": ROI_UNAVAILABLE_NO_HISTORY,
+                **base,
+            }
+        first = min(known)
+        last = max(known)
+        unsealed_past = max(0, (today - last).days - 1)
+        gaps = sum(
+            1
+            for offset in range((today - first).days)
+            if (first + timedelta(days=offset)) not in known
+        )
+        cumulative = round(sum(sealed.realized_eur for _, sealed in days), 2)
+        return {
+            "available": True,
+            **base,
+            "cumulative_realised_benefit_eur": cumulative,
+            "remaining_to_recover_eur": round(max(0.0, net - cumulative), 2),
+            "recovered_percent": (
+                None if net <= 0.0 else round(100.0 * cumulative / net, 2)
+            ),
+            "average_realised_benefit_per_day_eur": round(cumulative / len(days), 4),
+            "sample_days": len(days),
+            "sealed_through": last.isoformat(),
+            "history_available_since": first.isoformat(),
+            "unsealed_past_days": unsealed_past,
+            "unsealed_days_in_accounting_period": gaps,
+            "lifetime_history_complete": gaps == 0 and incomplete == 0,
         }
 
     @callback
@@ -15960,6 +16071,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.price_forecasts = seeded
         except Exception:
             _LOGGER.debug("own price seeding failed", exc_info=True)
+
+    def _start_own_price_timer(self) -> None:
+        """Arm the own-price refresh, only when the own source is enabled."""
+        if self.price_service is not None:
+            self.entry.async_on_unload(self._cancel_own_price_timer)
+            self._arm_own_price_timer(dt_util.utcnow())
 
     def _cancel_own_price_timer(self) -> None:
         if self._own_price_unsub is not None:

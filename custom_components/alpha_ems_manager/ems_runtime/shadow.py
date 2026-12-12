@@ -84,6 +84,12 @@ async def live_targets(
             ),
             guard=getattr(coord.ems_shadow, "input_guard", None),
         )
+        try:
+            coord.ems_shadow.plan_execution.command(
+                now, coord.ems_live.commanded_battery_kw
+            )
+        except Exception:
+            _LOGGER.debug("plan-execution command failed", exc_info=True)
         fill = getattr(coord.ems_shadow, "price_fill", None)
         if isinstance(fill, dict):
             fill["skipped_modelled_price_quarters"] = (
