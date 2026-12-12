@@ -2773,7 +2773,7 @@ the only value that field can take — no per-action reason may mask the fact th
 the release sends nothing.
 
 `capability_gap_reason` compares the two on the underlying **direction**, with
-`safety_buy` normalised back to the charge it is. Otherwise a desired charge
+a reserve-driven purchase normalised back to the charge it is. Otherwise a desired charge
 attributed to the reserve and a capability charge that was not would read as a
 capability gap while both plans did the same thing in the same intervals for the
 same reason.
@@ -2816,8 +2816,7 @@ primitive:
 | `pv_curtailed_kwh` | the closed-form curtailment | AC |
 
 `Economic Action.energy_kwh` is **the AC energy of the flow the action
-controls**, which is a different field per action: the charge for `charge` and
-`safety_buy`, the discharge for `discharge`, the *grid export* for `export`, and
+controls**, which is a different field per action: the charge for `charge`, the discharge for `discharge`, the *grid export* for `export`, and
 the production declined for `curtail_pv`. `export` is deliberately the one
 grid-side figure — the commanded quantity is still a battery rate and exceeds the
 export by the house load, and both are in the per-run diagnostics, but a user
@@ -3666,7 +3665,7 @@ minted, `started` behind a mark on the persisted record, `removed` behind a
 `created` nor `started`, and only genuinely unfinished terminals are published
 once. `MAX_CAMPAIGN_LIFECYCLE_REMEMBERED` bounds that latch set.
 
-Classification (`safety_buy` / `coverage_buy` / `economic_buy` / `mixed_buy` /
+Classification (the reserve-driven buy / `coverage_buy` / `economic_buy` / `mixed_buy` /
 `economic_export` / `serve_load`) is derived from the planner's purchase
 attribution, **never** from `activity.category_of()`. A safety buy is not a
 mechanism: it is what satisfying the reserve looks like, labelled by re-solving

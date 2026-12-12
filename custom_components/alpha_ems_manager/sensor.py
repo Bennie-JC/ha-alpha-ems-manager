@@ -855,7 +855,7 @@ def _executing_action(view: dict[str, Any]) -> str:
 
     **``mixed_buy`` reaches the entity the same way, since beta.39.** A charge
     campaign with a compulsory *and* a discretionary component read as
-    ``safety_buy`` here, so the 7.22 discretionary kilowatt-hours of the live
+    the safety-purchase label here, so the 7.22 discretionary kilowatt-hours of the live
     8.06 kWh campaign were presented to the user as compelled survival energy.
     Relayed rather than re-derived: the split is the solve's own attribution and
     this reads the word it produced.

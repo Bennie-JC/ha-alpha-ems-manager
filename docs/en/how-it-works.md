@@ -133,13 +133,13 @@ This hour:  NOT the cheapest of the day
 
 **Decision:** Alpha EMS buys anyway, now.
 
-**What you see:** `safety_buy`.
+**What you see:** `charge`.
 
 > Alpha EMS is not buying here because this is the cheapest quarter, but because
 > otherwise the battery cannot hold enough reserve later.
 
 **This is the example to remember.** If you see a purchase at an expensive moment, check
-whether it is a safety buy before reporting it as a fault. No price threshold applies to
+whether it is a reserve-driven buy before reporting it as a fault. No price threshold applies to
 this purchase — a reserve that cannot be met is not an amount you can weigh money
 against.
 

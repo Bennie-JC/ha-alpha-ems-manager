@@ -260,8 +260,8 @@ PRICE_STORE_MIN_KEEP_DAYS: Final = 14
 CONFIG_ENTRY_VERSION: Final = 2
 #: Minor version within major 2. HA gives every existing entry minor 1.
 #: Minor 2 adds the defaulted ``steering`` option (EMS-NG). Minor 3 retires
-#: ``legacy_dp`` steering. Minor 4 maps an FQP setup onto the own price engine
-#: and the Frank supplier profile (options are only added, never changed).
+#: the former default steering option. Minor 4 maps an FQP setup onto the own
+#: price engine and the Frank supplier profile (options are only added, never changed).
 #: Minor 5 removes the registry entries of the three retired DP-tied sensors.
 CONFIG_ENTRY_MINOR_VERSION: Final = 5
 
@@ -2070,7 +2070,7 @@ RESERVE_HORIZON_TRUNCATED: Final = "truncated"
 RESERVE_BOUND_TRUNCATED: Final = "truncated"
 #: Why a planned grid charge exists. **A money-spending controller must be able
 #: to answer "why now, why this much, why not wait", and until beta.31 it could
-#: not**: ``safety_buy`` was a label applied after the fact by diffing two solves,
+#: not**: the safety-purchase label was applied after the fact by diffing two solves,
 #: so the payload could say a purchase was reserve-attributable without anything
 #: in the code having computed how much was actually unavoidable.
 #:
@@ -2270,11 +2270,11 @@ ECONOMIC_ACTION_SAFETY_BUY: Final = "safety_buy"
 #: Physical reachability made some energy compulsory; the optimiser then found
 #: *additional* charging worth doing in the same run, independently and on price.
 #: The live evidence that named it: a campaign with ``battery_target_kwh: 8.06``,
-#: ``safety_buy_kwh: 0.83`` and ``economic_buy_kwh: 7.22``, published as
-#: ``purpose: safety_buy`` -- so seven of its eight kilowatt-hours read to a user
+#: a compelled figure of 0.83 kWh and ``economic_buy_kwh: 7.22``, published as
+#: a safety-purchase purpose -- so seven of its eight kilowatt-hours read to a user
 #: as compelled survival energy when they were a deliberate trade.
 #:
-#: It changes no quantity and initiates nothing. ``safety_buy_kwh`` and
+#: It changes no quantity and initiates nothing. the compelled-energy figure and
 #: ``economic_buy_kwh`` remain the numerical source of truth and are unchanged;
 #: this is the word that stops one of them being invisible. The **economic
 #: component can never become safety energy**: only physical reachability may
@@ -2308,7 +2308,7 @@ ECONOMIC_ACTION_OPTIONS: Final = (
     # beta.39. Additive again, and it makes a run that was always mixed *say* so.
     # ``activity.category_of`` has classified this shape as ``mixed_buy`` since
     # beta.32 from the same attribution pair; the run's own ``purpose`` was the
-    # one surface still collapsing it to ``safety_buy``.
+    # one surface still collapsing it to the safety-purchase label.
     ECONOMIC_ACTION_MIXED_BUY,
 )
 
@@ -4976,7 +4976,7 @@ ECONOMIC_EXECUTION_EVENT_KINDS: Final = (
 #: What kind of plan a lifecycle is, in the terms a person reads.
 #:
 #: **beta.31.** Activity used to render the optimizer's own action label, which is
-#: a Stage-A word: ``safety_buy``, ``charge``, ``export``. A reader does not want
+#: a Stage-A word: ``charge``, ``export``. A reader does not want
 #: to know which branch of the solver produced a run; they want to know whether
 #: their battery is about to buy something it had no choice about, buy something
 #: because it was cheap, or sell.

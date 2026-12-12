@@ -60,12 +60,11 @@ This also keeps the core fast to test and free of runtime state.
 1. The new planner first runs in **shadow mode**: it computes plans and records
    them for comparison, and it **never sends a command** to any device.
 2. A switch decides who steers: the existing controller or the new planner.
-   The default is the existing controller.
+   The default is the LP optimizer.
 3. When the new planner steers and cannot deliver a valid plan, the fallback
    chain applies, in this order:
    1. the new LP plan;
-   2. the existing DP planner;
-   3. the AlphaESS own mode (the inverter's built-in behaviour).
+   2. the AlphaESS own mode (the inverter's built-in behaviour).
 
 Each step is taken only when the previous one is unavailable or invalid.
 
