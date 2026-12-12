@@ -145,3 +145,18 @@ async def test_setup_creates_the_series_sensor_as_the_unrecorded_class():
     by_key = {e.entity_description.key: e for e in added}
     assert isinstance(by_key["lp_plan_series"], AlphaEmsUnrecordedSensor)
     assert type(by_key["control_state"]) is AlphaEmsSensor
+
+
+def test_series_quarters_are_utc_with_offset_for_a_local_anchor():
+    """#543: ``quarters[*].start`` is ISO UTC with +00:00 whatever the anchor zone."""
+    import dataclasses
+    import re
+    from datetime import timedelta, timezone
+
+    anchor = datetime(2030, 1, 10, 0, 0, tzinfo=timezone(timedelta(hours=2)))
+    view = dataclasses.replace(make_view(8), anchor=anchor)
+    rows = lp_series_rows(view, _Limits())
+    assert len(rows) == 8
+    pattern = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?\+00:00$")
+    assert all(pattern.match(r["start"]) for r in rows)
+    assert rows[0]["start"] == "2030-01-09T22:00:00+00:00"

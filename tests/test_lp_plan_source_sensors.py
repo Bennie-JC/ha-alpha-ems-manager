@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
+import re
+from datetime import UTC, date, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -689,3 +690,135 @@ def test_load_series_is_unrecorded_on_both_sensors():
     by_key = {d.key: d for d in sensor_module.SENSORS}
     assert by_key[SENSOR_EXPECTED_LOAD_TODAY].unrecorded is True
     assert by_key[SENSOR_EXPECTED_LOAD_TOMORROW].unrecorded is True
+
+
+# ---------------------------------------------------------------------------
+# One instant format across the planning sensors (#543)
+# ---------------------------------------------------------------------------
+
+UTC_INSTANT = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?\+00:00$")
+LOCAL_TZ = timezone(timedelta(hours=2))
+INSTANT_KEYS = (
+    "next_charge_projection_at",
+    "next_charge_projection_end_at",
+    "next_export_projection_at",
+    "next_export_projection_end_at",
+    "next_grid_purchase_at",
+    "next_grid_purchase_end_at",
+    "reserve_floor_reached_at",
+)
+
+
+def _local_targets(first: int, last: int, intent: str, cid: str) -> dict:
+    """Campaign rows whose instants carry a +02:00 offset (the solver's zone)."""
+    base = datetime(2030, 1, 10, 0, 0, tzinfo=LOCAL_TZ)
+    rows = [
+        {
+            "start": (base + timedelta(minutes=15 * i)).isoformat(),
+            "end": (base + timedelta(minutes=15 * (i + 1))).isoformat(),
+            "not_executable": None,
+        }
+        for i in range(first, last + 1)
+    ]
+    return {
+        "campaign_id": cid,
+        "intent": intent,
+        "window_start": rows[0]["start"],
+        "quarter_schedule": rows,
+    }
+
+
+def _assert_all_utc(payload: dict, keys=INSTANT_KEYS) -> None:
+    for key in keys:
+        assert payload[key] is not None, key
+        assert UTC_INSTANT.match(payload[key]), (key, payload[key])
+
+
+def test_dp_projection_instants_are_utc_with_offset():
+    from custom_components.alpha_ems_manager.coordinator import plan_projection
+
+    from .test_beta53_projections import FakeLimits, interval
+
+    base = datetime(2030, 1, 10, 0, 0, tzinfo=LOCAL_TZ)
+    intervals = (
+        interval(0, start=7.0, delta=-3.0),
+        interval(1, start=4.0, delta=-3.0),
+        interval(2, start=2.0, delta=2.0, action="charge", charge_ac=2.0),
+        interval(3, start=3.0, delta=-0.5),
+    )
+    targets = (
+        _local_targets(2, 2, "grid_charge", "c1"),
+        _local_targets(3, 3, "net_export", "e1"),
+    )
+    payload = plan_projection(
+        intervals=intervals,
+        plan_end_energy_dc_kwh=2.5,
+        floor_energy_kwh=3.0,
+        limits=FakeLimits(),
+        targets=targets,
+        moment=lambda i: base + timedelta(minutes=15 * i),
+        now=base,
+    )
+    keys = tuple(k for k in INSTANT_KEYS if "grid_purchase" not in k)
+    _assert_all_utc(payload, keys)
+    # 00:30 at +02:00 is 22:30 UTC on the previous day.
+    assert payload["next_charge_projection_at"] == "2030-01-09T22:30:00+00:00"
+
+
+def test_lp_projection_instants_are_utc_with_offset():
+    from custom_components.alpha_ems_manager.ems_plan_view import lp_plan_projection
+
+    from .test_beta53_projections import FakeLimits
+
+    anchor = datetime(2030, 1, 10, 0, 0, tzinfo=LOCAL_TZ)
+    view = LpPlanView(
+        anchor=anchor,
+        step_h=0.25,
+        plan=SimpleNamespace(
+            steps=tuple(
+                SimpleNamespace(step=i, import_kwh=0.0, export_kwh=0.0, soc_kwh=s)
+                for i, s in enumerate((6.0, 4.0, 2.0, 5.0))
+            )
+        ),
+        import_price=(),
+        export_price=(),
+        load_kwh=(),
+        pv_kwh=(),
+        soc0_kwh=8.0,
+    )
+    targets = (
+        _local_targets(3, 3, "grid_charge", "c1"),
+        _local_targets(1, 1, "net_export", "e1"),
+    )
+    purchase = ((anchor + timedelta(minutes=45), anchor + timedelta(minutes=60)),)
+    payload = lp_plan_projection(
+        view, targets, FakeLimits(), 3.0, anchor, purchase_blocks=purchase
+    )
+    _assert_all_utc(payload)
+
+
+def test_next_planned_action_starts_at_matches_the_projection_instant():
+    start = datetime(2030, 1, 10, 2, 0, tzinfo=LOCAL_TZ)
+    end = start + timedelta(minutes=30)
+    coord = fake_coordinator(
+        source="lp", view=make_view(), targets=[lp_charge_target(start, end)]
+    )
+    attrs = sensor_module._next_planned_action_attributes(coord)
+    assert UTC_INSTANT.match(attrs["starts_at"]), attrs["starts_at"]
+    assert UTC_INSTANT.match(attrs["ends_at"]), attrs["ends_at"]
+    assert attrs["starts_at"] == "2030-01-10T00:00:00+00:00"
+    # The campaign's projection instant goes through the same helper.
+    from custom_components.alpha_ems_manager.ems_plan_view import iso_utc
+
+    assert attrs["starts_at"] == iso_utc(start)
+
+
+def test_iso_utc_handles_none_naive_and_foreign_offsets():
+    from custom_components.alpha_ems_manager.ems_plan_view import iso_utc
+
+    assert iso_utc(None) is None
+    assert iso_utc(datetime(2030, 1, 1, 1, 0)) == "2030-01-01T01:00:00+00:00"
+    assert (
+        iso_utc(datetime(2030, 1, 1, 1, 0, tzinfo=LOCAL_TZ))
+        == "2029-12-31T23:00:00+00:00"
+    )

@@ -181,6 +181,7 @@ from .ems_plan_view import (
     PLAN_SOURCE_DP,
     PLAN_SOURCE_LP,
     LpPlanView,
+    iso_utc,
     lp_series_rows,
 )
 from .plan import BatteryPlan
@@ -1146,8 +1147,8 @@ def _lp_next_action(
             - view.import_price[index] * row.import_kwh
         )
     return action, {
-        "starts_at": start.isoformat(),
-        "ends_at": end.isoformat(),
+        "starts_at": iso_utc(start),
+        "ends_at": iso_utc(end),
         "planned_kwh": _round(target.get("battery_target_kwh"), BATTERY_KWH_PRECISION),
         "price_eur_kwh": price,
         "expected_value_eur": _round(value, ECONOMIC_EUR_PRECISION),
@@ -1292,8 +1293,8 @@ def _dp_next_planned_action_attributes(
     end = _economic_run_instant(coordinator, run.end_index + 1)
     published = outcome.desired.published_run
     return {
-        "starts_at": None if start is None else start.isoformat(),
-        "ends_at": None if end is None else end.isoformat(),
+        "starts_at": iso_utc(start),
+        "ends_at": iso_utc(end),
         "planned_kwh": _round(run.energy_kwh, BATTERY_KWH_PRECISION),
         # **The label ``planned_kwh`` was published without. beta.53.** That figure
         # switches boundary with the action -- the battery for a purchase or a

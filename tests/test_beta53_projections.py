@@ -47,6 +47,7 @@ from custom_components.alpha_ems_manager.const import (
     PROJECTION_UNAVAILABLE_NO_PLAN,
 )
 from custom_components.alpha_ems_manager.coordinator import plan_projection
+from custom_components.alpha_ems_manager.ems_plan_view import iso_utc
 from custom_components.alpha_ems_manager.economic import (
     EconomicInterval,
     floor_reached_index,
@@ -287,8 +288,8 @@ def test_the_energy_before_a_charge_campaign_is_the_plans_own_state() -> None:
 
     assert payload["battery_before_next_charge_dc_kwh"] == pytest.approx(5.0)
     assert payload["battery_before_next_charge_soc_percent"] == pytest.approx(25.0)
-    assert payload["next_charge_projection_at"] == moment_of(42).isoformat()
-    assert payload["next_charge_projection_end_at"] == moment_of(43).isoformat()
+    assert payload["next_charge_projection_at"] == iso_utc(moment_of(42))
+    assert payload["next_charge_projection_end_at"] == iso_utc(moment_of(43))
     assert payload["next_charge_campaign_id"] == "c-charge"
     assert payload["projection_unavailable_reason"] is None
 
@@ -321,7 +322,7 @@ def test_the_export_projection_is_the_same_read_at_the_meter_boundary() -> None:
 
     assert payload["battery_before_next_export_dc_kwh"] == pytest.approx(7.0)
     assert payload["battery_before_next_export_soc_percent"] == pytest.approx(35.0)
-    assert payload["next_export_projection_at"] == moment_of(41).isoformat()
+    assert payload["next_export_projection_at"] == iso_utc(moment_of(41))
     assert payload["next_export_campaign_id"] == "c-sell"
     # No charge is planned, and that is an absence rather than a failure.
     assert payload["battery_before_next_charge_dc_kwh"] is None
@@ -362,7 +363,7 @@ def test_a_refused_first_quarter_moves_the_projection_to_the_armable_one() -> No
         now=moment_of(40),
     )
 
-    assert payload["next_charge_projection_at"] == moment_of(42).isoformat()
+    assert payload["next_charge_projection_at"] == iso_utc(moment_of(42))
     assert payload["battery_before_next_charge_dc_kwh"] == pytest.approx(7.01)
 
 
@@ -438,7 +439,7 @@ def test_the_projection_states_its_own_instant_and_campaign() -> None:
     )
 
     assert payload["next_export_campaign_id"] == "c-8"
-    assert payload["next_export_projection_at"] == moment_of(57).isoformat()
+    assert payload["next_export_projection_at"] == iso_utc(moment_of(57))
     assert payload["battery_before_next_export_dc_kwh"] == pytest.approx(7.0)
 
 
@@ -466,7 +467,7 @@ def test_the_time_to_floor_is_measured_against_the_configured_floor() -> None:
         now=moment_of(40),
     )
 
-    assert payload["reserve_floor_reached_at"] == moment_of(42).isoformat()
+    assert payload["reserve_floor_reached_at"] == iso_utc(moment_of(42))
     assert payload["minutes_until_reserve_floor"] == 30
 
     # A 3.0 kWh floor -- what a margin-inflated figure would look like -- lands an
@@ -498,7 +499,7 @@ def test_a_pack_already_on_its_floor_reports_zero_minutes() -> None:
     )
 
     assert payload["minutes_until_reserve_floor"] == 0
-    assert payload["reserve_floor_reached_at"] == moment_of(40).isoformat()
+    assert payload["reserve_floor_reached_at"] == iso_utc(moment_of(40))
 
 
 def test_minutes_never_go_negative_when_the_head_is_behind_the_clock() -> None:
@@ -628,7 +629,7 @@ def test_an_index_past_today_resolves_into_tomorrow(interval_count: int) -> None
         now=resolver(head),
     )
 
-    expected = (MIDNIGHT + timedelta(days=1) + timedelta(minutes=15)).isoformat()
+    expected = iso_utc(MIDNIGHT + timedelta(days=1) + timedelta(minutes=15))
     assert payload["next_charge_projection_at"] == expected
     assert payload["battery_before_next_charge_dc_kwh"] == pytest.approx(7.0)
 
