@@ -14,9 +14,17 @@ cannot see an unknown entity. Both run, and neither is a substitute for the othe
 
 from __future__ import annotations
 
+import inspect
+import types
+from datetime import UTC, datetime
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
+
 import pytest
 from homeassistant.core import HomeAssistant
 
+from custom_components.alpha_ems_manager import coordinator as coord_mod
+from custom_components.alpha_ems_manager import ems_runner
 from custom_components.alpha_ems_manager.alphaess_adapter import (
     ControlActionNotPermitted,
     async_execute,
@@ -55,7 +63,20 @@ from custom_components.alpha_ems_manager.const import (
     CONTROL_REFUSE_DISPATCH_SIGN,
     EXECUTION_INTENT_GRID_CHARGE,
     EXECUTION_INTENT_NET_EXPORT,
+    EXECUTION_VERIFY_DISPATCH_INACTIVE,
+    LIFECYCLE_CLEANUP_COMPLETE,
+    LIFECYCLE_STOPPED,
+    STEERING_EMS_LP,
+    STOP_SCOPE_ABORT,
 )
+from custom_components.alpha_ems_manager.ems.planner import fallback as fallback_mod
+from custom_components.alpha_ems_manager.ems.planner.fallback import (
+    RECOVERY_CYCLES,
+    choose,
+)
+from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
+
+from .test_ems_live_steering import CHARGING, LEGACY
 
 
 def arm(power_kw: float = -2.3, mode: int = 2) -> tuple[CommandStep, ...]:
@@ -379,3 +400,244 @@ async def test_a_refused_list_reaches_no_service(hass: HomeAssistant) -> None:
         await async_execute(hass, arm(mode=7), intent=EXECUTION_INTENT_GRID_CHARGE)
 
     assert calls == []
+
+
+# -- 6. the LP -> native fallback, as a table ---------------------------------
+#
+# Current chain (after the DP removal): LP, then the inverter's own mode. The
+# table runs ``trigger -> chosen steering -> command list -> final state``. The
+# stop is driven through the real ``_async_stop_dispatch`` and the real send
+# site (``_async_send_locked``); only the service call and the readback are
+# stubbed, so the command list is exactly what would reach the adapter.
+
+_NOW = datetime(2027, 1, 5, 10, 7, tzinfo=UTC)
+_STOP = entities(plan_dispatch_stop())
+_CLEANUP = entities(plan_dispatch_cleanup())
+_TIMEOUT = PlannerOutcome(None, "timeout", 1.0, "quarter")
+_ERROR = PlannerOutcome(None, "error", 1.0, "quarter")
+_OWN = "alphaess_own"
+
+
+def _stop_rig(readback_ok: bool, dry_run: bool = False):
+    """Return a coordinator stand-in wired to the real stop and send site."""
+    me = MagicMock()
+    me._async_send_locked = types.MethodType(
+        coord_mod.AlphaEmsCoordinator._async_send_locked, me
+    )
+    me._staged_write_landed = MagicMock(return_value=readback_ok)
+    me._executing_intent = MagicMock(return_value=EXECUTION_INTENT_GRID_CHARGE)
+    me.config.dry_run = dry_run
+    me._dry_run_commands = 0
+    me._last_control_write = None
+    return me
+
+
+async def _stop_after_fallback(readback_ok: bool, dry_run: bool = False):
+    """Stop an armed dispatch the way the fallback path does; return what happened."""
+    me = _stop_rig(readback_ok, dry_run)
+    execute = AsyncMock()
+    with patch.object(coord_mod, "async_execute", execute):
+        await coord_mod.AlphaEmsCoordinator._async_stop_dispatch(
+            me, _NOW, MagicMock(), "lp_timeout", scope=STOP_SCOPE_ABORT
+        )
+    sent = [entities(call.args[1]) for call in execute.call_args_list]
+    notes = [call.args[0] for call in me._note_lifecycle.call_args_list]
+    return sent, notes, me
+
+
+def _drive(selector, outcomes):
+    """Run one selector cycle per outcome; return the (chosen, reason) per cycle."""
+    seen = []
+    for outcome in outcomes:
+        targets = selector.select(STEERING_EMS_LP, outcome, LEGACY, _NOW)
+        assert targets == () or selector.chosen == "lp"
+        seen.append((selector.chosen, selector.reason))
+    return seen
+
+
+FALLBACK_TABLE = [
+    pytest.param(
+        [CHARGING, _TIMEOUT],
+        (_OWN, "lp_timeout"),
+        True,
+        [_STOP + _CLEANUP],
+        [LIFECYCLE_STOPPED, LIFECYCLE_CLEANUP_COMPLETE],
+        True,
+        id="armed-dispatch-lp-timeout-stop-then-cleanup",
+    ),
+    pytest.param(
+        [CHARGING, _TIMEOUT],
+        (_OWN, "lp_timeout"),
+        False,
+        [_STOP],
+        [],
+        False,
+        id="failed-readback-stop-only-cleanup-withheld",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("lp_cycles", "choice", "readback_ok", "commands", "notes", "abandoned"),
+    FALLBACK_TABLE,
+)
+async def test_fallback_table_armed_dispatch_and_failed_readback(
+    lp_cycles, choice, readback_ok, commands, notes, abandoned
+) -> None:
+    """Trigger -> native steering -> exact commands -> final state."""
+    selector = ems_runner.LiveSelector()
+    assert _drive(selector, lp_cycles)[-1] == choice
+    assert selector.own_mode_active
+
+    sent, lifecycle, me = await _stop_after_fallback(readback_ok)
+    # The stop is one send, the cleanup a second one; flatten what was sent.
+    assert [e for batch in sent for e in batch] == [e for c in commands for e in c]
+    assert lifecycle == notes
+    assert me._abandon_execution.called is abandoned
+    # Degraded stop: the evidence stays so the next refresh retries; the
+    # dead-man (not a cleanup) is the backstop meanwhile.
+    assert me._clear_execution_record.called is False
+    if not readback_ok:
+        assert _CLEANUP[-1] not in [e for batch in sent for e in batch]
+        assert me._staged_write_landed.call_args.args == (
+            EXECUTION_VERIFY_DISPATCH_INACTIVE,
+        )
+
+
+def test_fallback_table_recovery_after_three_ok_cycles() -> None:
+    """The LP steers again only on the third consecutive ok cycle; nothing is sent."""
+    selector = ems_runner.LiveSelector()
+    seen = _drive(selector, [CHARGING, _TIMEOUT, CHARGING, CHARGING, CHARGING])
+    assert seen == [
+        ("lp", "lp_ok"),
+        (_OWN, "lp_timeout"),
+        (_OWN, "lp_recovering"),
+        (_OWN, "lp_recovering"),
+        ("lp", "lp_ok"),
+    ]
+    assert RECOVERY_CYCLES == 3
+    assert selector.chain.ok_streak == RECOVERY_CYCLES
+
+
+def test_fallback_table_native_at_negative_prices_is_documented_behaviour() -> None:
+    """Native is the supplier's own mode, not price-optimised (documented).
+
+    With an LP failure the chain never looks at a price: a negative price slot
+    does not change the choice, and no target is admitted.
+    """
+    params = inspect.signature(choose).parameters
+    assert list(params) == ["steering", "lp", "ok_streak"]
+    selector = ems_runner.LiveSelector()
+    negative_price_plan = CHARGING  # grid charge quarters, i.e. cheap or negative
+    assert selector.select(STEERING_EMS_LP, _ERROR, LEGACY, _NOW) == ()
+    assert (selector.chosen, selector.reason) == (_OWN, "lp_error")
+    assert selector.own_mode_active
+    # The same plan with a healthy LP is what would have steered.
+    healthy = ems_runner.LiveSelector()
+    assert healthy.select(STEERING_EMS_LP, negative_price_plan, LEGACY, _NOW)
+
+
+def test_the_fallback_paths_write_no_flash_backed_helper() -> None:
+    """Stop, cleanup and the chooser never name a persistent inverter setting."""
+    from .test_phase_four_boundaries import FLASH_BACKED_HELPERS
+
+    for step in plan_dispatch_stop() + plan_dispatch_cleanup():
+        assert not any(h in step.entity_id for h in FLASH_BACKED_HELPERS)
+    for module in (ems_runner, fallback_mod):
+        text = Path(module.__file__).read_text(encoding="utf-8")
+        assert not any(h in text for h in FLASH_BACKED_HELPERS)
+    start = inspect.getsource(coord_mod.AlphaEmsCoordinator._async_stop_dispatch)
+    assert not any(h in start for h in FLASH_BACKED_HELPERS)
+
+
+# -- 7. dry run at the single send site ---------------------------------------
+#
+# Every send goes through ``_async_send_locked`` (arm, power update, stop,
+# cleanup, emergency stop), so one switch there is the whole of dry run. Each
+# kind of send is driven with the option on and off.
+
+_SENDS = {
+    "arm": plan_dispatch_power(-2.3),
+    "stop": plan_dispatch_stop(),
+    "cleanup": plan_dispatch_cleanup(),
+}
+
+
+@pytest.mark.parametrize("kind", sorted(_SENDS))
+async def test_dry_run_on_sends_nothing_and_counts_every_send_kind(
+    kind: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """On: zero writes, success returned, marker untouched, no readback."""
+    me = _stop_rig(True, dry_run=True)
+    steps = _SENDS[kind]
+    execute = AsyncMock()
+    with (
+        patch.object(coord_mod, "async_execute", execute),
+        caplog.at_level("INFO", logger=coord_mod._LOGGER.name),
+    ):
+        landed = await me._async_send_locked(steps, now=_NOW, verify="x")
+
+    assert landed is True
+    execute.assert_not_called()
+    me._staged_write_landed.assert_not_called()
+    assert me._last_control_write is None
+    assert me._dry_run_commands == len(steps)
+    assert f"{len(steps)} command steps not sent" in caplog.text
+    # Closed form: service names only, never an entity id.
+    for step in steps:
+        assert step.entity_id not in caplog.text
+
+
+@pytest.mark.parametrize("kind", sorted(_SENDS))
+async def test_dry_run_off_sends_exactly_as_before(kind: str) -> None:
+    """Off (the default): the executor gets the steps and the marker moves."""
+    me = _stop_rig(True, dry_run=False)
+    steps = _SENDS[kind]
+    execute = AsyncMock(return_value=len(steps))
+    with patch.object(coord_mod, "async_execute", execute):
+        landed = await me._async_send_locked(steps, now=_NOW, verify="x")
+
+    assert landed is True
+    assert execute.call_args.args[1] == steps
+    me._staged_write_landed.assert_called_once_with("x")
+    assert me._last_control_write == _NOW
+    assert me._dry_run_commands == 0
+
+
+@pytest.mark.parametrize("readback_ok", [True, False])
+async def test_dry_run_on_stop_and_cleanup_never_write(readback_ok: bool) -> None:
+    """The real stop path, dry run on: not even stop or cleanup reaches the wire."""
+    me = _stop_rig(readback_ok, dry_run=True)
+    execute = AsyncMock()
+    with patch.object(coord_mod, "async_execute", execute):
+        await coord_mod.AlphaEmsCoordinator._async_stop_dispatch(
+            me, _NOW, MagicMock(), "lp_timeout", scope=STOP_SCOPE_ABORT
+        )
+
+    execute.assert_not_called()
+    assert me._dry_run_commands == len(_STOP) + len(_CLEANUP)
+
+
+async def test_dry_run_on_makes_zero_service_calls_through_the_real_executor(
+    hass: HomeAssistant,
+) -> None:
+    """Acceptance: an arm with dry run on makes no ``async_call`` at all."""
+    me = _stop_rig(True, dry_run=True)
+    me.hass = hass
+    seen: list[str] = []
+    for domain, service in {(s.domain, s.service) for s in _SENDS["arm"]}:
+        hass.services.async_register(
+            domain, service, lambda call: seen.append(call.service)
+        )
+
+    await me._async_send_locked(_SENDS["arm"], now=_NOW, verify=None)
+
+    assert seen == []
+
+
+def test_dry_run_is_off_by_default() -> None:
+    """The option defaults to off, in the constant and in the config dataclass."""
+    from custom_components.alpha_ems_manager.const import DEFAULT_DRY_RUN
+
+    assert DEFAULT_DRY_RUN is False
+    assert coord_mod.SourceConfig.__dataclass_fields__["dry_run"].default is False

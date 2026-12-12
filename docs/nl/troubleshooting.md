@@ -26,8 +26,9 @@ beantwoorden.
 
 ### Ik kan Alpha EMS niet toevoegen
 
-**"Frank Quarter Prices is not set up yet"** — Frank is verplicht en moet vóór Alpha EMS
-geconfigureerd zijn. Zie [Vereisten](requirements.md#3-frank-quarter-prices).
+**Frank Quarter Prices is niet meer nodig** — Alpha EMS haalt de prijzen zelf op, dus
+het toevoegen stopt niet meer als Frank ontbreekt. Frank is alleen een optionele
+terugval. Zie [Vereisten](requirements.md#3-frank-quarter-prices).
 
 **Een foutmelding bij de Solcast-schakelaar** — je hebt *Use a PV forecast source*
 aangezet zonder geconfigureerde Solcast-integratie. Zet hem uit, of installeer eerst

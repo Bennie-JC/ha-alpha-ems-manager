@@ -23,6 +23,7 @@ from .const import (
     PRICE_SOURCE_ENTSOE,
     PRICE_SOURCE_NORDPOOL,
 )
+from .ems.prices.endpoints import ENERGYCHARTS_URL, ENTSOE_URL, NORDPOOL_URL
 from .ems.prices.parse_energycharts import parse_energycharts
 from .ems.prices.parse_entsoe import parse_entsoe
 from .ems.prices.parse_nordpool import parse_nordpool
@@ -45,9 +46,6 @@ FAILURE_CAP_S = 3600.0
 MIN_INTERVAL_S: dict[str, float] = {PRICE_SOURCE_ENERGYCHARTS: 35.0}
 DEFAULT_MIN_INTERVAL_S = 35.0
 
-NORDPOOL_URL = "https://dataportal-api.nordpoolgroup.com/api/DayAheadPrices"
-ENERGYCHARTS_URL = "https://api.energy-charts.info/price"
-ENTSOE_URL = "https://web-api.tp.entsoe.eu/api"
 ENTSOE_NL_DOMAIN = "10YNL----------L"
 
 
