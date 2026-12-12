@@ -5,6 +5,7 @@ usage: python scripts/settings_table.py results/synthetic-2027-current/sample-we
 The ``ems`` directory supplies the ``ems_lp`` row. A missing directory or week renders
 ``n/a``.
 """
+
 import json
 import sys
 from pathlib import Path
@@ -82,7 +83,8 @@ def main(root: Path) -> str:
         return f"{100 * a / b:.0f}" if b else "n/a"
 
     def cell(d, pf):
-        return f"{d['savings_vs_no_battery_eur']:+.2f} ({pct(d['savings_vs_no_battery_eur'], pf)} %)"
+        sav = d["savings_vs_no_battery_eur"]
+        return f"{sav:+.2f} ({pct(sav, pf)} %)"
 
     out.append("### SoC-adjusted savings vs no_battery, € (% of PF)\n")
     out.append("| Strategy | " + " | ".join(WEEKS) + " | Total |\n|---|" + "---|" * 5)
@@ -94,8 +96,14 @@ def main(root: Path) -> str:
         sav = sum(d["savings_vs_no_battery_eur"] for d, _ in ws.values())
         pf = sum(p for _, p in ws.values())
         tot[label] = (sav, pf)
-        out.append(f"| {label} | " + " | ".join(cell(*ws[w]) if w in ws else "n/a" for w in WEEKS) + f" | {sav:+.2f} ({pct(sav, pf)} %) |")
-    out.append("\n### Cycles / degradation € (twin accounting 0.04 €/kWh DC) per week, total\n")
+        out.append(
+            f"| {label} | "
+            + " | ".join(cell(*ws[w]) if w in ws else "n/a" for w in WEEKS)
+            + f" | {sav:+.2f} ({pct(sav, pf)} %) |"
+        )
+    out.append(
+        "\n### Cycles / degradation € (twin accounting 0.04 €/kWh DC) per week, total\n"
+    )
     out.append("| Strategy | " + " | ".join(WEEKS) + " | Total |\n|---|" + "---|" * 5)
     for label, ws in rows.items():
         if not ws:
@@ -103,12 +111,24 @@ def main(root: Path) -> str:
             continue
         c = sum(d["cycles"] for d, _ in ws.values())
         g = sum(d["degradation_eur"] for d, _ in ws.values())
-        out.append(f"| {label} | " + " | ".join(f"{ws[w][0]['cycles']:.1f} / {ws[w][0]['degradation_eur']:.2f}" if w in ws else "n/a" for w in WEEKS) + f" | {c:.1f} / {g:.2f} |")
+        out.append(
+            f"| {label} | "
+            + " | ".join(
+                f"{ws[w][0]['cycles']:.1f} / {ws[w][0]['degradation_eur']:.2f}"
+                if w in ws
+                else "n/a"
+                for w in WEEKS
+            )
+            + f" | {c:.1f} / {g:.2f} |"
+        )
     out.append("\n### Share of the gap to mpc_lp / PF closed (totals)\n")
     labs = [k for k in tot if k.startswith("P")]
     mpc = tot["mpc_lp"][0] if "mpc_lp" in tot else None
     for k in labs:
-        out.append(f"- {k}: {tot[k][0]:+.2f} € = {pct(tot[k][0], tot[k][1])} % of PF" + (f"; {pct(tot[k][0], mpc)} % of mpc_lp savings" if mpc else ""))
+        out.append(
+            f"- {k}: {tot[k][0]:+.2f} € = {pct(tot[k][0], tot[k][1])} % of PF"
+            + (f"; {pct(tot[k][0], mpc)} % of mpc_lp savings" if mpc else "")
+        )
     return "\n".join(out)
 
 

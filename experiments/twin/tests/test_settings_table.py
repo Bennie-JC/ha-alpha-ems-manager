@@ -5,7 +5,9 @@ from pathlib import Path
 import pytest
 
 TWIN = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("settings_table", TWIN / "scripts" / "settings_table.py")
+spec = importlib.util.spec_from_file_location(
+    "settings_table", TWIN / "scripts" / "settings_table.py"
+)
 st = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(st)
 
@@ -24,14 +26,30 @@ def _write(root, d, w, strategies):
 
 def _tree(tmp_path, dirs):
     for w in st.WEEKS:
-        _write(tmp_path, "live", w, {
-            "current_integration": _strat(2), "perfect_foresight_lp": _strat(4),
-            "self_consumption": _strat(1), "mpc_lp": _strat(3)})
+        _write(
+            tmp_path,
+            "live",
+            w,
+            {
+                "current_integration": _strat(2),
+                "perfect_foresight_lp": _strat(4),
+                "self_consumption": _strat(1),
+                "mpc_lp": _strat(3),
+            },
+        )
         for d in dirs:
             if d == "ems":
                 _write(tmp_path, d, w, {"ems_lp": _strat(3.5)})
             elif d != "live":
-                _write(tmp_path, d, w, {"current_integration": _strat(2), "perfect_foresight_lp": _strat(4)})
+                _write(
+                    tmp_path,
+                    d,
+                    w,
+                    {
+                        "current_integration": _strat(2),
+                        "perfect_foresight_lp": _strat(4),
+                    },
+                )
     return tmp_path
 
 
@@ -40,11 +58,20 @@ def _line(out, prefix):
 
 
 def test_all_dirs_one_row_each_with_interval_and_ems(tmp_path):
-    _tree(tmp_path, ["live", "degradation", "fine", "matched-eff", "degradation-quarterly", "ems"])
+    _tree(
+        tmp_path,
+        ["live", "degradation", "fine", "matched-eff", "degradation-quarterly", "ems"],
+    )
     out = st.main(tmp_path)
     table = out.split("### Cycles")[0]
-    for label in ("P0 live (quarterly)", "P1 degradation (hourly)", "P2 fine (hourly)", "P3 matched-eff (hourly)",
-                  "P1 degradation (quarterly)", "ems_lp"):
+    for label in (
+        "P0 live (quarterly)",
+        "P1 degradation (hourly)",
+        "P2 fine (hourly)",
+        "P3 matched-eff (hourly)",
+        "P1 degradation (quarterly)",
+        "ems_lp",
+    ):
         assert len(_line(table, f"| {label} |")) == 1
     assert "n/a" not in table
 
