@@ -50,5 +50,8 @@ ALL_ENTITY_IDS = (
     "sensor.alpha_ems_equivalent_cycles_today",
     "sensor.alpha_ems_battery_throughput",  # #556
     "binary_sensor.alpha_ems_problem",  # #554
+    "sensor.alpha_ems_load_forecast_error_trend",  # #910
+    "sensor.alpha_ems_pv_forecast_error_trend",  # #910
+    "sensor.alpha_ems_cop_forecast_error_trend",  # #910
     "select.alpha_ems_control_mode",
 )

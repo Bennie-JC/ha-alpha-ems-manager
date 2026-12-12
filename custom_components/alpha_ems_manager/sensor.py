@@ -183,6 +183,8 @@ from .ems.execution.translate import (
     ACTION_SELF_CONSUME,
     _row,
 )
+from .ems.forecast.error_trend import MAX_WEEKS
+from .ems.forecast.error_trend import QUANTITIES as TREND_QUANTITIES
 from .ems.insight.accounting import equivalent_cycles
 from .ems.insight.explain import REASON_KEYS
 from .ems.outage.publisher import outage_detection_configured
@@ -2513,6 +2515,101 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
 )
 
 
+def _trend_quantity(
+    coordinator: AlphaEmsCoordinator, quantity: str
+) -> tuple[str | None, dict[str, Any]]:
+    """Return the active forecaster id and the per-forecaster trend of ``quantity``.
+
+    The active id falls back to the only forecaster with data. Both are empty
+    when the coordinator has no trend (or a broken one): a sensor never raises.
+    """
+    trend = getattr(coordinator, "forecast_error_trend", None)
+    if trend is None:
+        return None, {}
+    try:
+        summary = trend.summary(dt_util.now())
+    except Exception:
+        return None, {}
+    per = summary.get("quantities", {}).get(quantity, {})
+    active = summary.get("active", {}).get(quantity)
+    if active not in per and len(per) == 1:
+        active = next(iter(per))
+    return active, per
+
+
+def _trend_value(quantity: str) -> Callable[[AlphaEmsCoordinator], float | None]:
+    """7-day MAE of the active forecaster, ``None`` with too little data."""
+
+    def value(coordinator: AlphaEmsCoordinator) -> float | None:
+        active, per = _trend_quantity(coordinator, quantity)
+        window = (per.get(active) or {}).get("7d")
+        return None if not window else round(window["mae"], 3)
+
+    return value
+
+
+def _trend_window(window: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not window:
+        return None
+    bias = window.get("bias_pct")
+    return {
+        "mae_kwh": round(window["mae"], 3),
+        "bias_pct": None if bias is None else round(bias, 1),
+        "samples": window["n"],
+    }
+
+
+def _trend_attributes(
+    quantity: str,
+) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
+    """Bounded per-forecaster 24 h / 7 d / 30 d values and the weekly trend."""
+
+    def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+        active, per = _trend_quantity(coordinator, quantity)
+        forecasters: dict[str, Any] = {}
+        for fid, entry in per.items():
+            forecasters[fid] = {
+                "24h": _trend_window(entry["24h"]),
+                "7d": _trend_window(entry["7d"]),
+                "30d": _trend_window(entry["30d"]),
+                "weekly": [
+                    {
+                        "week": row["week"],
+                        "mae_kwh": round(row["mae"], 3),
+                        "bias_pct": (
+                            None
+                            if row["bias_pct"] is None
+                            else round(row["bias_pct"], 1)
+                        ),
+                        "samples": row["n"],
+                    }
+                    for row in entry["weekly"][-MAX_WEEKS:]
+                ],
+            }
+        return {"active_forecaster": active, "forecasters": forecasters}
+
+    return attributes
+
+
+def _trend_sensor(quantity: str, name: str) -> AlphaEmsSensorDescription:
+    return AlphaEmsSensorDescription(
+        key=f"forecast_error_trend_{quantity}",
+        name=name,
+        icon="mdi:chart-line-variant",
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_trend_value(quantity),
+        attributes_fn=_trend_attributes(quantity),
+    )
+
+
+FORECAST_ERROR_TREND_SENSORS: tuple[AlphaEmsSensorDescription, ...] = tuple(
+    _trend_sensor(q, f"{label} forecast error trend")
+    for q, label in zip(TREND_QUANTITIES, ("Load", "PV", "COP"), strict=True)
+)
+
+
 def _reserve(coordinator: AlphaEmsCoordinator) -> Any:
     """Return the emergency reserve decision, or ``None`` when there is none."""
     return getattr(coordinator, "emergency_reserve", None)
@@ -2739,6 +2836,7 @@ async def async_setup_entry(
         )
         else SENSORS
     )
+    descriptions = descriptions + FORECAST_ERROR_TREND_SENSORS
     if outage_detection_configured(options):
         descriptions = descriptions + OUTAGE_SENSORS
     async_add_entities(

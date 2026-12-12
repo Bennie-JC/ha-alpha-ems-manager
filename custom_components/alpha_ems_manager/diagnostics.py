@@ -1028,6 +1028,39 @@ def _iso(moment: datetime | None) -> str | None:
     return None if moment is None else moment.astimezone(UTC).isoformat()
 
 
+def forecast_error_trend_diagnostics(coordinator: Any) -> dict[str, Any]:
+    """Per quantity: active forecaster, forecaster ids and sample counts only.
+
+    No raw series, no weekly rows, no per-day buckets: just enough to see that
+    the trend is filling and which forecaster is in charge.
+    """
+    trend = getattr(coordinator, "forecast_error_trend", None)
+    if trend is None:
+        return {"active": {}, "quantities": {}}
+    try:
+        summary = trend.summary(dt_util.now())
+    except Exception:
+        return {"active": {}, "quantities": {}}
+    quantities: dict[str, Any] = {}
+    for quantity, per in summary["quantities"].items():
+        quantities[quantity] = {
+            fid: {
+                span: (
+                    None
+                    if not entry[span]
+                    else {
+                        "mae_kwh": round(entry[span]["mae"], 3),
+                        "samples": entry[span]["n"],
+                    }
+                )
+                for span in ("24h", "7d", "30d")
+            }
+            | {"weeks": len(entry["weekly"])}
+            for fid, entry in per.items()
+        }
+    return {"active": dict(summary["active"]), "quantities": quantities}
+
+
 def price_source_diagnostics(
     status: RefreshStatus | None,
     store: Any,
@@ -1636,6 +1669,7 @@ async def async_get_config_entry_diagnostics(
             "last_day": gate["last_day"],
             "switched": gate["switched"],
         }
+    report["ems_forecast_error_trend"] = forecast_error_trend_diagnostics(coordinator)
     ev_shadow = getattr(ems_shadow, "ev_shadow", None)
     if ev_shadow is not None:
         report["ev_shadow"] = ev_shadow.diagnostics()
