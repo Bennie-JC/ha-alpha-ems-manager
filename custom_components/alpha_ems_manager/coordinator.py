@@ -645,6 +645,7 @@ from .storage import (
     interval_start_utc,
     utc_midnight,
 )
+from .storage_dual_write import _RUNTIME_KEYS, dual_write_sealed_day
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -12807,10 +12808,40 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 basis_version=REALIZED_BENEFIT_BASIS_VERSION,
             ):
                 sealed += 1
+                await self._dual_write_sealed(day, record)
         if sealed:
             self.store.schedule_save()
         self._last_seal_count = sealed
         return sealed
+
+    async def _dual_write_sealed(self, day: date, record: Any) -> None:
+        """Mirror one just-sealed day into the new layout while that is on.
+
+        Skipped when a store is not attached. Never raises into the refresh.
+        """
+        stores = (
+            getattr(self, "quarter_store", None),
+            getattr(self, "net_return_store", None),
+            getattr(self, "runtime_store", None),
+        )
+        if any(store is None for store in stores) or record.final_benefit is None:
+            return
+        quarter_store, flow_store, runtime_store = stores
+        try:
+            document = self.store.to_dict()
+            await dual_write_sealed_day(
+                day=day.isoformat(),
+                day_record=record.to_dict(),
+                sealed_row={"bf": dict(record.final_benefit)},
+                runtime={k: document[k] for k in _RUNTIME_KEYS if k in document},
+                quarter_store=quarter_store,
+                flow_store=flow_store,
+                runtime_store=runtime_store,
+                learning=self.store,
+                coord=self,
+            )
+        except Exception as err:
+            _LOGGER.warning("Dual write of sealed day %s failed: %s", day, err)
 
     @callback
     def _day_benefit_eur(self, record: Any, day: date, limits: Any) -> float | None:

@@ -64,6 +64,7 @@ from .ems_store import EmsLearnedStore, EvWriteStore
 from .history_store import ForecastHistoryStore
 from .services import async_register_services, async_unregister_services
 from .storage import LearningStore
+from .storage_dual_write import converge_sealed_cursor
 from .storage_migration import (
     async_activate_storage,
     async_load_marker,
@@ -96,6 +97,20 @@ async def _async_activate_in_background(
         coordinator.storage_marker = await async_load_marker(hass, entry.entry_id)
     except Exception as err:
         _LOGGER.warning("Storage marker refresh failed: %s", err)
+    _converge_sealed_cursor(coordinator)
+
+
+def _converge_sealed_cursor(coordinator: AlphaEmsCoordinator) -> None:
+    """Bring the new sealed cursor up to the old one; never raises."""
+    flow_store = getattr(coordinator, "net_return_store", None)
+    if flow_store is None:
+        return
+    try:
+        converge_sealed_cursor(
+            learning=coordinator.store, flow_store=flow_store, coord=coordinator
+        )
+    except Exception as err:
+        _LOGGER.warning("Sealed cursor convergence failed: %s", err)
 
 
 type AlphaEmsConfigEntry = ConfigEntry[AlphaEmsCoordinator]
@@ -287,6 +302,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     net_return_store = NetReturnStore(hass, entry.entry_id)
     await net_return_store.async_load()
     coordinator.net_return_store = net_return_store
+    if not needs_activation(coordinator.storage_marker):
+        _converge_sealed_cursor(coordinator)
 
     # Fallback notices are kept in memory only, so one raised before a restart or
     # reload would never be cleared. The first refresh raises again what holds.
