@@ -289,5 +289,5 @@ jobs:
             "$(grep -E '^pytest-homeassistant-custom-component==' requirements-test.txt)"
       - name: Install the manifest requirements and prove the import
         run: '"$RUNNER_TEMP/venv/bin/python" scripts/ems_install_check.py'
-      - name: Load the config entry
-        run: '"$RUNNER_TEMP/venv/bin/python" -m pytest -q tests/install/test_clean_install.py'
+      - name: Load the config entries
+        run: '"$RUNNER_TEMP/venv/bin/python" -m pytest -q tests/install/test_clean_install.py tests/install/test_migrated_install.py'

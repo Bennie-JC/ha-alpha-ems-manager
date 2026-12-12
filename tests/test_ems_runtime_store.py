@@ -175,4 +175,9 @@ def test_store_is_not_wired_into_the_integration() -> None:
         for p in root.rglob("*.py")
         if "EmsRuntimeStore" in p.read_text() or "convert_runtime" in p.read_text()
     ]
-    assert sorted(users) == ["ems_runtime_store.py", "storage_layout.py"]
+    # storage_migration.py (passive, itself unwired) is the only other user.
+    assert sorted(users) == [
+        "ems_runtime_store.py",
+        "storage_layout.py",
+        "storage_migration.py",
+    ]

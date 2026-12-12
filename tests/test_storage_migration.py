@@ -152,8 +152,269 @@ def test_migration_module_is_not_wired_into_the_integration() -> None:
         "backup_sources",
         "remove_migration_files",
         "async_mark_complete",
+        "async_run_migration_steps",
+        "plan_steps",
+        "read_sources",
+        "CONVERSION_STEPS",
     )
     users = [
         p.name for p in root.rglob("*.py") if any(n in p.read_text() for n in names)
     ]
     assert users == ["storage_migration.py"]
+
+
+# --- step engine (invented seed data, real Store through hass_storage) -------
+
+import json  # noqa: E402
+
+from homeassistant.core import HomeAssistant  # noqa: E402
+
+from tests.fixtures.beta59 import seed  # noqa: E402
+
+SEED_ENTRY = seed.ENTRY_ID
+STEPS = list(sm.CONVERSION_STEPS)
+
+
+class Crash(Exception):
+    """Injected crash."""
+
+
+def _world(
+    hass: HomeAssistant, tmp_path: pathlib.Path, variant: str = "healthy"
+) -> pathlib.Path:
+    hass.config.config_dir = str(tmp_path)
+    storage_dir = tmp_path / ".storage"
+    seed.write_set(storage_dir, variant)
+    return storage_dir
+
+
+def _reset(hass_storage: dict, storage_dir: pathlib.Path) -> None:
+    hass_storage.clear()
+    for bak in storage_dir.glob("*" + sm.BACKUP_SUFFIX):
+        bak.unlink()
+
+
+def _snapshot(hass_storage: dict) -> str:
+    return json.dumps(hass_storage, sort_keys=True)
+
+
+def _targets(hass_storage: dict) -> dict:
+    return {k: v for k, v in hass_storage.items() if not k.endswith(".migration")}
+
+
+async def _run(hass: HomeAssistant) -> dict:
+    return await sm.async_run_migration_steps(hass, SEED_ENTRY, "1.2.3", NOW)
+
+
+def _crash_on_nth(target: str, n: int):
+    """Raise ``Crash`` on the n-th call of ``sm.<target>`` (1-based)."""
+    real = getattr(sm, target)
+    calls = {"n": 0}
+
+    async def wrapper(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == n:
+            raise Crash(target)
+        return await real(*args, **kwargs)
+
+    return patch.object(sm, target, wrapper)
+
+
+async def _count_calls(hass: HomeAssistant, target: str) -> int:
+    real = getattr(sm, target)
+    calls = {"n": 0}
+
+    async def counter(*args, **kwargs):
+        calls["n"] += 1
+        return await real(*args, **kwargs)
+
+    with patch.object(sm, target, counter):
+        await _run(hass)
+    return calls["n"]
+
+
+async def test_rerun_after_steps_done_changes_no_bytes(
+    hass: HomeAssistant, hass_storage: dict, tmp_path: pathlib.Path
+) -> None:
+    _world(hass, tmp_path)
+    marker = await _run(hass)
+    assert marker["state"] == "steps_done"
+    assert marker["steps"] == ["backup", *STEPS]
+    before = _snapshot(hass_storage)
+    with (
+        patch.object(sm, "_async_save_marker", AsyncMock()) as marker_save,
+        patch.object(sm, "_async_save_target", AsyncMock()) as target_save,
+    ):
+        again = await _run(hass)
+    assert again["state"] == "steps_done"
+    marker_save.assert_not_called()
+    target_save.assert_not_called()
+    assert _snapshot(hass_storage) == before
+
+
+async def test_targets_hold_the_converted_documents(
+    hass: HomeAssistant, hass_storage: dict, tmp_path: pathlib.Path
+) -> None:
+    _world(hass, tmp_path)
+    await _run(hass)
+    keys = set(_targets(hass_storage))
+    prefix = f"alpha_ems_manager.{SEED_ENTRY}"
+    assert f"{prefix}.runtime" in keys
+    assert f"{prefix}.learned" in keys
+    assert f"{prefix}.learning.2026-12" in keys
+    net = hass_storage[f"alpha_ems_manager.net_return.{SEED_ENTRY}"]["data"]
+    assert net["version"] == 1
+    assert set(net["daily"]) == {"days", "weeks", "sealed"}
+    assert set(net["daily"]["weeks"]) == {"lp", "baseline"}
+    assert len(net["daily"]["days"]) == seed.DAY_COUNT
+
+
+@pytest.mark.parametrize("crash_in", ["_async_save_marker", "_async_save_target"])
+async def test_crash_at_every_point_then_restart_equals_uninterrupted(
+    hass: HomeAssistant, hass_storage: dict, tmp_path: pathlib.Path, crash_in: str
+) -> None:
+    storage_dir = _world(hass, tmp_path)
+    total = await _count_calls(hass, crash_in)
+    expected = _snapshot(hass_storage)
+    assert total >= len(STEPS)
+    for n in range(1, total + 1):
+        _reset(hass_storage, storage_dir)
+        with _crash_on_nth(crash_in, n), pytest.raises(Crash):
+            await _run(hass)
+        marker = await _run(hass)
+        assert marker["state"] == "steps_done", (crash_in, n)
+        assert _snapshot(hass_storage) == expected, (crash_in, n)
+
+
+async def test_crash_between_partition_write_and_marker_repeats_step(
+    hass: HomeAssistant, hass_storage: dict, tmp_path: pathlib.Path
+) -> None:
+    _world(hass, tmp_path)
+    prefix = f"alpha_ems_manager.{SEED_ENTRY}.learning."
+    # Marker save 1 is the backup marker, save 2 is the flag of the first step.
+    with _crash_on_nth("_async_save_marker", 2), pytest.raises(Crash):
+        await _run(hass)
+    partitions = {
+        k: _snapshot({k: v}) for k, v in hass_storage.items() if k.startswith(prefix)
+    }
+    assert partitions  # written, but the flag is not
+    assert (
+        "s1"
+        not in hass_storage[f"alpha_ems_manager.{SEED_ENTRY}.migration"]["data"][
+            "steps"
+        ]
+    )
+    await _run(hass)
+    for key, text in partitions.items():
+        assert _snapshot({key: hass_storage[key]}) == text
+
+
+async def test_learned_carry_over_equals_from_dict_to_dict() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
+
+    old = {
+        "version": 3,
+        "load": {"profile": [0.1, 0.2]},
+        "pv": {"scale": 0.9},
+        "thermal": {"cop": {"status": "learned", "heating": 3.4}},
+        "price": {},
+        "battery": {"efficiency": 0.9},
+        "weather": {},
+        "future_section": {"k": 1},
+    }
+    carried = sm.step_learned(old, ENTRY)[f"alpha_ems_manager.{ENTRY}.learned"]
+    assert carried == LearnedState.from_dict(old).to_dict()
+    assert carried["version"] == 3
+    assert carried["thermal"]["cop"] == old["thermal"]["cop"]
+    assert carried["future_section"] == {"k": 1}
+
+
+async def test_learned_carry_over_is_written_for_the_seed(
+    hass: HomeAssistant, hass_storage: dict, tmp_path: pathlib.Path
+) -> None:
+    storage_dir = _world(hass, tmp_path)
+    await _run(hass)
+    raw = json.loads((storage_dir / seed.KEY_EMS).read_bytes())["data"]
+    carried = hass_storage[f"alpha_ems_manager.{SEED_ENTRY}.learned"]["data"]
+    assert carried["version"] == 3
+    assert carried["thermal"]["cop"] == raw["thermal"]["cop"]
+
+
+async def test_corrupt_learning_is_skipped_and_the_rest_runs(
+    hass: HomeAssistant, hass_storage: dict, tmp_path: pathlib.Path
+) -> None:
+    _world(hass, tmp_path, "corrupt_learning")
+    marker = await _run(hass)
+    assert marker["state"] == "steps_done"
+    assert marker["skipped"] == {
+        "s1": "skipped:corrupt",
+        "s2": "skipped:corrupt",
+        "runtime": "skipped:corrupt",
+    }
+    assert marker["steps"] == ["backup", *STEPS]
+    keys = set(_targets(hass_storage))
+    assert f"alpha_ems_manager.{SEED_ENTRY}.runtime" not in keys
+    assert f"alpha_ems_manager.{SEED_ENTRY}.learned" in keys
+    net = hass_storage[f"alpha_ems_manager.net_return.{SEED_ENTRY}"]["data"]
+    assert set(net["daily"]) == {"weeks"}
+
+
+async def test_newer_than_known_is_refused_and_writes_no_target(
+    hass: HomeAssistant, hass_storage: dict, tmp_path: pathlib.Path
+) -> None:
+    _world(hass, tmp_path, "newer_than_known")
+    marker = await _run(hass)
+    assert marker["state"] == "refused:newer_than_known"
+    assert marker["steps"] == ["backup"]
+    assert _targets(hass_storage) == {}
+
+
+def test_newer_learned_state_version_is_refused() -> None:
+    result = sm.step_learned({"version": 4}, ENTRY)
+    assert result == "refused:newer_than_known"
+
+
+async def test_old_store_files_are_unchanged(
+    hass: HomeAssistant, hass_storage: dict, tmp_path: pathlib.Path
+) -> None:
+    storage_dir = _world(hass, tmp_path)
+    live = [
+        p
+        for p in sorted(storage_dir.iterdir())
+        if not p.name.endswith(sm.BACKUP_SUFFIX)
+    ]
+    before = {p.name: _sha(p.read_bytes()) for p in live}
+    await _run(hass)
+    after = {p.name: _sha(p.read_bytes()) for p in live}
+    assert after == before
+    assert {
+        p.name for p in storage_dir.iterdir() if not p.name.endswith(".bak")
+    } == set(before)
+
+
+async def test_fresh_install_reaches_steps_done_without_targets(
+    hass: HomeAssistant, hass_storage: dict, tmp_path: pathlib.Path
+) -> None:
+    _world(hass, tmp_path, "empty")
+    marker = await _run(hass)
+    assert marker["fresh_install"] is True
+    assert marker["state"] == "steps_done"
+    assert _targets(hass_storage) == {}
+
+
+async def test_net_return_merge_keeps_foreign_keys(
+    hass: HomeAssistant, hass_storage: dict, tmp_path: pathlib.Path
+) -> None:
+    _world(hass, tmp_path)
+    key = f"alpha_ems_manager.net_return.{SEED_ENTRY}"
+    hass_storage[key] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": key,
+        "data": {"version": 1, "acc": {"x": 1}, "daily": {"extra": 7}},
+    }
+    await _run(hass)
+    data = hass_storage[key]["data"]
+    assert data["acc"] == {"x": 1}
+    assert data["daily"]["extra"] == 7
+    assert {"days", "weeks", "sealed"} <= set(data["daily"])
