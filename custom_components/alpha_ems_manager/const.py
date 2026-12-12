@@ -5594,3 +5594,51 @@ MAX_PRICE_RETENTION_DAYS: Final = 3650
 # off in this release: the new stores are passive and nothing calls the dual
 # write helper yet.
 STORAGE_LAYOUT_COMPAT: Final = False
+
+# --- Emergency reserve (shared constants; behaviour lives in ems/emergency_reserve)
+CONF_EMERGENCY_RESERVE_ENABLED: Final = "emergency_reserve_enabled"
+DEFAULT_EMERGENCY_RESERVE_ENABLED: Final = False
+CONF_EMERGENCY_HAS_BACKUP: Final = "emergency_has_backup"
+DEFAULT_EMERGENCY_HAS_BACKUP: Final = False
+CONF_EMERGENCY_BACKUP_MAX_KW: Final = "emergency_backup_max_kw"
+DEFAULT_EMERGENCY_BACKUP_MAX_KW: Final = None
+CONF_EMERGENCY_CRITICAL_LOAD_KW: Final = "emergency_critical_load_kw"
+DEFAULT_EMERGENCY_CRITICAL_LOAD_KW: Final = None
+# Latitude and longitude default to the Home Assistant home location.
+CONF_EMERGENCY_LATITUDE: Final = "emergency_latitude"
+CONF_EMERGENCY_LONGITUDE: Final = "emergency_longitude"
+# Optional four-digit postcode (PC4).
+CONF_EMERGENCY_POSTCODE: Final = "emergency_postcode"
+CONF_EMERGENCY_DSO: Final = "emergency_dso"
+EMERGENCY_DSO_CHOICES: Final = (
+    "none",
+    "liander",
+    "stedin",
+    "enexis",
+    "westland",
+    "coteq",
+    "rendo",
+    "other",
+)
+DEFAULT_EMERGENCY_DSO: Final = "none"
+CONF_EMERGENCY_KNMI_API_KEY: Final = "emergency_knmi_api_key"
+CONF_EMERGENCY_CALENDAR_ENTITY: Final = "emergency_calendar_entity"
+CONF_EMERGENCY_TARGET_NORMAL: Final = "emergency_target_normal"
+CONF_EMERGENCY_TARGET_WINTER: Final = "emergency_target_winter"
+CONF_EMERGENCY_TARGET_ELEVATED: Final = "emergency_target_elevated"
+CONF_EMERGENCY_TARGET_STORM: Final = "emergency_target_storm"
+CONF_EMERGENCY_TARGET_ANNOUNCED: Final = "emergency_target_announced"
+DEFAULT_EMERGENCY_TARGET_NORMAL: Final = 0.30
+DEFAULT_EMERGENCY_TARGET_WINTER: Final = 0.40
+DEFAULT_EMERGENCY_TARGET_ELEVATED: Final = 0.60
+DEFAULT_EMERGENCY_TARGET_STORM: Final = 0.80
+DEFAULT_EMERGENCY_TARGET_ANNOUNCED: Final = 1.00
+SENSOR_EMERGENCY_RESERVE_PERCENT: Final = "emergency_reserve_percent"
+SENSOR_EMERGENCY_RESERVE_KWH: Final = "emergency_reserve_kwh"
+SENSOR_EMERGENCY_BACKUP_HOURS: Final = "emergency_backup_hours"
+SENSOR_EMERGENCY_RESERVE_REASON: Final = "emergency_reserve_reason"
+SENSOR_EMERGENCY_WEATHER_WARNINGS: Final = "emergency_weather_warnings"
+SENSOR_EMERGENCY_INTERRUPTIONS: Final = "emergency_interruptions"
+SENSOR_EMERGENCY_NEXT_CHANGE: Final = "emergency_next_change"
+SENSOR_EMERGENCY_RESERVE_COST: Final = "emergency_reserve_cost"
+SENSOR_EMERGENCY_SOURCES: Final = "emergency_sources"

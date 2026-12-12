@@ -442,6 +442,7 @@ from .economic_snapshot import (
     floor_reached_index,
     start_energy_at_index,
 )
+from .ems.emergency_reserve.types import ReserveDecision
 from .ems.execution.external_writes import ExternalWriteTracker
 from .ems.forecast.battery_learn import BatteryEstimate
 from .ems.forecast.load import (
@@ -1847,6 +1848,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_interval=None,
         )
         self.entry = entry
+        #: Emergency reserve decision; set by the wiring, ``None`` while off.
+        self.emergency_reserve: ReserveDecision | None = None
         #: The inverter time-schedule options. An options change reloads the entry,
         #: so building them here covers setup and every options update.
         self._schedule_options: dict[str, Any] = {
