@@ -53,6 +53,9 @@ ems_quarter_store.py::EmsQuarterStore.async_flush::async_save storage writes our
 ems_quarter_store.py::EmsQuarterStore.async_prune::async_remove storage deletes expired month partitions of our own quarter store
 ems_quarter_store.py::EmsQuarterStore.async_remove::async_remove storage deletes all our own quarter-measurement partitions on entry removal
 ems_quarter_store.py::EmsQuarterStore.schedule_save::async_delay_save storage delayed write of the dirty month partitions of our own quarter store
+ems_runtime_store.py::EmsRuntimeStore.async_flush::async_save storage writes our own runtime store (balance, execution, ledger cursor) on unload; no actuator effect
+ems_runtime_store.py::EmsRuntimeStore.async_remove::async_remove storage method sharing the name; deletes our own runtime store on entry removal
+ems_runtime_store.py::EmsRuntimeStore.schedule_save::async_delay_save storage delayed write of our own runtime store
 history_store.py::ForecastHistoryStore.async_drop_empty_months::async_remove storage deletes empty history partitions of our own store
 history_store.py::ForecastHistoryStore.async_remove::async_remove storage deletes our own history store on entry removal
 history_store.py::ForecastHistoryStore.async_save_now::async_save storage immediate write of our own history store
@@ -68,7 +71,7 @@ weather_source.py::_get_forecasts::async_call service read-only query action wit
 -->
 
 `ems/`, `ems_runtime/` and `ems_runner.py` have no `service` site. A `Store` import is allowed
-only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`, `ems_flow_store.py`, `ems_price_store.py` and `ems_quarter_store.py`.
+only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`, `ems_flow_store.py`, `ems_price_store.py`, `ems_quarter_store.py` and `ems_runtime_store.py`.
 
 ## 2. Default-off flags
 
@@ -116,12 +119,37 @@ only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`,
 
 ## 4. Fallback chain
 
-LP, then DP, then the inverter's own mode.
+LP, then the inverter's own mode (`alphaess_own`). The DP planner is gone: there
+is no middle step.
 
 - LP steering goes through the existing admission path; it may write only
   what the adapter lets through.
-- DP is the legacy planner; it writes through the same adapter.
 - The inverter's own mode needs no write from us; on failure we stop writing.
+- **Trigger.** `FallbackChain` picks the native mode when the LP outcome is
+  missing, `timeout`, `infeasible`, `error` or `no_solver`. A stored plan is
+  reused on `idle` cycles for at most `LP_STALE_MINUTES` (30); after that the
+  reason is `lp_missing`. The LP steers again only after `RECOVERY_CYCLES` (3)
+  consecutive ok outcomes (reason `lp_recovering` until then). Idle cycles never
+  count towards recovery.
+- **Stop and cleanup.** A dispatch in progress ends through
+  `plan_dispatch_stop` (enable off) first. Only when the readback confirms the
+  enable helper is off does `plan_dispatch_cleanup` (resting values, PV switch
+  on, marker off) follow. Two lifecycle transitions are published: `stopped`,
+  then `cleanup_complete`.
+- **Failed readback (degraded).** The stop is sent, the cleanup is withheld, no
+  lifecycle transition is published and the ownership evidence is kept so the
+  next refresh retries. The device dead-man (20/25 min) is the backstop, so a
+  passive stop can leave a dispatch running for up to 25 minutes.
+- **Negative prices (documented behaviour).** The chooser has no price input.
+  When the LP is unavailable at a negative price the inverter runs its own
+  mode, which is the supplier's mode and not price-optimised. This is current
+  behaviour, not a goal.
+- No flash-backed helper is written in these paths (see
+  `tests/test_phase_four_boundaries.py`).
+- Verified by the four-scenario table in `tests/test_dispatch_surface.py`
+  (armed dispatch, failed readback, recovery, native at negative prices),
+  `tests/test_beta39_lifecycle.py`, `tests/ems/planner/test_fallback.py` and
+  `tests/test_ems_fallback_integration.py`.
 
 ## 5. Privacy guards
 
