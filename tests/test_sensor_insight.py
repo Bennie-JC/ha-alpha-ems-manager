@@ -252,6 +252,48 @@ def test_wear_sensors_unavailable_without_throughput_or_snapshot() -> None:
         assert _sensor(key, _snapshot(net_today=None), plan).native_value is None
 
 
+@pytest.mark.parametrize(
+    ("now_utc", "day", "month"),
+    [
+        # Ordinary day.
+        (
+            datetime(2026, 6, 15, 10, 0, tzinfo=ZoneInfo("UTC")),
+            datetime(2026, 6, 15, 0, 0, tzinfo=AMS),
+            datetime(2026, 6, 1, 0, 0, tzinfo=AMS),
+        ),
+        # DST starts on Sunday 2026-03-29 (23 hours long).
+        (
+            datetime(2026, 3, 29, 12, 0, tzinfo=ZoneInfo("UTC")),
+            datetime(2026, 3, 29, 0, 0, tzinfo=AMS),
+            datetime(2026, 3, 1, 0, 0, tzinfo=AMS),
+        ),
+        # DST ends on Sunday 2026-10-25 (25 hours long).
+        (
+            datetime(2026, 10, 25, 23, 30, tzinfo=ZoneInfo("UTC")),
+            datetime(2026, 10, 26, 0, 0, tzinfo=AMS),
+            datetime(2026, 10, 1, 0, 0, tzinfo=AMS),
+        ),
+    ],
+)
+def test_daily_financial_sensors_pin_total_units_and_reset(
+    ams_tz, now_utc, day, month
+) -> None:
+    pinned = {
+        "ng_net_return_today": (SensorStateClass.TOTAL, CURRENCY_EURO, day),
+        "ng_net_return_month": (SensorStateClass.TOTAL, CURRENCY_EURO, month),
+        "ng_throughput_today": (SensorStateClass.TOTAL, "kWh", day),
+        "ng_equivalent_cycles_today": (SensorStateClass.TOTAL, "cycles", day),
+    }
+    snap = _wear_snapshot(1.0)
+    plan = SimpleNamespace(usable_energy_kwh=3.0)
+    with freeze_time(now_utc):
+        for key, (state_class, unit, reset) in pinned.items():
+            assert NG[key].state_class == state_class, key
+            assert NG[key].native_unit_of_measurement == unit, key
+            got = _sensor(key, snap, plan).last_reset
+            assert got == reset and got.utcoffset() == reset.utcoffset(), key
+
+
 def test_wear_sensors_rounding_category_and_class() -> None:
     plan = SimpleNamespace(usable_energy_kwh=3.0)
     snap = _wear_snapshot(1.23456)

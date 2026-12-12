@@ -54,3 +54,20 @@ def test_corrupt_incomplete_minutes_start_empty() -> None:
     fresh = NetReturnAccumulator()
     assert fresh.restore(doc, later, TZ) is False
     assert fresh.incomplete_minutes(later, TZ) == (0.0, 0.0)
+
+
+def test_restored_accumulator_keeps_the_day_value_within_the_day() -> None:
+    """Restart case: the day value does not fall below its pre-restart value."""
+    pv = SimpleNamespace(**{**OK.__dict__, "pv_w": 1000.0, "grid_import_w": 0.0})
+    acc = NetReturnAccumulator()
+    for minutes in (0, 10, 20):
+        before, _ = acc.add(
+            NOW + timedelta(minutes=minutes), pv, 5.0, (0.3, 0.1), TZ, 0.0
+        )
+    at = NOW + timedelta(minutes=20)
+    doc = json.loads(json.dumps(acc.to_dict(at, TZ)))
+    fresh = NetReturnAccumulator()
+    assert fresh.restore(doc, at, TZ) is True
+    after, _ = fresh.add(at + timedelta(minutes=10), pv, 5.0, (0.3, 0.1), TZ, 0.0)
+    assert before is not None and after is not None
+    assert after >= before
