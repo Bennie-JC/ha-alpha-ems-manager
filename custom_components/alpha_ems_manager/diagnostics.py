@@ -63,7 +63,7 @@ from .ems.insight.report import insight_report
 from .ems.tariffs.from_options import TARIFF_RULES_WARN_FROM, tariff_rules_missing
 from .ems_bridge import effective_round_trip_percent
 from .ems_price_service import RefreshStatus
-from .ems_runtime.registry_notice import async_load_registry
+from .ems_runtime.registry_notice import async_load_registry, registry_health
 from .forecast import REASON_NOT_BUILT, DayForecast
 from .forecast_history import (
     LIFECYCLE_PENDING,
@@ -1555,6 +1555,7 @@ async def async_get_config_entry_diagnostics(
                 ),
                 "warn_from": TARIFF_RULES_WARN_FROM.isoformat(),
             },
+            "tariff_registry": registry_health(config, dt_util.now().date()),
             "leading_source": {
                 day.isoformat(): source
                 for day, source in sorted(coordinator.price_leading_source.items())

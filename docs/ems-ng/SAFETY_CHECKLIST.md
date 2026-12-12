@@ -110,6 +110,9 @@ only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`,
   intent), only when the value changed, and yields to an external change.
   Without a fresh intent for one hour it falls back to the base setpoint.
   Option: `airco_device` (device id, no default, nothing is sent without it).
+  The shadow runner now calls it once per cycle (`_write_airco`), with the gate
+  still false, so nothing is written. The base setpoint is a stand-in (the start
+  temperature, clamped to 10..35 C) and no `check_airco` result is passed yet.
   The owner confirms the service contract and the `hvac_mode` semantics of the
   unit before any live use.
 

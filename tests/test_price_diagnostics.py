@@ -311,6 +311,9 @@ async def test_price_block_reports_tariff_rules(
     assert rules["warn_from"] == "2026-12-01"
     assert isinstance(rules["missing"], bool)
     assert rules["rules_from_set"] is False
+    reg = price["tariff_registry"]
+    assert set(reg) == {"source", "valid", "expired", "reason"}
+    assert isinstance(reg["valid"], bool) and isinstance(reg["expired"], bool)
 
 
 # --- the own price source block -------------------------------------------------
