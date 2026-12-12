@@ -2366,6 +2366,13 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         device_class=SensorDeviceClass.MONETARY,
         native_unit_of_measurement=CURRENCY_EURO,
         value_fn=_ng_field("plan_net_cost_eur"),
+        attributes_fn=lambda _coordinator: {
+            "sign": "positive is a net cost, negative is a net gain",
+            "excludes": (
+                "terminal value: the value of the energy left in the battery "
+                "at the horizon end (plan_terminal_value_eur)"
+            ),
+        },
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_NG_SOLVE_TIME,
