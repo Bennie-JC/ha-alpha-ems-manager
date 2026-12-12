@@ -55,10 +55,12 @@ from .easee_write import EvWriteState
 from .economic_snapshot import (
     ECONOMIC_DECIDES_NOTHING,
 )
+from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.report import insight_report
 from .ems.tariffs.from_options import TARIFF_RULES_WARN_FROM, tariff_rules_missing
 from .ems.tariffs.registry import load_bundled
+from .ems_bridge import effective_round_trip_percent
 from .ems_price_service import RefreshStatus
 from .forecast import REASON_NOT_BUILT, DayForecast
 from .forecast_history import (
@@ -852,6 +854,20 @@ def _battery_report(coordinator: AlphaEmsCoordinator, tz: Any) -> dict[str, Any]
 MAX_PV_SITES_REPORTED = 12
 
 
+def _battery_efficiency_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Configured, learned and effective round-trip efficiency (percent)."""
+    configured = getattr(
+        coordinator.config, "battery_round_trip_efficiency_percent", None
+    )
+    learned = getattr(getattr(coordinator, "learned_battery", None), "round_trip", None)
+    effective = (
+        effective_round_trip_percent(configured, learned)
+        if isinstance(configured, (int, float))
+        else None
+    )
+    return efficiency_consistency(configured, learned, effective)
+
+
 def _pv_site_report(
     facts: SolcastFacts | None, selected: tuple[str, ...]
 ) -> dict[str, Any]:
@@ -1392,6 +1408,8 @@ async def async_get_config_entry_diagnostics(
         # concluded, which limit bound it, and what would have happened. Nothing
         # here is ever executed.
         "battery_plan": _battery_report(coordinator, tz),
+        # Configured, learned and effective round-trip efficiency (percent).
+        "battery_efficiency": _battery_efficiency_report(coordinator),
         # Phase 7. How much stored energy the forecast says must remain
         # available, the two counterfactuals it is bracketed by, where the
         # projected trajectory would fall below it, and the provenance the

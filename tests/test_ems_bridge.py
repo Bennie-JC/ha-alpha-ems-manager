@@ -415,3 +415,11 @@ def test_without_capability_the_plan_is_unchanged():
         b.build_problem_inputs(_snap(actuator_capability=None)).inputs.problem
     )
     assert a.steps == c.steps and a.objective_eur == c.objective_eur
+
+
+def test_effective_round_trip_percent_selection():
+    assert b.effective_round_trip_percent(90.0, None) == 90.0
+    assert b.effective_round_trip_percent(90.0, 0.80) == pytest.approx(80.0)
+    # Outside ROUND_TRIP_RANGE the configured value stays.
+    assert b.effective_round_trip_percent(90.0, 0.01) == 90.0
+    assert b.effective_round_trip_percent(90.0, 5.0) == 90.0
