@@ -2,7 +2,7 @@
 
 Synthetic values only. A (2, 1) entry as the current beta wrote it, plus a
 learning document and a forecast-history document, must survive the (2, 1) ->
-(2, 3) migration; the previous migrate handler must accept the migrated entry;
+(2, 4) migration; the previous migrate handler must accept the migrated entry;
 and code that only knows minor 1 must leave the migrated entry, its options and
 the EMS-NG store alone.
 """
@@ -23,6 +23,7 @@ import custom_components.alpha_ems_manager as integration
 from custom_components.alpha_ems_manager import async_migrate_entry
 from custom_components.alpha_ems_manager.config_flow import AlphaEmsConfigFlow
 from custom_components.alpha_ems_manager.const import (
+    CONF_FRANK_ENTRY_ID,
     CONF_STEERING,
     CONFIG_ENTRY_VERSION,
     DEFAULT_STEERING,
@@ -114,9 +115,18 @@ async def test_bare_migration_changes_only_the_options(
 
     assert hass_storage == storage
     assert dict(beta_entry.data) == data
-    assert dict(beta_entry.options) == {**options, CONF_STEERING: STEERING_EMS_LP}
+    # The fixture entry links an FQP entry (``frank_entry_id`` in its data), so the
+    # 2.4 step adds the own engine plus the Frank profile, spelled out here.
+    assert beta_entry.data[CONF_FRANK_ENTRY_ID]
+    assert dict(beta_entry.options) == {
+        **options,
+        CONF_STEERING: STEERING_EMS_LP,
+        "own_price_source_enabled": True,
+        "supplier_id": "frank-energie",
+        "contract_id": "dynamic",
+    }
     assert DEFAULT_STEERING == STEERING_EMS_LP
-    assert (beta_entry.version, beta_entry.minor_version) == (2, 3)
+    assert (beta_entry.version, beta_entry.minor_version) == (2, 4)
 
 
 async def _unload(hass: HomeAssistant, entry: MockConfigEntry) -> None:
@@ -151,7 +161,7 @@ async def test_full_setup_keeps_entities_and_learned_data(
     assert await hass.config_entries.async_setup(beta_entry.entry_id)
     await hass.async_block_till_done()
     assert beta_entry.state is ConfigEntryState.LOADED
-    assert (beta_entry.version, beta_entry.minor_version) == (2, 3)
+    assert (beta_entry.version, beta_entry.minor_version) == (2, 4)
     assert beta_entry.options[CONF_STEERING] == STEERING_EMS_LP
 
     for unique_id, entity_id in snapshot.items():
@@ -229,9 +239,9 @@ async def test_migrating_twice_gives_the_same_result(
 
 
 def _reset_steering_step(hass, entry) -> None:
-    """Mutant: a step that rewrites the options of an entry already at (2, 3)."""
+    """Mutant: a step that rewrites the options of an entry already at (2, 4)."""
     options = {**entry.options, CONF_STEERING: DEFAULT_STEERING}
-    hass.config_entries.async_update_entry(entry, options=options, minor_version=4)
+    hass.config_entries.async_update_entry(entry, options=options, minor_version=5)
 
 
 async def _downgrade_run(
@@ -241,7 +251,7 @@ async def _downgrade_run(
     *,
     mutant: bool = False,
 ) -> tuple[str, dict, dict]:
-    """Set up a (2, 3) entry with code that only knows minor 1 (or the mutant)."""
+    """Set up a (2, 4) entry with code that only knows minor 1 (or the mutant)."""
     _, ems_key = _storage_keys(entry.entry_id)
     hass_storage[ems_key] = {
         "version": STORAGE_VERSION_EMS,
@@ -252,7 +262,7 @@ async def _downgrade_run(
     raw_before = json.dumps(hass_storage[ems_key], sort_keys=True)
     options_before = dict(entry.options)
 
-    minor = 4 if mutant else 1
+    minor = 5 if mutant else 1
     patches = [
         patch.object(integration, "CONFIG_ENTRY_MINOR_VERSION", minor),
         patch(
@@ -263,7 +273,7 @@ async def _downgrade_run(
     ]
     if mutant:
         patches.append(
-            patch.dict(integration._MINOR_STEPS, {(2, 3): _reset_steering_step})
+            patch.dict(integration._MINOR_STEPS, {(2, 4): _reset_steering_step})
         )
     for p in patches:
         p.start()
@@ -283,7 +293,7 @@ def _assert_downgrade_safe(
     entry: MockConfigEntry, raw_before: str, options_before: dict, storage: dict
 ) -> None:
     _, ems_key = _storage_keys(entry.entry_id)
-    assert (entry.version, entry.minor_version) == (2, 3)
+    assert (entry.version, entry.minor_version) == (2, 4)
     assert dict(entry.options) == options_before
     assert json.dumps(storage[ems_key], sort_keys=True) == raw_before
 

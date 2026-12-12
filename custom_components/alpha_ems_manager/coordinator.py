@@ -83,6 +83,7 @@ from .battery import INTERVAL_HOURS, BatteryLimits, sanitize_soc_percent
 from .battery_owner import BatteryOwner
 from .confidence import ConfidenceBreakdown, compute_confidence
 from .const import (
+    ACCOUNTING_BASIS_LP,
     ACCOUNTING_OPENING_ENERGY_TOLERANCE_KWH,
     ACCOUNTING_UNAVAILABLE_AVOIDANCE_BASIS,
     ACCOUNTING_UNAVAILABLE_HORIZON_SHORT_OF_MIDNIGHT,
@@ -150,6 +151,7 @@ from .const import (
     CONF_CONTROL_EXECUTION_ENABLED,
     CONF_CONTROL_EXPORT_MARGIN_PERCENT,
     CONF_DAILY_HOUSE_LOAD_ENTITY,
+    CONF_DRY_RUN,
     CONF_ENERGY_TAX_EUR_KWH,
     CONF_ENERGY_TAX_TABLE,
     CONF_ENTSOE_TOKEN,
@@ -213,6 +215,7 @@ from .const import (
     DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
+    DEFAULT_DRY_RUN,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     DEFAULT_GRID_POWER_SIGN,
@@ -494,15 +497,22 @@ from .ems.forecast.battery_learn import BatteryEstimate
 from .ems.forecast.load import (
     BiasCorrectedLoadForecaster,  # noqa: F401 (patched by tests)
 )
+from .ems.forecast.price_plausibility import price_plausibility
 from .ems.forecast.state import LearnedState
 from .ems.insight.snapshot import build_snapshot
 from .ems.prices.blocks import price_day_to_blocks
-from .ems.tariffs import options_from_config, priced_intervals
+from .ems.prices.quarters import market_day_quarters
+from .ems.tariffs import options_from_config, priced_intervals, prices_for_quarters
 from .ems_bridge import entry_options
 from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
 from .ems_insight_inputs import capture_day_prices
 from .ems_ledger_store import LedgerStore
-from .ems_plan_view import PLAN_SOURCE_DP, LpPlanView, lp_plan_projection
+from .ems_plan_view import (
+    PLAN_SOURCE_DP,
+    PLAN_SOURCE_LP,
+    LpPlanView,
+    lp_plan_projection,
+)
 from .ems_price_client import PriceHttpClient
 from .ems_price_service import PriceService, next_attempt
 from .ems_price_store import PriceStore
@@ -515,6 +525,7 @@ from .ems_runner import (
     ev_options,
     observed_outdoor_c,
 )
+from .ems_runner import _tariff_options as _runner_tariff_options
 from .ems_runtime import (
     EmsHooks,
     feed_weekly_ledger,
@@ -1040,6 +1051,8 @@ class SourceConfig:
     entsoe_token: str = field(default="", repr=False)
     #: Days of price history to keep; 0 means unlimited.
     price_retention_days: int = DEFAULT_PRICE_RETENTION_DAYS
+    #: Log and count the command list at the send site instead of writing.
+    dry_run: bool = DEFAULT_DRY_RUN
 
     @classmethod
     def from_entry(cls, entry: ConfigEntry) -> SourceConfig:
@@ -1161,6 +1174,7 @@ class SourceConfig:
             ),
             entsoe_token=str(value(CONF_ENTSOE_TOKEN) or "").strip(),
             price_retention_days=_retention_days(value(CONF_PRICE_RETENTION_DAYS)),
+            dry_run=bool(value(CONF_DRY_RUN, DEFAULT_DRY_RUN)),
         )
 
 
@@ -2018,6 +2032,27 @@ class _ThrottledLogger:
         self._suppressed.pop(key, None)
 
 
+BATTERY_RETURN_DELTA_DAYS = 31
+
+
+def _daily_delta_attrs(pairs: Iterable[tuple[date, float]]) -> dict[str, Any]:
+    """Return the bounded per-day delta list of ``battery_return``.
+
+    ``pairs`` are (day, euro) of sealed days only, from the same source as the
+    cumulative figure. The newest ``BATTERY_RETURN_DELTA_DAYS`` are kept,
+    ascending by date.
+    """
+    window = sorted(pairs, key=lambda pair: pair[0])[-BATTERY_RETURN_DELTA_DAYS:]
+    return {
+        "daily_delta_eur": [
+            {"date": day.isoformat(), "delta_eur": round(value, 2), "sealed": True}
+            for day, value in window
+        ],
+        "daily_delta_through": window[-1][0].isoformat() if window else None,
+        "daily_delta_unit": "EUR",
+    }
+
+
 class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Learns household load and publishes derived forecasts."""
 
@@ -2268,6 +2303,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: so beta.20 flips a barrier rather than also discovering that the
         #: cooldown gate had never had anything to read.
         self._last_control_write: datetime | None = None
+        #: Commands the send site would have written while dry run is on.
+        self._dry_run_commands = 0
         self._last_control_power_kw: float | None = None
         #: What this refresh would send, held only for the single send site.
         self._pending_commands: tuple[Any, ...] = ()
@@ -2699,6 +2736,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._day_prices: dict[date, dict[datetime, tuple[float, float]]] = {}
         self.price_capability = FrankCapability()
         self.price_options = FrankOptions(readable=False)
+        self.price_leading_source: dict[date, str] = {}
+        self.price_own_rejected: dict[date, str] = {}
         self._own_price_unsub: Callable[[], None] | None = None
 
     # -- lifecycle -------------------------------------------------------
@@ -5401,6 +5440,37 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # of those belong to the solver.
         summary["today_accounting"] = self._today_accounting(outcome, plan, moment)
         return summary
+
+    @callback
+    def priced_quarters(
+        self,
+    ) -> list[tuple[datetime, float | None, float | None, float | None]]:
+        """Return ``(start_utc, market, import, export)`` per stored quarter (#551).
+
+        Reads the own price store and prices it with ``prices_for_quarters`` and
+        the runner's ``_tariff_options`` (supplier profile included), the pair the
+        LP uses. Empty, so the sensors are unknown, when the own price source is
+        off (no store) or no tariff options are configured: a market price is
+        never shown as an all-in price.
+        """
+        store = self.price_store
+        options = _runner_tariff_options(self.config)
+        if store is None or options is None:
+            return []
+        quarters = sorted(
+            quarter
+            for day in store.days()
+            if (stored := store.get_day(day)) is not None
+            for quarter in stored.prices
+        )
+        if not quarters:
+            return []
+        starts = [start for start, _ in quarters]
+        market = [price for _, price in quarters]
+        buy, sell = prices_for_quarters(
+            market, starts, options, dt_util.get_default_time_zone()
+        )
+        return list(zip(starts, market, buy, sell, strict=True))
 
     @callback
     def lp_plan_view(self) -> LpPlanView | None:
@@ -8170,6 +8240,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         released would be reading a world another sequence may already have moved.
         """
         if not steps:
+            return True
+        if self.config.dry_run:
+            # The one switch: nothing below this line runs, so no write of any
+            # kind (activation, stop or cleanup) leaves the integration. The
+            # last-write marker stays unchanged and there is no readback.
+            self._dry_run_commands += len(steps)
+            _LOGGER.info(
+                "Dry run: %d command steps not sent (%s)",
+                len(steps),
+                ", ".join(str(step.service) for step in steps),
+            )
             return True
         try:
             await async_execute(
@@ -11425,6 +11506,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "cancellation signal, because the contract carries none"
             ),
         }
+        report["dry_run"] = {
+            "enabled": self.config.dry_run,
+            "dry_run_commands": self._dry_run_commands,
+        }
         report["last_successful_write"] = (
             None
             if self._last_control_write is None
@@ -13571,6 +13656,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # the total then computed once, over the period, rather than computed whole
         # and explained away afterwards.
         since = self._accounting_start(today)
+        # Steering, never ``lp_plan_view()``: the view can be absent for a cycle and
+        # the lifetime figure must not flip between DP and LP then.
+        if self.entry.options.get(CONF_STEERING, DEFAULT_STEERING) == STEERING_EMS_LP:
+            return self._battery_return_lp(today, since, gross, subsidy, credit, net)
         lifetime = self.lifetime_benefit(today, since=since)
         cumulative = lifetime["cumulative_realised_benefit_eur"]
         sample_days = lifetime["sealed_days"]
@@ -13636,6 +13725,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "recovered_percent": recovered,
             "average_realised_benefit_per_day_eur": (
                 round(cumulative / sample_days, 4) if sample_days else None
+            ),
+            **_daily_delta_attrs(
+                (day, record.benefit_eur_final)
+                for day, record in self.store.days.items()
+                if record.benefit_eur_final is not None
+                and day < today
+                and (since is None or day >= since)
             ),
             "trailing_30d_eur": short["total_eur"],
             "trailing_30d_days": short["days"],
@@ -13868,6 +13964,77 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "sealed_evicted_through": lifetime["sealed_evicted_through"],
             "lifetime_history_complete": complete,
             "benefit_basis_version": lifetime["basis_version"],
+        }
+
+    @callback
+    def _battery_return_lp(
+        self,
+        today: date,
+        since: date | None,
+        gross: float,
+        subsidy: float,
+        credit: float,
+        net: float,
+    ) -> dict[str, Any]:
+        """Return the investment return from the LP sealed days (``ems_lp``).
+
+        The numerator is the sum of ``realized_eur`` (import saving, export gain
+        and wear, without the SoC revaluation) of the sealed days from the
+        accounting start on, so it matches ``economic_value``'s realised figure.
+        Unsealed and completeness facts come from the LP days themselves.
+        """
+        days = []
+        for sealed in self.ems_shadow.net_return.sealed_days():
+            try:
+                day = date.fromisoformat(sealed.date)
+            except ValueError:
+                continue
+            if day < today and (since is None or day >= since):
+                days.append((day, sealed))
+        known = {day for day, _ in days}
+        incomplete = sum(1 for _, sealed in days if sealed.incomplete_minutes > 0)
+        base: dict[str, Any] = {
+            "gross_investment_eur": gross,
+            "subsidy_eur": subsidy,
+            "other_one_time_credit_eur": credit,
+            "net_investment_eur": net,
+            "accounting_start_date": None if since is None else since.isoformat(),
+            "basis": ACCOUNTING_BASIS_LP,
+            "plan_source": PLAN_SOURCE_LP,
+            "lp_sealed_days": len(days),
+            "lp_incomplete_days": incomplete,
+        }
+        if not days:
+            return {
+                "available": False,
+                "unavailable_reason": ROI_UNAVAILABLE_NO_HISTORY,
+                **base,
+            }
+        first = min(known)
+        last = max(known)
+        unsealed_past = max(0, (today - last).days - 1)
+        gaps = sum(
+            1
+            for offset in range((today - first).days)
+            if (first + timedelta(days=offset)) not in known
+        )
+        cumulative = round(sum(sealed.realized_eur for _, sealed in days), 2)
+        return {
+            "available": True,
+            **base,
+            "cumulative_realised_benefit_eur": cumulative,
+            "remaining_to_recover_eur": round(max(0.0, net - cumulative), 2),
+            "recovered_percent": (
+                None if net <= 0.0 else round(100.0 * cumulative / net, 2)
+            ),
+            "average_realised_benefit_per_day_eur": round(cumulative / len(days), 4),
+            **_daily_delta_attrs((day, sealed.realized_eur) for day, sealed in days),
+            "sample_days": len(days),
+            "sealed_through": last.isoformat(),
+            "history_available_since": first.isoformat(),
+            "unsealed_past_days": unsealed_past,
+            "unsealed_days_in_accounting_period": gaps,
+            "lifetime_history_complete": gaps == 0 and incomplete == 0,
         }
 
     @callback
@@ -15878,11 +16045,26 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             provenance=provenance,
         )
 
-    def _own_price_forecast(self, day: date, tz: tzinfo) -> PriceForecast | None:
-        """Build one day from the own price store, or None when it lacks it."""
+    def _own_price_forecast(
+        self, day: date, tz: tzinfo, now: datetime
+    ) -> PriceForecast | None:
+        """Build one day from the own price store, or None when it lacks it.
+
+        A day that fails the plausibility check is rejected and the reason is
+        kept for the diagnostics block.
+        """
         stored = self.price_store.get_day(day) if self.price_store else None
         if stored is None or not stored.complete:
             return None
+        verdict = price_plausibility(
+            stored.prices,
+            now=now,
+            horizon=market_day_quarters(day)[-1] + timedelta(minutes=15),
+        )
+        if not verdict.ok:
+            self.price_own_rejected[day] = verdict.reason or "rejected"
+            return None
+        self.price_own_rejected.pop(day, None)
         forecast = build_price_forecast(
             (("today", price_day_to_blocks(stored)),),
             tz_key=str(tz),
@@ -15903,22 +16085,29 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         today: date,
         tz: tzinfo,
     ) -> dict[date, PriceForecast]:
-        """Fill days the Frank path could not price from the own store.
+        """Lead with the own store; Frank stays only as the fallback.
 
-        Frank stays authoritative: an available Frank day is never replaced.
+        A plausible own day replaces whatever the Frank path produced. A day the
+        own store cannot price (missing, incomplete, rejected) keeps the Frank
+        result, available or not.
         """
         merged = dict(forecasts)
         for day in (today, today + timedelta(days=1)):
-            current = merged.get(day)
-            if current is not None and current.available:
-                continue
             try:
-                own = self._own_price_forecast(day, tz)
+                own = self._own_price_forecast(day, tz, now)
             except Exception:
                 _LOGGER.debug("own price forecast failed", exc_info=True)
                 own = None
             if own is not None:
                 merged[day] = own
+                self.price_leading_source[day] = "own"
+            else:
+                current = merged.get(day)
+                self.price_leading_source[day] = (
+                    "frank"
+                    if current is not None and current.available
+                    else "unavailable"
+                )
         return merged
 
     def _seed_own_prices(self) -> None:
@@ -16337,6 +16526,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "A dispatch activation was refused because neither a carried run "
                 "nor an admitted plan could claim it. Nothing was written; the "
                 "helper was not armed"
+            )
+            return
+        if self.config.dry_run:
+            # Dry run: the refresh path stops before any claim is stored and any
+            # service call is made. Nothing is written, the ownership record and
+            # the last-write state stay as they were, and there is no readback.
+            dry_steps = (*self._pending_stage_one, *self._pending_stage_two)
+            self._dry_run_commands += len(dry_steps)
+            _LOGGER.info(
+                "Dry run: %d command steps not sent (%s)",
+                len(dry_steps),
+                ", ".join(str(step.service) for step in dry_steps),
             )
             return
         if claiming:
