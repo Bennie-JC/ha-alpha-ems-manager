@@ -67,6 +67,8 @@ from .const import (
 )
 from .easee_write import EvWriteState, async_write_ev_limit
 from .ems.execution.ev import EvIntent, ev_intent
+from .ems.execution.executability import PlanLimits
+from .ems.execution.steerability import NonSteerableStats, count_non_steerable
 from .ems.execution.steering import Steering, parse_steering
 from .ems.execution.translate import (
     ACTION_CHARGE,
@@ -97,7 +99,7 @@ from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metri
 from .ems.insight.plan_execution import PlanExecutionTrace
 from .ems.insight.snapshot import build_snapshot
 from .ems.insight.start_advice import StartAdvice, best_start_window
-from .ems.optimizer.result import solve_plan
+from .ems.optimizer.result import PlanResult, solve_plan
 from .ems.planner.committed import (
     CommittedInputs,
     SequencedSample,
@@ -1414,6 +1416,9 @@ class ShadowRunner:
     price_fill: dict[str, Any] | None = None
     #: Input ages and modelled quarters of the last run, read by ``LiveSelector``.
     input_guard: InputGuard | None = None
+    #: Where the shadow count of non-steerable quarters is read from (the live
+    #: selector); ``None`` leaves it out of the diagnostics.
+    non_steerable_source: Any = None
     #: Running net-return totals for the insight snapshot; in memory only.
     net_return: NetReturnAccumulator = field(default_factory=NetReturnAccumulator)
     _sequence: int = field(default=0, init=False)
@@ -1898,7 +1903,12 @@ class ShadowRunner:
                 for c in self.comparisons
             ],
             "plan_execution": self.plan_execution.summary(),
+            "non_steerable": self._non_steerable_block(),
         }
+
+    def _non_steerable_block(self) -> dict[str, Any] | None:
+        stats = getattr(self.non_steerable_source, "non_steerable", None)
+        return stats.as_dict() if stats is not None else None
 
 
 SOURCE_LP = "lp"
@@ -2194,12 +2204,27 @@ class LiveSelector:
         self.skipped_modelled_quarters: int = 0
         #: Last ``ok`` outcome with its solve time, reused on idle cycles.
         self._last_ok: tuple[PlannerOutcome, datetime] | None = None
+        #: Shadow count of the non-steerable quarters of the last LP plan.
+        self.non_steerable: NonSteerableStats | None = None
+        #: Limits for ``check_plan`` in the shadow count; ``None`` skips it.
+        self.plan_limits: PlanLimits | None = None
 
     def _own_mode(self, reason: str) -> None:
         """Hand the battery to the native AlphaESS mode for this cycle."""
         self.own_mode_active = True
         self.source, self.reason = SOURCE_OWN, reason
         self.chosen = SOURCE_OWN
+
+    def _measure_non_steerable(
+        self, plan: PlanResult, rows: tuple[RowSpec, ...], anchor: datetime
+    ) -> None:
+        """Measurement only: never raises, never changes plan, rows or targets."""
+        try:
+            self.non_steerable = count_non_steerable(
+                plan, rows, self.plan_limits, anchor
+            )
+        except Exception:  # pragma: no cover - measurement must not affect steering
+            _LOGGER.debug("non-steerable measurement failed", exc_info=True)
 
     def _plan_source(
         self, outcome: PlannerOutcome | None, now: datetime
@@ -2314,6 +2339,7 @@ class LiveSelector:
                 guard.modelled_starts if guard is not None else frozenset(),
             )
             self.skipped_modelled_quarters = skipped
+            self._measure_non_steerable(outcome.plan, rows, anchor)
             targets = [
                 t
                 for t in (
