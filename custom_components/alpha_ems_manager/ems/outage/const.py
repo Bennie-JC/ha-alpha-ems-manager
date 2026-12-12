@@ -122,3 +122,12 @@ OUTAGE_ASSUMPTION_RANGES: Final[MappingProxyType[str, tuple[float, float]]] = (
 # --- Detection source defaults (tunable, unconfirmed starting values) -------
 DEFAULT_DETECTION_MAX_AGE_S: Final = 120.0
 DEFAULT_OUTAGE_WORK_MODES: Final = ("backup", "off_grid", "ups", "eps")
+
+# --- Physical safety limits (synthetic, unconfirmed starting values) --------
+# Not household data: placeholders until confirmed against the real devices.
+SAFETY_COMPRESSOR_MIN_OFF_S: Final = 300.0
+SAFETY_COMPRESSOR_MIN_ON_S: Final = 180.0
+SAFETY_FROST_THRESHOLD_C: Final = 3.0
+SAFETY_BOILER_MAX_OFF_S: Final = 8 * 3600.0
+SAFETY_FRIDGE_MAX_OFF_S: Final = 4 * 3600.0
+SAFETY_FREEZER_MAX_OFF_S: Final = 2 * 3600.0

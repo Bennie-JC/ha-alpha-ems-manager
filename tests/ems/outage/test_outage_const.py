@@ -86,3 +86,11 @@ def test_all_values_across_groups_distinct_within_group_only():
         *oc.OUTAGE_BALANCE_PROFILES,
     ]
     assert len(set(groups)) == len(groups)
+
+
+def test_safety_limits_are_positive_and_ordered():
+    assert oc.SAFETY_FREEZER_MAX_OFF_S < oc.SAFETY_FRIDGE_MAX_OFF_S
+    assert oc.SAFETY_FRIDGE_MAX_OFF_S < oc.SAFETY_BOILER_MAX_OFF_S
+    assert oc.SAFETY_BOILER_MAX_OFF_S == 8 * 3600
+    assert oc.SAFETY_COMPRESSOR_MIN_OFF_S > 0
+    assert oc.SAFETY_COMPRESSOR_MIN_ON_S > 0
