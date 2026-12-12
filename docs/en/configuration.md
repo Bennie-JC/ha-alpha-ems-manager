@@ -293,13 +293,13 @@ discharge unintentionally reaching the grid, and to measure what was really sold
 `frank_entry_id`
 **What do I choose?** Your configured Frank Quarter Prices instance.
 
-**Required:** yes.
+**Required:** no. Leave it empty to use the built-in price engine alone.
 
 **Why an instance and not an entity?** So the link keeps working if you rename an entity
 later.
 
-**No Frank?** You cannot add Alpha EMS. Install
-[Frank Quarter Prices](requirements.md#3-frank-quarter-prices) first.
+**No Frank?** Nothing to do: the field is not shown and Alpha EMS adds fine.
+[Frank Quarter Prices](requirements.md#3-frank-quarter-prices) is only an optional fallback.
 
 ### Solcast PV Forecast instance
 

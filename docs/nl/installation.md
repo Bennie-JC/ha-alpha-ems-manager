@@ -18,8 +18,8 @@ gebeurt, kunnen de stappen hieronder korter.
 
 ## Voordat je begint
 
-Controleer eerst de [Vereisten](requirements.md). In het bijzonder: **Frank Quarter
-Prices moet al werken**, anders kun je Alpha EMS niet toevoegen.
+Controleer eerst de [Vereisten](requirements.md). Frank Quarter Prices is
+**optioneel**; Alpha EMS haalt de prijzen zelf op.
 
 ---
 

@@ -1262,6 +1262,12 @@ CONF_CONTROL_EXPORT_MARGIN_PERCENT: Final = "control_export_margin_percent"
 #: implies the other.
 CONF_CONTROL_EXECUTION_ENABLED: Final = "control_execution_enabled"
 
+#: Dry run, default off. When on, the whole control path runs but the single send
+#: site logs the command list and counts it instead of writing. Unlike the shadow
+#: mode it stops only at the send, so it shows what active mode would have written.
+CONF_DRY_RUN: Final = "dry_run"
+DEFAULT_DRY_RUN: Final = False
+
 #: The Stage-B control horizon, in minutes. **Internal since beta.33.**
 #:
 #: It was a user setting through beta.32, shown as "Command duration" -- and it
@@ -2688,6 +2694,13 @@ SENSOR_IMPORT_PRICE: Final = "import_price"
 SENSOR_EXPORT_PRICE: Final = "export_price"
 #: Decimals of the price sensors, EUR/kWh (#551).
 PRICE_SENSOR_PRECISION: Final = 6
+
+#: Entity keys of the measured mirror sensors (#553).
+SENSOR_HOUSE_LOAD_POWER: Final = "house_load_power"
+SENSOR_SOLAR_POWER: Final = "solar_power"
+SENSOR_GRID_POWER: Final = "grid_power"
+SENSOR_BATTERY_POWER: Final = "battery_power"
+SENSOR_BATTERY_SOC: Final = "battery_soc"
 
 #: Entity key. **The only EUR-valued entity in the integration, and it stays the
 #: only one.** beta.37.

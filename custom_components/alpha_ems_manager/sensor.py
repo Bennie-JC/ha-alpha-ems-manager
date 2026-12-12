@@ -139,8 +139,10 @@ from .const import (
     PRICE_SENSOR_PRECISION,
     SENSOR_BATTERY_OWNER,
     SENSOR_BATTERY_PLANNED_POWER,
+    SENSOR_BATTERY_POWER,
     SENSOR_BATTERY_RECOMMENDATION,
     SENSOR_BATTERY_ROI,
+    SENSOR_BATTERY_SOC,
     SENSOR_BATTERY_USABLE_ENERGY,
     SENSOR_CONTROL_STATE,
     SENSOR_CURRENT_CAMPAIGN,
@@ -152,6 +154,8 @@ from .const import (
     SENSOR_EXPORT_PRICE,
     SENSOR_FORECAST_ERROR_WINDOW,
     SENSOR_FORECAST_ERROR_YESTERDAY,
+    SENSOR_GRID_POWER,
+    SENSOR_HOUSE_LOAD_POWER,
     SENSOR_IMPORT_PRICE,
     SENSOR_LAST_CAMPAIGN_RESULT,
     SENSOR_LEARNING_CONFIDENCE,
@@ -171,6 +175,7 @@ from .const import (
     SENSOR_NG_SOLVE_TIME,
     SENSOR_NG_START_ADVICE_TIME,
     SENSOR_NG_THROUGHPUT_TODAY,
+    SENSOR_SOLAR_POWER,
 )
 from .coordinator import AlphaEmsCoordinator, grid_purchase_blocks
 from .economic import (
@@ -1385,6 +1390,59 @@ def _import_price_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]
 
 def _export_price_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     return _price_attributes(coordinator, _EXPORT_COL)
+
+
+def _kw(watts: float | None) -> float | None:
+    return None if watts is None else round(watts / 1000, 3)
+
+
+def _net_kw(positive_w: float | None, negative_w: float | None) -> float | None:
+    """Return ``positive - negative`` in kW; unknown if either side is unknown."""
+    if positive_w is None or negative_w is None:
+        return None
+    return _kw(positive_w - negative_w)
+
+
+#: Sign convention of the measured mirror sensors (#553), in words.
+_GRID_SIGN = "positive = importing from the grid, negative = exporting to the grid"
+_BATTERY_SIGN = "positive = charging the battery, negative = discharging the battery"
+_UNSIGNED_SIGN = "always zero or positive; no sign convention applies"
+
+
+def _house_load_power_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    return _kw(coordinator.read_flows().house_load_w)
+
+
+def _solar_power_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    return _kw(coordinator.read_flows().pv_w)
+
+
+def _grid_power_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    flows = coordinator.read_flows()
+    return _net_kw(flows.grid_import_w, flows.grid_export_w)
+
+
+def _battery_power_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    flows = coordinator.read_flows()
+    return _net_kw(flows.battery_charge_w, flows.battery_discharge_w)
+
+
+def _battery_soc_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    return coordinator.read_soc_percent()
+
+
+def _mirror_attributes(
+    entity_attr: str, sign_convention: str
+) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
+    """Build the attributes of a mirror sensor: the user's entity and the signs."""
+
+    def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+        return {
+            "source_entity": getattr(coordinator.config, entity_attr, None),
+            "sign_convention": sign_convention,
+        }
+
+    return attributes
 
 
 def _dp_next_planned_action_attributes(
@@ -2708,6 +2766,55 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         value_fn=_export_price_value,
         attributes_fn=_export_price_attributes,
         unrecorded=True,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_HOUSE_LOAD_POWER,
+        name="House Load Power",
+        icon="mdi:home-lightning-bolt",
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.KILO_WATT,
+        value_fn=_house_load_power_value,
+        attributes_fn=_mirror_attributes("house_load_entity", _UNSIGNED_SIGN),
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_SOLAR_POWER,
+        name="Solar Power",
+        icon="mdi:solar-power",
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.KILO_WATT,
+        value_fn=_solar_power_value,
+        attributes_fn=_mirror_attributes("pv_power_entity", _UNSIGNED_SIGN),
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_GRID_POWER,
+        name="Grid Power",
+        icon="mdi:transmission-tower",
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.KILO_WATT,
+        value_fn=_grid_power_value,
+        attributes_fn=_mirror_attributes("grid_power_entity", _GRID_SIGN),
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_BATTERY_POWER,
+        name="Battery Power",
+        icon="mdi:battery-charging",
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.KILO_WATT,
+        value_fn=_battery_power_value,
+        attributes_fn=_mirror_attributes("battery_power_entity", _BATTERY_SIGN),
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_BATTERY_SOC,
+        name="Battery SoC",
+        device_class=SensorDeviceClass.BATTERY,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=PERCENTAGE,
+        value_fn=_battery_soc_value,
+        attributes_fn=_mirror_attributes("battery_soc_entity", _UNSIGNED_SIGN),
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_CONTROL_STATE,
