@@ -17,7 +17,12 @@ from custom_components.alpha_ems_manager.const import (
     STORAGE_VERSION,
 )
 from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
-from custom_components.alpha_ems_manager.ems_store import EmsLearnedStore
+from custom_components.alpha_ems_manager.ems_store import (
+    AircoWriteStore,
+    BoilerWriteStore,
+    EmsLearnedStore,
+    EvWriteStore,
+)
 from custom_components.alpha_ems_manager.storage import LearningStore
 
 ENTRY_ID = "entry1"
@@ -181,3 +186,38 @@ async def test_unload_flushes_pending_state(
     assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
     assert hass_storage[key]["data"] == _state().to_dict()
     assert mock_config_entry.entry_id not in hass.data[EMS_STORE_DATA_KEY]
+
+
+@pytest.mark.parametrize(
+    ("store_cls", "suffix"),
+    [(BoilerWriteStore, "boiler_write"), (AircoWriteStore, "airco_write")],
+)
+async def test_write_stores_save_load_and_tolerate_garbage(
+    hass: HomeAssistant, hass_storage: dict[str, Any], store_cls: Any, suffix: str
+) -> None:
+    key = f"alpha_ems_manager.{ENTRY_ID}.{suffix}"
+    store = store_cls(hass, ENTRY_ID)
+    assert await store.async_load() == {}
+    await store.async_save({"a": 1})
+    assert await store_cls(hass, ENTRY_ID).async_load() == {"a": 1}
+    hass_storage[key]["data"] = ["not", "a", "dict"]
+    assert await store_cls(hass, ENTRY_ID).async_load() == {}
+
+    async def boom(*_a: Any, **_k: Any) -> None:
+        raise ValueError("corrupt json")
+
+    store._store.async_load = boom  # type: ignore[method-assign]
+    assert await store.async_load() == {}
+
+
+async def test_remove_entry_deletes_all_three_write_stores(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    entry = MockConfigEntry(domain=DOMAIN, entry_id=ENTRY_ID)
+    keys = []
+    for cls in (EvWriteStore, BoilerWriteStore, AircoWriteStore):
+        await cls(hass, ENTRY_ID).async_save({"a": 1})
+        keys.append(cls(hass, ENTRY_ID)._store.key)
+    assert all(k in hass_storage for k in keys)
+    await async_remove_entry(hass, entry)
+    assert not any(k in hass_storage for k in keys)

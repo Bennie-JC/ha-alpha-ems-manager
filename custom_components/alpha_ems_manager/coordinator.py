@@ -513,7 +513,12 @@ from .ems_runtime.roles import (
 )
 from .ems_runtime.weather_notice import WeatherNotice
 from .ems_runtime.weather_refresh import WeatherState, start_weather_refresh
-from .ems_store import EmsLearnedStore, EvWriteStore
+from .ems_store import (
+    AircoWriteStore,
+    BoilerWriteStore,
+    EmsLearnedStore,
+    EvWriteStore,
+)
 from .energy_balance import (
     COHERENCE_UNKNOWN,
     OUTCOME_SKIPPED_INCOHERENT,
@@ -1937,6 +1942,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Learned EMS-NG state and its store; both are assigned at setup.
         self.ems_store: EmsLearnedStore | None = None
         self.ev_write_store: EvWriteStore | None = None
+        self.boiler_write_store: BoilerWriteStore | None = None
+        self.airco_write_store: AircoWriteStore | None = None
         self.ems_learned: LearnedState = LearnedState()
         #: Migration marker document, loaded read-only at setup (None = none).
         self.storage_marker: dict[str, Any] | None = None

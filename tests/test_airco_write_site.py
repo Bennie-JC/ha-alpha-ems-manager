@@ -265,13 +265,16 @@ from custom_components.alpha_ems_manager.ems.execution.ownership import (  # noq
 RUNNER_OPTIONS = _options()
 
 
-def _cycle(*, options=RUNNER_OPTIONS, mode="active", kw=2.0, t_out=5.0, runner=None):
+def _cycle(
+    *, options=RUNNER_OPTIONS, mode="active", kw=2.0, t_out=5.0, runner=None, store=None
+):
     runner = runner or ems_runner.ShadowRunner()
     hass = _hass()
     coord = SimpleNamespace(
         hass=hass,
         control_mode=mode,
         entry=SimpleNamespace(data={}, options=options),
+        airco_write_store=store,
     )
     inputs = SimpleNamespace(
         airco=SimpleNamespace(
@@ -357,3 +360,55 @@ def test_runner_exception_does_not_break_cycle(released):
     coord = SimpleNamespace(hass=None, control_mode=None, entry=None)
     inputs = SimpleNamespace(airco=SimpleNamespace(t_out_c=(5.0,), start_temp_c=21.0))
     asyncio.run(runner._write_airco(coord, NOW, inputs, None))
+
+
+def test_changed_write_saves_once_and_unchanged_saves_nothing(released):
+    store = SimpleNamespace(async_save=AsyncMock())
+    runner, _ = _cycle(store=store)
+    store.async_save.assert_awaited_once_with(runner.airco_write.snapshot())
+    assert store.async_save.await_args.args[0]["last_written"][0] == "heat"
+    _cycle(runner=runner, store=store)
+    store.async_save.assert_awaited_once()
+
+
+def test_gate_closed_saves_nothing():
+    store = SimpleNamespace(async_save=AsyncMock())
+    _cycle(store=store)
+    store.async_save.assert_not_called()
+
+
+def test_failing_save_does_not_break_the_cycle(released):
+    store = SimpleNamespace(async_save=AsyncMock(side_effect=OSError("disk")))
+    runner, _ = _cycle(store=store)
+    assert runner.airco_write.last_written is not None
+
+
+def test_snapshot_restore_round_trip():
+    state = AircoWriteState(last_written=("cool", 23.5), last_written_at=NOW)
+    restored = AircoWriteState()
+    assert restored.restore(state.snapshot(), NOW + timedelta(hours=3))
+    assert restored.last_written == ("cool", 23.5)
+    assert restored.last_written_at == NOW
+    assert AircoWriteState().snapshot() == {}
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        None,
+        {},
+        "x",
+        {"last_written": ["heat"], "last_written_at": NOW.isoformat()},
+        {"last_written": ["bogus", 20.0], "last_written_at": NOW.isoformat()},
+        {"last_written": ["heat", "warm"], "last_written_at": NOW.isoformat()},
+        {"last_written": ["heat", 20.0], "last_written_at": "garbage"},
+        {
+            "last_written": ["heat", 20.0],
+            "last_written_at": (NOW + timedelta(1)).isoformat(),
+        },
+    ],
+)
+def test_restore_tolerates_corrupt_payload(data):
+    state = AircoWriteState()
+    assert not state.restore(data, NOW)
+    assert state.last_written is None and state.last_written_at is None

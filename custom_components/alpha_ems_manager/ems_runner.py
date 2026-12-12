@@ -2164,6 +2164,7 @@ class ShadowRunner:
         not run and no violations are passed. There is no boiler read-back, so
         a yield happens only while a yield window is open.
         """
+        before = (self.boiler_write.last_written_c, self.boiler_write.last_written_at)
         try:
             boiler = getattr(inputs, "boiler", None)
             if boiler is None:
@@ -2189,6 +2190,9 @@ class ShadowRunner:
             )
         except Exception:
             _LOGGER.debug("Boiler write failed", exc_info=True)
+        after = (self.boiler_write.last_written_c, self.boiler_write.last_written_at)
+        if before != after:
+            await self._persist_boiler_write(coordinator)
 
     def _airco_intent_for(
         self, now: datetime, outcome: Any, inputs: Any
@@ -2238,6 +2242,7 @@ class ShadowRunner:
         stand-in until a real source is confirmed. There is no airco read-back,
         so a yield happens only while a yield window is open.
         """
+        before = (self.airco_write.last_written, self.airco_write.last_written_at)
         try:
             airco = getattr(inputs, "airco", None)
             if airco is None:
@@ -2267,6 +2272,29 @@ class ShadowRunner:
             )
         except Exception:
             _LOGGER.debug("Airco write failed", exc_info=True)
+        after = (self.airco_write.last_written, self.airco_write.last_written_at)
+        if before != after:
+            await self._persist_airco_write(coordinator)
+
+    async def _persist_boiler_write(self, coordinator: Any) -> None:
+        """Store the last written boiler setpoint so a restart can clear it."""
+        store = getattr(coordinator, "boiler_write_store", None)
+        if store is None:
+            return
+        try:
+            await store.async_save(self.boiler_write.snapshot())
+        except Exception:
+            _LOGGER.debug("Boiler write state not persisted", exc_info=True)
+
+    async def _persist_airco_write(self, coordinator: Any) -> None:
+        """Store the last written airco setpoint so a restart can clear it."""
+        store = getattr(coordinator, "airco_write_store", None)
+        if store is None:
+            return
+        try:
+            await store.async_save(self.airco_write.snapshot())
+        except Exception:
+            _LOGGER.debug("Airco write state not persisted", exc_info=True)
 
     async def _persist_ev_write(self, coordinator: Any) -> None:
         """Store the last written limit so a restart can still clear it."""
