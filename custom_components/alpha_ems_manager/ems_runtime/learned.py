@@ -20,6 +20,7 @@ from ..ems.forecast.error_trend import (
     PV_CORRECTION_ID,
     ErrorTrend,
 )
+from ..ems.forecast.indoor_obs import IndoorBuffer
 from ..ems.forecast.load import BiasCorrectedLoadForecaster
 from ..ems.forecast.score import score
 from ..ems.forecast.thermal import DEFAULT_COP_COOLING, DEFAULT_COP_HEATING
@@ -300,6 +301,33 @@ def record_outdoor(coord: Any, now: datetime, temperature_c: float | None) -> No
     except Exception as err:
         _LOGGER.warning(
             "EMS outdoor temperature record failed (%s: %s)", type(err).__name__, err
+        )
+
+
+def record_indoor(
+    coord: Any, now: datetime, indoor_c: float | None, airco_kw: float | None
+) -> None:
+    """Record one indoor/airco sample under ``thermal["rc_obs"]``.
+
+    Nothing is stored without an indoor reading and an empty buffer; persists
+    only when an hour closed; never raises.
+    """
+    try:
+        thermal = coord.ems_learned.thermal
+        raw = thermal.get("rc_obs")
+        if indoor_c is None and raw is None:
+            return
+        buf = IndoorBuffer.from_state(raw)
+        closed_before = buf.hours_closed
+        buf.add(now, indoor_c, airco_kw)
+        coord.ems_learned = dataclasses.replace(
+            coord.ems_learned, thermal={**thermal, "rc_obs": buf.to_state()}
+        )
+        if buf.hours_closed != closed_before:
+            persist_learned(coord)
+    except Exception as err:
+        _LOGGER.warning(
+            "EMS indoor temperature record failed (%s: %s)", type(err).__name__, err
         )
 
 
