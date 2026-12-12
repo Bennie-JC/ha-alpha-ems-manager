@@ -409,3 +409,54 @@ def test_trigger_to_native_end_to_end_with_recovery(issues):
         _run(coord)
         sources.append(coord.ems_live.source)
     assert sources == ["alphaess_own", "alphaess_own", "lp"]
+
+
+# -- PV-only charge: window end, error and unavailability end in stop, then PV on --
+
+
+def test_every_executable_intent_has_a_reset_action():
+    """The reset reads one total mapping; the PV-only intent must be in it."""
+    from custom_components.alpha_ems_manager.const import (
+        ACTION_CHARGE,
+        CONTROL_EXECUTABLE_DISPATCH_SIGNS,
+        CONTROL_GATED_DISPATCH_SIGNS,
+        EXECUTION_INTENT_ACTIONS,
+        EXECUTION_INTENT_PV_ONLY_CHARGE,
+    )
+    from custom_components.alpha_ems_manager.execution import action_for_intent
+
+    assert action_for_intent(EXECUTION_INTENT_PV_ONLY_CHARGE) == ACTION_CHARGE
+    for intent in (*CONTROL_GATED_DISPATCH_SIGNS, *CONTROL_EXECUTABLE_DISPATCH_SIGNS):
+        assert EXECUTION_INTENT_ACTIONS.get(intent) is not None, intent
+
+
+def test_pv_only_reset_is_not_refused_and_ends_with_the_pv_switch_on():
+    """Stop first, then the cleanup with PV on, for every path that resets.
+
+    Window end, a failed write or readback, and unavailable helpers all reach the
+    same ``plan_dispatch_stop`` + ``plan_dispatch_cleanup`` pair, gated by
+    ``action_refusal`` on the action the record carries; that action used to be
+    ``None`` for a PV-only run, which refused the whole reset.
+    """
+    from custom_components.alpha_ems_manager.alphaess_device import (
+        DISPATCH_ENABLE,
+        DISPATCH_PV_SWITCH,
+        action_refusal,
+        plan_dispatch_cleanup,
+        plan_dispatch_stop,
+    )
+    from custom_components.alpha_ems_manager.const import (
+        EXECUTION_INTENT_PV_ONLY_CHARGE,
+    )
+    from custom_components.alpha_ems_manager.execution import action_for_intent
+
+    action = action_for_intent(EXECUTION_INTENT_PV_ONLY_CHARGE)
+    stop, cleanup = plan_dispatch_stop(), plan_dispatch_cleanup()
+    assert action_refusal(action, stop + cleanup) is None
+    # Stop first: the enable goes off before any resting value is written.
+    assert (stop + cleanup)[0].entity_id == DISPATCH_ENABLE
+    assert (stop + cleanup)[0].service == "turn_off"
+    pv = [s for s in cleanup if s.entity_id == DISPATCH_PV_SWITCH]
+    assert len(pv) == 1 and pv[0].service == "turn_on"
+    # Idempotent: the plans are pure, so a second reset sends the same steps.
+    assert plan_dispatch_cleanup() == cleanup

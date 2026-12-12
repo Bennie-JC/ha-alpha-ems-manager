@@ -3297,6 +3297,10 @@ CONTROL_EXECUTABLE_ACTIONS_BY_INTENT: Final = {
 EXECUTION_INTENT_ACTIONS: Final = {
     EXECUTION_INTENT_GRID_CHARGE: ACTION_CHARGE,
     EXECUTION_INTENT_NET_EXPORT: ACTION_DISCHARGE,
+    # PV-only charge (mode 1) is a battery charge. Without this entry the stop path
+    # has no action for a record of that run and fails closed, so the stop and the
+    # cleanup that puts the PV switch back on would never be sent.
+    EXECUTION_INTENT_PV_ONLY_CHARGE: ACTION_CHARGE,
 }
 
 EXECUTION_INTENTS: Final = (
