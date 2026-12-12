@@ -2155,9 +2155,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._arm_observe_unsub: Callable[[], None] | None = None
         #: How many bounded passes the current arm has left. beta.47.
         self._arm_observe_left: int = 0
-        #: How many physical arms the latest published plan asks for, and what each
-        #: buys. A finished dict, so no reference to a solve is retained. beta.44.
-        self._arm_plan: dict[str, Any] = {}
         #: Which solved run each published target came from, so the arm plan can
         #: price an arm against the idle counterfactual without publishing a
         #: horizon index. Rebuilt with the targets every refresh. beta.44.
@@ -15482,7 +15479,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "is never zero"
             ),
         }
-        stage_b["arm_plan"] = self._arm_plan
         stage_b["dispatch_start_active_probe"] = {
             "samples": list(self._dispatch_start_active),
             "count": len(self._dispatch_start_active),

@@ -5499,9 +5499,6 @@ POST_ARM_OBSERVE_SECONDS: Final = 10.0
 #: cover the gap between an arm landing and the next tick, not to observe a run.
 POST_ARM_OBSERVE_MAX_PASSES: Final = 12
 
-#: How many planned arms the Stage-A arm plan publishes. **beta.44.**
-MAX_ARM_PLAN_ENTRIES_PUBLISHED: Final = 24
-
 #: Why an arm measurement carries no figure. **beta.44.**
 #:
 #: ``unknown`` is never encoded as zero: zero means genuinely immediate, and these
