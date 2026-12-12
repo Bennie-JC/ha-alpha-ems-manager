@@ -1,0 +1,147 @@
+"""The per-quarter LP plan series sensor (#530). Invented data only."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+
+from custom_components.alpha_ems_manager import sensor as sensor_module
+from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+from custom_components.alpha_ems_manager.ems_plan_view import (
+    LP_SERIES_KEYS,
+    LpPlanView,
+    lp_series_rows,
+)
+from custom_components.alpha_ems_manager.sensor import (
+    SENSORS,
+    UNRECORDED_ATTRIBUTES,
+    AlphaEmsSensor,
+    AlphaEmsUnrecordedSensor,
+)
+
+ANCHOR = datetime(2030, 1, 10, 0, 0, tzinfo=UTC)
+ACTIONS = {"charge", "export", "curtail", "hold", "self_consume"}
+
+
+class _Limits:
+    def soc_for_energy(self, energy_kwh: float) -> float:
+        return 100.0 * energy_kwh / 10.0
+
+
+def _step(i: int) -> SimpleNamespace:
+    charge = 1.0 if i % 4 == 0 else 0.0
+    discharge = 0.8 if i % 4 == 2 else 0.0
+    return SimpleNamespace(
+        step=i,
+        import_kwh=1.2 if charge else 0.1,
+        export_kwh=0.0,
+        charge_ac_kwh=charge,
+        discharge_ac_kwh=discharge,
+        pv_used_kwh=0.0,
+        curtailed_kwh=0.0,
+        spill_kwh=0.0,
+        soc_kwh=2.0 + (i % 7) * 0.5,
+        stored_energy_value_eur_kwh=0.1,
+    )
+
+
+def make_view(count: int) -> LpPlanView:
+    return LpPlanView(
+        anchor=ANCHOR,
+        step_h=0.25,
+        plan=SimpleNamespace(
+            steps=tuple(_step(i) for i in range(count)), simultaneous_steps=()
+        ),
+        import_price=tuple(0.2512345 + 0.001 * (i % 9) for i in range(count)),
+        export_price=tuple(0.0512345 + 0.001 * (i % 5) for i in range(count)),
+        load_kwh=tuple(0.15 + 0.01 * (i % 6) for i in range(count)),
+        pv_kwh=tuple(0.3 if 30 < i % 96 < 60 else 0.0 for i in range(count)),
+        soc0_kwh=3.0,
+    )
+
+
+def fake_coordinator(view: LpPlanView | None) -> MagicMock:
+    coord = MagicMock(spec=AlphaEmsCoordinator)
+    coord.lp_plan_view.return_value = view
+    coord.battery_plan = SimpleNamespace(state=SimpleNamespace(limits=_Limits()))
+    coord.config = SimpleNamespace(allow_grid_charging=True)
+    return coord
+
+
+def description():
+    return next(d for d in SENSORS if d.key == "lp_plan_series")
+
+
+def attrs(view: LpPlanView | None) -> dict:
+    return description().attributes_fn(fake_coordinator(view))
+
+
+def test_a_192_step_plan_gives_192_rows_with_exactly_the_eleven_keys():
+    rows = lp_series_rows(make_view(192), _Limits())
+    assert len(rows) == 192
+    assert all(tuple(r) == LP_SERIES_KEYS and len(r) == 11 for r in rows)
+    assert datetime.fromisoformat(rows[0]["start"]) == ANCHOR
+    assert rows[0]["start"].endswith("+00:00")
+    assert rows[1]["start"] == "2030-01-10T00:15:00+00:00"
+
+
+def test_battery_kw_is_signed_and_action_is_a_rowspec_word():
+    rows = lp_series_rows(make_view(8), _Limits())
+    assert rows[0]["battery_kw"] == 4.0  # charging 1.0 kWh in 15 minutes
+    assert rows[2]["battery_kw"] == -3.2  # discharging 0.8 kWh
+    assert rows[1]["battery_kw"] == 0.0
+    assert rows[0]["soc_pct"] == 20.0 and rows[0]["soc_kwh"] == 2.0
+    assert {r["action"] for r in rows} <= ACTIONS
+    assert rows[0]["action"] == "charge"
+    assert rows[0]["import_price"] == 0.25123
+
+
+def test_the_entity_is_the_unrecorded_class_and_excludes_quarters():
+    assert "quarters" in AlphaEmsUnrecordedSensor._unrecorded_attributes
+    assert frozenset({"quarters"}) == UNRECORDED_ATTRIBUTES
+    assert issubclass(AlphaEmsUnrecordedSensor, AlphaEmsSensor)
+    assert description().unrecorded is True
+    entity = sensor_module.AlphaEmsUnrecordedSensor(
+        MagicMock(entry=SimpleNamespace(entry_id="e", title="t")), description()
+    )
+    assert isinstance(entity, AlphaEmsUnrecordedSensor)
+
+
+@pytest.mark.parametrize(("count", "total_limit"), [(192, 60000), (384, 100000)])
+def test_recorded_attributes_fit_the_recorder_and_the_total_stays_bounded(
+    count, total_limit
+):
+    full = attrs(make_view(count))
+    recorded = {k: v for k, v in full.items() if k not in UNRECORDED_ATTRIBUTES}
+    assert len(json.dumps(recorded, separators=(",", ":"))) < 16384
+    assert len(json.dumps(full, separators=(",", ":"))) < 100000
+    assert full["plan_source"] == "lp" and full["basis"] == "lp_plan"
+    assert full["step_minutes"] == 15
+    assert "charging" in full["battery_kw_sign"]
+
+
+def test_the_state_counts_the_quarters():
+    assert description().value_fn(fake_coordinator(make_view(192))) == 192
+
+
+def test_without_an_lp_view_the_state_is_unknown_and_quarters_empty():
+    coord = fake_coordinator(None)
+    assert description().value_fn(coord) is None
+    assert description().attributes_fn(coord)["quarters"] == []
+
+
+async def test_setup_creates_the_series_sensor_as_the_unrecorded_class():
+    coord = MagicMock(entry=SimpleNamespace(entry_id="e", title="t"))
+    added: list = []
+    await sensor_module.async_setup_entry(
+        MagicMock(),
+        SimpleNamespace(runtime_data=coord),
+        lambda entities: added.extend(entities),
+    )
+    by_key = {e.entity_description.key: e for e in added}
+    assert isinstance(by_key["lp_plan_series"], AlphaEmsUnrecordedSensor)
+    assert type(by_key["control_state"]) is AlphaEmsSensor

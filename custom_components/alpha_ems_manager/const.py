@@ -2659,6 +2659,10 @@ SENSOR_NEXT_PLANNED_ACTION: Final = "next_planned_action"
 #: ``next_planned_action``. Unknown when the plan never reaches the floor.
 SENSOR_MINIMUM_SOC_FORECAST: Final = "minimum_soc_forecast"
 
+#: Entity key. The per-quarter LP plan for charts (#530); its ``quarters``
+#: attribute is too large for the recorder and is excluded from it.
+SENSOR_LP_PLAN_SERIES: Final = "lp_plan_series"
+
 #: Entity key. **The only EUR-valued entity in the integration, and it stays the
 #: only one.** beta.37.
 #:
