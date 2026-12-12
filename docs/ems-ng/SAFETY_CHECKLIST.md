@@ -88,6 +88,14 @@ only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`,
 
 - Steering defaults to `legacy_dp`; the LP path (`ems_lp`) is opt-in.
 - Shadow mode plans and compares only; it never reaches the adapter.
+- The extended AlphaESS dispatch features (mode 1, PV switch, curtail) are behind
+  a gate in `alphaess_adapter.py::extended_dispatch_gate`: the release constant
+  `ALPHAESS_EXTENDED_DISPATCH_AVAILABLE` (shipped false), the option
+  `alphaess_extended_allowlist` (default empty, comma-separated `model|firmware`
+  entries), the Hillview helper entities, and a PV-switch readback equal to the
+  last commanded value. Unknown or unreadable means refuse; a refusal keeps the
+  mode-2-only behaviour. The gate adds no write site; diagnostics report it as
+  `control.extended_dispatch_gate`.
 - The EV charger write path (`easee_write.py`) is off by default and has three
   gates that must all hold: the release constant `EV_CONTROL_EXECUTION_AVAILABLE`
   (shipped false), the option `ev_control_enabled` (default false) and control

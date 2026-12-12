@@ -50,6 +50,8 @@ from .alphaess_adapter import (
     async_execute,
     discover,
     dispatch_readback_compatible,
+    extended_dispatch_gate,
+    parse_extended_allowlist,
     read_snapshot,
 )
 from .alphaess_device import (
@@ -122,6 +124,7 @@ from .const import (
     CLAIM_SCHEMA_VERSION,
     CONF_ALLOW_BATTERY_EXPORT,
     CONF_ALLOW_GRID_CHARGING,
+    CONF_ALPHAESS_EXTENDED_ALLOWLIST,
     CONF_BATTERY_CAPACITY_KWH,
     CONF_BATTERY_INVESTMENT_DATE,
     CONF_BATTERY_INVESTMENT_EUR,
@@ -194,6 +197,7 @@ from .const import (
     CONTROL_TICK_ENERGY_HORIZON_SECONDS,
     DEFAULT_ALLOW_BATTERY_EXPORT,
     DEFAULT_ALLOW_GRID_CHARGING,
+    DEFAULT_ALPHAESS_EXTENDED_ALLOWLIST,
     DEFAULT_BATTERY_MIN_SOC_PERCENT,
     DEFAULT_BATTERY_POWER_SIGN,
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
@@ -1005,6 +1009,8 @@ class SourceConfig:
     price_retention_days: int = DEFAULT_PRICE_RETENTION_DAYS
     #: Log and count the command list at the send site instead of writing.
     dry_run: bool = DEFAULT_DRY_RUN
+    #: ``model|firmware`` entries the extended dispatch gate accepts; empty = none.
+    alphaess_extended_allowlist: str = DEFAULT_ALPHAESS_EXTENDED_ALLOWLIST
 
     @classmethod
     def from_entry(cls, entry: ConfigEntry) -> SourceConfig:
@@ -1127,6 +1133,13 @@ class SourceConfig:
             entsoe_token=str(value(CONF_ENTSOE_TOKEN) or "").strip(),
             price_retention_days=_retention_days(value(CONF_PRICE_RETENTION_DAYS)),
             dry_run=bool(value(CONF_DRY_RUN, DEFAULT_DRY_RUN)),
+            alphaess_extended_allowlist=str(
+                value(
+                    CONF_ALPHAESS_EXTENDED_ALLOWLIST,
+                    DEFAULT_ALPHAESS_EXTENDED_ALLOWLIST,
+                )
+                or ""
+            ),
         )
 
 
@@ -10545,6 +10558,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "enabled": self.config.dry_run,
             "dry_run_commands": self._dry_run_commands,
         }
+        # Nothing commands the PV switch yet, so no last command is known and the
+        # PV-switch feature refuses; the gate is reported, never acted on here.
+        gate = extended_dispatch_gate(
+            snapshot,
+            parse_extended_allowlist(self.config.alphaess_extended_allowlist),
+            None,
+        )
+        report["extended_dispatch_gate"] = {"open": gate.open, "reason": gate.reason}
         report["last_successful_write"] = (
             None
             if self._last_control_write is None
