@@ -51,11 +51,9 @@ from custom_components.alpha_ems_manager.economic import (
     EconomicInterval,
     floor_reached_index,
     interval_end_energy_dc_kwh,
-    objective_boundary_for,
     start_energy_at_index,
 )
 from custom_components.alpha_ems_manager.ems_plan_view import iso_utc
-from custom_components.alpha_ems_manager.sensor import _next_planned_run
 
 from .conftest import FakeFrank
 from .test_economic_published import (
@@ -713,31 +711,6 @@ PROJECTION_KEYS = (
 )
 
 
-async def test_the_projection_is_published_on_the_existing_entity(
-    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
-) -> None:
-    """**No new entity, and no forecast series.**
-
-    Fourteen scalars on a surface that already exists. The dashboard consumes
-    answers rather than intervals, so it cannot get the interval basis, the index
-    frame, the civil day's length or a conversion wrong -- and all three cards share
-    one basis because there is only one array behind them.
-    """
-    coordinator = setup_integration.runtime_data
-    allow_trading(coordinator, allow_grid_charging=True, allow_battery_export=True)
-    await drive(coordinator, frank)
-
-    outcome = (coordinator.data or {}).get("economic")
-    if outcome is None or not outcome.available:
-        pytest.skip("no economic plan for this fixture")
-    attributes = attributes_of(hass, PLANNED_ENTITY)
-
-    for key in PROJECTION_KEYS:
-        assert key in attributes, key
-    assert attributes["projection_basis"]
-    assert attributes["projection_unavailable_reason"] is None
-
-
 async def test_no_projection_attribute_is_a_large_array_or_a_mapping(
     hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
 ) -> None:
@@ -758,76 +731,6 @@ async def test_no_projection_attribute_is_a_large_array_or_a_mapping(
         assert not isinstance(value, dict), key
         if isinstance(value, (list, tuple)):
             assert len(value) <= 8, key
-
-
-async def test_a_campaign_projection_names_a_campaign_the_plan_knows(
-    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
-) -> None:
-    """The identity is an exact join, never an inference from a start time.
-
-    Where the campaign is inside the published list the two must agree; where it is
-    past the eighth it is absent from the list and the scalar is still complete.
-    That asymmetry is why the identity is published at all.
-    """
-    coordinator = setup_integration.runtime_data
-    allow_trading(coordinator, allow_grid_charging=True, allow_battery_export=True)
-    await drive(coordinator, frank)
-
-    outcome = (coordinator.data or {}).get("economic")
-    if outcome is None or not outcome.available:
-        pytest.skip("no economic plan for this fixture")
-    attributes = attributes_of(hass, PLANNED_ENTITY)
-    published = {row["campaign_id"] for row in attributes.get("upcoming") or ()}
-
-    for word in ("charge", "export"):
-        campaign_id = attributes[f"next_{word}_campaign_id"]
-        if campaign_id is None:
-            continue
-        instant = attributes[f"next_{word}_projection_at"]
-        assert instant is not None
-        if campaign_id in published:
-            row = next(
-                item
-                for item in attributes["upcoming"]
-                if item["campaign_id"] == campaign_id
-            )
-            # The projection lands inside the campaign it names, at or after its
-            # start -- later only where the opening quarter could not be armed.
-            assert instant >= row["starts_at"]
-
-
-async def test_the_objective_boundary_is_published_beside_the_planned_energy(
-    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
-) -> None:
-    """**The single most misreadable figure this integration publishes.**
-
-    ``planned_kwh`` switches boundary with the action and said nothing about which.
-    The label is derived from the same action the energy is, so the two cannot come
-    apart, and the rule beside it says the thing a dashboard has to know: every
-    objective here is AC, and the boundary is a meter face rather than an AC/DC flag.
-    """
-    coordinator = setup_integration.runtime_data
-    allow_trading(coordinator, allow_grid_charging=True, allow_battery_export=True)
-    await drive(coordinator, frank)
-
-    outcome = (coordinator.data or {}).get("economic")
-    if outcome is None or not outcome.available:
-        pytest.skip("no economic plan for this fixture")
-    attributes = attributes_of(hass, PLANNED_ENTITY)
-
-    assert "objective_boundary" in attributes
-    assert attributes["objective_boundary"] in (
-        CAMPAIGN_BOUNDARY_BATTERY,
-        CAMPAIGN_BOUNDARY_METER,
-        None,
-    )
-    rule = attributes["objective_boundary_rule"]
-    assert "AC" in rule
-    assert "no efficiency" in rule
-
-    run, _target = _next_planned_run(coordinator)
-    if run is not None:
-        assert attributes["objective_boundary"] == objective_boundary_for(run.action)
 
 
 async def test_a_withheld_plan_publishes_no_projection_and_never_a_zero(

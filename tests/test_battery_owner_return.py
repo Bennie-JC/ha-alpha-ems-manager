@@ -271,9 +271,9 @@ async def test_a_failing_refresh_keeps_returning(setup_integration) -> None:
 async def test_the_lp_signal_survives_the_refresh(setup_integration) -> None:
     coord = setup_integration.runtime_data
 
-    async def lp_ran(legacy, now, view, published_before=()):
+    async def lp_ran(now, view, published_before=()):
         coord._lp_ran_this_refresh = True
-        return legacy
+        return coord.execution_targets
 
     with patch.object(coord, "_async_live_targets", side_effect=lp_ran):
         await coord.async_refresh()
@@ -281,8 +281,8 @@ async def test_the_lp_signal_survives_the_refresh(setup_integration) -> None:
     assert coord._last_refresh_used_lp is True
     assert coord._lp_ran_this_refresh is False
 
-    async def no_lp(legacy, now, view, published_before=()):
-        return legacy
+    async def no_lp(now, view, published_before=()):
+        return coord.execution_targets
 
     with patch.object(coord, "_async_live_targets", side_effect=no_lp):
         await coord.async_refresh()  # a refresh without the LP clears the copy

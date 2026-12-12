@@ -87,14 +87,6 @@ CONTRACT: dict[str, dict[str, object]] = {
         "state_class": None,
         "icon": "mdi:account-switch",
     },
-    "sensor.alpha_ems_battery_recommendation": {
-        "unique_id_suffix": "battery_recommendation",
-        "name": "Alpha EMS Battery Recommendation",
-        "unit": None,
-        "device_class": "enum",
-        "state_class": None,
-        "icon": "mdi:battery-heart-variant",
-    },
     "sensor.alpha_ems_planned_battery_power": {
         "unique_id_suffix": "battery_planned_power",
         "name": "Alpha EMS Planned Battery Power",
@@ -166,24 +158,6 @@ CONTRACT: dict[str, dict[str, object]] = {
     # ``_close_campaign`` in the same call, so a stopped state would exist for less
     # than one coordinator tick and no consumer could observe it. A state almost
     # nobody can see is a state an automation is written against and never fires on.
-    "sensor.alpha_ems_current_campaign": {
-        "unique_id_suffix": "current_campaign",
-        "name": "Alpha EMS Current Campaign",
-        "unit": None,
-        "device_class": "enum",
-        # Categorical, like every other enum here: a long-term statistic over it
-        # would average words.
-        "state_class": None,
-        "icon": "mdi:play-circle-outline",
-    },
-    "sensor.alpha_ems_last_campaign_result": {
-        "unique_id_suffix": "last_campaign_result",
-        "name": "Alpha EMS Last Campaign Result",
-        "unit": None,
-        "device_class": "enum",
-        "state_class": None,
-        "icon": "mdi:flag-checkered",
-    },
     "sensor.alpha_ems_economic_action": {
         "unique_id_suffix": "economic_action",
         "name": "Alpha EMS Economic Action",
@@ -333,7 +307,8 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
     # LP plan series sensor (#530), 33 -> 35 with the import and export price sensors
     # (#551), 35 -> 40 with the five measured mirror sensors (#553), 40 -> 41 with the
     # problem binary sensor (#554), 41 -> 42 with the battery throughput sensor (#556).
-    assert len(created) == len(CONTRACT) + len(INSIGHT_ENTITIES) == 42
+    # 42 -> 39 with the three retired DP-tied sensors (#637).
+    assert len(created) == len(CONTRACT) + len(INSIGHT_ENTITIES) == 39
 
 
 #: The entity surface, phase by phase. Named rather than counted, so a new
@@ -350,7 +325,6 @@ PHASE_TWO_ENTITIES = {
     "sensor.alpha_ems_forecast_error_7_days",
 }
 PHASE_THREE_ENTITIES = {
-    "sensor.alpha_ems_battery_recommendation",
     "sensor.alpha_ems_planned_battery_power",
     "sensor.alpha_ems_usable_battery_energy",
 }
@@ -393,8 +367,6 @@ BETA_THIRTY_SEVEN_ENTITIES = {
 #: an event stream, and a stream does not become clearer by being made into entities.
 BETA_FORTY_TWO_ENTITIES = {
     "sensor.alpha_ems_battery_return",
-    "sensor.alpha_ems_current_campaign",
-    "sensor.alpha_ems_last_campaign_result",
 }
 PHASE_EIGHT_ENTITIES = {
     "sensor.alpha_ems_economic_action",
@@ -462,7 +434,8 @@ def test_phase_three_added_exactly_three_entities(hass: HomeAssistant) -> None:
         - PHASE_EIGHT_ENTITIES
         == PHASE_THREE_ENTITIES
     )
-    assert len(PHASE_THREE_ENTITIES) == 3
+    # 3 -> 2 with the retired battery recommendation sensor (#637).
+    assert len(PHASE_THREE_ENTITIES) == 2
 
 
 def test_phase_four_added_exactly_one_sensor_and_one_select(
@@ -512,7 +485,6 @@ def test_the_earlier_phase_entities_are_untouched_by_phase_four(
         "sensor.alpha_ems_forecast_error_yesterday": ("kWh", None, "measurement"),
         "sensor.alpha_ems_forecast_error_7_days": ("%", None, "measurement"),
         "sensor.alpha_ems_battery_owner": (None, "enum", None),
-        "sensor.alpha_ems_battery_recommendation": (None, "enum", None),
         "sensor.alpha_ems_planned_battery_power": ("kW", None, "measurement"),
         "sensor.alpha_ems_usable_battery_energy": (
             "kWh",

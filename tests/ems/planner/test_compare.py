@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 
 import pytest
 
@@ -20,7 +19,6 @@ from custom_components.alpha_ems_manager.ems.planner.compare import (
     compare_summaries,
     comparison_for_insight,
     soc_adjustment,
-    summary_from_legacy_plan,
     summary_from_plan,
     window_summary,
 )
@@ -105,37 +103,6 @@ STEP = timedelta(minutes=15)
 T0 = datetime(2027, 1, 5, 10, 0, tzinfo=UTC)
 
 
-def _legacy(indices=(10, 11, 12), available=True):
-    ivs = tuple(
-        SimpleNamespace(
-            index=i,
-            start_energy_dc_kwh=2.0 + k,
-            grid_import_kwh=1.0 + k,
-            grid_export_kwh=0.1 * k,
-            battery_charge_ac_kwh=0.5 * k,
-            battery_discharge_ac_kwh=0.25 * k,
-        )
-        for k, i in enumerate(indices)
-    )
-    return SimpleNamespace(intervals=ivs, available=available, end_energy_dc_kwh=9.0)
-
-
-def test_legacy_plan_maps_to_summary() -> None:
-    s = summary_from_legacy_plan(_legacy())
-    assert s is not None
-    assert s.grid_import_kwh == (1.0, 2.0, 3.0)
-    assert s.battery_discharge_kwh == (0.0, 0.25, 0.5)
-    assert s.soc_kwh == (3.0, 4.0, 9.0)
-    assert s.end_soc_kwh == 9.0
-
-
-def test_legacy_plan_unusable_cases_give_none() -> None:
-    assert summary_from_legacy_plan(None) is None
-    assert summary_from_legacy_plan(_legacy(available=False)) is None
-    assert summary_from_legacy_plan(_legacy(indices=())) is None
-    assert summary_from_legacy_plan(_legacy(indices=(10, 12))) is None
-
-
 def test_summary_from_plan_carries_soc_and_old_form_has_none() -> None:
     assert summary_from_plan(_plan(end_soc=3.0)).soc_kwh == (3.0, 3.0, 3.0)
     assert PlanSummary((), (), (), (), 0.0).soc_kwh == ()
@@ -168,7 +135,14 @@ def test_common_window_length_and_gap() -> None:
 
 
 def test_window_summary_end_soc_and_errors() -> None:
-    s = summary_from_legacy_plan(_legacy())
+    s = PlanSummary(
+        (1.0, 2.0, 3.0),
+        (0.0, 0.1, 0.2),
+        (0.0, 0.5, 1.0),
+        (0.0, 0.25, 0.5),
+        9.0,
+        (3.0, 4.0, 9.0),
+    )
     w = window_summary(s, 0, 2)
     assert w.end_soc_kwh == 4.0 and w.grid_import_kwh == (1.0, 2.0)
     assert window_summary(s, 1, 2).end_soc_kwh == s.end_soc_kwh == 9.0
