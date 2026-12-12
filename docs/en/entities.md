@@ -21,7 +21,7 @@ name, and Home Assistant derives the IDs from it. With the default `Alpha EMS` y
 `sensor.alpha_ems_economic_action`. If you named it `Home`, it is
 `sensor.home_economic_action`. Every ID on this page assumes the default name.
 
-**2. Enum sensors show raw values.** You will see `safety_buy`, `mixed_buy`, `eligible`
+**2. Enum sensors show raw values.** You will see `charge`, `mixed_buy`, `eligible`
 and `not_executed` — not a polished description. That is deliberate: the names are not
 translated, because Home Assistant derives the entity ID from the translated name and you
 would otherwise get different IDs in every language. If you want friendly labels on a
@@ -273,7 +273,7 @@ Notes:
 
 ### Economic Action
 
-`sensor.alpha_ems_economic_action` — `charge` · `export` · `safety_buy` · `mixed_buy` ·
+`sensor.alpha_ems_economic_action` — `charge` · `export` · `mixed_buy` ·
 `idle` (with `hold`, `discharge`, `curtail_pv` also declared)
 
 What is economically happening **right now**.

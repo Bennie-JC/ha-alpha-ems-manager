@@ -119,9 +119,7 @@ het is.
 
 ### Alpha EMS kocht op een duur moment
 
-Kijk of het een `safety_buy` was. Dan is dit geen fout: zonder die aankoop haalt de
-batterij de reserve niet, en veiligheid gaat boven prijs. Er gelden geen prijsdrempels
-voor.
+Kijk of het een aankoop voor de reserve was. Dan is dit geen fout: de LP waardeert de energie in de batterij voor latere uren, dus hij kan nu kopen als de reserve anders onhaalbaar wordt.
 
 Zie [voorbeeld 3](how-it-works.md#3-safety-buy).
 
