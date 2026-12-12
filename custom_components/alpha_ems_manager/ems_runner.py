@@ -1869,6 +1869,8 @@ class ShadowRunner:
                     now,
                     getattr(flows, "battery_charge_w", None),
                     getattr(flows, "battery_discharge_w", None),
+                    getattr(flows, "grid_import_w", None),
+                    getattr(flows, "grid_export_w", None),
                 )
             except Exception:
                 _LOGGER.debug("Plan-execution sample failed", exc_info=True)
@@ -2414,6 +2416,16 @@ class FallbackNotices:
         return create, delete
 
 
+def _commanded_kw(plan: Any, anchor: datetime, now: datetime) -> float | None:
+    """Battery AC power (kW, charge positive) of the plan step covering ``now``."""
+    try:
+        index = int((now - anchor) / timedelta(minutes=15))
+        step = plan.steps[index]
+        return (step.charge_ac_kwh - step.discharge_ac_kwh) * 4.0
+    except Exception:
+        return None
+
+
 class LiveSelector:
     """Chooses between the LP's targets and the native mode, never sends anything.
 
@@ -2436,6 +2448,9 @@ class LiveSelector:
         #: Charge rows of the last ``select`` left out of the steered target
         #: because their quarter is priced by the local forecast.
         self.skipped_modelled_quarters: int = 0
+        #: Battery power (kW, charge positive) of the LP step of the last
+        #: ``select``; ``None`` unless the LP was chosen. Diagnostics only.
+        self.commanded_battery_kw: float | None = None
         #: Last ``ok`` outcome with its solve time, reused on idle cycles.
         self._last_ok: tuple[PlannerOutcome, datetime] | None = None
 
@@ -2524,6 +2539,7 @@ class LiveSelector:
         self.source, self.reason, self.chosen = SOURCE_OWN, None, SOURCE_OWN
         self.own_mode_active = False
         self.skipped_modelled_quarters = 0
+        self.commanded_battery_kw = None
         try:
             mode = parse_steering(steering)
             if mode is Steering.EMS_LP:
@@ -2579,6 +2595,7 @@ class LiveSelector:
             # The LP chose itself: a rest (no executable charge or export row)
             # publishes nothing and nothing else may charge against it.
             self.source = SOURCE_LP
+            self.commanded_battery_kw = _commanded_kw(outcome.plan, anchor, now)
             if revision is not None:
                 for target in targets:
                     target["revision"] = revision(
