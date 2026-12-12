@@ -13,6 +13,7 @@ ALL_ENTITY_IDS = (
     "sensor.alpha_ems_forecast_error_yesterday",
     "sensor.alpha_ems_forecast_error_7_days",
     "sensor.alpha_ems_battery_owner",
+    "sensor.alpha_ems_campaign_starts_today",  # #780
     "sensor.alpha_ems_planned_battery_power",
     "sensor.alpha_ems_usable_battery_energy",
     "sensor.alpha_ems_dynamic_battery_reserve",

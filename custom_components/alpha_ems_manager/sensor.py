@@ -129,6 +129,7 @@ from .const import (
     SENSOR_BATTERY_SOC,
     SENSOR_BATTERY_THROUGHPUT,
     SENSOR_BATTERY_USABLE_ENERGY,
+    SENSOR_CAMPAIGN_STARTS_TODAY,
     SENSOR_CONTROL_STATE,
     SENSOR_DYNAMIC_RESERVE,
     SENSOR_ECONOMIC_ACTION,
@@ -648,6 +649,11 @@ def _forecast_error_window_attributes(
 def _plan(coordinator: AlphaEmsCoordinator) -> BatteryPlan | None:
     """Return this refresh's battery plan, or ``None``."""
     return (coordinator.data or {}).get("battery_plan")
+
+
+def _campaign_starts_today_value(coordinator: AlphaEmsCoordinator) -> int:
+    """Return how many charge campaigns started today, so pulsing is visible."""
+    return coordinator.campaign_starts_today()
 
 
 def _battery_owner_value(coordinator: AlphaEmsCoordinator) -> str | None:
@@ -2143,6 +2149,14 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         translation_key=SENSOR_BATTERY_OWNER,
         value_fn=_battery_owner_value,
         attributes_fn=_battery_owner_attributes,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_CAMPAIGN_STARTS_TODAY,
+        name="Campaign Starts Today",
+        icon="mdi:counter",
+        # A day counter that resets at local midnight; no state class, because
+        # the value is derived from a bounded ring and is not a running total.
+        value_fn=_campaign_starts_today_value,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_BATTERY_PLANNED_POWER,

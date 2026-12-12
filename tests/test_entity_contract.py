@@ -87,6 +87,15 @@ CONTRACT: dict[str, dict[str, object]] = {
         "state_class": None,
         "icon": "mdi:account-switch",
     },
+    # #780: charge campaigns started today.
+    "sensor.alpha_ems_campaign_starts_today": {
+        "unique_id_suffix": "campaign_starts_today",
+        "name": "Alpha EMS Campaign Starts Today",
+        "unit": None,
+        "device_class": None,
+        "state_class": None,
+        "icon": "mdi:counter",
+    },
     "sensor.alpha_ems_planned_battery_power": {
         "unique_id_suffix": "battery_planned_power",
         "name": "Alpha EMS Planned Battery Power",
@@ -307,8 +316,9 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
     # LP plan series sensor (#530), 33 -> 35 with the import and export price sensors
     # (#551), 35 -> 40 with the five measured mirror sensors (#553), 40 -> 41 with the
     # problem binary sensor (#554), 41 -> 42 with the battery throughput sensor (#556).
-    # 42 -> 39 with the three retired DP-tied sensors (#637).
-    assert len(created) == len(CONTRACT) + len(INSIGHT_ENTITIES) == 39
+    # 42 -> 39 with the three retired DP-tied sensors (#637), 39 -> 40 with the
+    # campaign starts counter (#780).
+    assert len(created) == len(CONTRACT) + len(INSIGHT_ENTITIES) == 40
 
 
 #: The entity surface, phase by phase. Named rather than counted, so a new
@@ -394,6 +404,7 @@ PHASE_EIGHT_ENTITIES = {
     "binary_sensor.alpha_ems_problem",
     # The battery owner (who controls the battery) is one enum sensor.
     "sensor.alpha_ems_battery_owner",
+    "sensor.alpha_ems_campaign_starts_today",  # #780
     *BETA_THIRTY_SEVEN_ENTITIES,
 }
 
@@ -485,6 +496,7 @@ def test_the_earlier_phase_entities_are_untouched_by_phase_four(
         "sensor.alpha_ems_forecast_error_yesterday": ("kWh", None, "measurement"),
         "sensor.alpha_ems_forecast_error_7_days": ("%", None, "measurement"),
         "sensor.alpha_ems_battery_owner": (None, "enum", None),
+        "sensor.alpha_ems_campaign_starts_today": (None, None, None),
         "sensor.alpha_ems_planned_battery_power": ("kW", None, "measurement"),
         "sensor.alpha_ems_usable_battery_energy": (
             "kWh",
