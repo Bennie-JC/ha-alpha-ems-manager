@@ -87,6 +87,7 @@ from .activity import (
     next_activity,
 )
 from .const import (
+    ACCOUNTING_BASIS_LP,
     BATTERY_ACTION_OPTIONS,
     BATTERY_KW_PRECISION,
     BATTERY_KWH_PRECISION,
@@ -125,6 +126,7 @@ from .const import (
     LEDGER_BASIS_UNCLASSIFIED,
     LIFECYCLE_KIND_CREATED,
     LIFECYCLE_KIND_STARTED,
+    LP_NO_LOAD_SHIFTING_REASON,
     MAX_UPCOMING_CAMPAIGNS_PUBLISHED,
     NAME,
     NG_ACTION_OPTIONS,
@@ -2068,7 +2070,11 @@ def _economic_value_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
     payload = _economic_value_payload(coordinator)
     if not payload:
         return {}
-    attributes: dict[str, Any] = {"basis": _ECONOMIC_VALUE_BASIS}
+    lp_ledger = coordinator.lp_plan_view() is not None
+    attributes: dict[str, Any] = {
+        "basis": ACCOUNTING_BASIS_LP if lp_ledger else _ECONOMIC_VALUE_BASIS,
+        "plan_source": PLAN_SOURCE_LP if lp_ledger else PLAN_SOURCE_DP,
+    }
     if not payload.get("available"):
         attributes["unavailable_reason"] = payload.get("unavailable_reason")
         return attributes
@@ -2110,6 +2116,27 @@ def _economic_value_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
         # reconstructed price is a different kind of number from a settled
         # invoice, and the distinction has to be readable where the figure is.
         payload["metered_export_rule"] = accounting.get("metered_export_rule")
+
+    if lp_ledger:
+        # Under the LP view the four realised figures come from the LP accounting
+        # (``insight.net_today``, what ``ng_net_return_today`` shows), not from the
+        # DP-derived block. Mapping; ``None`` stays ``None``, never 0.0:
+        #   realised_export_value_eur           <- export_gain_eur
+        #   realised_self_consumption_value_eur <- import_saving_eur
+        #   realised_energy_value_eur           <- realized_eur (the net-return
+        #                                          total, without SoC revaluation)
+        #   realised_load_shifting_value_eur    <- None (no split in the LP basis)
+        net = getattr(_insight(coordinator), "net_today", None)
+        for name, field in (
+            ("realised_export_value_eur", "export_gain_eur"),
+            ("realised_self_consumption_value_eur", "import_saving_eur"),
+            ("realised_energy_value_eur", "realized_eur"),
+        ):
+            payload[name] = _round(
+                None if net is None else getattr(net, field), ECONOMIC_EUR_PRECISION
+            )
+        payload["realised_load_shifting_value_eur"] = None
+        payload["decomposition_unavailable_reason"] = LP_NO_LOAD_SHIFTING_REASON
 
     for name in _ECONOMIC_VALUE_FLAT:
         if name in payload:

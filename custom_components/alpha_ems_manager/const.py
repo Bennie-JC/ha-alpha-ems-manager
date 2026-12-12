@@ -2808,6 +2808,14 @@ AVOIDANCE_BASIS_INTERVAL_IDLE: Final = "interval_idle"
 #: forecasts or planner valuations, and the word says so.
 ACCOUNTING_BASIS_POSITION: Final = "economic_position_no_battery_counterfactual"
 
+#: ``basis`` of the realised economic_value figures under LP steering (the LP
+#: accounting ledger) and the name of the DP-derived ledger. The DP sensor keeps
+#: its own prose in ``basis``; ``ACCOUNTING_BASIS_DP`` only names it.
+ACCOUNTING_BASIS_LP: Final = "lp_ledger"
+ACCOUNTING_BASIS_DP: Final = "dp_ledger"
+#: Why the LP ledger states no load-shifting figure.
+LP_NO_LOAD_SHIFTING_REASON: Final = "lp_basis_has_no_load_shifting_split"
+
 #: Why the day accounting cannot state a figure. **Never a zero instead.**
 #:
 #: ``avoidance_basis_unavailable`` is the one that would matter most: it fires
