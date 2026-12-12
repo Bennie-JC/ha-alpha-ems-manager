@@ -18,6 +18,10 @@ that need it; a source written by a newer version refuses the whole run before
 any target is written. The marker ends at ``state == "steps_done"``; the
 ``complete`` step stays separate.
 
+Verification (:func:`verify_migration`, :func:`async_verify_migration`) compares
+the old documents with the new stores and sets ``verified`` or ``failed``; after
+``failed`` only the verification repeats, never the steps.
+
 This module is not wired into the integration: ``async_setup_entry`` and
 ``async_remove_entry`` do not call it and the migration stays off. Wiring it is
 a named follow-up; a half-finished migration must never be active.
@@ -76,6 +80,14 @@ STEP_LEARNED = "learned"
 CONVERSION_STEPS = (STEP_S1, STEP_S2, STEP_S5, STEP_RUNTIME, STEP_LEARNED)
 STATE_STEPS_DONE = "steps_done"
 STATE_REFUSED = "refused:newer_than_known"
+STATE_FAILED = "failed"
+STEP_VERIFIED = "verified"
+#: One tolerance for every kWh / EUR comparison of the verification.
+VERIFY_TOLERANCE = 1e-4
+CHECK_DAYS = "days"
+CHECK_KWH = "kwh"
+CHECK_SEALED = "sealed"
+CHECK_BF = "bf"
 SKIPPED_CORRUPT = "skipped:corrupt"
 #: Old document -> (file suffix, newest major version this code reads).
 _SOURCES = {
@@ -154,6 +166,20 @@ def is_steps_done(marker: Any) -> bool:
 def is_complete(marker: Any) -> bool:
     """True once the marker records the complete step: never migrate again."""
     return isinstance(marker, dict) and STEP_COMPLETE in marker.get("steps", ())
+
+
+def is_verified(marker: Any) -> bool:
+    """True only for a verified migration that did not fail: readers may switch."""
+    return (
+        isinstance(marker, dict)
+        and STEP_VERIFIED in marker.get("steps", ())
+        and marker.get("state") != STATE_FAILED
+    )
+
+
+def is_failed(marker: Any) -> bool:
+    """True after a failed verification: the old paths stay the source."""
+    return isinstance(marker, dict) and marker.get("state") == STATE_FAILED
 
 
 def _marker_store(hass: HomeAssistant, entry_id: str) -> Store:
@@ -364,8 +390,8 @@ async def async_run_migration_steps(
     repeated whole. A newer source refuses before any target is written.
     """
     marker = await async_backup_and_mark(hass, entry_id, version, now)
-    if is_steps_done(marker) or is_complete(marker):
-        return marker
+    if is_steps_done(marker) or is_complete(marker) or is_failed(marker):
+        return marker  # after ``failed`` only the verification is repeated
     storage_dir = Path(hass.config.path(".storage"))
     sources = await hass.async_add_executor_job(read_sources, storage_dir, entry_id)
     plan = plan_steps(sources, entry_id)
@@ -386,5 +412,136 @@ async def async_run_migration_steps(
         marker["steps"] = [*marker["steps"], step]
         await _async_save_marker(hass, entry_id, marker)
     marker["state"] = STATE_STEPS_DONE
+    await _async_save_marker(hass, entry_id, marker)
+    return marker
+
+
+_TOTALS = (("load", "m"), ("pv", "p"), ("import", "gi"), ("export", "gx"))
+
+
+def _close(a: Any, b: Any) -> bool:
+    try:
+        return abs(float(a) - float(b)) <= VERIFY_TOLERANCE
+    except (TypeError, ValueError):
+        return False
+
+
+def _sum(series: Any, rounded: bool = False) -> float:
+    if not isinstance(series, (list, tuple)):
+        return 0.0
+    return sum(
+        round(v, 4) if rounded else v
+        for v in series
+        if isinstance(v, (int, float)) and not isinstance(v, bool)
+    )
+
+
+def _bf_value(record: Any) -> float:
+    bf = record.get("bf") if isinstance(record, dict) else None
+    v = bf.get("v") if isinstance(bf, dict) else None
+    return float(v) if isinstance(v, (int, float)) else 0.0
+
+
+def verify_migration(learning: Any, daily: Any, partitions: Any) -> list[str]:
+    """Pure: compare the old ``.learning`` data with the new stores.
+
+    ``daily`` is the net-return ``daily`` section, ``partitions`` maps a month
+    to its S1 partition. Returns the names of the failing checks (``days``,
+    ``kwh``, ``sealed``, ``bf``); an empty list is a pass.
+    """
+    old_days = learning.get("days") if isinstance(learning, dict) else None
+    old_days = old_days if isinstance(old_days, dict) else {}
+    daily = daily if isinstance(daily, dict) else {}
+    new_days = daily.get("days") if isinstance(daily.get("days"), dict) else {}
+    s1_days: dict[str, Any] = {}
+    for part in (partitions or {}).values():
+        if isinstance(part, dict) and isinstance(part.get("days"), dict):
+            s1_days.update(part["days"])
+    failed: list[str] = []
+    if set(old_days) != set(new_days) or set(old_days) != set(s1_days):
+        failed.append(CHECK_DAYS)
+    kwh_ok = True
+    for day, record in old_days.items():
+        tot = (new_days.get(day) or {}).get("tot")
+        s1 = s1_days.get(day) or {}
+        for name, key in _TOTALS:
+            if not isinstance(tot, dict) or not _close(
+                _sum(record.get(key)), tot.get(name)
+            ):
+                kwh_ok = False
+            if key in record and not _close(
+                _sum(record.get(key), rounded=True), _sum(s1.get(key))
+            ):
+                kwh_ok = False
+    if not kwh_ok:
+        failed.append(CHECK_KWH)
+    old_sealed = learning.get("sealed") if isinstance(learning, dict) else None
+    new_sealed = daily.get("sealed")
+    if isinstance(old_sealed, dict):
+        ok = isinstance(new_sealed, dict)
+        if ok:
+            ok = (
+                _close(old_sealed.get("eur"), new_sealed.get("eur"))
+                and old_sealed.get("through") == new_sealed.get("through")
+                and _close(old_sealed.get("days"), new_sealed.get("days"))
+            )
+        if not ok:
+            failed.append(CHECK_SEALED)
+    elif new_sealed is not None:
+        failed.append(CHECK_SEALED)
+    old_bf = sum(_bf_value(r) for r in old_days.values())
+    new_bf = sum(_bf_value(r) for r in new_days.values())
+    bf_ok = _close(old_bf, new_bf)
+    if isinstance(new_sealed, dict) and isinstance(new_sealed.get("bf"), dict):
+        sealed_bf = sum(_bf_value({"bf": r}) for r in new_sealed["bf"].values())
+        bf_ok = bf_ok and _close(old_bf, sealed_bf)
+    if not bf_ok:
+        failed.append(CHECK_BF)
+    return failed
+
+
+async def async_verify_migration(hass: HomeAssistant, entry_id: str) -> dict[str, Any]:
+    """Verify a ``steps_done`` (or ``failed``) marker; never runs a step.
+
+    A pass adds ``verified`` and clears an earlier failure; a mismatch sets
+    ``state == "failed"`` and names the checks in ``counts["failed_checks"]``.
+    The ``.beta59.bak`` backups and the old files are never touched. Passive.
+    """
+    marker = await _marker_store(hass, entry_id).async_load()
+    if not isinstance(marker, dict):
+        return {}
+    if not (is_steps_done(marker) or is_failed(marker)) or is_complete(marker):
+        return marker
+    if STEP_VERIFIED in marker["steps"] and not is_failed(marker):
+        return marker
+    storage_dir = Path(hass.config.path(".storage"))
+    sources = await hass.async_add_executor_job(read_sources, storage_dir, entry_id)
+    learning = sources["learning"]
+    if isinstance(learning, str):  # corrupt or newer: nothing can be verified
+        failed = [CHECK_DAYS]
+    else:
+        net = await Store(
+            hass,
+            NET_RETURN_STORAGE_VERSION,
+            NET_RETURN_STORAGE_KEY.format(entry_id=entry_id),
+        ).async_load()
+        daily = net.get("daily") if isinstance(net, dict) else {}
+        months = sorted({d[:7] for d in (learning.get("days") or {})})
+        parts = {
+            m: await Store(
+                hass, 1, S1_PARTITION_KEY.format(entry_id=entry_id, month=m)
+            ).async_load()
+            for m in months
+        }
+        failed = verify_migration(learning, daily, parts)
+    counts = {k: v for k, v in marker.get("counts", {}).items() if k != "failed_checks"}
+    if failed:
+        marker["state"] = STATE_FAILED
+        counts["failed_checks"] = failed
+        marker["steps"] = [s for s in marker["steps"] if s != STEP_VERIFIED]
+    else:
+        marker["state"] = STATE_STEPS_DONE
+        marker["steps"] = [*marker["steps"], STEP_VERIFIED]
+    marker["counts"] = counts
     await _async_save_marker(hass, entry_id, marker)
     return marker
