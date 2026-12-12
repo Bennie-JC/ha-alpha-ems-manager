@@ -59,6 +59,7 @@ from .const import (
     CONTROL_REFUSE_DISPATCH_SIGN,
     CONTROL_REFUSE_FOREIGN_FAMILY,
     CONTROL_REFUSE_NEGATIVE_MAGNITUDE,
+    CONTROL_REFUSE_PV_SWITCH,
     CONTROL_REFUSE_RAW_DISPATCH_WRITE,
     CONTROL_REFUSE_SERVICE_NOT_PERMITTED,
 )
@@ -999,6 +1000,9 @@ def dispatch_refusal(
       bare 32000 for anything outside modes 1, 2, 3 and 5.
     * an **unknown intent**, refused before either of the above is considered.
 
+    **PV switch off (curtail)** is refused unless the gate is open, and always when
+    it follows the activation boolean.
+
     **Gate-conditional intent and modes.** ``extended_open`` is the result of the
     extended-dispatch gate and defaults to closed. Only while it is true is mode 1
     (:data:`CONTROL_GATED_DISPATCH_MODES`) accepted and the gated intent
@@ -1025,6 +1029,17 @@ def dispatch_refusal(
             for mode in CONTROL_GATED_DISPATCH_MODES
             if mode in GATED_DISPATCH_MODE_LABELS
         }
+    # **PV switch off is curtailment, and only the open gate may send it.** It must
+    # also come before the activation boolean, which is what makes it take effect.
+    enable_seen = False
+    for step in steps:
+        if step.entity_id == DISPATCH_ENABLE:
+            enable_seen = True
+        pv_off = (
+            step.entity_id == DISPATCH_PV_SWITCH and step.service == SERVICE_TURN_OFF[1]
+        )
+        if pv_off and (not extended_open or enable_seen):
+            return CONTROL_REFUSE_PV_SWITCH
     for step in steps:
         if step.entity_id == DISPATCH_POWER:
             value = step.value or 0.0

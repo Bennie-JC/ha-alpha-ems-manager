@@ -25,6 +25,7 @@ from ...const import (
     BATTERY_STATE_CHARGE,
     BATTERY_STATE_DISCHARGE,
     BATTERY_STATE_HOLD,
+    BATTERY_STATE_PV_OFF,
     BATTERY_STATE_PV_ONLY_CHARGE,
     CONTROL_MIN_DWELL_STEPS,
 )
@@ -60,12 +61,21 @@ DWELL_SMOOTHED = "battery_dwell_smoothed"
 #: for a new state; ``battery_transition_issues`` reads only the table.
 ALLOWED_DIRECT_TRANSITIONS: dict[str, frozenset[str]] = {
     BATTERY_STATE_HOLD: frozenset(
-        {BATTERY_STATE_CHARGE, BATTERY_STATE_DISCHARGE, BATTERY_STATE_PV_ONLY_CHARGE}
+        {
+            BATTERY_STATE_CHARGE,
+            BATTERY_STATE_DISCHARGE,
+            BATTERY_STATE_PV_ONLY_CHARGE,
+            BATTERY_STATE_PV_OFF,
+        }
     ),
-    BATTERY_STATE_CHARGE: frozenset({BATTERY_STATE_HOLD, BATTERY_STATE_PV_ONLY_CHARGE}),
+    BATTERY_STATE_CHARGE: frozenset(
+        {BATTERY_STATE_HOLD, BATTERY_STATE_PV_ONLY_CHARGE, BATTERY_STATE_PV_OFF}
+    ),
     # Coming from discharge, PV-only charge passes through hold.
     BATTERY_STATE_DISCHARGE: frozenset({BATTERY_STATE_HOLD}),
     BATTERY_STATE_PV_ONLY_CHARGE: frozenset({BATTERY_STATE_HOLD, BATTERY_STATE_CHARGE}),
+    # PV off is a mode-2 command with the PV switch off; it never jumps from discharge.
+    BATTERY_STATE_PV_OFF: frozenset({BATTERY_STATE_HOLD, BATTERY_STATE_CHARGE}),
 }
 
 ISSUE_DWELL = "dwell"
@@ -89,9 +99,12 @@ class RowSpec:
     desired_grid_kw: float
     not_executable: str | None = None
     retention_authorised: bool = False
+    #: Curtail marker, not an intent: this quarter wants the PV switch off. Only
+    #: executable while the extended-dispatch gate is open.
+    pv_off: bool = False
 
     def as_dict(self) -> dict:
-        return {
+        out = {
             "start": self.start.isoformat(),
             "end": self.end.isoformat(),
             "battery_kwh": self.battery_kwh,
@@ -102,6 +115,9 @@ class RowSpec:
             "not_executable": self.not_executable,
             "retention_authorised": self.retention_authorised,
         }
+        if self.pv_off:
+            out["pv_off"] = True
+        return out
 
 
 def _floor_quarter(now: datetime) -> datetime:
@@ -162,6 +178,7 @@ def _row(step: StepPlan, start: datetime, allow_grid_charging: bool = True) -> R
         grid_export_caused_kwh=exp,
         desired_grid_kw=desired_kw,
         not_executable=reason,
+        pv_off=action == ACTION_CURTAIL,
     )
 
 

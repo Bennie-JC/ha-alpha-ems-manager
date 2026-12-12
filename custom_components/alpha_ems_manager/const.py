@@ -1407,6 +1407,9 @@ BATTERY_STATE_HOLD: Final = "hold"
 BATTERY_STATE_CHARGE: Final = "charge"
 BATTERY_STATE_DISCHARGE: Final = "discharge"
 BATTERY_STATE_PV_ONLY_CHARGE: Final = "pv_only_charge"
+#: PV switch off (curtail): a mode-2 command with the PV switch off. A marker on the
+#: execution row, never an intent, and only while the extended gate is open.
+BATTERY_STATE_PV_OFF: Final = "pv_off"
 
 # --- Phase 4: why control was inhibited ---------------------------------------
 #
@@ -3242,10 +3245,11 @@ EV_ABSENCE_GRACE_REFRESHES: Final = 3
 #: delivered 1.3 kW of export against 0.9 kW of load. A contract that blurred them
 #: would command 1.3 kW and deliver 0.4.
 #:
-#: ``curtail_pv`` is deliberately absent. No actuator can decline production in
-#: this release, so offering it as an intent would advertise a capability that does
-#: not exist; a curtailment plan reports ``hold`` and says what it wanted in the
-#: economic reason instead.
+#: ``curtail_pv`` is deliberately not an intent. Curtailing is a marker on the
+#: execution row (``pv_off``: a mode-2 command with the PV switch off), usable only
+#: while the extended-dispatch gate is open. With the gate closed no actuator
+#: declines production, and a curtailment plan reports ``hold`` and says what it
+#: wanted in the economic reason instead.
 EXECUTION_INTENT_GRID_CHARGE: Final = "grid_charge"
 EXECUTION_INTENT_SERVE_LOAD: Final = "serve_load"
 EXECUTION_INTENT_NET_EXPORT: Final = "net_export"
@@ -4117,6 +4121,8 @@ EXECUTION_STOP_CONFLICTING_FAMILY: Final = "conflicting_family_active"
 #: Refusals added by beta.25.
 CONTROL_REFUSE_DISPATCH_MODE: Final = "dispatch_mode_not_executable"
 CONTROL_REFUSE_DISPATCH_SIGN: Final = "dispatch_sign_not_executable"
+#: A PV-switch-off step while the extended gate is closed, or after the activation.
+CONTROL_REFUSE_PV_SWITCH: Final = "pv_switch_off_not_executable"
 CONTROL_REFUSE_CONFLICTING_FAMILY: Final = "conflicting_family_active"
 
 #: The Live execution envelope for the raw Dispatch surface, as a pair rather than

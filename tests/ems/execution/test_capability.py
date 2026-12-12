@@ -112,3 +112,14 @@ def test_pv_only_charge_row_kind_only_when_the_gate_is_open():
     assert set(opened.executable_row_kinds) - set(closed.executable_row_kinds) == {
         const.EXECUTION_INTENT_PV_ONLY_CHARGE
     }
+
+
+def test_curtail_is_commandable_only_while_the_gate_is_open():
+    closed = ActuatorCapability.from_specs(BATTERY, INVERTER, None)
+    opened = ActuatorCapability.from_specs(
+        BATTERY, INVERTER, None, extended_dispatch_open=True
+    )
+    assert "curtail" in closed.uncommandable_actions
+    assert "curtail" not in opened.uncommandable_actions
+    # Everything else stays uncommandable with the gate open.
+    assert set(opened.uncommandable_actions) == {"self_consume", "target_soc"}
