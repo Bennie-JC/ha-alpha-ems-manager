@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock
+import types
+from datetime import UTC, datetime
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from custom_components.alpha_ems_manager import coordinator as coord_mod
 from custom_components.alpha_ems_manager.alphaess_adapter import (
     ControlActionNotPermitted,
     async_execute,
@@ -20,10 +23,12 @@ from custom_components.alpha_ems_manager.alphaess_device import (
 from custom_components.alpha_ems_manager.const import (
     CONTROL_EXECUTABLE_DISPATCH_MODES,
     CONTROL_GATED_DISPATCH_MODES,
+    CONTROL_MODE_ACTIVE,
     CONTROL_REFUSE_DISPATCH_MODE,
     CONTROL_REFUSE_DISPATCH_SIGN,
     EXECUTION_INTENT_GRID_CHARGE,
     EXECUTION_INTENT_PV_ONLY_CHARGE,
+    REFUSE_OWNER_NOT_AUTOMATIC,
 )
 from custom_components.alpha_ems_manager.ems.execution.translate import (
     ALLOWED_DIRECT_TRANSITIONS,
@@ -31,6 +36,11 @@ from custom_components.alpha_ems_manager.ems.execution.translate import (
     BATTERY_STATE_HOLD,
     BATTERY_STATE_PV_ONLY_CHARGE,
     battery_transition_issues,
+)
+from custom_components.alpha_ems_manager.safety import (
+    ControlContext,
+    SafetyVerdict,
+    authorize_start,
 )
 
 PV = EXECUTION_INTENT_PV_ONLY_CHARGE
@@ -107,3 +117,78 @@ def test_transition_table_goes_via_hold_from_discharge() -> None:
         BATTERY_STATE_PV_ONLY_CHARGE,
     ]
     assert battery_transition_issues(via_hold, min_dwell_steps=1) == []
+
+
+# -- dry_run and a non-automatic battery owner suppress every new write -------
+
+_NOW = datetime(2027, 1, 5, 10, 7, tzinfo=UTC)
+
+
+def _send_rig(dry_run: bool, hass: MagicMock | None = None) -> MagicMock:
+    """A coordinator stand-in wired to the real send site."""
+    me = MagicMock()
+    me._async_send_locked = types.MethodType(
+        coord_mod.AlphaEmsCoordinator._async_send_locked, me
+    )
+    me._executing_intent = MagicMock(return_value=PV)
+    me._staged_write_landed = MagicMock(return_value=True)
+    me.config.dry_run = dry_run
+    me._dry_run_commands = 0
+    me._last_control_write = None
+    if hass is not None:
+        me.hass = hass
+    return me
+
+
+async def test_dry_run_sends_no_pv_only_charge_step() -> None:
+    steps = arm1()
+    execute = AsyncMock()
+    # Control: with dry_run off the same steps do reach async_execute.
+    live = _send_rig(False)
+    with patch.object(coord_mod, "async_execute", execute):
+        assert await live._async_send_locked(steps, now=_NOW, verify=None)
+    assert execute.await_count == 1
+    assert execute.await_args.kwargs["intent"] == PV
+
+    execute.reset_mock()
+    dry = _send_rig(True)
+    with patch.object(coord_mod, "async_execute", execute):
+        assert await dry._async_send_locked(steps, now=_NOW, verify=None)
+    execute.assert_not_called()
+    assert dry._dry_run_commands == len(steps)
+    assert dry._last_control_write is None
+
+
+async def test_dry_run_makes_no_service_call_on_the_real_adapter() -> None:
+    hass = fake_hass()
+    dry = _send_rig(True, hass)
+    await dry._async_send_locked(arm1(), now=_NOW, verify=None)
+    hass.services.async_call.assert_not_called()
+
+
+async def test_the_real_send_site_cannot_open_the_gate() -> None:
+    """The coordinator send site passes no gate result, so mode 1 is refused."""
+    hass = fake_hass()
+    live = _send_rig(False, hass)
+    assert not await live._async_send_locked(arm1(), now=_NOW, verify=None)
+    hass.services.async_call.assert_not_called()
+
+
+@pytest.mark.parametrize("owner", ["manual", "external", "returning", "bogus"])
+def test_a_non_automatic_owner_refuses_the_pv_only_charge_start(owner: str) -> None:
+    context = ControlContext(
+        mode=CONTROL_MODE_ACTIVE, execution_enabled=True, seconds_since_last_write=None
+    )
+    kwargs = {
+        "commands_planned": len(arm1()),
+        "starts_or_increases": True,
+        "action": "charge",
+        "intent": PV,
+    }
+    safe = SafetyVerdict(True, None, ())
+    # Control: an automatic owner is not refused for the owner.
+    automatic = authorize_start(safe, context, owner_state="automatic", **kwargs)
+    assert automatic.refusal != REFUSE_OWNER_NOT_AUTOMATIC
+    decision = authorize_start(safe, context, owner_state=owner, **kwargs)
+    assert decision.authorized is False
+    assert decision.refusal == REFUSE_OWNER_NOT_AUTOMATIC
