@@ -120,7 +120,7 @@ type: entities
 title: Emergency reserve
 entities:
   - entity: sensor.<device>_emergency_reserve_reason
-  - entity: sensor.<device>_emergency_reserve_next_change
+  - entity: sensor.<device>_emergency_next_change
   - entity: sensor.<device>_emergency_sources
 ```
 
