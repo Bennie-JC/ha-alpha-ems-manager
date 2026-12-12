@@ -1,0 +1,195 @@
+"""next_planned_action follows the LP plan while the LP is the active source."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+
+from custom_components.alpha_ems_manager import sensor as sensor_module
+from custom_components.alpha_ems_manager.const import (
+    ECONOMIC_ACTION_CHARGE,
+    ECONOMIC_ACTION_EXPORT,
+    ECONOMIC_ACTION_IDLE,
+    ECONOMIC_ACTION_OPTIONS,
+    ECONOMIC_EUR_PRECISION,
+)
+from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+from custom_components.alpha_ems_manager.ems_plan_view import (
+    LpPlanView,
+    build_plan_view,
+    quarter_floor,
+)
+
+ANCHOR = datetime(2030, 1, 10, 0, 0, tzinfo=UTC)
+STEPS = 16
+IMPORT = tuple(0.30 - 0.01 * i for i in range(STEPS))
+EXPORT = tuple(0.05 + 0.001 * i for i in range(STEPS))
+
+
+def _step(i: int, imp: float = 0.0, exp: float = 0.0):
+    return SimpleNamespace(step=i, import_kwh=imp, export_kwh=exp)
+
+
+def make_view(anchor: datetime = ANCHOR) -> LpPlanView:
+    """An LP plan that charges in steps 8-9 (02:00-02:30) and exports in 12."""
+    steps = tuple(
+        _step(i, imp=1.5 if i in (8, 9) else 0.0, exp=2.0 if i == 12 else 0.0)
+        for i in range(STEPS)
+    )
+    return LpPlanView(
+        anchor=anchor,
+        step_h=0.25,
+        plan=SimpleNamespace(steps=steps),
+        import_price=IMPORT,
+        export_price=EXPORT,
+        load_kwh=(0.2,) * STEPS,
+        pv_kwh=(0.0,) * STEPS,
+        soc0_kwh=3.0,
+    )
+
+
+def lp_charge_target(start: datetime, end: datetime, kwh: float = 3.0) -> dict:
+    return {
+        "intent": "grid_charge",
+        "plan_source": "lp",
+        "window_start": start.isoformat(),
+        "window_end": end.isoformat(),
+        "battery_target_kwh": kwh,
+    }
+
+
+def fake_coordinator(
+    *, source: str, view: LpPlanView | None, targets=(), reason="lp_ok"
+):
+    """A coordinator fake with the real names; the DP outcome is unavailable."""
+    coord = MagicMock(spec=AlphaEmsCoordinator)
+    coord.ems_live = SimpleNamespace(source=source, reason=reason)
+    coord.ems_shadow = SimpleNamespace(last_plan_view=view)
+    coord.execution_targets = tuple(targets)
+    coord.data = {}
+    coord.lp_plan_view.side_effect = lambda: view if source == "lp" else None
+    coord.plan_projection.return_value = {}
+    return coord
+
+
+def test_lp_charge_wins_over_a_later_dp_campaign():
+    view = make_view()
+    start = ANCHOR + timedelta(hours=2)
+    lp = lp_charge_target(start, start + timedelta(minutes=30))
+    # A DP campaign at 04:00 sits in the same list but is not an LP target.
+    dp = {
+        "intent": "grid_charge",
+        "plan_source": "dp",
+        "window_start": (ANCHOR + timedelta(hours=4)).isoformat(),
+        "window_end": (ANCHOR + timedelta(hours=5)).isoformat(),
+        "battery_target_kwh": 9.0,
+    }
+    coord = fake_coordinator(source="lp", view=view, targets=[dp, lp])
+
+    assert sensor_module._next_planned_action_value(coord) == ECONOMIC_ACTION_CHARGE
+    attrs = sensor_module._next_planned_action_attributes(coord)
+    assert attrs["starts_at"] == start.isoformat()
+    assert attrs["ends_at"] == (start + timedelta(minutes=30)).isoformat()
+    assert attrs["planned_kwh"] == 3.0
+    assert attrs["price_eur_kwh"] == IMPORT[8]
+    # Two steps of 1.5 kWh bought at IMPORT[8] and IMPORT[9].
+    bought = IMPORT[8] * 1.5 + IMPORT[9] * 1.5
+    assert attrs["expected_value_eur"] == round(-bought, ECONOMIC_EUR_PRECISION)
+    assert attrs["reason"] == "lp_ok"
+    assert attrs["plan_source"] == "lp"
+    assert attrs["basis"] == "lp_plan"
+
+
+def test_lp_export_uses_the_export_price_and_value():
+    view = make_view()
+    start = ANCHOR + timedelta(hours=3)
+    target = {
+        "intent": "net_export",
+        "plan_source": "lp",
+        "window_start": start.isoformat(),
+        "window_end": (start + timedelta(minutes=15)).isoformat(),
+        "battery_target_kwh": 2.0,
+    }
+    coord = fake_coordinator(source="lp", view=view, targets=[target])
+    assert sensor_module._next_planned_action_value(coord) == ECONOMIC_ACTION_EXPORT
+    attrs = sensor_module._next_planned_action_attributes(coord)
+    assert attrs["price_eur_kwh"] == EXPORT[12]
+    assert attrs["expected_value_eur"] == round(
+        EXPORT[12] * 2.0, ECONOMIC_EUR_PRECISION
+    )
+
+
+def test_targets_before_the_anchor_are_ignored_and_earliest_wins():
+    view = make_view()
+    old = lp_charge_target(ANCHOR - timedelta(hours=1), ANCHOR)
+    late = lp_charge_target(
+        ANCHOR + timedelta(hours=3), ANCHOR + timedelta(hours=3, minutes=15)
+    )
+    soon = lp_charge_target(
+        ANCHOR + timedelta(hours=2), ANCHOR + timedelta(hours=2, minutes=15)
+    )
+    coord = fake_coordinator(source="lp", view=view, targets=[old, late, soon])
+    attrs = sensor_module._next_planned_action_attributes(coord)
+    assert attrs["starts_at"] == soon["window_start"]
+
+
+def test_lp_rest_is_idle_and_never_a_dp_campaign():
+    coord = fake_coordinator(
+        source="lp", view=make_view(), targets=[], reason="lp_rests"
+    )
+    assert sensor_module._next_planned_action_value(coord) == ECONOMIC_ACTION_IDLE
+    attrs = sensor_module._next_planned_action_attributes(coord)
+    assert attrs["starts_at"] is None and attrs["ends_at"] is None
+    assert attrs["planned_kwh"] is None
+    assert attrs["plan_source"] == "lp" and attrs["basis"] == "lp_plan"
+
+
+def test_lp_state_is_a_valid_option_with_the_dp_outcome_unavailable():
+    coord = fake_coordinator(source="lp", view=make_view())
+    assert sensor_module._next_planned_action_value(coord) in ECONOMIC_ACTION_OPTIONS
+
+
+def test_legacy_dp_steering_keeps_dp_attributes_and_adds_the_meta():
+    coord = fake_coordinator(source="dp", view=make_view())
+    assert coord.lp_plan_view() is None
+    attrs = sensor_module._next_planned_action_attributes(coord)
+    assert attrs["plan_source"] == "dp" and attrs["basis"] == "dp_plan"
+    assert sensor_module._plan_meta(coord) == {
+        "plan_source": "dp",
+        "basis": "dp_plan",
+    }
+
+
+@pytest.mark.parametrize(
+    ("source", "expect_view"), [("lp", True), ("dp", False), ("native", False)]
+)
+def test_lp_plan_view_follows_the_live_source(source, expect_view):
+    view = make_view()
+    coord = SimpleNamespace(
+        ems_live=SimpleNamespace(source=source),
+        ems_shadow=SimpleNamespace(last_plan_view=view),
+    )
+    got = AlphaEmsCoordinator.lp_plan_view(coord)
+    assert (got is view) if expect_view else (got is None)
+
+
+def test_build_plan_view_copies_the_problem_and_floors_the_anchor():
+    problem = SimpleNamespace(
+        step_h=0.25,
+        import_price=[0.3, 0.2],
+        export_price=[0.1, 0.05],
+        load_kwh=[0.4, 0.5],
+        pv_kwh=[0.0, 1.0],
+        soc0_kwh=2.5,
+    )
+    now = datetime(2030, 1, 10, 7, 41, 12, tzinfo=UTC)
+    plan = object()
+    view = build_plan_view(plan, problem, now)
+    assert view.anchor == datetime(2030, 1, 10, 7, 30, tzinfo=UTC)
+    assert view.anchor == quarter_floor(now)
+    assert view.plan is plan and view.soc0_kwh == 2.5
+    problem.import_price[0] = 9.0
+    assert view.import_price == (0.3, 0.2)
