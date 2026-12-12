@@ -66,6 +66,8 @@ async def test_option_off_builds_nothing(
     coordinator = entry.runtime_data
     assert coordinator.price_store is None
     assert coordinator.price_service is None
+    # async_start ran with the option off: no refresh timer was armed
+    assert coordinator._own_price_unsub is None
     assert PRICE_STORAGE_KEY.format(entry_id=entry.entry_id) not in hass_storage
 
 

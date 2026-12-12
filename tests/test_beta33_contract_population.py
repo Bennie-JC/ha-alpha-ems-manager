@@ -45,6 +45,9 @@ _ALLOWED_ALWAYS_NULL: dict[str, str] = {
     "required_headroom_kwh": "null means unconstrained, never zero",
     "max_end_energy_kwh": "same constraint as required_headroom_kwh",
     "headroom_until": "same constraint as required_headroom_kwh",
+    # The LP plans no compelled (mandatory) purchase: that was a DP-only split of
+    # a charge into a compelled and an economic part.
+    "compelled_kwh": "the LP publishes no compelled purchase",
 }
 
 #: Fields whose whole purpose is to be present, checked by name as well as by the
