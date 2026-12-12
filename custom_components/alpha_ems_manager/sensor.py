@@ -793,7 +793,12 @@ def _dynamic_reserve_value(coordinator: AlphaEmsCoordinator) -> float | None:
     plan = _plan(coordinator)
     if plan is None or plan.reserve_projection is None:
         return None
-    return _round(plan.reserve_projection.required_now_dc_kwh, BATTERY_KWH_PRECISION)
+    projection = plan.reserve_projection
+    required = projection.required_now_dc_kwh
+    if required is not None:
+        # Never above the pack: the unclamped need is the raw attribute (#533).
+        required = min(required, projection.ceiling_energy_kwh)
+    return _round(required, BATTERY_KWH_PRECISION)
 
 
 def _economic_outcome(coordinator: AlphaEmsCoordinator) -> EconomicOutcome | None:
@@ -1816,6 +1821,7 @@ def _dynamic_reserve_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, A
         return {"basis": RESERVE_BASIS}
     projection = plan.reserve_projection
     required = projection.required_now_dc_kwh
+    raw_percent = projection.required_now_soc_percent
     same = (
         None
         if plan.reserve_same_interval_only is None
@@ -1823,8 +1829,11 @@ def _dynamic_reserve_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, A
     )
     return {
         "required_reserve_soc_percent": _round(
-            projection.required_now_soc_percent, BATTERY_SOC_PRECISION
+            None if raw_percent is None else min(raw_percent, 100.0),
+            BATTERY_SOC_PRECISION,
         ),
+        "required_reserve_raw_kwh": _round(required, BATTERY_KWH_PRECISION),
+        "required_reserve_raw_percent": _round(raw_percent, BATTERY_SOC_PRECISION),
         "configured_min_soc_percent": plan.reserve.configured_min_soc_percent,
         "reserve_shortfall_kwh": shortfall(projection, plan.state)[
             "reserve_shortfall_kwh"
