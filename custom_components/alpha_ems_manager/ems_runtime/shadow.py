@@ -15,7 +15,7 @@ from ..const import (
     DOMAIN,
     STEERING_EMS_LP,
 )
-from ..economic import execution_revision
+from ..economic_snapshot import execution_revision
 from ..ems_runner import apply_strategy
 
 _LOGGER = logging.getLogger(__name__)

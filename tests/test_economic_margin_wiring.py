@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from custom_components.alpha_ems_manager import coordinator as coordinator_module
 from custom_components.alpha_ems_manager.battery import build_limits
-from custom_components.alpha_ems_manager.economic import IntervalPrice
+from custom_components.alpha_ems_manager.economic_snapshot import IntervalPrice
 from custom_components.alpha_ems_manager.simulation import IntervalDemand
 
 CAPACITY_KWH = 22.0

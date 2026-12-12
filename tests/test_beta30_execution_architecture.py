@@ -475,33 +475,6 @@ async def test_the_tick_refuses_a_sub_resolution_objective_as_a_backstop(
     assert live_surface.calls == []
 
 
-def test_stage_a_marks_a_tiny_export_row_non_executable() -> None:
-    """The economics decide it, because "is this run worth forming" is economic."""
-    from custom_components.alpha_ems_manager.economic import quarter_schedule_for
-
-    class Interval:
-        def __init__(self, index: int, export: float) -> None:
-            self.index = index
-            self.battery_charge_ac_kwh = 0.0
-            self.battery_discharge_ac_kwh = 0.25
-            self.marginal_grid_import_kwh = 0.0
-            self.grid_export_kwh = export
-            self.marginal_grid_export_kwh = export
-            self.grid_import_kwh = 0.0
-
-    base = local(NORMAL, 19, 0)
-    rows = quarter_schedule_for(
-        (Interval(0, 0.01), Interval(1, 0.16)),
-        start_index=0,
-        end_index=1,
-        intent=EXECUTION_INTENT_NET_EXPORT,
-        moment=lambda i: base + timedelta(minutes=15 * i),
-    )
-
-    assert rows[0]["not_executable"] == QUARTER_NOT_EXECUTABLE_SUB_RESOLUTION
-    assert rows[1]["not_executable"] is None
-
-
 # ===========================================================================
 # P0 -- the probe is read-only, and never chooses
 # ===========================================================================

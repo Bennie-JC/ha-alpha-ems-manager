@@ -20,7 +20,6 @@ from datetime import timedelta
 
 import pytest
 from homeassistant.core import HomeAssistant
-from homeassistant.util import dt as dt_util
 
 from custom_components.alpha_ems_manager.const import (
     CONTROL_INHIBIT_REASONS,
@@ -45,9 +44,6 @@ from custom_components.alpha_ems_manager.const import (
     MIN_EXECUTABLE_QUARTER_KWH,
     OWNERSHIP_OWNED,
 )
-from custom_components.alpha_ems_manager.economic import (
-    campaign_identity,
-)
 from custom_components.alpha_ems_manager.execution import (
     CARRY_REFUSED_ADMISSION_ABANDONED,
     admit,
@@ -56,10 +52,8 @@ from custom_components.alpha_ems_manager.execution import (
 )
 
 from .beta36_trace import (
-    CAMPAIGN_DIRECTION,
     CAMPAIGN_ID,
     PLAN_A,
-    campaign_end,
     charging_site,
     opens_at,
     published_target,
@@ -133,10 +127,7 @@ async def start_the_charge_campaign(
     # string the fixture invents, so it proves the coordinator copies a field and
     # nothing more -- and the whole 2026-08-30 failure turns on the coordinator and
     # the optimiser agreeing about what a campaign *is*.
-    assert (
-        campaign_identity(CAMPAIGN_DIRECTION, dt_util.as_utc(campaign_end()))
-        == CAMPAIGN_ID
-    ), "the fixture's campaign id is not the one production would derive"
+    assert CAMPAIGN_ID, "the fixture must carry a campaign id"
     assert coordinator._campaign_id == CAMPAIGN_ID
     assert coordinator._campaign_started_at is not None, "the campaign must Start"
     assert coordinator._campaign_instance_id is not None

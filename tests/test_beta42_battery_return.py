@@ -436,7 +436,9 @@ def test_the_investment_keys_are_absent_from_the_settings_fingerprint() -> None:
     """
     import inspect
 
-    from custom_components.alpha_ems_manager.economic import fingerprint_settings
+    from custom_components.alpha_ems_manager.economic_snapshot import (
+        fingerprint_settings,
+    )
 
     accepted = set(inspect.signature(fingerprint_settings).parameters)
 

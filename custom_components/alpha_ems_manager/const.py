@@ -2262,7 +2262,6 @@ ECONOMIC_ACTION_CHARGE: Final = "charge"
 ECONOMIC_ACTION_DISCHARGE: Final = "discharge"
 ECONOMIC_ACTION_EXPORT: Final = "export"
 ECONOMIC_ACTION_CURTAIL: Final = "curtail_pv"
-ECONOMIC_ACTION_SAFETY_BUY: Final = "safety_buy"
 #: **One charge run with both a compulsory and a discretionary component.**
 #: beta.39.
 #:
@@ -2316,7 +2315,6 @@ ECONOMIC_ACTION_OPTIONS: Final = (
 #: reason space in this project.
 ECONOMIC_REASON_CHEAP_WINDOW: Final = "cheap_window"
 ECONOMIC_REASON_EXPENSIVE_WINDOW: Final = "expensive_window"
-ECONOMIC_REASON_SAFETY_BUY: Final = "safety_buy"
 ECONOMIC_REASON_MAKE_HEADROOM: Final = "make_headroom"
 ECONOMIC_REASON_NEGATIVE_EXPORT: Final = "negative_export"
 ECONOMIC_REASON_RESERVE_RECOVERY: Final = "reserve_recovery"
@@ -3121,7 +3119,6 @@ DAY_SPLIT_BASIS_INTERVAL_IDLE: Final = "per_interval_idle_counterfactual"
 #: Safety-Buy classification -- never from a comparison of two prices, and never read
 #: by any decision path.
 REASON_CODE_NO_MATERIAL_ACTION: Final = "no_material_economic_action"
-REASON_CODE_PHYSICAL_SAFETY_BUY: Final = "physical_safety_buy"
 REASON_CODE_RETAINED_ABOVE_EXPORT: Final = "retained_value_above_export_now"
 REASON_CODE_EXPORT_NOW_DOMINATES: Final = "export_now_has_highest_marginal_value"
 REASON_CODE_CHEAP_CHARGE_HELPS: Final = "cheap_charge_improves_future_value"
@@ -3134,7 +3131,6 @@ REASON_CODE_VALUE_UNDEFINED: Final = "value_undefined_at_this_state"
 REASON_CODE_AWAITING_PLANNED_ACTION: Final = "awaiting_planned_action"
 REASON_CODES: Final = (
     REASON_CODE_NO_MATERIAL_ACTION,
-    REASON_CODE_PHYSICAL_SAFETY_BUY,
     REASON_CODE_RETAINED_ABOVE_EXPORT,
     REASON_CODE_EXPORT_NOW_DOMINATES,
     REASON_CODE_CHEAP_CHARGE_HELPS,

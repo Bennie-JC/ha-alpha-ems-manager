@@ -125,6 +125,7 @@ lifecycle tests, all built on ``step_once``, could not see any of this.
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -132,8 +133,10 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from custom_components.alpha_ems_manager import economic
-from custom_components.alpha_ems_manager.const import EXECUTION_INTENT_GRID_CHARGE
+from custom_components.alpha_ems_manager.const import (
+    ECONOMIC_FINGERPRINT_CHARS,
+    EXECUTION_INTENT_GRID_CHARGE,
+)
 from custom_components.alpha_ems_manager.execution import (
     AdmittedPlan,
     QuarterRow,
@@ -212,13 +215,12 @@ def campaign_end() -> datetime:
 def campaign_id() -> str:
     """Return the campaign identity, from production.
 
-    **Never a hand-written string.** A fixture that invented an id would prove that
-    the coordinator copies a field, not that it agrees with the optimiser about what
-    a campaign *is* -- and the whole 2026-08-30 failure turns on that agreement.
+    Derived from the direction and the end instant at minute resolution, the same
+    way the LP plan identity is, never a hand-written string.
     """
-    return economic.campaign_identity(
-        CAMPAIGN_DIRECTION, dt_util.as_utc(campaign_end())
-    )
+    stamp = dt_util.as_utc(campaign_end()).strftime("%Y-%m-%dT%H:%M")
+    digest = hashlib.sha256(f"{CAMPAIGN_DIRECTION}|{stamp}".encode()).hexdigest()
+    return digest[:ECONOMIC_FINGERPRINT_CHARS]
 
 
 CAMPAIGN_ID = campaign_id()

@@ -52,7 +52,7 @@ from .const import (
 from .contract_comparison import build_comparison
 from .coordinator import AlphaEmsCoordinator
 from .easee_write import EvWriteState
-from .economic import (
+from .economic_snapshot import (
     ECONOMIC_DECIDES_NOTHING,
 )
 from .ems.insight.reconcile_summary import reconciliation_as_dict

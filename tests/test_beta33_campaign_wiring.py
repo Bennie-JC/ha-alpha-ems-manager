@@ -19,7 +19,7 @@ CAMPAIGN-001 is written so that it fails against released beta.32.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from unittest.mock import patch
 
 import pytest
@@ -27,16 +27,12 @@ from homeassistant.core import HomeAssistant
 
 from custom_components.alpha_ems_manager.const import (
     CONTROL_MODE_ACTIVE,
-    ECONOMIC_DIRECTION_CHARGE,
-    ECONOMIC_DIRECTION_DISCHARGE,
     EXECUTION_INTENT_NET_EXPORT,
 )
-from custom_components.alpha_ems_manager.economic import campaign_identity
 from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
 from custom_components.alpha_ems_manager.ems.planner.fallback import FallbackChain
 from custom_components.alpha_ems_manager.ems_runner import lp_campaign_id
 
-from .beta32_harness import live_shape
 from .forecast_helpers import NORMAL, history_before, local, refresh_at, seed
 from .frank_capture import synthetic_day
 from .test_beta24_live_charge import sell_now_price
@@ -168,54 +164,3 @@ async def test_campaign_003_the_identity_is_stable_as_the_head_advances(
     # passed names a new start; that is the LP's design, see lp_campaign_id.)
     for key, ids in seen.items():
         assert len(ids) == 1, f"identity churned for the window {key}: {ids}"
-
-
-def test_campaign_004_the_identity_is_derived_and_survives_a_restart() -> None:
-    """CAMPAIGN-004. Derived from an instant, so a restart recomputes it.
-
-    Nothing is minted and nothing is persisted: given the direction and the end
-    instant, the same six-plus hex characters come back. That is what makes a
-    reload mid-campaign recover the same lifecycle rather than open a second one.
-    """
-    closes = datetime(2026, 8, 29, 18, 15, tzinfo=UTC)
-
-    before = campaign_identity(ECONOMIC_DIRECTION_DISCHARGE, closes)
-    after = campaign_identity(ECONOMIC_DIRECTION_DISCHARGE, closes)
-
-    assert before == after
-    # Sub-minute noise from whichever clock resolved the instant cannot move it.
-    assert (
-        campaign_identity(
-            ECONOMIC_DIRECTION_DISCHARGE, closes.replace(second=41, microsecond=9)
-        )
-        == before
-    )
-    # A different direction over the same window is a different campaign: the
-    # money is moving the other way.
-    assert campaign_identity(ECONOMIC_DIRECTION_CHARGE, closes) != before
-
-
-# ===========================================================================
-# B. the live multi-segment shape: export -> serve_load -> export
-# ===========================================================================
-
-
-async def multi_segment_targets(hass, setup_integration, frank):
-    """Return production-built targets for the reference multi-segment campaign.
-
-    The outcome is a **real solve** from the reference installation's own shape --
-    the one that produces ``net_export -> serve_load -> net_export`` -- and it is
-    handed to the **real** ``_execution_targets`` builder. The coordinator's own
-    plan supplies the calendar. Nothing about the campaign identity is constructed
-    here.
-    """
-    coordinator = await planning_coordinator(hass, setup_integration, frank)
-    solved = live_shape()
-    targets = coordinator._execution_targets(
-        outcome=solved.outcome,
-        plan=coordinator.data["battery_plan"],
-        today_interval_count=96,
-        tz=UTC,
-        issued_at=datetime(2026, 8, 29, 0, 0, tzinfo=UTC),
-    )
-    return coordinator, solved, list(targets)

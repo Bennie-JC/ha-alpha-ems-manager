@@ -23,7 +23,7 @@ from custom_components.alpha_ems_manager.const import (
     STEERING_EMS_LP,
 )
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
-from custom_components.alpha_ems_manager.economic import execution_revision
+from custom_components.alpha_ems_manager.economic_snapshot import execution_revision
 from custom_components.alpha_ems_manager.ems.optimizer.result import (
     PlanResult,
     StepPlan,

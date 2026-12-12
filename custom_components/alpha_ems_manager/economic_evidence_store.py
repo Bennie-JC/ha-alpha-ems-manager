@@ -11,10 +11,7 @@ from datetime import date, datetime, tzinfo
 from typing import Any
 
 from .const import BATTERY_MAX_SOC_PERCENT
-from .economic import (
-    build_economic_snapshot,
-    fingerprint_settings,
-)
+from .economic_snapshot import build_economic_snapshot, fingerprint_settings
 from .reserve import fingerprint_battery_config
 
 _LOGGER = logging.getLogger(__name__)
