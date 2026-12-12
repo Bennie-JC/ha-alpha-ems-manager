@@ -65,6 +65,7 @@ sensor.py::AlphaEmsSensor._file_activity::async_fire event logbook entry only; i
 services.py::async_unregister_services::async_remove storage unregisters our own two services (hass.services.async_remove) with the last entry; no store or actuator effect
 solcast_source.py::read_facts::async_call service read-only query action with return_response; no state change
 solcast_source.py::read_forecast::async_call service read-only query action with return_response; no state change
+storage_migration.py::_async_save_marker::async_save storage writes the migration marker document; passive, no caller at runtime
 storage.py::LearningStore.async_remove::async_remove storage method sharing the name; deletes our own store on entry removal
 storage.py::LearningStore.async_save_now::async_save storage immediate write of our own learning store
 storage.py::LearningStore.schedule_save::async_delay_save storage delayed write of our own learning store
@@ -72,7 +73,7 @@ weather_source.py::_get_forecasts::async_call service read-only query action wit
 -->
 
 `ems/`, `ems_runtime/` and `ems_runner.py` have no `service` site. A `Store` import is allowed
-only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`, `ems_flow_store.py`, `ems_price_store.py`, `ems_quarter_store.py` and `ems_runtime_store.py`.
+only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`, `ems_flow_store.py`, `ems_price_store.py`, `ems_quarter_store.py`, `ems_runtime_store.py` and `storage_migration.py`.
 
 ## 2. Default-off flags
 
