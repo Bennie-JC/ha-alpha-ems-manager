@@ -127,7 +127,6 @@
    "tests/test_beta38_ledger.py",
    "tests/test_beta38_opened_row_authority.py",
    "tests/test_beta42_day_finalisation.py",
-   "tests/test_beta44_arm_plan.py",
    "tests/test_beta45_announcement.py",
    "tests/test_beta50_measurement_holes.py",
    "tests/test_beta54_campaign_delivery.py",
