@@ -1240,6 +1240,12 @@ CONF_CONTROL_EXPORT_MARGIN_PERCENT: Final = "control_export_margin_percent"
 #: implies the other.
 CONF_CONTROL_EXECUTION_ENABLED: Final = "control_execution_enabled"
 
+#: Dry run, default off. When on, the whole control path runs but the single send
+#: site logs the command list and counts it instead of writing. Unlike the shadow
+#: mode it stops only at the send, so it shows what active mode would have written.
+CONF_DRY_RUN: Final = "dry_run"
+DEFAULT_DRY_RUN: Final = False
+
 #: The Stage-B control horizon, in minutes. **Internal since beta.33.**
 #:
 #: It was a user setting through beta.32, shown as "Command duration" -- and it

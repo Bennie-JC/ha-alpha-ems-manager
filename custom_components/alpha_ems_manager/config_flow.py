@@ -74,6 +74,7 @@ from .const import (
     CONF_DAILY_HOUSE_LOAD_ENTITY,
     CONF_DEVICE_POWER_ENTITIES,
     CONF_DEVICE_ROLES,
+    CONF_DRY_RUN,
     CONF_ENERGY_PREFILL_SOURCES,
     CONF_ENERGY_TAX_EUR_KWH,
     CONF_ENERGY_TAX_TABLE,
@@ -146,6 +147,7 @@ from .const import (
     DEFAULT_CONTRACT_ID,
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
+    DEFAULT_DRY_RUN,
     DEFAULT_ENERGY_TAX_EUR_KWH,
     DEFAULT_ENERGY_TAX_TABLE,
     DEFAULT_EV_CONTROL_ENABLED,
@@ -382,6 +384,10 @@ def _control_schema(
                         DEFAULT_CONTROL_EXECUTION_ENABLED,
                     )
                 ),
+            ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_DRY_RUN,
+                default=bool(current(CONF_DRY_RUN, DEFAULT_DRY_RUN)),
             ): selector.BooleanSelector(),
             vol.Required(
                 CONF_STEERING,
