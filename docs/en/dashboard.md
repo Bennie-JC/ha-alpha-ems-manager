@@ -78,3 +78,26 @@ series:
       func: max
       duration: 1d
 ```
+
+## Complete dashboard file
+
+[`docs/dashboards/alpha-ems.yaml`](../dashboards/alpha-ems.yaml) is a complete dashboard with
+six views: **Now**, **Plan**, **Financial**, **Learning**, **Diagnostics** and **Plan (core
+cards only)**. Paste it into a dashboard in raw configuration mode. It uses the default
+entity ids of the integration (`sensor.alpha_ems_...`); if you renamed entities, replace the
+ids. A test checks that every entity id in the file exists in the integration.
+
+### Line convention
+
+- **Measured** values are a thick solid line.
+- **Forecast** values are a dashed line.
+- **Planned** values (the battery plan) are a translucent fill.
+
+### Requirements
+
+- Views 1 to 5 use `custom:apexcharts-card` for charts of future data (plan, prices). Install
+  it separately, for example through HACS.
+- View 6 uses core cards only, so it works without any custom card.
+- The apexcharts options in the file have not been verified against a specific card version,
+  and the dashboard has not been tested in a running Home Assistant. If a chart does not
+  render, check the card's own documentation.
