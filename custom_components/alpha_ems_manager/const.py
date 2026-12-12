@@ -5537,6 +5537,7 @@ OWNER_RETURN_MAX_ATTEMPTS: Final = 5
 #: Admin services that take over / release the battery owner model.
 SERVICE_TAKE_OVER: Final = "take_over"
 SERVICE_RELEASE: Final = "release"
+SERVICE_COMPARE_CONTRACTS: Final = "compare_contracts"
 ATTR_DURATION: Final = "duration"
 ATTR_ENTRY_ID: Final = "entry_id"
 

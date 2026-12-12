@@ -1,0 +1,111 @@
+"""Glue between the coordinator's data and the pure contract comparison report.
+
+Read-only: it uses what the integration already holds (the supplier choice, the
+user terms, the measured quarter flows of the learning store and the in-memory
+market price history). It writes nothing, fetches nothing and logs no user data.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import Any
+
+from .ems.comparison.report import build_report, empty_report
+from .ems.comparison.sensitivity import ContractCase
+from .ems.tariffs.registry import Registry
+from .ems.tariffs.terms import UserTerms, resolve
+from .storage import interval_start_utc
+
+DAYS_PER_YEAR = 365.0
+
+
+def comparison_inputs(coordinator: Any) -> dict[str, Any] | None:
+    """Return the quarters that have a measured import, export and market price.
+
+    The market price comes from the in-memory price history (UTC quarter
+    starts), the flows from the learning store's day records. Quarters missing
+    any of the three are skipped. The flows are the household's measured grid
+    flows and are the same for every contract: no per-contract re-dispatch
+    runs here. Returns ``None`` when no quarter qualifies.
+    """
+    prices = getattr(coordinator, "price_history", None) or {}
+    days = getattr(getattr(coordinator, "store", None), "days", None) or {}
+    market: list[float] = []
+    imports: list[float] = []
+    exports: list[float] = []
+    years: list[int] = []
+    used_days = 0
+    for day, record in sorted(days.items()):
+        before = len(market)
+        for idx, (imp, exp) in enumerate(
+            zip(record.grid_import, record.grid_export, strict=False)
+        ):
+            if imp is None or exp is None:
+                continue
+            price = prices.get(interval_start_utc(day, idx, record.tz))
+            if price is None:
+                continue
+            market.append(price)
+            imports.append(imp)
+            exports.append(exp)
+            years.append(day.year)
+        if len(market) > before:
+            used_days += 1
+    if not market:
+        return None
+    # Scale the sampled quarters to one year; the simulator prices a year.
+    scale = DAYS_PER_YEAR * 96 / len(market)
+    return {
+        "market": market,
+        "years": years,
+        "imports": [v * scale for v in imports],
+        "exports": [v * scale for v in exports],
+        "days": used_days,
+    }
+
+
+def build_comparison(
+    coordinator: Any, registry: Registry, local_date: date
+) -> dict[str, Any]:
+    """Return the report dict, or an empty report with the reason."""
+    config = coordinator.config
+    supplier, contract = config.supplier_id, config.contract_id
+    if not supplier or not contract:
+        return empty_report(local_date, "no_supplier_selected")
+    try:
+        terms = UserTerms.from_dict(config.user_terms or {})
+    except ValueError:
+        return empty_report(local_date, "terms_invalid")
+    resolution = resolve(registry, terms, supplier, contract, local_date)
+    if resolution.profile is None:
+        return empty_report(local_date, "own_profile_unavailable")
+    try:
+        inputs = comparison_inputs(coordinator)
+    except (AttributeError, TypeError, ValueError):
+        return empty_report(local_date, "invalid_inputs")
+    if inputs is None:
+        return empty_report(local_date, "no_flow_data")
+    imp, exp = inputs["imports"], inputs["exports"]
+    own = f"{supplier}/{contract}"
+    cases = {own: ContractCase(resolution.profile, imp, exp)}
+    for profile in registry.profiles:
+        name = f"{profile.supplier_id}/{profile.contract_id}"
+        if name == own or not (
+            profile.valid_from <= local_date
+            and (profile.valid_to is None or local_date < profile.valid_to)
+        ):
+            continue
+        cases[name] = ContractCase(profile, imp, exp)
+    out = build_report(
+        cases,
+        own=own,
+        local_date=local_date,
+        market=inputs["market"],
+        years=inputs["years"],
+        confirmed_conditions=terms.confirmed_conditions,
+    )
+    out["basis"] = {
+        "days": inputs["days"],
+        "flows": "measured household grid flows, scaled to one year",
+    }
+    return out
