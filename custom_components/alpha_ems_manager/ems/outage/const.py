@@ -30,6 +30,9 @@ CONF_OUTAGE_SOLAR_CREDIT: Final = "outage_solar_credit"
 CONF_OUTAGE_PROTECTED_EXTRA: Final = "outage_protected_extra"
 CONF_OUTAGE_NETWORK_ALLOW_LIST: Final = "outage_network_allow_list"
 CONF_OUTAGE_VITAL_DEVICES: Final = "outage_vital_devices"
+CONF_OUTAGE_AREAS: Final = "outage_areas"
+CONF_OUTAGE_DEVICES: Final = "outage_devices"
+CONF_OUTAGE_ENTITIES: Final = "outage_entities"
 
 # --- Modes -----------------------------------------------------------------
 OUTAGE_MODE_NORMAL: Final = "normal"

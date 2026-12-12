@@ -70,6 +70,7 @@ EXPECTED_OPTIONS_MENU = (
     "ev",
     "energy",
     "emergency",
+    "outage",
 )
 
 EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
@@ -91,6 +92,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "emergency_target_storm",
         "emergency_target_announced",
     ],
+    "outage": ["outage_areas", "outage_devices", "outage_entities"],
     "sources": [
         "house_load_entity",
         "daily_house_load_entity",
