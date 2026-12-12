@@ -13,6 +13,8 @@ from pathlib import Path
 import pytest
 
 from custom_components.alpha_ems_manager.ems.tariffs.registry import (
+    BUNDLED_PATH,
+    load_bundled,
     load_registry,
     profile_at,
 )
@@ -114,3 +116,62 @@ def test_module_imports_nothing_from_homeassistant():
     )
     subprocess.run([sys.executable, "-I", "-c", code, str(path)], check=True)
     assert "homeassistant" not in path.read_text(encoding="utf-8")
+
+
+# --- bundled data -----------------------------------------------------------
+
+
+def test_bundled_file_is_present_in_the_package():
+    assert BUNDLED_PATH.is_file()
+    assert BUNDLED_PATH.parent.name == "data"
+    assert BUNDLED_PATH.parent.parent.name == "tariffs"
+
+
+def test_bundled_loads_with_source_and_date_on_every_profile():
+    reg = load_bundled()
+    assert {p.supplier_id for p in reg.profiles} == {"frank-energie", "zonneplan"}
+    for profile in reg.profiles:
+        assert profile.source.url.startswith("https://")
+        assert profile.source.retrieved_at >= date(2026, 12, 11)
+        assert profile.components
+
+
+def test_bundled_confirmed_only_with_official_site_source():
+    official = ("frankenergie.nl", "zonneplan.nl")
+    for profile in load_bundled().profiles:
+        if any(c.confirmed for c in profile.components):
+            assert any(host in profile.source.url for host in official)
+
+
+@pytest.mark.parametrize(
+    "supplier",
+    ["frank-energie", "zonneplan"],
+)
+def test_bundled_profile_at_both_sides_of_2027(supplier):
+    reg = load_bundled()
+    before = profile_at(reg, supplier, "dynamic", date(2026, 12, 31))
+    after = profile_at(reg, supplier, "dynamic", date(2027, 1, 1))
+    assert before is not None
+    assert after is not None
+    assert before.valid_to == date(2027, 1, 1)
+    assert after.valid_from == date(2027, 1, 1)
+    assert before is not after
+
+
+def test_bundled_zonneplan_values_are_feed_in_only():
+    reg = load_bundled()
+    profile = profile_at(reg, "zonneplan", "dynamic", date(2026, 12, 12))
+    kinds = {c.kind: c for c in profile.components}
+    assert kinds["feed_in_fee_per_kwh"].value == 0.02
+    assert "purchase_markup" not in kinds
+    assert kinds["feed_in_bonus"].condition == "daytime_positive_price"
+
+
+def test_bundled_frank_2027_is_a_lower_bound_and_unconfirmed():
+    reg = load_bundled()
+    profile = profile_at(reg, "frank-energie", "dynamic", date(2027, 6, 1))
+    kinds = {c.kind: c for c in profile.components}
+    assert kinds["feed_in_markup"].value == 0.5
+    assert not kinds["feed_in_markup"].confirmed
+    old = profile_at(reg, "frank-energie", "dynamic", date(2026, 6, 1))
+    assert {c.kind: c for c in old.components}["feed_in_fee_per_kwh"].value == 0.0182
