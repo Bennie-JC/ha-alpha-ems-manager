@@ -454,6 +454,8 @@ async def test_the_entity_set_is_unchanged(
         "sensor.alpha_ems_last_campaign_result",
         "sensor.alpha_ems_learning_confidence",
         "sensor.alpha_ems_learning_days",
+        "sensor.alpha_ems_lp_plan_series",  # #530
+        "sensor.alpha_ems_minimum_soc_forecast",  # #529
         "sensor.alpha_ems_net_return_this_month",
         "sensor.alpha_ems_net_return_today",
         "sensor.alpha_ems_next_action",
