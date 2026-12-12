@@ -151,3 +151,11 @@ def test_later_quarters_follow_the_carried_soc() -> None:
     assert out.steps[1].discharge_ac_kwh == LOAD
     assert out.steps[1].soc_kwh < 5.0 - LOAD
     assert out.end_soc_kwh == out.steps[1].soc_kwh
+
+
+@pytest.mark.parametrize("n", [8, 48, 95])
+def test_short_horizons_round_without_raising(n: int) -> None:
+    plan = _plan([_step(i, imp=LOAD + 0.05, charge=0.05, soc=5.05) for i in range(n)])
+    out, reasons = round_to_hold(plan, CAP, _problem(n))
+    assert len(out.steps) == n
+    assert list(reasons) == list(range(n))
