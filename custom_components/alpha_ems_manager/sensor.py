@@ -87,6 +87,7 @@ from .activity import (
     next_activity,
 )
 from .const import (
+    ACCOUNTING_BASIS_LP,
     BATTERY_ACTION_OPTIONS,
     BATTERY_KW_PRECISION,
     BATTERY_KWH_PRECISION,
@@ -125,6 +126,7 @@ from .const import (
     LEDGER_BASIS_UNCLASSIFIED,
     LIFECYCLE_KIND_CREATED,
     LIFECYCLE_KIND_STARTED,
+    LP_NO_LOAD_SHIFTING_REASON,
     MAX_UPCOMING_CAMPAIGNS_PUBLISHED,
     NAME,
     NG_ACTION_OPTIONS,
@@ -270,16 +272,23 @@ def _ng_net_return_attributes(
 ) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
     def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         snapshot = _insight(coordinator)
-        net = None if snapshot is None else getattr(snapshot, field, None)
-        if net is None:
+        if snapshot is None:
             return {}
-        return {
-            "import_saving_eur": net.import_saving_eur,
-            "export_gain_eur": net.export_gain_eur,
-            "wear_eur": net.wear_eur,
-            "soc_adjust_eur": net.soc_adjust_eur,
-            "total_eur": net.total_eur,
-        }
+        incomplete = getattr(snapshot, f"incomplete_minutes_{field[4:]}", 0.0)
+        attrs: dict[str, Any] = {"incomplete_minutes": float(incomplete or 0.0)}
+        soc = getattr(snapshot, f"soc_revaluation_{field[4:]}_eur", None)
+        if soc is not None:
+            attrs["soc_revaluation_eur"] = soc
+        net = getattr(snapshot, field, None)
+        if net is not None:
+            attrs |= {
+                "import_saving_eur": net.import_saving_eur,
+                "export_gain_eur": net.export_gain_eur,
+                "wear_eur": net.wear_eur,
+                "soc_adjust_eur": net.soc_adjust_eur,
+                "total_eur": net.total_eur,
+            }
+        return attrs
 
     return attributes
 
@@ -335,13 +344,16 @@ def _ng_cycles_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
 
 
 def _ng_last_reset(monthly: bool) -> Callable[[AlphaEmsCoordinator], datetime | None]:
-    """Local midnight of today or of the first of the month (HA time zone)."""
+    """Local midnight of today or of the first of the month.
+
+    Read from the insight snapshot, where it is set in the same cycle as the
+    value; never derived from the clock at read time.
+    """
+    field = "net_month_reset" if monthly else "net_today_reset"
 
     def last_reset(coordinator: AlphaEmsCoordinator) -> datetime | None:
-        if _insight(coordinator) is None:
-            return None
-        now = dt_util.now()
-        return dt_util.start_of_local_day(now.replace(day=1) if monthly else now)
+        snapshot = _insight(coordinator)
+        return None if snapshot is None else getattr(snapshot, field, None)
 
     return last_reset
 
@@ -2194,7 +2206,11 @@ def _economic_value_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
     payload = _economic_value_payload(coordinator)
     if not payload:
         return {}
-    attributes: dict[str, Any] = {"basis": _ECONOMIC_VALUE_BASIS}
+    lp_ledger = coordinator.lp_plan_view() is not None
+    attributes: dict[str, Any] = {
+        "basis": ACCOUNTING_BASIS_LP if lp_ledger else _ECONOMIC_VALUE_BASIS,
+        "plan_source": PLAN_SOURCE_LP if lp_ledger else PLAN_SOURCE_DP,
+    }
     if not payload.get("available"):
         attributes["unavailable_reason"] = payload.get("unavailable_reason")
         return attributes
@@ -2236,6 +2252,27 @@ def _economic_value_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
         # reconstructed price is a different kind of number from a settled
         # invoice, and the distinction has to be readable where the figure is.
         payload["metered_export_rule"] = accounting.get("metered_export_rule")
+
+    if lp_ledger:
+        # Under the LP view the four realised figures come from the LP accounting
+        # (``insight.net_today``, what ``ng_net_return_today`` shows), not from the
+        # DP-derived block. Mapping; ``None`` stays ``None``, never 0.0:
+        #   realised_export_value_eur           <- export_gain_eur
+        #   realised_self_consumption_value_eur <- import_saving_eur
+        #   realised_energy_value_eur           <- realized_eur (the net-return
+        #                                          total, without SoC revaluation)
+        #   realised_load_shifting_value_eur    <- None (no split in the LP basis)
+        net = getattr(_insight(coordinator), "net_today", None)
+        for name, field in (
+            ("realised_export_value_eur", "export_gain_eur"),
+            ("realised_self_consumption_value_eur", "import_saving_eur"),
+            ("realised_energy_value_eur", "realized_eur"),
+        ):
+            payload[name] = _round(
+                None if net is None else getattr(net, field), ECONOMIC_EUR_PRECISION
+            )
+        payload["realised_load_shifting_value_eur"] = None
+        payload["decomposition_unavailable_reason"] = LP_NO_LOAD_SHIFTING_REASON
 
     for name in _ECONOMIC_VALUE_FLAT:
         if name in payload:

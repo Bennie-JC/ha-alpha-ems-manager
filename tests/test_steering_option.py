@@ -24,9 +24,7 @@ from .test_config_flow import open_options
 
 
 def test_values_match_the_option_list() -> None:
-    assert tuple(s.value for s in Steering if s is not Steering.LEGACY_DP) == (
-        STEERING_OPTIONS
-    )
+    assert tuple(s.value for s in Steering) == STEERING_OPTIONS
     assert "legacy_dp" not in STEERING_OPTIONS
     assert Steering.EMS_LP.value == DEFAULT_STEERING
 

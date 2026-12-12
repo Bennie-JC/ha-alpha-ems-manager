@@ -102,10 +102,10 @@ def test_successful_lp_run_gives_lp_and_matches_build_snapshot():
     assert insight.solve_time_ms == out.solve_ms
 
 
-def test_no_solver_falls_back_to_dp_with_reason():
+def test_no_solver_falls_back_to_native_with_reason():
     coord = _live_coordinator("ems_lp", solver_available=False)
     _cycle(coord)
-    assert coord.insight.active_strategy == "dp"
+    assert coord.insight.active_strategy == "native"
     assert coord.insight.fallback_reason == "no_solver"
 
 
@@ -116,10 +116,10 @@ def test_alphaess_own_choice_gives_native():
     assert coord.insight.fallback_reason == "steering_own"
 
 
-def test_legacy_steering_reports_dp():
-    coord = _live_coordinator("legacy_dp")
+def test_lp_failure_never_reports_dp():
+    coord = _live_coordinator("ems_lp", solver_available=False)
     _cycle(coord)
-    assert coord.insight.active_strategy == "dp"
+    assert coord.insight.active_strategy != "dp"
 
 
 def test_raising_runner_keeps_plan_fields_and_updates_strategy():
@@ -135,11 +135,11 @@ def test_raising_runner_keeps_plan_fields_and_updates_strategy():
     targets = asyncio.run(
         live_targets(coord, LEGACY, NOW + timedelta(minutes=15), _view())
     )
-    assert targets == LEGACY
+    assert targets == ()
     after = coord.insight
     assert after.plan_net_cost_eur == before.plan_net_cost_eur
     assert after.plan_horizon_end == before.plan_horizon_end
-    assert after.active_strategy == "dp"
+    assert after.active_strategy == "native"
     assert after.fallback_reason == "runner_error"
 
 
@@ -152,7 +152,7 @@ def test_runner_error_before_any_plan_does_not_crash():
     coord.ems_shadow = SimpleNamespace(async_run=broken)
     _cycle(coord)
     assert coord.insight.plan_net_cost_eur is None
-    assert coord.insight.active_strategy == "dp"
+    assert coord.insight.active_strategy == "native"
 
 
 def test_unreadable_flows_leave_totals_unknown_without_crashing():
@@ -186,10 +186,10 @@ def _step(acc, now, flows):
     return acc.add(now, flows, 5.0, (0.30, 0.05), TZ, 0.0)
 
 
-def test_first_sample_has_zero_totals_and_pv_saving_is_counted():
+def test_first_sample_is_unknown_and_pv_saving_is_counted():
     acc = ems_runner.NetReturnAccumulator()
     t = datetime(2027, 1, 5, 10, 0, tzinfo=TZ)
-    assert _step(acc, t, _flows()) == (0.0, 0.0)
+    assert _step(acc, t, _flows()) == (None, None)
     # 1 kW load fully covered by the battery for 15 min: saves 0.25 kWh * 0.30.
     today, month = _step(acc, t + timedelta(minutes=15), _flows(0.0, 1000.0))
     assert today == month
@@ -273,9 +273,65 @@ def test_long_gap_and_missing_values_are_not_integrated():
     t = datetime(2027, 1, 5, 10, 0, tzinfo=TZ)
     _step(acc, t, _flows())
     gap = _step(acc, t + timedelta(hours=3), _flows(0.0, 1000.0))
-    assert gap == (0.0, 0.0)
+    assert gap == (None, None)  # no data: unknown, not 0.0
     missing = _step(acc, t + timedelta(hours=3, minutes=15), PowerFlows())
-    assert missing == (0.0, 0.0)
+    assert missing == (None, None)
+    # 3 h gap plus the 15 min with a missing value are recorded, not skipped.
+    assert acc.incomplete_minutes(t + timedelta(hours=3, minutes=15), TZ) == (
+        195.0,
+        195.0,
+    )
+    assert len(acc._flows) == 0
+
+
+def test_refresh_across_a_quarter_boundary_is_split_and_priced_per_quarter():
+    acc = ems_runner.NetReturnAccumulator()
+    t0 = datetime(2027, 1, 5, 10, 7, tzinfo=TZ)
+    t1 = datetime(2027, 1, 5, 10, 22, tzinfo=TZ)
+    prices = {
+        datetime(2027, 1, 5, 10, 0, tzinfo=TZ): (0.30, 0.10),
+        datetime(2027, 1, 5, 10, 15, tzinfo=TZ): (0.40, 0.20),
+    }
+    acc.add(t0, _flows(), 5.0, (0.30, 0.10), TZ, 0.0, prices)
+    # 1 kW load fully covered by the battery over 15 min.
+    today, _ = acc.add(t1, _flows(0.0, 1000.0), 5.0, (0.40, 0.20), TZ, 0.0, prices)
+    # 8 min at 0.30 and 7 min at 0.40, 1 kW avoided import.
+    expected = 1.0 * (8 / 60) * 0.30 + 1.0 * (7 / 60) * 0.40
+    assert len(acc._flows) == 2
+    assert abs(today - expected) < 1e-9
+
+
+def test_quarter_price_seen_earlier_is_used_without_an_explicit_mapping():
+    acc = ems_runner.NetReturnAccumulator()
+    t0 = datetime(2027, 1, 5, 10, 7, tzinfo=TZ)
+    first = {datetime(2027, 1, 5, 10, 0, tzinfo=TZ): (0.30, 0.10)}
+    acc.add(t0, _flows(), 5.0, (0.30, 0.10), TZ, 0.0, first)
+    later = {datetime(2027, 1, 5, 10, 15, tzinfo=TZ): (0.40, 0.20)}
+    today, _ = acc.add(
+        t0 + timedelta(minutes=15),
+        _flows(0.0, 1000.0),
+        5.0,
+        (0.40, 0.20),
+        TZ,
+        0.0,
+        later,
+    )
+    expected = (8 / 60) * 0.30 + (7 / 60) * 0.40
+    assert abs(today - expected) < 1e-9
+
+
+def test_incomplete_minutes_split_by_day_and_reset_with_the_month():
+    acc = ems_runner.NetReturnAccumulator()
+    t = datetime(2027, 1, 31, 23, 50, tzinfo=TZ)
+    _step(acc, t, _flows())
+    _step(acc, t + timedelta(minutes=20), PowerFlows())  # 00:10 on 1 Feb
+    now = t + timedelta(minutes=20)
+    assert acc.incomplete_minutes(now, TZ) == (10.0, 10.0)
+    doc = acc.to_dict(now, TZ)
+    assert doc["incomplete_minutes"] == {"2027-02-01": 10.0}  # January is dropped
+    fresh = ems_runner.NetReturnAccumulator()
+    assert fresh.restore(doc, now, TZ)
+    assert fresh.incomplete_minutes(now, TZ) == (10.0, 10.0)
 
 
 def test_unknown_soc_gives_unknown_totals():
@@ -308,3 +364,57 @@ def test_no_warning_when_rules_from_is_set(caplog, monkeypatch):
             _tariff_cfg("2027-01-01"), datetime(2026, 12, 15, tzinfo=TZ), TZ
         )
     assert not caplog.records
+
+
+def test_net_return_total_ignores_the_export_price_but_not_the_soc_revaluation():
+    """Only realized flows move the total; the SoC change is a separate value."""
+
+    def run(export_price: float):
+        acc = ems_runner.NetReturnAccumulator()
+        t = datetime(2027, 1, 5, 10, 0, tzinfo=TZ)
+        acc.add(t, _flows(), 5.0, (0.30, 0.05), TZ, 0.0)
+        # Same flows, but the SoC fell from 5.0 to 4.0 kWh.
+        total = acc.add(
+            t + timedelta(minutes=15),
+            _flows(0.0, 1000.0),
+            4.0,
+            (0.30, export_price),
+            TZ,
+            0.0,
+        )
+        return total, acc.snapshot_fields()
+
+    (low_today, low_month), low = run(0.05)
+    (high_today, high_month), high = run(0.50)
+    assert low_today == high_today and low_month == high_month
+    assert abs(low_today - 0.075) < 1e-9
+    assert low["soc_revaluation_today_eur"] == pytest.approx(-1.0 * 0.05)
+    assert high["soc_revaluation_today_eur"] == pytest.approx(-1.0 * 0.50)
+
+
+def test_period_without_flows_is_unknown_not_zero():
+    acc = ems_runner.NetReturnAccumulator()
+    t = datetime(2027, 1, 5, 10, 0, tzinfo=TZ)
+    assert _step(acc, t, _flows()) == (None, None)
+    assert acc.snapshot_fields()["soc_revaluation_today_eur"] is None
+    # A flow on the 5th; on the 6th there is nothing yet for the day.
+    _step(acc, t + timedelta(minutes=15), _flows(0.0, 1000.0))
+    next_day = datetime(2027, 1, 6, 0, 10, tzinfo=TZ)
+    today, month = _step(acc, next_day, PowerFlows())
+    assert today is None and month is not None
+
+
+def test_reset_moments_change_in_the_same_call_as_the_values():
+    acc = ems_runner.NetReturnAccumulator()
+    t = datetime(2027, 1, 31, 23, 40, tzinfo=TZ)
+    _step(acc, t, _flows())
+    _step(acc, t + timedelta(minutes=5), _flows(0.0, 1000.0))
+    fields = acc.snapshot_fields()
+    assert fields["net_today_reset"] == datetime(2027, 1, 31, tzinfo=TZ)
+    assert fields["net_month_reset"] == datetime(2027, 1, 1, tzinfo=TZ)
+    # The first refresh of 1 February: values and resets move together.
+    today, month = _step(acc, t + timedelta(minutes=25), _flows())
+    fields = acc.snapshot_fields()
+    assert fields["net_today_reset"] == datetime(2027, 2, 1, tzinfo=TZ)
+    assert fields["net_month_reset"] == datetime(2027, 2, 1, tzinfo=TZ)
+    assert today is not None and today == month

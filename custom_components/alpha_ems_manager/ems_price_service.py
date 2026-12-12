@@ -23,6 +23,7 @@ from .const import (
     PRICE_SOURCE_ENTSOE,
     PRICE_SOURCE_NORDPOOL,
 )
+from .ems.prices.endpoints import ENERGYCHARTS_URL, ENTSOE_URL, NORDPOOL_URL
 from .ems.prices.parse_energycharts import parse_energycharts
 from .ems.prices.parse_entsoe import parse_entsoe
 from .ems.prices.parse_nordpool import parse_nordpool
@@ -45,9 +46,6 @@ FAILURE_CAP_S = 3600.0
 MIN_INTERVAL_S: dict[str, float] = {PRICE_SOURCE_ENERGYCHARTS: 35.0}
 DEFAULT_MIN_INTERVAL_S = 35.0
 
-NORDPOOL_URL = "https://dataportal-api.nordpoolgroup.com/api/DayAheadPrices"
-ENERGYCHARTS_URL = "https://api.energy-charts.info/price"
-ENTSOE_URL = "https://web-api.tp.entsoe.eu/api"
 ENTSOE_NL_DOMAIN = "10YNL----------L"
 
 
@@ -159,12 +157,18 @@ class PriceService:
         self._order = tuple(dict.fromkeys(order))
         self._rng = rng
         self._failures = 0
+        self._last_status: RefreshStatus | None = None
         self._last_request: dict[str, datetime] = {}
 
     @property
     def sources(self) -> tuple[str, ...]:
         """The configured source names in order (ENTSO-E only with a token)."""
         return self._order
+
+    @property
+    def last_status(self) -> RefreshStatus | None:
+        """The latest refresh result; ``None`` before the first refresh."""
+        return self._last_status
 
     @property
     def failures(self) -> int:
@@ -297,7 +301,7 @@ class PriceService:
         if errors:
             _LOGGER.info("Price refresh incomplete: %s", self._clean("; ".join(errors)))
         complete = tuple(d for d in window if d not in still_missing)
-        return RefreshStatus(
+        self._last_status = RefreshStatus(
             at=now,
             http_calls=calls,
             days=tuple(statuses),
@@ -316,6 +320,7 @@ class PriceService:
             ),
             errors=tuple(self._clean(e) for e in errors),
         )
+        return self._last_status
 
 
 _SOURCE_NAMES = (

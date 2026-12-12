@@ -14,7 +14,7 @@ the summary a support conversation actually needs is included.
 from __future__ import annotations
 
 from dataclasses import asdict
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -54,6 +54,7 @@ from .const import (
     SLOTS_PER_DAY,
     STORAGE_VERSION,
 )
+from .contract_comparison import build_comparison
 from .coordinator import AlphaEmsCoordinator
 from .easee_write import EvWriteState
 from .economic import (
@@ -64,6 +65,8 @@ from .economic import (
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.report import insight_report
 from .ems.tariffs.from_options import TARIFF_RULES_WARN_FROM, tariff_rules_missing
+from .ems.tariffs.registry import load_bundled
+from .ems_price_service import RefreshStatus
 from .forecast import REASON_NOT_BUILT, DayForecast
 from .forecast_history import (
     LIFECYCLE_PENDING,
@@ -1256,6 +1259,80 @@ def _pv_actual_report(record: DayRecord | None, elapsed: int) -> dict[str, Any]:
     }
 
 
+def _iso(moment: datetime | None) -> str | None:
+    return None if moment is None else moment.astimezone(UTC).isoformat()
+
+
+def price_source_diagnostics(
+    status: RefreshStatus | None,
+    store: Any,
+    *,
+    sources: tuple[str, ...] = (),
+    retention_days: int | None = None,
+) -> dict[str, Any]:
+    """Return the own-price-source block, built from an explicit allow-list.
+
+    Only plain, named fields are copied. The status object is never dumped and
+    the entry options are never read, so a configured key cannot reach the
+    output. Reads cached state only; it never triggers a fetch. Any field added
+    here must be added deliberately: nothing redacts the block afterwards.
+    """
+    if store is None:
+        return {"enabled": False}
+    days = sorted(store.days())
+    last_attempt: dict[str, dict[str, Any]] = {}
+    plausibility: str | None = None
+    if status is not None:
+        for day_status in status.days:
+            for source, ok, reason in day_status.attempts:
+                last_attempt[source] = {
+                    "ok": bool(ok),
+                    "reason": reason,
+                    "at": _iso(status.at),
+                }
+            if day_status.plausibility is not None:
+                plausibility = day_status.plausibility
+    return {
+        "enabled": True,
+        "source_order": list(sources),
+        "last_attempt": {source: last_attempt.get(source) for source in sources},
+        "last_refresh_at": None if status is None else _iso(status.at),
+        "stored_days": len(days),
+        "stored_range": {
+            "first": days[0].isoformat() if days else None,
+            "last": days[-1].isoformat() if days else None,
+        },
+        "retention_days": retention_days,
+        "last_plausibility": plausibility,
+        "fetched_at": {day.isoformat(): _iso(store.fetched_at(day)) for day in days},
+    }
+
+
+def _price_source_report(coordinator: Any) -> dict[str, Any]:
+    """Read the optional service and store off the coordinator."""
+    service = getattr(coordinator, "price_service", None)
+    store = getattr(coordinator, "price_store", None)
+    if service is None or store is None:
+        return {"enabled": False}
+    status = getattr(service, "last_status", None) or getattr(
+        coordinator, "price_status", None
+    )
+    return price_source_diagnostics(
+        status,
+        store,
+        sources=tuple(getattr(service, "sources", ())),
+        retention_days=getattr(store, "_retention_days", None),
+    )
+
+
+async def _comparison_report(
+    hass: HomeAssistant, coordinator: AlphaEmsCoordinator
+) -> dict[str, Any]:
+    """The compare_contracts report; empty with a reason when inputs are missing."""
+    registry = await hass.async_add_executor_job(load_bundled)
+    return build_comparison(coordinator, registry, dt_util.now().date())
+
+
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: AlphaEmsConfigEntry
 ) -> dict[str, Any]:
@@ -1280,7 +1357,8 @@ async def async_get_config_entry_diagnostics(
                     "predates the Phase 1 source model and cannot be migrated; "
                     "remove the integration and add it again."
                 ),
-            }
+            },
+            "price_source": {"enabled": False},
         }
 
     config = coordinator.config
@@ -1324,6 +1402,7 @@ async def async_get_config_entry_diagnostics(
     ems_shadow_report = None if ems_shadow is None else ems_shadow.diagnostics()
 
     report: dict[str, Any] = {
+        "price_source": _price_source_report(coordinator),
         "integration": {
             "version": entry.version,
             "entry_title": entry.title,
@@ -1575,6 +1654,9 @@ async def async_get_config_entry_diagnostics(
         # Insight: plan summary, net return, forecast quality, missed value.
         # Aggregates and closed-enum strings only.
         "insight": _insight_report(coordinator),
+        # Neutral contract comparison: aggregate ranges, component status and
+        # disclaimers. No per-quarter values, no ranking.
+        "contract_comparison": await _comparison_report(hass, coordinator),
         # Phase 4. What the control pipeline made of that decision: which parts
         # of the control surface were found, what the inverter is doing, the
         # intent, the quantised command, the exact ordered command list, the

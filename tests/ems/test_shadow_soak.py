@@ -272,12 +272,12 @@ def test_segment_a_no_solver_falls_back_to_dp(caplog):
     assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
     assert seen and all(o.plan is None for o in seen)
     assert seen[0].status == "no_solver"
-    choice = FallbackChain().update(Steering.EMS_LP, seen[0], dp_available=True)
-    assert choice.source == "dp"
+    choice = FallbackChain().update(Steering.EMS_LP, seen[0])
+    assert choice.source == "alphaess_own"
     assert choice.reason is FallbackReason.NO_SOLVER
 
 
-def test_segment_b_timeout_without_dp_falls_back_to_alphaess_own(caplog):
+def test_segment_b_timeout_falls_back_to_alphaess_own(caplog):
     coord, service_call = _rig()
     spies = _write_spies()
     mocks = [p.start() for p in spies.values()]
@@ -298,6 +298,6 @@ def test_segment_b_timeout_without_dp_falls_back_to_alphaess_own(caplog):
     assert seen and all(o.plan is None for o in seen)
     assert seen[0].status == "timeout"
     assert coord.ems_shadow.timings.summary()["timeouts"] >= 1
-    choice = FallbackChain().update(Steering.EMS_LP, seen[0], dp_available=False)
+    choice = FallbackChain().update(Steering.EMS_LP, seen[0])
     assert choice.source == "alphaess_own"
-    assert choice.reason is FallbackReason.DP_UNAVAILABLE
+    assert choice.reason is FallbackReason.LP_TIMEOUT

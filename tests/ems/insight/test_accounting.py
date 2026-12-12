@@ -231,3 +231,11 @@ def test_step_flow_from_dict_rejects_invalid(bad):
 
     with pytest.raises((TypeError, ValueError, KeyError)):
         step_flow_from_dict(bad)
+
+
+def test_realized_return_leaves_out_the_soc_revaluation() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.accounting import NetReturn
+
+    net = NetReturn(1.0, 2.0, -0.5, 0.25, 2.75)
+    assert net.realized_eur == 2.5
+    assert net.total_eur - net.realized_eur == net.soc_adjust_eur
