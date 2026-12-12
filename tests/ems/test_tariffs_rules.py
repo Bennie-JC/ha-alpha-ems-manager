@@ -1,3 +1,4 @@
+import dataclasses
 from datetime import date
 
 import pytest
@@ -141,3 +142,17 @@ def test_user_reduction_from_early_date_covers_every_year():
     out = rules.with_user_tax_reduction(rules.DUTCH_RULES, 77.0, "2026-03-01")
     assert {rv.value for rv in _reductions(out).values()} == {77.0}
     assert {rv.status for rv in _reductions(out).values()} == {"confirmed"}
+
+
+def test_unset_energy_tax_is_none_unconfirmed_never_zero():
+    unset = rules.RuleValue(None, rules.UNCONFIRMED, "not published yet")
+    unset_rules = dataclasses.replace(
+        rules.DUTCH_RULES,
+        years=tuple(
+            dataclasses.replace(y, energy_tax_eur_kwh=unset)
+            for y in rules.DUTCH_RULES.years
+        ),
+    )
+    value, status = rules.energy_tax_at(date(2027, 6, 1), unset_rules)
+    assert value is None
+    assert status == rules.UNCONFIRMED

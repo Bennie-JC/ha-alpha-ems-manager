@@ -1,0 +1,407 @@
+"""Emergency reserve in the planning cycle (sources, risk, sizing, cost).
+
+No Home Assistant imports: ``hass`` is only handed to the sources. Every
+failure here is contained, so a broken source or a sizing error never breaks the
+planning cycle: the cycle then simply plans without an emergency floor.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import logging
+from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime, timedelta
+from typing import Any
+
+from ...const import (
+    CONF_EMERGENCY_BACKUP_MAX_KW,
+    CONF_EMERGENCY_CALENDAR_ENTITY,
+    CONF_EMERGENCY_CRITICAL_LOAD_KW,
+    CONF_EMERGENCY_HAS_BACKUP,
+    CONF_EMERGENCY_RESERVE_ENABLED,
+    CONF_EMERGENCY_TARGET_ANNOUNCED,
+    CONF_EMERGENCY_TARGET_ELEVATED,
+    CONF_EMERGENCY_TARGET_NORMAL,
+    CONF_EMERGENCY_TARGET_STORM,
+    CONF_EMERGENCY_TARGET_WINTER,
+    DEFAULT_EMERGENCY_BACKUP_MAX_KW,
+    DEFAULT_EMERGENCY_CRITICAL_LOAD_KW,
+    DEFAULT_EMERGENCY_HAS_BACKUP,
+    DEFAULT_EMERGENCY_RESERVE_ENABLED,
+    DEFAULT_EMERGENCY_TARGET_ANNOUNCED,
+    DEFAULT_EMERGENCY_TARGET_ELEVATED,
+    DEFAULT_EMERGENCY_TARGET_NORMAL,
+    DEFAULT_EMERGENCY_TARGET_STORM,
+    DEFAULT_EMERGENCY_TARGET_WINTER,
+)
+from ..optimizer.model import Problem, build_and_solve
+from ..planner.loop import PlannerInputs, PlannerOutcome
+from .cost import reserve_cost
+from .duration import backup_hours, expected_backup_load_kw
+from .risk import assess_risk
+from .sizing import size_reserve
+from .sources.calendar import CalendarSource
+from .types import (
+    EmergencyReserveSource,
+    ReserveDecision,
+    ReserveTargets,
+    SourceReport,
+    SourceStatus,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+#: Seconds one source may take per cycle before its call is abandoned.
+SOURCE_TIMEOUT_S = 10.0
+#: Quarter-hour LP step, in minutes.
+_STEP_MIN = 15
+#: Solve budget the cost's second solve is measured against (as the loop's).
+_SOLVE_BUDGET_S = 10.0
+_EPOCH_ORIGIN = datetime(1970, 1, 1)
+
+
+def emergency_enabled(options: Mapping[str, Any] | None) -> bool:
+    """True when the emergency reserve feature is switched on."""
+    if not options:
+        return False
+    return (
+        options.get(CONF_EMERGENCY_RESERVE_ENABLED, DEFAULT_EMERGENCY_RESERVE_ENABLED)
+        is True
+    )
+
+
+def physical_floor_percent(
+    configured_min_soc_percent: float, options: Mapping[str, Any] | None
+) -> float:
+    """The physical SoC floor in percent that the LP and the inverter use.
+
+    Feature off: the manual minimum, exactly as before. Feature on: the manual
+    minimum no longer feeds the floor; the floor is the safety minimum that
+    applies today when the manual value is 0 (the device's own cutoff and
+    hardware minimum), never lower. The emergency floor is a planning bound
+    only and never reaches this function, so the discharge cutoff written to
+    the inverter always comes from here.
+    """
+    if emergency_enabled(options):
+        return 0.0
+    return configured_min_soc_percent
+
+
+def _number(value: Any, default: float | None) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    return float(value)
+
+
+def targets_from_options(options: Mapping[str, Any]) -> ReserveTargets:
+    """The reserve targets (0..1); invalid values fall back to the defaults."""
+    defaults = ReserveTargets(
+        DEFAULT_EMERGENCY_TARGET_NORMAL,
+        DEFAULT_EMERGENCY_TARGET_WINTER,
+        DEFAULT_EMERGENCY_TARGET_ELEVATED,
+        DEFAULT_EMERGENCY_TARGET_STORM,
+        DEFAULT_EMERGENCY_TARGET_ANNOUNCED,
+    )
+    keys = (
+        CONF_EMERGENCY_TARGET_NORMAL,
+        CONF_EMERGENCY_TARGET_WINTER,
+        CONF_EMERGENCY_TARGET_ELEVATED,
+        CONF_EMERGENCY_TARGET_STORM,
+        CONF_EMERGENCY_TARGET_ANNOUNCED,
+    )
+    values = [
+        _number(options.get(k), getattr(defaults, f.name))
+        for k, f in zip(keys, dataclasses.fields(defaults), strict=True)
+    ]
+    targets = ReserveTargets(*values)
+    try:
+        targets.validate()
+    except ValueError:
+        return defaults
+    return targets
+
+
+def build_sources(
+    hass: Any, options: Mapping[str, Any], session: Any
+) -> list[EmergencyReserveSource]:
+    """The configured sources. The calendar now; weather and outage later.
+
+    ``session`` is for the network sources added later; the calendar source
+    reads Home Assistant state only.
+    """
+    sources: list[EmergencyReserveSource] = []
+    entity = options.get(CONF_EMERGENCY_CALENDAR_ENTITY)
+    if isinstance(entity, str) and entity.strip():
+        sources.append(CalendarSource(hass, entity))
+    return sources
+
+
+class SourceRefresher:
+    """Calls every source with a timeout and caches its last report."""
+
+    def __init__(
+        self,
+        sources: Sequence[EmergencyReserveSource],
+        timeout_s: float = SOURCE_TIMEOUT_S,
+    ) -> None:
+        self._sources = list(sources)
+        self._timeout_s = timeout_s
+        self._cache: dict[str, SourceReport] = {}
+
+    async def async_refresh(self, now: datetime) -> tuple[SourceReport, ...]:
+        """One report per source; a failing source never raises."""
+        reports: list[SourceReport] = []
+        for source in self._sources:
+            sid = getattr(source, "source_id", "unknown")
+            try:
+                report = await asyncio.wait_for(
+                    source.async_fetch(now), timeout=self._timeout_s
+                )
+                if not isinstance(report, SourceReport):
+                    raise TypeError("source returned no report")
+            except TimeoutError:
+                report = self._failed(sid, "timeout")
+            except Exception as err:  # a source must never break the cycle
+                report = self._failed(sid, type(err).__name__)
+            else:
+                self._cache[sid] = report
+            reports.append(report)
+        return tuple(reports)
+
+    def _failed(self, sid: str, detail: str) -> SourceReport:
+        _LOGGER.debug("Emergency reserve source %s failed: %s", sid, detail)
+        cached = self._cache.get(sid)
+        if cached is not None:
+            # Kept as fetched: the risk model ages it out by its own max_age.
+            return dataclasses.replace(cached, detail=detail)
+        return SourceReport(
+            source_id=sid,
+            status=SourceStatus.ERROR,
+            fetched_at=None,
+            max_age=timedelta(hours=1),
+            detail=detail,
+        )
+
+
+def _step_starts(now: datetime, steps: int) -> list[datetime]:
+    origin = _EPOCH_ORIGIN.replace(tzinfo=now.tzinfo)
+    start = now - (now - origin) % timedelta(minutes=_STEP_MIN)
+    return [start + timedelta(minutes=_STEP_MIN * i) for i in range(steps)]
+
+
+def _next_change(
+    starts: Sequence[datetime], floors: Sequence[float]
+) -> tuple[datetime | None, float | None]:
+    for start, frac in zip(starts[1:], floors[1:], strict=False):
+        if frac != floors[0]:
+            return start, frac
+    return None, None
+
+
+class EmergencyReserveRuntime:
+    """Per-runner state of the emergency reserve: sources, last decision."""
+
+    def __init__(self) -> None:
+        self._refresher: SourceRefresher | None = None
+        self._key: tuple[Any, ...] | None = None
+        self._floors: tuple[float, ...] = ()
+        self._starts: list[datetime] = []
+
+    def _sources_for(self, hass: Any, options: Mapping[str, Any]) -> SourceRefresher:
+        key = (options.get(CONF_EMERGENCY_CALENDAR_ENTITY),)
+        if self._refresher is None or key != self._key:
+            self._refresher = SourceRefresher(build_sources(hass, options, None))
+            self._key = key
+        return self._refresher
+
+    async def async_prepare(
+        self,
+        coordinator: Any,
+        options: Mapping[str, Any],
+        now: datetime,
+        inputs: PlannerInputs,
+    ) -> PlannerInputs:
+        """Set the emergency floor on the problem(s); never raises.
+
+        Feature off: the inputs come back untouched and the coordinator's
+        decision is cleared.
+        """
+        if not emergency_enabled(options):
+            self._floors = ()
+            if getattr(coordinator, "emergency_reserve", None) is not None:
+                coordinator.emergency_reserve = None
+            return inputs
+        try:
+            return await self._prepare(coordinator, options, now, inputs)
+        except Exception:
+            _LOGGER.warning("Emergency reserve skipped for this cycle", exc_info=True)
+            self._floors = ()
+            return inputs
+
+    async def _prepare(
+        self,
+        coordinator: Any,
+        options: Mapping[str, Any],
+        now: datetime,
+        inputs: PlannerInputs,
+    ) -> PlannerInputs:
+        problem = inputs.problem
+        battery = problem.battery
+        has_backup = (
+            options.get(CONF_EMERGENCY_HAS_BACKUP, DEFAULT_EMERGENCY_HAS_BACKUP) is True
+        )
+        backup_max = _number(
+            options.get(CONF_EMERGENCY_BACKUP_MAX_KW), DEFAULT_EMERGENCY_BACKUP_MAX_KW
+        )
+        critical = _number(
+            options.get(CONF_EMERGENCY_CRITICAL_LOAD_KW),
+            DEFAULT_EMERGENCY_CRITICAL_LOAD_KW,
+        )
+        reports = await self._sources_for(coordinator.hass, options).async_refresh(now)
+        previous = getattr(coordinator, "emergency_reserve", None)
+        assessment = assess_risk(
+            now, reports, None, None if previous is None else previous.risk
+        )
+        starts = _step_starts(now, problem.steps)
+        eta = battery.bands[0].eta_discharge
+        floors = size_reserve(
+            assessment,
+            targets_from_options(options),
+            step_starts=starts,
+            load_kwh_per_step=list(problem.load_kwh),
+            capacity_kwh=battery.capacity_kwh,
+            physical_floor_frac=battery.min_soc_frac,
+            max_soc_frac=battery.max_soc_frac,
+            has_backup=has_backup,
+            backup_max_kw=backup_max,
+            critical_load_kw=critical,
+            discharge_efficiency=eta,
+        )
+        self._floors, self._starts = floors, starts
+        raised = any(f > battery.min_soc_frac for f in floors)
+        soc_frac = inputs.soc_kwh / battery.capacity_kwh
+        load_kw = expected_backup_load_kw(
+            problem.load_kwh, 60.0 * problem.step_h, critical
+        )
+        hours = backup_hours(
+            soc_frac=soc_frac,
+            capacity_kwh=battery.capacity_kwh,
+            physical_floor_frac=battery.min_soc_frac,
+            backup_load_kw=load_kw,
+            discharge_efficiency=eta,
+            has_backup=has_backup,
+            backup_max_kw=backup_max,
+        )
+        change_at, change_frac = _next_change(starts, floors)
+        window_end = assessment.window_end
+        if change_at is None and window_end is not None and window_end > now:
+            change_at = window_end
+        first = floors[0] if floors else 0.0
+        coordinator.emergency_reserve = ReserveDecision(
+            enabled=True,
+            has_backup=has_backup,
+            risk=assessment,
+            floor_frac_per_step=floors,
+            current_reserve_frac=first,
+            current_reserve_kwh=round(first * battery.capacity_kwh, 3),
+            backup_hours=hours,
+            next_change_at=change_at,
+            next_change_frac=change_frac,
+            cost_eur=None if previous is None else previous.cost_eur,
+            sources=reports,
+        )
+        if not raised:
+            return inputs
+        fallback = inputs.fallback_problem
+        return dataclasses.replace(
+            inputs,
+            problem=dataclasses.replace(problem, emergency_floor_frac=floors),
+            fallback_problem=(
+                None
+                if fallback is None
+                else dataclasses.replace(
+                    fallback, emergency_floor_frac=floors[: fallback.steps]
+                )
+            ),
+        )
+
+    async def async_finish(
+        self,
+        coordinator: Any,
+        inputs: PlannerInputs,
+        outcome: PlannerOutcome,
+    ) -> None:
+        """Add the cost of the reserve after a solve; never raises."""
+        decision = getattr(coordinator, "emergency_reserve", None)
+        if decision is None or not self._floors:
+            return
+        if outcome.status != "ok" or outcome.plan is None:
+            return
+        try:
+            problem = (
+                inputs.fallback_problem
+                if outcome.horizon_fallback and inputs.fallback_problem is not None
+                else inputs.problem
+            )
+            elapsed = outcome.solve_ms / 1000.0
+            budget = _SOLVE_BUDGET_S
+            solve: Callable[[Problem], Any] = lambda p: build_and_solve(  # noqa: E731
+                p, time_limit_s=max(1.0, budget - elapsed)
+            )
+            cost = await coordinator.hass.async_add_executor_job(
+                lambda: reserve_cost(
+                    problem,
+                    solve,
+                    first_objective=outcome.plan.objective_eur,
+                    elapsed_s=elapsed,
+                    budget_s=budget,
+                )
+            )
+            coordinator.emergency_reserve = dataclasses.replace(
+                decision, cost_eur=cost.value_eur
+            )
+        except Exception:
+            _LOGGER.warning("Emergency reserve cost skipped", exc_info=True)
+
+
+def emergency_reserve_diagnostics(
+    decision: ReserveDecision | None, now: datetime | None = None
+) -> dict[str, Any]:
+    """The diagnostics section: no postcode, key, coordinates or entity ids."""
+    if decision is None:
+        return {"enabled": False}
+    risk = decision.risk
+    sources = []
+    for report in decision.sources:
+        age = None
+        if report.fetched_at is not None and now is not None:
+            age = round((now - report.fetched_at).total_seconds() / 60.0, 1)
+        sources.append(
+            {
+                "source": report.source_id,
+                "status": report.status.value,
+                "age_min": age,
+            }
+        )
+    return {
+        "enabled": decision.enabled,
+        "has_backup": decision.has_backup,
+        "level": risk.level.name.lower(),
+        "reason": risk.reason_code,
+        "percent": round(decision.current_reserve_frac * 100.0, 1),
+        "kwh": decision.current_reserve_kwh,
+        "backup_hours": decision.backup_hours,
+        "cost_eur": decision.cost_eur,
+        "next_change_at": (
+            None
+            if decision.next_change_at is None
+            else decision.next_change_at.isoformat()
+        ),
+        "next_change_percent": (
+            None
+            if decision.next_change_frac is None
+            else round(decision.next_change_frac * 100.0, 1)
+        ),
+        "sources": sources,
+    }

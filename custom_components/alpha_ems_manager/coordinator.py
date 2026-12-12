@@ -448,6 +448,7 @@ from .economic_snapshot import (
     floor_reached_index,
     start_energy_at_index,
 )
+from .ems.emergency_reserve.runtime import physical_floor_percent
 from .ems.emergency_reserve.types import ReserveDecision
 from .ems.execution.external_writes import ExternalWriteTracker
 from .ems.forecast.battery_learn import BatteryEstimate
@@ -16079,7 +16080,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 round_trip_efficiency_percent=(
                     self.config.battery_round_trip_efficiency_percent
                 ),
-                configured_min_soc_percent=self.config.battery_min_soc_percent,
+                # The physical floor: with the emergency reserve on, the manual
+                # minimum no longer feeds it, and the inverter cutoff derives from it.
+                configured_min_soc_percent=physical_floor_percent(
+                    self.config.battery_min_soc_percent, entry_options(self)
+                ),
                 today_forecast=load_forecast_from(baseline_today, tz_key=tz_key),
                 tomorrow_forecast=load_forecast_from(tomorrow, tz_key=tz_key),
                 elapsed_intervals=elapsed,

@@ -13,6 +13,7 @@ from custom_components.alpha_ems_manager.ems.tariffs.registry import load_regist
 from custom_components.alpha_ems_manager.ems.tariffs.terms import (
     UserTerms,
     resolve,
+    uncertain_terms,
 )
 
 
@@ -187,3 +188,26 @@ def test_module_imports_nothing_from_homeassistant():
         elif isinstance(node, ast.ImportFrom) and node.level == 0:
             roots.add((node.module or "").split(".")[0])
     assert "homeassistant" not in roots
+
+
+def test_uncertain_terms_lists_unconfirmed_rule_values_by_name():
+    names = uncertain_terms(None, local_date=date(2027, 3, 1))
+    assert names == ("energy_tax_eur_kwh", "tax_reduction_eur_year")
+    # 2026: energy tax is confirmed, the tax reduction is not known
+    assert uncertain_terms(None, local_date=date(2026, 3, 1)) == (
+        "tax_reduction_eur_year",
+    )
+    assert uncertain_terms(None) == ()
+
+
+def test_uncertain_terms_adds_unconfirmed_profile_kinds():
+    v = _profile(
+        1, "2026-01-01", None, [_comp("purchase_markup", 0.02, confirmed=False)]
+    )
+    terms = UserTerms(confirmed_profile_version=1)
+    res = resolve(_registry(v), terms, "s", "c", D27)
+    assert uncertain_terms(res, local_date=D27) == (
+        "energy_tax_eur_kwh",
+        "purchase_markup",
+        "tax_reduction_eur_year",
+    )

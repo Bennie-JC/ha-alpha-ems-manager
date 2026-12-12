@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
 from datetime import date, datetime
 from pathlib import Path
@@ -151,7 +152,10 @@ def test_unresolved_profile_keeps_the_plain_path(at):
 
 def test_unconfirmed_components_are_not_priced():
     profile = _registry(confirmed=False).profiles[0]
-    assert profile_terms_excl_vat(profile) == ProfileTerms(0.0, 0.0, 0.0, 0.0)
+    terms = profile_terms_excl_vat(profile)
+    assert dataclasses.replace(terms, unconfirmed=()) == ProfileTerms(
+        0.0, 0.0, 0.0, 0.0
+    )
 
 
 def test_fixed_monthly_fee_is_separate_and_never_per_kwh(at):
@@ -466,6 +470,8 @@ def test_bad_override_raises_one_invalid_issue(spies):
         "valid": False,
         "expired": False,
         "reason": "override_invalid",
+        "uncertain": ["energy_tax_eur_kwh", "tax_reduction_eur_year"],
+        "any_uncertain": True,
     }
 
 
@@ -498,5 +504,61 @@ def test_health_reports_expired_profile_without_contents(at):
         patch.object(registry_notice, "_BUNDLED", _registry(v2=True)),
     ):
         health = registry_notice.registry_health(_cfg(), date(2027, 7, 1))
-    assert set(health) == {"source", "valid", "expired", "reason"}
+    assert set(health) == {
+        "source",
+        "valid",
+        "expired",
+        "reason",
+        "uncertain",
+        "any_uncertain",
+    }
     assert health["expired"] is True and health["valid"] is True
+
+
+def test_unconfirmed_components_are_listed_by_kind_without_changing_prices():
+    registry = _registry(confirmed=False)
+    terms = profile_terms_excl_vat(registry.profiles[0])
+    assert terms.unconfirmed
+    assert list(terms.unconfirmed) == sorted(set(terms.unconfirmed))
+    # prices stay numerically the same as before: skipped means 0.0 of the sum
+    assert (
+        terms.purchase_margin,
+        terms.feed_in_compensation,
+        terms.feed_in_fee_per_kwh,
+        terms.feed_in_fee_fixed_month_eur,
+    ) == (0.0, 0.0, 0.0, 0.0)
+    confirmed = profile_terms_excl_vat(_registry(confirmed=True).profiles[0])
+    assert confirmed.unconfirmed == ()
+
+
+def test_health_lists_unconfirmed_profile_kinds_and_no_amounts(at):
+    at(date(2027, 7, 1), _registry(confirmed=False))
+    with (
+        _with_state("bundled", None),
+        patch.object(registry_notice, "_BUNDLED", _registry(confirmed=False)),
+    ):
+        health = registry_notice.registry_health(_cfg(), date(2027, 7, 1))
+    assert health["any_uncertain"] is True
+    assert "feed_in_bonus" in health["uncertain"]
+    assert "energy_tax_eur_kwh" in health["uncertain"]
+    assert all(isinstance(k, str) for k in health["uncertain"])
+
+
+def test_unconfirmed_skip_leaves_confirmed_values_numerically_unchanged():
+    all_ok = _registry(confirmed=True).profiles[0]
+    mixed = dataclasses.replace(
+        all_ok,
+        components=tuple(
+            dataclasses.replace(c, confirmed=(i % 2 == 0))
+            for i, c in enumerate(all_ok.components)
+        ),
+    )
+    only_confirmed = dataclasses.replace(
+        all_ok, components=tuple(c for c in mixed.components if c.confirmed)
+    )
+    got = profile_terms_excl_vat(mixed)
+    ref = profile_terms_excl_vat(only_confirmed)
+    assert dataclasses.replace(got, unconfirmed=()) == ref
+    assert got.unconfirmed == tuple(
+        sorted({c.kind for c in mixed.components if not c.confirmed})
+    )

@@ -55,6 +55,7 @@ from .easee_write import EvWriteState
 from .economic_snapshot import (
     ECONOMIC_DECIDES_NOTHING,
 )
+from .ems.emergency_reserve.runtime import emergency_reserve_diagnostics
 from .ems.forecast.challenger import read_gate
 from .ems.forecast.state import LearnedState
 from .ems.insight.efficiency import efficiency_consistency
@@ -1610,6 +1611,10 @@ async def async_get_config_entry_diagnostics(
             "solcast_available": coordinator.solcast_available,
         },
     }
+    # No postcode, key, coordinates or entity ids: levels, numbers, source health.
+    report["emergency_reserve"] = emergency_reserve_diagnostics(
+        getattr(coordinator, "emergency_reserve", None), dt_util.utcnow()
+    )
     if ems_shadow_report is not None:
         report["ems_shadow"] = ems_shadow_report
     weather_status = getattr(getattr(coordinator, "weather", None), "status", None)
