@@ -237,6 +237,14 @@ LEDGER_STORE_SAVE_DELAY: Final = 30
 LEDGER_KEEP_WEEKS: Final = 30
 LEDGER_STORE_DATA_KEY: Final = f"{DOMAIN}_ledger_store"
 
+#: Own file for the published day-ahead price days (one document per entry).
+PRICE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.prices"
+PRICE_STORAGE_VERSION: Final = 1
+#: Retention of stored price days; 0 keeps everything. Never below 14 days.
+DEFAULT_PRICE_RETENTION_DAYS: Final = 400
+PRICE_STORE_SAVE_DELAY: Final = 30
+PRICE_STORE_MIN_KEEP_DAYS: Final = 14
+
 #: Config-entry schema version. v1 was the previous integration's source model,
 #: which shares no configuration keys with this one and cannot be mapped onto
 #: it. See ``async_migrate_entry``.

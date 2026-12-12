@@ -1,4 +1,4 @@
-"""Scan the tracked twin files for concrete installation values (neutral example values only)."""
+"""Scan tracked twin files and the changelog for concrete installation values."""
 
 import re
 import subprocess
@@ -43,6 +43,48 @@ def test_scoped_files_hold_no_installation_values():
             continue
         hits += [f"{name}: {p}" for p in scan(text)]
     assert not hits, hits
+
+
+# Changelog-specific section: the full documented pattern, unanchored on the right so
+# derived figures such as 21.61 or 21.65 are caught too.
+REPO = TWIN.parents[1]
+CHANGELOG_FILES = (
+    "CHANGELOG.md",
+    "docs/ems-ng/RELEASE_NOTES_1.0.0-beta.59.md",
+)
+CHANGELOG_PATTERNS = [
+    r"21\.6",
+    r"4\.32",
+    r"\b10(\.0)? ?kW\b",
+    r"\b5(\.0)? ?kWp\b",
+    r"\b3\.2 kWh",
+    r"\b18\.4\b",
+    r"(?i)reference install",
+]
+
+
+def scan_changelog(text):
+    return [p for p in CHANGELOG_PATTERNS if re.search(p, text)]
+
+
+def test_changelog_and_release_notes_hold_no_installation_values():
+    hits = []
+    for name in CHANGELOG_FILES:
+        path = REPO / name
+        if not path.exists():
+            continue
+        text = path.read_text(encoding="utf-8")
+        hits += [f"{name}: {p}" for p in scan_changelog(text)]
+    assert not hits, hits
+
+
+def test_changelog_scan_catches_the_old_values():
+    assert scan_changelog("a 21.6 kWh pack")
+    assert scan_changelog("published 21.61 kWh")
+    assert scan_changelog("`21.6 - 3.2 = 18.4`")
+    assert scan_changelog("on the reference installation")
+    assert scan_changelog("a 10 kW connection")
+    assert not scan_changelog("a 10.0 kWh pack and a 2.0 kWh floor at 5.0 kW")
 
 
 def test_scan_catches_the_old_values():

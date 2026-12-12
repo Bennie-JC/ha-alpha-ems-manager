@@ -43,6 +43,9 @@ ems_runner.py::ShadowRunner._persist_ev_write::async_save storage hands the last
 ems_store.py::EvWriteStore.async_remove::async_remove storage method sharing the name; deletes our own EV write-state store on entry removal
 ems_store.py::EvWriteStore.async_save::async_save storage writes our own last-written EV limit store; restoring it never writes to the charger
 ems_store.py::EmsLearnedStore.async_save::async_delay_save storage delayed write of our own learned-state store
+ems_price_store.py::PriceStore.async_flush::async_save storage writes our own price-day store; no actuator effect
+ems_price_store.py::PriceStore.async_remove::async_remove storage deletes our own price-day store on entry removal
+ems_price_store.py::PriceStore.schedule_save::async_delay_save storage delayed write of our own price-day store
 history_store.py::ForecastHistoryStore.async_drop_empty_months::async_remove storage deletes empty history partitions of our own store
 history_store.py::ForecastHistoryStore.async_remove::async_remove storage deletes our own history store on entry removal
 history_store.py::ForecastHistoryStore.async_save_now::async_save storage immediate write of our own history store
@@ -58,7 +61,7 @@ weather_source.py::_get_forecasts::async_call service read-only query action wit
 -->
 
 `ems/`, `ems_runtime/` and `ems_runner.py` have no `service` site. A `Store` import is allowed
-only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py` and `ems_flow_store.py`.
+only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`, `ems_flow_store.py` and `ems_price_store.py`.
 
 ## 2. Default-off flags
 

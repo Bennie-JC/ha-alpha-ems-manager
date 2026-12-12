@@ -2,6 +2,10 @@
 
 The LP does not use a fixed reserve: it maximises a concave piecewise-linear
 value of the DC energy ``x`` above the minimum SoC at the horizon end.
+
+This is the only authoritative terminal value (D-0229, D-0230/D-0231). The
+older DP ``TerminalValue`` in ``economic.py`` is legacy and goes away with
+the DP optimizer.
 """
 
 from __future__ import annotations

@@ -284,3 +284,40 @@ def test_horizons_below_96_steps_carry_no_terminal(n):
         )
         is None
     )
+
+
+def _day_night(n: int) -> list[float]:
+    # Invented daily price pattern: cheap night, dear evening, repeats per day.
+    day = [0.10] * 24 + [0.25] * 40 + [0.45] * 16 + [0.25] * 16
+    return [day[i % 96] for i in range(n)]
+
+
+def _solve_bridge(n: int, soc: float):
+    from custom_components.alpha_ems_manager.ems.optimizer import build_and_solve
+
+    prices = _day_night(n)
+    snap = _snap(
+        n=n,
+        soc_kwh=soc,
+        imp=prices,
+        exp=[0.05] * n,
+        load_forecast=_fc(n, 0.15),
+        pv_forecast=_fc(n, 0.05),
+    )
+    p = _problem(snap)
+    assert p.terminal is not None
+    return build_and_solve(p)
+
+
+def test_first_day_decisions_barely_change_with_a_longer_horizon():
+    short = _solve_bridge(96, 5.0)
+    long = _solve_bridge(192, 5.0)
+    # Stated tolerance: 15 % of the 10 kWh pack on any first-day energy total.
+    tol_kwh = 1.5
+    for field in ("charge_ac_kwh", "discharge_ac_kwh", "import_kwh"):
+        a = float(getattr(short, field)[:96].sum())
+        c = float(getattr(long, field)[:96].sum())
+        assert abs(a - c) < tol_kwh, (field, a, c)
+    # Report the end SoC of both runs and where the first day ends in the long one.
+    assert abs(short.end_soc_kwh - float(long.soc_kwh[95])) < tol_kwh
+    assert long.end_soc_kwh == pytest.approx(short.end_soc_kwh, abs=tol_kwh)

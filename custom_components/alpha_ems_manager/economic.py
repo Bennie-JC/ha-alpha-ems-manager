@@ -1782,6 +1782,9 @@ def post_horizon_window(
 # -- the solver --------------------------------------------------------------
 
 
+# LEGACY (D-0229): the DP optimizer is removed in beta.60, so this terminal
+# value is not authoritative. The LP one in ems/optimizer/terminal.py is the
+# only terminal value; the DP removal chain (#636-#641) deletes this class.
 @dataclass(frozen=True, slots=True)
 class TerminalValue:
     """What energy left in the pack at the end of the horizon is worth.
