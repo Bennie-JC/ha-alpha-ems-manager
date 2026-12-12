@@ -149,40 +149,61 @@ async def test_the_entity_and_the_download_cannot_disagree(economic_entity) -> N
         assert word in (published.get(name), published.get(f"today_accounting.{name}"))
 
 
-# Skipped: asserts DP economic figures that LP does not publish.
-@pytest.mark.skip(reason="DP-only, not ported to LP (#638)")
 async def test_the_flattened_day_figures_keep_the_basis_of_their_nested_names(
     economic_entity,
 ) -> None:
-    """The five day figures are flattened to the top level here and keyed under
+    """The day figures flattened to the top level here are keyed under
     ``today_accounting.`` in the map.
 
     Stripping the prefix is a projection, not a reclassification -- so a flattened
-    forecast is still labelled a forecast.
+    figure carries exactly the word of its nested name. On the LP view the entity
+    publishes the four realised energy-value figures (the DP-only forecast figures
+    are gone), so those are what is checked, and at least one must be present.
     """
     basis = economic_entity["figure_basis"]
+    published = _basis_map()
 
-    if "remaining_expected_today_eur" in basis:
-        assert basis["remaining_expected_today_eur"] == LEDGER_BASIS_FORECAST
-    if "in_progress_interval_eur" in basis:
-        assert basis["in_progress_interval_eur"] == LEDGER_BASIS_MEASURED
+    flattened = [name for name in basis if f"today_accounting.{name}" in published]
+    assert flattened, "the entity must publish at least one flattened day figure"
+    for name in flattened:
+        assert basis[name] == published[f"today_accounting.{name}"], name
 
-    # **Both lookups, because there are two kinds of key and dropping either one
-    # silently unclassifies a figure.** The mutation table caught this: a projection
-    # that consults only the prefixed names still resolves the five flattened day
-    # figures, so every assertion above passed while every *directly* keyed euro
-    # attribute lost its basis. At least one of those exists on any live entity.
-    direct = {
-        name
-        for name, word in basis.items()
-        if word != LEDGER_BASIS_UNCLASSIFIED
-        and name in _basis_map()
-        and f"today_accounting.{name}" not in _basis_map()
-    }
-    assert direct, (
-        "no directly-keyed euro figure carries a basis: the projection is only "
-        "resolving the prefixed names, and this test would prove nothing"
+    # The classification of the two figures the original test pinned is unchanged.
+    assert published["today_accounting.remaining_expected_today_eur"] == (
+        LEDGER_BASIS_FORECAST
     )
+    assert published["today_accounting.in_progress_interval_eur"] == (
+        LEDGER_BASIS_MEASURED
+    )
+
+
+def test_both_kinds_of_key_resolve_a_basis() -> None:
+    """**Both lookups, because there are two kinds of key and dropping either one
+    silently unclassifies a figure.**
+
+    The mutation table caught this: a projection that consults only the prefixed
+    names still resolves the flattened day figures, while every *directly* keyed
+    euro attribute loses its basis. The LP entity publishes no directly keyed euro
+    figure today, so the projection is driven with a synthetic attribute set that
+    holds one of each kind.
+    """
+    from custom_components.alpha_ems_manager.sensor import _figure_basis
+
+    published = _basis_map()
+    assert "closing_inventory_value_eur" in published
+    assert "today_accounting.realised_energy_value_eur" in published
+
+    basis = _figure_basis(
+        {
+            "closing_inventory_value_eur": 1.0,
+            "realised_energy_value_eur": 1.0,
+            "an_unmapped_figure_eur": 1.0,
+        }
+    )
+
+    assert basis["closing_inventory_value_eur"] == LEDGER_BASIS_PLANNER_DERIVED
+    assert basis["realised_energy_value_eur"] == LEDGER_BASIS_MEASURED
+    assert basis["an_unmapped_figure_eur"] == LEDGER_BASIS_UNCLASSIFIED
 
 
 async def test_a_euro_figure_the_map_does_not_cover_is_reported_not_dropped(
