@@ -193,6 +193,31 @@ is no middle step.
   `tests/test_beta39_lifecycle.py`, `tests/ems/planner/test_fallback.py` and
   `tests/test_ems_fallback_integration.py`.
 
+### Extended AlphaESS dispatch: limits and protections
+
+- **Gate.** Mode 1 (PV-only charge), the PV switch off and curtail run only
+  while `extended_dispatch_gate` is open. Every unknown, unreadable or
+  mismatching input refuses, and a lost snapshot (communication loss) closes
+  an open gate. The release constant ships false.
+- **Modes.** Mode 2 stays the only always-executable mode; mode 1 and a mode-2
+  arm with the PV switch off are gated. Neither may jump from or to discharge:
+  the state passes through hold, and a change inside the dwell is reported.
+- **Limits checked before a plan is executable:** battery charge and discharge
+  power, SoC window, inverter AC power, export limit, and simultaneous charge
+  and discharge. The commanded power is capped at the device ceiling. The
+  discharge cutoff rounds up (never below the floor), the charge cutoff rounds
+  down (never past the ceiling) and is refused when no ceiling is known.
+- **Restore.** Window end, an execution error and a safety stop (including an
+  unavailable device or helper) send the enable off first. Only after the
+  readback confirms it does the cleanup run, with the PV switch on. A failed
+  readback withholds the cleanup and retries.
+- **Not available.** No register source was found for battery temperature or
+  for charge/discharge current limits, so the integration neither reads nor
+  enforces them. It relies on the inverter's own battery management for those.
+- Verified by `tests/test_alphaess_extended_dispatch.py`,
+  `tests/test_pv_only_charge_dispatch.py` and `tests/test_dispatch_surface.py`.
+  No write site was added (`tests/test_ems_write_sites.py`).
+
 ## 5. Privacy guards
 
 - No household data in the repository, raw or derived; the repository is public.
