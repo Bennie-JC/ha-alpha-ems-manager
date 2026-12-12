@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **37 sensoren, één binaire sensor en één keuze-entiteit** aan — samen 39.
+**In één zin:** Alpha EMS maakt **38 sensoren, één binaire sensor en één keuze-entiteit** aan — samen 40.
 
-<!-- entity-count: 39 -->
+<!-- entity-count: 40 -->
 
 ## Waarom dit belangrijk is
 
@@ -43,6 +43,7 @@ integratie zelf niet geladen is.
 | [Learning Days](#learning-days) | — | meting |
 | [Forecast Error Yesterday](#forecast-error-yesterday) | kWh | meting |
 | [Forecast Error 7 Days](#forecast-error-7-days) | % | meting |
+| [Campaign Starts Today](#campaign-starts-today) | — | uitvoering |
 | [Battery Owner](#battery-owner) | — | uitvoering |
 | [Planned Battery Power](#planned-battery-power) | kW | advies |
 | [Usable Battery Energy](#usable-battery-energy) | kWh | meting |
@@ -176,6 +177,14 @@ waarmee het niets te maken heeft.
 
 Wie de batterij op dit moment bestuurt: de integratie, jij of een andere schrijver. Zie
 [Battery owner](../ems-ng/BATTERY_OWNER.md) voor de soorten en de uitkomsttabel.
+
+### Campaign Starts Today
+
+`sensor.alpha_ems_campaign_starts_today` — aantal
+
+Hoeveel laadcampagnes er vandaag (lokale dag) zijn gestart, zodat pulseren zichtbaar
+wordt. Opeenvolgende laadkwartieren tellen als één start; de teller springt om
+middernacht terug naar nul.
 
 ### Planned Battery Power
 
