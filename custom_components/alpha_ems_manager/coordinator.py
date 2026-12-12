@@ -366,6 +366,7 @@ from .const import (
     PROBE_PHASE_IDLE,
     PROBE_PHASE_STEADY,
     PROJECTION_BASIS,
+    PROJECTION_REASON_NOT_REACHED,
     PROJECTION_UNAVAILABLE_NO_BATTERY_STATE,
     PROJECTION_UNAVAILABLE_NO_PLAN,
     PV_ABSORPTION_DISPATCH_ACTIVE,
@@ -1596,6 +1597,7 @@ _PROJECTION_FIELDS: tuple[str, ...] = (
     "next_export_campaign_id",
     "minutes_until_reserve_floor",
     "reserve_floor_reached_at",
+    "reserve_floor_reason",
     "next_grid_purchase_at",
     "next_grid_purchase_end_at",
 )
@@ -1891,6 +1893,8 @@ def plan_projection(
             payload["minutes_until_reserve_floor"] = max(
                 0, round((at - now).total_seconds() / 60.0)
             )
+    if payload["reserve_floor_reached_at"] is None:
+        payload["reserve_floor_reason"] = PROJECTION_REASON_NOT_REACHED
     return payload
 
 
