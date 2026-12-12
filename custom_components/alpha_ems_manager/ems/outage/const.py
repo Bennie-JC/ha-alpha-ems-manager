@@ -131,3 +131,20 @@ SAFETY_FROST_THRESHOLD_C: Final = 3.0
 SAFETY_BOILER_MAX_OFF_S: Final = 8 * 3600.0
 SAFETY_FRIDGE_MAX_OFF_S: Final = 4 * 3600.0
 SAFETY_FREEZER_MAX_OFF_S: Final = 2 * 3600.0
+
+# --- Simulation scenario defaults (synthetic, never owner data) --------------
+SIM_STEP_S: Final = 60.0
+SIM_EXAMPLE_CAPACITY_KWH: Final = 10.0
+SIM_EXAMPLE_FLOOR_FRAC: Final = 0.1
+SIM_EXAMPLE_DISCHARGE_EFFICIENCY: Final = 0.95
+SIM_EXAMPLE_LOADS_KW: Final[MappingProxyType[str, float]] = MappingProxyType(
+    {
+        OUTAGE_MODE_NORMAL: 2.0,
+        OUTAGE_MODE_COMFORT: 1.2,
+        OUTAGE_MODE_SAVING: 0.7,
+        OUTAGE_MODE_SURVIVAL: 0.35,
+        OUTAGE_MODE_VITAL: 0.15,
+    }
+)
+# Device age at the start of a scenario: long enough to be outside any dwell.
+SIM_INITIAL_SECONDS_IN_STATE: Final = 86400.0
