@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
@@ -129,7 +130,9 @@ def test_unknown_values_are_none_not_zero() -> None:
         assert _sensor(key, snap).native_value is None
     assert _sensor("ng_next_action", snap).native_value is None
     assert _sensor("ng_decision_reason", snap).native_value is None
-    assert _sensor("ng_net_return_today", snap).extra_state_attributes == {}
+    assert _sensor("ng_net_return_today", snap).extra_state_attributes == {
+        "incomplete_minutes": 0.0
+    }
 
 
 def test_values_outside_the_options_are_none() -> None:
@@ -261,3 +264,22 @@ def test_wear_sensors_rounding_category_and_class() -> None:
     assert NG["ng_throughput_today"].device_class == SensorDeviceClass.ENERGY
     assert NG["ng_throughput_today"].native_unit_of_measurement == "kWh"
     assert NG["ng_equivalent_cycles_today"].native_unit_of_measurement == "cycles"
+
+
+def test_net_return_sensors_expose_incomplete_minutes() -> None:
+    snap = replace(
+        _snapshot(net_today=None),
+        incomplete_minutes_today=12.5,
+        incomplete_minutes_month=40.0,
+    )
+    assert _sensor("ng_net_return_today", snap).extra_state_attributes == {
+        "incomplete_minutes": 12.5
+    }
+    month = _sensor("ng_net_return_month", snap).extra_state_attributes
+    assert month["incomplete_minutes"] == 40.0
+    assert (
+        _sensor("ng_net_return_today", _snapshot()).extra_state_attributes[
+            "incomplete_minutes"
+        ]
+        == 0.0
+    )

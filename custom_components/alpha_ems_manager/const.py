@@ -2654,6 +2654,11 @@ SENSOR_ECONOMIC_ACTION: Final = "economic_action"
 #: the run it describes is routinely on the following day.
 SENSOR_NEXT_PLANNED_ACTION: Final = "next_planned_action"
 
+#: Entity key. The instant the active plan reaches the configured minimum SoC,
+#: published as an entity of its own (#529) instead of only as an attribute of
+#: ``next_planned_action``. Unknown when the plan never reaches the floor.
+SENSOR_MINIMUM_SOC_FORECAST: Final = "minimum_soc_forecast"
+
 #: Entity key. **The only EUR-valued entity in the integration, and it stays the
 #: only one.** beta.37.
 #:
@@ -2723,10 +2728,11 @@ NG_FALLBACK_REASON_OPTIONS: Final = (
     "modelled_prices_only",
 )
 
-#: Oldest price data (minutes since the supplier price source last wrote its
-#: state) that ``ems_lp`` still steers on: three missed hourly refreshes. Older
-#: data skips LP steering for the cycle (reason ``stale_prices``).
-EMS_MAX_PRICE_AGE_MINUTES: Final = 180
+#: Sanity cap on the age of the price data (minutes since the price source last
+#: wrote its state). Coverage of the planned quarters decides staleness; this cap
+#: only catches a source that stopped updating. Sized above the longest legitimate
+#: day-ahead age (about 35 h) plus a margin for a late publication (40 h).
+EMS_MAX_PRICE_AGE_MINUTES: Final = 2400
 #: Oldest PV forecast (minutes since it was issued) that ``ems_lp`` still steers
 #: on: fits a forecast that refreshes a few times a day. Older data skips LP
 #: steering for the cycle (reason ``stale_pv_forecast``).

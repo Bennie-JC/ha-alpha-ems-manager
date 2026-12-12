@@ -193,3 +193,37 @@ def test_build_plan_view_copies_the_problem_and_floors_the_anchor():
     assert view.plan is plan and view.soc0_kwh == 2.5
     problem.import_price[0] = 9.0
     assert view.import_price == (0.3, 0.2)
+
+
+def test_minimum_soc_forecast_follows_the_lp_floor_instant():
+    reached = ANCHOR + timedelta(hours=2)
+    coord = fake_coordinator(source="lp", view=make_view())
+    coord.plan_projection.return_value = {
+        "reserve_floor_reached_at": reached.isoformat(),
+        "minutes_until_reserve_floor": 120,
+        "reserve_floor_reason": None,
+    }
+    value = sensor_module._minimum_soc_forecast_value(coord)
+    assert value == reached and value.tzinfo is not None
+    attrs = sensor_module._minimum_soc_forecast_attributes(coord)
+    assert attrs["minutes_until"] == 120
+    assert attrs["reason"] is None
+    assert attrs["plan_source"] == "lp" and attrs["basis"] == "lp_plan"
+
+
+def test_minimum_soc_forecast_is_unknown_when_not_reached():
+    coord = fake_coordinator(source="lp", view=make_view())
+    coord.plan_projection.return_value = {
+        "reserve_floor_reached_at": None,
+        "minutes_until_reserve_floor": None,
+        "reserve_floor_reason": "not_reached_within_horizon",
+    }
+    assert sensor_module._minimum_soc_forecast_value(coord) is None
+    attrs = sensor_module._minimum_soc_forecast_attributes(coord)
+    assert attrs["reason"] == "not_reached_within_horizon"
+    assert attrs["minutes_until"] is None
+
+
+def test_minimum_soc_forecast_is_unknown_without_a_projection():
+    coord = fake_coordinator(source="lp", view=make_view())
+    assert sensor_module._minimum_soc_forecast_value(coord) is None

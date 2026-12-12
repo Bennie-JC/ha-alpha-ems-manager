@@ -203,6 +203,15 @@ CONTRACT: dict[str, dict[str, object]] = {
         "state_class": None,
         "icon": "mdi:calendar-clock",
     },
+    # #529: the instant the plan reaches the configured minimum SoC.
+    "sensor.alpha_ems_minimum_soc_forecast": {
+        "unique_id_suffix": "minimum_soc_forecast",
+        "name": "Alpha EMS Minimum SoC Forecast",
+        "unit": None,
+        "device_class": "timestamp",
+        "state_class": None,
+        "icon": "mdi:battery-arrow-down",
+    },
     "sensor.alpha_ems_control_state": {
         "unique_id_suffix": "control_state",
         "name": "Alpha EMS Control State",
@@ -235,7 +244,8 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
         if entity.platform == DOMAIN
     }
     assert created == set(CONTRACT) | INSIGHT_ENTITIES
-    assert len(created) == len(CONTRACT) + len(INSIGHT_ENTITIES) == 31
+    # 31 -> 32 with the minimum-SoC forecast sensor (#529).
+    assert len(created) == len(CONTRACT) + len(INSIGHT_ENTITIES) == 32
 
 
 #: The entity surface, phase by phase. Named rather than counted, so a new
@@ -306,6 +316,8 @@ PHASE_EIGHT_ENTITIES = {
     # next run" announced tomorrow evening's sale as though it were happening,
     # with a dateless ``HH:MM-HH:MM`` window as the only clue.
     "sensor.alpha_ems_next_planned_action",
+    # #529: the minimum-SoC forecast timestamp.
+    "sensor.alpha_ems_minimum_soc_forecast",
     # The battery owner (who controls the battery) is one enum sensor.
     "sensor.alpha_ems_battery_owner",
     *BETA_THIRTY_SEVEN_ENTITIES,
