@@ -189,6 +189,7 @@ from .ems_plan_view import (
     LpPlanView,
     lp_series_rows,
 )
+from .ems_runtime.deprecation_notices import deprecated_use
 from .plan import BatteryPlan
 from .realized import _basis_map
 from .reserve import RESERVE_BASIS, shortfall
@@ -526,6 +527,21 @@ def _forecast_error_yesterday_attributes(
     }
 
 
+def _with_deprecated_use(
+    sensor_key: str,
+    attributes_fn: Callable[[AlphaEmsCoordinator], dict[str, Any]],
+) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
+    """Return ``attributes_fn`` plus ``deprecated_use`` naming the replacement."""
+
+    def _attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+        return {
+            **attributes_fn(coordinator),
+            "deprecated_use": deprecated_use(sensor_key),
+        }
+
+    return _attributes
+
+
 def _forecast_error_window_value(coordinator: AlphaEmsCoordinator) -> float | None:
     """Return the rolling weighted absolute percentage error.
 
@@ -544,10 +560,18 @@ def _forecast_error_window_attributes(
 ) -> dict[str, Any]:
     """Return the derivation behind the rolling error figure."""
     window = (coordinator.data or {}).get("forecast_error_window")
+    facts = (coordinator.data or {}).get("forecast_yesterday_error") or {}
+    # Yesterday's figures, equal to the deprecated forecast_error_yesterday
+    # sensor's state and its error_percent attribute.
+    yesterday = {
+        "yesterday_error_kwh": facts.get("signed_error_kwh"),
+        "yesterday_error_percent": facts.get("error_percent"),
+    }
     if window is None:
-        return {"window_days": FORECAST_ERROR_WINDOW_DAYS}
+        return {"window_days": FORECAST_ERROR_WINDOW_DAYS, **yesterday}
     return {
         "window_days": FORECAST_ERROR_WINDOW_DAYS,
+        **yesterday,
         "days_compared": window.days_compared,
         "intervals_compared": window.intervals_compared,
         "mae_kwh_per_interval": _round(window.mae_kwh, 5),
@@ -2492,7 +2516,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         icon="mdi:calendar-check",
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=_days_value,
-        attributes_fn=_days_attributes,
+        attributes_fn=_with_deprecated_use(SENSOR_LEARNING_DAYS, _days_attributes),
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_FORECAST_ERROR_YESTERDAY,
@@ -2503,7 +2527,9 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         # SensorDeviceClass.ENERGY would offer it to the Energy dashboard.
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=_forecast_error_yesterday_value,
-        attributes_fn=_forecast_error_yesterday_attributes,
+        attributes_fn=_with_deprecated_use(
+            SENSOR_FORECAST_ERROR_YESTERDAY, _forecast_error_yesterday_attributes
+        ),
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_FORECAST_ERROR_WINDOW,

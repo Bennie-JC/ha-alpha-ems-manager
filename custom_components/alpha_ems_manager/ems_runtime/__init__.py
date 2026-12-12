@@ -1,5 +1,9 @@
 """EMS-NG runtime glue moved out of the coordinator (re-exports only)."""
 
+from .deprecation_notices import (
+    clear_deprecation_issues,
+    sync_deprecation_issues,
+)
 from .hooks import (
     EmsHooks,
     fire_finalised_quarter,
@@ -22,6 +26,7 @@ from .shadow import live_targets, run_shadow, sync_fallback_issues
 
 __all__ = [
     "EmsHooks",
+    "clear_deprecation_issues",
     "clear_owner_issues",
     "feed_weekly_ledger",
     "fire_finalised_quarter",
@@ -35,6 +40,7 @@ __all__ = [
     "run_shadow",
     "schedule_battery_learning",
     "schedule_weather_learning",
+    "sync_deprecation_issues",
     "sync_fallback_issues",
     "sync_owner_issue",
     "teach_load",
