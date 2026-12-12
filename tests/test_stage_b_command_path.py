@@ -502,3 +502,72 @@ async def test_the_barrier_refusal_withdraws_a_claim_nothing_acted_on(
 
     assert coordinator.store.execution_record is None
     assert writes == []
+
+
+# ===========================================================================
+# dry run: the refresh path writes nothing either
+# ===========================================================================
+
+
+async def _dispatch_with_dry_run(coordinator, dry_run: bool) -> dict:
+    """Drive the real ``_async_dispatch`` with an authorised staged arm."""
+    from dataclasses import replace
+
+    coordinator.config = replace(coordinator.config, dry_run=dry_run)
+    commands = coordinator._pending_commands
+    coordinator._pending_stage_one = tuple(commands[:1])
+    coordinator._pending_stage_two = tuple(commands[1:])
+    coordinator._pending_verify = None
+    coordinator._pending_is_reset = False
+    coordinator._pending_activates = True
+    report = {
+        "authorization": {"authorized": True},
+        "commands_planned": len(commands),
+        "execution": {"power": {}, "result": {}},
+    }
+    await coordinator._async_dispatch(report, dt_util.now())
+    return report
+
+
+async def test_dry_run_off_the_refresh_dispatch_still_writes(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    frank,
+    writes: list,
+) -> None:
+    """Off (default): the staged arm reaches the wire, so the on case is real."""
+    coordinator = await prepared(hass, setup_integration, frank, CONTROL_MODE_ACTIVE)
+    await sweep(coordinator, CAMPAIGN[:2])
+    writes.clear()
+
+    await _dispatch_with_dry_run(coordinator, False)
+
+    assert len(writes) == 7
+    assert coordinator._dry_run_commands == 0
+
+
+async def test_dry_run_on_the_refresh_dispatch_makes_zero_service_calls(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    frank,
+    writes: list,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """On: the same arm makes no service call, stores no claim, logs no ids."""
+    coordinator = await prepared(hass, setup_integration, frank, CONTROL_MODE_ACTIVE)
+    await sweep(coordinator, CAMPAIGN[:2])
+    writes.clear()
+    record_before = coordinator.store.execution_record
+    last_write_before = coordinator._last_control_write
+    commands = coordinator._pending_commands
+
+    with caplog.at_level("INFO"):
+        await _dispatch_with_dry_run(coordinator, True)
+
+    assert writes == []
+    assert coordinator.store.execution_record == record_before
+    assert coordinator._last_control_write == last_write_before
+    assert coordinator._dry_run_commands == len(commands)
+    assert "Dry run: 7 command steps not sent" in caplog.text
+    for step in commands:
+        assert step.entity_id not in caplog.text

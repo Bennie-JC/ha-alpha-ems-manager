@@ -16,6 +16,10 @@ PKG_DIR = (
 )
 EMS_DIR = PKG_DIR / "ems"
 # ems/forecast is excluded on purpose: it will hold HA adapters next to pure code.
+#: HA adapters that live next to the pure tariff code, by path under ``ems/``:
+#: the opt-in remote registry fetch (default off) needs the HA session, store and
+#: timer. Everything else under the pure subpackages stays Home Assistant free.
+HA_ADAPTERS = frozenset({"tariffs/registry_source.py"})
 PURE_SUBPACKAGES = ("tariffs", "assets", "optimizer", "prices")
 SUBPACKAGES = (
     "tariffs",
@@ -34,6 +38,8 @@ def scan_tree(root: Path) -> list[str]:
     found: list[str] = []
     for sub in PURE_SUBPACKAGES:
         for path in sorted((root / sub).rglob("*.py")):
+            if path.relative_to(root).as_posix() in HA_ADAPTERS:
+                continue
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             for node in ast.walk(tree):
                 names: list[str] = []

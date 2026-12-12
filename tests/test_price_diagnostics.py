@@ -390,8 +390,22 @@ def test_the_price_source_block_without_a_status_or_store() -> None:
 async def test_the_price_source_is_disabled_without_a_service(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
+    coordinator = setup_integration.runtime_data
+    coordinator.price_service = None
+    coordinator.price_store = None
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     assert payload["price_source"] == {"enabled": False}
+
+
+async def test_the_price_block_names_the_leading_source(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    coordinator.price_leading_source = {date(2027, 3, 10): "own"}
+    coordinator.price_own_rejected = {date(2027, 3, 11): "gap"}
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["price"]["leading_source"] == {"2027-03-10": "own"}
+    assert payload["price"]["own_rejected"] == {"2027-03-11": "gap"}
 
 
 async def test_a_configured_key_never_reaches_the_download(
