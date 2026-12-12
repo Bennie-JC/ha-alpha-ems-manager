@@ -2456,6 +2456,8 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         native_unit_of_measurement=CURRENCY_EURO,
         value_fn=_economic_value_value,
         attributes_fn=_economic_value_attributes,
+        # Its two largest nested blocks stay out of the recorder (#531).
+        unrecorded=True,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_BATTERY_ROI,
@@ -2723,7 +2725,12 @@ class AlphaEmsSensor(CoordinatorEntity[AlphaEmsCoordinator], SensorEntity):
 #: Attribute names kept out of the recorder, for sensors with ``unrecorded=True``.
 #: Home Assistant reads ``_unrecorded_attributes`` per entity class, so the set
 #: is shared by every sensor that uses the subclass below.
-UNRECORDED_ATTRIBUTES: frozenset[str] = frozenset({"quarters"})
+#: ``quarters``: the LP series (#530). ``today_accounting`` and ``plan``: the two
+#: largest nested blocks of ``economic_value`` (#531); both stay in the
+#: diagnostics download, and the flat ``realised_*`` projections stay recorded.
+UNRECORDED_ATTRIBUTES: frozenset[str] = frozenset(
+    {"quarters", "today_accounting", "plan"}
+)
 
 
 class AlphaEmsUnrecordedSensor(AlphaEmsSensor):

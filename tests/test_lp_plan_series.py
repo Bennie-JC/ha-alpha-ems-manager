@@ -102,7 +102,7 @@ def test_battery_kw_is_signed_and_action_is_a_rowspec_word():
 
 def test_the_entity_is_the_unrecorded_class_and_excludes_quarters():
     assert "quarters" in AlphaEmsUnrecordedSensor._unrecorded_attributes
-    assert frozenset({"quarters"}) == UNRECORDED_ATTRIBUTES
+    assert "quarters" in UNRECORDED_ATTRIBUTES
     assert issubclass(AlphaEmsUnrecordedSensor, AlphaEmsSensor)
     assert description().unrecorded is True
     entity = sensor_module.AlphaEmsUnrecordedSensor(
