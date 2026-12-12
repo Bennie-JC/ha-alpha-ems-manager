@@ -14,10 +14,12 @@ rounding does not move other quarters.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import replace
 
 from ..execution.capability import ActuatorCapability
 from ..execution.translate import BELOW_MINIMUM
+from .margins import charge_gain_per_ac_kwh
 from .model import Problem
 from .result import ObjectiveBreakdown, PlanResult, StepPlan
 
@@ -67,22 +69,93 @@ def _round_step(s: StepPlan) -> StepPlan:
     )
 
 
+def _grid_charge(s: StepPlan) -> float:
+    return max(0.0, s.charge_ac_kwh - s.pv_used_kwh)
+
+
+def _campaign_pays(problem: Problem, first: int, last: int) -> bool:
+    """True when a later quarter's import price beats losses and wear."""
+    later = problem.import_price[last + 1 :]
+    if not later:
+        return False
+    eta_c, eta_d = problem.battery.nominal_efficiencies()
+    cheapest = min(problem.import_price[first : last + 1])
+    return (
+        charge_gain_per_ac_kwh(
+            cheapest,
+            max(later),
+            eta_c,
+            eta_d,
+            problem.battery.wear_eur_per_dc_kwh,
+        )
+        > 0
+    )
+
+
+def _short_campaign_steps(
+    plan: PlanResult,
+    problem: Problem,
+    min_kwh: float,
+    hysteresis_kwh: float,
+    previous_charging: Collection[int],
+) -> set[int]:
+    """``StepPlan.step`` of grid-charge runs below the minimum that do not pay."""
+    drop: set[int] = set()
+    run: list[int] = []
+    steps = plan.steps
+
+    def close() -> None:
+        if not run:
+            return
+        kwh = sum(_grid_charge(steps[i]) for i in run)
+        ongoing = any(steps[i].step in previous_charging for i in run)
+        need = min_kwh - (hysteresis_kwh if ongoing else 0.0)
+        if kwh < need and not _campaign_pays(problem, run[0], run[-1]):
+            drop.update(steps[i].step for i in run)
+        run.clear()
+
+    for i, s in enumerate(steps):
+        if _grid_charge(s) > _TOL:
+            if run and i != run[-1] + 1:
+                close()
+            run.append(i)
+        else:
+            close()
+    close()
+    return drop
+
+
 def round_to_hold(
-    plan: PlanResult, capability: ActuatorCapability, problem: Problem
+    plan: PlanResult,
+    capability: ActuatorCapability,
+    problem: Problem,
+    *,
+    min_campaign_kwh: float = 0.0,
+    hysteresis_kwh: float = 0.0,
+    previous_charging: Collection[int] = (),
 ) -> tuple[PlanResult, dict[int, str]]:
     """Round sub-minimum battery quarters to hold; return the plan and reasons.
 
     ``reasons`` maps a step index to ``BELOW_MINIMUM`` for every rounded
     quarter. Without any such quarter the plan is returned unchanged (same
     object). ``problem`` supplies the prices, SoC start, battery model and
-    terminal value for the re-derived bookkeeping.
+    terminal value for the re-derived bookkeeping. ``previous_charging`` holds
+    the ``StepPlan.step`` values that charged in the previous plan; the campaign
+    minimum is off while ``min_campaign_kwh`` is 0.
     """
     minimum = capability.min_controllable_quarter_kwh
     reasons: dict[int, str] = {}
+    short = (
+        _short_campaign_steps(
+            plan, problem, min_campaign_kwh, hysteresis_kwh, previous_charging
+        )
+        if min_campaign_kwh > 0
+        else set()
+    )
     rounded: list[StepPlan] = []
     for s in plan.steps:
         battery = max(s.charge_ac_kwh, s.discharge_ac_kwh)
-        if _TOL < battery < minimum:
+        if _TOL < battery < minimum or s.step in short:
             reasons[s.step] = BELOW_MINIMUM
             s = _round_step(s)
         rounded.append(s)
