@@ -82,3 +82,22 @@ def test_rule_values_listed_with_status_and_source_in_both_languages() -> None:
         for row in rules.describe():
             if row["source_url"]:
                 assert row["source_url"] in text
+
+
+def test_updating_tariffs_docs_in_both_languages() -> None:
+    for lang, heading, end in (
+        ("en", "## Updating tariffs", "## Further reading"),
+        ("nl", "## Tarieven bijwerken", "## Verder lezen"),
+    ):
+        text = _section(DOCS / lang / "economics.md", heading, end)
+        for needle in (
+            "registry_override.json",
+            "<config>/alpha_ems_manager/",
+            "tariff_registry_invalid",
+            "tariff_registry",
+            "any_uncertain",
+            "registry_remote_update",
+            "tax_reduction_eur_year",
+            "valid_from",
+        ):
+            assert needle in text, (lang, needle)
