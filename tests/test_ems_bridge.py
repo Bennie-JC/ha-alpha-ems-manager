@@ -490,3 +490,19 @@ def test_pv_only_charge_filled_with_row_kind_and_open_gate():
     p = b.build_problem_inputs(snap).inputs.problem
     assert p.pv_only_charge == (True,) * p.steps
     assert solve_plan(p).status == "Optimal"
+
+
+def test_curtail_write_path_is_true_only_while_the_gate_is_open():
+    from custom_components.alpha_ems_manager.ems.assets.battery import BatterySpec
+    from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
+    from custom_components.alpha_ems_manager.ems.execution.capability import (
+        ActuatorCapability,
+    )
+
+    spec = (BatterySpec(), InverterSpec(max_ac_kw=5.0, curtail_supported=False), None)
+    closed = ActuatorCapability.from_specs(*spec)
+    opened = ActuatorCapability.from_specs(*spec, extended_dispatch_open=True)
+    shut = b.build_problem_inputs(_snap(actuator_capability=closed)).inputs.problem
+    live = b.build_problem_inputs(_snap(actuator_capability=opened)).inputs.problem
+    assert shut.curtail_write_path is False
+    assert live.curtail_write_path is True

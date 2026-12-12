@@ -8,14 +8,18 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from custom_components.alpha_ems_manager import alphaess_adapter as adapter_mod
 from custom_components.alpha_ems_manager import coordinator as coord_mod
 from custom_components.alpha_ems_manager.alphaess_adapter import (
     ControlActionNotPermitted,
     async_execute,
+    extended_dispatch_gate,
 )
 from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_ENABLE,
+    DISPATCH_MODE_LABELS,
     DISPATCH_MODE_SELECT,
+    DISPATCH_PV_SWITCH,
     GATED_DISPATCH_MODE_LABELS,
     dispatch_refusal,
     plan_dispatch_arm,
@@ -26,6 +30,7 @@ from custom_components.alpha_ems_manager.const import (
     CONTROL_MODE_ACTIVE,
     CONTROL_REFUSE_DISPATCH_MODE,
     CONTROL_REFUSE_DISPATCH_SIGN,
+    CONTROL_REFUSE_PV_SWITCH,
     EXECUTION_INTENT_GRID_CHARGE,
     EXECUTION_INTENT_PV_ONLY_CHARGE,
     REFUSE_OWNER_NOT_AUTOMATIC,
@@ -187,6 +192,136 @@ def test_a_non_automatic_owner_refuses_the_pv_only_charge_start(owner: str) -> N
     }
     safe = SafetyVerdict(True, None, ())
     # Control: an automatic owner is not refused for the owner.
+    automatic = authorize_start(safe, context, owner_state="automatic", **kwargs)
+    assert automatic.refusal != REFUSE_OWNER_NOT_AUTOMATIC
+    decision = authorize_start(safe, context, owner_state=owner, **kwargs)
+    assert decision.authorized is False
+    assert decision.refusal == REFUSE_OWNER_NOT_AUTOMATIC
+
+
+# -- PV switch off (curtail): a marker, behind the same gate ------------------
+
+
+def pv_off_arm(power_kw: float = -2.0, mode: int = 2):
+    return plan_dispatch_arm(
+        mode=mode,
+        power_kw=power_kw,
+        cutoff_soc_percent=95,
+        duration_minutes=20,
+        pv_enabled=False,
+    )
+
+
+def _pv_off_steps(steps):
+    return [
+        s
+        for s in steps
+        if s.entity_id == DISPATCH_PV_SWITCH and s.service == "turn_off"
+    ]
+
+
+def test_pv_off_arm_has_the_switch_before_the_enable() -> None:
+    steps = pv_off_arm()
+    assert len(_pv_off_steps(steps)) == 1
+    entities = [s.entity_id for s in steps]
+    assert entities.index(DISPATCH_PV_SWITCH) < entities.index(DISPATCH_ENABLE)
+    assert entities[-1] == DISPATCH_ENABLE
+
+
+@pytest.mark.parametrize("intent", [EXECUTION_INTENT_GRID_CHARGE, None])
+def test_gate_closed_refuses_every_pv_off_step(intent) -> None:
+    assert dispatch_refusal(intent, pv_off_arm()) == CONTROL_REFUSE_PV_SWITCH
+    # The gated intent is refused outright while closed.
+    assert dispatch_refusal(PV, pv_off_arm()) is not None
+
+
+async def test_gate_closed_sends_no_pv_off_step() -> None:
+    hass = fake_hass()
+    with pytest.raises(ControlActionNotPermitted):
+        await async_execute(hass, pv_off_arm(), intent=EXECUTION_INTENT_GRID_CHARGE)
+    hass.services.async_call.assert_not_called()
+
+
+async def test_gate_open_sends_pv_off_with_mode_two_and_enable_last() -> None:
+    hass = fake_hass()
+    steps = pv_off_arm()
+    sent = await async_execute(
+        hass, steps, intent=EXECUTION_INTENT_GRID_CHARGE, extended_open=True
+    )
+    calls = hass.services.async_call.await_args_list
+    assert sent == len(calls) == len(steps)
+    entities = [c.args[2]["entity_id"] for c in calls]
+    assert calls[0].args[2]["option"] == DISPATCH_MODE_LABELS[2]
+    assert entities.index(DISPATCH_PV_SWITCH) < entities.index(DISPATCH_ENABLE)
+    assert entities[-1] == DISPATCH_ENABLE
+
+
+def test_a_pv_off_after_the_enable_is_refused_even_with_the_gate_open() -> None:
+    steps = pv_off_arm()
+    reordered = tuple(s for s in steps if s.entity_id != DISPATCH_PV_SWITCH) + tuple(
+        _pv_off_steps(steps)
+    )
+    assert (
+        dispatch_refusal(EXECUTION_INTENT_GRID_CHARGE, reordered, extended_open=True)
+        == CONTROL_REFUSE_PV_SWITCH
+    )
+
+
+def test_pv_off_is_read_back_by_the_gate() -> None:
+    snap = MagicMock()
+    snap.inverter_model, snap.inverter_firmware = "m", "f"
+    snap.dispatch_enabled = snap.owner_marker = True
+    snap.dispatch_selected_mode = "x"
+    allow = frozenset({("m", "f")})
+    with patch.object(adapter_mod, "ALPHAESS_EXTENDED_DISPATCH_AVAILABLE", True):
+        snap.dispatch_pv_enabled = False
+        assert extended_dispatch_gate(snap, allow, False).open
+        snap.dispatch_pv_enabled = True  # the switch did not go off
+        assert (
+            extended_dispatch_gate(snap, allow, False).reason
+            == "pv_switch_readback_mismatch"
+        )
+
+
+async def test_dry_run_sends_no_pv_off_step() -> None:
+    steps = pv_off_arm()
+    execute = AsyncMock()
+    dry = _send_rig(True)
+    with patch.object(coord_mod, "async_execute", execute):
+        assert await dry._async_send_locked(steps, now=_NOW, verify=None)
+    execute.assert_not_called()
+    assert dry._dry_run_commands == len(steps)
+
+
+def test_curtail_marker_is_a_row_flag_and_a_transition_state() -> None:
+    from custom_components.alpha_ems_manager.const import BATTERY_STATE_PV_OFF
+
+    assert BATTERY_STATE_PV_OFF in ALLOWED_DIRECT_TRANSITIONS
+    assert (
+        BATTERY_STATE_DISCHARGE not in ALLOWED_DIRECT_TRANSITIONS[BATTERY_STATE_PV_OFF]
+    )
+    direct = [BATTERY_STATE_DISCHARGE, BATTERY_STATE_PV_OFF]
+    assert battery_transition_issues(direct, min_dwell_steps=1)
+    via = [BATTERY_STATE_DISCHARGE, BATTERY_STATE_HOLD, BATTERY_STATE_PV_OFF]
+    assert battery_transition_issues(via, min_dwell_steps=1) == []
+
+
+@pytest.mark.parametrize("owner", ["manual", "external", "returning", "bogus"])
+def test_a_non_automatic_owner_refuses_a_pv_off_arm(owner: str) -> None:
+    """A PV-off arm is a mode-2 grid-charge start with the PV switch off."""
+    steps = pv_off_arm()
+    assert len(_pv_off_steps(steps)) == 1  # the situation really is a PV-off arm
+    context = ControlContext(
+        mode=CONTROL_MODE_ACTIVE, execution_enabled=True, seconds_since_last_write=None
+    )
+    kwargs = {
+        "commands_planned": len(steps),
+        "starts_or_increases": True,
+        "action": "charge",
+        "intent": EXECUTION_INTENT_GRID_CHARGE,
+    }
+    safe = SafetyVerdict(True, None, ())
+    # Control: with an automatic owner the same start is not refused for the owner.
     automatic = authorize_start(safe, context, owner_state="automatic", **kwargs)
     assert automatic.refusal != REFUSE_OWNER_NOT_AUTOMATIC
     decision = authorize_start(safe, context, owner_state=owner, **kwargs)
