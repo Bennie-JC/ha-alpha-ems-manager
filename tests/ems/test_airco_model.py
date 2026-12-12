@@ -272,3 +272,21 @@ def test_gain_length_validated() -> None:
         airco([10.0] * 4, gain_c=(0.1, 0.1, float("nan"), 0.1))
     with pytest.raises(ValueError, match="gain_c"):
         airco([10.0] * 4, gain_c=(0.1, float("inf"), 0.1, 0.1))
+
+
+def test_models_taught_from_new_and_old_store_are_equal() -> None:
+    from datetime import datetime
+
+    from custom_components.alpha_ems_manager.ems_runtime import load_models
+    from tests.ems.test_base_load import _teach_coord
+    from tests.test_storage_reader import TZ, VERIFIED, _healthy
+
+    records = _healthy()  # both DST days, a partial day, an in-progress day
+    now = datetime(2027, 1, 8, 12, 0, tzinfo=TZ)
+    taught = []
+    for marker in (None, VERIFIED):
+        coord = _teach_coord(records, marker)
+        load_models.teach_load_models(coord, now, TZ)
+        taught.append(coord.ems_learned.thermal)
+    assert taught[0] == taught[1]
+    assert "base" in taught[0]
