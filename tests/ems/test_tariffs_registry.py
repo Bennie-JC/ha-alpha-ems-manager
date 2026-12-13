@@ -363,8 +363,8 @@ def test_bundled_2027_confirmed_components_only_carry_known_values():
     assert got["nextenergy"] == {"feed_in_fee_per_kwh": 0.0}
 
 
-def test_bundled_data_version_is_three():
-    assert load_bundled().data_version == 4
+def test_bundled_data_version_is_five():
+    assert load_bundled().data_version == 5
 
 
 # --- optional contract type, price source and per-component status ---------

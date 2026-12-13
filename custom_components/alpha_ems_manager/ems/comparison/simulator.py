@@ -42,7 +42,6 @@ from ..tariffs.registry import Component, Profile
 from ..tariffs.rules import (
     CONFIRMED,
     DUTCH_RULES,
-    UNCONFIRMED,
     RuleSet,
     netting_active_at,
     rules_at,
@@ -51,6 +50,8 @@ from .netting import netting_credit
 
 MONTHS_PER_YEAR = 12
 EXCLUDED = "excluded"
+# Comparison-only status; not a tariff rule status (see tariffs/rules.py).
+COMPARISON_UNCONFIRMED = "unconfirmed"
 
 BATTERY_CORRECTION = "battery_double_tax_correction"
 
@@ -153,7 +154,7 @@ def _floor_amounts(
 
 
 def _status(confirmed: bool) -> str:
-    return CONFIRMED if confirmed else UNCONFIRMED
+    return CONFIRMED if confirmed else COMPARISON_UNCONFIRMED
 
 
 def _build(
@@ -180,7 +181,9 @@ def _build(
             name = (
                 comp.kind if seen[comp.kind] == 1 else f"{comp.kind}#{seen[comp.kind]}"
             )
-            out.append(ComponentResult(name, 0.0, 0.0, UNCONFIRMED, source_date))
+            out.append(
+                ComponentResult(name, 0.0, 0.0, COMPARISON_UNCONFIRMED, source_date)
+            )
             continue
         amount_incl = _incl(comp.value, comp.incl_vat, vat)
         if comp.kind == "purchase_markup":
@@ -216,7 +219,7 @@ def _merge(a: list[ComponentResult], b: list[ComponentResult]) -> list[Component
     merged: list[ComponentResult] = []
     for x, y in zip(a, b, strict=True):
         differs = (x.low, x.high, x.status) != (y.low, y.high, y.status)
-        status = x.status if not differs else UNCONFIRMED
+        status = x.status if not differs else COMPARISON_UNCONFIRMED
         merged.append(
             replace(x, low=min(x.low, y.low), high=max(x.high, y.high), status=status)
         )
@@ -393,5 +396,8 @@ def simulate_annual_cost(
             )
         total_low = min(t[0] for t in totals)
         total_high = max(t[1] for t in totals)
-    provisional = any(c.status == UNCONFIRMED for c in comps) or total_low != total_high
+    provisional = (
+        any(c.status == COMPARISON_UNCONFIRMED for c in comps)
+        or total_low != total_high
+    )
     return SimulationResult(total_low, total_high, tuple(comps), provisional)

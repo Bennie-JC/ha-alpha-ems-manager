@@ -283,3 +283,81 @@ def test_flagged_steps_charge_only_from_pv() -> None:
     for t, f in enumerate(flags):
         if f:
             assert sol.charge_ac_kwh[t] <= sol.pv_used_kwh[t] + 1e-6
+
+
+def _blocked_ok(sol, tol: float = 1e-6) -> None:
+    # grid_charge is not on RawSolution: charge_ac above pv_used is grid charge.
+    assert np.all(sol.export_kwh <= sol.pv_used_kwh + tol)
+    assert np.all(sol.charge_ac_kwh <= sol.pv_used_kwh + tol)
+
+
+def test_block_arbitrage_default_is_unchanged() -> None:
+    from dataclasses import replace
+
+    p = _day_problem(3)
+    base = build_and_solve(p)
+    sol = build_and_solve(replace(p, block_arbitrage=False))
+    assert sol.objective == pytest.approx(base.objective, abs=1e-9)
+    np.testing.assert_allclose(sol.export_kwh, base.export_kwh)
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_block_arbitrage_charges_and_exports_only_pv(seed: int) -> None:
+    from dataclasses import replace
+
+    sol = build_and_solve(replace(_day_problem(seed), block_arbitrage=True))
+    _blocked_ok(sol)
+
+
+def test_block_arbitrage_case_high_soc_with_cheaper_window_later() -> None:
+    """13-12: SoC ~90 %, a clearly cheaper window later, no confirmed tariff."""
+    n = 96
+    imp = [0.40] * 48 + [0.05] * 24 + [0.40] * 24
+    exp = [0.02] * n
+    battery = BatterySpec(wear_eur_per_dc_kwh=0.0)
+    p = Problem(
+        steps=n,
+        step_h=syn.STEP_H,
+        import_price=imp,
+        export_price=exp,
+        load_kwh=[0.2] * n,
+        pv_kwh=[0.0] * n,
+        battery=battery,
+        inverter=INV,
+        soc0_kwh=0.9 * battery.capacity_kwh,
+        block_arbitrage=True,
+    )
+    sol = build_and_solve(p)
+    _blocked_ok(sol)
+    assert float(np.sum(sol.export_kwh)) == pytest.approx(0.0, abs=1e-6)
+    assert float(np.sum(sol.charge_ac_kwh)) == pytest.approx(0.0, abs=1e-6)
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_lp_optimum_benefit_versus_restricted_alternative_is_non_negative(
+    seed: int,
+) -> None:
+    """The LP optimum never costs more than a feasible (restricted) alternative."""
+    from dataclasses import replace
+
+    from custom_components.alpha_ems_manager.ems.insight.decision_benefit import (
+        ActionCost,
+        decision_benefit,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.assessment import (
+        TariffAssessment,
+    )
+
+    p = _day_problem(seed, wear=0.02)
+    # Near-idle battery: same limits, only the power caps tightened.
+    idle_p = replace(
+        p,
+        battery=replace(p.battery, max_charge_kw=1e-3, max_discharge_kw=1e-3),
+    )
+    # The LP objective already is import - export + wear - terminal value.
+    chosen = ActionCost("lp", build_and_solve(p).objective)
+    idle = ActionCost("idle", build_and_solve(idle_p).objective)
+    r = decision_benefit(chosen, [idle], TariffAssessment(True))
+    assert r.benefit_eur is not None
+    assert r.benefit_eur >= 0.0
+    assert r.alternative == "idle"

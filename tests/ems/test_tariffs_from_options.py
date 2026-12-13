@@ -23,9 +23,9 @@ from custom_components.alpha_ems_manager.ems.tariffs.model import (
     quarter_prices,
 )
 from custom_components.alpha_ems_manager.ems.tariffs.rules import (
+    ANNOUNCED,
     CONFIRMED,
     DUTCH_RULES,
-    UNCONFIRMED,
     RuleSet,
     RuleValue,
     YearRules,
@@ -369,7 +369,7 @@ def test_tariff_rules_missing_boundary():
         tariff_rules_missing,
     )
 
-    t = _table(UNCONFIRMED)
+    t = _table(ANNOUNCED)
     assert tariff_rules_missing("", date(2026, 12, 15), t) is True
     assert tariff_rules_missing(None, date(2026, 12, 15), t) is True
     assert tariff_rules_missing("  ", date(2026, 12, 15), t) is True
@@ -383,7 +383,7 @@ def test_tariff_rules_missing_false_when_set():
         tariff_rules_missing,
     )
 
-    t = _table(UNCONFIRMED)
+    t = _table(ANNOUNCED)
     assert tariff_rules_missing("2027-01-01", date(2026, 12, 15), t) is False
 
 

@@ -62,7 +62,9 @@ class EnergyExpectation:
     tomorrow: DayExpectation | None
     horizon: tuple[DayExpectation, ...]  # days after tomorrow
     actual_so_far_kwh: float
-    remaining_kwh: float  # max(0, today total - actual so far)
+    # Plan energy still to come today (the plan runs from now, so its total is
+    # already the remainder); ``actual_so_far_kwh`` is informational only.
+    remaining_kwh: float
     max_deviation_kwh: float
 
 
@@ -129,6 +131,12 @@ def build_expectation(
     Plan loads are kW per step and become kWh with the 15-minute step. Cost is
     a plain sum of import*price - export*price and is only given when both price
     series (EUR/kWh per step) are passed. Raises ValueError on length mismatch.
+
+    ``remaining_kwh`` is today's plan energy still to come: the plan starts at
+    ``now``, so ``today.total_kwh`` is already the remainder and no measured
+    amount is subtracted. ``actual_so_far_kwh`` (measured today, clamped to
+    >= 0) is carried alongside for display; today's full total is
+    ``actual_so_far_kwh + remaining_kwh``.
     """
     n = len(plan.steps)
     if len(base_series) < n:
@@ -178,6 +186,6 @@ def build_expectation(
         tomorrow=days.get(tomorrow),
         horizon=tuple(e for d, e in days.items() if d > tomorrow),
         actual_so_far_kwh=actual,
-        remaining_kwh=0.0 if t_exp is None else max(0.0, t_exp.total_kwh - actual),
+        remaining_kwh=0.0 if t_exp is None else max(0.0, t_exp.total_kwh),
         max_deviation_kwh=worst,
     )

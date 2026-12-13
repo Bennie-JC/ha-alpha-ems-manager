@@ -216,6 +216,17 @@ Unknown values are `null`. Only numbers and fixed labels appear: no entity ids a
 
 ---
 
+## What is the installation profile block?
+
+**Look in:** `installation_profile`
+
+The redacted discovery profile: categories, confidences, source kinds and pending
+confirmations, with entity ids, names, serials and values replaced by placeholders
+(`entity_1`, ...). It is `null` until a profile has been discovered, and when the
+entry is not loaded.
+
+---
+
 ## What is not in diagnostics
 
 No credentials, no full learning history, and no price series. The `price` block carries

@@ -55,6 +55,7 @@ from .easee_write import EvWriteState
 from .economic_snapshot import (
     ECONOMIC_DECIDES_NOTHING,
 )
+from .ems.discovery.export import redacted_profile
 from .ems.emergency_reserve.runtime import emergency_reserve_diagnostics
 from .ems.forecast.challenger import read_gate
 from .ems.forecast.state import LearnedState
@@ -1132,6 +1133,12 @@ async def _comparison_report(
     return build_comparison(coordinator, registry, dt_util.now().date())
 
 
+def _installation_profile(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
+    """Redacted installation profile, or None while no workstream has set one."""
+    profile = getattr(coordinator, "installation_profile", None)
+    return None if profile is None else redacted_profile(profile)
+
+
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: AlphaEmsConfigEntry
 ) -> dict[str, Any]:
@@ -1158,6 +1165,7 @@ async def async_get_config_entry_diagnostics(
                 ),
             },
             "price_source": {"enabled": False},
+            "installation_profile": None,
         }
 
     config = coordinator.config
@@ -1213,6 +1221,7 @@ async def async_get_config_entry_diagnostics(
             "learning_interval_minutes": 15,
             "slots_per_day": SLOTS_PER_DAY,
         },
+        "installation_profile": _installation_profile(coordinator),
         "sources": {
             "house_load": _source_report(hass, config.house_load_entity),
             "daily_house_load_validation": _source_report(

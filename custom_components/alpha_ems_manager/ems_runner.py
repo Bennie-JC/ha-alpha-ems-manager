@@ -158,6 +158,7 @@ from .ems.planner.fallback import (
 )
 from .ems.planner.loop import PlannerLoop, PlannerOutcome
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
+from .ems.tariffs.assessment import assess_tariffs
 from .ems.tariffs.from_options import (
     TARIFF_RULES_WARN_FROM,
     TariffOptions,
@@ -578,14 +579,29 @@ class EvShadow:
 
 
 def _plan_view_with_expectation(
-    plan: Any, problem: Any, now: datetime, tz: tzinfo
+    plan: Any,
+    problem: Any,
+    now: datetime,
+    tz: tzinfo,
+    actual_so_far_kwh: float = 0.0,
 ) -> LpPlanView:
     """Plan view with its expectation; a failing expectation keeps the plan."""
     try:
-        return build_plan_view(plan, problem, now, tz)
+        return build_plan_view(
+            plan, problem, now, tz, actual_so_far_kwh=actual_so_far_kwh
+        )
     except Exception:
         _LOGGER.debug("Energy expectation failed", exc_info=True)
         return build_plan_view(plan, problem, now)
+
+
+def _measured_so_far_kwh(coordinator: Any) -> float:
+    """Today's measured energy so far; 0.0 when unknown, never raises."""
+    try:
+        value = coordinator.today_forecast.actual_so_far_kwh
+        return max(0.0, float(value))
+    except (AttributeError, TypeError, ValueError):
+        return 0.0
 
 
 @dataclass(frozen=True)
@@ -1216,8 +1232,19 @@ def snapshot_from_refresh(
     )
     imports, exports = imports + add_imp, exports + add_exp
 
+    from .ems_runtime.registry_notice import resolve_supplier
+
+    assessment = assess_tariffs(
+        _tariff_options(cfg),
+        resolve_supplier(cfg),
+        local_date=now.astimezone(view.tz).date(),
+        import_prices=imports,
+        export_prices=exports,
+    )
     return BridgeSnapshot(
         now=now,
+        tariffs_confirmed=assessment.confirmed,
+        tariff_reasons=assessment.reasons,
         soc_kwh=soc,
         battery_capacity_kwh=cfg.battery_capacity_kwh,
         battery_min_soc_percent=physical_floor_percent(
@@ -2125,7 +2152,11 @@ class ShadowRunner:
         await self._emergency.async_finish(coordinator, inputs, outcome)
         if outcome.status == STATUS_OK and outcome.plan is not None:
             self.last_plan_view = _plan_view_with_expectation(
-                outcome.plan, result.inputs.problem, now, view.tz
+                outcome.plan,
+                result.inputs.problem,
+                now,
+                view.tz,
+                _measured_so_far_kwh(coordinator),
             )
         if outcome.horizon_fallback:
             _LOGGER.info(

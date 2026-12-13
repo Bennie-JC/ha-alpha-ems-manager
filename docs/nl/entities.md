@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **50 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 53 (plus maximaal drie optionele verwachtingssensoren).
+**In één zin:** Alpha EMS maakt **48 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 51 (plus maximaal drie optionele verwachtingssensoren en de COP-prognosefoutentrend-sensor, alleen met airco-planning).
 
-<!-- entity-count: 53 -->
+<!-- entity-count: 51 -->
 
 ## Waarom dit belangrijk is
 
@@ -518,7 +518,6 @@ nooit `0`.
 | Net return today | `sensor.alpha_ems_net_return_today` | EUR | totaal, reset om lokale middernacht |
 | Net return this month | `sensor.alpha_ems_net_return_this_month` | EUR | totaal, reset op de eerste van de maand om lokale middernacht |
 | Start advice | `sensor.alpha_ems_start_advice` | tijdstip | het geadviseerde starttijdstip van een flexibele last; attributen `end`, `cost_eur`, `saving_eur`; niet beschikbaar zonder advies |
-| Throughput today | `sensor.alpha_ems_throughput_today` | kWh | **verouderd**, zie [Battery Throughput](#battery-throughput) |
 | Equivalent cycles today | `sensor.alpha_ems_equivalent_cycles_today` | cycles | doorvoer gedeeld door bruikbare capaciteit; een benadering, geen maat voor batterijgezondheid |
 | Forecastfouttrend (load, PV, COP) | `sensor.alpha_ems_load_forecast_error_trend`, `sensor.alpha_ems_pv_forecast_error_trend`, `sensor.alpha_ems_cop_forecast_error_trend` | kWh | 7-daagse MAE van de actieve voorspeller; attributen bevatten MAE en bias over 24 u / 7 d / 30 d, de weektrend (max 12 weken) en aantallen; onbekend bij te weinig data |
 
@@ -637,7 +636,7 @@ een latere release.
 |---|---|---|
 | `sensor.alpha_ems_learning_days` | `sensor.alpha_ems_load_forecast_error_trend` | Zelfde `unique_id`: historie blijft tot verwijdering |
 | `sensor.alpha_ems_forecast_error_yesterday` | `sensor.alpha_ems_forecast_reliability` | Zelfde `unique_id`: historie blijft tot verwijdering |
-| `sensor.alpha_ems_throughput_today` (ng_throughput_today) | `sensor.alpha_ems_battery_throughput` (geen energiesensor) | Zelfde `unique_id`: historie blijft tot verwijdering. De oude sensor mag niet als energiebron worden gebruikt |
+| `sensor.alpha_ems_throughput_today` (ng_throughput_today, vervallen) | `sensor.alpha_ems_battery_throughput` (geen energiesensor) | **Verwijderd.** De entiteit wordt niet meer aangemaakt; Battery Throughput is dezelfde waarde. De registervermelding wordt bij het opstarten verwijderd; de recorder-historie blijft. Een reparatiemelding noemt de vervanger zolang de vermelding bestaat |
 | `sensor.alpha_ems_learning_confidence` (vervallen) | `sensor.alpha_ems_load_forecast_error_trend` | **Verwijderd.** De entiteit wordt niet meer aangemaakt. Registerregel en historie blijven; een reparatiemelding noemt de vervanger zolang de regel bestaat |
 | `sensor.alpha_ems_forecast_error_7_days` (vervallen) | `sensor.alpha_ems_forecast_reliability` | **Verwijderd.** De entiteit wordt niet meer aangemaakt. Registerregel en historie blijven; een reparatiemelding noemt de vervanger zolang de regel bestaat |
 | Prijssensoren van Frank Quarter Prices | `sensor.alpha_ems_import_price` / `sensor.alpha_ems_export_price` | Zie [Migreren van Frank Quarter Prices](migration-frank-quarter-prices.md) |
