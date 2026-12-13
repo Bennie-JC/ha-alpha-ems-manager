@@ -1,0 +1,48 @@
+"""Immutable input snapshot of the Home Assistant registries and states."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class ConfigEntrySnap:
+    entry_id: str
+    domain: str
+    title: str = ""
+
+
+@dataclass(frozen=True)
+class DeviceSnap:
+    device_id: str
+    name: str = ""
+    manufacturer: str | None = None
+    model: str | None = None
+    config_entry_ids: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class EntitySnap:
+    entity_id: str
+    platform: str = ""
+    device_id: str | None = None
+    device_class: str | None = None
+    unit: str | None = None
+    original_name: str | None = None
+    disabled: bool = False
+
+
+@dataclass(frozen=True)
+class StateSnap:
+    entity_id: str
+    state: str = ""
+    # Attributes as sorted (key, value) pairs so the snapshot stays hashable.
+    attributes: tuple[tuple[str, object], ...] = ()
+
+
+@dataclass(frozen=True)
+class RegistrySnapshot:
+    config_entries: tuple[ConfigEntrySnap, ...] = ()
+    devices: tuple[DeviceSnap, ...] = ()
+    entities: tuple[EntitySnap, ...] = ()
+    states: tuple[StateSnap, ...] = ()
