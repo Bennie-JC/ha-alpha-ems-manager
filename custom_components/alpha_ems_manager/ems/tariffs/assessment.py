@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from .from_options import TariffOptions
-from .rules import DUTCH_RULES, UNCONFIRMED, RuleSet
+from .rules import CONFIRMED, DUTCH_RULES, RuleSet
 from .terms import Resolution, uncertain_terms, unconfirmed_kinds
 
 _ENERGY_TAX = "energy_tax_eur_kwh"
@@ -38,7 +38,7 @@ def _statutory_status(
     if _ENERGY_TAX in uncertain_terms(resolution, rule_set, local_date):
         reasons.add("missing_energy_tax")
     vat = rule_set.vat
-    if vat.status == UNCONFIRMED or vat.value is None:
+    if vat.status != CONFIRMED or vat.value is None:
         reasons.add("missing_vat")
     return reasons
 
