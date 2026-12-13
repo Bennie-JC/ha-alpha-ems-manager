@@ -579,6 +579,9 @@
       "outage_savings": {
         "name": "Outage savings"
       },
+      "outage_status": {
+        "name": "Outage status"
+      },
       "ng_decision_reason": {
         "state": {
           "charge_cheap_vs_future": "Charging: the price is low compared to the expected future value",

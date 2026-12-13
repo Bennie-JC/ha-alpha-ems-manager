@@ -67,6 +67,8 @@ from homeassistant.const import (
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -188,14 +190,17 @@ from .ems.forecast.error_trend import QUANTITIES as TREND_QUANTITIES
 from .ems.insight.accounting import equivalent_cycles
 from .ems.insight.explain import REASON_KEYS
 from .ems.outage.const import (
+    CONF_OUTAGE_AREAS,
+    CONF_OUTAGE_DEVICES,
     OUTAGE_MODE_NORMAL,
     OUTAGE_MODES,
     SENSOR_OUTAGE_AUTONOMY,
     SENSOR_OUTAGE_MODE,
     SENSOR_OUTAGE_SAVINGS,
+    SENSOR_OUTAGE_STATUS,
 )
 from .ems.outage.publisher import outage_detection_configured
-from .ems.outage.report import build_report
+from .ems.outage.report import build_report, build_status
 from .ems_bridge import MAX_STEPS, MAX_STEPS_EXTENDED, STEP_H, entry_options
 from .ems_plan_view import (
     PLAN_BASIS_DP,
@@ -2883,6 +2888,34 @@ def _shadow_decision(coordinator: AlphaEmsCoordinator) -> Any:
     return getattr(shadow, "decision", None)
 
 
+def _outage_status_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
+    """Bounded per-area / per-device status of the shadow decision.
+
+    Only the devices and areas selected in the options are looked up; the
+    published labels are the user's own (area name, device name set by the
+    user), never an entity id.
+    """
+    decision = _shadow_decision(coordinator)
+    if decision is None:
+        return None
+    options = entry_options(coordinator)
+    hass = coordinator.hass
+    area_reg = ar.async_get(hass)
+    device_reg = dr.async_get(hass)
+    areas: dict[str, tuple[str | None, str | None]] = {}
+    for area_id in options.get(CONF_OUTAGE_AREAS) or ():
+        area = area_reg.async_get_area(area_id) if isinstance(area_id, str) else None
+        areas[str(area_id)] = (getattr(area, "name", None), None)
+    devices: dict[str, tuple[str | None, str | None]] = {}
+    for device_id in options.get(CONF_OUTAGE_DEVICES) or ():
+        entry = device_reg.async_get(device_id) if isinstance(device_id, str) else None
+        devices[str(device_id)] = (
+            getattr(entry, "name_by_user", None),
+            getattr(entry, "area_id", None),
+        )
+    return build_status(decision, areas, devices)
+
+
 def _outage_mode_value(coordinator: AlphaEmsCoordinator) -> str | None:
     mode = getattr(_shadow_decision(coordinator), "mode", None)
     return mode if mode in OUTAGE_MODES else None
@@ -2971,6 +3004,14 @@ OUTAGE_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         icon="mdi:flash-off",
         native_unit_of_measurement=UnitOfPower.WATT,
         value_fn=_outage_savings_value,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_OUTAGE_STATUS,
+        translation_key=SENSOR_OUTAGE_STATUS,
+        icon="mdi:format-list-checks",
+        value_fn=lambda c: (_outage_status_report(c) or {}).get("mode"),
+        attributes_fn=lambda c: _outage_status_report(c) or {},
+        available_fn=lambda c: _shadow_decision(c) is not None,
     ),
 )
 

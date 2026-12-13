@@ -54,11 +54,20 @@ OUTAGE_MODES: Final = (
 SENSOR_OUTAGE_MODE: Final = "outage_mode"
 SENSOR_OUTAGE_AUTONOMY: Final = "outage_autonomy"
 SENSOR_OUTAGE_SAVINGS: Final = "outage_savings"
+SENSOR_OUTAGE_STATUS: Final = "outage_status"
 OUTAGE_SENSOR_KEYS: Final = (
     SENSOR_OUTAGE_MODE,
     SENSOR_OUTAGE_AUTONOMY,
     SENSOR_OUTAGE_SAVINGS,
+    SENSOR_OUTAGE_STATUS,
 )
+
+# Caps of the per-area and per-device status attributes (recorder size): at
+# most this many entries are listed, each label at most this long. Totals stay
+# exact and `truncated` tells that entries were left out.
+OUTAGE_STATUS_MAX_AREAS: Final = 10
+OUTAGE_STATUS_MAX_DEVICES: Final = 20
+OUTAGE_STATUS_MAX_LABEL_LEN: Final = 32
 
 # --- Priorities ------------------------------------------------------------
 PRIORITY_P0: Final = "p0"
