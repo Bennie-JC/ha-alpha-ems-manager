@@ -97,14 +97,19 @@ def physical_floor_percent(
 
 
 def effective_discharge_floor_percent(
-    protection_percent: float, reserve_percent_now: float | None
+    protection_percent: float,
+    reserve_percent_now: float | None,
+    outage_confirmed: bool = False,
 ) -> float:
     """The discharge floor written to the inverter: max(protection, reserve).
+
+    A confirmed grid outage releases the reserve to the house: the protection
+    floor only, never below it.
 
     No reserve (``None``: no decision, or the feature is off) leaves the
     protection floor unchanged.
     """
-    if reserve_percent_now is None:
+    if outage_confirmed or reserve_percent_now is None:
         return protection_percent
     return max(protection_percent, reserve_percent_now)
 

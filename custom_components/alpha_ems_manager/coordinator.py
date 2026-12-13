@@ -479,6 +479,7 @@ from .ems.forecast.price_plausibility import price_plausibility
 from .ems.forecast.state import LearnedState
 from .ems.insight.snapshot import build_snapshot
 from .ems.outage.publisher import OutagePublisher, outage_detection_configured
+from .ems.outage.state import OutageState
 from .ems.prices.blocks import price_day_to_blocks
 from .ems.prices.quarters import market_day_quarters
 from .ems.tariffs import options_from_config, priced_intervals
@@ -9343,6 +9344,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         sync_fallback_issues(self, steering)
 
     def _publish_outage(self, now: datetime) -> dict[str, Any] | None:
+        """Publish the outage state and remember whether it is confirmed."""
+        outage = self._detect_outage(now)
+        # Only CONFIRMED releases the reserve; SUSPECTED, NORMAL and None (not
+        # configured or failing) keep the reserve floor.
+        confirmed = (outage or {}).get("state") == OutageState.CONFIRMED.value
+        self._outage_confirmed = confirmed
+        return outage
+
+    def _detect_outage(self, now: datetime) -> dict[str, Any] | None:
         """Run outage detection on HA states; ``None`` when off or failing.
 
         Reads no device and writes nothing. A failure is logged and never
@@ -9465,6 +9475,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # its sibling and passed down, so the whole refresh describes one inverter
         # rather than two reads that could disagree mid-refresh.
         ambient_modelled, ambient_reason = self._ambient_self_consumption()
+        # Before the plan, so the plan floor sees this refresh's outage state.
+        outage = self._publish_outage(now)
 
         plan = self._build_battery_plan(
             today=today,
@@ -9564,7 +9576,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # describe facts the write boundary has only just settled; this re-renders
         # them into the same dict before it becomes ``self.data``.
         self._settle_execution_payload(control)
-        outage = self._publish_outage(now)
 
         return {
             "outage": outage,
@@ -16554,6 +16565,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         self.config.battery_min_soc_percent, entry_options(self)
                     ),
                     self._reserve_percent_now(),
+                    outage_confirmed=getattr(self, "_outage_confirmed", False),
                 ),
             )
         except Exception:
