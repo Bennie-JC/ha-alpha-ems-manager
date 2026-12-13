@@ -50,6 +50,7 @@ from custom_components.alpha_ems_manager.frank_source import (
     read_tomorrow,
     tomorrow_is_published,
 )
+from custom_components.alpha_ems_manager.price_forecast import cross_check_import
 
 from .conftest import PRICE_DAY, FakeFrank
 from .forecast_helpers import NORMAL, history_before, local, refresh_at, seed
@@ -534,6 +535,51 @@ async def test_a_drifted_reconstruction_fails_the_cross_check_loudly(
     assert ours.export_price_eur_kwh == round(
         active["market_price"] + SYNTHETIC_FEED_IN_ADJUSTMENT, 6
     )
+
+
+def test_a_tax_exclusive_source_value_agrees_with_our_price_minus_tax() -> None:
+    """Invented numbers: ours 0.30 incl. 0.10 tax, theirs 0.20 excl. tax."""
+    assert cross_check_import(0.30, 0.20, 0.10) == PRICE_CROSS_CHECK_AGREES
+    assert cross_check_import(0.30, 0.30, 0.10) == PRICE_CROSS_CHECK_AGREES
+
+
+def test_a_genuinely_different_import_price_still_disagrees() -> None:
+    """With the tax known the check stays strict on both bases."""
+    assert cross_check_import(0.30, 0.45, 0.10) == PRICE_CROSS_CHECK_DISAGREES
+    assert cross_check_import(0.30, 0.25, 0.10) == PRICE_CROSS_CHECK_DISAGREES
+    # A zero tax gives no second basis to hide behind.
+    assert cross_check_import(0.30, 0.20, 0.0) == PRICE_CROSS_CHECK_DISAGREES
+
+
+def test_an_undeterminable_import_basis_is_not_comparable() -> None:
+    """Differing figures and no known tax: absence of evidence, not a flag."""
+    assert cross_check_import(0.30, 0.20, None) == PRICE_CROSS_CHECK_NOT_COMPARABLE
+    assert cross_check_import(None, 0.20, 0.10) == PRICE_CROSS_CHECK_NOT_COMPARABLE
+    assert cross_check_import(0.30, None, 0.10) == PRICE_CROSS_CHECK_NOT_COMPARABLE
+
+
+async def test_a_tax_exclusive_current_price_entity_raises_no_flag(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
+) -> None:
+    """End to end: the entity reports our price minus the published energy tax."""
+    coordinator = setup_integration.runtime_data
+    blocks = synthetic_day(NORMAL)
+    active = blocks[9 * 4]
+    tax = active["energy_tax_price"]
+    assert tax > 0
+    frank.publish(
+        today=blocks,
+        tomorrow=None,
+        current_price=round(active["total_price_eur_kwh"] - tax, 6),
+        current_return_price=round(
+            active["market_price"] + SYNTHETIC_FEED_IN_ADJUSTMENT, 6
+        ),
+    )
+    await drive(coordinator, hour=9)
+
+    forecast = today_price(coordinator)
+    assert forecast.provenance.import_cross_check == PRICE_CROSS_CHECK_AGREES
+    assert PRICE_FLAG_IMPORT_CROSS_CHECK_FAILED not in forecast.flags
 
 
 async def test_an_unreadable_current_sensor_is_not_a_disagreement(

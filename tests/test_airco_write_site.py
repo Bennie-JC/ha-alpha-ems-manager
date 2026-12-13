@@ -251,3 +251,164 @@ def test_exactly_one_service_call_site_with_literals():
     assert len(calls) == 1
     first = [a.value if isinstance(a, ast.Constant) else None for a in calls[0].args]
     assert first[:2] == ["climate", "set_temperature"]
+
+
+# --- runner call site -------------------------------------------------------
+
+from types import SimpleNamespace  # noqa: E402
+
+from custom_components.alpha_ems_manager import ems_runner  # noqa: E402
+from custom_components.alpha_ems_manager.ems.execution.ownership import (  # noqa: E402
+    OwnershipState,
+)
+
+RUNNER_OPTIONS = _options()
+
+
+def _cycle(
+    *, options=RUNNER_OPTIONS, mode="active", kw=2.0, t_out=5.0, runner=None, store=None
+):
+    runner = runner or ems_runner.ShadowRunner()
+    hass = _hass()
+    coord = SimpleNamespace(
+        hass=hass,
+        control_mode=mode,
+        entry=SimpleNamespace(data={}, options=options),
+        airco_write_store=store,
+    )
+    inputs = SimpleNamespace(
+        airco=SimpleNamespace(
+            t_out_c=(t_out, t_out),
+            start_temp_c=21.0,
+            heat_below_c=15.0,
+            cool_above_c=22.0,
+        )
+    )
+    outcome = SimpleNamespace(
+        status="ok", plan=SimpleNamespace(loads={"airco": [kw, kw]})
+    )
+    asyncio.run(runner._write_airco(coord, NOW, inputs, outcome))
+    return runner, hass
+
+
+def test_runner_gate_closed_calls_no_service():
+    _, hass = _cycle()
+    hass.services.async_call.assert_not_called()
+
+
+def test_runner_writes_once_then_unchanged(released):
+    runner, hass = _cycle()
+    hass.services.async_call.assert_awaited_once()
+    data = hass.services.async_call.await_args.args[2]
+    assert data["hvac_mode"] == "heat"
+    assert data["temperature"] > 21.0
+    assert runner.airco_write.last_result.status == WRITTEN
+    _, hass2 = _cycle(runner=runner)
+    hass2.services.async_call.assert_not_called()
+    assert runner.airco_write.last_result.status == UNCHANGED
+
+
+def test_runner_cool_when_only_cool_allowed(released):
+    _, hass = _cycle(t_out=30.0)
+    data = hass.services.async_call.await_args.args[2]
+    assert data["hvac_mode"] == "cool"
+    assert data["temperature"] < 21.0
+
+
+@pytest.mark.parametrize("t_out", [18.0, 10.0])
+def test_runner_neither_or_both_allowed_is_off_and_no_write(released, t_out):
+    runner = ems_runner.ShadowRunner()
+    inputs_kwargs = {}
+    if t_out == 10.0:  # both allowed: heat below 15 and cool above 5
+        inputs_kwargs = {"cool_above_c": 5.0}
+    hass = _hass()
+    coord = SimpleNamespace(
+        hass=hass,
+        control_mode="active",
+        entry=SimpleNamespace(data={}, options=RUNNER_OPTIONS),
+    )
+    airco = SimpleNamespace(
+        t_out_c=(t_out,),
+        start_temp_c=21.0,
+        heat_below_c=15.0,
+        **{"cool_above_c": 22.0, **inputs_kwargs},
+    )
+    outcome = SimpleNamespace(status="ok", plan=SimpleNamespace(loads={"airco": [2.0]}))
+    asyncio.run(runner._write_airco(coord, NOW, SimpleNamespace(airco=airco), outcome))
+    assert runner._airco_intent.mode == "off"
+    hass.services.async_call.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "kwargs", [{"mode": "shadow"}, {"options": {"airco_control_enabled": True}}]
+)
+def test_runner_blocked_inputs_write_nothing(released, kwargs):
+    _, hass = _cycle(**kwargs)
+    hass.services.async_call.assert_not_called()
+
+
+def test_runner_open_yield_window_writes_nothing(released):
+    runner = ems_runner.ShadowRunner()
+    runner.airco_ownership = OwnershipState(yield_until=NOW + timedelta(hours=1))
+    _, hass = _cycle(runner=runner)
+    hass.services.async_call.assert_not_called()
+    assert runner.airco_write.last_result.status == YIELD
+
+
+def test_runner_exception_does_not_break_cycle(released):
+    runner = ems_runner.ShadowRunner()
+    coord = SimpleNamespace(hass=None, control_mode=None, entry=None)
+    inputs = SimpleNamespace(airco=SimpleNamespace(t_out_c=(5.0,), start_temp_c=21.0))
+    asyncio.run(runner._write_airco(coord, NOW, inputs, None))
+
+
+def test_changed_write_saves_once_and_unchanged_saves_nothing(released):
+    store = SimpleNamespace(async_save=AsyncMock())
+    runner, _ = _cycle(store=store)
+    store.async_save.assert_awaited_once_with(runner.airco_write.snapshot())
+    assert store.async_save.await_args.args[0]["last_written"][0] == "heat"
+    _cycle(runner=runner, store=store)
+    store.async_save.assert_awaited_once()
+
+
+def test_gate_closed_saves_nothing():
+    store = SimpleNamespace(async_save=AsyncMock())
+    _cycle(store=store)
+    store.async_save.assert_not_called()
+
+
+def test_failing_save_does_not_break_the_cycle(released):
+    store = SimpleNamespace(async_save=AsyncMock(side_effect=OSError("disk")))
+    runner, _ = _cycle(store=store)
+    assert runner.airco_write.last_written is not None
+
+
+def test_snapshot_restore_round_trip():
+    state = AircoWriteState(last_written=("cool", 23.5), last_written_at=NOW)
+    restored = AircoWriteState()
+    assert restored.restore(state.snapshot(), NOW + timedelta(hours=3))
+    assert restored.last_written == ("cool", 23.5)
+    assert restored.last_written_at == NOW
+    assert AircoWriteState().snapshot() == {}
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        None,
+        {},
+        "x",
+        {"last_written": ["heat"], "last_written_at": NOW.isoformat()},
+        {"last_written": ["bogus", 20.0], "last_written_at": NOW.isoformat()},
+        {"last_written": ["heat", "warm"], "last_written_at": NOW.isoformat()},
+        {"last_written": ["heat", 20.0], "last_written_at": "garbage"},
+        {
+            "last_written": ["heat", 20.0],
+            "last_written_at": (NOW + timedelta(1)).isoformat(),
+        },
+    ],
+)
+def test_restore_tolerates_corrupt_payload(data):
+    state = AircoWriteState()
+    assert not state.restore(data, NOW)
+    assert state.last_written is None and state.last_written_at is None

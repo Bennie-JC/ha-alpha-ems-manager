@@ -15,6 +15,7 @@ from custom_components.alpha_ems_manager.ems_flow_store import NetReturnStore
 from custom_components.alpha_ems_manager.ems_quarter_store import EmsQuarterStore
 from custom_components.alpha_ems_manager.ems_runtime_store import EmsRuntimeStore
 from custom_components.alpha_ems_manager.storage import LearningStore
+from custom_components.alpha_ems_manager.storage_migration import STEP_VERIFIED
 
 D1, D2 = date(2026, 3, 1), date(2026, 3, 2)
 TZ = ZoneInfo("Europe/Amsterdam")
@@ -144,3 +145,61 @@ def test_consistency_check_edges() -> None:
     assert not dw.old_document_consistent(
         {"sealed": {"through": "2026-03-02"}, "days": {"2026-03-01": {"bf": {}}}}
     )
+
+
+def _coord(stores, verified: bool):
+    from types import SimpleNamespace
+
+    learning, quarter, flow, runtime = stores
+    marker = {"steps": [STEP_VERIFIED]} if verified else None
+    return SimpleNamespace(
+        store=learning,
+        quarter_store=quarter,
+        net_return_store=flow,
+        runtime_store=runtime,
+        storage_marker=marker,
+    )
+
+
+async def test_runtime_switch_follows_the_verified_marker(
+    hass: HomeAssistant, hass_storage
+) -> None:
+    assert const.STORAGE_LAYOUT_COMPAT is False
+    stores = await _setup(hass)
+    _seal(stores[0], D1)
+    off = _coord(stores, verified=False)
+    assert not dw.compat_enabled(off)
+    assert await dw.dual_write_sealed_day(**_kwargs(D1, stores), coord=off) is False
+    assert (
+        dw.converge_sealed_cursor(learning=stores[0], flow_store=stores[2], coord=off)
+        == 0
+    )
+    assert hass_storage == {}
+    on = _coord(stores, verified=True)
+    assert dw.compat_enabled(on)
+    assert await dw.dual_write_sealed_day(**_kwargs(D1, stores), coord=on) is True
+    assert stores[2].sealed_through == "2026-03-01"
+    assert stores[1].get_day("2026-03-01") is not None
+
+
+async def test_sealing_pass_hook_skips_missing_stores_and_survives_errors(
+    hass: HomeAssistant, hass_storage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    stores = await _setup(hass)
+    record = _seal(stores[0], D1) or stores[0].days[D1]
+    coord = object.__new__(AlphaEmsCoordinator)
+    for name, value in vars(_coord(stores, verified=True)).items():
+        object.__setattr__(coord, name, value)
+    object.__setattr__(coord, "quarter_store", None)
+    await coord._dual_write_sealed(D1, record)  # a store is None: skipped
+    assert stores[2].sealed_through is None
+    object.__setattr__(coord, "quarter_store", stores[1])
+
+    async def boom(*a: Any, **k: Any) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(stores[0], "async_save_now", boom)
+    await coord._dual_write_sealed(D1, record)  # raises inside: swallowed
+    assert stores[2].sealed_through is None

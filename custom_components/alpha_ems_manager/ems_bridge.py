@@ -40,6 +40,7 @@ from .ems.assets.airco import AircoLoad
 from .ems.assets.battery import BatterySpec, EfficiencyBand
 from .ems.assets.boiler_buffer import BoilerBufferLoad
 from .ems.assets.pv import InverterSpec
+from .ems.emergency_reserve.runtime import physical_floor_percent
 from .ems.execution.steering import Steering, parse_steering
 from .ems.execution.translate import ACTION_CHARGE, RowSpec
 from .ems.forecast.battery_learn import (
@@ -191,6 +192,9 @@ class BridgeSnapshot:
     # Control-path limits (``ActuatorCapability``). None (default) leaves the
     # LP feasible set unchanged; when given, the LP respects them.
     actuator_capability: Any = None
+    # Result of the extended-dispatch gate (``extended_dispatch_gate().open``).
+    # False (default) keeps the LP free of the PV-only charge restriction.
+    extended_dispatch_open: bool = False
 
 
 @dataclass(frozen=True)
@@ -199,6 +203,11 @@ class BridgeResult:
     reason: str
     # Steps whose export price was lowered to the import price (mispriced input).
     export_clamped_steps: int = 0
+
+
+# Row kind the control path must be able to execute before the LP may be told
+# to charge from PV only (none lists it yet, so the bridge leaves it unset).
+PV_ONLY_CHARGE_ROW_KIND = "pv_only_charge"
 
 
 def _fin(x: Any) -> bool:
@@ -253,6 +262,13 @@ def _in_range(value: Any, lo: float, hi: float) -> bool:
     return _fin(value) and lo <= value <= hi
 
 
+def effective_round_trip_percent(configured_pct: float, learned: Any) -> float:
+    """The round-trip efficiency in percent the LP uses (learned when in range)."""
+    if _in_range(learned, *ROUND_TRIP_RANGE):
+        return learned * 100.0
+    return configured_pct
+
+
 def _battery(snap: BridgeSnapshot) -> BatterySpec | None:
     cap = snap.battery_capacity_kwh
     chg, dis = snap.battery_max_charge_kw, snap.battery_max_discharge_kw
@@ -265,8 +281,7 @@ def _battery(snap: BridgeSnapshot) -> BatterySpec | None:
     standby_kw = 0.0
     if _in_range(snap.battery_standby_w, *STANDBY_W_RANGE):
         standby_kw = snap.battery_standby_w / 1000.0
-    if _in_range(snap.battery_round_trip_learned, *ROUND_TRIP_RANGE):
-        rt = snap.battery_round_trip_learned * 100.0
+    rt = effective_round_trip_percent(rt, snap.battery_round_trip_learned)
     if cap > 0 and _in_range(
         snap.battery_capacity_learned_kwh,
         CAPACITY_FRAC_RANGE[0] * cap,
@@ -554,6 +569,10 @@ def _make_problem(
             "grid_charge_write_path": EXECUTION_INTENT_GRID_CHARGE
             in cap.executable_row_kinds,
         }
+        if snap.extended_dispatch_open and PV_ONLY_CHARGE_ROW_KIND in (
+            cap.executable_row_kinds
+        ):
+            cap_fields["pv_only_charge"] = (True,) * steps
     return Problem(
         steps=steps,
         step_h=STEP_H,
@@ -686,7 +705,9 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         battery_capacity_learned_kwh=getattr(learned, "capacity_kwh", None),
         soc_kwh=g("soc_kwh"),
         battery_capacity_kwh=c("battery_capacity_kwh"),
-        battery_min_soc_percent=c("battery_min_soc_percent", 0.0),
+        battery_min_soc_percent=physical_floor_percent(
+            c("battery_min_soc_percent", 0.0), options
+        ),
         battery_max_charge_kw=c("battery_max_charge_kw"),
         battery_max_discharge_kw=c("battery_max_discharge_kw"),
         battery_round_trip_efficiency_percent=c(

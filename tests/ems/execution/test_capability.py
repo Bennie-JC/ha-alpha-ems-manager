@@ -95,3 +95,31 @@ def test_quarter_energy_steerable(cap):
     assert cap.quarter_energy_steerable(floor * 2)
     assert not cap.quarter_energy_steerable(floor * 0.9)
     assert not cap.quarter_energy_steerable(0.0)
+
+
+def test_pv_only_charge_row_kind_only_when_the_gate_is_open():
+    closed = ActuatorCapability.from_specs(BATTERY, INVERTER, 3.0)
+    default_open = ActuatorCapability.from_specs(
+        BATTERY, INVERTER, 3.0, extended_dispatch_open=False
+    )
+    opened = ActuatorCapability.from_specs(
+        BATTERY, INVERTER, 3.0, extended_dispatch_open=True
+    )
+    assert const.EXECUTION_INTENT_PV_ONLY_CHARGE not in closed.executable_row_kinds
+    assert closed.executable_row_kinds == default_open.executable_row_kinds
+    assert const.EXECUTION_INTENT_PV_ONLY_CHARGE in opened.executable_row_kinds
+    # The gate adds exactly one kind and removes nothing.
+    assert set(opened.executable_row_kinds) - set(closed.executable_row_kinds) == {
+        const.EXECUTION_INTENT_PV_ONLY_CHARGE
+    }
+
+
+def test_curtail_is_commandable_only_while_the_gate_is_open():
+    closed = ActuatorCapability.from_specs(BATTERY, INVERTER, None)
+    opened = ActuatorCapability.from_specs(
+        BATTERY, INVERTER, None, extended_dispatch_open=True
+    )
+    assert "curtail" in closed.uncommandable_actions
+    assert "curtail" not in opened.uncommandable_actions
+    # Everything else stays uncommandable with the gate open.
+    assert set(opened.uncommandable_actions) == {"self_consume", "target_soc"}

@@ -11,7 +11,7 @@ An installation that has not changed any of these options behaves as before:
 
 | Option (label) | Key | Default |
 | --- | --- | --- |
-| Who steers | `steering` | `legacy_dp` ("Legacy DP planner (default)") |
+| Who steers | `steering` | `ems_lp` ("EMS LP optimizer (default)") |
 | Allow Alpha EMS to send commands | `control_execution_enabled` | off |
 | Plan EV charging | `ev_planning_enabled` | off |
 | Allow EV charger control | `ev_control_enabled` | off |
@@ -40,7 +40,12 @@ forecast entries must come back; an error or an empty list means the entity
 cannot serve as a source. A stale forecast is ignored (the hourly limit is 3 h,
 the daily limit 12 h).
 
-Selecting a weather entity does not change any behaviour by itself.
+The forecast comes from a five-step chain, tried in order: (1) the primary
+entity, (2) the second entity, (3) the stored forecast (future part only, at most
+12 h old), (4) a seasonal profile per month and local hour, (5) the current
+temperature repeated. A source whose forecast is stale (older than 3 h hourly or
+12 h daily) is skipped. When the forecast comes from step 3, 4 or 5, the
+`weather_degraded` repair issue is raised.
 
 ## 2. Set the tariff start date
 
@@ -66,11 +71,11 @@ documentation) before you go on.
 
 ## 4. Switch steering
 
-**Who steers** (`steering`) has three values: `legacy_dp` (default),
-`ems_lp` ("EMS LP optimizer") and `alphaess_own`. Choose `ems_lp` to let the
+**Who steers** (`steering`) has two values: `ems_lp` (default,
+"EMS LP optimizer") and `alphaess_own`. Choose `ems_lp` to let the
 new optimizer plan the battery. This is a separate axis from the control mode:
 steering decides who plans, the control mode and the switches below decide
-whether anything is sent. You can go back to `legacy_dp` at any time.
+whether anything is sent. You can switch between them at any time.
 
 ## 5. Enable control, one at a time
 

@@ -1,0 +1,125 @@
+"""User-facing view of the EV plan: next charge block, expected SoC, reason.
+
+Pure standard-library code. Unknown is ``None``, never 0: an expected SoC needs
+a known SoC and a positive battery size.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+#: Decision-reason states of the ``ev_decision_reason`` sensor (at most eight; the
+#: raw reason code stays available as the ``detail`` attribute).
+REASON_CHARGING = "charging"
+REASON_WAITING = "waiting"
+REASON_AFTER_DEPARTURE = "after_departure"
+REASON_NOT_CONNECTED = "not_connected"
+REASON_DISABLED = "disabled"
+REASON_AT_TARGET = "at_target"
+REASON_CAPPED = "capped"
+REASON_INPUT_PROBLEM = "input_problem"
+DECISION_REASONS: tuple[str, ...] = (
+    REASON_CHARGING,
+    REASON_WAITING,
+    REASON_AFTER_DEPARTURE,
+    REASON_NOT_CONNECTED,
+    REASON_DISABLED,
+    REASON_AT_TARGET,
+    REASON_CAPPED,
+    REASON_INPUT_PROBLEM,
+)
+_BY_CODE = {
+    "below_min": REASON_WAITING,
+    "after_departure": REASON_AFTER_DEPARTURE,
+    "not_connected": REASON_NOT_CONNECTED,
+    "disabled": REASON_DISABLED,
+    "already_at_target": REASON_AT_TARGET,
+    "capped": REASON_CAPPED,
+    "capped_by_import_limit": REASON_CAPPED,
+}
+
+
+@dataclass(frozen=True)
+class EvPlanView:
+    """What the EV sensors show; ``None`` fields are unknown."""
+
+    #: Start of the next charge block at or after now, and its grid energy.
+    next_start: datetime | None
+    next_kwh: float | None
+    #: Grid energy of the whole plan until departure.
+    total_kwh: float
+    #: Expected SoC at departure in percent, ``None`` when it cannot be known.
+    expected_soc_percent: float | None
+    reason: str | None
+    #: The raw reason code behind ``reason`` (an attribute of the sensor).
+    detail: str | None = None
+
+
+def _positive(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value) if math.isfinite(value) and value > 0 else None
+
+
+def decision_reason(
+    charging: bool, reason_off: str | None, plan_reason: str | None
+) -> tuple[str, str | None]:
+    """The enum state and raw code from the shadow: why the charger is on or off.
+
+    An unrecognised or missing code is an input problem, never a silent "waiting".
+    """
+    code = plan_reason or reason_off
+    if charging:
+        return REASON_CHARGING, code
+    return _BY_CODE.get(code or "", REASON_INPUT_PROBLEM), code
+
+
+def expected_soc_percent(
+    plan_kw: Sequence[float],
+    step_hours: float,
+    efficiency: float,
+    battery_kwh: object,
+    soc: float | None,
+) -> float | None:
+    """SoC (percent) after the planned charging; ``soc`` is a fraction 0..1."""
+    capacity = _positive(battery_kwh)
+    if capacity is None or soc is None or not math.isfinite(soc):
+        return None
+    if not 0.0 <= soc <= 1.0 or step_hours <= 0 or efficiency <= 0:
+        return None
+    delivered = sum(max(0.0, kw) for kw in plan_kw) * step_hours * efficiency
+    return round(min(1.0, soc + delivered / capacity) * 100.0, 1)
+
+
+def build_view(
+    plan_kw: Sequence[float],
+    start: datetime,
+    step_hours: float,
+    departure_step: int,
+    efficiency: float,
+    battery_kwh: object,
+    soc: float | None,
+    reason: str | None,
+    detail: str | None = None,
+) -> EvPlanView:
+    """The view for a plan series starting at ``start`` (this quarter)."""
+    series = [max(0.0, float(v)) for v in plan_kw[: max(0, departure_step)]]
+    first = next((i for i, kw in enumerate(series) if kw > 0), None)
+    next_start = next_kwh = None
+    if first is not None:
+        end = first
+        while end < len(series) and series[end] > 0:
+            end += 1
+        next_start = start + timedelta(hours=step_hours * first)
+        next_kwh = round(sum(series[first:end]) * step_hours, 3)
+    return EvPlanView(
+        next_start,
+        next_kwh,
+        round(sum(series) * step_hours, 3),
+        expected_soc_percent(series, step_hours, efficiency, battery_kwh, soc),
+        reason,
+        detail,
+    )

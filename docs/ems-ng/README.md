@@ -1,7 +1,7 @@
 # EMS Next Generation
 
 **EMS Next Generation** is the planning and control engine of the Alpha EMS
-Manager integration. It ships in `1.0.0-beta.60`, a public pre-release that you
+Manager integration. It ships in `1.0.0-beta.61`, a public pre-release that you
 install through HACS like any other version of this repository. The work
 landed through pull requests labelled `programma:ems-ng`.
 
@@ -18,7 +18,7 @@ Architecture and rollout rules: [`docs/EMS_NG_ARCHITECTURE.md`](../EMS_NG_ARCHIT
 - Choose a weather source and turn steering and control on step by step:
   [`CONFIGURATION.md`](CONFIGURATION.md).
 - Go back to beta.58: [`BACKUP_AND_ROLLBACK.md`](BACKUP_AND_ROLLBACK.md).
-- Release notes for this version: [`RELEASE_NOTES_1.0.0-beta.60.md`](RELEASE_NOTES_1.0.0-beta.60.md).
+- Release notes for this version: [`RELEASE_NOTES_1.0.0-beta.61.md`](RELEASE_NOTES_1.0.0-beta.61.md).
 
 Write sites and the release gate: [`SAFETY_CHECKLIST.md`](SAFETY_CHECKLIST.md).
 
@@ -60,3 +60,12 @@ connected. The result is kept as `ev_reason` on the shadow runner: `disabled`,
   capped at the energy reachable before departure (`capped`); the plan
   replans every quarter.
 - Nothing is written to the charger: the shadow runner only reads its state.
+
+## No-battery baselines
+
+Two no-battery baselines exist. `baseline_step` (`ems/insight/accounting.py`)
+curtails export at a negative export price. The realized ledger
+(`realized_window`) does not: it books the spill at the negative price, and where
+the sell price is missing it counts the kWh without revenue and increments
+`counterfactual_intervals_missing_sell_price`. The realized figures are sealed, so
+this is pinned in `tests/test_beta53_energy_value.py`, not repaired.

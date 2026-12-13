@@ -272,3 +272,216 @@ def test_gain_length_validated() -> None:
         airco([10.0] * 4, gain_c=(0.1, 0.1, float("nan"), 0.1))
     with pytest.raises(ValueError, match="gain_c"):
         airco([10.0] * 4, gain_c=(0.1, float("inf"), 0.1, 0.1))
+
+
+def test_models_taught_from_new_and_old_store_are_equal() -> None:
+    from datetime import datetime
+
+    from custom_components.alpha_ems_manager.ems_runtime import load_models
+    from tests.ems.test_base_load import _teach_coord
+    from tests.test_storage_reader import TZ, VERIFIED, _healthy
+
+    records = _healthy()  # both DST days, a partial day, an in-progress day
+    now = datetime(2027, 1, 8, 12, 0, tzinfo=TZ)
+    taught = []
+    for marker in (None, VERIFIED):
+        coord = _teach_coord(records, marker)
+        load_models.teach_load_models(coord, now, TZ)
+        taught.append(coord.ems_learned.thermal)
+    assert taught[0] == taught[1]
+    assert "base" in taught[0]
+
+
+# --- COP samples feed the gate (#891) ---------------------------------------------
+
+
+def _load_day(day, temp, airco):
+    from custom_components.alpha_ems_manager.ems.forecast.signature_features import (
+        DailyRow,
+    )
+    from custom_components.alpha_ems_manager.ems.forecast.signature_roles import (
+        LoadDay,
+    )
+
+    return LoadDay(DailyRow(day, 10.0, temp, 0.0, 0.0), 5.0, airco)
+
+
+def test_cop_samples_one_per_complete_day_and_skips_gaps() -> None:
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.ems_runtime.load_models import (
+        cop_samples,
+    )
+
+    days = [
+        _load_day(date(2026, 1, 1), 1.0, 4.0),
+        _load_day(date(2026, 1, 2), 2.0, None),
+        _load_day(date(2026, 1, 3), float("nan"), 3.0),
+        _load_day(date(2026, 1, 4), 3.0, float("inf")),
+        _load_day(date(2026, 1, 5), 4.0, 6.0),
+    ]
+    got = cop_samples(days)
+    assert [(s.day, s.mean_temp_c, s.electricity_kwh) for s in got] == [
+        (date(2026, 1, 1), 1.0, 4.0),
+        (date(2026, 1, 5), 4.0, 6.0),
+    ]
+    assert cop_samples([]) == ()
+
+
+def _synthetic_days(count, span_k):
+    from datetime import date, timedelta
+
+    return [
+        _load_day(
+            date(2026, 1, 1) + timedelta(days=i),
+            -4.0 + span_k * (i % 12) / 11.0,
+            5.0,
+        )
+        for i in range(count)
+    ]
+
+
+def _teach_with(monkeypatch, days):
+    from datetime import datetime
+    from unittest.mock import MagicMock
+
+    from custom_components.alpha_ems_manager.ems_runtime import load_models
+    from tests.ems.test_base_load import _teach_coord
+    from tests.test_storage_reader import TZ, _healthy
+
+    coord = _teach_coord(_healthy(), None)
+    coord.ems_store = MagicMock()
+    monkeypatch.setattr(load_models, "load_days", lambda *a: days)
+    monkeypatch.setattr(
+        load_models,
+        "learn_load_models",
+        lambda d, flex, thermal: {**thermal, "base": {"last_day": "x"}},
+    )
+    load_models.teach_load_models(coord, datetime(2027, 1, 8, 12, 0, tzinfo=TZ), TZ)
+    return coord
+
+
+def test_teach_load_models_learns_cop_and_persists_both(monkeypatch) -> None:
+    coord = _teach_with(monkeypatch, _synthetic_days(120, 12.0))
+    assert len(coord.ems_cop_samples) == 120
+    thermal = coord.ems_learned.thermal
+    assert thermal["cop"]["heating"]["status"] == "learned"
+    assert thermal["base"] == {"last_day": "x"}
+    saved = coord.ems_store.async_save.call_args.args[0]
+    assert saved.thermal["cop"] == thermal["cop"]
+    assert saved.thermal["base"] == {"last_day": "x"}
+
+
+def test_teach_load_models_short_evidence_keeps_cop_prior(monkeypatch) -> None:
+    coord = _teach_with(monkeypatch, _synthetic_days(6, 12.0))
+    assert len(coord.ems_cop_samples) == 6
+    assert coord.ems_learned.thermal["cop"]["status"] == "default"
+    coord = _teach_with(monkeypatch, [])
+    assert coord.ems_cop_samples == ()
+    assert coord.ems_learned.thermal["cop"]["status"] == "default"
+
+
+# --- daily RC fit writes thermal["rc"] (#896) --------------------------------------
+
+
+def _rc_coord(monkeypatch, true_a, hours=14 * 24, existing=None):
+    import dataclasses
+    from datetime import UTC, datetime, timedelta
+    from unittest.mock import MagicMock
+
+    from custom_components.alpha_ems_manager.ems.forecast.indoor_obs import (
+        IndoorBuffer,
+    )
+    from custom_components.alpha_ems_manager.ems.forecast.weather_obs import ObsBuffer
+    from custom_components.alpha_ems_manager.ems_runtime import load_models
+    from tests.ems.test_base_load import _teach_coord
+    from tests.test_storage_reader import _healthy
+
+    coord = _teach_coord(_healthy(), None)
+    coord.ems_store = MagicMock()
+    monkeypatch.setattr(load_models, "load_days", lambda *a: [])
+    monkeypatch.setattr(
+        load_models,
+        "learn_load_models",
+        lambda d, flex, thermal: {**thermal, "base": {"last_day": "x"}},
+    )
+    out_buf, in_buf = ObsBuffer(), IndoorBuffer()
+    start = datetime(2026, 12, 1, tzinfo=UTC)
+    indoor = 22.0
+    for h in range(hours):
+        t_out = 8.0 + 6.0 * ((h // 5) % 3) + 3.0 * ((h // 7) % 2)
+        airco = 1.0 if h % 24 in (13, 14) else 0.0
+        for q in range(4):
+            moment = start + timedelta(hours=h, minutes=15 * q)
+            out_buf.add(moment, t_out)
+            in_buf.add(moment, indoor, airco)
+        indoor = true_a * indoor + (1 - true_a) * t_out
+    # close the last hour
+    out_buf.add(start + timedelta(hours=hours), 0.0)
+    in_buf.add(start + timedelta(hours=hours), indoor, 0.0)
+    thermal = {"rc_obs": in_buf.to_state(), **({"rc": existing} if existing else {})}
+    coord.ems_learned = dataclasses.replace(
+        coord.ems_learned, thermal=thermal, weather={"obs": out_buf.to_state()}
+    )
+    return coord
+
+
+def _teach_rc(coord):
+    from datetime import datetime
+
+    from custom_components.alpha_ems_manager.ems_runtime import load_models
+    from tests.test_storage_reader import TZ
+
+    load_models.teach_load_models(coord, datetime(2027, 1, 8, 12, 0, tzinfo=TZ), TZ)
+
+
+def test_teach_load_models_learns_rc_and_reader_accepts_it(monkeypatch) -> None:
+    from custom_components.alpha_ems_manager.const import AIRCO_THERMAL_B
+    from custom_components.alpha_ems_manager.ems_runner import learned_airco_params
+
+    coord = _rc_coord(monkeypatch, 0.93)
+    _teach_rc(coord)
+    rc = coord.ems_learned.thermal["rc"]
+    assert rc["status"] == "learned"
+    assert abs(rc["a"] - 0.93) < 0.02
+    assert rc["b"] == AIRCO_THERMAL_B
+    abc, _, _ = learned_airco_params(coord.ems_learned.thermal)
+    assert abc is not None
+    saved = coord.ems_store.async_save.call_args.args[0]
+    assert saved.thermal["rc"] == rc
+
+
+def test_teach_load_models_rc_insufficient_data_keeps_entry(monkeypatch) -> None:
+    prior = {"status": "learned", "a": 0.9, "b": 0.5, "c": 0.1}
+    coord = _rc_coord(monkeypatch, 0.93, hours=6, existing=prior)
+    _teach_rc(coord)
+    assert coord.ems_learned.thermal["rc"] == prior
+    coord = _rc_coord(monkeypatch, 0.93, hours=6)
+    _teach_rc(coord)
+    assert "rc" not in coord.ems_learned.thermal
+
+
+def test_teach_load_models_rc_garbage_state_does_not_raise(monkeypatch) -> None:
+    import dataclasses
+
+    coord = _rc_coord(monkeypatch, 0.93)
+    coord.ems_learned = dataclasses.replace(
+        coord.ems_learned, thermal={"rc_obs": "junk"}
+    )
+    _teach_rc(coord)
+    assert "rc" not in coord.ems_learned.thermal
+
+
+def test_teach_load_models_rc_runs_once_per_day(monkeypatch) -> None:
+    from custom_components.alpha_ems_manager.ems_runtime import load_models
+
+    coord = _rc_coord(monkeypatch, 0.93)
+    _teach_rc(coord)
+    calls = []
+    monkeypatch.setattr(load_models, "learn_rc", lambda c: calls.append(1) or False)
+    _teach_rc(coord)  # base.last_day is "x" only through the stub: force the guard
+    newest = coord.store.learned_days(before=__import__("datetime").date(2027, 1, 8))
+    coord.ems_learned.thermal["base"] = {"last_day": newest[-1].day.isoformat()}
+    calls.clear()
+    _teach_rc(coord)
+    assert calls == []

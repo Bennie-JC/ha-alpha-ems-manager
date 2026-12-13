@@ -415,3 +415,94 @@ def test_without_capability_the_plan_is_unchanged():
         b.build_problem_inputs(_snap(actuator_capability=None)).inputs.problem
     )
     assert a.steps == c.steps and a.objective_eur == c.objective_eur
+
+
+def test_effective_round_trip_percent_selection():
+    assert b.effective_round_trip_percent(90.0, None) == 90.0
+    assert b.effective_round_trip_percent(90.0, 0.80) == pytest.approx(80.0)
+    # Outside ROUND_TRIP_RANGE the configured value stays.
+    assert b.effective_round_trip_percent(90.0, 0.01) == 90.0
+    assert b.effective_round_trip_percent(90.0, 5.0) == 90.0
+
+
+def _coordinator_with_options(options):
+    cfg = SimpleNamespace(
+        battery_capacity_kwh=10.0,
+        battery_min_soc_percent=20.0,
+        battery_max_charge_kw=5.0,
+        battery_max_discharge_kw=5.0,
+        battery_round_trip_efficiency_percent=90.0,
+    )
+    s = _snap()
+    return SimpleNamespace(
+        config=cfg,
+        entry=SimpleNamespace(data={}, options=options),
+        soc_kwh=5.0,
+        market_prices=s.market_prices,
+        prices_start=T0,
+        load_forecast=s.load_forecast,
+        pv_forecast=s.pv_forecast,
+        tariff_rules=s.tariff,
+    )
+
+
+def test_manual_min_soc_feeds_the_lp_floor_while_the_reserve_is_off():
+    snap = b.snapshot_from_coordinator(_coordinator_with_options({}), NOW)
+    assert snap.battery_min_soc_percent == 20.0
+    p = b.build_problem_inputs(snap).inputs.problem
+    assert p.battery.min_soc_frac == pytest.approx(0.2)
+
+
+def test_emergency_reserve_replaces_the_manual_min_soc_as_the_lp_floor():
+    opts = {"emergency_reserve_enabled": True, "emergency_has_backup": True}
+    snap = b.snapshot_from_coordinator(_coordinator_with_options(opts), NOW)
+    # The physical floor is the safety minimum (as with a manual value of 0).
+    assert snap.battery_min_soc_percent == 0.0
+    p = b.build_problem_inputs(snap).inputs.problem
+    assert p.battery.min_soc_frac == 0.0
+    assert p.emergency_floor_frac is None  # set per cycle by the runtime
+
+
+def _pv_only_cap(kinds):
+    return SimpleNamespace(
+        max_power_kw=3.0,
+        uncommandable_actions=(),
+        executable_row_kinds=kinds,
+    )
+
+
+def test_pv_only_charge_stays_unset_without_the_row_kind():
+    cap = _pv_only_cap(("grid_charge", "net_export"))
+    snap = _snap(actuator_capability=cap, extended_dispatch_open=True)
+    p = b.build_problem_inputs(snap).inputs.problem
+    assert p.pv_only_charge is None
+
+
+def test_pv_only_charge_stays_unset_when_the_gate_is_closed():
+    cap = _pv_only_cap(("grid_charge", "pv_only_charge"))
+    p = b.build_problem_inputs(_snap(actuator_capability=cap)).inputs.problem
+    assert p.pv_only_charge is None
+
+
+def test_pv_only_charge_filled_with_row_kind_and_open_gate():
+    cap = _pv_only_cap(("grid_charge", "pv_only_charge"))
+    snap = _snap(actuator_capability=cap, extended_dispatch_open=True)
+    p = b.build_problem_inputs(snap).inputs.problem
+    assert p.pv_only_charge == (True,) * p.steps
+    assert solve_plan(p).status == "Optimal"
+
+
+def test_curtail_write_path_is_true_only_while_the_gate_is_open():
+    from custom_components.alpha_ems_manager.ems.assets.battery import BatterySpec
+    from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
+    from custom_components.alpha_ems_manager.ems.execution.capability import (
+        ActuatorCapability,
+    )
+
+    spec = (BatterySpec(), InverterSpec(max_ac_kw=5.0, curtail_supported=False), None)
+    closed = ActuatorCapability.from_specs(*spec)
+    opened = ActuatorCapability.from_specs(*spec, extended_dispatch_open=True)
+    shut = b.build_problem_inputs(_snap(actuator_capability=closed)).inputs.problem
+    live = b.build_problem_inputs(_snap(actuator_capability=opened)).inputs.problem
+    assert shut.curtail_write_path is False
+    assert live.curtail_write_path is True

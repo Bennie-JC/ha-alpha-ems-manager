@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -91,7 +92,8 @@ def _outcome(steps, status="ok") -> PlannerOutcome:
     return PlannerOutcome(plan=plan, status=status, solve_ms=5.0, trigger="x")
 
 
-CHARGING = _outcome([_step(0, 0.5), _step(1, 0.5), _step(2), _step(3, 0.4)])
+# Two idle quarters between the charges keep the plan inside the battery dwell.
+CHARGING = _outcome([_step(0, 0.5), _step(1, 0.5), _step(2), _step(3), _step(4, 0.4)])
 
 
 def _select(steering, outcome, selector=None, **kw):
@@ -153,7 +155,7 @@ def test_charge_target_marks_export_rows_not_executable():
     )
 
     outcome = _outcome([_step(0, 0.5), _export_step(1, 1.0, 0.8), _step(2, 0.5)])
-    rows = plan_to_quarter_rows(outcome.plan, NOW)
+    rows = plan_to_quarter_rows(outcome.plan, NOW, smooth_battery_states=False)
     assert rows[1].not_executable is None  # executable as a row on its own
     target = ems_runner.lp_target(rows, NOW, 0.0)
     assert target is not None
@@ -556,6 +558,49 @@ def test_export_target_skips_modelled_price_quarters():
     assert ems_runner.lp_export_target(rows, NOW, 0.0, export_starts) is None
 
 
+def _executable_starts(target) -> set[str]:
+    return {
+        q["start"] for q in target["quarter_schedule"] if not q.get("not_executable")
+    }
+
+
+def test_export_row_flows_from_the_selector_to_execution_admission():
+    selector, out = _select_both(_both_outcome(soc0=5.0), allow_grid_charging=False)
+    assert selector.source == "lp"
+    (target,) = out
+    assert target["intent"] == "net_export"
+    assert target["grid_target_kwh"] > 0 and target["battery_target_kwh"] > 0
+    parsed = parse_target(target)
+    assert parsed is not None
+    admitted = admit_plan(parsed, run=None, now=NOW)
+    assert admitted is not None and admitted.intent == "net_export"
+    export_rows = [r for r in admitted.rows if r.executable]
+    assert export_rows and all(r.grid_export_target_kwh > 0 for r in export_rows)
+    assert {r.start.isoformat() for r in export_rows} == _executable_starts(target)
+    assert parsed.grid_target_kwh == pytest.approx(target["grid_target_kwh"])
+    assert parsed.battery_target_kwh == pytest.approx(target["battery_target_kwh"])
+
+
+def test_modelled_price_export_quarters_are_not_steered_through_the_selector():
+    outcome = _both_outcome(soc0=5.0)
+    _, base = _select_both(outcome, allow_grid_charging=False)
+    starts = sorted(datetime.fromisoformat(s) for s in _executable_starts(base[0]))
+    assert starts
+    # Every export quarter modelled: nothing is published for steering.
+    all_modelled = ems_runner.InputGuard(modelled_starts=frozenset(starts))
+    _, out = _select_both(outcome, allow_grid_charging=False, guard=all_modelled)
+    assert not [t for t in out if t["intent"] == "net_export"]
+    # Only the first one modelled: it drops out, the others stay steered.
+    if len(starts) > 1:
+        guard = ems_runner.InputGuard(modelled_starts=frozenset(starts[:1]))
+        _, out = _select_both(outcome, allow_grid_charging=False, guard=guard)
+        (target,) = out
+        kept = _executable_starts(target)
+        assert starts[0].isoformat() not in kept
+        assert kept == {s.isoformat() for s in starts[1:]}
+        assert target["grid_target_kwh"] < base[0]["grid_target_kwh"]
+
+
 # --- Charge and export targets of one plan (issue #322) -----------------------
 
 
@@ -704,16 +749,16 @@ def _invented_problem():
 
 
 def _small_quarter_outcome() -> PlannerOutcome:
-    """Invented LP plan: a 0.04 kWh charge quarter next to real ones."""
+    """Invented LP plan: a 0.04 kWh charge quarter next to real ones (1.14 kWh run)."""
     from custom_components.alpha_ems_manager.ems.optimizer.result import (
         ObjectiveBreakdown,
     )
 
-    steps = [_step(0, 0.04), _step(1, 0.5), _step(2), _step(3, 0.4)]
+    steps = [_step(0, 0.5), _step(1, 0.6), _step(2, 0.04), _step(3)]
     plan = PlanResult(
         status="optimal",
         objective_eur=0.0,
-        breakdown=ObjectiveBreakdown(0.094, 0.0, 0.0, 0.0, 0.0, 0.0),
+        breakdown=ObjectiveBreakdown(0.114, 0.0, 0.0, 0.0, 0.0, 0.0),
         steps=tuple(steps),
         end_soc_kwh=5.0,
         curtailed_kwh=0.0,
@@ -754,14 +799,14 @@ def test_sub_minimum_quarter_becomes_a_hold_row_with_the_reason():
     with patch.object(ems_runner, "lp_target", spy):
         out = selector.select(STEERING_EMS_LP, outcome, NOW)
     assert selector.source == "lp" and len(out) == 1
-    first = seen[0][0]
+    first = seen[0][2]
     assert first.action == "hold" and first.battery_kwh == 0.0
     assert first.not_executable == BELOW_MINIMUM
     # Unrounded, the same quarter would have been a 0.04 kWh charge row.
     raw = ems_runner.plan_to_quarter_rows(outcome.plan, NOW)
-    assert raw[0].action == "charge" and raw[0].battery_kwh == pytest.approx(0.04)
+    assert raw[2].action == "charge" and raw[2].battery_kwh == pytest.approx(0.04)
     # Only the two real charge quarters are steered.
-    assert out[0]["battery_target_kwh"] == pytest.approx(0.9)
+    assert out[0]["battery_target_kwh"] == pytest.approx(1.1)
 
 
 def test_rounding_changes_the_plan_value_by_a_small_amount():
@@ -779,7 +824,7 @@ def test_without_capability_the_plan_is_untouched():
     out = selector.select(STEERING_EMS_LP, outcome, NOW)
     plan, reasons = selector._hold_rounded(outcome, outcome.plan)
     assert plan is outcome.plan and reasons == {}
-    assert out[0]["battery_target_kwh"] == pytest.approx(0.94)
+    assert out[0]["battery_target_kwh"] == pytest.approx(1.14)
 
 
 def test_idle_cycle_reuses_the_rounding_of_the_fresh_solve():
@@ -789,4 +834,66 @@ def test_idle_cycle_reuses_the_rounding_of_the_fresh_solve():
     idle = PlannerOutcome(plan=None, status="idle", solve_ms=0.0, trigger=None)
     later = NOW + timedelta(minutes=1)
     out = selector.select(STEERING_EMS_LP, idle, later)
-    assert out and out[0]["battery_target_kwh"] == pytest.approx(0.9)
+    assert out and out[0]["battery_target_kwh"] == pytest.approx(1.1)
+
+
+def test_short_charge_campaign_is_held_and_long_one_is_kept():
+    flat = replace(_invented_problem(), import_price=[0.20] * 4)
+    selector = _shared_selector(flat)
+    outcome = _small_quarter_outcome()
+    short_steps = [_step(0, 0.2), _step(1, 0.2), _step(2), _step(3)]
+    short = replace(outcome.plan, steps=tuple(short_steps))
+    held, reasons = selector._hold_rounded(
+        PlannerOutcome(plan=short, status="ok", solve_ms=1.0, trigger="x"), short
+    )
+    assert set(reasons) == {0, 1}
+    assert all(s.charge_ac_kwh == 0.0 for s in held.steps)
+    _, kept_reasons = selector._hold_rounded(outcome, outcome.plan)
+    assert 2 in kept_reasons and 0 not in kept_reasons
+
+
+def _charge_outcome(*charges: float) -> PlannerOutcome:
+    steps = [_step(i, c) for i, c in enumerate(charges)]
+    steps += [_step(i) for i in range(len(charges), 4)]
+    plan = replace(_small_quarter_outcome().plan, steps=tuple(steps))
+    return PlannerOutcome(plan=plan, status="ok", solve_ms=5.0, trigger="x")
+
+
+def _flat_selector():
+    return _shared_selector(replace(_invented_problem(), import_price=[0.20] * 4))
+
+
+def _held_reasons(selector, outcome, now):
+    selector.select(STEERING_EMS_LP, outcome, now)
+    return selector._held[2]
+
+
+def test_ongoing_charge_block_survives_a_marginal_change_on_the_next_solve():
+    selector = _flat_selector()
+    # Solve 1: a 1.1 kWh block (quarters 0-1) is kept and recorded as charging.
+    assert _held_reasons(selector, _charge_outcome(0.5, 0.6), NOW) == {}
+    # Solve 2, one quarter later: the same block shrank to 0.8 kWh (below the
+    # 1.0 minimum, above minimum minus hysteresis) and overlaps the old start.
+    later = NOW + timedelta(minutes=15)
+    assert _held_reasons(selector, _charge_outcome(0.4, 0.4), later) == {}
+
+
+def test_same_block_is_held_when_it_was_not_charging_before():
+    selector = _flat_selector()
+    later = NOW + timedelta(minutes=15)
+    assert set(_held_reasons(selector, _charge_outcome(0.4, 0.4), later)) == {0, 1}
+
+
+def test_a_held_block_does_not_count_as_ongoing_on_the_next_solve():
+    selector = _flat_selector()
+    # Solve 1: a 0.4 kWh block is held, so nothing is recorded as charging.
+    assert set(_held_reasons(selector, _charge_outcome(0.2, 0.2), NOW)) == {0, 1}
+    later = NOW + timedelta(minutes=15)
+    assert set(_held_reasons(selector, _charge_outcome(0.4, 0.4), later)) == {0, 1}
+
+
+def test_ongoing_block_far_below_the_minimum_is_still_held_on_the_next_solve():
+    selector = _flat_selector()
+    assert _held_reasons(selector, _charge_outcome(0.5, 0.6), NOW) == {}
+    later = NOW + timedelta(minutes=15)
+    assert set(_held_reasons(selector, _charge_outcome(0.2, 0.2), later)) == {0, 1}

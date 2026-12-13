@@ -100,8 +100,10 @@ def test_observed_outdoor_out_of_range_is_none() -> None:
 def test_quarter_boundary_records_outdoor() -> None:
     coord = MagicMock(spec=coordinator_module.AlphaEmsCoordinator)
     coord.hass = MagicMock()
+    coord._role_entities = {}
     now = T0
     with (
+        patch.object(coordinator_module, "record_indoor"),
         patch.object(coordinator_module, "record_outdoor") as rec,
         patch.object(coordinator_module, "observed_outdoor_c", return_value=4.5) as obs,
         patch.object(coordinator_module, "entry_options", return_value={"o": 1}) as eo,

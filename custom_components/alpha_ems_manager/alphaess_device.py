@@ -46,6 +46,8 @@ from .const import (
     CONTROL_DURATION_STEP_MINUTES,
     CONTROL_EXECUTABLE_DISPATCH_MODES,
     CONTROL_EXECUTABLE_DISPATCH_SIGNS,
+    CONTROL_GATED_DISPATCH_MODES,
+    CONTROL_GATED_DISPATCH_SIGNS,
     CONTROL_MAX_DURATION_MINUTES,
     CONTROL_MAX_POWER_KW,
     CONTROL_MIN_DURATION_MINUTES,
@@ -57,6 +59,7 @@ from .const import (
     CONTROL_REFUSE_DISPATCH_SIGN,
     CONTROL_REFUSE_FOREIGN_FAMILY,
     CONTROL_REFUSE_NEGATIVE_MAGNITUDE,
+    CONTROL_REFUSE_PV_SWITCH,
     CONTROL_REFUSE_RAW_DISPATCH_WRITE,
     CONTROL_REFUSE_SERVICE_NOT_PERMITTED,
 )
@@ -220,6 +223,91 @@ DISPATCH_MODE_LABELS: dict[int, str] = {
     2: "State of Charge Control (2)",
     6: "Optimise Consumption (6)",
     7: "Maximise Consumption (7)",
+}
+
+#: Package labels of the gate-conditional modes. Kept apart from
+#: ``DISPATCH_MODE_LABELS`` (whose keys are pinned to the verified modes). The mode 1
+#: label follows the package pattern ``<name> (<number>)`` but is NOT verified on a
+#: device; the extended-dispatch gate (model/firmware allowlist) is what guards it.
+GATED_DISPATCH_MODE_LABELS: dict[int, str] = {
+    1: "Charge from PV only (1)",
+}
+
+#: Confirmation status of a dispatch-map entry. Nothing here is verified against
+#: the official PDF or the Open API.
+DISPATCH_STATUS_CONFIRMED = "confirmed"
+DISPATCH_STATUS_PARTLY_CONFIRMED = "partly_confirmed"
+DISPATCH_STATUS_UNCONFIRMED = "unconfirmed"
+
+
+@dataclass(frozen=True)
+class DispatchModeInfo:
+    """One dispatch mode as documented externally. Data only, never executed.
+
+    ``label`` is ``None`` when the package has no label for the mode.
+    ``power_honoured`` / ``cutoff_honoured`` are ``None`` when unknown.
+    """
+
+    mode: int
+    label: str | None
+    power_honoured: bool | None
+    cutoff_honoured: bool | None
+    status: str
+    note: str
+
+
+#: Data-only map of every dispatch mode (register ``0x0880`` block, 0x0880-0x088A)
+#: with its limits. See ``docs/ems-ng/ALPHAESS_DISPATCH.md``. This does not add
+#: labels to ``DISPATCH_MODE_LABELS`` and changes no behaviour: the executable
+#: set stays ``CONTROL_EXECUTABLE_DISPATCH_MODES``. Beyond registers 0x0881,
+#: 0x0886 and 0x0887 the data comes from external pages, so it is partly
+#: confirmed at best. The PV switch is not a mode: it combines with any mode.
+DISPATCH_MODE_MAP: dict[int, DispatchModeInfo] = {
+    1: DispatchModeInfo(
+        1,
+        None,
+        None,
+        None,
+        DISPATCH_STATUS_PARTLY_CONFIRMED,
+        "Charge from PV only.",
+    ),
+    2: DispatchModeInfo(
+        2,
+        DISPATCH_MODE_LABELS[2],
+        True,
+        True,
+        DISPATCH_STATUS_PARTLY_CONFIRMED,
+        "Hold, charge, discharge and export by signed power; cutoff live.",
+    ),
+    3: DispatchModeInfo(
+        3,
+        None,
+        None,
+        None,
+        DISPATCH_STATUS_PARTLY_CONFIRMED,
+        "Not used by the package.",
+    ),
+    4: DispatchModeInfo(4, None, None, None, DISPATCH_STATUS_UNCONFIRMED, "Not used."),
+    5: DispatchModeInfo(5, None, None, None, DISPATCH_STATUS_UNCONFIRMED, "Not used."),
+    6: DispatchModeInfo(
+        6,
+        DISPATCH_MODE_LABELS[6],
+        None,
+        None,
+        DISPATCH_STATUS_UNCONFIRMED,
+        "Not used.",
+    ),
+    7: DispatchModeInfo(
+        7,
+        DISPATCH_MODE_LABELS[7],
+        None,
+        None,
+        DISPATCH_STATUS_UNCONFIRMED,
+        "Not used.",
+    ),
+    19: DispatchModeInfo(
+        19, None, None, None, DISPATCH_STATUS_UNCONFIRMED, "Not used."
+    ),
 }
 
 #: The one mode beta.25 may select in Live, and the only one that takes both a
@@ -414,6 +502,11 @@ def device_cutoff_percent(floor_soc_percent: float) -> int:
     all still gets the helper's minimum, which stops *higher* than they asked --
     conservative, and the decision layer's own clamp remains what actually bounds
     the energy.
+
+    ``floor_soc_percent`` is always the **physical** floor (see
+    ``physical_floor_percent`` in the emergency reserve runtime). The emergency
+    reserve is a planning bound only and never reaches this function, so in a
+    real grid outage the reserved energy stays available to the backup output.
 
     **A charge must not use this.** Its rounding protects a *lower* bound, and on
     a charge the cutoff is an *upper* one, so the +1 here would permit charging a
@@ -873,7 +966,12 @@ def write_refusal(command: DeviceCommand, steps: tuple[CommandStep, ...]) -> str
     return action_refusal(command.action, steps)
 
 
-def dispatch_refusal(intent: str | None, steps: tuple[CommandStep, ...]) -> str | None:
+def dispatch_refusal(
+    intent: str | None,
+    steps: tuple[CommandStep, ...],
+    *,
+    extended_open: bool = False,
+) -> str | None:
     """Return why a Dispatch step list must not be sent, or ``None`` if it may be.
 
     **The sign is part of the barrier, not a downstream check.** On the raw
@@ -902,15 +1000,46 @@ def dispatch_refusal(intent: str | None, steps: tuple[CommandStep, ...]) -> str 
       bare 32000 for anything outside modes 1, 2, 3 and 5.
     * an **unknown intent**, refused before either of the above is considered.
 
+    **PV switch off (curtail)** is refused unless the gate is open, and always when
+    it follows the activation boolean.
+
+    **Gate-conditional intent and modes.** ``extended_open`` is the result of the
+    extended-dispatch gate and defaults to closed. Only while it is true is mode 1
+    (:data:`CONTROL_GATED_DISPATCH_MODES`) accepted and the gated intent
+    (``pv_only_charge``, negative power only) known. With the gate closed that
+    intent is refused outright, whatever mode its steps select.
+
     Trusts no caller, for the same reason :func:`action_refusal` does:
     "impossible" is a property of today's code.
     """
+    if intent in CONTROL_GATED_DISPATCH_SIGNS and not extended_open:
+        return CONTROL_REFUSE_DISPATCH_MODE
     sign = CONTROL_EXECUTABLE_DISPATCH_SIGNS.get(intent) if intent else None
+    if extended_open and intent in CONTROL_GATED_DISPATCH_SIGNS:
+        sign = CONTROL_GATED_DISPATCH_SIGNS[intent]
     executable = {
         DISPATCH_MODE_LABELS[mode]
         for mode in CONTROL_EXECUTABLE_DISPATCH_MODES
         if mode in DISPATCH_MODE_LABELS
     }
+    if extended_open and intent in CONTROL_GATED_DISPATCH_SIGNS:
+        # Mode 1 is only for the gated intent; mode 2 stays refused for it.
+        executable = {
+            GATED_DISPATCH_MODE_LABELS[mode]
+            for mode in CONTROL_GATED_DISPATCH_MODES
+            if mode in GATED_DISPATCH_MODE_LABELS
+        }
+    # **PV switch off is curtailment, and only the open gate may send it.** It must
+    # also come before the activation boolean, which is what makes it take effect.
+    enable_seen = False
+    for step in steps:
+        if step.entity_id == DISPATCH_ENABLE:
+            enable_seen = True
+        pv_off = (
+            step.entity_id == DISPATCH_PV_SWITCH and step.service == SERVICE_TURN_OFF[1]
+        )
+        if pv_off and (not extended_open or enable_seen):
+            return CONTROL_REFUSE_PV_SWITCH
     for step in steps:
         if step.entity_id == DISPATCH_POWER:
             value = step.value or 0.0
@@ -1090,7 +1219,7 @@ def dispatch_mode_step(mode: int) -> CommandStep:
     the number out of the label, so a near-miss string chooses a different mode or
     none at all.
     """
-    label = DISPATCH_MODE_LABELS.get(mode)
+    label = DISPATCH_MODE_LABELS.get(mode) or GATED_DISPATCH_MODE_LABELS.get(mode)
     if label is None:
         raise KeyError(f"no package label is known for dispatch mode {mode}")
     return CommandStep(*SERVICE_SELECT_OPTION, DISPATCH_MODE_SELECT, option=label)

@@ -367,9 +367,49 @@ Laat je "bevestigen" uit, dan blijft het profiel onbevestigd en wordt het niet t
 
 **Als een profiel verandert.** Krijgt het register een nieuwe versie van je profiel, of is een component onbevestigd, dan toont Home Assistant een reparatiemelding "Supplier profile needs confirmation". Tot je de nieuwe versie bevestigt, **blijven de prijzen het laatst bevestigde profiel gebruiken** (of geen profiel als je nooit hebt bevestigd). Open de opties, ga naar de economiepagina en bevestig de leveranciersvoorwaarden om de nieuwe versie toe te passen.
 
+**Regelwaarden, status en bron.** Waarden zoals geleverd (bedragen in EUR, excl. btw). Een bronlink staat er alleen als een officiële pagina is gelezen; de overige hebben er geen.
+
+| Waarde | Jaar | Status | Bron |
+|---|---|---|---|
+| Energiebelasting 0,09161 EUR/kWh (tot 10.000 kWh) | 2026 | bevestigd | [Wet belastingen op milieugrondslag, art. 59](https://wetten.overheid.nl/jci1.3:c:BWBR0007168&hoofdstuk=4&artikel=59&z=2026-01-01&g=2026-01-01) |
+| Belastingvermindering 519,80 EUR/jaar per aansluiting | 2026 | bevestigd | [Wet belastingen op milieugrondslag, art. 63(1)](https://wetten.overheid.nl/BWBR0007168/2026-01-01) |
+| Energiebelasting 0,0880 EUR/kWh | 2027 | onbevestigd | door de Tweede Kamer op 2026-11-12; geen officiële pagina gelinkt |
+| Belastingvermindering 519,58 EUR/jaar | 2027 | onbevestigd | alleen secundaire bronnen; geen officiële pagina gelinkt |
+| Btw 21% | alle | bevestigd | [business.gov.nl](https://business.gov.nl/finance-and-taxes/vat/vat-rates-and-exemptions/) |
+
 **Energiebelasting en btw worden één keer toegepast.** Het profiel levert de opslag exclusief btw; energiebelasting en btw worden één keer door de prijsopbouw toegevoegd, niet nog eens bovenop de waarde van de leverancier. Aan de terugleverkant is er vanaf de ingangsdatum van de regels geen energiebelasting of btw op de teruglevering. Negatieve marktprijzen werken zoals beschreven onder [Export](#export) hierboven.
 
 Voorbeeld (verzonnen waarden): een marktprijs van 0,10, een bevestigde opslag van 0,02 excl. btw en een energiebelasting van 0,09 geven een inkoopprijs van (0,10 + 0,02 + 0,09) x 1,21.
+
+## Tarieven bijwerken
+
+Tarieven veranderen. Dit hoofdstuk beschrijft hoe je ze zelf bijwerkt en wat de integratie doet bij ongeldige of onbevestigde gegevens. Er staan geen tariefbedragen in.
+
+**Het overschrijfbestand.** Zet een bestand met de naam `registry_override.json` in de map `<config>/alpha_ems_manager/` (naast je `configuration.yaml`; maak de map aan als die ontbreekt). Het is een JSON-document in hetzelfde formaat als het meegeleverde register: `schema_version` (het geheel getal 1), `data_version`, `generated_at` en een lijst `profiles`. Elk profiel heeft een `supplier_id`, een `contract_id`, een `version`, een `source` (url, retrieved_at, doc_date) en een lijst `components`, elk met een `kind`, een `value`, een `unit` en een vlag `confirmed`. Het bestand wordt gelezen als de integratie laadt; herlaad de integratie na een wijziging.
+
+**De geldigheidsdatum per tarief.** Elk profiel heeft een datum `valid_from` en optioneel een datum `valid_to` (exclusief; leeg betekent open). Een profiel geldt op dagen met `valid_from <= dag < valid_to`. Voor een nieuw tarief voeg je een nieuw profiel toe met een nieuwe `valid_from` en sluit je het oude af met `valid_to`. Geldigheidsperioden van dezelfde leverancier en hetzelfde contract mogen elkaar niet overlappen.
+
+**Validatie.** Het bestand wordt streng gecontroleerd: het moet leesbare JSON zijn, elk veld moet het juiste type hebben, getallen moeten eindig zijn, datums moeten ISO-datums zijn en `valid_to` moet na `valid_from` liggen. Eén fout maakt het hele bestand ongeldig; het wordt nooit half toegepast.
+
+**Terugvalvolgorde.** De integratie gebruikt, in deze volgorde:
+
+1. het overschrijfbestand, als het de validatie doorstaat;
+2. het register dat met de integratie wordt meegeleverd;
+3. niets: kan zelfs het meegeleverde bestand niet worden gelezen, dan staat het leveranciersspoor uit en veranderen de prijzen niet.
+
+Een ontbrekend overschrijfbestand is normaal en geen fout.
+
+**Ongeldige gegevens: reparatiemelding en diagnostiek.** Is het overschrijfbestand onleesbaar of ongeldig, dan valt de integratie terug op het meegeleverde register en toont Home Assistant de reparatiemelding `tariff_registry_invalid` met een redencode (bijvoorbeeld `override_invalid` of `override_unreadable`). De melding komt één keer per wijziging en verdwijnt vanzelf als het register weer geldig is. De diagnostiekdownload heeft een blok `tariff_registry` met de sleutels `source` (`override`, `bundled` of `none`), `valid`, `expired`, `reason`, `uncertain` en `any_uncertain`. Het blok bevat alleen redencodes, geen bestandsinhoud.
+
+**Geen netwerk bij het opstarten.** De integratie downloadt bij het opstarten nooit tariefgegevens. Zonder jouw actie leest ze alleen de twee lokale bestanden.
+
+**Optionele remote update.** De schakelaar `registry_remote_update` staat **standaard uit**. Pas als je hem aanzet, controleert de integratie het openbare register van dit project. Een gedownload bestand doorstaat dezelfde strenge validatie en wordt nooit toegepast zonder jouw bevestiging.
+
+**Belastingvermindering.** Wijkt je eigen belastingvermindering (heffingskorting) af van de meegeleverde waarde, stel die dan in bij de opties: `tax_reduction_eur_year` (EUR per jaar) en `tax_reduction_from` (een ISO-datum vanaf wanneer het geldt). Beide zijn standaard leeg; leeg betekent dat de meegeleverde waarde geldt. Alleen de contractvergelijking leest ze.
+
+**Status onbevestigd.** Een component die niet bevestigd is (`confirmed` false in het bestand, of geen officiële bron) is **onbevestigd**. De integratie verzint er nooit een bedrag voor en vult nooit stilzwijgend een 0 in. Het wordt niet toegepast tot je het bevestigt of je eigen waarde invult (zie de stap bevestigen of corrigeren hierboven), en de diagnostiek vermeldt het onder `uncertain`; `any_uncertain` is true zolang er minstens één zo'n component is. Zie prijzen die van een onzeker component afhangen als een schatting.
+
+---
 
 ---
 

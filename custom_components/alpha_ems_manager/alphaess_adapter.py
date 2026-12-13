@@ -61,6 +61,7 @@ from .alphaess_device import (
     dispatch_refusal,
 )
 from .const import (
+    ALPHAESS_EXTENDED_DISPATCH_AVAILABLE,
     CONF_SCHEDULE_CHARGE_START,
     CONF_SCHEDULE_CHARGE_STOP,
     CONF_SCHEDULE_DISCHARGE_START,
@@ -263,6 +264,11 @@ class DeviceSnapshot:
     dispatch_duration_minutes: float | None = None
     #: Whether photovoltaic production is enabled during the dispatch.
     dispatch_pv_enabled: bool | None = None
+    #: Model and firmware of the inverter device, from the device registry
+    #: (``model``, ``sw_version``). ``None`` when not recorded, which makes the
+    #: extended dispatch gate refuse.
+    inverter_model: str | None = None
+    inverter_firmware: str | None = None
     #: The Dispatch dead-man, read rather than assumed.
     dispatch_timer_active: bool | None = None
     dispatch_timer_finishes_at: datetime | None = None
@@ -310,6 +316,8 @@ class DeviceSnapshot:
             "dispatch_cutoff_percent": self.dispatch_cutoff_percent,
             "dispatch_duration_minutes": self.dispatch_duration_minutes,
             "dispatch_pv_enabled": self.dispatch_pv_enabled,
+            "inverter_model": self.inverter_model,
+            "inverter_firmware": self.inverter_firmware,
             "dispatch_timer_active": self.dispatch_timer_active,
             "dispatch_timer_finishes_at": (
                 None
@@ -534,6 +542,29 @@ def discover(hass: HomeAssistant) -> DeviceCapability:
 
 
 @callback
+def _inverter_identity(hass: HomeAssistant) -> tuple[str | None, str | None]:
+    """Model and firmware from the registry entry of the inverter device.
+
+    The device is the one that owns the core integration's dispatch-start sensor.
+    Anything missing or unreadable gives ``None``, which the gate refuses.
+    """
+    try:
+        from homeassistant.helpers import device_registry as dr
+        from homeassistant.helpers import entity_registry as er
+
+        entity = er.async_get(hass).async_get(SENSOR_DISPATCH_START)
+        if entity is None or not entity.device_id:
+            return None, None
+        device = dr.async_get(hass).async_get(entity.device_id)
+        if device is None:
+            return None, None
+        model = str(device.model or "").strip() or None
+        firmware = str(device.sw_version or "").strip() or None
+        return model, firmware
+    except Exception:
+        return None, None
+
+
 def read_snapshot(
     hass: HomeAssistant, options: Mapping[str, Any] | None = None
 ) -> DeviceSnapshot:
@@ -543,6 +574,7 @@ def read_snapshot(
     window is appended to ``conflicting_active``. Without them nothing changes.
     """
     start = _numeric_state(hass, SENSOR_DISPATCH_START)
+    inverter_model, inverter_firmware = _inverter_identity(hass)
     active_modes = tuple(
         family.activate
         for family in (DISCHARGE_FAMILY, CHARGE_FAMILY)
@@ -588,11 +620,72 @@ def read_snapshot(
         dispatch_cutoff_percent=_numeric_state(hass, DISPATCH_CUTOFF_SOC),
         dispatch_duration_minutes=_numeric_state(hass, DISPATCH_DURATION),
         dispatch_pv_enabled=_boolean_state(hass, DISPATCH_PV_SWITCH),
+        inverter_model=inverter_model,
+        inverter_firmware=inverter_firmware,
         dispatch_timer_active=dispatch_running,
         dispatch_timer_finishes_at=dispatch_finishes,
         conflicting_active=conflicting_families_active(hass)
         + scheduled_conflicts_active(hass, options),
     )
+
+
+@dataclass(frozen=True)
+class GateResult:
+    """Whether the extended dispatch features may be used, and why not."""
+
+    open: bool
+    reason: str
+
+
+def parse_extended_allowlist(raw: str | None) -> frozenset[tuple[str, str]]:
+    """Parse comma-separated ``model|firmware`` entries; malformed ones are dropped."""
+    entries: set[tuple[str, str]] = set()
+    for item in str(raw or "").split(","):
+        model, sep, firmware = item.partition("|")
+        model, firmware = model.strip().casefold(), firmware.strip().casefold()
+        if sep and model and firmware:
+            entries.add((model, firmware))
+    return frozenset(entries)
+
+
+def extended_dispatch_gate(
+    snapshot: DeviceSnapshot | None,
+    allowlist: frozenset[tuple[str, str]],
+    last_pv_command: bool | None,
+) -> GateResult:
+    """Decide whether mode 1, the PV switch and curtail may be used.
+
+    Pure and fail closed: unknown or unreadable means refuse. A refusal keeps
+    today's mode-2-only behaviour; this function writes nothing.
+    """
+    if not ALPHAESS_EXTENDED_DISPATCH_AVAILABLE:
+        return GateResult(False, "release_flag_off")
+    if not allowlist:
+        return GateResult(False, "allowlist_empty")
+    if snapshot is None:
+        return GateResult(False, "snapshot_unavailable")
+    if not snapshot.inverter_model:
+        return GateResult(False, "model_unreadable")
+    if not snapshot.inverter_firmware:
+        return GateResult(False, "firmware_unreadable")
+    key = (
+        snapshot.inverter_model.strip().casefold(),
+        snapshot.inverter_firmware.strip().casefold(),
+    )
+    if key not in allowlist:
+        return GateResult(False, "model_firmware_not_allowlisted")
+    if (
+        snapshot.dispatch_enabled is None
+        or snapshot.dispatch_selected_mode is None
+        or snapshot.dispatch_pv_enabled is None
+        or snapshot.owner_marker is None
+    ):
+        return GateResult(False, "helper_entity_missing")
+    if last_pv_command is None:
+        return GateResult(False, "pv_switch_no_command")
+    if snapshot.dispatch_pv_enabled != last_pv_command:
+        return GateResult(False, "pv_switch_readback_mismatch")
+    return GateResult(True, "open")
 
 
 @callback
@@ -627,8 +720,12 @@ async def async_execute(
     *,
     intent: str | None = None,
     context_registry: OwnContextRegistry | None = None,
+    extended_open: bool = False,
 ) -> int:
     """Send a planned command, and return how many steps were sent.
+
+    ``extended_open`` is the result of :func:`extended_dispatch_gate`; it defaults
+    to closed, and only while it is true may mode 1 (PV-only charge) be sent.
 
     **Never reached in this release.** The pipeline refuses first, and this
     refuses again: the barrier is checked here so that the only way to command an
@@ -665,7 +762,7 @@ async def async_execute(
         raise ControlActionNotPermitted(CONTROL_REFUSE_ACTION_NOT_EXECUTABLE, outside)
     # The value half of the same boundary: a positive dispatch power or a mode
     # outside the executable set, refused here whatever built the list.
-    refusal = dispatch_refusal(intent, steps)
+    refusal = dispatch_refusal(intent, steps, extended_open=extended_open)
     if refusal is not None:
         raise ControlActionNotPermitted(
             refusal, tuple(step.entity_id for step in steps)

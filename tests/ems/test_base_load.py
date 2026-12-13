@@ -52,3 +52,62 @@ def test_module_imports_nothing_from_homeassistant():
         else:
             continue
         assert not any(n.split(".")[0] == "homeassistant" for n in names)
+
+
+# --- teach_load_models reads through the storage reader (#595) ------------------
+
+
+def _teach_coord(records, marker, thermal=None):
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
+    from tests.test_storage_reader import _coord_for
+
+    coord = _coord_for(records, marker)
+    from datetime import UTC, datetime, timedelta
+
+    from custom_components.alpha_ems_manager.const import CONF_DEVICE_ROLES
+    from custom_components.alpha_ems_manager.ems.forecast.weather_obs import ObsBuffer
+
+    roles = {CONF_DEVICE_ROLES: {"a": "airco", "b": "boiler"}}
+    coord.entry = SimpleNamespace(data={}, options=roles)
+    obs = ObsBuffer()
+    moment = datetime(2026, 3, 27, tzinfo=UTC)
+    while moment < datetime(2027, 1, 9, tzinfo=UTC):
+        obs.add(moment, 5.0 + 12.0 * ((moment.toordinal() * 7) % 11) / 10)
+        moment += timedelta(minutes=15)
+    coord.ems_learned = LearnedState(
+        thermal=dict(thermal or {}), weather={"obs": obs.to_state()}
+    )
+    return coord
+
+
+def test_first_run_after_migration_does_no_refit(monkeypatch) -> None:
+    from datetime import datetime
+    from unittest.mock import MagicMock
+
+    from custom_components.alpha_ems_manager.ems_runtime import load_models
+    from tests.test_storage_reader import TZ, VERIFIED, _healthy
+
+    records = _healthy()
+    now = datetime(2027, 1, 8, 12, 0, tzinfo=TZ)
+    old = _teach_coord(records, None)
+    newest = old.store.learned_days(before=now.date())[-1].day.isoformat()
+    for marker in (None, VERIFIED):
+        coord = _teach_coord(records, marker, {"base": {"last_day": newest}})
+        spy = MagicMock()
+        monkeypatch.setattr(load_models, "learn_load_models", spy)
+        load_models.teach_load_models(coord, now, TZ)
+        spy.assert_not_called()
+    # without the gate set, both paths see the same newest day
+    seen = []
+    for marker in (None, VERIFIED):
+        coord = _teach_coord(records, marker)
+        spy = MagicMock(return_value={})
+        monkeypatch.setattr(load_models, "learn_load_models", spy)
+        monkeypatch.setattr(
+            load_models, "load_days", lambda recs, *a: [r.day for r in recs]
+        )
+        load_models.teach_load_models(coord, now, TZ)
+        seen.append(spy.call_args.args[0])
+    assert seen[0] == seen[1] and seen[0][-1].isoformat() == newest

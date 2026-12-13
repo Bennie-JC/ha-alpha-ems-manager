@@ -1,0 +1,2005 @@
+{
+ "steps": [
+  {
+   "index": 0,
+   "t_s": 0.0,
+   "state": "normal",
+   "mode": "normal",
+   "mode_reason": "no source is bad",
+   "battery_kwh": 6.65,
+   "total_kwh": 6.65,
+   "actions": [],
+   "next_check_s": null
+  },
+  {
+   "index": 1,
+   "t_s": 60.0,
+   "state": "normal",
+   "mode": "normal",
+   "mode_reason": "no source is bad",
+   "battery_kwh": 6.65,
+   "total_kwh": 6.65,
+   "actions": [],
+   "next_check_s": null
+  },
+  {
+   "index": 2,
+   "t_s": 120.0,
+   "state": "normal",
+   "mode": "normal",
+   "mode_reason": "no source is bad",
+   "battery_kwh": 6.65,
+   "total_kwh": 6.65,
+   "actions": [],
+   "next_check_s": null
+  },
+  {
+   "index": 3,
+   "t_s": 180.0,
+   "state": "suspected",
+   "mode": "normal",
+   "mode_reason": "bad: voltage,work_mode",
+   "battery_kwh": 8.55,
+   "total_kwh": 8.55,
+   "actions": [],
+   "next_check_s": null
+  },
+  {
+   "index": 4,
+   "t_s": 240.0,
+   "state": "confirmed",
+   "mode": "normal",
+   "mode_reason": "normal fits intelligent scenario (9.2 h with margin) in 8.50 kWh",
+   "battery_kwh": 8.5025,
+   "total_kwh": 8.5025,
+   "actions": [],
+   "next_check_s": 540.0
+  },
+  {
+   "index": 5,
+   "t_s": 300.0,
+   "state": "confirmed",
+   "mode": "normal",
+   "mode_reason": "normal fits intelligent scenario (9.2 h with margin) in 8.46 kWh",
+   "battery_kwh": 8.455,
+   "total_kwh": 8.455,
+   "actions": [],
+   "next_check_s": 600.0
+  },
+  {
+   "index": 6,
+   "t_s": 360.0,
+   "state": "confirmed",
+   "mode": "normal",
+   "mode_reason": "normal fits intelligent scenario (9.2 h with margin) in 8.41 kWh",
+   "battery_kwh": 8.4075,
+   "total_kwh": 8.4075,
+   "actions": [],
+   "next_check_s": 660.0
+  },
+  {
+   "index": 7,
+   "t_s": 420.0,
+   "state": "confirmed",
+   "mode": "normal",
+   "mode_reason": "normal fits intelligent scenario (9.2 h with margin) in 8.36 kWh",
+   "battery_kwh": 8.36,
+   "total_kwh": 8.36,
+   "actions": [],
+   "next_check_s": 720.0
+  },
+  {
+   "index": 8,
+   "t_s": 480.0,
+   "state": "confirmed",
+   "mode": "normal",
+   "mode_reason": "normal fits intelligent scenario (9.2 h with margin) in 8.31 kWh",
+   "battery_kwh": 8.3125,
+   "total_kwh": 8.3125,
+   "actions": [],
+   "next_check_s": 780.0
+  },
+  {
+   "index": 9,
+   "t_s": 540.0,
+   "state": "confirmed",
+   "mode": "normal",
+   "mode_reason": "holding normal: minimum dwell 20 min not reached (wanted comfort for intelligent)",
+   "battery_kwh": 8.265,
+   "total_kwh": 8.265,
+   "actions": [],
+   "next_check_s": 1380.0
+  },
+  {
+   "index": 10,
+   "t_s": 600.0,
+   "state": "confirmed",
+   "mode": "normal",
+   "mode_reason": "holding normal: minimum dwell 20 min not reached (wanted comfort for intelligent)",
+   "battery_kwh": 8.2175,
+   "total_kwh": 8.2175,
+   "actions": [],
+   "next_check_s": 1380.0
+  },
+  {
+   "index": 11,
+   "t_s": 660.0,
+   "state": "confirmed",
+   "mode": "normal",
+   "mode_reason": "holding normal: minimum dwell 20 min not reached (wanted comfort for intelligent)",
+   "battery_kwh": 8.17,
+   "total_kwh": 8.17,
+   "actions": [],
+   "next_check_s": 1380.0
+  },
+  {
+   "index": 12,
+   "t_s": 720.0,
+   "state": "confirmed",
+   "mode": "normal",
+   "mode_reason": "holding normal: minimum dwell 20 min not reached (wanted comfort for intelligent)",
+   "battery_kwh": 8.1225,
+   "total_kwh": 8.1225,
+   "actions": [],
+   "next_check_s": 1380.0
+  },
+  {
+   "index": 13,
+   "t_s": 780.0,
+   "state": "confirmed",
+   "mode": "normal",
+   "mode_reason": "holding normal: minimum dwell 20 min not reached (wanted comfort for intelligent)",
+   "battery_kwh": 8.075,
+   "total_kwh": 8.075,
+   "actions": [],
+   "next_check_s": 1380.0
+  },
+  {
+   "index": 14,
+   "t_s": 840.0,
+   "state": "confirmed",
+   "mode": "normal",
+   "mode_reason": "holding normal: minimum dwell 20 min not reached (wanted comfort for intelligent)",
+   "battery_kwh": 8.0275,
+   "total_kwh": 8.0275,
+   "actions": [],
+   "next_check_s": 1380.0
+  },
+  {
+   "index": 15,
+   "t_s": 900.0,
+   "state": "confirmed",
+   "mode": "normal",
+   "mode_reason": "holding normal: minimum dwell 20 min not reached (wanted comfort for intelligent)",
+   "battery_kwh": 7.98,
+   "total_kwh": 7.98,
+   "actions": [],
+   "next_check_s": 1380.0
+  },
+  {
+   "index": 16,
+   "t_s": 960.0,
+   "state": "confirmed",
+   "mode": "normal",
+   "mode_reason": "holding normal: minimum dwell 20 min not reached (wanted comfort for intelligent)",
+   "battery_kwh": 7.9325,
+   "total_kwh": 7.9325,
+   "actions": [],
+   "next_check_s": 1380.0
+  },
+  {
+   "index": 17,
+   "t_s": 1020.0,
+   "state": "confirmed",
+   "mode": "normal",
+   "mode_reason": "holding normal: minimum dwell 20 min not reached (wanted comfort for intelligent)",
+   "battery_kwh": 7.885,
+   "total_kwh": 7.885,
+   "actions": [],
+   "next_check_s": 1380.0
+  },
+  {
+   "index": 18,
+   "t_s": 1080.0,
+   "state": "confirmed",
+   "mode": "normal",
+   "mode_reason": "holding normal: minimum dwell 20 min not reached (wanted comfort for intelligent)",
+   "battery_kwh": 7.8375,
+   "total_kwh": 7.8375,
+   "actions": [],
+   "next_check_s": 1380.0
+  },
+  {
+   "index": 19,
+   "t_s": 1140.0,
+   "state": "confirmed",
+   "mode": "normal",
+   "mode_reason": "holding normal: minimum dwell 20 min not reached (wanted comfort for intelligent)",
+   "battery_kwh": 7.79,
+   "total_kwh": 7.79,
+   "actions": [],
+   "next_check_s": 1380.0
+  },
+  {
+   "index": 20,
+   "t_s": 1200.0,
+   "state": "confirmed",
+   "mode": "normal",
+   "mode_reason": "holding normal: minimum dwell 20 min not reached (wanted comfort for intelligent)",
+   "battery_kwh": 7.7425,
+   "total_kwh": 7.7425,
+   "actions": [],
+   "next_check_s": 1380.0
+  },
+  {
+   "index": 21,
+   "t_s": 1260.0,
+   "state": "confirmed",
+   "mode": "normal",
+   "mode_reason": "holding normal: minimum dwell 20 min not reached (wanted comfort for intelligent)",
+   "battery_kwh": 7.695,
+   "total_kwh": 7.695,
+   "actions": [],
+   "next_check_s": 1380.0
+  },
+  {
+   "index": 22,
+   "t_s": 1320.0,
+   "state": "confirmed",
+   "mode": "normal",
+   "mode_reason": "holding normal: minimum dwell 20 min not reached (wanted comfort for intelligent)",
+   "battery_kwh": 7.6475,
+   "total_kwh": 7.6475,
+   "actions": [],
+   "next_check_s": 1380.0
+  },
+  {
+   "index": 23,
+   "t_s": 1380.0,
+   "state": "confirmed",
+   "mode": "comfort",
+   "mode_reason": "normal does not fit intelligent scenario (9.2 h with margin) in 7.60 kWh; stepping down",
+   "battery_kwh": 7.6,
+   "total_kwh": 7.6,
+   "actions": [
+    [
+     "dryer",
+     "pause",
+     "comfort mode: p3 target, pause"
+    ],
+    [
+     "heater",
+     "off",
+     "comfort mode: p4 target, off"
+    ]
+   ],
+   "next_check_s": 1680.0
+  },
+  {
+   "index": 24,
+   "t_s": 1440.0,
+   "state": "confirmed",
+   "mode": "comfort",
+   "mode_reason": "holding comfort: minimum dwell 20 min not reached (wanted saving for intelligent)",
+   "battery_kwh": 7.5525,
+   "total_kwh": 7.5525,
+   "actions": [
+    [
+     "dryer",
+     "pause",
+     "comfort mode: p3 target, pause"
+    ],
+    [
+     "heater",
+     "off",
+     "comfort mode: p4 target, off"
+    ]
+   ],
+   "next_check_s": 2580.0
+  },
+  {
+   "index": 25,
+   "t_s": 1500.0,
+   "state": "confirmed",
+   "mode": "comfort",
+   "mode_reason": "holding comfort: minimum dwell 20 min not reached (wanted saving for intelligent)",
+   "battery_kwh": 7.505,
+   "total_kwh": 7.505,
+   "actions": [
+    [
+     "dryer",
+     "pause",
+     "comfort mode: p3 target, pause"
+    ],
+    [
+     "heater",
+     "off",
+     "comfort mode: p4 target, off"
+    ]
+   ],
+   "next_check_s": 2580.0
+  },
+  {
+   "index": 26,
+   "t_s": 1560.0,
+   "state": "confirmed",
+   "mode": "comfort",
+   "mode_reason": "holding comfort: minimum dwell 20 min not reached (wanted saving for intelligent)",
+   "battery_kwh": 7.4575,
+   "total_kwh": 7.4575,
+   "actions": [
+    [
+     "dryer",
+     "pause",
+     "comfort mode: p3 target, pause"
+    ],
+    [
+     "heater",
+     "off",
+     "comfort mode: p4 target, off"
+    ]
+   ],
+   "next_check_s": 2580.0
+  },
+  {
+   "index": 27,
+   "t_s": 1620.0,
+   "state": "confirmed",
+   "mode": "comfort",
+   "mode_reason": "holding comfort: minimum dwell 20 min not reached (wanted saving for intelligent)",
+   "battery_kwh": 7.41,
+   "total_kwh": 7.41,
+   "actions": [
+    [
+     "dryer",
+     "pause",
+     "comfort mode: p3 target, pause"
+    ],
+    [
+     "heater",
+     "off",
+     "comfort mode: p4 target, off"
+    ]
+   ],
+   "next_check_s": 2580.0
+  },
+  {
+   "index": 28,
+   "t_s": 1680.0,
+   "state": "confirmed",
+   "mode": "comfort",
+   "mode_reason": "holding comfort: minimum dwell 20 min not reached (wanted saving for intelligent)",
+   "battery_kwh": 7.3625,
+   "total_kwh": 7.3625,
+   "actions": [
+    [
+     "dryer",
+     "pause",
+     "comfort mode: p3 target, pause"
+    ],
+    [
+     "heater",
+     "off",
+     "comfort mode: p4 target, off"
+    ]
+   ],
+   "next_check_s": 2580.0
+  },
+  {
+   "index": 29,
+   "t_s": 1740.0,
+   "state": "confirmed",
+   "mode": "comfort",
+   "mode_reason": "holding comfort: minimum dwell 20 min not reached (wanted saving for intelligent)",
+   "battery_kwh": 7.315,
+   "total_kwh": 7.315,
+   "actions": [
+    [
+     "dryer",
+     "pause",
+     "comfort mode: p3 target, pause"
+    ],
+    [
+     "heater",
+     "off",
+     "comfort mode: p4 target, off"
+    ]
+   ],
+   "next_check_s": 2580.0
+  },
+  {
+   "index": 30,
+   "t_s": 1800.0,
+   "state": "confirmed",
+   "mode": "comfort",
+   "mode_reason": "holding comfort: minimum dwell 20 min not reached (wanted saving for intelligent)",
+   "battery_kwh": 7.2675,
+   "total_kwh": 7.2675,
+   "actions": [
+    [
+     "dryer",
+     "pause",
+     "comfort mode: p3 target, pause"
+    ],
+    [
+     "heater",
+     "off",
+     "comfort mode: p4 target, off"
+    ]
+   ],
+   "next_check_s": 2580.0
+  },
+  {
+   "index": 31,
+   "t_s": 1860.0,
+   "state": "confirmed",
+   "mode": "comfort",
+   "mode_reason": "holding comfort: minimum dwell 20 min not reached (wanted saving for intelligent)",
+   "battery_kwh": 7.22,
+   "total_kwh": 7.22,
+   "actions": [
+    [
+     "dryer",
+     "pause",
+     "comfort mode: p3 target, pause"
+    ],
+    [
+     "heater",
+     "off",
+     "comfort mode: p4 target, off"
+    ]
+   ],
+   "next_check_s": 2580.0
+  },
+  {
+   "index": 32,
+   "t_s": 1920.0,
+   "state": "confirmed",
+   "mode": "comfort",
+   "mode_reason": "holding comfort: minimum dwell 20 min not reached (wanted saving for intelligent)",
+   "battery_kwh": 7.1725,
+   "total_kwh": 7.1725,
+   "actions": [
+    [
+     "dryer",
+     "pause",
+     "comfort mode: p3 target, pause"
+    ],
+    [
+     "heater",
+     "off",
+     "comfort mode: p4 target, off"
+    ]
+   ],
+   "next_check_s": 2580.0
+  },
+  {
+   "index": 33,
+   "t_s": 1980.0,
+   "state": "confirmed",
+   "mode": "comfort",
+   "mode_reason": "holding comfort: minimum dwell 20 min not reached (wanted saving for intelligent)",
+   "battery_kwh": 7.125,
+   "total_kwh": 7.125,
+   "actions": [
+    [
+     "dryer",
+     "pause",
+     "comfort mode: p3 target, pause"
+    ],
+    [
+     "heater",
+     "off",
+     "comfort mode: p4 target, off"
+    ]
+   ],
+   "next_check_s": 2580.0
+  },
+  {
+   "index": 34,
+   "t_s": 2040.0,
+   "state": "confirmed",
+   "mode": "comfort",
+   "mode_reason": "holding comfort: minimum dwell 20 min not reached (wanted saving for intelligent)",
+   "battery_kwh": 7.0775,
+   "total_kwh": 7.0775,
+   "actions": [
+    [
+     "dryer",
+     "pause",
+     "comfort mode: p3 target, pause"
+    ],
+    [
+     "heater",
+     "off",
+     "comfort mode: p4 target, off"
+    ]
+   ],
+   "next_check_s": 2580.0
+  },
+  {
+   "index": 35,
+   "t_s": 2100.0,
+   "state": "confirmed",
+   "mode": "comfort",
+   "mode_reason": "holding comfort: minimum dwell 20 min not reached (wanted saving for intelligent)",
+   "battery_kwh": 7.03,
+   "total_kwh": 7.03,
+   "actions": [
+    [
+     "dryer",
+     "pause",
+     "comfort mode: p3 target, pause"
+    ],
+    [
+     "heater",
+     "off",
+     "comfort mode: p4 target, off"
+    ]
+   ],
+   "next_check_s": 2580.0
+  },
+  {
+   "index": 36,
+   "t_s": 2160.0,
+   "state": "confirmed",
+   "mode": "comfort",
+   "mode_reason": "holding comfort: minimum dwell 20 min not reached (wanted saving for intelligent)",
+   "battery_kwh": 6.9825,
+   "total_kwh": 6.9825,
+   "actions": [
+    [
+     "dryer",
+     "pause",
+     "comfort mode: p3 target, pause"
+    ],
+    [
+     "heater",
+     "off",
+     "comfort mode: p4 target, off"
+    ]
+   ],
+   "next_check_s": 2580.0
+  },
+  {
+   "index": 37,
+   "t_s": 2220.0,
+   "state": "confirmed",
+   "mode": "comfort",
+   "mode_reason": "holding comfort: minimum dwell 20 min not reached (wanted saving for intelligent)",
+   "battery_kwh": 6.935,
+   "total_kwh": 6.935,
+   "actions": [
+    [
+     "dryer",
+     "pause",
+     "comfort mode: p3 target, pause"
+    ],
+    [
+     "heater",
+     "off",
+     "comfort mode: p4 target, off"
+    ]
+   ],
+   "next_check_s": 2580.0
+  },
+  {
+   "index": 38,
+   "t_s": 2280.0,
+   "state": "confirmed",
+   "mode": "comfort",
+   "mode_reason": "holding comfort: minimum dwell 20 min not reached (wanted saving for intelligent)",
+   "battery_kwh": 6.8875,
+   "total_kwh": 6.8875,
+   "actions": [
+    [
+     "dryer",
+     "pause",
+     "comfort mode: p3 target, pause"
+    ],
+    [
+     "heater",
+     "off",
+     "comfort mode: p4 target, off"
+    ]
+   ],
+   "next_check_s": 2580.0
+  },
+  {
+   "index": 39,
+   "t_s": 2340.0,
+   "state": "confirmed",
+   "mode": "comfort",
+   "mode_reason": "holding comfort: minimum dwell 20 min not reached (wanted saving for intelligent)",
+   "battery_kwh": 6.84,
+   "total_kwh": 6.84,
+   "actions": [
+    [
+     "dryer",
+     "pause",
+     "comfort mode: p3 target, pause"
+    ],
+    [
+     "heater",
+     "off",
+     "comfort mode: p4 target, off"
+    ]
+   ],
+   "next_check_s": 2580.0
+  },
+  {
+   "index": 40,
+   "t_s": 2400.0,
+   "state": "confirmed",
+   "mode": "comfort",
+   "mode_reason": "holding comfort: minimum dwell 20 min not reached (wanted saving for intelligent)",
+   "battery_kwh": 6.7925,
+   "total_kwh": 6.7925,
+   "actions": [
+    [
+     "dryer",
+     "pause",
+     "comfort mode: p3 target, pause"
+    ],
+    [
+     "heater",
+     "off",
+     "comfort mode: p4 target, off"
+    ]
+   ],
+   "next_check_s": 2580.0
+  },
+  {
+   "index": 41,
+   "t_s": 2460.0,
+   "state": "confirmed",
+   "mode": "comfort",
+   "mode_reason": "holding comfort: minimum dwell 20 min not reached (wanted saving for intelligent)",
+   "battery_kwh": 6.745,
+   "total_kwh": 6.745,
+   "actions": [
+    [
+     "dryer",
+     "pause",
+     "comfort mode: p3 target, pause"
+    ],
+    [
+     "heater",
+     "off",
+     "comfort mode: p4 target, off"
+    ]
+   ],
+   "next_check_s": 2580.0
+  },
+  {
+   "index": 42,
+   "t_s": 2520.0,
+   "state": "confirmed",
+   "mode": "comfort",
+   "mode_reason": "holding comfort: minimum dwell 20 min not reached (wanted saving for intelligent)",
+   "battery_kwh": 6.6975,
+   "total_kwh": 6.6975,
+   "actions": [
+    [
+     "dryer",
+     "pause",
+     "comfort mode: p3 target, pause"
+    ],
+    [
+     "heater",
+     "off",
+     "comfort mode: p4 target, off"
+    ]
+   ],
+   "next_check_s": 2580.0
+  },
+  {
+   "index": 43,
+   "t_s": 2580.0,
+   "state": "confirmed",
+   "mode": "saving",
+   "mode_reason": "comfort does not fit intelligent scenario (9.2 h with margin) in 6.65 kWh; stepping down",
+   "battery_kwh": 6.65,
+   "total_kwh": 6.65,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "saving mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "saving mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "pause",
+     "saving mode: p2 target, pause"
+    ]
+   ],
+   "next_check_s": 2880.0
+  },
+  {
+   "index": 44,
+   "t_s": 2640.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "budget 6.60 kWh does not cover survival at P90 (16.0 h)",
+   "battery_kwh": 6.6025,
+   "total_kwh": 6.6025,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 2940.0
+  },
+  {
+   "index": 45,
+   "t_s": 2700.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 6.555,
+   "total_kwh": 6.555,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 3000.0
+  },
+  {
+   "index": 46,
+   "t_s": 2760.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 6.5075,
+   "total_kwh": 6.5075,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 3060.0
+  },
+  {
+   "index": 47,
+   "t_s": 2820.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 6.46,
+   "total_kwh": 6.46,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 3120.0
+  },
+  {
+   "index": 48,
+   "t_s": 2880.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 6.4125,
+   "total_kwh": 6.4125,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 3180.0
+  },
+  {
+   "index": 49,
+   "t_s": 2940.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 6.365,
+   "total_kwh": 6.365,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 3240.0
+  },
+  {
+   "index": 50,
+   "t_s": 3000.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 6.3175,
+   "total_kwh": 6.3175,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 3300.0
+  },
+  {
+   "index": 51,
+   "t_s": 3060.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 6.27,
+   "total_kwh": 6.27,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 3360.0
+  },
+  {
+   "index": 52,
+   "t_s": 3120.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 6.2225,
+   "total_kwh": 6.2225,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 3420.0
+  },
+  {
+   "index": 53,
+   "t_s": 3180.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 6.175,
+   "total_kwh": 6.175,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 3480.0
+  },
+  {
+   "index": 54,
+   "t_s": 3240.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 6.1275,
+   "total_kwh": 6.1275,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 3540.0
+  },
+  {
+   "index": 55,
+   "t_s": 3300.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 6.08,
+   "total_kwh": 6.08,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 3600.0
+  },
+  {
+   "index": 56,
+   "t_s": 3360.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 6.0325,
+   "total_kwh": 6.0325,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 3660.0
+  },
+  {
+   "index": 57,
+   "t_s": 3420.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 5.985,
+   "total_kwh": 5.985,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 3720.0
+  },
+  {
+   "index": 58,
+   "t_s": 3480.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 5.9375,
+   "total_kwh": 5.9375,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 3780.0
+  },
+  {
+   "index": 59,
+   "t_s": 3540.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 5.89,
+   "total_kwh": 5.89,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 3840.0
+  },
+  {
+   "index": 60,
+   "t_s": 3600.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 5.8425,
+   "total_kwh": 5.8425,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 3900.0
+  },
+  {
+   "index": 61,
+   "t_s": 3660.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 5.795,
+   "total_kwh": 5.795,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 3960.0
+  },
+  {
+   "index": 62,
+   "t_s": 3720.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 5.7475,
+   "total_kwh": 5.7475,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 4020.0
+  },
+  {
+   "index": 63,
+   "t_s": 3780.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 5.7,
+   "total_kwh": 5.7,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 4080.0
+  },
+  {
+   "index": 64,
+   "t_s": 3840.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 5.6525,
+   "total_kwh": 5.6525,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 4140.0
+  },
+  {
+   "index": 65,
+   "t_s": 3900.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 5.605,
+   "total_kwh": 5.605,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 4200.0
+  },
+  {
+   "index": 66,
+   "t_s": 3960.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 5.5575,
+   "total_kwh": 5.5575,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 4260.0
+  },
+  {
+   "index": 67,
+   "t_s": 4020.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 5.51,
+   "total_kwh": 5.51,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 4320.0
+  },
+  {
+   "index": 68,
+   "t_s": 4080.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 5.4625,
+   "total_kwh": 5.4625,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 4380.0
+  },
+  {
+   "index": 69,
+   "t_s": 4140.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 5.415,
+   "total_kwh": 5.415,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 4440.0
+  },
+  {
+   "index": 70,
+   "t_s": 4200.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 5.3675,
+   "total_kwh": 5.3675,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 4500.0
+  },
+  {
+   "index": 71,
+   "t_s": 4260.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 5.32,
+   "total_kwh": 5.32,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 4560.0
+  },
+  {
+   "index": 72,
+   "t_s": 4320.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 5.2725,
+   "total_kwh": 5.2725,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 4620.0
+  },
+  {
+   "index": 73,
+   "t_s": 4380.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 5.225,
+   "total_kwh": 5.225,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 4680.0
+  },
+  {
+   "index": 74,
+   "t_s": 4440.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 5.1775,
+   "total_kwh": 5.1775,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 4740.0
+  },
+  {
+   "index": 75,
+   "t_s": 4500.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 5.13,
+   "total_kwh": 5.13,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 4800.0
+  },
+  {
+   "index": 76,
+   "t_s": 4560.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 5.0825,
+   "total_kwh": 5.0825,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 4860.0
+  },
+  {
+   "index": 77,
+   "t_s": 4620.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 5.035,
+   "total_kwh": 5.035,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 4920.0
+  },
+  {
+   "index": 78,
+   "t_s": 4680.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 4.9875,
+   "total_kwh": 4.9875,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 4980.0
+  },
+  {
+   "index": 79,
+   "t_s": 4740.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 4.94,
+   "total_kwh": 4.94,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 5040.0
+  },
+  {
+   "index": 80,
+   "t_s": 4800.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 4.8925,
+   "total_kwh": 4.8925,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 5100.0
+  },
+  {
+   "index": 81,
+   "t_s": 4860.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 4.845,
+   "total_kwh": 4.845,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 5160.0
+  },
+  {
+   "index": 82,
+   "t_s": 4920.0,
+   "state": "confirmed",
+   "mode": "vital",
+   "mode_reason": "already in vital mode",
+   "battery_kwh": 4.7975,
+   "total_kwh": 4.7975,
+   "actions": [
+    [
+     "dryer",
+     "off",
+     "vital mode: p3 target, off"
+    ],
+    [
+     "heater",
+     "off",
+     "vital mode: p4 target, off"
+    ],
+    [
+     "lights",
+     "off",
+     "vital mode: p2 target, off"
+    ],
+    [
+     "router",
+     "off",
+     "vital mode: p1 target, off"
+    ]
+   ],
+   "next_check_s": 5220.0
+  },
+  {
+   "index": 83,
+   "t_s": 4980.0,
+   "state": "recovering",
+   "mode": "normal",
+   "mode_reason": "grid looks good again",
+   "battery_kwh": 0.0,
+   "total_kwh": 0.0,
+   "actions": [],
+   "next_check_s": null
+  },
+  {
+   "index": 84,
+   "t_s": 5040.0,
+   "state": "recovering",
+   "mode": "normal",
+   "mode_reason": "grid looks good again",
+   "battery_kwh": 0.0,
+   "total_kwh": 0.0,
+   "actions": [],
+   "next_check_s": null
+  },
+  {
+   "index": 85,
+   "t_s": 5100.0,
+   "state": "recovering",
+   "mode": "normal",
+   "mode_reason": "grid looks good again",
+   "battery_kwh": 0.0,
+   "total_kwh": 0.0,
+   "actions": [],
+   "next_check_s": null
+  }
+ ]
+}

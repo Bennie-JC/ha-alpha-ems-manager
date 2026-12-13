@@ -358,9 +358,49 @@ Leave "confirm" off and the profile stays unconfirmed and is not applied.
 
 **When a profile changes.** If the registry gets a new version of your profile, or a component is unconfirmed, Home Assistant shows a repair issue "Supplier profile needs confirmation". Until you confirm the new version, prices **keep using the last confirmed profile** (or no profile if you never confirmed one). Open the options, go to the economics page and confirm the supplier terms to apply the new version.
 
+**Rule values, status and source.** Values as shipped (money in EUR, excl. VAT). A source link is only given where an official page was read; the others have none.
+
+| Value | Year | Status | Source |
+|---|---|---|---|
+| Energy tax 0.09161 EUR/kWh (up to 10,000 kWh) | 2026 | confirmed | [Wet belastingen op milieugrondslag, art. 59](https://wetten.overheid.nl/jci1.3:c:BWBR0007168&hoofdstuk=4&artikel=59&z=2026-01-01&g=2026-01-01) |
+| Tax reduction 519.80 EUR/year per connection | 2026 | confirmed | [Wet belastingen op milieugrondslag, art. 63(1)](https://wetten.overheid.nl/BWBR0007168/2026-01-01) |
+| Energy tax 0.0880 EUR/kWh | 2027 | unconfirmed | passed the Tweede Kamer on 2026-11-12; no official page linked |
+| Tax reduction 519.58 EUR/year | 2027 | unconfirmed | secondary sources only; no official page linked |
+| VAT 21% | all | confirmed | [business.gov.nl](https://business.gov.nl/finance-and-taxes/vat/vat-rates-and-exemptions/) |
+
 **Energy tax and VAT are applied once.** The profile supplies the markup excluding VAT; energy tax and VAT are added once by the price builder, not a second time on top of the supplier value. On the export side from the rules date there is no energy tax or VAT on the feed-in. Negative market prices behave as described under [Export](#export) above.
 
 Example (invented values): a market price of 0.10, a confirmed markup of 0.02 excl. VAT and an energy tax of 0.09 give an import price of (0.10 + 0.02 + 0.09) x 1.21.
+
+## Updating tariffs
+
+Tariffs change. This section says how to update them yourself, and what the integration does when the data is invalid or not confirmed. It lists no tariff amounts.
+
+**The override file.** Put a file named `registry_override.json` in the folder `<config>/alpha_ems_manager/` (next to your `configuration.yaml`; create the folder if it is missing). It is a JSON document in the same format as the bundled registry: `schema_version` (the integer 1), `data_version`, `generated_at` and a list of `profiles`. Each profile has a `supplier_id`, a `contract_id`, a `version`, a `source` (url, retrieved_at, doc_date) and a list of `components`, each with a `kind`, a `value`, a `unit` and a `confirmed` flag. The file is read when the integration loads; reload the integration after you change it.
+
+**The validity date per tariff.** Every profile has a `valid_from` date and optionally a `valid_to` date (exclusive; empty means open). A profile applies on days with `valid_from <= day < valid_to`. For a new tariff, add a new profile with a new `valid_from` and close the old one with `valid_to`. Validity windows of the same supplier and contract must not overlap.
+
+**Validation.** The file is checked strictly: it must be readable JSON, every field must have the right type, numbers must be finite, dates must be ISO dates, and `valid_to` must be after `valid_from`. One error makes the whole file invalid; it is never half applied.
+
+**Fallback order.** The integration uses, in this order:
+
+1. the override file, when it passes validation;
+2. the registry bundled with the integration;
+3. none: when even the bundled file cannot be read, the supplier path is switched off and prices do not change.
+
+A missing override file is normal and is not an error.
+
+**Invalid data: the repair issue and diagnostics.** When the override file is unreadable or invalid, the integration falls back to the bundled registry and Home Assistant shows the repair issue `tariff_registry_invalid` with a reason code (for example `override_invalid` or `override_unreadable`). It is raised once per change and disappears by itself when the registry is valid again. The diagnostics download has a block `tariff_registry` with the keys `source` (`override`, `bundled` or `none`), `valid`, `expired`, `reason`, `uncertain` and `any_uncertain`. The block holds reason codes only, no file contents.
+
+**No network at startup.** The integration never downloads tariff data while it starts. Without your action it only reads the two local files.
+
+**Optional remote update.** The switch `registry_remote_update` is **off by default**. Only when you switch it on does the integration check the public registry of this project. A downloaded file passes the same strict validation and is never applied without your confirmation.
+
+**Tax reduction.** If your own tax reduction (heffingskorting) differs from the bundled value, set it in the options: `tax_reduction_eur_year` (EUR per year) and `tax_reduction_from` (an ISO date, from which it applies). Both stay empty by default; empty means the bundled value applies. Only the contract comparison reads them.
+
+**Unconfirmed status.** A component that is not confirmed (`confirmed` false in the file, or no official source) is **unconfirmed**. The integration never invents an amount for it and never fills in a silent 0. It is not applied until you confirm it or enter your own value (see the confirm or correct step above), and diagnostics list it under `uncertain`; `any_uncertain` is true while at least one such component exists. Treat prices that depend on an uncertain component as an estimate.
+
+---
 
 ---
 

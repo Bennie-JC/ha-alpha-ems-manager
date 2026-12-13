@@ -119,7 +119,10 @@ def _coordinator(solver=None, writes: MagicMock | None = None):
         return fn(*args)
 
     coord = AlphaEmsCoordinator.__new__(AlphaEmsCoordinator)
-    coord.hass = SimpleNamespace(async_add_executor_job=run_job)
+    coord.hass = SimpleNamespace(
+        async_add_executor_job=run_job,
+        config=SimpleNamespace(path=lambda *parts: "/nonexistent/" + "/".join(parts)),
+    )
     coord.config = SimpleNamespace(**CONFIG_FIELDS)
     coord.writes = writes
     solve = solver or (lambda p, s: SimpleNamespace(steps=p.steps))

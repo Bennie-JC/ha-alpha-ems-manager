@@ -12,8 +12,9 @@ from dataclasses import replace
 from datetime import date, datetime
 from typing import Any
 
+from .ems.energy.load_flow import quarter_base_kwh
 from .ems.forecast.load import BiasCorrectedLoadForecaster
-from .ems.forecast.pv import DEFAULT_RHO, ArrayCorrection, PvForecaster
+from .ems.forecast.pv import BUCKETS, DEFAULT_RHO, ArrayCorrection, PvForecaster
 from .ems.forecast.state import LearnedState
 from .ems.forecast.types import ForecastSeries, History
 from .storage import SLOTS_PER_DAY, DayRecord, interval_start_utc
@@ -53,15 +54,7 @@ def base_quarter_kwh(
     is missing, or when a classified role has no sample for the quarter: a gap
     is never zero-filled. Without ``flex`` this is the legacy baseline.
     """
-    if measured_kwh is None or (ev_expected and ev_kwh is None):
-        return None
-    value = measured_kwh - (ev_kwh or 0.0)
-    for role in flex:
-        sample = (role_kwh or {}).get(role)
-        if sample is None:
-            return None
-        value -= sample
-    return max(value, 0.0)
+    return quarter_base_kwh(measured_kwh, ev_kwh, ev_expected, role_kwh, flex)
 
 
 def _role_sample(record: DayRecord, role: str, index: int) -> float | None:
@@ -167,6 +160,18 @@ class FixedSeriesForecaster:
         if self._series is None:
             raise ValueError("no series configured")
         return self._series
+
+
+def remember_issued(store: dict[datetime, float], items: Any) -> None:
+    """Add ``(quarter start, value)`` pairs once; keep the newest ``ISSUED_CAP``.
+
+    A value stored earlier is never replaced, so it stays the one issued before
+    its quarter.
+    """
+    for key, value in items:
+        store.setdefault(key, float(value))
+    while len(store) > ISSUED_CAP:
+        del store[min(store)]
 
 
 def issued_base_by_quarter(view: Any, tz: Any) -> dict[datetime, float]:
@@ -320,6 +325,41 @@ def corrected_pv_series(
     return series
 
 
+def teach_pv_quarter_closed(
+    state: dict[str, Any], local_ts: datetime, actual_kwh: float, issued_kwh: float
+) -> tuple[dict[str, Any], list[tuple[date, list[float], list[float]]]]:
+    """Like ``teach_pv_quarter``, also returning the days it closed.
+
+    Each closed day is ``(day, actual, forecast)`` with one value per
+    time-of-day bucket (kWh summed over the bucket, in bucket order), the
+    only resolution the correction keeps. Pure: no state besides the result.
+    """
+    correction = ArrayCorrection.from_dict(state) if state else ArrayCorrection()
+    today = local_ts.date()
+    pending = correction.to_dict()["pending"]
+    closed: list[tuple[date, list[float], list[float]]] = []
+    for day in sorted(
+        {date.fromisoformat(i[2]) for i in pending if i[2] < today.isoformat()}
+    ):
+        sums = {
+            item[1]: (item[3], item[4])
+            for item in pending
+            if item[0] == PV_ARRAY and date.fromisoformat(item[2]) == day
+        }
+        buckets = [b for b in BUCKETS if b in sums]
+        if buckets:
+            closed.append(
+                (
+                    day,
+                    [sums[b][0] for b in buckets],
+                    [sums[b][1] for b in buckets],
+                )
+            )
+        correction.close_day(day)
+    correction.update(PV_ARRAY, local_ts, actual_kwh, issued_kwh)
+    return correction.to_dict(), closed
+
+
 def teach_pv_quarter(
     state: dict[str, Any], local_ts: datetime, actual_kwh: float, issued_kwh: float
 ) -> dict[str, Any]:
@@ -328,10 +368,4 @@ def teach_pv_quarter(
     Earlier local days still pending are closed first, so a day is closed when
     the first quarter of a later day arrives (also after a restart).
     """
-    correction = ArrayCorrection.from_dict(state) if state else ArrayCorrection()
-    today = local_ts.date()
-    pending = {date.fromisoformat(item[2]) for item in correction.to_dict()["pending"]}
-    for day in sorted(d for d in pending if d < today):
-        correction.close_day(day)
-    correction.update(PV_ARRAY, local_ts, actual_kwh, issued_kwh)
-    return correction.to_dict()
+    return teach_pv_quarter_closed(state, local_ts, actual_kwh, issued_kwh)[0]

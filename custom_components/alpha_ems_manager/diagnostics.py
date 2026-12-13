@@ -20,7 +20,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from . import AlphaEmsConfigEntry
+from . import AlphaEmsConfigEntry, storage_reader
 from .const import (
     BATTERY_KW_PRECISION,
     CONFIG_ENTRY_VERSION,
@@ -55,11 +55,17 @@ from .easee_write import EvWriteState
 from .economic_snapshot import (
     ECONOMIC_DECIDES_NOTHING,
 )
+from .ems.emergency_reserve.runtime import emergency_reserve_diagnostics
+from .ems.forecast.challenger import read_gate
+from .ems.forecast.state import LearnedState
+from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.report import insight_report
+from .ems.outage.report import export_summary
 from .ems.tariffs.from_options import TARIFF_RULES_WARN_FROM, tariff_rules_missing
-from .ems.tariffs.registry import load_bundled
+from .ems_bridge import effective_round_trip_percent
 from .ems_price_service import RefreshStatus
+from .ems_runtime.registry_notice import async_load_registry, registry_health
 from .forecast import REASON_NOT_BUILT, DayForecast
 from .forecast_history import (
     LIFECYCLE_PENDING,
@@ -78,6 +84,7 @@ from .policy import DEFAULT_POLICY, SHIPPED_POLICIES
 from .price_forecast import PriceForecast
 from .pv_forecast import PvForecast, pv_error_metrics
 from .reserve import reserve_as_dict
+from .sensor import last_campaign_trade_fields
 from .solcast_source import SolcastFacts
 from .solcast_source import discover as discover_solcast
 from .storage import (
@@ -85,6 +92,12 @@ from .storage import (
     elapsed_quarters_for,
     expected_quarters_for,
 )
+from .weather_select import learned_sigma_table
+
+
+def _sigma_source(coordinator: Any) -> str:
+    """``learned`` when the runner uses a learned sigma table, else ``default``."""
+    return "learned" if learned_sigma_table(coordinator) is not None else "default"
 
 
 def _cop_status(coordinator: Any) -> str:
@@ -353,6 +366,7 @@ async def _forecast_history_report(
     history = coordinator.history
     recorder = coordinator.recorder
     oldest, newest = history.span
+    decision_records = storage_reader.decision_records(coordinator)
 
     provenance = {
         "forecast_schema_version": FORECAST_STORAGE_VERSION,
@@ -583,11 +597,9 @@ async def _forecast_history_report(
         # Bounded twice over: the store keeps two days, and only the most recent
         # entries are published, because a payload is read by a person.
         "decision_records": {
-            "retained": len(coordinator.store.decisions),
-            "published": min(
-                len(coordinator.store.decisions), MAX_DECISION_RECORDS_PUBLISHED
-            ),
-            "records": coordinator.store.decisions[-MAX_DECISION_RECORDS_PUBLISHED:],
+            "retained": len(decision_records),
+            "published": min(len(decision_records), MAX_DECISION_RECORDS_PUBLISHED),
+            "records": decision_records[-MAX_DECISION_RECORDS_PUBLISHED:],
             "rule": (
                 "one record per Stage-A refresh, oldest first. relaxed_cost_eur is "
                 "the same solve with the reserve relaxed to the hard floor, so its "
@@ -627,6 +639,7 @@ def _insight_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         weather_quality=get("weather_quality"),
     )
     block["weekly_ledger"] = _weekly_ledger(coordinator)
+    block |= last_campaign_trade_fields(coordinator)
     block["reconciliation"] = reconciliation_as_dict(get("reconciliation"))
     return block
 
@@ -845,6 +858,20 @@ def _battery_report(coordinator: AlphaEmsCoordinator, tz: Any) -> dict[str, Any]
 MAX_PV_SITES_REPORTED = 12
 
 
+def _battery_efficiency_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Configured, learned and effective round-trip efficiency (percent)."""
+    configured = getattr(
+        coordinator.config, "battery_round_trip_efficiency_percent", None
+    )
+    learned = getattr(getattr(coordinator, "learned_battery", None), "round_trip", None)
+    effective = (
+        effective_round_trip_percent(configured, learned)
+        if isinstance(configured, (int, float))
+        else None
+    )
+    return efficiency_consistency(configured, learned, effective)
+
+
 def _pv_site_report(
     facts: SolcastFacts | None, selected: tuple[str, ...]
 ) -> dict[str, Any]:
@@ -1002,6 +1029,39 @@ def _iso(moment: datetime | None) -> str | None:
     return None if moment is None else moment.astimezone(UTC).isoformat()
 
 
+def forecast_error_trend_diagnostics(coordinator: Any) -> dict[str, Any]:
+    """Per quantity: active forecaster, forecaster ids and sample counts only.
+
+    No raw series, no weekly rows, no per-day buckets: just enough to see that
+    the trend is filling and which forecaster is in charge.
+    """
+    trend = getattr(coordinator, "forecast_error_trend", None)
+    if trend is None:
+        return {"active": {}, "quantities": {}}
+    try:
+        summary = trend.summary(dt_util.now())
+    except Exception:
+        return {"active": {}, "quantities": {}}
+    quantities: dict[str, Any] = {}
+    for quantity, per in summary["quantities"].items():
+        quantities[quantity] = {
+            fid: {
+                span: (
+                    None
+                    if not entry[span]
+                    else {
+                        "mae_kwh": round(entry[span]["mae"], 3),
+                        "samples": entry[span]["n"],
+                    }
+                )
+                for span in ("24h", "7d", "30d")
+            }
+            | {"weeks": len(entry["weekly"])}
+            for fid, entry in per.items()
+        }
+    return {"active": dict(summary["active"]), "quantities": quantities}
+
+
 def price_source_diagnostics(
     status: RefreshStatus | None,
     store: Any,
@@ -1068,7 +1128,7 @@ async def _comparison_report(
     hass: HomeAssistant, coordinator: AlphaEmsCoordinator
 ) -> dict[str, Any]:
     """The compare_contracts report; empty with a reason when inputs are missing."""
-    registry = await hass.async_add_executor_job(load_bundled)
+    registry = await async_load_registry(hass)
     return build_comparison(coordinator, registry, dt_util.now().date())
 
 
@@ -1108,7 +1168,8 @@ async def async_get_config_entry_diagnostics(
     tz = dt_util.get_default_time_zone()
     today_date = now.date()
 
-    records = list(store.days.values())
+    records = storage_reader.all_days(coordinator)
+    days_by_date = {record.day: record for record in records}
     real_intervals = sum(record.interval_count for record in records)
     # Denominator for every *so-far* coverage figure. Counting a running day
     # against its whole civil length reports the unlived remainder of today as
@@ -1135,7 +1196,11 @@ async def async_get_config_entry_diagnostics(
         # No successful refresh yet, so there is no published value to agree
         # with. Fall back to the same filtered computation the coordinator uses,
         # which keeps the field an integer rather than turning it null.
-        learned_days = len(coordinator.learned_day_dates())
+        learned_days = len(
+            storage_reader.learned_days(coordinator, before=dt_util.now().date())
+        )
+
+    persisted_balance = storage_reader.balance_stats(coordinator)
 
     ems_shadow = getattr(coordinator, "ems_shadow", None)
     ems_shadow_report = None if ems_shadow is None else ems_shadow.diagnostics()
@@ -1188,8 +1253,8 @@ async def async_get_config_entry_diagnostics(
                     (coordinator.data or {}).get("measured_so_far_kwh"),
                     _fraction(
                         0
-                        if store.days.get(today_date) is None
-                        else store.days[today_date].measured_valid_count,
+                        if days_by_date.get(today_date) is None
+                        else days_by_date[today_date].measured_valid_count,
                         elapsed_quarters_for(today_date, tz, now),
                     ),
                 )
@@ -1205,7 +1270,7 @@ async def async_get_config_entry_diagnostics(
             # learned day than the entity showed. Reading the published value
             # makes the two incapable of disagreeing.
             "learned_days": learned_days,
-            "retained_days": len(store.days),
+            "retained_days": len(days_by_date),
             # Real quarter-hours, so a fall-back day contributes 100 and a
             # spring-forward day 92.
             "retained_real_intervals": real_intervals,
@@ -1238,7 +1303,7 @@ async def async_get_config_entry_diagnostics(
             # score and cannot be an input to its own forecast until it is
             # finalised at midnight.
             "current_day": _current_day_report(
-                store.days.get(today_date), today_date, tz, now
+                days_by_date.get(today_date), today_date, tz, now
             ),
             "rejected_quarters": coordinator.rejected_quarters,
             # Why quarters were rejected, not merely how many. Every route to a
@@ -1352,8 +1417,14 @@ async def async_get_config_entry_diagnostics(
                 or coordinator.last_balance.coherence is None
                 else round(coordinator.last_balance.coherence.skew_seconds, 1)
             ),
-            "persisted_pass_rate": store.balance.score,
-            "persisted_samples": store.balance.total_samples,
+            "persisted_pass_rate": persisted_balance.score,
+            "persisted_samples": persisted_balance.total_samples,
+            "persisted_pass_rate_basis": (
+                "steady-state samples only (not within the command-transition "
+                "window); feeds the confidence score. From this release the "
+                "stored score no longer counts transition samples, so its "
+                "history changes meaning"
+            ),
         },
         "storage": {
             "schema_version": STORAGE_VERSION,
@@ -1380,6 +1451,8 @@ async def async_get_config_entry_diagnostics(
         # concluded, which limit bound it, and what would have happened. Nothing
         # here is ever executed.
         "battery_plan": _battery_report(coordinator, tz),
+        # Configured, learned and effective round-trip efficiency (percent).
+        "battery_efficiency": _battery_efficiency_report(coordinator),
         # Phase 7. How much stored energy the forecast says must remain
         # available, the two counterfactuals it is bracketed by, where the
         # projected trajectory would fall below it, and the provenance the
@@ -1462,7 +1535,7 @@ async def async_get_config_entry_diagnostics(
             ),
             "absorption": (coordinator.data or {}).get("pv_absorption"),
             "actual_today": _pv_actual_report(
-                store.days.get(today_date),
+                days_by_date.get(today_date),
                 elapsed_quarters_for(today_date, tz, now),
             ),
             "evidence": _pv_evidence_report(coordinator.history, today_date),
@@ -1517,6 +1590,7 @@ async def async_get_config_entry_diagnostics(
                 ),
                 "warn_from": TARIFF_RULES_WARN_FROM.isoformat(),
             },
+            "tariff_registry": registry_health(config, dt_util.now().date()),
             "leading_source": {
                 day.isoformat(): source
                 for day, source in sorted(coordinator.price_leading_source.items())
@@ -1571,6 +1645,13 @@ async def async_get_config_entry_diagnostics(
             "solcast_available": coordinator.solcast_available,
         },
     }
+    # No postcode, key, coordinates or entity ids: levels, numbers, source health.
+    report["emergency_reserve"] = emergency_reserve_diagnostics(
+        getattr(coordinator, "emergency_reserve", None), dt_util.utcnow()
+    )
+    # Outage shadow validation evidence: counts, durations, modes, safety hits.
+    outage_shadow = getattr(coordinator, "outage_shadow", None)
+    report["outage"] = export_summary(getattr(outage_shadow, "summary", None))
     if ems_shadow_report is not None:
         report["ems_shadow"] = ems_shadow_report
     weather_status = getattr(getattr(coordinator, "weather", None), "status", None)
@@ -1581,9 +1662,18 @@ async def async_get_config_entry_diagnostics(
             "age_h": weather_status.age_h,
             "points": weather_status.points,
             "partial": weather_status.partial,
-            "sigma": "default",
+            "sigma": _sigma_source(coordinator),
             "cop_status": _cop_status(coordinator),
         }
+    learned = getattr(coordinator, "ems_learned", None)
+    gate = read_gate(learned) if isinstance(learned, LearnedState) else None
+    if gate is not None and gate["last_day"] is not None:
+        report["ems_load_gate"] = {
+            "streak": gate["streak"],
+            "last_day": gate["last_day"],
+            "switched": gate["switched"],
+        }
+    report["ems_forecast_error_trend"] = forecast_error_trend_diagnostics(coordinator)
     ev_shadow = getattr(ems_shadow, "ev_shadow", None)
     if ev_shadow is not None:
         report["ev_shadow"] = ev_shadow.diagnostics()

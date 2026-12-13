@@ -31,11 +31,47 @@ class QuarterTariff:
     feed_in_fixed_month_eur: float
 
 
+# Kinds that are added as EUR/kWh; a fraction unit would be silently wrong.
+_PER_KWH_ONLY = ("feed_in_markup", "feed_in_bonus")
+# The one fraction unit that is supported: a statutory floor on feed-in, as a
+# share of the bare market (supply) price.
+_FRACTION_UNIT = "fraction_of_supply_tariff"
+
+
+def floor_feed_in(base: float, market: float, fraction: float) -> float:
+    """Feed-in price with a statutory floor of ``fraction * market``.
+
+    ``base`` is the feed-in price without the floor component. The floor only
+    applies while the market price is positive: at ``market <= 0`` it never
+    lifts the price. Shared by the calculator and the comparison simulator.
+    """
+    if market <= 0.0 or fraction <= 0.0:
+        return base
+    return max(base, fraction * market)
+
+
 def _sum(profile: Profile, kind: str, *, confirmed_only: bool = True) -> float:
-    return sum(
-        c.value
-        for c in profile.components
-        if c.kind == kind and (c.confirmed or not confirmed_only)
+    total = 0.0
+    for c in profile.components:
+        if c.kind != kind or not (c.confirmed or not confirmed_only):
+            continue
+        if kind == "feed_in_markup" and c.unit == _FRACTION_UNIT:
+            continue  # a floor, applied by _markup_fraction
+        if kind in _PER_KWH_ONLY and c.unit != "eur_per_kwh":
+            raise ValueError(f"unsupported unit {c.unit!r} for {kind}")
+        total += c.value
+    return total
+
+
+def _markup_fraction(profile: Profile) -> float:
+    """Largest confirmed fraction floor of the bare market price (0 if none)."""
+    return max(
+        (
+            c.value
+            for c in profile.components
+            if c.kind == "feed_in_markup" and c.unit == _FRACTION_UNIT and c.confirmed
+        ),
+        default=0.0,
     )
 
 
@@ -56,12 +92,13 @@ def _tariff_for(
     export_floor: float | None,
 ) -> QuarterTariff:
     import_price = (m + _markup_excl_vat(profile, vat) + energy_tax_excl) * (1.0 + vat)
-    net = (
+    base = (
         m
         + _sum(profile, "feed_in_markup")
         - _sum(profile, "feed_in_fee_per_kwh")
         + _sum(profile, "feed_in_bonus")
     )
+    net = floor_feed_in(base, m, _markup_fraction(profile))
     if export_floor is not None:
         net = max(net, export_floor)
     fixed = sum(
@@ -93,13 +130,22 @@ def supplier_quarter_tariffs(
 ) -> list[QuarterTariff | None]:
     """Return one ``QuarterTariff`` per quarter, ``None`` without a profile.
 
+    A confirmed ``feed_in_markup`` or ``feed_in_bonus`` whose unit is not
+    ``eur_per_kwh`` raises ``ValueError`` (unconfirmed ones are skipped first).
+    The one exception is a confirmed ``feed_in_markup`` in unit
+    ``fraction_of_supply_tariff``: a statutory floor, so the net feed-in price
+    is ``max(price without it, value * m)`` while ``m > 0`` (see
+    ``floor_feed_in``). The ``fraction`` bonus is still refused; its fraction
+    pricing lives in the comparison simulator.
+
     ``starts`` are aware datetimes (UTC); each is converted to ``tz`` to pick
     the profile by local date, so a profile change at local midnight switches
     exactly there and a clock-change day gives 92 or 100 results.
 
     import = (m + markup_excl + energy_tax_excl) * (1 + vat); a markup marked
     ``incl_vat`` is first divided by (1 + vat). Feed-in carries no VAT:
-    net = m + feed_in_markup - fee_per_kwh + confirmed bonuses. Unconfirmed
+    net = m + feed_in_markup - fee_per_kwh + confirmed bonuses, then the floor.
+    Unconfirmed
     components never count. ``earns`` is ``net > 0``.
     """
     if len(market) != len(starts):

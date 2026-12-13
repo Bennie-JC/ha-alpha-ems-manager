@@ -8,7 +8,7 @@ series are copied, so later mutation of the problem cannot change the view.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Any, Final
 
 from .const import (
@@ -19,13 +19,12 @@ from .const import (
     PROJECTION_UNAVAILABLE_NO_BATTERY_STATE,
     PROJECTION_UNAVAILABLE_NO_PLAN,
 )
+from .ems.energy.expectation import EnergyExpectation, build_expectation
 
 #: ``plan_source`` attribute values: which planner the entity describes.
 PLAN_SOURCE_LP: Final = "lp"
-PLAN_SOURCE_DP: Final = "dp"
 #: ``basis`` attribute values for the plan-derived sensors.
 PLAN_BASIS_LP: Final = "lp_plan"
-PLAN_BASIS_DP: Final = "dp_plan"
 
 _QUARTER: Final = timedelta(minutes=15)
 
@@ -52,10 +51,34 @@ class LpPlanView:
     load_kwh: tuple[float, ...]
     pv_kwh: tuple[float, ...]
     soc0_kwh: float
+    #: Central energy expectation of the plan, ``None`` until built.
+    expectation: EnergyExpectation | None = None
 
 
-def build_plan_view(plan: Any, problem: Any, now: datetime) -> LpPlanView:
-    """Return the view of ``plan``, solved on ``problem`` at ``now``."""
+def build_plan_view(
+    plan: Any,
+    problem: Any,
+    now: datetime,
+    tz: tzinfo | None = None,
+    actual_so_far_kwh: float = 0.0,
+) -> LpPlanView:
+    """Return the view of ``plan``, solved on ``problem`` at ``now``.
+
+    With ``tz`` the view also carries the expectation, built from the base load
+    series the plan was solved on and the energy measured so far today. Equipment
+    that is absent from ``plan.loads`` gives no component.
+    """
+    expectation = None
+    if tz is not None:
+        expectation = build_expectation(
+            plan,
+            tuple(float(x) for x in problem.load_kwh),
+            actual_so_far_kwh,
+            now,
+            tz,
+            import_price=tuple(float(x) for x in problem.import_price),
+            export_price=tuple(float(x) for x in problem.export_price),
+        )
     return LpPlanView(
         anchor=quarter_floor(now),
         step_h=float(problem.step_h),
@@ -65,6 +88,7 @@ def build_plan_view(plan: Any, problem: Any, now: datetime) -> LpPlanView:
         load_kwh=tuple(float(x) for x in problem.load_kwh),
         pv_kwh=tuple(float(x) for x in problem.pv_kwh),
         soc0_kwh=float(problem.soc0_kwh),
+        expectation=expectation,
     )
 
 

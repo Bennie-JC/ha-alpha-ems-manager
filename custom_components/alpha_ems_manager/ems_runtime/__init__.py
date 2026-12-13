@@ -14,6 +14,8 @@ from .hooks import (
 from .learned import (
     learn_battery,
     persist_learned,
+    record_indoor,
+    record_issued_champion,
     record_outdoor,
     schedule_battery_learning,
     schedule_weather_learning,
@@ -21,6 +23,7 @@ from .learned import (
     teach_pv,
 )
 from .ledger import feed_weekly_ledger
+from .outage_shadow import run_outage_shadow
 from .owner_notices import clear_owner_issues, sync_owner_issue
 from .shadow import live_targets, run_shadow, sync_fallback_issues
 
@@ -34,9 +37,12 @@ __all__ = [
     "learn_battery",
     "live_targets",
     "persist_learned",
+    "record_indoor",
+    "record_issued_champion",
     "record_outdoor",
     "register_finalised_quarter",
     "register_refresh",
+    "run_outage_shadow",
     "run_shadow",
     "schedule_battery_learning",
     "schedule_weather_learning",

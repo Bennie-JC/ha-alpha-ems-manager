@@ -19,8 +19,10 @@ Two selection styles are used deliberately:
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+import math
+from collections.abc import Callable, Mapping, Sequence
 from datetime import date
+from itertools import pairwise
 from typing import Any
 
 import voluptuous as vol
@@ -48,6 +50,7 @@ from .const import (
     CONF_AIRCO_POWER_MAX_KW,
     CONF_ALLOW_BATTERY_EXPORT,
     CONF_ALLOW_GRID_CHARGING,
+    CONF_ALPHAESS_EXTENDED_ALLOWLIST,
     CONF_BATTERY_CAPACITY_KWH,
     CONF_BATTERY_INVESTMENT_DATE,
     CONF_BATTERY_INVESTMENT_EUR,
@@ -75,6 +78,21 @@ from .const import (
     CONF_DEVICE_POWER_ENTITIES,
     CONF_DEVICE_ROLES,
     CONF_DRY_RUN,
+    CONF_EMERGENCY_BACKUP_MAX_KW,
+    CONF_EMERGENCY_CALENDAR_ENTITY,
+    CONF_EMERGENCY_CRITICAL_LOAD_KW,
+    CONF_EMERGENCY_DSO,
+    CONF_EMERGENCY_HAS_BACKUP,
+    CONF_EMERGENCY_KNMI_API_KEY,
+    CONF_EMERGENCY_LATITUDE,
+    CONF_EMERGENCY_LONGITUDE,
+    CONF_EMERGENCY_POSTCODE,
+    CONF_EMERGENCY_RESERVE_ENABLED,
+    CONF_EMERGENCY_TARGET_ANNOUNCED,
+    CONF_EMERGENCY_TARGET_ELEVATED,
+    CONF_EMERGENCY_TARGET_NORMAL,
+    CONF_EMERGENCY_TARGET_STORM,
+    CONF_EMERGENCY_TARGET_WINTER,
     CONF_ENERGY_PREFILL_SOURCES,
     CONF_ENERGY_TAX_EUR_KWH,
     CONF_ENERGY_TAX_TABLE,
@@ -121,6 +139,8 @@ from .const import (
     CONF_STEERING,
     CONF_SUPPLIER_ID,
     CONF_TARIFF_RULES_FROM,
+    CONF_TAX_REDUCTION_EUR_YEAR,
+    CONF_TAX_REDUCTION_FROM,
     CONF_USE_PV_FORECAST,
     CONF_USER_TERMS,
     CONF_WEATHER_ENTITY,
@@ -135,6 +155,7 @@ from .const import (
     DEFAULT_AIRCO_POWER_MAX_KW,
     DEFAULT_ALLOW_BATTERY_EXPORT,
     DEFAULT_ALLOW_GRID_CHARGING,
+    DEFAULT_ALPHAESS_EXTENDED_ALLOWLIST,
     DEFAULT_BATTERY_MIN_SOC_PERCENT,
     DEFAULT_BATTERY_POWER_SIGN,
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
@@ -149,6 +170,14 @@ from .const import (
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
     DEFAULT_DRY_RUN,
+    DEFAULT_EMERGENCY_DSO,
+    DEFAULT_EMERGENCY_HAS_BACKUP,
+    DEFAULT_EMERGENCY_RESERVE_ENABLED,
+    DEFAULT_EMERGENCY_TARGET_ANNOUNCED,
+    DEFAULT_EMERGENCY_TARGET_ELEVATED,
+    DEFAULT_EMERGENCY_TARGET_NORMAL,
+    DEFAULT_EMERGENCY_TARGET_STORM,
+    DEFAULT_EMERGENCY_TARGET_WINTER,
     DEFAULT_ENERGY_TAX_EUR_KWH,
     DEFAULT_ENERGY_TAX_TABLE,
     DEFAULT_EV_CONTROL_ENABLED,
@@ -175,11 +204,14 @@ from .const import (
     DEFAULT_STEERING,
     DEFAULT_SUPPLIER_ID,
     DEFAULT_TARIFF_RULES_FROM,
+    DEFAULT_TAX_REDUCTION_EUR_YEAR,
+    DEFAULT_TAX_REDUCTION_FROM,
     DEFAULT_WEATHER_LOAD_ENABLED,
     DEVICE_ROLES,
     DOMAIN,
     DOMAIN_FRANK,
     DOMAIN_SOLCAST,
+    EMERGENCY_DSO_CHOICES,
     GRID_SIGN_OPTIONS,
     MAX_AIRCO_POWER_MAX_KW,
     MAX_BATTERY_CAPACITY_KWH,
@@ -213,10 +245,73 @@ from .const import (
     PRICE_SOURCES,
     STEERING_OPTIONS,
 )
+from .ems.ev.const import (
+    CONF_EV_BATTERY_KWH,
+    CONF_EV_CHARGE_EFFICIENCY,
+    CONF_EV_CHARGE_LIMIT,
+    CONF_EV_CHARGE_SWITCH_ENTITY,
+    CONF_EV_CURRENT_NUMBER_ENTITY,
+    CONF_EV_ENERGY_ADDED_ENTITY,
+    CONF_EV_GRID_IMPORT_LIMIT_KW,
+    CONF_EV_KWH_PER_100KM,
+    CONF_EV_LABEL,
+    CONF_EV_MANUAL_KM,
+    CONF_EV_MANUAL_KWH,
+    CONF_EV_MIN_SOC,
+    CONF_EV_MODE_SELECT_ENTITY,
+    CONF_EV_PHASES,
+    CONF_EV_POWER_NUMBER_ENTITY,
+    CONF_EV_SOC_ENTITY,
+    CONF_EV_STATE_ENTITY,
+    CONF_EV_TARGET_SOC,
+    DEFAULT_EV_CHARGE_EFFICIENCY,
+    DEFAULT_EV_CHARGE_LIMIT,
+    DEFAULT_EV_MIN_SOC,
+    DEFAULT_EV_PHASES,
+    DEFAULT_EV_TARGET_SOC,
+    EV_DEPARTURE_DAY_KEYS,
+)
+from .ems.ev.detect import suggest_ev_entities
+from .ems.outage.const import (
+    CONF_OUTAGE_AREAS,
+    CONF_OUTAGE_AUTOMATIC_CONTROL,
+    CONF_OUTAGE_BALANCE_PROFILE,
+    CONF_OUTAGE_DEVICES,
+    CONF_OUTAGE_DURATION_P50_HOURS,
+    CONF_OUTAGE_DURATION_P90_HOURS,
+    CONF_OUTAGE_ENTITIES,
+    CONF_OUTAGE_PROTECTED_EXTRA,
+    OUTAGE_ACTIONS,
+    OUTAGE_ASSUMPTION_RANGES,
+    OUTAGE_BALANCE_PROFILES,
+    OUTAGE_PRIORITIES,
+    OUTAGE_PROTECTED_BASE,
+    OUTAGE_PROTECTED_OPTIONAL,
+    PRIORITY_P2,
+)
+from .ems.outage.const import (
+    DEFAULTS as OUTAGE_DEFAULTS,
+)
+from .ems.outage.policy_schema import (
+    KIND_AREA,
+    KIND_DEVICE,
+    KIND_ENTITY,
+    OutagePolicy,
+    PolicyError,
+    TargetPolicy,
+    to_dict,
+    validate_policy,
+)
+from .ems.outage.store import OutageConfigStore
+from .ems.outage.validation_gate import can_enable_auto_control
 from .ems.tariffs import parse_tax_table
 from .ems.tariffs.from_options import options_from_mapping
-from .ems.tariffs.registry import Profile, Registry, load_bundled, profile_at
+from .ems.tariffs.registry import Profile, Registry, profile_at
 from .ems.tariffs.terms import UserTerms
+from .ems_runtime.outage_failsafe import async_clear_failsafe
+from .ems_runtime.outage_shadow import shadow_export_present
+from .ems_runtime.registry_notice import async_load_registry
+from .ems_store import OutageApprovalStore
 from .energy_adapter import async_read_energy_prefs
 from .solcast_source import discover as discover_solcast
 from .solcast_source import read_facts
@@ -391,6 +486,16 @@ def _control_schema(
                 CONF_DRY_RUN,
                 default=bool(current(CONF_DRY_RUN, DEFAULT_DRY_RUN)),
             ): selector.BooleanSelector(),
+            vol.Optional(
+                CONF_ALPHAESS_EXTENDED_ALLOWLIST,
+                default=str(
+                    current(
+                        CONF_ALPHAESS_EXTENDED_ALLOWLIST,
+                        DEFAULT_ALPHAESS_EXTENDED_ALLOWLIST,
+                    )
+                    or ""
+                ),
+            ): selector.TextSelector(),
             vol.Required(
                 CONF_STEERING,
                 default=current(CONF_STEERING, DEFAULT_STEERING),
@@ -623,14 +728,130 @@ _INVESTMENT_SELECTOR = _number_selector(
 )
 
 
+def _ev_entity_field(
+    key: str,
+    current: Callable[[str, Any], Any],
+    suggestions: dict[str, str],
+    *domains: str,
+) -> tuple[vol.Optional, selector.EntitySelector]:
+    """Return one optional EV entity field; a detected entity is only a default."""
+    return (
+        vol.Optional(
+            key,
+            description={"suggested_value": current(key, None) or suggestions.get(key)},
+        ),
+        selector.EntitySelector(selector.EntitySelectorConfig(domain=list(domains))),
+    )
+
+
+_EV_SOC_KEYS = (CONF_EV_MIN_SOC, CONF_EV_TARGET_SOC, CONF_EV_CHARGE_LIMIT)
+_EV_VEHICLE_KEYS = (
+    CONF_EV_BATTERY_KWH,
+    *_EV_SOC_KEYS,
+    CONF_EV_CHARGE_EFFICIENCY,
+    CONF_EV_PHASES,
+    *EV_DEPARTURE_DAY_KEYS,
+    CONF_EV_MANUAL_KWH,
+    CONF_EV_MANUAL_KM,
+    CONF_EV_KWH_PER_100KM,
+    CONF_EV_GRID_IMPORT_LIMIT_KW,
+)
+_EV_PERCENT_KEYS = (*_EV_SOC_KEYS, CONF_EV_CHARGE_EFFICIENCY)
+
+
+def _ev_vehicle_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
+    """Return the EV vehicle schema.
+
+    SoC, charge limit and efficiency are percent in the form and fractions in
+    storage. Optional fields (weekday times, fallback need, import limit) carry
+    only a suggested value, so leaving one empty stores nothing for it.
+    """
+
+    def pct(key: str, default: float) -> float:
+        return round(float(current(key, default)) * 100, 1)
+
+    def optional(key: str, sel: Any) -> tuple[vol.Optional, Any]:
+        return vol.Optional(key, description={"suggested_value": current(key)}), sel
+
+    percent = _number_selector(minimum=0.0, maximum=100.0, step=1, unit="%")
+    return vol.Schema(
+        {
+            vol.Required(
+                CONF_EV_BATTERY_KWH, default=current(CONF_EV_BATTERY_KWH, 60.0)
+            ): _number_selector(
+                minimum=1.0, maximum=MAX_EV_REQUIRED_ENERGY_KWH, step=0.5, unit="kWh"
+            ),
+            vol.Required(
+                CONF_EV_MIN_SOC, default=pct(CONF_EV_MIN_SOC, DEFAULT_EV_MIN_SOC)
+            ): percent,
+            vol.Required(
+                CONF_EV_TARGET_SOC,
+                default=pct(CONF_EV_TARGET_SOC, DEFAULT_EV_TARGET_SOC),
+            ): percent,
+            vol.Required(
+                CONF_EV_CHARGE_LIMIT,
+                default=pct(CONF_EV_CHARGE_LIMIT, DEFAULT_EV_CHARGE_LIMIT),
+            ): percent,
+            vol.Required(
+                CONF_EV_CHARGE_EFFICIENCY,
+                default=pct(CONF_EV_CHARGE_EFFICIENCY, DEFAULT_EV_CHARGE_EFFICIENCY),
+            ): _number_selector(minimum=50.0, maximum=100.0, step=1, unit="%"),
+            vol.Required(
+                CONF_EV_PHASES, default=str(current(CONF_EV_PHASES, DEFAULT_EV_PHASES))
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=["1", "3"], mode=selector.SelectSelectorMode.DROPDOWN
+                )
+            ),
+            **dict(
+                [
+                    optional(key, selector.TimeSelector())
+                    for key in EV_DEPARTURE_DAY_KEYS
+                ]
+                + [
+                    optional(
+                        CONF_EV_MANUAL_KWH,
+                        _number_selector(
+                            minimum=0.0,
+                            maximum=MAX_EV_REQUIRED_ENERGY_KWH,
+                            step=0.5,
+                            unit="kWh",
+                        ),
+                    ),
+                    optional(
+                        CONF_EV_MANUAL_KM,
+                        _number_selector(
+                            minimum=0.0, maximum=2000.0, step=1, unit="km"
+                        ),
+                    ),
+                    optional(
+                        CONF_EV_KWH_PER_100KM,
+                        _number_selector(
+                            minimum=5.0, maximum=60.0, step=0.5, unit="kWh/100 km"
+                        ),
+                    ),
+                    optional(
+                        CONF_EV_GRID_IMPORT_LIMIT_KW,
+                        _number_selector(
+                            minimum=0.0, maximum=100.0, step=0.1, unit="kW"
+                        ),
+                    ),
+                ]
+            ),
+        }
+    )
+
+
 def _ev_schema(
     current: Callable[[str, Any], Any],
+    suggestions: dict[str, str] | None = None,
 ) -> vol.Schema:
     """Return the EV-planning schema.
 
     Everything has a default and planning is off, so opening and saving the page
     never starts anything by accident. The charger entity is optional.
     """
+    hints = suggestions or {}
     return vol.Schema(
         {
             vol.Required(
@@ -639,7 +860,10 @@ def _ev_schema(
             ): selector.BooleanSelector(),
             vol.Optional(
                 CONF_EV_CHARGER_ENTITY,
-                description={"suggested_value": current(CONF_EV_CHARGER_ENTITY, None)},
+                description={
+                    "suggested_value": current(CONF_EV_CHARGER_ENTITY, None)
+                    or hints.get(CONF_EV_CHARGER_ENTITY)
+                },
             ): selector.EntitySelector(),
             vol.Required(
                 CONF_EV_DEPARTURE_TIME,
@@ -676,6 +900,36 @@ def _ev_schema(
                 default=current(CONF_EV_MAX_CURRENT_A, DEFAULT_EV_MAX_CURRENT_A),
             ): _number_selector(
                 minimum=6.0, maximum=MAX_EV_CURRENT_A, step=1, unit="A"
+            ),
+            **dict(
+                [
+                    _ev_entity_field(CONF_EV_SOC_ENTITY, current, hints, "sensor"),
+                    _ev_entity_field(CONF_EV_STATE_ENTITY, current, hints, "sensor"),
+                    _ev_entity_field(
+                        CONF_EV_ENERGY_ADDED_ENTITY, current, hints, "sensor"
+                    ),
+                    (
+                        vol.Optional(
+                            CONF_EV_LABEL,
+                            description={
+                                "suggested_value": current(CONF_EV_LABEL, None)
+                            },
+                        ),
+                        selector.TextSelector(),
+                    ),
+                    _ev_entity_field(
+                        CONF_EV_CHARGE_SWITCH_ENTITY, current, hints, "switch"
+                    ),
+                    _ev_entity_field(
+                        CONF_EV_CURRENT_NUMBER_ENTITY, current, hints, "number"
+                    ),
+                    _ev_entity_field(
+                        CONF_EV_POWER_NUMBER_ENTITY, current, hints, "number"
+                    ),
+                    _ev_entity_field(
+                        CONF_EV_MODE_SELECT_ENTITY, current, hints, "select"
+                    ),
+                ]
             ),
             vol.Required(
                 CONF_BOILER_CONTROL_ENABLED,
@@ -827,6 +1081,17 @@ def _economics_schema(
                 CONF_ENERGY_TAX_TABLE,
                 default=current(CONF_ENERGY_TAX_TABLE, DEFAULT_ENERGY_TAX_TABLE),
             ): selector.TextSelector(selector.TextSelectorConfig(multiline=True)),
+            # User tax reduction (text so both can stay empty; "" = off).
+            vol.Optional(
+                CONF_TAX_REDUCTION_EUR_YEAR,
+                default=current(
+                    CONF_TAX_REDUCTION_EUR_YEAR, DEFAULT_TAX_REDUCTION_EUR_YEAR
+                ),
+            ): selector.TextSelector(),
+            vol.Optional(
+                CONF_TAX_REDUCTION_FROM,
+                default=current(CONF_TAX_REDUCTION_FROM, DEFAULT_TAX_REDUCTION_FROM),
+            ): selector.TextSelector(),
             # Opt-in supplier selection. Optional with no default: a cleared
             # field means "no supplier" and nothing is stored.
             vol.Optional(
@@ -975,6 +1240,28 @@ def _validate_price_source_order(user_input: dict[str, Any]) -> dict[str, str]:
     return {}
 
 
+def _validate_tax_reduction(user_input: dict[str, Any]) -> dict[str, str]:
+    """Errors for the user tax reduction; a date without an amount is ignored."""
+    raw_amount = str(user_input.get(CONF_TAX_REDUCTION_EUR_YEAR) or "").strip()
+    raw_date = str(user_input.get(CONF_TAX_REDUCTION_FROM) or "").strip()
+    if raw_date:
+        try:
+            date.fromisoformat(raw_date)
+        except ValueError:
+            return {"base": "invalid_date"}
+    if not raw_amount:
+        return {}
+    try:
+        amount = float(raw_amount)
+    except ValueError:
+        return {"base": "invalid_tax_reduction"}
+    if not math.isfinite(amount) or amount < 0:
+        return {"base": "invalid_tax_reduction"}
+    if not raw_date:
+        return {"base": "tax_reduction_date_required"}
+    return {}
+
+
 def _validate_tariff(user_input: dict[str, Any]) -> dict[str, str]:
     """Return form errors for the tariff fields, empty when they are valid."""
     order_errors = _validate_price_source_order(user_input)
@@ -986,6 +1273,9 @@ def _validate_tariff(user_input: dict[str, Any]) -> dict[str, str]:
             date.fromisoformat(raw_date)
         except ValueError:
             return {"base": "invalid_date"}
+    reduction_errors = _validate_tax_reduction(user_input)
+    if reduction_errors:
+        return reduction_errors
     try:
         parse_tax_table(user_input.get(CONF_ENERGY_TAX_TABLE))
     except ValueError:
@@ -1432,6 +1722,236 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
         return AlphaEmsOptionsFlow()
 
 
+_EMERGENCY_TARGET_KEYS = (
+    CONF_EMERGENCY_TARGET_NORMAL,
+    CONF_EMERGENCY_TARGET_WINTER,
+    CONF_EMERGENCY_TARGET_ELEVATED,
+    CONF_EMERGENCY_TARGET_STORM,
+    CONF_EMERGENCY_TARGET_ANNOUNCED,
+)
+_EMERGENCY_TARGET_DEFAULTS = (
+    DEFAULT_EMERGENCY_TARGET_NORMAL,
+    DEFAULT_EMERGENCY_TARGET_WINTER,
+    DEFAULT_EMERGENCY_TARGET_ELEVATED,
+    DEFAULT_EMERGENCY_TARGET_STORM,
+    DEFAULT_EMERGENCY_TARGET_ANNOUNCED,
+)
+# Optional keys: an emptied field is absent from the input and must be cleared.
+_EMERGENCY_OPTIONAL_KEYS = (
+    CONF_EMERGENCY_BACKUP_MAX_KW,
+    CONF_EMERGENCY_CRITICAL_LOAD_KW,
+    CONF_EMERGENCY_POSTCODE,
+    CONF_EMERGENCY_KNMI_API_KEY,
+    CONF_EMERGENCY_CALENDAR_ENTITY,
+)
+
+
+CONF_OUTAGE_PRIVATE_SIMULATION_APPROVED = "outage_private_simulation_approved"
+
+
+def _outage_schema(
+    selected: Mapping[str, list[str]],
+    auto_control: bool = False,
+    approved: bool = False,
+) -> vol.Schema:
+    """Return the outage selection form; nothing is selected by default.
+
+    The stored selection is only suggested, never a default, so an empty
+    submit always stores an empty configuration.
+    """
+
+    def optional(key: str) -> vol.Optional:
+        if selected.get(key):
+            return vol.Optional(key, description={"suggested_value": selected[key]})
+        return vol.Optional(key)
+
+    return vol.Schema(
+        {
+            optional(CONF_OUTAGE_AREAS): selector.AreaSelector(
+                selector.AreaSelectorConfig(multiple=True)
+            ),
+            optional(CONF_OUTAGE_DEVICES): selector.DeviceSelector(
+                selector.DeviceSelectorConfig(multiple=True)
+            ),
+            optional(CONF_OUTAGE_ENTITIES): selector.EntitySelector(
+                selector.EntitySelectorConfig(multiple=True)
+            ),
+            vol.Optional(
+                CONF_OUTAGE_AUTOMATIC_CONTROL, default=auto_control
+            ): selector.BooleanSelector(),
+            vol.Optional(
+                CONF_OUTAGE_PRIVATE_SIMULATION_APPROVED, default=approved
+            ): selector.BooleanSelector(),
+        }
+    )
+
+
+_OUTAGE_KINDS = (
+    (CONF_OUTAGE_AREAS, KIND_AREA),
+    (CONF_OUTAGE_DEVICES, KIND_DEVICE),
+    (CONF_OUTAGE_ENTITIES, KIND_ENTITY),
+)
+
+CONF_OUTAGE_TARGET = "outage_target"
+CONF_OUTAGE_TARGET_PRIORITY = "outage_target_priority"
+CONF_OUTAGE_TARGET_ACTIONS = "outage_target_actions"
+_OUTAGE_ASSUMPTION_KEYS = tuple(OUTAGE_ASSUMPTION_RANGES)
+
+
+def _outage_protected(stored: Any) -> list[str]:
+    """Return the base categories plus every known stored extra, in order."""
+    extras = stored if isinstance(stored, (list, tuple)) else ()
+    known = (*OUTAGE_PROTECTED_BASE, *OUTAGE_PROTECTED_OPTIONAL)
+    keep = set(OUTAGE_PROTECTED_BASE) | {e for e in extras if e in known}
+    return [c for c in known if c in keep]
+
+
+def _outage_priorities_schema(
+    policy: OutagePolicy, current: Callable[[str, Any], Any]
+) -> vol.Schema:
+    """Return the priorities form: one target at a time, profile, assumptions."""
+
+    def select(
+        options: list[str],
+        translation_key: str | None = None,
+        multiple: bool = False,
+    ) -> Any:
+        extra = {"translation_key": translation_key} if translation_key else {}
+        return selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=options,
+                multiple=multiple,
+                mode=selector.SelectSelectorMode.DROPDOWN,
+                **extra,
+            )
+        )
+
+    def number(key: str) -> Any:
+        # No min/max here: an out-of-range value reaches the step, which
+        # reports it as a field error instead of a generic schema failure.
+        return selector.NumberSelector(
+            selector.NumberSelectorConfig(
+                step="any", mode=selector.NumberSelectorMode.BOX
+            )
+        )
+
+    fields: dict[Any, Any] = {
+        vol.Optional(CONF_OUTAGE_TARGET): select(
+            [f"{t.kind}:{t.target_id}" for t in policy.targets]
+        ),
+        vol.Optional(CONF_OUTAGE_TARGET_PRIORITY): select(
+            list(OUTAGE_PRIORITIES), translation_key=CONF_OUTAGE_TARGET_PRIORITY
+        ),
+        vol.Optional(CONF_OUTAGE_TARGET_ACTIONS, default=[]): select(
+            list(OUTAGE_ACTIONS),
+            multiple=True,
+            translation_key=CONF_OUTAGE_TARGET_ACTIONS,
+        ),
+        vol.Required(
+            CONF_OUTAGE_BALANCE_PROFILE, default=policy.balance_profile
+        ): select(
+            list(OUTAGE_BALANCE_PROFILES), translation_key=CONF_OUTAGE_BALANCE_PROFILE
+        ),
+    }
+    for key in _OUTAGE_ASSUMPTION_KEYS:
+        fields[vol.Required(key, default=current(key, OUTAGE_DEFAULTS[key]))] = number(
+            key
+        )
+    fields[
+        vol.Required(
+            CONF_OUTAGE_PROTECTED_EXTRA,
+            default=_outage_protected(current(CONF_OUTAGE_PROTECTED_EXTRA, ())),
+        )
+    ] = select(
+        [*OUTAGE_PROTECTED_BASE, *OUTAGE_PROTECTED_OPTIONAL],
+        multiple=True,
+        translation_key=CONF_OUTAGE_PROTECTED_EXTRA,
+    )
+    return vol.Schema(fields)
+
+
+def _emergency_schema(
+    current: Callable[[str, Any], Any], home: tuple[float, float]
+) -> vol.Schema:
+    """Return the emergency-reserve form; targets are shown as percentages.
+
+    Targets are stored as fractions (0..1), like the constants; the form shows
+    and takes whole percentages, converted in the step.
+    """
+
+    def optional(key: str) -> vol.Optional:
+        value = current(key, None)
+        if value in (None, ""):
+            return vol.Optional(key)
+        return vol.Optional(key, description={"suggested_value": value})
+
+    kw = selector.NumberSelector(
+        selector.NumberSelectorConfig(
+            min=0, max=1000, step=0.1, mode=selector.NumberSelectorMode.BOX
+        )
+    )
+    coordinate = selector.NumberSelector(
+        selector.NumberSelectorConfig(
+            min=-180, max=180, step="any", mode=selector.NumberSelectorMode.BOX
+        )
+    )
+    fields: dict[Any, Any] = {
+        vol.Required(
+            CONF_EMERGENCY_RESERVE_ENABLED,
+            default=current(
+                CONF_EMERGENCY_RESERVE_ENABLED, DEFAULT_EMERGENCY_RESERVE_ENABLED
+            ),
+        ): selector.BooleanSelector(),
+        vol.Required(
+            CONF_EMERGENCY_HAS_BACKUP,
+            default=current(CONF_EMERGENCY_HAS_BACKUP, DEFAULT_EMERGENCY_HAS_BACKUP),
+        ): selector.BooleanSelector(),
+        optional(CONF_EMERGENCY_BACKUP_MAX_KW): kw,
+        optional(CONF_EMERGENCY_CRITICAL_LOAD_KW): kw,
+        vol.Required(
+            CONF_EMERGENCY_LATITUDE,
+            default=current(CONF_EMERGENCY_LATITUDE, home[0]),
+        ): coordinate,
+        vol.Required(
+            CONF_EMERGENCY_LONGITUDE,
+            default=current(CONF_EMERGENCY_LONGITUDE, home[1]),
+        ): coordinate,
+        optional(CONF_EMERGENCY_POSTCODE): selector.TextSelector(),
+        vol.Required(
+            CONF_EMERGENCY_DSO,
+            default=current(CONF_EMERGENCY_DSO, DEFAULT_EMERGENCY_DSO),
+        ): selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=list(EMERGENCY_DSO_CHOICES),
+                mode=selector.SelectSelectorMode.DROPDOWN,
+                translation_key="emergency_dso",
+            )
+        ),
+        optional(CONF_EMERGENCY_KNMI_API_KEY): selector.TextSelector(
+            selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+        ),
+        optional(CONF_EMERGENCY_CALENDAR_ENTITY): selector.EntitySelector(
+            selector.EntitySelectorConfig(domain="calendar")
+        ),
+    }
+    percent = selector.NumberSelector(
+        selector.NumberSelectorConfig(
+            min=0,
+            max=100,
+            step=1,
+            unit_of_measurement="%",
+            mode=selector.NumberSelectorMode.BOX,
+        )
+    )
+    for key, default in zip(
+        _EMERGENCY_TARGET_KEYS, _EMERGENCY_TARGET_DEFAULTS, strict=True
+    ):
+        fields[vol.Required(key, default=round(float(current(key, default)) * 100))] = (
+            percent
+        )
+    return vol.Schema(fields)
+
+
 class AlphaEmsOptionsFlow(OptionsFlow):
     """Lets every selection be changed without re-adding the entry.
 
@@ -1454,7 +1974,18 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         """Offer the three groups of options."""
         return self.async_show_menu(
             step_id="init",
-            menu_options=["sources", "battery", "control", "economics", "ev", "energy"],
+            menu_options=[
+                "sources",
+                "battery",
+                "control",
+                "economics",
+                "ev",
+                "ev_vehicle",
+                "energy",
+                "emergency",
+                "outage",
+                "outage_priorities",
+            ],
         )
 
     async def async_step_control(
@@ -1503,6 +2034,249 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         """Return whether ``entity_id`` is a real power sensor, not a kWh counter."""
         return validate_power_entity(self.hass, entity_id) is None and is_power_sensor(
             self.hass, entity_id
+        )
+
+    async def async_step_emergency(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show and validate the emergency backup reserve settings.
+
+        Off by default. Targets are stored as fractions; an emptied optional
+        field is dropped from the stored options so it can be cleared.
+        """
+        entry = self.config_entry
+
+        def current(key: str, default: Any = None) -> Any:
+            return entry.options.get(key, entry.data.get(key, default))
+
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            postcode = str(user_input.get(CONF_EMERGENCY_POSTCODE) or "").strip()
+            if postcode and not (
+                len(postcode) == 4 and postcode.isascii() and postcode.isdigit()
+            ):
+                errors[CONF_EMERGENCY_POSTCODE] = "invalid_postcode"
+            targets = [user_input[key] for key in _EMERGENCY_TARGET_KEYS]
+            if any(not 0 <= value <= 100 for value in targets) or any(
+                later < earlier for earlier, later in pairwise(targets)
+            ):
+                errors[CONF_EMERGENCY_TARGET_NORMAL] = "invalid_emergency_targets"
+            if not errors:
+                data = {
+                    k: v
+                    for k, v in entry.options.items()
+                    if k not in _EMERGENCY_OPTIONAL_KEYS
+                }
+                data.update(user_input)
+                if postcode:
+                    data[CONF_EMERGENCY_POSTCODE] = postcode
+                else:
+                    data.pop(CONF_EMERGENCY_POSTCODE, None)
+                for key in _EMERGENCY_TARGET_KEYS:
+                    data[key] = float(user_input[key]) / 100
+                for key in _EMERGENCY_OPTIONAL_KEYS:
+                    if data.get(key) in (None, ""):
+                        data.pop(key, None)
+                return self.async_create_entry(title="", data=data)
+
+        home = (self.hass.config.latitude, self.hass.config.longitude)
+        return self.async_show_form(
+            step_id="emergency",
+            data_schema=self.add_suggested_values_to_schema(
+                _emergency_schema(current, home), user_input
+            ),
+            errors=errors,
+        )
+
+    async def async_step_outage(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Select the areas, devices and entities that take part in outages.
+
+        Nothing is selected by default and unselected targets are never
+        controlled. The selection lives in the outage store, not in the entry
+        options. A target that stays selected keeps its stored priority and
+        actions; a new one starts with an empty allowed-action set.
+        """
+        store = OutageConfigStore(self.hass, self.config_entry.entry_id)
+        policy = await store.async_load()
+        approval_store = OutageApprovalStore(self.hass, self.config_entry.entry_id)
+        approval = await approval_store.async_load()
+        approved = approval.get("simulation_approved") is True
+        failsafe_latched = approval.get("shadow_forced") is True
+        selected: dict[str, list[str]] = {key: [] for key, _ in _OUTAGE_KINDS}
+        for target in policy.targets:
+            for key, kind in _OUTAGE_KINDS:
+                if target.kind == kind:
+                    selected[key].append(target.target_id)
+
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            existing = {(t.kind, t.target_id): t for t in policy.targets}
+            targets: list[TargetPolicy] = []
+            for key, kind in _OUTAGE_KINDS:
+                for target_id in dict.fromkeys(user_input.get(key) or []):
+                    targets.append(
+                        existing.get((kind, target_id))
+                        or TargetPolicy(target_id, kind, PRIORITY_P2)
+                    )
+            want_approved = bool(
+                user_input.get(CONF_OUTAGE_PRIVATE_SIMULATION_APPROVED, False)
+            )
+            want_auto = bool(user_input.get(CONF_OUTAGE_AUTOMATIC_CONTROL, False))
+            if want_auto and not can_enable_auto_control(
+                shadow_export_present=shadow_export_present(
+                    getattr(
+                        getattr(self.config_entry, "runtime_data", None),
+                        "outage_shadow",
+                        None,
+                    )
+                ),
+                simulation_approved=want_approved,
+            ):
+                errors[CONF_OUTAGE_AUTOMATIC_CONTROL] = "auto_control_gate_closed"
+            try:
+                new_policy = validate_policy(
+                    to_dict(OutagePolicy(tuple(targets), policy.balance_profile))
+                )
+            except PolicyError:
+                errors["base"] = "invalid_outage_selection"
+            if not errors:
+                await store.async_save(new_policy)
+                if want_approved != approved:
+                    await approval_store.async_save(
+                        {
+                            "simulation_approved": want_approved,
+                            "approved_at": (
+                                dt_util.utcnow().isoformat() if want_approved else None
+                            ),
+                        }
+                    )
+                if failsafe_latched and want_auto and want_approved:
+                    # The owner re-enable path (the gate above passed): the only
+                    # place that clears the failsafe latch.
+                    await async_clear_failsafe(self.hass, approval_store)
+                    approval = {**approval, "shadow_forced": False}
+                runtime = getattr(self.config_entry, "runtime_data", None)
+                if runtime is not None and hasattr(runtime, "outage_approval"):
+                    runtime.outage_approval = {
+                        **(runtime.outage_approval or {}),
+                        "shadow_forced": approval.get("shadow_forced") is True,
+                        "simulation_approved": want_approved,
+                        "approved_at": None,
+                    }
+                data = dict(self.config_entry.options)
+                if want_auto or CONF_OUTAGE_AUTOMATIC_CONTROL in data:
+                    data[CONF_OUTAGE_AUTOMATIC_CONTROL] = want_auto
+                return self.async_create_entry(title="", data=data)
+
+        return self.async_show_form(
+            step_id="outage",
+            data_schema=self.add_suggested_values_to_schema(
+                _outage_schema(
+                    selected,
+                    bool(
+                        self.config_entry.options.get(
+                            CONF_OUTAGE_AUTOMATIC_CONTROL, False
+                        )
+                    ),
+                    approved,
+                ),
+                user_input,
+            ),
+            errors=errors,
+        )
+
+    async def async_step_outage_priorities(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Set priority and actions per target, the balance profile and assumptions.
+
+        One selected target is edited per submit. P0 with action ``off`` is
+        rejected by the policy schema, assumptions are range-checked, and the
+        protected list is the union of the base categories, the stored extras
+        and the submitted ones, so it can grow but never shrink.
+        """
+        entry = self.config_entry
+        store = OutageConfigStore(self.hass, entry.entry_id)
+        policy = await store.async_load()
+
+        def current(key: str, default: Any = None) -> Any:
+            return entry.options.get(key, default)
+
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            new_policy: OutagePolicy | None = None
+            targets = list(policy.targets)
+            chosen = user_input.get(CONF_OUTAGE_TARGET)
+            if chosen:
+                kind, _, target_id = str(chosen).partition(":")
+                priority = user_input.get(CONF_OUTAGE_TARGET_PRIORITY)
+                index = next(
+                    (
+                        i
+                        for i, t in enumerate(targets)
+                        if (t.kind, t.target_id) == (kind, target_id)
+                    ),
+                    None,
+                )
+                if index is None or not priority:
+                    errors["base"] = "invalid_outage_policy"
+                else:
+                    targets[index] = TargetPolicy(
+                        target_id,
+                        kind,
+                        priority,
+                        frozenset(user_input.get(CONF_OUTAGE_TARGET_ACTIONS) or ()),
+                        targets[index].essential_control,
+                    )
+            if not errors:
+                try:
+                    new_policy = validate_policy(
+                        to_dict(
+                            OutagePolicy(
+                                tuple(targets),
+                                user_input.get(
+                                    CONF_OUTAGE_BALANCE_PROFILE,
+                                    policy.balance_profile,
+                                ),
+                            )
+                        )
+                    )
+                except PolicyError:
+                    errors["base"] = "invalid_outage_policy"
+            values: dict[str, float] = {}
+            for key, (low, high) in OUTAGE_ASSUMPTION_RANGES.items():
+                try:
+                    value = float(user_input.get(key, OUTAGE_DEFAULTS[key]))
+                except (TypeError, ValueError):
+                    value = float("nan")
+                if not low <= value <= high:
+                    errors[key] = "invalid_outage_assumption"
+                values[key] = value
+            if values[CONF_OUTAGE_DURATION_P90_HOURS] < values.get(
+                CONF_OUTAGE_DURATION_P50_HOURS, 0.0
+            ):
+                errors[CONF_OUTAGE_DURATION_P90_HOURS] = "invalid_outage_assumption"
+            if not errors and new_policy is not None:
+                await store.async_save(new_policy)
+                data = dict(entry.options)
+                data.update(values)
+                protected = set(user_input.get(CONF_OUTAGE_PROTECTED_EXTRA) or ())
+                protected |= set(
+                    _outage_protected(current(CONF_OUTAGE_PROTECTED_EXTRA))
+                )
+                data[CONF_OUTAGE_PROTECTED_EXTRA] = [
+                    c for c in OUTAGE_PROTECTED_OPTIONAL if c in protected
+                ]
+                return self.async_create_entry(title="", data=data)
+
+        return self.async_show_form(
+            step_id="outage_priorities",
+            data_schema=self.add_suggested_values_to_schema(
+                _outage_priorities_schema(policy, current), user_input
+            ),
+            errors=errors,
         )
 
     async def async_step_energy(
@@ -1610,7 +2384,57 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         return self.async_show_form(
             step_id="ev",
             data_schema=self.add_suggested_values_to_schema(
-                _ev_schema(current), user_input
+                _ev_schema(current, suggest_ev_entities(self.hass.states.async_all())),
+                user_input,
+            ),
+            errors=errors,
+        )
+
+    async def async_step_ev_vehicle(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show and validate the EV vehicle and charging parameters.
+
+        No migration: stored data is never rewritten. The weekday times start
+        empty; an empty weekday falls back to the legacy default departure time
+        of the ``ev`` page. Fields left empty are removed from the options, so a
+        cleared weekday time really clears.
+        """
+        entry = self.config_entry
+
+        def current(key: str, default: Any = None) -> Any:
+            return entry.options.get(key, entry.data.get(key, default))
+
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            fields = {k: v for k, v in user_input.items() if v not in (None, "")}
+            if not (
+                fields[CONF_EV_MIN_SOC]
+                <= fields[CONF_EV_TARGET_SOC]
+                <= fields[CONF_EV_CHARGE_LIMIT]
+            ):
+                if fields[CONF_EV_MIN_SOC] > fields[CONF_EV_TARGET_SOC]:
+                    errors[CONF_EV_MIN_SOC] = "ev_min_soc_above_target"
+                else:
+                    errors[CONF_EV_TARGET_SOC] = "ev_target_soc_above_limit"
+            if fields.get(CONF_EV_MANUAL_KM) and CONF_EV_KWH_PER_100KM not in fields:
+                errors[CONF_EV_KWH_PER_100KM] = "ev_consumption_required"
+            if not errors:
+                stored = {
+                    k: v for k, v in entry.options.items() if k not in _EV_VEHICLE_KEYS
+                }
+                for key, value in fields.items():
+                    if key in _EV_PERCENT_KEYS:
+                        value = value / 100
+                    elif key == CONF_EV_PHASES:
+                        value = int(value)
+                    stored[key] = value
+                return self.async_create_entry(title="", data=stored)
+
+        return self.async_show_form(
+            step_id="ev_vehicle",
+            data_schema=self.add_suggested_values_to_schema(
+                _ev_vehicle_schema(current), user_input
             ),
             errors=errors,
         )
@@ -1630,7 +2454,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         def current(key: str, default: Any = None) -> Any:
             return entry.options.get(key, entry.data.get(key, default))
 
-        registry = await self.hass.async_add_executor_job(load_bundled)
+        registry = await async_load_registry(self.hass)
         today = dt_util.now().date()
         errors: dict[str, str] = {}
         if user_input is not None:
@@ -1664,6 +2488,8 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 data[CONF_TARIFF_RULES_FROM] = str(
                     data.get(CONF_TARIFF_RULES_FROM) or ""
                 ).strip()
+                for key in (CONF_TAX_REDUCTION_EUR_YEAR, CONF_TAX_REDUCTION_FROM):
+                    data[key] = str(data.get(key) or "").strip()
                 if CONF_SUPPLIER_ID in data:
                     self._pending_options = data
                     return await self.async_step_supplier_terms()
@@ -1689,7 +2515,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         data = dict(getattr(self, "_pending_options", None) or {})
         if not data.get(CONF_SUPPLIER_ID):
             return await self.async_step_economics()
-        registry = await self.hass.async_add_executor_job(load_bundled)
+        registry = await async_load_registry(self.hass)
         profile = profile_at(
             registry,
             data[CONF_SUPPLIER_ID],

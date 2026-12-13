@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 import voluptuous as vol
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -24,6 +25,28 @@ from custom_components.alpha_ems_manager.const import (
     CONFIG_ENTRY_VERSION,
     DEFAULT_EV_PLANNING_ENABLED,
 )
+from custom_components.alpha_ems_manager.ems.ev.const import (
+    CONF_EV_CHARGE_SWITCH_ENTITY,
+    CONF_EV_CURRENT_NUMBER_ENTITY,
+    CONF_EV_ENERGY_ADDED_ENTITY,
+    CONF_EV_LABEL,
+    CONF_EV_MODE_SELECT_ENTITY,
+    CONF_EV_POWER_NUMBER_ENTITY,
+    CONF_EV_SOC_ENTITY,
+    CONF_EV_STATE_ENTITY,
+    EV_DEPARTURE_DAY_KEYS,
+)
+
+NEW_ENTITY_KEYS = {
+    CONF_EV_SOC_ENTITY,
+    CONF_EV_STATE_ENTITY,
+    CONF_EV_ENERGY_ADDED_ENTITY,
+    CONF_EV_LABEL,
+    CONF_EV_CHARGE_SWITCH_ENTITY,
+    CONF_EV_CURRENT_NUMBER_ENTITY,
+    CONF_EV_POWER_NUMBER_ENTITY,
+    CONF_EV_MODE_SELECT_ENTITY,
+}
 
 EV_KEYS = {
     CONF_EV_PLANNING_ENABLED,
@@ -37,6 +60,7 @@ EV_KEYS = {
     CONF_EV_REQUIRED_ENERGY_KWH,
     CONF_EV_POWER_MIN_W,
     CONF_EV_POWER_MAX_W,
+    *NEW_ENTITY_KEYS,
 }
 
 
@@ -154,3 +178,140 @@ async def test_stored_boiler_forecast_key_survives_options_save(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
     assert setup_integration.options["boiler_forecast_enabled"] is True
+
+
+async def test_new_entity_fields_are_optional_and_saved(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    schema = (await open_ev(hass, setup_integration.entry_id))["data_schema"]
+    optional = {str(k) for k in schema.schema if isinstance(k, vol.Optional)}
+    assert optional >= NEW_ENTITY_KEYS
+
+    result = await open_ev(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_EV_PLANNING_ENABLED: False,
+            CONF_EV_DEPARTURE_TIME: "06:30:00",
+            CONF_EV_REQUIRED_ENERGY_KWH: 10,
+            CONF_EV_POWER_MIN_W: 1400,
+            CONF_EV_POWER_MAX_W: 7400,
+            CONF_EV_SOC_ENTITY: "sensor.car_battery",
+            CONF_EV_LABEL: "Family car",
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options[CONF_EV_SOC_ENTITY] == "sensor.car_battery"
+    assert setup_integration.options[CONF_EV_LABEL] == "Family car"
+    assert CONF_EV_MODE_SELECT_ENTITY not in setup_integration.options
+
+
+async def test_detected_entities_are_only_suggested_defaults(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    hass.states.async_set(
+        "sensor.car_battery",
+        "55",
+        {"device_class": "battery", "unit_of_measurement": "%"},
+    )
+    result = await open_ev(hass, setup_integration.entry_id)
+    suggested = {
+        str(k): (k.description or {}).get("suggested_value")
+        for k in result["data_schema"].schema
+    }
+    assert suggested[CONF_EV_SOC_ENTITY] == "sensor.car_battery"
+    assert CONF_EV_SOC_ENTITY not in setup_integration.options
+
+
+async def _open_vehicle(hass: HomeAssistant, entry_id: str) -> dict[str, Any]:
+    result = await hass.config_entries.options.async_init(entry_id)
+    return await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "ev_vehicle"}
+    )
+
+
+_VEHICLE = {
+    "ev_battery_kwh": 60.0,
+    "ev_min_soc": 20,
+    "ev_target_soc": 80,
+    "ev_charge_limit": 90,
+    "ev_charge_efficiency": 90,
+    "ev_phases": "3",
+}
+
+
+async def test_vehicle_step_stores_values_and_leaves_weekdays_empty(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await _open_vehicle(hass, setup_integration.entry_id)
+    assert result["step_id"] == "ev_vehicle"
+    for key in EV_DEPARTURE_DAY_KEYS:
+        assert not any(
+            str(k) == key and k.default is not vol.UNDEFINED
+            for k in result["data_schema"].schema
+        )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {**_VEHICLE, "ev_departure_mon": "06:30:00", "ev_grid_import_limit_kw": 7.5},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    opts = setup_integration.options
+    assert opts["ev_min_soc"] == 0.2 and opts["ev_charge_limit"] == 0.9
+    assert opts["ev_phases"] == 3
+    assert opts["ev_departure_mon"] == "06:30:00"
+    assert "ev_departure_tue" not in opts
+    assert opts["ev_grid_import_limit_kw"] == 7.5
+    assert CONF_EV_DEPARTURE_TIME not in opts
+
+
+async def test_vehicle_step_clears_a_weekday_and_keeps_legacy_key(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            CONF_EV_DEPARTURE_TIME: "07:15:00",
+            "ev_departure_mon": "06:00:00",
+            "future_option": "keep me",
+        },
+    )
+    result = await _open_vehicle(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], dict(_VEHICLE)
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert "ev_departure_mon" not in setup_integration.options
+    assert setup_integration.options[CONF_EV_DEPARTURE_TIME] == "07:15:00"
+    assert setup_integration.options["future_option"] == "keep me"
+
+
+async def test_ev_page_keeps_legacy_departure_visible(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await open_ev(hass, setup_integration.entry_id)
+    assert CONF_EV_DEPARTURE_TIME in {str(k) for k in result["data_schema"].schema}
+
+
+@pytest.mark.parametrize(
+    ("override", "field", "error"),
+    [
+        ({"ev_min_soc": 85}, "ev_min_soc", "ev_min_soc_above_target"),
+        ({"ev_target_soc": 95}, "ev_target_soc", "ev_target_soc_above_limit"),
+        ({"ev_manual_km": 50}, "ev_kwh_per_100km", "ev_consumption_required"),
+    ],
+)
+async def test_vehicle_step_rejects_invalid_combinations(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    override: dict[str, Any],
+    field: str,
+    error: str,
+) -> None:
+    result = await _open_vehicle(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {**_VEHICLE, **override}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {field: error}
+    assert "ev_min_soc" not in setup_integration.options

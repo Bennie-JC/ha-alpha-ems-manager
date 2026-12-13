@@ -1,0 +1,38 @@
+{
+ "max_comfort": [
+  {"index":0,"t_s":0.0,"state":"normal","mode":"normal","mode_reason":"no source is bad","battery_kwh":7.6,"total_kwh":7.6,"actions":[],"next_check_s":null},
+  {"index":1,"t_s":30.0,"state":"normal","mode":"normal","mode_reason":"no source is bad","battery_kwh":7.6,"total_kwh":7.6,"actions":[],"next_check_s":null},
+  {"index":2,"t_s":60.0,"state":"suspected","mode":"normal","mode_reason":"bad: voltage,work_mode","battery_kwh":7.6,"total_kwh":7.6,"actions":[],"next_check_s":null},
+  {"index":3,"t_s":90.0,"state":"normal","mode":"normal","mode_reason":"no source is bad","battery_kwh":7.6,"total_kwh":7.6,"actions":[],"next_check_s":null},
+  {"index":4,"t_s":120.0,"state":"suspected","mode":"normal","mode_reason":"bad: voltage,work_mode","battery_kwh":7.6,"total_kwh":7.6,"actions":[],"next_check_s":null},
+  {"index":5,"t_s":150.0,"state":"normal","mode":"normal","mode_reason":"no source is bad","battery_kwh":7.6,"total_kwh":7.6,"actions":[],"next_check_s":null},
+  {"index":6,"t_s":180.0,"state":"suspected","mode":"normal","mode_reason":"bad: voltage,work_mode","battery_kwh":7.6,"total_kwh":7.6,"actions":[],"next_check_s":null},
+  {"index":7,"t_s":210.0,"state":"confirmed","mode":"normal","mode_reason":"normal fits max_comfort scenario (4.6 h with margin) in 7.50 kWh","battery_kwh":7.505,"total_kwh":7.505,"actions":[],"next_check_s":510.0},
+  {"index":8,"t_s":240.0,"state":"confirmed","mode":"normal","mode_reason":"normal fits max_comfort scenario (4.6 h with margin) in 7.41 kWh","battery_kwh":7.41,"total_kwh":7.41,"actions":[],"next_check_s":540.0},
+  {"index":9,"t_s":270.0,"state":"recovering","mode":"normal","mode_reason":"grid looks good again","battery_kwh":7.41,"total_kwh":7.41,"actions":[],"next_check_s":null}
+ ],
+ "intelligent": [
+  {"index":0,"t_s":0.0,"state":"normal","mode":"normal","mode_reason":"no source is bad","battery_kwh":7.6,"total_kwh":7.6,"actions":[],"next_check_s":null},
+  {"index":1,"t_s":30.0,"state":"normal","mode":"normal","mode_reason":"no source is bad","battery_kwh":7.6,"total_kwh":7.6,"actions":[],"next_check_s":null},
+  {"index":2,"t_s":60.0,"state":"suspected","mode":"normal","mode_reason":"bad: voltage,work_mode","battery_kwh":7.6,"total_kwh":7.6,"actions":[],"next_check_s":null},
+  {"index":3,"t_s":90.0,"state":"normal","mode":"normal","mode_reason":"no source is bad","battery_kwh":7.6,"total_kwh":7.6,"actions":[],"next_check_s":null},
+  {"index":4,"t_s":120.0,"state":"suspected","mode":"normal","mode_reason":"bad: voltage,work_mode","battery_kwh":7.6,"total_kwh":7.6,"actions":[],"next_check_s":null},
+  {"index":5,"t_s":150.0,"state":"normal","mode":"normal","mode_reason":"no source is bad","battery_kwh":7.6,"total_kwh":7.6,"actions":[],"next_check_s":null},
+  {"index":6,"t_s":180.0,"state":"suspected","mode":"normal","mode_reason":"bad: voltage,work_mode","battery_kwh":7.6,"total_kwh":7.6,"actions":[],"next_check_s":null},
+  {"index":7,"t_s":210.0,"state":"confirmed","mode":"normal","mode_reason":"holding normal: minimum dwell 20 min not reached (wanted comfort for intelligent)","battery_kwh":7.505,"total_kwh":7.505,"actions":[],"next_check_s":1380.0},
+  {"index":8,"t_s":240.0,"state":"confirmed","mode":"normal","mode_reason":"holding normal: minimum dwell 20 min not reached (wanted comfort for intelligent)","battery_kwh":7.41,"total_kwh":7.41,"actions":[],"next_check_s":1380.0},
+  {"index":9,"t_s":270.0,"state":"recovering","mode":"normal","mode_reason":"grid looks good again","battery_kwh":7.41,"total_kwh":7.41,"actions":[],"next_check_s":null}
+ ],
+ "max_autonomy": [
+  {"index":0,"t_s":0.0,"state":"normal","mode":"normal","mode_reason":"no source is bad","battery_kwh":7.6,"total_kwh":7.6,"actions":[],"next_check_s":null},
+  {"index":1,"t_s":30.0,"state":"normal","mode":"normal","mode_reason":"no source is bad","battery_kwh":7.6,"total_kwh":7.6,"actions":[],"next_check_s":null},
+  {"index":2,"t_s":60.0,"state":"suspected","mode":"normal","mode_reason":"bad: voltage,work_mode","battery_kwh":7.6,"total_kwh":7.6,"actions":[],"next_check_s":null},
+  {"index":3,"t_s":90.0,"state":"normal","mode":"normal","mode_reason":"no source is bad","battery_kwh":7.6,"total_kwh":7.6,"actions":[],"next_check_s":null},
+  {"index":4,"t_s":120.0,"state":"suspected","mode":"normal","mode_reason":"bad: voltage,work_mode","battery_kwh":7.6,"total_kwh":7.6,"actions":[],"next_check_s":null},
+  {"index":5,"t_s":150.0,"state":"normal","mode":"normal","mode_reason":"no source is bad","battery_kwh":7.6,"total_kwh":7.6,"actions":[],"next_check_s":null},
+  {"index":6,"t_s":180.0,"state":"suspected","mode":"normal","mode_reason":"bad: voltage,work_mode","battery_kwh":7.6,"total_kwh":7.6,"actions":[],"next_check_s":null},
+  {"index":7,"t_s":210.0,"state":"confirmed","mode":"normal","mode_reason":"holding normal: minimum dwell 20 min not reached (wanted saving for max_autonomy)","battery_kwh":7.505,"total_kwh":7.505,"actions":[],"next_check_s":1380.0},
+  {"index":8,"t_s":240.0,"state":"confirmed","mode":"normal","mode_reason":"holding normal: minimum dwell 20 min not reached (wanted saving for max_autonomy)","battery_kwh":7.41,"total_kwh":7.41,"actions":[],"next_check_s":1380.0},
+  {"index":9,"t_s":270.0,"state":"recovering","mode":"normal","mode_reason":"grid looks good again","battery_kwh":7.41,"total_kwh":7.41,"actions":[],"next_check_s":null}
+ ]
+}

@@ -81,6 +81,37 @@ class AircoWriteState:
     last_written_at: datetime | None = None
     last_result: WriteResult | None = None
 
+    def snapshot(self) -> dict[str, Any]:
+        """The persisted form: the last written (mode, temperature) and its time."""
+        if self.last_written is None or self.last_written_at is None:
+            return {}
+        return {
+            "last_written": list(self.last_written),
+            "last_written_at": self.last_written_at.isoformat(),
+        }
+
+    def restore(self, data: Any, now: datetime) -> bool:
+        """Restore a persisted write; never writes.
+
+        Returns whether an entry is now held; anything malformed leaves the
+        state empty.
+        """
+        try:
+            mode, temp = data["last_written"]
+            temp = float(temp)
+            written_at = datetime.fromisoformat(data["last_written_at"])
+        except (KeyError, TypeError, ValueError):
+            return False
+        if mode not in _MODES or not math.isfinite(temp):
+            return False
+        if written_at.tzinfo is None:
+            written_at = written_at.replace(tzinfo=now.tzinfo)
+        if written_at > now:
+            return False
+        self.last_written = (mode, temp)
+        self.last_written_at = written_at
+        return True
+
 
 def _is_number(value: Any) -> bool:
     return (

@@ -246,7 +246,10 @@ def test_heavy_commands_match_ci_yml():
     assert _step(heavy, "select")["run"] == _step(ci, "select")["run"]
     ci_run = _step(ci, "Run this shard")["run"]
     ci_run = "".join(
-        line + "\n" for line in ci_run.splitlines() if "--junitxml" not in line
+        line + "\n"
+        for line in ci_run.splitlines()
+        # Timings and the report-only coverage run belong to main's ci.yml.
+        if "--junitxml" not in line and "--cov" not in line
     )
     assert _step(heavy, "Run this shard")["run"] == ci_run
 
@@ -788,8 +791,15 @@ def test_stubbed_write_services_match_the_write_sites_in_the_code():
 
 
 def test_no_other_module_calls_a_service_than_the_stubbed_writes_and_the_reads():
-    write_files = {"easee_write", "airco_write", "boiler_write", "alphaess_adapter"}
-    read_files = {"weather_source", "solcast_source"}
+    write_files = {
+        "easee_write",
+        "ev_adapter",
+        "outage_write",
+        "airco_write",
+        "boiler_write",
+        "alphaess_adapter",
+    }
+    read_files = {"weather_source", "solcast_source", "calendar"}
     found = {
         path.stem
         for path in PACKAGE.rglob("*.py")

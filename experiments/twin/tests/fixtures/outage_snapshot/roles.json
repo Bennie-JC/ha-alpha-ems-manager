@@ -1,0 +1,6 @@
+{
+ "mains_a": "binary_sensor.fixture_mains_a",
+ "mains_b": "binary_sensor.fixture_mains_b",
+ "soc": "sensor.fixture_battery_soc",
+ "load": "sensor.fixture_house_load"
+}

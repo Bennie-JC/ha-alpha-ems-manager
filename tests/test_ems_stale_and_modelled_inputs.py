@@ -53,13 +53,13 @@ def _charged(target):
 
 
 def test_modelled_charge_rows_are_not_steered_and_are_counted():
-    # CHARGING charges in steps 0, 1 and 3; step 3 is a modelled-price quarter.
-    selector, out = _select(_guard(modelled_steps=(3,)))
+    # CHARGING charges in steps 0, 1 and 4; step 4 is a modelled-price quarter.
+    selector, out = _select(_guard(modelled_steps=(4,)))
     assert selector.source == "lp" and len(out) == 1
     assert [round(x, 3) for x in _charged(out[0])] == [0.5, 0.5]
     assert selector.skipped_modelled_quarters == 1
     # The plan itself (the shadow plan) still holds the charge in that quarter.
-    assert CHARGING.plan.steps[3].charge_ac_kwh == 0.4
+    assert CHARGING.plan.steps[4].charge_ac_kwh == 0.4
 
 
 def test_published_quarters_are_steered_as_before():
@@ -67,11 +67,11 @@ def test_published_quarters_are_steered_as_before():
     assert [round(x, 3) for x in _charged(out[0])] == [0.5, 0.5, 0.4]
     assert selector.skipped_modelled_quarters == 0
     selector, out = _select(None)
-    assert selector.source == "lp" and len(out[0]["quarter_schedule"]) == 4
+    assert selector.source == "lp" and len(out[0]["quarter_schedule"]) == 5
 
 
 def test_only_modelled_charge_rows_means_no_lp_target():
-    selector, out = _select(_guard(modelled_steps=(0, 1, 3)))
+    selector, out = _select(_guard(modelled_steps=(0, 1, 4)))
     assert out == () and selector.source == "alphaess_own"
     assert selector.own_mode_active
     assert selector.reason == "modelled_prices_only"
@@ -104,7 +104,7 @@ def test_unknown_ages_are_not_refused():
 
 
 def test_own_steering_ignores_the_guard():
-    guard = _guard(modelled_steps=(0, 1, 3), prices_age=10**6, pv_age=10**6)
+    guard = _guard(modelled_steps=(0, 1, 4), prices_age=10**6, pv_age=10**6)
     selector, out = _select(guard, steering="alphaess_own")
     assert out == () and selector.reason == "steering_own"
     assert selector.skipped_modelled_quarters == 0
@@ -224,6 +224,26 @@ def test_stamp_older_than_the_cap_is_stale_even_when_covered():
     )
     assert ems_runner.stale_input_reason(guard, NOW) == "stale_prices"
     assert EMS_MAX_PRICE_AGE_MINUTES == 2400
+
+
+def test_evening_source_fetched_20h_ago_is_judged_by_coverage():
+    age = 20 * 60
+    assert age < EMS_MAX_PRICE_AGE_MINUTES
+    # Late evening: the next 8 quarters are still priced (series ends exactly there).
+    covered = _guard(prices_age=age, prices_start=FIRST - 80 * _Q, prices_count=88)
+    assert ems_runner.prices_cover_horizon(covered, NOW) is True
+    assert ems_runner.stale_input_reason(covered, NOW) is None
+    # Same age, series ends one quarter short of the minimum window.
+    short = _guard(prices_age=age, prices_start=FIRST - 80 * _Q, prices_count=87)
+    assert ems_runner.prices_cover_horizon(short, NOW) is False
+    assert ems_runner.stale_input_reason(short, NOW) == "stale_prices"
+    # Same covered series, but the source is older than the age cap.
+    old = _guard(
+        prices_age=EMS_MAX_PRICE_AGE_MINUTES + 1,
+        prices_start=FIRST - 80 * _Q,
+        prices_count=88,
+    )
+    assert ems_runner.stale_input_reason(old, NOW) == "stale_prices"
 
 
 def test_pv_staleness_is_unchanged_by_price_coverage():

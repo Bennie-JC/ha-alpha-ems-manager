@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import logging
 from datetime import UTC, datetime
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from custom_components.alpha_ems_manager.battery_owner import BatteryOwner
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
@@ -120,3 +121,90 @@ def test_no_new_listener_is_registered() -> None:
     assert src.count("async_track_time_interval(") == 1
     assert src.count("async_track_time_change(") == 1
     assert "owner" not in src
+
+
+# --- the release the tick schedules (restored from the pre-978c080 coverage) ---
+
+
+def _release_fake(state: str, *, plan: object | None = None, carried: object = None):
+    """A bare coordinator whose dispatch stop (the only write site) is counted."""
+    coord = object.__new__(AlphaEmsCoordinator)
+    coord.battery_owner = BatteryOwner(state=state)
+    coord.hass = MagicMock()
+    coord.async_update_listeners = MagicMock()
+    coord._execution_lock = asyncio.Lock()
+    coord._plan = plan
+    coord._carried = carried
+    coord._owned_run_id = lambda: None
+    coord._schedule_options = {}
+    stops = AsyncMock()
+    coord._async_stop_dispatch = stops
+    return coord, stops
+
+
+async def test_a_release_with_a_claim_stops_the_dispatch_once() -> None:
+    coord, stops = _release_fake("manual", plan=object())
+    with patch(f"{AlphaEmsCoordinator.__module__}.read_snapshot"):
+        await coord._async_release_for_owner(NOW)
+    assert stops.await_count == 1
+    assert stops.await_args.args[2] == "manual_takeover"
+
+
+async def test_the_release_is_idempotent() -> None:
+    """The stop clears the claim, so the second release writes nothing."""
+    coord, stops = _release_fake("manual", plan=object())
+
+    async def stop(*_args, **_kwargs) -> None:
+        coord._plan = None
+
+    stops.side_effect = stop
+    with patch(f"{AlphaEmsCoordinator.__module__}.read_snapshot"):
+        await coord._async_release_for_owner(NOW)
+        await coord._async_release_for_owner(NOW)
+    assert stops.await_count == 1
+
+
+async def test_with_nothing_claimed_nothing_is_written() -> None:
+    coord, stops = _release_fake("manual")
+    with patch(f"{AlphaEmsCoordinator.__module__}.read_snapshot"):
+        await coord._async_release_for_owner(NOW)
+    assert stops.await_count == 0
+
+
+async def test_a_stale_trigger_with_the_owner_back_to_automatic_is_a_no_op() -> None:
+    coord, stops = _release_fake("automatic", plan=object())
+    with patch(f"{AlphaEmsCoordinator.__module__}.read_snapshot"):
+        await coord._async_release_for_owner(NOW)
+    assert stops.await_count == 0
+    assert coord._plan is not None
+
+
+async def test_a_tick_to_manual_releases_exactly_once() -> None:
+    coord, stops = _release_fake("automatic", plan=object())
+    coord.hass.async_create_task = asyncio.ensure_future
+
+    async def stop(*_args, **_kwargs) -> None:
+        coord._plan = None
+
+    stops.side_effect = stop
+    with (
+        patch(f"{AlphaEmsCoordinator.__module__}.read_snapshot"),
+        patch.object(
+            BatteryOwner,
+            "observe",
+            lambda self, now, sources: self.start_manual(now, 3600),
+        ),
+        patch.object(
+            AlphaEmsCoordinator, "_battery_owner_sources", return_value=frozenset()
+        ),
+    ):
+        coord.hass.loop.time = lambda: 0.0
+        coord._step_battery_owner(reading=True)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        # A second reading in the same state is not a change and schedules nothing.
+        coord._step_battery_owner(reading=True)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+    assert coord.battery_owner.state == "manual"
+    assert stops.await_count == 1

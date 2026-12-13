@@ -194,3 +194,45 @@ def test_output_size_independent_of_number_of_quarters() -> None:
         table = run(contracts, n, market)
         sizes.add(tuple(len(v) for v in table.values()))
     assert sizes == {(3,)}
+
+
+NETTING_RULES = dataclasses.replace(RULES, netting_ends=date(2031, 1, 1))
+
+
+def _flat_contracts(n):
+    market = make_market(n)
+    return market, {"a": case(profile(comp("purchase_markup", 0.02)), n, market)}
+
+
+def test_volatility_passes_quarter_dates_to_the_simulator() -> None:
+    n = 40
+    market, contracts = _flat_contracts(n)
+    base = {"local_date": LOCAL, "market": market, "years": [2030] * n}
+    nets = volatility_sensitivity(contracts, rule_set=NETTING_RULES, **base)
+    none = volatility_sensitivity(contracts, rule_set=RULES, **base)
+    late = volatility_sensitivity(
+        contracts,
+        rule_set=NETTING_RULES,
+        quarter_dates=[date(2031, 1, 1)] * n,
+        **base,
+    )
+    assert nets["a"][0].low != none["a"][0].low
+    assert late["a"] == none["a"]
+
+
+def test_conflict_passes_quarter_dates_to_the_simulator() -> None:
+    n = 40
+    market, contracts = _flat_contracts(n)
+    conflicts = {"a": {"purchase_markup": [0.03]}}
+    base = {"local_date": LOCAL, "market": market, "years": [2030] * n}
+    nets = conflict_sensitivity(contracts, conflicts, rule_set=NETTING_RULES, **base)
+    none = conflict_sensitivity(contracts, conflicts, rule_set=RULES, **base)
+    late = conflict_sensitivity(
+        contracts,
+        conflicts,
+        rule_set=NETTING_RULES,
+        quarter_dates=[date(2031, 1, 1)] * n,
+        **base,
+    )
+    assert nets["a"][0].low != none["a"][0].low
+    assert late["a"] == none["a"]

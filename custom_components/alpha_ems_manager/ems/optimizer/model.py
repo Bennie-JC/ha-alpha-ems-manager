@@ -16,6 +16,7 @@ break-even later price of a single-band battery is
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 
@@ -93,6 +94,8 @@ class Problem:
     soc0_kwh: float
     # Grid export limit in kW; None means unlimited.
     max_export_kw: float | None = None
+    # Grid import limit in kW per step (total, all loads); None means unlimited.
+    max_import_kw: float | None = None
     # Value of the DC energy above the minimum SoC at the horizon end; None
     # means no terminal term (the end SoC is then only limited by its bounds).
     terminal: TerminalValue | None = None
@@ -114,6 +117,14 @@ class Problem:
     max_battery_ac_kw: float | None = None
     curtail_write_path: bool = True
     grid_charge_write_path: bool = True
+    # Emergency SoC floor as a fraction of capacity, one value per step; None
+    # means none. Values above ``max_soc_frac`` are capped; values below the
+    # physical floor have no effect. Where the start SoC cannot reach a floor
+    # in time it is capped to the reachable trajectory (never infeasible).
+    emergency_floor_frac: tuple[float, ...] | None = None
+    # One flag per step: True charges from PV only in that step (grid_charge
+    # fixed at 0, so charge_ac <= pv_used). None means no step is restricted.
+    pv_only_charge: Sequence[bool] | None = None
 
 
 @dataclass(frozen=True)
@@ -148,6 +159,10 @@ class RawSolution:
     load_kw: dict[str, np.ndarray] = field(default_factory=dict)
     # Raw variable values per load (aligned with ``LoadModule.variables``).
     load_values: dict[str, np.ndarray] = field(default_factory=dict)
+    # Physical SoC floor and the applied (capped) emergency floor per step, kWh.
+    physical_floor_kwh: float = 0.0
+    emergency_floor_kwh: tuple[float, ...] | None = None
+    emergency_floor_capped: bool = False
 
 
 def _index(problem: Problem) -> dict[str, np.ndarray]:
@@ -196,6 +211,49 @@ def _total(index: dict[str, np.ndarray]) -> int:
     return int(max(a.max() for a in index.values())) + 1
 
 
+def _applied_floors(
+    problem: Problem,
+    ub: np.ndarray,
+    idx: dict,
+    csegs: list,
+    zeroed: frozenset | set,
+) -> tuple[tuple[float, ...] | None, bool]:
+    """Per-step emergency floor in kWh, capped to the reachable SoC.
+
+    Conservative forward pass: ``reach[0]`` is the start SoC and
+    ``reach[t+1]`` adds the most DC energy step ``t`` can charge (the column
+    upper bounds the model uses, PV-limited when grid charging is off).
+    The floor of step ``t`` is ``max(physical, min(floor, reach[t]))``.
+    """
+    frac = problem.emergency_floor_frac
+    if frac is None or not any(f > 0 for f in frac):
+        return None, False
+    b = problem.battery
+    lo, hi = b.capacity_kwh * b.min_soc_frac, b.capacity_kwh * b.max_soc_frac
+    grid_charging = problem.allow_grid_charging and problem.grid_charge_write_path
+    pv_only = problem.pv_only_charge
+    reach = float(problem.soc0_kwh)
+    out: list[float] = []
+    capped = False
+    for t in range(problem.steps):
+        want = min(max(float(frac[t]), 0.0) * b.capacity_kwh, hi)
+        applied = max(lo, min(want, reach))
+        capped = capped or applied < want - 1e-9
+        out.append(applied)
+        # Without grid charging, charge_ac <= pv_used <= pv.
+        # A pv_only_charge step is limited the same way.
+        step_grid = grid_charging and not (pv_only is not None and pv_only[t])
+        ac_left = float("inf") if step_grid else max(float(problem.pv_kwh[t]), 0.0)
+        gain = 0.0
+        if ("charge_ac", t) not in zeroed:
+            for k, seg in enumerate(csegs):
+                take = min(float(ub[idx["charge_ac"][k, t]]), ac_left)
+                gain += take * seg.eta_charge
+                ac_left -= take
+        reach = min(hi, reach + gain)
+    return tuple(out), capped
+
+
 def _validate(problem: Problem) -> None:
     n = problem.steps
     if n <= 0 or problem.step_h <= 0:
@@ -212,6 +270,10 @@ def _validate(problem: Problem) -> None:
             )
     if problem.max_export_kw is not None and not problem.max_export_kw >= 0:
         raise ValueError("max_export_kw must be >= 0 or None")
+    if problem.max_import_kw is not None and not (
+        math.isfinite(problem.max_import_kw) and problem.max_import_kw >= 0
+    ):
+        raise ValueError("max_import_kw must be finite and >= 0 or None")
     if problem.max_battery_ac_kw is not None and not problem.max_battery_ac_kw >= 0:
         raise ValueError("max_battery_ac_kw must be >= 0 or None")
     b = problem.battery
@@ -220,6 +282,12 @@ def _validate(problem: Problem) -> None:
         raise ValueError(f"soc0_kwh must lie within [{lo}, {hi}]")
     if not problem.hurdle_eur_kwh >= 0:
         raise ValueError("hurdle_eur_kwh must be >= 0")
+    if problem.emergency_floor_frac is not None and (
+        len(problem.emergency_floor_frac) != n
+    ):
+        raise ValueError(f"emergency_floor_frac must have length {n}")
+    if problem.pv_only_charge is not None and len(problem.pv_only_charge) != n:
+        raise ValueError(f"pv_only_charge must have length {n}")
     t = problem.terminal
     if t is not None and abs(t.usable_kwh - b.usable_kwh) > 1e-9:
         raise ValueError("terminal.usable_kwh must equal battery.usable_kwh")
@@ -323,10 +391,21 @@ def build_and_solve(
     ub[idx["curtail"]] = pv if curtail_ok else 0.0
     if problem.max_export_kw is not None:
         ub[idx["export"]] = problem.max_export_kw * dt
+    if problem.max_import_kw is not None:
+        ub[idx["import"]] = problem.max_import_kw * dt
     grid_charging = problem.allow_grid_charging and problem.grid_charge_write_path
     if not grid_charging:
         ub[idx["grid_charge"]] = 0.0
-    lb[idx["soc"]] = soc_lo
+    pv_only = problem.pv_only_charge
+    flagged = [bool(f) for f in pv_only] if pv_only is not None else [False] * n
+    for t in range(n):
+        if flagged[t]:
+            ub[idx["grid_charge"][t]] = 0.0
+    floors, floor_capped = _applied_floors(problem, ub, idx, csegs, _zeroed)
+    if floors is None:
+        lb[idx["soc"]] = soc_lo
+    else:
+        lb[idx["soc"]] = np.asarray(floors)
     ub[idx["soc"]] = soc_hi
     # v is only free when a terminal value is present; otherwise fixed at 0.
     lb[idx["terminal"]] = -inf if problem.terminal is not None else 0.0
@@ -379,7 +458,7 @@ def build_and_solve(
                     cols.append(int(c))
                     vals.append(float(coef[j, t]))
         h.addRow(-load[t], -load[t], len(cols), cols, vals)
-        if problem.hurdle_eur_kwh > 0 or not grid_charging:
+        if problem.hurdle_eur_kwh > 0 or not grid_charging or flagged[t]:
             # grid_charge >= charge_ac - pv_used (the part PV does not cover)
             cols = [int(idx["grid_charge"][t]), int(idx["pv_used"][t]), *ccols]
             h.addRow(0.0, inf, len(cols), cols, [1.0, 1.0] + [-1.0] * len(ccols))
@@ -485,4 +564,7 @@ def build_and_solve(
         load_values={
             load.spec.name: x[idx[_load_key(load)]].copy() for load in problem.loads
         },
+        physical_floor_kwh=float(soc_lo),
+        emergency_floor_kwh=floors,
+        emergency_floor_capped=floor_capped,
     )

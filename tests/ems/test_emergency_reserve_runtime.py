@@ -1,0 +1,431 @@
+"""Tests for the emergency reserve in the planning cycle (runtime)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+
+from custom_components.alpha_ems_manager import ems_bridge as b
+from custom_components.alpha_ems_manager.const import (
+    CONF_EMERGENCY_CALENDAR_ENTITY,
+    CONF_EMERGENCY_DSO,
+    CONF_EMERGENCY_HAS_BACKUP,
+    CONF_EMERGENCY_LATITUDE,
+    CONF_EMERGENCY_LONGITUDE,
+    CONF_EMERGENCY_POSTCODE,
+    CONF_EMERGENCY_RESERVE_ENABLED,
+    CONF_EMERGENCY_TARGET_NORMAL,
+)
+from custom_components.alpha_ems_manager.ems.emergency_reserve import runtime as rt
+from custom_components.alpha_ems_manager.ems.emergency_reserve.types import (
+    Interruption,
+    RiskLevel,
+    SourceReport,
+    SourceStatus,
+)
+from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
+from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
+from custom_components.alpha_ems_manager.ems.tariffs.model import TariffRules
+
+T0 = datetime(2027, 1, 5, 0, 0, tzinfo=UTC)
+NOW = T0 + timedelta(hours=10, minutes=7)
+ON = {
+    CONF_EMERGENCY_RESERVE_ENABLED: True,
+    CONF_EMERGENCY_HAS_BACKUP: True,
+    CONF_EMERGENCY_TARGET_NORMAL: 0.3,
+}
+
+
+def _fc(v: float) -> ForecastSeries:
+    p = (v,) * 400
+    return ForecastSeries(T0, T0, 15, p, p, p)
+
+
+def _inputs(min_soc: float = 0.0):
+    snap = b.BridgeSnapshot(
+        now=NOW,
+        soc_kwh=5.0,
+        battery_capacity_kwh=10.0,
+        battery_min_soc_percent=min_soc,
+        battery_max_charge_kw=5.0,
+        battery_max_discharge_kw=5.0,
+        battery_round_trip_efficiency_percent=90.0,
+        market_prices=tuple(0.1 for _ in range(400)),
+        prices_start=T0,
+        load_forecast=_fc(0.2),
+        pv_forecast=_fc(0.1),
+        tariff=TariffRules(energy_tax=0.1),
+    )
+    result = b.build_problem_inputs(snap)
+    assert result.inputs is not None
+    return result.inputs
+
+
+class _Hass:
+    async def async_add_executor_job(self, fn, *args):
+        return fn(*args)
+
+
+def _coord(options):
+    return SimpleNamespace(
+        hass=_Hass(),
+        entry=SimpleNamespace(data={}, options=options),
+        emergency_reserve=None,
+    )
+
+
+class _Source:
+    source_id = "fake"
+
+    def __init__(self, report=None, exc=None, delay=0.0):
+        self.report, self.exc, self.delay = report, exc, delay
+
+    async def async_fetch(self, now):
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        if self.exc:
+            raise self.exc
+        return self.report
+
+
+def _planned(now=NOW):
+    return SourceReport(
+        source_id="fake",
+        status=SourceStatus.OK,
+        fetched_at=now,
+        max_age=timedelta(hours=6),
+        interruptions=(
+            Interruption(
+                start=now + timedelta(hours=3),
+                end=now + timedelta(hours=7),
+                expected_duration=timedelta(hours=4),
+                planned=True,
+                source_id="fake",
+                reference=None,
+            ),
+        ),
+    )
+
+
+def _use(monkeypatch, *sources):
+    monkeypatch.setattr(rt, "build_sources", lambda hass, options, session: sources)
+
+
+def test_physical_floor_follows_the_manual_value_only_when_off():
+    assert rt.physical_floor_percent(20.0, {}) == 20.0
+    assert rt.physical_floor_percent(20.0, None) == 20.0
+    assert (
+        rt.physical_floor_percent(20.0, {CONF_EMERGENCY_RESERVE_ENABLED: False}) == 20.0
+    )
+    assert rt.physical_floor_percent(20.0, ON) == 0.0
+
+
+async def test_feature_off_leaves_inputs_and_decision_untouched():
+    inputs = _inputs(min_soc=20.0)
+    coord = _coord({})
+    out = await rt.EmergencyReserveRuntime().async_prepare(coord, {}, NOW, inputs)
+    assert out is inputs
+    assert out.problem.emergency_floor_frac is None
+    assert coord.emergency_reserve is None
+
+
+async def test_calendar_interruption_raises_the_floor_and_fills_the_decision(
+    monkeypatch,
+):
+    _use(monkeypatch, _Source(_planned()))
+    inputs = _inputs()
+    coord = _coord(ON)
+    runtime = rt.EmergencyReserveRuntime()
+    out = await runtime.async_prepare(coord, ON, NOW, inputs)
+    floors = out.problem.emergency_floor_frac
+    assert floors is not None and len(floors) == out.problem.steps
+    assert max(floors) > 0.3 and min(floors) >= 0.3 - 1e-9
+    decision = coord.emergency_reserve
+    assert decision.risk.level is RiskLevel.ANNOUNCED
+    assert decision.risk.reason_code
+    assert decision.current_reserve_frac == floors[0]
+    assert decision.current_reserve_kwh == pytest.approx(floors[0] * 10.0, abs=1e-3)
+    assert decision.backup_hours is not None
+    assert decision.next_change_at is not None
+    assert decision.next_change_frac is not None
+    assert decision.sources[0].status is SourceStatus.OK
+    assert decision.cost_eur is None  # before the solve
+
+
+async def test_cost_is_set_after_the_solve(monkeypatch):
+    from custom_components.alpha_ems_manager.ems.optimizer.result import solve_plan
+
+    _use(monkeypatch, _Source(_planned()))
+    coord = _coord(ON)
+    runtime = rt.EmergencyReserveRuntime()
+    inputs = await runtime.async_prepare(coord, ON, NOW, _inputs())
+    plan = solve_plan(inputs.problem)
+    outcome = PlannerOutcome(plan=plan, status="ok", solve_ms=50.0, trigger="initial")
+    await runtime.async_finish(coord, inputs, outcome)
+    assert coord.emergency_reserve.cost_eur is not None
+    assert coord.emergency_reserve.cost_eur >= 0.0
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        _Source(exc=RuntimeError("boom")),
+        _Source(delay=5.0),
+        _Source(report="not a report"),
+    ],
+)
+async def test_a_failing_or_timed_out_source_never_breaks_the_cycle(
+    monkeypatch, source
+):
+    monkeypatch.setattr(rt, "SOURCE_TIMEOUT_S", 0.01)
+    _use(monkeypatch, source)
+    coord = _coord(ON)
+    inputs = _inputs()
+    out = await rt.EmergencyReserveRuntime().async_prepare(coord, ON, NOW, inputs)
+    assert out.problem.steps == inputs.problem.steps
+    report = coord.emergency_reserve.sources[0]
+    assert report.status is SourceStatus.ERROR
+    assert coord.emergency_reserve.risk.level < RiskLevel.ANNOUNCED
+
+
+async def test_a_refresher_keeps_the_last_good_report_on_failure():
+    good = _Source(_planned())
+    refresher = rt.SourceRefresher([good], timeout_s=0.01)
+    assert (await refresher.async_refresh(NOW))[0].status is SourceStatus.OK
+    good.exc = RuntimeError("down")
+    again = (await refresher.async_refresh(NOW + timedelta(minutes=5)))[0]
+    assert again.interruptions and again.detail == "RuntimeError"
+
+
+async def test_a_sizing_error_is_contained(monkeypatch):
+    _use(monkeypatch, _Source(_planned()))
+
+    def boom(*a, **k):
+        raise ValueError("bad")
+
+    monkeypatch.setattr(rt, "size_reserve", boom)
+    inputs = _inputs()
+    out = await rt.EmergencyReserveRuntime().async_prepare(_coord(ON), ON, NOW, inputs)
+    assert out is inputs
+
+
+def test_build_sources_without_a_session_only_has_the_calendar():
+    assert rt.build_sources(None, {}, None) == []
+    sources = rt.build_sources(
+        None, {CONF_EMERGENCY_CALENDAR_ENTITY: "calendar.x"}, None
+    )
+    assert [s.source_id for s in sources] == ["calendar"]
+
+
+def test_build_sources_registers_weather_and_outage_with_the_session():
+    hass = SimpleNamespace(config=SimpleNamespace(latitude=10.0, longitude=20.0))
+    session = object()
+    sources = rt.build_sources(
+        hass, {CONF_EMERGENCY_CALENDAR_ENTITY: "calendar.x"}, session
+    )
+    assert [s.source_id for s in sources] == [
+        "calendar",
+        "weather_warnings",
+        "grid_outages",
+    ]
+    assert sources[1]._session is session and sources[1]._key is None
+    assert sources[2]._session is session
+
+
+def test_build_sources_without_a_location_skips_only_the_weather_source():
+    sources = rt.build_sources(SimpleNamespace(config=None), {}, object())
+    assert [s.source_id for s in sources] == ["grid_outages"]
+
+
+def test_build_sources_uses_the_configured_location_and_key():
+    hass = SimpleNamespace(config=SimpleNamespace(latitude=1.0, longitude=2.0))
+    opts = {
+        CONF_EMERGENCY_LATITUDE: 10.0,
+        CONF_EMERGENCY_LONGITUDE: 20.0,
+        "emergency_knmi_api_key": " k ",
+    }
+    weather = rt.build_sources(hass, opts, object())[0]
+    assert (weather._lat, weather._lon, weather._key) == (10.0, 20.0, "k")
+
+
+async def test_outage_source_is_not_configured_without_postcode_and_dso():
+    outage = rt.build_sources(None, {}, object())[-1]
+    report = await outage.async_fetch(NOW)
+    assert report.status is SourceStatus.NOT_CONFIGURED
+
+
+class _Resp:
+    def __init__(self, payload):
+        self.status = 200
+        self.headers = {}
+        self._payload = payload
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def read(self):
+        return json.dumps(self._payload).encode()
+
+    async def json(self, content_type=None):
+        return self._payload
+
+
+class _Session:
+    """Routes the KNMI and Liander requests to canned payloads."""
+
+    def __init__(self, warnings=None, outages=None, exc=None):
+        self.warnings, self.outages, self.exc = warnings, outages, exc
+        self.urls = []
+
+    def get(self, url, headers=None, params=None, timeout=None):
+        self.urls.append(url)
+        if self.exc:
+            raise self.exc
+        payload = self.outages if params is not None else self.warnings
+        return _Resp(payload)
+
+
+def _storm_warning(level="3; Orange"):
+    info = {
+        "language": "nl-NL",
+        "category": "Met",
+        "event": "Wind",
+        "severity": "Severe",
+        "onset": (NOW - timedelta(hours=1)).isoformat(),
+        "effective": (NOW - timedelta(hours=2)).isoformat(),
+        "expires": (NOW + timedelta(hours=12)).isoformat(),
+        "parameter": [
+            {"valueName": "awareness_level", "value": level},
+            {"valueName": "awareness_type", "value": "1; Wind"},
+        ],
+        "area": [
+            {
+                "areaDesc": "Testgebied",
+                "polygon": "9.5,19.5 9.5,20.5 10.5,20.5 10.5,19.5 9.5,19.5",
+            }
+        ],
+    }
+    alert = {
+        "identifier": "w1",
+        "msgType": "Alert",
+        "status": "Actual",
+        "sent": (NOW - timedelta(hours=3)).isoformat(),
+        "info": [info],
+    }
+    return {"warnings": [{"alert": alert}]}
+
+
+def _liander_outage():
+    ms = lambda dt: int(dt.timestamp() * 1000)  # noqa: E731
+    return {
+        "features": [
+            {
+                "attributes": {
+                    "OBJECTID": 7,
+                    "STORING_GETROFFEN_POSTCODES": "1234",
+                    "STORING_DATUM_GEMELD": ms(NOW - timedelta(hours=1)),
+                    "STORING_DATUM_EIND": None,
+                    "STORING_DATUM_SCHATTING": ms(NOW + timedelta(hours=4)),
+                    "STORING_TYPE": "Ongeplande storing",
+                }
+            }
+        ]
+    }
+
+
+NET = {**ON, CONF_EMERGENCY_LATITUDE: 10.0, CONF_EMERGENCY_LONGITUDE: 20.0}
+
+
+def _net_runtime(monkeypatch, session):
+    monkeypatch.setattr(rt, "_shared_session", lambda hass: session)
+    return rt.EmergencyReserveRuntime()
+
+
+async def test_orange_storm_warning_raises_the_level_end_to_end(monkeypatch):
+    session = _Session(warnings=_storm_warning(), outages={"features": []})
+    coord = _coord(NET)
+    out = await _net_runtime(monkeypatch, session).async_prepare(
+        coord, NET, NOW, _inputs()
+    )
+    decision = coord.emergency_reserve
+    assert decision.risk.level >= RiskLevel.ELEVATED
+    assert max(out.problem.emergency_floor_frac) > 0.3
+    by_id = {r.source_id: r for r in decision.sources}
+    assert by_id["weather_warnings"].status is SourceStatus.OK
+    assert by_id["weather_warnings"].warnings
+    assert by_id["grid_outages"].status is SourceStatus.NOT_CONFIGURED
+
+
+async def test_a_liander_outage_raises_the_level_end_to_end(monkeypatch):
+    opts = {**NET, CONF_EMERGENCY_DSO: "liander", CONF_EMERGENCY_POSTCODE: "1234"}
+    session = _Session(warnings={"warnings": []}, outages=_liander_outage())
+    coord = _coord(opts)
+    inputs = _inputs()
+    out = await _net_runtime(monkeypatch, session).async_prepare(
+        coord, opts, NOW, inputs
+    )
+    decision = coord.emergency_reserve
+    by_id = {r.source_id: r for r in decision.sources}
+    assert by_id["grid_outages"].status is SourceStatus.OK
+    assert decision.risk.level > RiskLevel.NORMAL
+    assert max(out.problem.emergency_floor_frac) > 0.3
+
+
+async def test_raising_network_sources_report_error_and_the_cycle_continues(
+    monkeypatch,
+):
+    opts = {**NET, CONF_EMERGENCY_DSO: "liander", CONF_EMERGENCY_POSTCODE: "1234"}
+    session = _Session(exc=RuntimeError("network down"))
+    coord = _coord(opts)
+    inputs = _inputs()
+    out = await _net_runtime(monkeypatch, session).async_prepare(
+        coord, opts, NOW, inputs
+    )
+    assert out.problem.steps == inputs.problem.steps
+    statuses = {r.source_id: r.status for r in coord.emergency_reserve.sources}
+    assert statuses["weather_warnings"] is SourceStatus.ERROR
+    assert statuses["grid_outages"] is SourceStatus.ERROR
+
+
+async def test_a_hanging_network_source_times_out_and_the_cycle_continues(
+    monkeypatch,
+):
+    class _Hang(_Source):
+        source_id = "weather_warnings"
+
+    monkeypatch.setattr(rt, "SOURCE_TIMEOUT_S", 0.01)
+    _use(monkeypatch, _Hang(delay=5.0))
+    coord = _coord(NET)
+    await rt.EmergencyReserveRuntime().async_prepare(coord, NET, NOW, _inputs())
+    report = coord.emergency_reserve.sources[0]
+    assert report.status is SourceStatus.ERROR and report.detail == "timeout"
+
+
+async def test_diagnostics_section_has_no_private_values(monkeypatch):
+    _use(monkeypatch, _Source(_planned()))
+    coord = _coord(ON)
+    await rt.EmergencyReserveRuntime().async_prepare(coord, ON, NOW, _inputs())
+    section = rt.emergency_reserve_diagnostics(coord.emergency_reserve, NOW)
+    assert set(section) == {
+        "enabled",
+        "has_backup",
+        "level",
+        "reason",
+        "percent",
+        "kwh",
+        "backup_hours",
+        "cost_eur",
+        "next_change_at",
+        "next_change_percent",
+        "sources",
+    }
+    assert section["level"] == "announced"
+    assert section["sources"] == [{"source": "fake", "status": "ok", "age_min": 0.0}]
+    assert rt.emergency_reserve_diagnostics(None) == {"enabled": False}

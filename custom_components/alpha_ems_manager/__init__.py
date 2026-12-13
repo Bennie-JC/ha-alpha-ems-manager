@@ -20,6 +20,7 @@ release can perform at all.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from homeassistant.config_entries import ConfigEntry
@@ -59,12 +60,65 @@ from .ems_runtime import (
     clear_owner_issues,
     sync_deprecation_issues,
 )
-from .ems_store import EmsLearnedStore, EvWriteStore
+from .ems_store import (
+    AircoWriteStore,
+    BoilerWriteStore,
+    EmsLearnedStore,
+    EvWriteStore,
+    OutageApprovalStore,
+)
 from .history_store import ForecastHistoryStore
 from .services import async_register_services, async_unregister_services
 from .storage import LearningStore
+from .storage_dual_write import converge_sealed_cursor
+from .storage_migration import (
+    async_activate_storage,
+    async_load_marker,
+    async_remove_marker,
+    needs_activation,
+)
 
 _LOGGER = logging.getLogger(__name__)
+
+
+async def _async_activate_in_background(
+    hass: HomeAssistant, entry: ConfigEntry, coordinator: AlphaEmsCoordinator
+) -> None:
+    """Run the storage activation and refresh the coordinator's marker.
+
+    Never raises into the caller: a failure is logged at warning level and the
+    marker stays as saved. A cancel (unload) is passed on.
+    """
+    try:
+        from homeassistant.loader import async_get_integration
+
+        integration = await async_get_integration(hass, DOMAIN)
+        await async_activate_storage(
+            hass, entry.entry_id, str(integration.version), dt_util.utcnow()
+        )
+    except asyncio.CancelledError:
+        raise
+    except Exception as err:
+        _LOGGER.warning("Storage activation failed: %s", err)
+    try:
+        coordinator.storage_marker = await async_load_marker(hass, entry.entry_id)
+    except Exception as err:
+        _LOGGER.warning("Storage marker refresh failed: %s", err)
+    _converge_sealed_cursor(coordinator)
+
+
+def _converge_sealed_cursor(coordinator: AlphaEmsCoordinator) -> None:
+    """Bring the new sealed cursor up to the old one; never raises."""
+    flow_store = getattr(coordinator, "net_return_store", None)
+    if flow_store is None:
+        return
+    try:
+        converge_sealed_cursor(
+            learning=coordinator.store, flow_store=flow_store, coord=coordinator
+        )
+    except Exception as err:
+        _LOGGER.warning("Sealed cursor convergence failed: %s", err)
+
 
 type AlphaEmsConfigEntry = ConfigEntry[AlphaEmsCoordinator]
 
@@ -215,6 +269,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
 
     coordinator = AlphaEmsCoordinator(hass, entry)
     await coordinator.async_prepare()
+    # Read-only: the marker is loaded before the first refresh, never written.
+    coordinator.storage_marker = await async_load_marker(hass, entry.entry_id)
+    # Activation runs after setup returns; setup never waits for it. A rolled
+    # back, refused, complete or verified marker is left alone, so a restart
+    # never undoes a rollback. Unload cancels the task.
+    if needs_activation(coordinator.storage_marker):
+        entry.async_create_background_task(
+            hass,
+            _async_activate_in_background(hass, entry, coordinator),
+            name=f"{DOMAIN}_storage_activation_{entry.entry_id}",
+        )
     entry.runtime_data = coordinator
 
     # The learned state is loaded before the first refresh so nothing that runs
@@ -227,10 +292,29 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
 
     # The last written EV charger limit is restored (never written) so an off
     # intent can still clear a limit written before the restart.
+    # The owner's outage simulation approval (loaded only; just the options
+    # form saves it). It feeds the validation gate of automatic control.
+    coordinator.outage_approval = await OutageApprovalStore(
+        hass, entry.entry_id
+    ).async_load()
+
     ev_write_store = EvWriteStore(hass, entry.entry_id)
     coordinator.ev_write_store = ev_write_store
     coordinator.ems_shadow.ev_write.restore(
         await ev_write_store.async_load(), dt_util.utcnow()
+    )
+
+    # The last written boiler and airco setpoints are restored the same way
+    # (never written) so a restart can still clear them.
+    boiler_write_store = BoilerWriteStore(hass, entry.entry_id)
+    coordinator.boiler_write_store = boiler_write_store
+    coordinator.ems_shadow.boiler_write.restore(
+        await boiler_write_store.async_load(), dt_util.utcnow()
+    )
+    airco_write_store = AircoWriteStore(hass, entry.entry_id)
+    coordinator.airco_write_store = airco_write_store
+    coordinator.ems_shadow.airco_write.restore(
+        await airco_write_store.async_load(), dt_util.utcnow()
     )
 
     # The weekly shadow ledger has its own file; a missing or unreadable file
@@ -244,6 +328,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     net_return_store = NetReturnStore(hass, entry.entry_id)
     await net_return_store.async_load()
     coordinator.net_return_store = net_return_store
+    if not needs_activation(coordinator.storage_marker):
+        _converge_sealed_cursor(coordinator)
 
     # Fallback notices are kept in memory only, so one raised before a restart or
     # reload would never be cleared. The first refresh raises again what holds.
@@ -332,10 +418,14 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     await LearningStore(hass, entry.entry_id).async_remove()
     await EmsLearnedStore(hass, entry.entry_id).async_remove()
     await EvWriteStore(hass, entry.entry_id).async_remove()
+    await OutageApprovalStore(hass, entry.entry_id).async_remove()
+    await BoilerWriteStore(hass, entry.entry_id).async_remove()
+    await AircoWriteStore(hass, entry.entry_id).async_remove()
     # A fresh instance: unload already popped the live one from ``hass.data``.
     await LedgerStore(hass, entry.entry_id).async_remove()
     await NetReturnStore(hass, entry.entry_id).async_remove()
     await PriceStore(hass, entry.entry_id).async_remove()
+    await async_remove_marker(hass, entry.entry_id)
 
     history = ForecastHistoryStore(hass, entry.entry_id)
     await history.async_load()

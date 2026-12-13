@@ -3,6 +3,9 @@
 The gate state lives in ``LearnedState.extra["challenger"]`` as
 ``{"streak": int, "last_day": "YYYY-MM-DD", "switched": bool}``. Unknown extra
 keys survive unchanged, so no schema version bump is needed.
+
+Once ``switched`` is true the runner chooses the weather load series even when
+the ``CONF_WEATHER_LOAD_ENABLED`` option is off; the option stays a manual opt-in.
 """
 
 from __future__ import annotations

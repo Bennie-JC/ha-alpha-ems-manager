@@ -4,16 +4,22 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import math
 from datetime import datetime, tzinfo
 from typing import Any
 
+from ..const import AIRCO_LEARNED_A_MAX, AIRCO_LEARNED_A_MIN, AIRCO_THERMAL_B
+from ..ems.forecast.cop_learn import CopSample
 from ..ems.forecast.device_roles import resolve_device_roles
+from ..ems.forecast.indoor_obs import IndoorBuffer
+from ..ems.forecast.rc_fit import fit_rc
 from ..ems.forecast.signature_features import daily_rows
 from ..ems.forecast.signature_roles import LoadDay, learn_load_models
 from ..ems.forecast.weather_obs import ObsBuffer
 from ..ems_bridge import entry_options
 from ..ems_history import base_quarter_kwh, flex_roles
 from ..storage import DayRecord, interval_start_utc
+from ..storage_reader import learned_days
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -65,12 +71,51 @@ def load_days(
     return out
 
 
+def cop_samples(days: list[LoadDay]) -> tuple[CopSample, ...]:
+    """One COP sample per day with finite airco kWh and outdoor temperature."""
+    return tuple(
+        CopSample(d.row.day, d.row.mean_temp_c, d.airco_kwh)
+        for d in days
+        if d.airco_kwh is not None
+        and math.isfinite(d.airco_kwh)
+        and math.isfinite(d.row.mean_temp_c)
+    )
+
+
+def learn_rc(coord: Any) -> bool:
+    """Fit the room RC model and write ``thermal["rc"]``; ``True`` when written.
+
+    Aligns the hourly indoor/airco series with the outdoor series by hour.
+    Insufficient data or an ``a`` outside the accepted bounds leaves any
+    existing entry untouched. ``b`` is the prior, not learned.
+    """
+    state = coord.ems_learned
+    rows = IndoorBuffer.from_state(state.thermal.get("rc_obs")).hourly()
+    if not rows:
+        return False
+    outdoor = dict(ObsBuffer.from_state(state.weather.get("obs")).hourly())
+    fit = fit_rc(
+        [r[1] for r in rows],
+        [outdoor.get(r[0]) for r in rows],
+        [r[2] for r in rows],
+        1.0,
+    )
+    if fit is None or not (AIRCO_LEARNED_A_MIN <= fit.a <= AIRCO_LEARNED_A_MAX):
+        return False
+    rc = {"status": "learned", "a": fit.a, "b": AIRCO_THERMAL_B, "c": fit.c}
+    coord.ems_learned = dataclasses.replace(state, thermal={**state.thermal, "rc": rc})
+    return True
+
+
 def teach_load_models(coord: Any, now: datetime, tz: tzinfo) -> None:
     """Refit the base and airco models once per new day; never raises."""
+    # learned imports quality, which imports this module: import late
+    from .learned import apply_cop_gate, persist_learned
+
     try:
         flex = flex_roles(resolve_device_roles(entry_options(coord)))
         thermal = coord.ems_learned.thermal
-        records = coord.store.learned_days(before=now.astimezone(tz).date())
+        records = learned_days(coord, before=now.astimezone(tz).date())
         if not records:
             return
         newest = records[-1].day.isoformat()
@@ -82,6 +127,10 @@ def teach_load_models(coord: Any, now: datetime, tz: tzinfo) -> None:
         updated = learn_load_models(days, flex, thermal)
         if updated != thermal:
             coord.ems_learned = dataclasses.replace(coord.ems_learned, thermal=updated)
+        coord.ems_cop_samples = cop_samples(days)
+        apply_cop_gate(coord)
+        if learn_rc(coord):
+            persist_learned(coord)
     except Exception as err:
         _LOGGER.warning(
             "EMS load model update failed (%s: %s)", type(err).__name__, err

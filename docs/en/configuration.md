@@ -429,6 +429,14 @@ consulted when the primary one has no usable forecast. Pick an entity from a
 weather integration that provides an hourly forecast, for example
 `weather.test_primary` and `weather.test_secondary`.
 
+If neither entity gives a usable forecast, Alpha EMS goes down a chain of five
+steps and uses the first that works: (1) the primary entity, (2) the second
+entity, (3) the stored forecast (future part only, at most 12 h old), (4) a
+seasonal profile per month and local hour, (5) the current temperature repeated.
+A forecast is stale, and skipped, when it is older than 3 h (hourly) or 12 h
+(daily). From step 3 on, the **Weather forecast degraded** repair issue is shown;
+it clears after 3 planning rounds on a live source.
+
 ### Check the forecast with weather.get_forecasts
 
 Before relying on a source, open **Developer tools → Actions** and call
@@ -444,8 +452,10 @@ is still forecast by Solcast; a weather entity never replaces it.
 
 ### The 48 h planning horizon
 
-The planner looks 48 hours ahead. Temperature forecasts beyond that horizon are not
-used for the plan. How good the temperature forecast is per lead time, and how much
+The planner looks up to 48 hours ahead (up to 96 hours with the extended horizon
+option), depending on how far the prices cover. The Plan horizon sensor shows the
+planned length; its `max_horizon_h` attribute shows the maximum. Temperature
+forecasts beyond the planned horizon are not used for the plan. How good the temperature forecast is per lead time, and how much
 weather improves the load model, is published as `weather_quality` in the insight
 block of the diagnostics download (see [Diagnostics](diagnostics.md)). The load
 R² is an in-sample figure and therefore an upper estimate.
@@ -560,11 +570,21 @@ Entering a different value works normally.
 
 ### Tariff rules and supplier (optional)
 
-**What is this?** The optional tariff fields on the economics page: "Tariff rules from" (`tariff_rules_from`), the energy tax (`energy_tax_eur_kwh`, `energy_tax_table`), `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, and the supplier choice (`supplier_id`, `contract_id`).
+**What is this?** The optional tariff fields on the economics page: "Tariff rules from" (`tariff_rules_from`), the energy tax (`energy_tax_eur_kwh`, `energy_tax_table`), `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, your own yearly tax reduction (`tax_reduction_eur_year` with `tax_reduction_from`: used by the contract comparison from the calendar year of that date; empty means the built-in value), and the supplier choice (`supplier_id`, `contract_id`).
 
 **Leave it empty?** Then nothing changes. The supplier choice only works when a date is set in "Tariff rules from"; supplier and contract must be chosen together or both left empty.
 
 After you choose a supplier and contract and save, a **Confirm your supplier terms** step follows: check each component, optionally enter your own value, and confirm. Values marked unconfirmed (including the 2027 rules, which are not final yet) are never applied silently. When the registry changes your profile, prices keep using the last confirmed profile and a repair issue asks you to confirm again. Details: [Economics: supplier registry](economics.md#supplier-registry-2027-rules-and-confirmation).
+
+---
+
+## Emergency backup reserve
+
+Optional options page, off by default. When enabled, the manual minimum reserve is replaced
+by an automatic reserve that follows the risk of a grid outage; the physical safety limits
+stay in force. Location, postcode and API key stay on this installation. All fields,
+sources, defaults and dashboard cards are described in
+[Emergency backup reserve](emergency-reserve.md).
 
 ---
 

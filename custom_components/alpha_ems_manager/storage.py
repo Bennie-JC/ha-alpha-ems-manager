@@ -74,6 +74,7 @@ from .const import (
     STORAGE_VERSION,
     STORE_SAVE_DELAY,
 )
+from .ems.energy.load_flow import quarter_base_kwh
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -352,13 +353,9 @@ class DayRecord:
         with no usable reading for that interval. Guessing zero for a missing EV
         sample would quietly fold a charging session into the baseline.
         """
-        measured = self.measured[index]
-        if measured is None:
-            return None
-        flexible = self.ev[index]
-        if self.ev_expected[index] and flexible is None:
-            return None
-        return max(measured - (flexible or 0.0), 0.0)
+        return quarter_base_kwh(
+            self.measured[index], self.ev[index], self.ev_expected[index], None, ()
+        )
 
     def total_load_at(self, index: int) -> float | None:
         """Return the whole household's energy for one interval, or ``None``.
@@ -827,7 +824,13 @@ def _numeric_list(raw: Any, count: int) -> list[float | None]:
 
 @dataclass(slots=True)
 class BalanceStats:
-    """Rolling tally of the optional energy-balance sanity check."""
+    """Rolling tally of the optional energy-balance sanity check.
+
+    Only steady-state samples are recorded here (the coordinator filters out
+    command-transition samples), so the score is the steady-state pass rate.
+    Scores persisted by earlier releases mixed both regimes; the history changes
+    meaning at this release.
+    """
 
     ok_samples: int = 0
     total_samples: int = 0

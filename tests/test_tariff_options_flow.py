@@ -294,3 +294,80 @@ async def test_clearing_the_supplier_drops_stored_terms(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     for key in (CONF_SUPPLIER_ID, CONF_CONTRACT_ID, CONF_USER_TERMS):
         assert key not in setup_integration.options
+
+
+def test_config_flow_never_loads_the_bundled_registry_directly():
+    """Every registry read in the flow goes through the override-aware helper."""
+    from pathlib import Path
+
+    import custom_components.alpha_ems_manager.config_flow as cf
+
+    source = Path(cf.__file__).read_text(encoding="utf-8")
+    assert "load_bundled" not in source
+    assert source.count("async_load_registry(self.hass)") == 2
+
+
+async def test_tax_reduction_is_stored_stripped(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await submit(
+        hass,
+        setup_integration.entry_id,
+        tax_reduction_eur_year=" 123.45 ",
+        tax_reduction_from=" 2027-07-01 ",
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["tax_reduction_eur_year"] == "123.45"
+    assert setup_integration.options["tax_reduction_from"] == "2027-07-01"
+
+
+async def test_tax_reduction_empty_is_stored_as_empty_string(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await submit(hass, setup_integration.entry_id)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["tax_reduction_eur_year"] == ""
+    assert setup_integration.options["tax_reduction_from"] == ""
+
+
+async def test_tax_reduction_date_without_amount_is_accepted(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await submit(
+        hass, setup_integration.entry_id, tax_reduction_from="2027-01-01"
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["tax_reduction_eur_year"] == ""
+
+
+@pytest.mark.parametrize(
+    ("fields", "error"),
+    [
+        (
+            {"tax_reduction_eur_year": "-1", "tax_reduction_from": "2027-01-01"},
+            "invalid_tax_reduction",
+        ),
+        (
+            {"tax_reduction_eur_year": "abc", "tax_reduction_from": "2027-01-01"},
+            "invalid_tax_reduction",
+        ),
+        (
+            {"tax_reduction_eur_year": "nan", "tax_reduction_from": "2027-01-01"},
+            "invalid_tax_reduction",
+        ),
+        ({"tax_reduction_eur_year": "10"}, "tax_reduction_date_required"),
+        (
+            {"tax_reduction_eur_year": "10", "tax_reduction_from": "2027-13-01"},
+            "invalid_date",
+        ),
+        ({"tax_reduction_from": "soon"}, "invalid_date"),
+    ],
+)
+async def test_invalid_tax_reduction_is_rejected(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, fields, error
+) -> None:
+    before = dict(setup_integration.options)
+    result = await submit(hass, setup_integration.entry_id, **fields)
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"]["base"] == error
+    assert dict(setup_integration.options) == before

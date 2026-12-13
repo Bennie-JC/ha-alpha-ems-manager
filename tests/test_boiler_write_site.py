@@ -169,3 +169,121 @@ def test_exactly_one_service_call_site_with_literals():
         a.value if isinstance(a, ast.Constant) else None for a in calls[0].args[:2]
     ]
     assert names == ["water_heater", "set_temperature"]
+
+
+# --- runner call site -------------------------------------------------------
+
+from types import SimpleNamespace  # noqa: E402
+
+from custom_components.alpha_ems_manager import ems_runner  # noqa: E402
+from custom_components.alpha_ems_manager.ems.execution.ownership import (  # noqa: E402
+    OwnershipState,
+)
+
+
+def _cycle(
+    *, options=OPTIONS, mode=CONTROL_MODE_ACTIVE, kw=2.0, runner=None, store=None
+):
+    runner = runner or ems_runner.ShadowRunner()
+    hass = _hass()
+    coord = SimpleNamespace(
+        hass=hass,
+        control_mode=mode,
+        entry=SimpleNamespace(data={}, options=options),
+        boiler_write_store=store,
+    )
+    inputs = SimpleNamespace(boiler=SimpleNamespace(t_min_c=45.0, t_max_c=60.0))
+    outcome = SimpleNamespace(
+        status="ok", plan=SimpleNamespace(loads={"boiler_buffer": [kw, kw]})
+    )
+    asyncio.run(runner._write_boiler(coord, NOW, inputs, outcome))
+    return runner, hass
+
+
+def test_runner_gate_closed_calls_no_service():
+    _, hass = _cycle()
+    hass.services.async_call.assert_not_called()
+
+
+def test_runner_writes_once_then_unchanged(released):
+    runner, hass = _cycle()
+    hass.services.async_call.assert_awaited_once()
+    assert hass.services.async_call.await_args.args[2]["temperature"] == 60.0
+    assert runner.boiler_write.last_result.status == WRITTEN
+    _, hass2 = _cycle(runner=runner)
+    hass2.services.async_call.assert_not_called()
+    assert runner.boiler_write.last_result.status == UNCHANGED
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"mode": "shadow"},
+        {"options": {"boiler_control_enabled": True}},
+    ],
+)
+def test_runner_blocked_inputs_write_nothing(released, kwargs):
+    _, hass = _cycle(**kwargs)
+    hass.services.async_call.assert_not_called()
+
+
+def test_runner_open_yield_window_writes_nothing(released):
+    runner = ems_runner.ShadowRunner()
+    runner.boiler_ownership = OwnershipState(yield_until=NOW + timedelta(hours=1))
+    _, hass = _cycle(runner=runner)
+    hass.services.async_call.assert_not_called()
+    assert runner.boiler_write.last_result.status == YIELD
+
+
+def test_runner_exception_does_not_break_cycle(released):
+    runner = ems_runner.ShadowRunner()
+    coord = SimpleNamespace(hass=None, control_mode=None, entry=None)
+    inputs = SimpleNamespace(boiler=SimpleNamespace(t_min_c=45.0, t_max_c=60.0))
+    asyncio.run(runner._write_boiler(coord, NOW, inputs, None))
+
+
+def test_changed_write_saves_once_and_unchanged_saves_nothing(released):
+    store = SimpleNamespace(async_save=AsyncMock())
+    runner, _ = _cycle(store=store)
+    store.async_save.assert_awaited_once_with(runner.boiler_write.snapshot())
+    assert store.async_save.await_args.args[0]["last_written_c"] == 60.0
+    _cycle(runner=runner, store=store)
+    store.async_save.assert_awaited_once()
+
+
+def test_gate_closed_saves_nothing():
+    store = SimpleNamespace(async_save=AsyncMock())
+    _cycle(store=store)
+    store.async_save.assert_not_called()
+
+
+def test_failing_save_does_not_break_the_cycle(released):
+    store = SimpleNamespace(async_save=AsyncMock(side_effect=OSError("disk")))
+    runner, _ = _cycle(store=store)
+    assert runner.boiler_write.last_written_c == 60.0
+
+
+def test_snapshot_restore_round_trip():
+    state = BoilerWriteState(last_written_c=55.0, last_written_at=NOW)
+    restored = BoilerWriteState()
+    assert restored.restore(state.snapshot(), NOW + timedelta(hours=3))
+    assert (restored.last_written_c, restored.last_written_at) == (55.0, NOW)
+    assert BoilerWriteState().snapshot() == {}
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        None,
+        {},
+        "x",
+        {"last_written_c": "hot", "last_written_at": NOW.isoformat()},
+        {"last_written_c": float("nan"), "last_written_at": NOW.isoformat()},
+        {"last_written_c": 50.0, "last_written_at": "garbage"},
+        {"last_written_c": 50.0, "last_written_at": (NOW + timedelta(1)).isoformat()},
+    ],
+)
+def test_restore_tolerates_corrupt_payload(data):
+    state = BoilerWriteState()
+    assert not state.restore(data, NOW)
+    assert state.last_written_c is None and state.last_written_at is None

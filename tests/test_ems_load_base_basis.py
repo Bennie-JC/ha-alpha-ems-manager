@@ -12,6 +12,7 @@ from custom_components.alpha_ems_manager.const import CONF_DEVICE_ROLES
 from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
 from custom_components.alpha_ems_manager.ems_history import (
     add_back_flexible,
+    base_quarter_kwh,
     ensure_load_basis,
     flex_roles,
     history_from_days,
@@ -250,3 +251,31 @@ def test_runner_selector_matches_modelled_roles(monkeypatch) -> None:
     assert modelled == frozenset({"airco"})
     assert choice.variant == "airco_base"
     assert sources["load"] == "learned"
+
+
+def test_a_missing_sensor_gives_none_not_zero() -> None:
+    assert base_quarter_kwh(None, None, False, None, ()) is None
+    assert base_quarter_kwh(1.0, None, True, None, ()) is None
+    assert base_quarter_kwh(1.0, None, False, {"boiler": None}, {"boiler"}) is None
+    assert base_quarter_kwh(1.0, None, False, {}, {"boiler"}) is None
+
+
+def test_roles_are_subtracted_and_clamped_at_zero() -> None:
+    roles = {"boiler": 0.3, "airco": 0.2}
+    assert base_quarter_kwh(1.0, 0.1, True, roles, {"boiler", "airco"}) == (
+        pytest.approx(0.4)
+    )
+    assert base_quarter_kwh(0.2, None, False, roles, {"boiler"}) == 0.0
+
+
+def test_baseline_at_and_base_quarter_kwh_share_one_derivation() -> None:
+    from custom_components.alpha_ems_manager.ems.energy import load_flow
+
+    assert (
+        base_quarter_kwh.__globals__["quarter_base_kwh"] is load_flow.quarter_base_kwh
+    )
+    assert DayRecord.baseline_at.__globals__["quarter_base_kwh"] is (
+        load_flow.quarter_base_kwh
+    )
+    record = _day(measured=1.0, ev=0.25, ev_expected=True)
+    assert record.baseline_at(0) == base_quarter_kwh(1.0, 0.25, True, None, ())

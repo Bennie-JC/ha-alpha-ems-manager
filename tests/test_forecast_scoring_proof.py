@@ -66,7 +66,6 @@ from .synthetic import empty_day, flat_day, shaped_day
 pytestmark = pytest.mark.usefixtures("setup_integration")
 
 ERROR_YESTERDAY = "sensor.alpha_ems_forecast_error_yesterday"
-ERROR_WINDOW = "sensor.alpha_ems_forecast_error_7_days"
 
 #: 19, 20 and 21 August 2026: Wednesday, Thursday, Friday.
 DAY_ONE = NORMAL
@@ -150,7 +149,6 @@ async def test_case_a_a_perfect_week_reports_zero_percent_not_no_percent(
     assert window.bias_kwh == 0.0
     assert window.predicted_kwh == 24.0
     assert window.actual_kwh == 24.0
-    assert state_of(hass, ERROR_WINDOW).state == "0.0"
     assert state_of(hass, ERROR_YESTERDAY).state == "0.0"
 
 
@@ -216,12 +214,6 @@ async def test_case_b_the_rolling_figures_are_exact_over_two_days(
     # Positive throughout: a persistent over-prediction, not cancelling errors.
     assert window.bias_kwh == pytest.approx(0.0225, abs=1e-12)
 
-    state = state_of(hass, ERROR_WINDOW)
-    assert state.state == "22.5"
-    assert state.attributes["mae_kwh_per_interval"] == 0.0225
-    assert state.attributes["bias_kwh_per_interval"] == 0.0225
-    assert state.attributes["predicted_kwh"] == 23.52
-    assert state.attributes["actual_kwh"] == 19.2
     assert state_of(hass, ERROR_YESTERDAY).state == "1.92"
 
 
@@ -297,7 +289,6 @@ async def test_case_d_a_day_with_nothing_observed_publishes_nothing(
     assert set(outcome.status) == {STATUS_MEASURED_MISSING}
     assert coordinator.last_record.yesterday is None
     assert state_of(hass, ERROR_YESTERDAY).state == "unknown"
-    assert state_of(hass, ERROR_WINDOW).state == "unknown"
 
 
 # -- Case E: the flexible-load basis -----------------------------------------
@@ -549,17 +540,17 @@ async def test_case_m_the_first_scored_day_makes_yesterday_a_real_number(
     assert yesterday.state == "2.4"
     assert yesterday.attributes["intervals_compared"] == 96
 
-    window = state_of(hass, ERROR_WINDOW)
-    assert window.state == "unknown"
-    assert window.attributes["days_compared"] == 1
-    assert window.attributes["intervals_compared"] == 96
-    assert window.attributes["intervals_compared"] < FORECAST_MIN_INTERVALS_FOR_METRIC
+    window = coordinator.data["forecast_error_window"]
+    assert window.wape_percent is None
+    assert window.days_compared == 1
+    assert window.intervals_compared == 96
+    assert window.intervals_compared < FORECAST_MIN_INTERVALS_FOR_METRIC
     # The sample is too small for a rate, but the two energies are facts and
-    # must not be published as zeros.
-    assert window.attributes["predicted_kwh"] == 12.0
-    assert window.attributes["actual_kwh"] == 9.6
-    assert window.attributes["mae_kwh_per_interval"] is None
-    assert window.attributes["bias_kwh_per_interval"] is None
+    # must not be reported as zeros.
+    assert window.predicted_kwh == 12.0
+    assert window.actual_kwh == 9.6
+    assert window.mae_kwh is None
+    assert window.bias_kwh is None
 
 
 async def test_case_m_the_second_scored_day_makes_the_rolling_sensor_real(
@@ -577,9 +568,9 @@ async def test_case_m_the_second_scored_day_makes_the_rolling_sensor_real(
     reseed(coordinator, {**base, DAY_ONE: first, DAY_TWO: flat_day(DAY_TWO, 9.6)})
     await refresh_at(coordinator, local(DAY_THREE, 0, 5))
 
-    window = state_of(hass, ERROR_WINDOW)
-    assert window.attributes["intervals_compared"] == FORECAST_MIN_INTERVALS_FOR_METRIC
-    assert float(window.state) == 22.5
+    window = coordinator.data["forecast_error_window"]
+    assert window.intervals_compared == FORECAST_MIN_INTERVALS_FOR_METRIC
+    assert window.wape_percent == 22.5
     assert state_of(hass, ERROR_YESTERDAY).state == "1.92"
 
 
@@ -851,7 +842,6 @@ async def test_case_i_an_unreadable_forecast_index_publishes_nothing(
     assert coordinator.last_record.window.days_compared == 0
     assert coordinator.last_record.window.actual_kwh is None
     assert state_of(hass, ERROR_YESTERDAY).state == "unknown"
-    assert state_of(hass, ERROR_WINDOW).state == "unknown"
     # The four Phase-1 sensors are untouched by any of it.
     assert state_of(hass, "sensor.alpha_ems_learning_days").state != "unknown"
 

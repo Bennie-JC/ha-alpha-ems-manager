@@ -13,7 +13,7 @@ import pytest
 import voluptuous as vol
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -867,3 +867,503 @@ async def test_options_with_frank_offer_an_optional_field(
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert setup_integration.options[CONF_FRANK_ENTRY_ID] is None
+
+
+# --- Emergency reserve options step ---------------------------------------
+
+_EMERGENCY_FORM: dict[str, Any] = {
+    "emergency_reserve_enabled": True,
+    "emergency_has_backup": True,
+    "emergency_backup_max_kw": 5.0,
+    "emergency_critical_load_kw": 1.5,
+    "emergency_latitude": 52.0,
+    "emergency_longitude": 5.0,
+    "emergency_postcode": "1234",
+    "emergency_dso": "liander",
+    "emergency_knmi_api_key": "dummy-key",
+    "emergency_calendar_entity": "calendar.outages",
+    "emergency_target_normal": 30,
+    "emergency_target_winter": 40,
+    "emergency_target_elevated": 60,
+    "emergency_target_storm": 80,
+    "emergency_target_announced": 100,
+}
+
+
+async def _emergency_form(hass: HomeAssistant, entry_id: str) -> dict[str, Any]:
+    result = await hass.config_entries.options.async_init(entry_id)
+    return await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "emergency"}
+    )
+
+
+async def test_emergency_step_defaults_are_off_and_home_location(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The form defaults to disabled, the home location and 30/40/60/80/100."""
+    result = await _emergency_form(hass, setup_integration.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    defaults = {
+        str(k): k.default()
+        for k in result["data_schema"].schema
+        if k.default is not vol.UNDEFINED
+    }
+    assert defaults["emergency_reserve_enabled"] is False
+    assert defaults["emergency_has_backup"] is False
+    assert defaults["emergency_latitude"] == hass.config.latitude
+    assert defaults["emergency_longitude"] == hass.config.longitude
+    assert defaults["emergency_dso"] == "none"
+    assert [
+        defaults[f"emergency_target_{n}"]
+        for n in ("normal", "winter", "elevated", "storm", "announced")
+    ] == [30, 40, 60, 80, 100]
+    assert "emergency_reserve_enabled" not in setup_integration.options
+
+
+async def test_emergency_step_saves_all_fields(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Every field is stored flat; targets become fractions."""
+    result = await _emergency_form(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], dict(_EMERGENCY_FORM)
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    saved = result["data"]
+    for key, value in _EMERGENCY_FORM.items():
+        if key.startswith("emergency_target_"):
+            assert saved[key] == pytest.approx(value / 100)
+        else:
+            assert saved[key] == value
+
+
+async def test_emergency_step_clears_optional_fields(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """An emptied optional field is removed; other options survive."""
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            "emergency_postcode": "1234",
+            "emergency_knmi_api_key": "dummy-key",
+        },
+    )
+    before = dict(setup_integration.options)
+    form = {
+        k: v
+        for k, v in _EMERGENCY_FORM.items()
+        if k
+        not in (
+            "emergency_postcode",
+            "emergency_knmi_api_key",
+            "emergency_calendar_entity",
+        )
+    }
+    result = await _emergency_form(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], form)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert "emergency_postcode" not in result["data"]
+    assert "emergency_knmi_api_key" not in result["data"]
+    for key, value in before.items():
+        if not key.startswith("emergency_"):
+            assert result["data"][key] == value
+
+
+@pytest.mark.parametrize("postcode", ["123", "12345", "12a4", "١٢٣٤"])
+async def test_emergency_step_rejects_an_invalid_postcode(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, postcode: str
+) -> None:
+    result = await _emergency_form(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {**_EMERGENCY_FORM, "emergency_postcode": postcode}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"emergency_postcode": "invalid_postcode"}
+
+
+@pytest.mark.parametrize(
+    "override",
+    [{"emergency_target_winter": 20}, {"emergency_target_announced": 70}],
+)
+async def test_emergency_step_rejects_non_monotonic_targets(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, override: dict[str, Any]
+) -> None:
+    result = await _emergency_form(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {**_EMERGENCY_FORM, **override}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"emergency_target_normal": "invalid_emergency_targets"}
+
+
+@pytest.mark.parametrize(
+    "override",
+    [{"emergency_target_normal": -1}, {"emergency_target_announced": 101}],
+)
+async def test_emergency_step_rejects_out_of_range_targets(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, override: dict[str, Any]
+) -> None:
+    """The percent selector itself refuses values outside 0..100."""
+    result = await _emergency_form(hass, setup_integration.entry_id)
+    with pytest.raises(InvalidData):
+        await hass.config_entries.options.async_configure(
+            result["flow_id"], {**_EMERGENCY_FORM, **override}
+        )
+
+
+async def _outage_form(hass: HomeAssistant, entry_id: str) -> dict[str, Any]:
+    result = await hass.config_entries.options.async_init(entry_id)
+    return await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "outage"}
+    )
+
+
+async def test_outage_step_renders_with_no_default_selection(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await _outage_form(hass, setup_integration.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "outage"
+    markers = list(result["data_schema"].schema)
+    assert [str(m) for m in markers] == [
+        "outage_areas",
+        "outage_devices",
+        "outage_entities",
+        "outage_automatic_control",
+        "outage_private_simulation_approved",
+    ]
+    selection = markers[:3]
+    assert all(m.default is vol.UNDEFINED for m in selection)
+    assert all(not (m.description or {}).get("suggested_value") for m in selection)
+
+
+async def test_outage_step_empty_submit_stores_empty_configuration(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from custom_components.alpha_ems_manager.ems.outage.store import OutageConfigStore
+
+    before = dict(setup_integration.options)
+    result = await _outage_form(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert dict(result["data"]) == before
+    policy = await OutageConfigStore(hass, setup_integration.entry_id).async_load()
+    assert policy.targets == ()
+
+
+async def test_outage_selection_round_trips_through_the_store(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from custom_components.alpha_ems_manager.ems.outage.store import OutageConfigStore
+
+    selection = {
+        "outage_areas": ["kitchen"],
+        "outage_devices": ["dev1", "dev2"],
+        "outage_entities": ["switch.boiler"],
+    }
+    result = await _outage_form(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], selection
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    store = OutageConfigStore(hass, setup_integration.entry_id)
+    policy = await store.async_load()
+    assert {(t.kind, t.target_id) for t in policy.targets} == {
+        ("area", "kitchen"),
+        ("device", "dev1"),
+        ("device", "dev2"),
+        ("entity", "switch.boiler"),
+    }
+    assert all(not t.allowed_actions for t in policy.targets)
+
+    # Re-opening suggests the stored selection and keeps nothing as default.
+    result = await _outage_form(hass, setup_integration.entry_id)
+    suggested = {
+        str(m): (m.description or {}).get("suggested_value")
+        for m in result["data_schema"].schema
+        if str(m) in selection
+    }
+    assert suggested == selection
+
+    # Deselecting everything clears the store again.
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    fresh = OutageConfigStore(hass, setup_integration.entry_id)
+    assert (await fresh.async_load()).targets == ()
+
+
+_PRIORITIES_FORM = {
+    "outage_balance_profile": "intelligent",
+    "outage_phase_limit_kw": 3.3,
+    "outage_voltage_threshold_v": 150,
+    "outage_duration_p50_hours": 4,
+    "outage_duration_p90_hours": 16,
+    "outage_min_dwell_minutes": 20,
+    "outage_protected_extra": [],
+}
+
+
+async def _priorities_form(
+    hass: HomeAssistant, entry_id: str, user_input: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    result = await hass.config_entries.options.async_init(entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "outage_priorities"}
+    )
+    if user_input is None:
+        return result
+    return await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input
+    )
+
+
+async def _store_one_target(hass: HomeAssistant, entry_id: str) -> None:
+    result = await _outage_form(hass, entry_id)
+    await hass.config_entries.options.async_configure(
+        result["flow_id"], {"outage_devices": ["dev1"]}
+    )
+
+
+async def test_outage_priorities_default_profile_is_intelligent(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await _priorities_form(hass, setup_integration.entry_id)
+    assert result["step_id"] == "outage_priorities"
+    defaults = {
+        str(m): m.default()
+        for m in result["data_schema"].schema
+        if m.default is not vol.UNDEFINED
+    }
+    assert defaults["outage_balance_profile"] == "intelligent"
+    assert defaults["outage_phase_limit_kw"] == 3.3
+    assert defaults["outage_voltage_threshold_v"] == 150.0
+    assert defaults["outage_duration_p50_hours"] == 4.0
+    assert defaults["outage_duration_p90_hours"] == 16.0
+    assert defaults["outage_min_dwell_minutes"] == 20
+
+
+async def test_outage_priorities_store_target_profile_and_assumptions(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from custom_components.alpha_ems_manager.ems.outage.store import OutageConfigStore
+
+    await _store_one_target(hass, setup_integration.entry_id)
+    result = await _priorities_form(
+        hass,
+        setup_integration.entry_id,
+        {
+            **_PRIORITIES_FORM,
+            "outage_target": "device:dev1",
+            "outage_target_priority": "p1",
+            "outage_target_actions": ["limit", "off"],
+            "outage_balance_profile": "max_autonomy",
+            "outage_duration_p50_hours": 6,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    policy = await OutageConfigStore(hass, setup_integration.entry_id).async_load()
+    assert policy.balance_profile == "max_autonomy"
+    (target,) = policy.targets
+    assert (target.priority, target.allowed_actions) == (
+        "p1",
+        frozenset({"limit", "off"}),
+    )
+    assert setup_integration.options["outage_duration_p50_hours"] == 6.0
+
+
+async def test_outage_priorities_reject_p0_with_off(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from custom_components.alpha_ems_manager.ems.outage.store import OutageConfigStore
+
+    await _store_one_target(hass, setup_integration.entry_id)
+    result = await _priorities_form(
+        hass,
+        setup_integration.entry_id,
+        {
+            **_PRIORITIES_FORM,
+            "outage_target": "device:dev1",
+            "outage_target_priority": "p0",
+            "outage_target_actions": ["off"],
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "invalid_outage_policy"}
+    policy = await OutageConfigStore(hass, setup_integration.entry_id).async_load()
+    assert policy.targets[0].priority == "p2"
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("outage_phase_limit_kw", 0),
+        ("outage_phase_limit_kw", 100),
+        ("outage_voltage_threshold_v", 400),
+        ("outage_duration_p50_hours", -1),
+        ("outage_min_dwell_minutes", 0),
+        ("outage_duration_p90_hours", 2),  # below the default P50 of 4 h
+    ],
+)
+async def test_outage_priorities_assumptions_are_range_validated(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, key: str, value: float
+) -> None:
+    result = await _priorities_form(
+        hass, setup_integration.entry_id, {**_PRIORITIES_FORM, key: value}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {key: "invalid_outage_assumption"}
+
+
+async def test_outage_protected_categories_can_grow_but_never_shrink(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from custom_components.alpha_ems_manager.ems.outage.const import (
+        OUTAGE_PROTECTED_BASE,
+    )
+
+    result = await _priorities_form(
+        hass,
+        setup_integration.entry_id,
+        {**_PRIORITIES_FORM, "outage_protected_extra": ["water", "pets"]},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["outage_protected_extra"] == ["water", "pets"]
+
+    # Re-open: stored extras and every base category are the form default.
+    form = await _priorities_form(hass, setup_integration.entry_id)
+    default = next(
+        m.default()
+        for m in form["data_schema"].schema
+        if str(m) == "outage_protected_extra"
+    )
+    assert set(default) == {*OUTAGE_PROTECTED_BASE, "water", "pets"}
+
+    # Submitting an empty list cannot remove anything.
+    result = await hass.config_entries.options.async_configure(
+        form["flow_id"], {**_PRIORITIES_FORM, "outage_protected_extra": []}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["outage_protected_extra"] == ["water", "pets"]
+
+
+def _schema_defaults(result: dict[str, Any]) -> dict[str, Any]:
+    return {
+        str(m): m.default()
+        for m in result["data_schema"].schema
+        if m.default is not vol.UNDEFINED
+    }
+
+
+async def _outage_submit(
+    hass: HomeAssistant, entry_id: str, data: dict[str, Any]
+) -> dict[str, Any]:
+    result = await _outage_form(hass, entry_id)
+    return await hass.config_entries.options.async_configure(result["flow_id"], data)
+
+
+def _with_shadow_export(entry: MockConfigEntry) -> None:
+    from custom_components.alpha_ems_manager.ems.outage.state import (
+        OutageStateMachine,
+    )
+    from custom_components.alpha_ems_manager.ems_runtime.outage_shadow import (
+        OutageShadow,
+    )
+
+    shadow = OutageShadow(OutageStateMachine())
+    shadow.summary.cycles = 1
+    entry.runtime_data.outage_shadow = shadow
+
+
+async def test_auto_control_defaults_to_off_and_unapproved(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await _outage_form(hass, setup_integration.entry_id)
+    defaults = _schema_defaults(result)
+    assert defaults["outage_automatic_control"] is False
+    assert defaults["outage_private_simulation_approved"] is False
+    assert not setup_integration.options.get("outage_automatic_control", False)
+
+
+@pytest.mark.parametrize(
+    ("export", "approved"), [(False, False), (True, False), (False, True)]
+)
+async def test_auto_control_is_rejected_while_the_gate_is_closed(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    export: bool,
+    approved: bool,
+) -> None:
+    if export:
+        _with_shadow_export(setup_integration)
+    result = await _outage_submit(
+        hass,
+        setup_integration.entry_id,
+        {
+            "outage_automatic_control": True,
+            "outage_private_simulation_approved": approved,
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"outage_automatic_control": "auto_control_gate_closed"}
+    assert not setup_integration.options.get("outage_automatic_control", False)
+
+
+async def test_auto_control_can_be_enabled_with_evidence_and_approval(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from custom_components.alpha_ems_manager.ems_store import OutageApprovalStore
+
+    _with_shadow_export(setup_integration)
+    result = await _outage_submit(
+        hass,
+        setup_integration.entry_id,
+        {
+            "outage_automatic_control": True,
+            "outage_private_simulation_approved": True,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["outage_automatic_control"] is True
+    stored = await OutageApprovalStore(hass, setup_integration.entry_id).async_load()
+    assert stored["simulation_approved"] is True
+    assert isinstance(stored["approved_at"], str)
+
+
+async def test_approval_flag_persists_and_can_be_cleared(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from custom_components.alpha_ems_manager.ems_store import OutageApprovalStore
+
+    def store() -> OutageApprovalStore:
+        # A fresh instance each time: a Store caches what it loaded.
+        return OutageApprovalStore(hass, setup_integration.entry_id)
+
+    result = await _outage_submit(
+        hass, setup_integration.entry_id, {"outage_private_simulation_approved": True}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert (await store().async_load())["simulation_approved"] is True
+    form = await _outage_form(hass, setup_integration.entry_id)
+    defaults = _schema_defaults(form)
+    assert defaults["outage_private_simulation_approved"] is True
+    hass.config_entries.options.async_abort(form["flow_id"])
+    result = await _outage_submit(
+        hass, setup_integration.entry_id, {"outage_private_simulation_approved": False}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert (await store().async_load()) == {
+        "simulation_approved": False,
+        "approved_at": None,
+        "shadow_forced": False,
+    }
+
+
+async def test_a_corrupt_approval_file_reads_as_not_approved(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from custom_components.alpha_ems_manager.ems_store import OutageApprovalStore
+
+    store = OutageApprovalStore(hass, setup_integration.entry_id)
+    await store.async_save({"simulation_approved": "yes"})
+    assert (await store.async_load())["simulation_approved"] is False

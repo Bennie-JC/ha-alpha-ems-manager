@@ -48,7 +48,14 @@ from .test_config_flow import battery_step, grid_step, start, submit, user_step
 
 COMPONENT_DIR = Path("custom_components/alpha_ems_manager")
 
-WRITE_MODULES = {"easee_write", "airco_write", "boiler_write", "alphaess_adapter"}
+WRITE_MODULES = {
+    "easee_write",
+    "ev_adapter",
+    "outage_write",
+    "airco_write",
+    "boiler_write",
+    "alphaess_adapter",
+}
 READ_ONLY_MODULES = {"solcast_source", "weather_source"}
 
 #: The only services a default install may call: forecast reads.

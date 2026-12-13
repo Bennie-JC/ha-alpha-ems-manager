@@ -159,3 +159,97 @@ def test_short_horizons_round_without_raising(n: int) -> None:
     out, reasons = round_to_hold(plan, CAP, _problem(n))
     assert len(out.steps) == n
     assert list(reasons) == list(range(n))
+
+
+# --- charge campaign minimum (invented prices) ---------------------------------
+
+
+def _charge_problem(prices: list[float], wear: float = 0.0) -> Problem:
+    n = len(prices)
+    battery = BatterySpec(
+        capacity_kwh=10.0,
+        min_soc_frac=0.1,
+        max_soc_frac=0.95,
+        wear_eur_per_dc_kwh=wear,
+    )
+    return Problem(
+        steps=n,
+        step_h=DT,
+        import_price=prices,
+        export_price=[min(p, EXPORT) for p in prices],
+        load_kwh=[LOAD] * n,
+        pv_kwh=[0.0] * n,
+        battery=battery,
+        inverter=INV,
+        soc0_kwh=5.0,
+    )
+
+
+def _charge_plan(charges: list[float]) -> PlanResult:
+    return _plan([_step(i, imp=LOAD + c, charge=c) for i, c in enumerate(charges)])
+
+
+def test_small_flat_price_charge_block_is_held() -> None:
+    plan = _charge_plan([0.0, 0.2, 0.2, 0.0, 0.0, 0.0])
+    out, reasons = round_to_hold(
+        plan, CAP, _charge_problem([0.20] * 6), min_campaign_kwh=1.0
+    )
+    assert reasons == {1: BELOW_MINIMUM, 2: BELOW_MINIMUM}
+    assert all(s.charge_ac_kwh == 0.0 for s in out.steps)
+
+
+def test_block_at_the_minimum_is_kept() -> None:
+    plan = _charge_plan([0.5, 0.5, 0.0, 0.0])
+    out, reasons = round_to_hold(
+        plan, CAP, _charge_problem([0.20] * 4), min_campaign_kwh=1.0
+    )
+    assert reasons == {} and out is plan
+
+
+def test_wide_spread_small_block_is_still_charged() -> None:
+    plan = _charge_plan([0.2, 0.2, 0.0, 0.0])
+    prices = [0.05, 0.05, 0.30, 0.60]
+    out, reasons = round_to_hold(
+        plan, CAP, _charge_problem(prices), min_campaign_kwh=1.0
+    )
+    assert reasons == {} and out is plan
+
+
+def test_spread_eaten_by_wear_and_losses_is_held() -> None:
+    plan = _charge_plan([0.2, 0.2, 0.0, 0.0])
+    prices = [0.20, 0.20, 0.22, 0.22]
+    _, reasons = round_to_hold(
+        plan, CAP, _charge_problem(prices, wear=0.02), min_campaign_kwh=1.0
+    )
+    assert set(reasons) == {0, 1}
+
+
+def test_ongoing_block_just_below_the_minimum_is_kept_by_hysteresis() -> None:
+    plan = _charge_plan([0.0, 0.4, 0.4, 0.0, 0.0])  # 0.8 kWh, minimum 1.0
+    problem = _charge_problem([0.20] * 5)
+    kw = {"min_campaign_kwh": 1.0, "hysteresis_kwh": 0.25}
+    _, fresh = round_to_hold(plan, CAP, problem, **kw)
+    assert set(fresh) == {1, 2}
+    out, ongoing = round_to_hold(plan, CAP, problem, previous_charging={1}, **kw)
+    assert ongoing == {} and out is plan
+
+
+def test_ongoing_block_far_below_the_minimum_is_still_held() -> None:
+    plan = _charge_plan([0.0, 0.2, 0.0, 0.0])
+    _, reasons = round_to_hold(
+        plan,
+        CAP,
+        _charge_problem([0.20] * 4),
+        min_campaign_kwh=1.0,
+        hysteresis_kwh=0.25,
+        previous_charging={1},
+    )
+    assert set(reasons) == {1}
+
+
+def test_separate_runs_are_judged_separately() -> None:
+    plan = _charge_plan([0.6, 0.6, 0.0, 0.2, 0.0])
+    _, reasons = round_to_hold(
+        plan, CAP, _charge_problem([0.20] * 5), min_campaign_kwh=1.0
+    )
+    assert set(reasons) == {3}

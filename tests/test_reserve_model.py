@@ -924,3 +924,38 @@ def test_no_interval_carries_both_a_demand_and_a_surplus(name: str) -> None:
         if demand.net_demand_kwh is None:
             continue
         assert demand.net_demand_kwh == 0.0 or demand.surplus_kwh == 0.0
+
+
+# -- an unreachable reserve never forces a purchase ---------------------------
+
+
+def test_a_reserve_of_two_and_a_half_packs_is_capped_where_it_feeds_a_decision() -> (
+    None
+):
+    """Issue 771: the figure stays honest, the decision inputs stay reachable.
+
+    Call chain found: ``plan.build_reserve`` -> ``ReserveProjection`` ->
+    ``shortfall`` / ``bridge_kwh`` and the sensors. The LP never reads the
+    projection, so the reserve was informational; but the bridge and shortfall
+    would still have asked for energy the pack cannot hold.
+    """
+    limits = reference_limits()
+    ceiling = limits.energy_for_soc(limits.max_soc_percent)
+    projection = required(blocks((96, 0.25, 0.0), (96, 0.25, 0.0), (96, 0.25, 0.0)))
+    assert projection.required_now_dc_kwh > 2.5 * ceiling - 5.0
+    assert projection.reachable is False
+
+    state = build_state(
+        soc_percent=ceiling / limits.capacity_kwh * 100.0,
+        limits=limits,
+        reserve=static_reserve(FLOOR_PERCENT),
+    )
+    report = shortfall(projection, state)
+
+    assert projection.actionable_required_now_dc_kwh == pytest.approx(ceiling)
+    assert projection.bridge_kwh(ceiling) == pytest.approx(0.0)
+    assert projection.bridge_kwh(0.0) == pytest.approx(ceiling)
+    assert report["required_reserve_kwh"] > ceiling
+    assert report["required_reserve_reachable_kwh"] == pytest.approx(ceiling, abs=0.01)
+    assert report["reserve_shortfall_kwh"] == pytest.approx(0.0, abs=0.01)
+    assert report["reserve_met"] is True

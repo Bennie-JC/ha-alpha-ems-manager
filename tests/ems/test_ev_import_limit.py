@@ -1,0 +1,107 @@
+"""Optional grid import limit (max_import_kw) in the central LP."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+from custom_components.alpha_ems_manager.ems.assets.battery import BatterySpec
+from custom_components.alpha_ems_manager.ems.assets.load import LoadRow, LoadSpec
+from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
+from custom_components.alpha_ems_manager.ems.optimizer import (
+    Problem,
+    build_and_solve,
+    solve_plan,
+)
+from custom_components.alpha_ems_manager.ems.optimizer.model import SolveError
+
+N = 8
+DT = 0.25
+LIMIT_KW = 3.0
+
+
+class EvLoad:
+    """Synthetic EV: 0..11 kW per step, wants at least min_kwh in total."""
+
+    def __init__(self, min_kwh):
+        self.min_kwh = min_kwh
+        self.spec = LoadSpec(
+            "ev", steps=N, power_min_kw=0.0, power_max_kw=11.0, step_hours=DT
+        )
+
+    def variables(self, n):
+        return [f"p{t}" for t in range(n)]
+
+    def bounds(self, n):
+        return self.spec.power_bounds_kw()[:n]
+
+    def rows(self, n, offset):
+        cols = tuple(range(offset, offset + n))
+        return [LoadRow(cols, (DT,) * n, self.min_kwh, math.inf)]
+
+    def contribution_kwh(self, solution):
+        return [p * DT for p in solution]
+
+
+def _problem(loads=(), load_kwh=0.2, soc0=2.0, **kw) -> Problem:
+    return Problem(
+        steps=N,
+        step_h=DT,
+        import_price=[0.2] * N,
+        export_price=[0.05] * N,
+        load_kwh=[load_kwh] * N,
+        pv_kwh=[0.0] * N,
+        battery=BatterySpec(),
+        inverter=InverterSpec(max_ac_kw=10.0, curtail_supported=False),
+        soc0_kwh=soc0,
+        loads=loads,
+        **kw,
+    )
+
+
+def test_unset_limit_is_identical_to_before() -> None:
+    base = build_and_solve(_problem([EvLoad(4.0)]))
+    explicit = build_and_solve(_problem([EvLoad(4.0)], max_import_kw=None))
+    assert np.array_equal(base.import_kwh, explicit.import_kwh)
+    assert base.import_kwh.max() > LIMIT_KW * DT + 1e-6  # the EV would exceed it
+
+
+def test_limit_caps_import_per_step_with_ev() -> None:
+    sol = build_and_solve(_problem([EvLoad(4.0)], max_import_kw=LIMIT_KW))
+    assert sol.import_kwh.max() <= LIMIT_KW * DT + 1e-9
+    assert sol.import_kwh.sum() > 0.9  # the EV still charges, spread out
+
+
+@pytest.mark.parametrize("bad", [-1.0, float("nan"), float("inf"), float("-inf")])
+def test_invalid_limit_is_rejected(bad: float) -> None:
+    with pytest.raises(ValueError, match="max_import_kw"):
+        build_and_solve(_problem(max_import_kw=bad))
+
+
+def test_zero_limit_is_valid() -> None:
+    sol = build_and_solve(_problem(max_import_kw=0.0, load_kwh=0.0))
+    assert sol.import_kwh.max() <= 1e-9
+
+
+def test_unreachable_hard_ev_minimum_raises_solve_error() -> None:
+    """A hard minimum the cap cannot deliver is the caller's job to cap.
+
+    The solver reports it as SolveError (the existing caller fallback path).
+    """
+    with pytest.raises(SolveError):
+        solve_plan(_problem([EvLoad(50.0)], max_import_kw=LIMIT_KW))
+
+
+def test_house_load_above_cap_with_low_battery_raises_solve_error() -> None:
+    """Home load above the cap and a battery at its floor: balance cannot close."""
+    problem = _problem(load_kwh=2.0, soc0=1.0, max_import_kw=LIMIT_KW)
+    with pytest.raises(SolveError):
+        solve_plan(problem)
+
+
+def test_soft_ev_target_shows_shortfall_without_infeasibility() -> None:
+    """A load without a hard minimum just delivers less under the cap."""
+    sol = build_and_solve(_problem([EvLoad(0.0)], max_import_kw=0.5))
+    assert sol.import_kwh.max() <= 0.5 * DT + 1e-9

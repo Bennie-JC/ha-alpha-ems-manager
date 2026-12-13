@@ -8,6 +8,9 @@ matching translation fails here rather than showing a raw key to the user.
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
@@ -59,10 +62,57 @@ EXPECTED_CONFIG_FIELDS: dict[str, list[str]] = {
 }
 
 #: The options flow is a menu of three pages. All are checked, in order.
-EXPECTED_OPTIONS_MENU = ("sources", "battery", "control", "economics", "ev", "energy")
+EXPECTED_OPTIONS_MENU = (
+    "sources",
+    "battery",
+    "control",
+    "economics",
+    "ev",
+    "ev_vehicle",
+    "energy",
+    "emergency",
+    "outage",
+    "outage_priorities",
+)
 
 EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     "energy": ["energy_prefill_sources"],
+    "emergency": [
+        "emergency_reserve_enabled",
+        "emergency_has_backup",
+        "emergency_backup_max_kw",
+        "emergency_critical_load_kw",
+        "emergency_latitude",
+        "emergency_longitude",
+        "emergency_postcode",
+        "emergency_dso",
+        "emergency_knmi_api_key",
+        "emergency_calendar_entity",
+        "emergency_target_normal",
+        "emergency_target_winter",
+        "emergency_target_elevated",
+        "emergency_target_storm",
+        "emergency_target_announced",
+    ],
+    "outage": [
+        "outage_areas",
+        "outage_devices",
+        "outage_entities",
+        "outage_automatic_control",
+        "outage_private_simulation_approved",
+    ],
+    "outage_priorities": [
+        "outage_target",
+        "outage_target_priority",
+        "outage_target_actions",
+        "outage_balance_profile",
+        "outage_phase_limit_kw",
+        "outage_voltage_threshold_v",
+        "outage_duration_p50_hours",
+        "outage_duration_p90_hours",
+        "outage_min_dwell_minutes",
+        "outage_protected_extra",
+    ],
     "sources": [
         "house_load_entity",
         "daily_house_load_entity",
@@ -108,6 +158,8 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "control_execution_enabled",
         # Dry run: the send site logs the command list instead of writing.
         "dry_run",
+        # AlphaESS extended dispatch allowlist (default empty = mode 2 only).
+        "alphaess_extended_allowlist",
         # Who steers (planner choice), separate from the control mode.
         "steering",
         "horizon_extended_enabled",
@@ -150,8 +202,35 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "ev_control_enabled",
         "ev_charger_device",
         "ev_max_current_a",
+        "ev_soc_entity",
+        "ev_state_entity",
+        "ev_energy_added_entity",
+        "ev_label",
+        "ev_charge_switch_entity",
+        "ev_current_number_entity",
+        "ev_power_number_entity",
+        "ev_mode_select_entity",
         "boiler_control_enabled",
         "boiler_device",
+    ],
+    "ev_vehicle": [
+        "ev_battery_kwh",
+        "ev_min_soc",
+        "ev_target_soc",
+        "ev_charge_limit",
+        "ev_charge_efficiency",
+        "ev_phases",
+        "ev_departure_mon",
+        "ev_departure_tue",
+        "ev_departure_wed",
+        "ev_departure_thu",
+        "ev_departure_fri",
+        "ev_departure_sat",
+        "ev_departure_sun",
+        "ev_manual_kwh",
+        "ev_manual_km",
+        "ev_kwh_per_100km",
+        "ev_grid_import_limit_kw",
     ],
     "economics": [
         "minimum_trade_gain_eur",
@@ -192,6 +271,8 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "export_floor_eur_kwh",
         "feed_in_fee_eur_kwh",
         "energy_tax_table",
+        "tax_reduction_eur_year",
+        "tax_reduction_from",
         # Opt-in supplier selection (empty means off).
         "supplier_id",
         "contract_id",
@@ -221,6 +302,16 @@ OPTIONS_ERRORS = (
     "solcast_entry_required",
     "invalid_tax_table",
     "invalid_price_source_order",
+    "invalid_postcode",
+    "invalid_emergency_targets",
+    "auto_control_gate_closed",
+    "invalid_outage_selection",
+    "invalid_outage_policy",
+    "invalid_outage_assumption",
+    "ev_min_soc_above_target",
+    "ev_target_soc_above_limit",
+    "ev_consumption_required",
+    "ev_power_min_above_max",
 )
 
 ABORTS = ("solcast_not_configured",)
@@ -379,6 +470,33 @@ async def test_every_error_and_abort_is_translated(
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
+async def test_the_outage_dropdown_choices_are_translated(
+    hass: HomeAssistant, language: str
+) -> None:
+    """Every outage dropdown choice shows prose, not its internal value."""
+    from custom_components.alpha_ems_manager.ems.outage.const import (
+        OUTAGE_ACTIONS,
+        OUTAGE_BALANCE_PROFILES,
+        OUTAGE_PRIORITIES,
+        OUTAGE_PROTECTED_BASE,
+        OUTAGE_PROTECTED_OPTIONAL,
+    )
+
+    selectors = await bundle(hass, language, "selector")
+    expected = {
+        "outage_target_priority": OUTAGE_PRIORITIES,
+        "outage_target_actions": OUTAGE_ACTIONS,
+        "outage_balance_profile": OUTAGE_BALANCE_PROFILES,
+        "outage_protected_extra": (*OUTAGE_PROTECTED_BASE, *OUTAGE_PROTECTED_OPTIONAL),
+    }
+    for key, values in expected.items():
+        for value in values:
+            text = selectors.get(f"component.{DOMAIN}.selector.{key}.options.{value}")
+            assert text, f"{key}.{value} missing in {language}"
+            assert text != value
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
 async def test_the_sign_convention_options_are_translated(
     hass: HomeAssistant, language: str
 ) -> None:
@@ -473,3 +591,93 @@ async def test_dutch_is_actually_translated(hass: HomeAssistant) -> None:
     assert len(identical) < len(shared) * 0.2, (
         f"{len(identical)} of {len(shared)} Dutch strings are identical to English"
     )
+
+
+def test_weather_texts_are_not_stale() -> None:
+    """The weather entities are used: no 'not used yet' text may remain."""
+    for lang in ("en", "nl"):
+        raw = (
+            Path(__file__).parent.parent
+            / "custom_components/alpha_ems_manager/translations"
+            / f"{lang}.json"
+        ).read_text()
+        assert "Not used yet" not in raw
+        assert "Wordt nog niet gebruikt" not in raw
+        data = json.loads(raw)
+        text = data["issues"]["weather_degraded"]["description"]
+        assert "3 h" in text or "3 uur" in text
+        assert "12 h" in text or "12 uur" in text
+
+
+def test_plan_net_cost_text_states_sign_and_terminal_value_in_both_languages() -> None:
+    from custom_components.alpha_ems_manager.const import SENSOR_NG_PLAN_NET_COST
+    from custom_components.alpha_ems_manager.sensor import SENSORS
+
+    description = next(d for d in SENSORS if d.key == SENSOR_NG_PLAN_NET_COST)
+    assert description.translation_key == SENSOR_NG_PLAN_NET_COST
+    attrs = description.attributes_fn(None)
+    for lang, sign_word, excl_word in (
+        ("en", "net cost", "terminal value"),
+        ("nl", "netto kosten", "eindwaarde"),
+    ):
+        data = json.loads(
+            (
+                Path(__file__).parent.parent
+                / "custom_components/alpha_ems_manager/translations"
+                / f"{lang}.json"
+            ).read_text()
+        )
+        block = data["entity"]["sensor"][SENSOR_NG_PLAN_NET_COST]["state_attributes"]
+        assert sign_word in block["sign"]["state"][attrs["sign"]].lower()
+        assert excl_word in block["excludes"]["state"][attrs["excludes"]].lower()
+
+
+def _translations(lang: str) -> dict:
+    return json.loads(
+        (
+            Path(__file__).parent.parent
+            / "custom_components/alpha_ems_manager/translations"
+            / f"{lang}.json"
+        ).read_text()
+    )
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_outage_entities_have_a_name_in_every_language(lang: str) -> None:
+    """Every outage sensor translation_key has a non-empty name (en and nl)."""
+    from custom_components.alpha_ems_manager.ems.outage.const import (
+        OUTAGE_SENSOR_KEYS,
+    )
+    from custom_components.alpha_ems_manager.sensor import OUTAGE_SENSORS
+
+    described = {d.key: d for d in OUTAGE_SENSORS}
+    assert set(OUTAGE_SENSOR_KEYS) <= set(described)
+    sensors = _translations(lang)["entity"]["sensor"]
+    for key, description in described.items():
+        if key not in OUTAGE_SENSOR_KEYS and description.translation_key is None:
+            continue  # legacy entity with a fixed name, not translated
+        assert description.translation_key == key
+        assert sensors.get(key, {}).get("name", "").strip(), (lang, key)
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_every_service_has_texts_in_every_language(lang: str) -> None:
+    """Every service in services.yaml, the outage override included, is translated."""
+    import yaml
+
+    from custom_components.alpha_ems_manager.const import (
+        SERVICE_OUTAGE_PRIORITY_OVERRIDE,
+    )
+
+    root = Path(__file__).parent.parent / "custom_components/alpha_ems_manager"
+    services = yaml.safe_load((root / "services.yaml").read_text())
+    assert SERVICE_OUTAGE_PRIORITY_OVERRIDE in services
+    translated = _translations(lang)["services"]
+    for name, spec in services.items():
+        block = translated.get(name, {})
+        assert block.get("name", "").strip(), (lang, name)
+        assert block.get("description", "").strip(), (lang, name)
+        for field in (spec or {}).get("fields", {}):
+            text = block.get("fields", {}).get(field, {})
+            assert text.get("name", "").strip(), (lang, name, field)
+            assert text.get("description", "").strip(), (lang, name, field)

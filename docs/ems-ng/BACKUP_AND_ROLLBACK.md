@@ -59,22 +59,35 @@ the backup returns the entry to 2.1 anyway, which is the cleaner route.
 
 Beta.58 ignores the program-only `.ems` and `.ledger` files of the entry (`alpha_ems_manager.<entry_id>` plus that suffix), so they may stay or be deleted; if you go forward to the program build again, keeping them preserves its history.
 
+## beta.61
+
+Storage behaviour is unchanged in beta.61: the same files, the same backups and the same
+rollback steps as described for beta.60 below. beta.61 only changes sensors: it adds the
+expectation sensors and stops creating `learning_confidence` and `forecast_error_7_days`.
+
 ## Storage migration and rollback to beta.59 (beta.60)
 
 Generic guide; `<entry_id>` is the id of your config entry.
 
 ### What beta.60 does today
 
-Beta.60 still reads and writes the beta.59 storage layout. The storage
-migration code is present but passive:
+Beta.60 still reads and writes the beta.59 storage layout until a migration is
+verified. Setup starts the storage activation in a background task (setup does
+not wait for it) unless the marker is `rolled_back`, refused, complete or
+verified:
 
-- the step engine and the verification (`storage_migration.py`) are not called
-  by `async_setup_entry` or `async_remove_entry`;
+- the step engine and the verification (`storage_migration.py`) are run by that
+  task through `async_activate_storage`; an interrupted run resumes at the next
+  step and a `failed` marker is verified again;
+- `async_rollback_storage` sets the marker state to `rolled_back` and removes the
+  `verified` step. Every old and new file and every backup stays. The marker is
+  saved, so the rollback survives a restart and the old files stay the source;
 - the dual-write helper (`storage_dual_write.py`) is not called by anything and
   sits behind the internal constant `STORAGE_LAYOUT_COMPAT`, which is `False`;
-- no reader has switched to the new stores.
+- readers use the new stores only for a verified marker that is neither failed
+  nor rolled back.
 
-A half-done storage migration is never active in beta.60. Rolling back from
+A half-done or rolled-back storage migration is never active in beta.60. Rolling back from
 beta.60 to beta.59 is therefore safe: the old files are the ones beta.60 has been
 writing, and beta.59 reads them as they are. The normal backup and restore steps
 above still apply.
@@ -123,3 +136,5 @@ the migration is run, which beta.60 does not do.
 store and `.learned`). It is **not implemented in the removal path yet**:
 `async_remove_entry` does not call it, so removing an entry does not remove
 these keys. Until it is wired, delete such files by hand if they exist.
+
+See [STORAGE.md](../ems-beta60/STORAGE.md) for the stores, keys, migration steps and the reader switch.

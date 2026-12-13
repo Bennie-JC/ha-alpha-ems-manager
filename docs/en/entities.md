@@ -2,9 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **37 sensors, one binary sensor and one select** — 39 in total.
+**In one sentence:** Alpha EMS creates **50 sensors, one binary sensor, one select and one switch** — 53 in total, plus up to three optional expectation sensors.
 
-<!-- entity-count: 39 -->
+<!-- entity-count: 53 -->
 
 ## Why this matters
 
@@ -39,11 +39,13 @@ itself is not loaded.
 |---|---|---|
 | [Expected House Load Today](#expected-house-load-today) | kWh | forecast |
 | [Expected House Load Tomorrow](#expected-house-load-tomorrow) | kWh | forecast |
-| [Learning Confidence](#learning-confidence) | % | measured |
 | [Learning Days](#learning-days) | — | measured |
 | [Forecast Error Yesterday](#forecast-error-yesterday) | kWh | measured |
-| [Forecast Error 7 Days](#forecast-error-7-days) | % | measured |
+| [Campaign Starts Today](#campaign-starts-today) | — | execution |
 | [Battery Owner](#battery-owner) | — | execution |
+| [EV Charge Plan](#ev-sensors) | timestamp | plan |
+| [EV Expected SoC at Departure](#ev-sensors) | % | plan |
+| [EV Decision Reason](#ev-sensors) | — | plan |
 | [Planned Battery Power](#planned-battery-power) | kW | advisory |
 | [Usable Battery Energy](#usable-battery-energy) | kWh | measured |
 | [Dynamic Battery Reserve](#dynamic-battery-reserve) | kWh | advisory |
@@ -65,9 +67,10 @@ itself is not loaded.
 | [Problem](#problem-binary-sensor) | — | **binary sensor** |
 | Insight sensors (12, see [below](#insight-sensors)) | various | insight |
 | [Control Mode](#control-mode) | — | **control (writable)** |
+| [EV Charge Now](#ev-charge-now-switch) | — | **switch (writable)** |
 
-The overview lists 30 rows. The insight sensors count as one row but are twelve entities,
-which makes 40 sensors, one binary sensor and one select.
+The overview lists 34 rows. The insight sensors count as one row but are twelve entities,
+which makes 44 sensors, one binary sensor, one select and one switch.
 
 Deprecated: [Learning Days](#learning-days), [Forecast Error Yesterday](#forecast-error-yesterday)
 and *Throughput today* still exist. See the [migration table](#migration-and-replacement-table).
@@ -105,25 +108,11 @@ The same, for tomorrow.
 (whether weekdays and weekends are still pooled for lack of data), `windows_used_days`,
 `intervals_tomorrow`, `confidence_percent`.
 
-### Learning Confidence
-
-`sensor.alpha_ems_learning_confidence` — **%**
-
-How mature and trustworthy the learning model is, 0 to 100.
-
-It is *maturity* (how many days) multiplied by *quality* (how complete and stable).
-Because it is a product, ninety days of gappy data can never score highly.
-
-**Attributes:** `learned_days`, `maturity`, `coverage`, `recency`, `stability`,
-`balance`, `quality`, `measured_coverage`.
-
-**What is normal?** After 30 days maturity is around 63 % — it rises slowly by design.
-
 ### Learning Days
 
 `sensor.alpha_ems_learning_days` — count
 
-⚠️ **Deprecated.** Use [Learning Confidence](#learning-confidence) instead. The sensor stays for now and carries a `deprecated_use` attribute. See the [migration table](#migration-and-replacement-table).
+⚠️ **Deprecated.** Use `sensor.alpha_ems_load_forecast_error_trend` instead. The sensor stays for now and carries a `deprecated_use` attribute. See the [migration table](#migration-and-replacement-table).
 
 Calendar days with enough usable data. A day counts at 80 % coverage or better, and only
 when complete; today therefore never counts.
@@ -136,7 +125,7 @@ when complete; today therefore never counts.
 
 `sensor.alpha_ems_forecast_error_yesterday` — **kWh**
 
-⚠️ **Deprecated.** Use [Forecast Error 7 Days](#forecast-error-7-days) instead. The sensor stays for now and carries a `deprecated_use` attribute. See the [migration table](#migration-and-replacement-table).
+⚠️ **Deprecated.** Use `sensor.alpha_ems_forecast_reliability` instead. The sensor stays for now and carries a `deprecated_use` attribute. See the [migration table](#migration-and-replacement-table).
 
 The difference between forecast and measurement. **Positive means the forecast was higher
 than reality.**
@@ -148,19 +137,6 @@ than reality.**
 **When `unknown`?** When the day could not be compared. Zero is the value of a perfect
 forecast, not of a missing one.
 
-### Forecast Error 7 Days
-
-`sensor.alpha_ems_forecast_error_7_days` — **%**
-
-The rolling error over seven days: summed absolute error divided by summed actual
-consumption. "8 %" means the model was off by eight per cent of the energy it predicted.
-
-**This is deliberately not an accuracy score.** There is no `100 − error` anywhere,
-because that number goes negative on a bad week and invites comparison with unrelated
-systems.
-
-**Attributes:** `window_days` (7), `days_compared`, `intervals_compared`,
-`mae_kwh_per_interval`, `bias_kwh_per_interval`, `predicted_kwh`, `actual_kwh`.
 
 ---
 
@@ -172,6 +148,13 @@ systems.
 
 Who currently controls the battery: the integration, you, or another writer. See
 [Battery owner](../ems-ng/BATTERY_OWNER.md) for the kinds and the outcome mapping.
+
+### Campaign Starts Today
+
+`sensor.alpha_ems_campaign_starts_today` — count
+
+How many charge campaigns started today (local day), so pulsing is visible.
+Consecutive charging quarters count as one start; the counter resets at midnight.
 
 ### Planned Battery Power
 
@@ -356,6 +339,78 @@ allowed at all right now?". So `export` beside `inhibited` is not a contradictio
 
 ## Plan, prices and measured values
 
+### EV sensors
+
+These three sensors show what the EV plan does. They are unknown while EV planning is off.
+
+`sensor.alpha_ems_ev_charge_plan` — timestamp
+
+When the next planned charge block starts. **Attributes:** `next_start`, `next_kwh` (grid
+energy of that block) and `planned_total_kwh` (grid energy of the plan until departure).
+
+`sensor.alpha_ems_ev_expected_soc_at_departure` — **%**
+
+The state of charge the plan reaches at departure. It is unknown, not 0, when the car's
+SoC or the battery size is not known.
+
+`sensor.alpha_ems_ev_decision_reason` — enum
+
+Why the charger is on or off now: `charging`, `waiting`, `after_departure`,
+`not_connected`, `disabled`, `at_target`, `capped` or `input_problem`. The attribute
+`detail` carries the raw reason code.
+
+### Expectation sensors
+
+These sensors only read the central energy expectation of the plan; they compute nothing.
+Each state is the part of **today** that the plan still has to cover (from now to
+midnight), in kWh. The attribute `tomorrow_kwh` gives the same figure for tomorrow. They
+cover only the remaining plan of today, never the whole day: base + heating/cooling +
+boiler + EV is `expected_remaining_load`, not `expected_house_load_today`.
+
+**Single source.** Every expectation sensor reads one central expectation, built from the
+LP plan and the learned models. No sensor or dashboard card recomputes it.
+
+**Load-flow invariant.** `expected_house_load_today` (whole day) = `actual_load_so_far`
+(measured) + `expected_remaining_load` (plan from now to midnight).
+
+`sensor.alpha_ems_expected_base_load` — kWh
+
+The load that is not one of the planned flexible devices.
+
+`sensor.alpha_ems_expected_pv` — kWh
+
+The PV energy the plan expects to use.
+
+`sensor.alpha_ems_expected_heating_cooling`, `sensor.alpha_ems_expected_boiler` and
+`sensor.alpha_ems_expected_ev_need` — kWh
+
+Only created when airco/heat pump planning, boiler planning or an EV charger is set up.
+
+`sensor.alpha_ems_actual_load_so_far` — kWh
+
+The consumption measured so far today.
+
+`sensor.alpha_ems_expected_remaining_load` — kWh
+
+What the plan still expects from now to midnight; never negative.
+`sensor.alpha_ems_expected_house_load_today` equals `actual_load_so_far` plus
+`expected_remaining_load`.
+
+`sensor.alpha_ems_expected_net_import` and `sensor.alpha_ems_expected_net_export` — kWh
+
+The plan's net import or net export for the rest of today (never negative). Without PV they
+are unknown: no import or export is claimed.
+
+`sensor.alpha_ems_expected_energy_cost` — EUR
+
+The plan's expected cost for the rest of today (import times price minus export times
+price). Unknown without prices.
+
+`sensor.alpha_ems_forecast_reliability` — %
+
+100 minus the absolute 7-day bias (%) of the active load forecaster, from
+`forecast_error_trend_load`. Unknown with too little data.
+
 ### Plan sensors and plan_source
 
 `sensor.alpha_ems_minimum_soc_forecast` — timestamp
@@ -427,6 +482,18 @@ count.
 
 ---
 
+## EV charge-now switch
+
+`switch.alpha_ems_ev_charge_now` — turns on a manual "charge now"
+
+While on, the plan requires the EV target as early as it fits, or as much of it as is
+deliverable (reason `charge_now_partial`). The switch only changes the plan input: every
+write still passes the existing write gates, and charging stays blocked while the outage
+state is not `normal`. It turns itself off at the target SoC or when the cable is removed,
+and it is off after a restart (the state is kept in memory only).
+
+---
+
 ## Insight sensors
 
 Twelve sensors that explain what the EMS planner intends and what it earned. They read the
@@ -446,6 +513,7 @@ latest insight snapshot and are `unknown` until one exists; an unknown value is 
 | Start advice | `sensor.alpha_ems_start_advice` | timestamp | the advised start of a flexible load; attributes `end`, `cost_eur`, `saving_eur`; unavailable without advice |
 | Throughput today | `sensor.alpha_ems_throughput_today` | kWh | **deprecated**, see [Battery Throughput](#battery-throughput) |
 | Equivalent cycles today | `sensor.alpha_ems_equivalent_cycles_today` | cycles | throughput divided by usable capacity; a proxy, not a battery-health measure |
+| Forecast error trend (load, PV, COP) | `sensor.alpha_ems_load_forecast_error_trend`, `sensor.alpha_ems_pv_forecast_error_trend`, `sensor.alpha_ems_cop_forecast_error_trend` | kWh | 7-day MAE of the active forecaster; attributes hold 24 h / 7 d / 30 d MAE and bias, the weekly trend (max 12 weeks) and sample counts; unknown with too little data |
 
 The two net-return sensors carry the components as attributes: `import_saving_eur`,
 `export_gain_eur`, `wear_eur`, `soc_adjust_eur`, `total_eur`.
@@ -533,21 +601,44 @@ See [Control and safety](control-and-safety.md).
 
 ---
 
+## Emergency reserve (optional)
+
+These nine sensors exist only when the emergency reserve is switched on in the options. With it off they are not created and the count above does not change. A sensor is unavailable (never 0) until the first reserve decision exists. No postcode, coordinates or API key appears in any attribute.
+
+| Name | Entity | Unit | Attributes |
+|---|---|---|---|
+| Emergency reserve | `sensor.alpha_ems_emergency_reserve_percent` | % | — |
+| Emergency reserve energy | `sensor.alpha_ems_emergency_reserve_kwh` | kWh | — |
+| Emergency backup duration | `sensor.alpha_ems_emergency_backup_hours` | h | — |
+| Emergency reserve reason | `sensor.alpha_ems_emergency_reserve_reason` | text | level, reason_code, window_start, window_end |
+| Emergency weather warnings | `sensor.alpha_ems_emergency_weather_warnings` | count | warnings (phenomenon, level, valid_from, valid_to) |
+| Emergency grid interruptions | `sensor.alpha_ems_emergency_interruptions` | count | interruptions (start, end, planned, source) |
+| Emergency reserve next change | `sensor.alpha_ems_emergency_next_change` | timestamp | next_percent |
+| Emergency reserve cost | `sensor.alpha_ems_emergency_reserve_cost` | EUR | — |
+| Emergency sources healthy | `sensor.alpha_ems_emergency_sources` | count | sources (status, fetched_at, age_s, detail) |
+
+---
+
 ## Migration and replacement table
 
-**Nothing is removed yet.** Every entity on this page still exists. Deprecated entities
+**Only the entities marked *retired* are gone.** Every other entity on this page still exists. Deprecated entities
 get a repair notice and a `deprecated_use` attribute, and are removed in a later release.
 
 | Old entity | New place | History behaviour |
 |---|---|---|
-| `sensor.alpha_ems_learning_days` | `sensor.alpha_ems_learning_confidence` (attribute `learned_days`) | Same `unique_id`: history is kept until removal |
-| `sensor.alpha_ems_forecast_error_yesterday` | `sensor.alpha_ems_forecast_error_7_days` | Same `unique_id`: history is kept until removal |
+| `sensor.alpha_ems_learning_days` | `sensor.alpha_ems_load_forecast_error_trend` | Same `unique_id`: history is kept until removal |
+| `sensor.alpha_ems_forecast_error_yesterday` | `sensor.alpha_ems_forecast_reliability` | Same `unique_id`: history is kept until removal |
 | `sensor.alpha_ems_throughput_today` (ng_throughput_today) | `sensor.alpha_ems_battery_throughput` (not an energy sensor) | Same `unique_id`: history is kept until removal. The old sensor must not be used as an energy source |
+| `sensor.alpha_ems_learning_confidence` (retired) | `sensor.alpha_ems_load_forecast_error_trend` | **Removed.** The entity is no longer created. Its registry entry and history stay; a repair notice names the replacement while the entry exists |
+| `sensor.alpha_ems_forecast_error_7_days` (retired) | `sensor.alpha_ems_forecast_reliability` | **Removed.** The entity is no longer created. Its registry entry and history stay; a repair notice names the replacement while the entry exists |
 | Frank Quarter Prices price sensors | `sensor.alpha_ems_import_price` / `sensor.alpha_ems_export_price` | See [Migrating from Frank Quarter Prices](migration-frank-quarter-prices.md) |
 
 - An entity that keeps its `unique_id` keeps its history.
 - After a deprecated entity is removed, its long-term statistics stay in Home Assistant as
   orphans. Nothing deletes them.
+- **beta.61 migration.** The retired sensors above are replaced by the expectation sensors
+  (`expected_remaining_load`, `actual_load_so_far`, `forecast_reliability`). Update
+  dashboards and automations that used them; the repair notice names the replacement.
 - The new entities of this release (prices, mirrors, plan series, problem, throughput) are
   additions and replace nothing else.
 

@@ -31,6 +31,14 @@ Separately, a short check runs every minute and adjusts power *within* the quart
 are in. It recalculates nothing: it reads the target already frozen for that quarter and
 moves toward it.
 
+## One expectation, no recomputation
+
+The sensors and the dashboard read a single central expectation, built from the LP plan and
+the learned models. The whole-day house load is the measured part so far plus the plan's
+remaining part: `expected_house_load_today` = `actual_load_so_far` +
+`expected_remaining_load`. The component sensors (base, heating/cooling, boiler, EV) cover
+only that remaining plan. See [Sensors and entities](entities.md#expectation-sensors).
+
 ## Safety before money
 
 This is the most important rule, and it is absolute. Alpha EMS first compares whether a

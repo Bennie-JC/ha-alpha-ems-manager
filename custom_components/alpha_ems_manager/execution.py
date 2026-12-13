@@ -61,6 +61,7 @@ from .const import (
     ACTION_DISCHARGE,
     CAP_FORWARD,
     CAP_FROZEN,
+    CONTROL_LIVE_DISPATCH_INTENTS,
     ECONOMIC_BUCKET_KWH,
     ECONOMIC_FINGERPRINT_CHARS,
     EXECUTION_BASIS_ACCUMULATED,
@@ -3442,7 +3443,8 @@ def quarter_intent_for(
 
     * the action is chosen from the quarter's **frozen** intent and nothing else --
       ``net_export`` discharges, ``grid_charge`` charges, and every other intent
-      returns ``None`` rather than a guess. An intent carries a surface; an action
+      returns ``None`` rather than a guess (``pv_only_charge`` included: it has a stop
+      action but no command here). An intent carries a surface; an action
       carries only a direction, which is the distinction the beta.27 routing trap
       turned on;
     * it takes a :class:`CarriedQuarter` as its first positional argument, so
@@ -3463,6 +3465,10 @@ def quarter_intent_for(
     state of charge, and a **discharge** cutoff is a *lower* one. Handing a charge
     the discharge floor would write "stop at 21 %" to a pack already at 61 %.
     """
+    # The action map also names intents that only a stop reads (pv_only_charge), so
+    # a command is built for the live-dispatch intents alone.
+    if quarter.intent not in CONTROL_LIVE_DISPATCH_INTENTS:
+        return None
     action = EXECUTION_INTENT_ACTIONS.get(quarter.intent)
     if action not in (ACTION_CHARGE, ACTION_DISCHARGE):
         return None

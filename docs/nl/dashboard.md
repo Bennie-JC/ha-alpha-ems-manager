@@ -32,6 +32,18 @@ entities:
   - entity: sensor.<device>_fallback_reason
 ```
 
+## EV laden
+
+```yaml
+type: entities
+title: EV laden
+entities:
+  - entity: sensor.<device>_ev_charge_plan
+  - entity: sensor.<device>_ev_expected_soc_at_departure
+  - entity: sensor.<device>_ev_decision_reason
+  - entity: switch.<device>_ev_charge_now
+```
+
 ## Nettoresultaat
 
 ```yaml
@@ -89,6 +101,15 @@ zes weergaven: **Now**, **Plan**, **Financial**, **Learning**, **Diagnostics** e
 standaard entiteit-id's van de integratie (`sensor.alpha_ems_...`); heb je entiteiten
 hernoemd, vervang dan de id's. Een test controleert dat elk entiteit-id in het bestand in de
 integratie bestaat.
+
+### Verwachtingskaarten
+
+De weergave **Learning** toont de centrale verwachting zoals die is, zonder templaterekenwerk:
+totaal vandaag en morgen, tot nu gemeten, resterend, netto import en export, kosten, PV,
+betrouwbaarheid en de componenten (basis, verwarmen/koelen, boiler, EV). De kaarten voor
+verwarmen/koelen, boiler en EV zijn **optioneel**: die sensoren bestaan alleen als de
+apparatuur is ingesteld, dus haal de regels weg die je niet hebt. Totaal vandaag = tot nu
+gemeten + resterend; de componenten dekken alleen het resterende plan.
 
 ### Lijnconventie
 

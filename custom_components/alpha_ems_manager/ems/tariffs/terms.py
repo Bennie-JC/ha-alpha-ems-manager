@@ -15,6 +15,7 @@ from datetime import date
 from typing import Any
 
 from .registry import COMPONENT_KINDS, Component, Profile, Registry, profile_at
+from .rules import DUTCH_RULES, UNCONFIRMED, RuleSet, rules_for
 
 
 def _bool(raw: Any, name: str) -> bool:
@@ -114,6 +115,17 @@ class Resolution:
     needs_confirmation: bool
     reasons: tuple[str, ...]
 
+    @property
+    def feed_in_fee_fixed_month_eur(self) -> float:
+        """Confirmed fixed monthly feed-in fee (EUR); read-only, never per kWh."""
+        if self.profile is None:
+            return 0.0
+        return sum(
+            c.value
+            for c in self.profile.components
+            if c.confirmed and c.kind == "feed_in_fee_fixed_month"
+        )
+
 
 def _profile_version(
     registry: Registry, supplier_id: str, contract_id: str, version: int
@@ -179,3 +191,31 @@ def resolve(
         return Resolution(None, True, tuple(reasons))
     applied, extra = _apply(old, terms)
     return Resolution(applied, True, tuple(reasons + extra))
+
+
+def unconfirmed_kinds(profile: Profile | None) -> tuple[str, ...]:
+    """Kinds of the unconfirmed components of ``profile`` (sorted, no amounts)."""
+    if profile is None:
+        return ()
+    return tuple(sorted({c.kind for c in profile.components if not c.confirmed}))
+
+
+def uncertain_terms(
+    resolution: Resolution | None,
+    rule_set: RuleSet = DUTCH_RULES,
+    local_date: date | None = None,
+) -> tuple[str, ...]:
+    """Names of the price inputs that are not confirmed on ``local_date``.
+
+    Unconfirmed profile components (by kind) plus unconfirmed or unknown rule
+    values (energy tax, tax reduction) of the year of ``local_date``. Names
+    only, never amounts; sorted and without duplicates.
+    """
+    names = set(unconfirmed_kinds(resolution.profile if resolution else None))
+    if local_date is not None:
+        year = rules_for(local_date, rule_set)
+        for name in ("energy_tax_eur_kwh", "tax_reduction_eur_year"):
+            rv = getattr(year, name)
+            if rv.status == UNCONFIRMED or rv.value is None:
+                names.add(name)
+    return tuple(sorted(names))

@@ -79,3 +79,24 @@ def explain(
     if hurdle <= 0:
         return "wear"
     return "trade_gain" if trade >= grid_charge_margin_eur_kwh else "grid_charge_margin"
+
+
+def charge_gain_per_ac_kwh(
+    charge_price: float,
+    discharge_price: float,
+    eta_charge: float,
+    eta_discharge: float,
+    wear_eur_per_dc_kwh: float,
+) -> float:
+    """Net EUR per AC kWh charged now and discharged at ``discharge_price``.
+
+    The spread after round-trip efficiency and wear; positive means the charge
+    pays for itself. Used to let a small charge block through when it does.
+    """
+    if not (0 < eta_charge <= 1 and 0 < eta_discharge <= 1):
+        raise ValueError("efficiencies must lie in (0, 1]")
+    return (
+        discharge_price * eta_charge * eta_discharge
+        - charge_price
+        - max(0.0, wear_eur_per_dc_kwh) * eta_charge
+    )

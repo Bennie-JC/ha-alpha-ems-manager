@@ -641,3 +641,139 @@ def test_dry_run_is_off_by_default() -> None:
 
     assert DEFAULT_DRY_RUN is False
     assert coord_mod.SourceConfig.__dataclass_fields__["dry_run"].default is False
+
+
+def test_dispatch_mode_map_covers_exactly_the_documented_modes() -> None:
+    from custom_components.alpha_ems_manager.alphaess_device import (
+        DISPATCH_MODE_MAP,
+        DISPATCH_STATUS_PARTLY_CONFIRMED,
+        DISPATCH_STATUS_UNCONFIRMED,
+    )
+
+    assert set(DISPATCH_MODE_MAP) == {1, 2, 3, 4, 5, 6, 7, 19}
+    for mode, info in DISPATCH_MODE_MAP.items():
+        assert info.mode == mode
+        assert info.status in {
+            DISPATCH_STATUS_PARTLY_CONFIRMED,
+            DISPATCH_STATUS_UNCONFIRMED,
+        }
+    partly = {
+        m
+        for m, i in DISPATCH_MODE_MAP.items()
+        if i.status == DISPATCH_STATUS_PARTLY_CONFIRMED
+    }
+    assert partly == {1, 2, 3}
+    for mode, label in DISPATCH_MODE_LABELS.items():
+        assert DISPATCH_MODE_MAP[mode].label == label
+
+
+def test_dispatch_mode_map_changes_no_behaviour() -> None:
+    from custom_components.alpha_ems_manager.const import (
+        CONTROL_CUTOFF_PERCENT_PER_BIT,
+    )
+
+    assert frozenset({2}) == CONTROL_EXECUTABLE_DISPATCH_MODES
+    assert set(DISPATCH_MODE_LABELS) == {2, 6, 7}
+    assert CONTROL_CUTOFF_PERCENT_PER_BIT == 0.392
+
+
+# --- the extended dispatch gate (default off) --------------------------------
+
+
+def _gate_snapshot(**over):
+    from custom_components.alpha_ems_manager.alphaess_adapter import DeviceSnapshot
+
+    base = {
+        "dispatch_active": False,
+        "dispatch_start": None,
+        "dispatch_mode": None,
+        "dispatch_power_w": None,
+        "dispatch_soc_percent": None,
+        "dispatch_time_s": None,
+        "active_modes": (),
+        "owner_marker": False,
+        "dispatch_enabled": False,
+        "dispatch_selected_mode": 2,
+        "dispatch_pv_enabled": True,
+        "inverter_model": "G3-T10",
+        "inverter_firmware": "1.2.3",
+    }
+    base.update(over)
+    return DeviceSnapshot(**base)
+
+
+@pytest.fixture
+def gate_released(monkeypatch):
+    from custom_components.alpha_ems_manager import alphaess_adapter
+
+    monkeypatch.setattr(alphaess_adapter, "ALPHAESS_EXTENDED_DISPATCH_AVAILABLE", True)
+
+
+_ALLOW = "G3-T10|1.2.3, other|9"
+
+
+def _gate(snapshot, allow=_ALLOW, last=True):
+    from custom_components.alpha_ems_manager.alphaess_adapter import (
+        extended_dispatch_gate,
+        parse_extended_allowlist,
+    )
+
+    return extended_dispatch_gate(snapshot, parse_extended_allowlist(allow), last)
+
+
+def test_gate_refuses_with_default_options_and_release_flag():
+    from custom_components.alpha_ems_manager.const import (
+        ALPHAESS_EXTENDED_DISPATCH_AVAILABLE,
+        DEFAULT_ALPHAESS_EXTENDED_ALLOWLIST,
+    )
+
+    assert ALPHAESS_EXTENDED_DISPATCH_AVAILABLE is False
+    assert DEFAULT_ALPHAESS_EXTENDED_ALLOWLIST == ""
+    result = _gate(_gate_snapshot(), allow=_ALLOW)
+    assert (result.open, result.reason) == (False, "release_flag_off")
+
+
+def test_gate_refuses_an_empty_allowlist(gate_released):
+    result = _gate(_gate_snapshot(), allow="")
+    assert (result.open, result.reason) == (False, "allowlist_empty")
+
+
+def test_gate_opens_for_an_allowlisted_readback_match(gate_released):
+    assert _gate(_gate_snapshot()).open is True
+
+
+@pytest.mark.parametrize(
+    ("over", "last", "reason"),
+    [
+        ({"inverter_model": "SMILE-T10"}, True, "model_firmware_not_allowlisted"),
+        ({"inverter_firmware": "9.9"}, True, "model_firmware_not_allowlisted"),
+        ({"inverter_firmware": None}, True, "firmware_unreadable"),
+        ({"inverter_model": None}, True, "model_unreadable"),
+        ({"dispatch_pv_enabled": None}, True, "helper_entity_missing"),
+        ({"dispatch_enabled": None}, True, "helper_entity_missing"),
+        ({"dispatch_selected_mode": None}, True, "helper_entity_missing"),
+        ({"owner_marker": None}, True, "helper_entity_missing"),
+        ({"dispatch_pv_enabled": False}, True, "pv_switch_readback_mismatch"),
+        ({}, None, "pv_switch_no_command"),
+    ],
+)
+def test_gate_refuses_unknown_or_unreadable(gate_released, over, last, reason):
+    result = _gate(_gate_snapshot(**over), last=last)
+    assert (result.open, result.reason) == (False, reason)
+
+
+def test_gate_refuses_without_a_snapshot(gate_released):
+    assert _gate(None).reason == "snapshot_unavailable"
+
+
+def test_the_snapshot_dict_carries_model_and_firmware():
+    out = _gate_snapshot().as_dict()
+    assert out["inverter_model"] == "G3-T10"
+    assert out["inverter_firmware"] == "1.2.3"
+
+
+def test_the_coordinator_reads_the_option_and_keeps_eight_snapshot_reads():
+    src = inspect.getsource(coord_mod)
+    assert src.count("read_snapshot(self.hass, options=self._schedule_options)") == 8
+    cfg = coord_mod.SourceConfig
+    assert cfg.__dataclass_fields__["alphaess_extended_allowlist"].default == ""

@@ -35,6 +35,7 @@ STORE_MODULES = {
     "ems_flow_store.py",
     "ems_price_store.py",
     "registry_source.py",
+    "store.py",
     "ems_quarter_store.py",
     "ems_runtime_store.py",
     "storage_migration.py",
@@ -154,6 +155,11 @@ def test_every_site_is_listed_and_every_entry_has_a_site():
     assert not stale, f"checklist entries without a site: {sorted(stale)}"
 
 
+CALENDAR_QUERY = (
+    "ems/emergency_reserve/sources/calendar.py::CalendarSource._fetch::async_call"
+)
+
+
 def test_ems_and_runner_have_no_service_sites():
     sites, _ = scan(PACKAGE)
     offenders = [
@@ -161,7 +167,8 @@ def test_ems_and_runner_have_no_service_sites():
         for i, c in sites
         if c == "service" and (i.startswith("ems/") or i.startswith("ems_runner.py"))
     ]
-    assert offenders == []
+    # The one allowed exception: a read-only calendar.get_events query.
+    assert offenders == [CALENDAR_QUERY]
 
 
 def test_only_the_adapter_solcast_and_easee_call_services():
@@ -171,9 +178,12 @@ def test_only_the_adapter_solcast_and_easee_call_services():
         "alphaess_adapter.py",
         "solcast_source.py",
         "easee_write.py",
+        "ev_adapter.py",
         "boiler_write.py",
         "airco_write.py",
+        "outage_write.py",
         "weather_source.py",
+        "ems/emergency_reserve/sources/calendar.py",
     }
 
 

@@ -286,3 +286,34 @@ def load_bundled(path: Path | None = None) -> Registry:
     """Load the registry file shipped inside the package (blocking file read)."""
     target = BUNDLED_PATH if path is None else path
     return load_registry(json.loads(target.read_text(encoding="utf-8")))
+
+
+@dataclass(frozen=True, slots=True)
+class RegistryState:
+    """Which registry is in use; ``reason`` is a short code, never file content."""
+
+    source: str  # "override" | "bundled" | "none"
+    reason: str | None = None
+
+
+def load_effective(override_path: Path | None) -> tuple[Registry, RegistryState]:
+    """Load the override when it passes the strict validation, else the bundled file.
+
+    Blocking file read: call it in the executor. A missing, unreadable, malformed
+    or schema-invalid override falls back to the bundled registry with a reason
+    code. A failing bundled file propagates to the caller.
+    """
+    reason: str | None = None
+    if override_path is not None:
+        try:
+            return (
+                load_bundled(override_path),
+                RegistryState(source="override"),
+            )
+        except FileNotFoundError:
+            reason = "override_missing"
+        except OSError:
+            reason = "override_unreadable"
+        except ValueError:  # includes JSONDecodeError and UnicodeDecodeError
+            reason = "override_invalid"
+    return load_bundled(), RegistryState(source="bundled", reason=reason)

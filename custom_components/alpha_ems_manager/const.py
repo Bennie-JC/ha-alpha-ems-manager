@@ -20,7 +20,7 @@ DEFAULT_INSTANCE_NAME: Final = "Alpha EMS"
 # ``select`` joins ``sensor`` in Phase 4. It is the integration's first
 # writable entity, and it writes only to this integration's own runtime
 # state -- never to a battery.
-PLATFORMS: Final = ["sensor", "select", "binary_sensor"]
+PLATFORMS: Final = ["sensor", "select", "binary_sensor", "switch"]
 
 # --- Learning resolution ------------------------------------------------------
 
@@ -228,6 +228,9 @@ EMS_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ems"
 STORAGE_VERSION_EMS: Final = 1
 EMS_STORE_SAVE_DELAY: Final = 30
 EV_WRITE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ev_write"
+BOILER_WRITE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.boiler_write"
+AIRCO_WRITE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.airco_write"
+OUTAGE_APPROVAL_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.outage_approval"
 EMS_STORE_DATA_KEY: Final = f"{DOMAIN}_ems_store"
 
 #: Own file for the weekly shadow ledger (never shares a key with the EMS store).
@@ -761,6 +764,14 @@ DEFAULT_FEED_IN_FEE_EUR_KWH: Final = 0.0
 CONF_ENERGY_TAX_TABLE: Final = "energy_tax_table"
 DEFAULT_ENERGY_TAX_TABLE: Final = ""
 DEFAULT_TARIFF_RULES_FROM: Final = ""
+#: Optional user tax reduction (heffingskorting, EUR per year) and the ISO date
+#: from which it applies (whole calendar year of that date and later years).
+#: Both are text and stay ``""`` when empty, never None or 0; empty means the
+#: bundled rules value applies. Only the contract comparison reads them.
+CONF_TAX_REDUCTION_EUR_YEAR: Final = "tax_reduction_eur_year"
+CONF_TAX_REDUCTION_FROM: Final = "tax_reduction_from"
+DEFAULT_TAX_REDUCTION_EUR_YEAR: Final = ""
+DEFAULT_TAX_REDUCTION_FROM: Final = ""
 #: Opt-in supplier selection (economics page). Empty means off; nothing is
 #: stored until a supplier is chosen. ``CONF_USER_TERMS`` holds a ``UserTerms``
 #: dict with the user's confirmations and corrections.
@@ -913,6 +924,17 @@ BATTERY_MAX_SOC_PERCENT: Final = 100.0
 #: rather than producing a confidently wrong plan.
 MIN_BATTERY_CAPACITY_KWH: Final = 0.1
 MAX_BATTERY_CAPACITY_KWH: Final = 200.0
+
+#: Smallest grid-charge campaign (consecutive charging quarters, AC kWh) the
+#: plan keeps. A shorter run is rounded to hold unless the price spread to a
+#: later quarter still covers round-trip losses and wear. A constant, not an
+#: option: nothing user-facing is wired to it.
+MIN_CHARGE_CAMPAIGN_KWH: Final = 1.0
+
+#: Hysteresis on that minimum, in AC kWh: a run that was already charging in
+#: the previous plan stays when it is at least ``MIN_CHARGE_CAMPAIGN_KWH`` minus
+#: this margin, so a marginal change does not stop an ongoing block.
+CHARGE_CAMPAIGN_HYSTERESIS_KWH: Final = 0.25
 
 #: Accepted range for a configured charge or discharge power limit, in kW.
 MIN_BATTERY_POWER_KW: Final = 0.1
@@ -1269,6 +1291,16 @@ CONF_CONTROL_EXECUTION_ENABLED: Final = "control_execution_enabled"
 CONF_DRY_RUN: Final = "dry_run"
 DEFAULT_DRY_RUN: Final = False
 
+#: Release flag for the extended AlphaESS dispatch features (mode 1, PV switch,
+#: curtail). Shipped false: the gate in ``alphaess_adapter`` stays closed until a
+#: release flips this after a model and firmware was verified on real hardware.
+ALPHAESS_EXTENDED_DISPATCH_AVAILABLE: Final = False
+
+#: Allowlist for the extended dispatch gate: comma-separated ``model|firmware``
+#: entries, matched exactly (case-insensitive). Empty allows nothing.
+CONF_ALPHAESS_EXTENDED_ALLOWLIST: Final = "alphaess_extended_allowlist"
+DEFAULT_ALPHAESS_EXTENDED_ALLOWLIST: Final = ""
+
 #: The Stage-B control horizon, in minutes. **Internal since beta.33.**
 #:
 #: It was a user setting through beta.32, shown as "Command duration" -- and it
@@ -1343,6 +1375,10 @@ CONTROL_CUTOFF_MAX_PERCENT: Final = 100
 #: the direction that would permit a marginally deeper discharge. One extra
 #: percent is added to compensate, which is provably sufficient because the
 #: worst-case truncation loss is smaller than one percent.
+#:
+#: **Scale uncertainty:** external sources give 0.4 %/bit (250 = 100 %), not
+#: 0.392. Not verified against the official PDF or the Open API; 0.392 is kept
+#: on purpose. See ``docs/ems-ng/ALPHAESS_DISPATCH.md``.
 CONTROL_CUTOFF_PERCENT_PER_BIT: Final = 0.392
 
 #: Decimal places a commanded power is reported and written with.
@@ -1358,6 +1394,23 @@ MAX_CONTROL_EVENTS_REPORTED: Final = 16
 #: anything faster would throttle a decision that has not changed. A command
 #: that *reduces* movement is exempt, since reducing can only reduce risk.
 CONTROL_COOLDOWN_SECONDS: Final = QUARTER_SECONDS
+
+#: Minimum number of plan steps (quarters) a battery dispatch state is held
+#: before the plan may change it. Counted in steps like ``min_dwell_steps`` of the
+#: EV check; a test pins ``CONTROL_MIN_DWELL_STEPS * QUARTER_SECONDS`` at or above
+#: ``CONTROL_COOLDOWN_SECONDS`` so the dwell is never shorter than the cooldown.
+CONTROL_MIN_DWELL_STEPS: Final = 2
+
+#: Battery dispatch state names used by the plan transition table. New states
+#: (for example PV-only charge or PV-off) are added here and in the table in
+#: ``ems/execution/translate.py``; the check itself does not change.
+BATTERY_STATE_HOLD: Final = "hold"
+BATTERY_STATE_CHARGE: Final = "charge"
+BATTERY_STATE_DISCHARGE: Final = "discharge"
+BATTERY_STATE_PV_ONLY_CHARGE: Final = "pv_only_charge"
+#: PV switch off (curtail): a mode-2 command with the PV switch off. A marker on the
+#: execution row, never an intent, and only while the extended gate is open.
+BATTERY_STATE_PV_OFF: Final = "pv_off"
 
 # --- Phase 4: why control was inhibited ---------------------------------------
 #
@@ -1599,6 +1652,17 @@ DOMAIN_SOLCAST: Final = "solcast_solar"
 
 SENSOR_EXPECTED_LOAD_TODAY: Final = "expected_house_load_today"
 SENSOR_EXPECTED_LOAD_TOMORROW: Final = "expected_house_load_tomorrow"
+SENSOR_EXPECTED_BASE: Final = "expected_base_load"
+SENSOR_EXPECTED_HEATING_COOLING: Final = "expected_heating_cooling"
+SENSOR_EXPECTED_BOILER: Final = "expected_boiler"
+SENSOR_EXPECTED_EV: Final = "expected_ev_need"
+SENSOR_EXPECTED_PV: Final = "expected_pv"
+SENSOR_ACTUAL_LOAD_SO_FAR: Final = "actual_load_so_far"
+SENSOR_EXPECTED_REMAINING_LOAD: Final = "expected_remaining_load"
+SENSOR_EXPECTED_NET_IMPORT: Final = "expected_net_import"
+SENSOR_EXPECTED_NET_EXPORT: Final = "expected_net_export"
+SENSOR_EXPECTED_ENERGY_COST: Final = "expected_energy_cost"
+SENSOR_FORECAST_RELIABILITY: Final = "forecast_reliability"
 SENSOR_LEARNING_CONFIDENCE: Final = "learning_confidence"
 SENSOR_LEARNING_DAYS: Final = "learning_days"
 
@@ -1619,6 +1683,8 @@ SENSOR_CONTROL_STATE: Final = "control_state"
 # the reduced trajectory, the per-band split, the binding-constraint tally, the
 # what-if comparison and the PV-blind projection -- is diagnostics-only.
 SENSOR_BATTERY_OWNER: Final = "battery_owner"
+#: Charge campaigns started today (#780), counted from the quarter ring.
+SENSOR_CAMPAIGN_STARTS_TODAY: Final = "campaign_starts_today"
 SENSOR_BATTERY_PLANNED_POWER: Final = "battery_planned_power"
 SENSOR_BATTERY_USABLE_ENERGY: Final = "battery_usable_energy"
 
@@ -2684,6 +2750,12 @@ SENSOR_NEXT_PLANNED_ACTION: Final = "next_planned_action"
 #: ``next_planned_action``. Unknown when the plan never reaches the floor.
 SENSOR_MINIMUM_SOC_FORECAST: Final = "minimum_soc_forecast"
 
+#: Entity keys of the EV dashboard sensors (#1007): next planned charge block,
+#: expected SoC at departure and why the charger is on or off.
+SENSOR_EV_CHARGE_PLAN: Final = "ev_charge_plan"
+SENSOR_EV_EXPECTED_SOC_AT_DEPARTURE: Final = "ev_expected_soc_at_departure"
+SENSOR_EV_DECISION_REASON: Final = "ev_decision_reason"
+
 #: Entity key. The per-quarter LP plan for charts (#530); its ``quarters``
 #: attribute is too large for the recorder and is excluded from it.
 SENSOR_LP_PLAN_SERIES: Final = "lp_plan_series"
@@ -2766,6 +2838,13 @@ NG_FALLBACK_REASON_OPTIONS: Final = (
     "stale_prices",
     "stale_pv_forecast",
     "modelled_prices_only",
+    "plan_missing",
+    "recovering",
+    "selector_error",
+    "steering_own",
+    "no_solver",
+    "runner_error",
+    "unknown_fallback",
 )
 
 #: Sanity cap on the age of the price data (minutes since the price source last
@@ -3184,14 +3263,18 @@ EV_ABSENCE_GRACE_REFRESHES: Final = 3
 #: delivered 1.3 kW of export against 0.9 kW of load. A contract that blurred them
 #: would command 1.3 kW and deliver 0.4.
 #:
-#: ``curtail_pv`` is deliberately absent. No actuator can decline production in
-#: this release, so offering it as an intent would advertise a capability that does
-#: not exist; a curtailment plan reports ``hold`` and says what it wanted in the
-#: economic reason instead.
+#: ``curtail_pv`` is deliberately not an intent. Curtailing is a marker on the
+#: execution row (``pv_off``: a mode-2 command with the PV switch off), usable only
+#: while the extended-dispatch gate is open. With the gate closed no actuator
+#: declines production, and a curtailment plan reports ``hold`` and says what it
+#: wanted in the economic reason instead.
 EXECUTION_INTENT_GRID_CHARGE: Final = "grid_charge"
 EXECUTION_INTENT_SERVE_LOAD: Final = "serve_load"
 EXECUTION_INTENT_NET_EXPORT: Final = "net_export"
 EXECUTION_INTENT_HOLD: Final = "hold"
+#: Charge from PV only (dispatch mode 1). Never part of the static intent sets:
+#: it is executable only while the extended-dispatch gate is open.
+EXECUTION_INTENT_PV_ONLY_CHARGE: Final = "pv_only_charge"
 
 #: Which battery action each Stage-B intent becomes, where one exists.
 #:
@@ -3232,6 +3315,11 @@ CONTROL_EXECUTABLE_ACTIONS_BY_INTENT: Final = {
 EXECUTION_INTENT_ACTIONS: Final = {
     EXECUTION_INTENT_GRID_CHARGE: ACTION_CHARGE,
     EXECUTION_INTENT_NET_EXPORT: ACTION_DISCHARGE,
+    # PV-only charge (mode 1) is a battery charge. Read by the stop path only: without
+    # this entry a record of that run has no action and the reset fails closed, so the
+    # cleanup that puts the PV switch back on would never be sent. Command building
+    # is keyed on CONTROL_LIVE_DISPATCH_INTENTS and does not admit this intent.
+    EXECUTION_INTENT_PV_ONLY_CHARGE: ACTION_CHARGE,
 }
 
 EXECUTION_INTENTS: Final = (
@@ -4056,12 +4144,26 @@ EXECUTION_STOP_CONFLICTING_FAMILY: Final = "conflicting_family_active"
 #: Refusals added by beta.25.
 CONTROL_REFUSE_DISPATCH_MODE: Final = "dispatch_mode_not_executable"
 CONTROL_REFUSE_DISPATCH_SIGN: Final = "dispatch_sign_not_executable"
+#: A PV-switch-off step while the extended gate is closed, or after the activation.
+CONTROL_REFUSE_PV_SWITCH: Final = "pv_switch_off_not_executable"
 CONTROL_REFUSE_CONFLICTING_FAMILY: Final = "conflicting_family_active"
 
 #: The Live execution envelope for the raw Dispatch surface, as a pair rather than
 #: two loose facts. beta.25 may command mode 2 with a **negative** power and
 #: nothing else; the sign is part of the barrier, not a downstream check.
 CONTROL_EXECUTABLE_DISPATCH_MODES: Final = frozenset({2})
+
+#: Modes that may be sent **only** while the extended-dispatch gate is open
+#: (``alphaess_adapter.extended_dispatch_gate``). Deliberately a separate set: the
+#: static executable set above must not change with the gate.
+CONTROL_GATED_DISPATCH_MODES: Final = frozenset({1})
+
+#: Permitted signed direction of the gate-conditional intents. Kept apart from
+#: :data:`CONTROL_EXECUTABLE_DISPATCH_SIGNS` so the static table stays what it was
+#: with the gate closed. Charging is negative on the Dispatch surface.
+CONTROL_GATED_DISPATCH_SIGNS: Final = {
+    EXECUTION_INTENT_PV_ONLY_CHARGE: -1,
+}
 
 #: The permitted signed direction **per admitted intent**, and the gate is keyed on
 #: the intent rather than on a single scalar for one reason: beta.27 executes two
@@ -5490,9 +5592,6 @@ POST_ARM_OBSERVE_SECONDS: Final = 10.0
 #: cover the gap between an arm landing and the next tick, not to observe a run.
 POST_ARM_OBSERVE_MAX_PASSES: Final = 12
 
-#: How many planned arms the Stage-A arm plan publishes. **beta.44.**
-MAX_ARM_PLAN_ENTRIES_PUBLISHED: Final = 24
-
 #: Why an arm measurement carries no figure. **beta.44.**
 #:
 #: ``unknown`` is never encoded as zero: zero means genuinely immediate, and these
@@ -5548,6 +5647,7 @@ OWNER_RETURN_MAX_ATTEMPTS: Final = 5
 SERVICE_TAKE_OVER: Final = "take_over"
 SERVICE_RELEASE: Final = "release"
 SERVICE_COMPARE_CONTRACTS: Final = "compare_contracts"
+SERVICE_OUTAGE_PRIORITY_OVERRIDE: Final = "outage_priority_override"
 ATTR_DURATION: Final = "duration"
 ATTR_ENTRY_ID: Final = "entry_id"
 
@@ -5585,3 +5685,51 @@ MAX_PRICE_RETENTION_DAYS: Final = 3650
 # off in this release: the new stores are passive and nothing calls the dual
 # write helper yet.
 STORAGE_LAYOUT_COMPAT: Final = False
+
+# --- Emergency reserve (shared constants; behaviour lives in ems/emergency_reserve)
+CONF_EMERGENCY_RESERVE_ENABLED: Final = "emergency_reserve_enabled"
+DEFAULT_EMERGENCY_RESERVE_ENABLED: Final = False
+CONF_EMERGENCY_HAS_BACKUP: Final = "emergency_has_backup"
+DEFAULT_EMERGENCY_HAS_BACKUP: Final = False
+CONF_EMERGENCY_BACKUP_MAX_KW: Final = "emergency_backup_max_kw"
+DEFAULT_EMERGENCY_BACKUP_MAX_KW: Final = None
+CONF_EMERGENCY_CRITICAL_LOAD_KW: Final = "emergency_critical_load_kw"
+DEFAULT_EMERGENCY_CRITICAL_LOAD_KW: Final = None
+# Latitude and longitude default to the Home Assistant home location.
+CONF_EMERGENCY_LATITUDE: Final = "emergency_latitude"
+CONF_EMERGENCY_LONGITUDE: Final = "emergency_longitude"
+# Optional four-digit postcode (PC4).
+CONF_EMERGENCY_POSTCODE: Final = "emergency_postcode"
+CONF_EMERGENCY_DSO: Final = "emergency_dso"
+EMERGENCY_DSO_CHOICES: Final = (
+    "none",
+    "liander",
+    "stedin",
+    "enexis",
+    "westland",
+    "coteq",
+    "rendo",
+    "other",
+)
+DEFAULT_EMERGENCY_DSO: Final = "none"
+CONF_EMERGENCY_KNMI_API_KEY: Final = "emergency_knmi_api_key"
+CONF_EMERGENCY_CALENDAR_ENTITY: Final = "emergency_calendar_entity"
+CONF_EMERGENCY_TARGET_NORMAL: Final = "emergency_target_normal"
+CONF_EMERGENCY_TARGET_WINTER: Final = "emergency_target_winter"
+CONF_EMERGENCY_TARGET_ELEVATED: Final = "emergency_target_elevated"
+CONF_EMERGENCY_TARGET_STORM: Final = "emergency_target_storm"
+CONF_EMERGENCY_TARGET_ANNOUNCED: Final = "emergency_target_announced"
+DEFAULT_EMERGENCY_TARGET_NORMAL: Final = 0.30
+DEFAULT_EMERGENCY_TARGET_WINTER: Final = 0.40
+DEFAULT_EMERGENCY_TARGET_ELEVATED: Final = 0.60
+DEFAULT_EMERGENCY_TARGET_STORM: Final = 0.80
+DEFAULT_EMERGENCY_TARGET_ANNOUNCED: Final = 1.00
+SENSOR_EMERGENCY_RESERVE_PERCENT: Final = "emergency_reserve_percent"
+SENSOR_EMERGENCY_RESERVE_KWH: Final = "emergency_reserve_kwh"
+SENSOR_EMERGENCY_BACKUP_HOURS: Final = "emergency_backup_hours"
+SENSOR_EMERGENCY_RESERVE_REASON: Final = "emergency_reserve_reason"
+SENSOR_EMERGENCY_WEATHER_WARNINGS: Final = "emergency_weather_warnings"
+SENSOR_EMERGENCY_INTERRUPTIONS: Final = "emergency_interruptions"
+SENSOR_EMERGENCY_NEXT_CHANGE: Final = "emergency_next_change"
+SENSOR_EMERGENCY_RESERVE_COST: Final = "emergency_reserve_cost"
+SENSOR_EMERGENCY_SOURCES: Final = "emergency_sources"

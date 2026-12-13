@@ -1007,7 +1007,10 @@ async def test_the_entity_count_and_the_economic_contract_are_untouched(
     # 28 -> 30 with the problem binary sensor (#554) and the battery throughput
     # sensor (#556).
     # 30 -> 27 with the retired battery recommendation and campaign sensors (#637).
-    assert len(CONTRACT) == 27
+    # 28 -> 31 with the three EV dashboard sensors (#1007).
+    # 31 -> 32 with the EV charge-now switch (#1009).
+    # 32 -> 30 with the two retired forecast-quality sensors (#1019).
+    assert len(CONTRACT) == 30
     assert "safety_limited" not in ECONOMIC_ATTRIBUTES
 
     economic = hass.states.get("sensor.alpha_ems_economic_action")
@@ -1171,7 +1174,7 @@ def test_the_clamp_reaches_no_activity_entry() -> None:
 
 
 def test_the_service_caller_set_did_not_grow() -> None:
-    """Six modules call a service, and none of them is the clamp."""
+    """Seven modules call a service, and none of them is the clamp."""
     import ast
     from pathlib import Path
 
@@ -1191,8 +1194,10 @@ def test_the_service_caller_set_did_not_grow() -> None:
         "alphaess_adapter",
         "solcast_source",
         "easee_write",
+        "ev_adapter",
         "boiler_write",
         "airco_write",
+        "outage_write",
         "weather_source",
     }
 

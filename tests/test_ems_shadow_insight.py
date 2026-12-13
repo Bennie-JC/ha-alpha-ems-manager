@@ -68,7 +68,9 @@ def test_run_sets_the_snapshot_from_the_plan_and_the_problem():
         import_price_now=STEP0_IMPORT,
         export_price_now=0.05,
         active_strategy="native",
-        fallback_reason=None,
+        # No live selector on this coordinator: a non-lp strategy always carries
+        # a published reason (#770), here the catch-all one.
+        fallback_reason="unknown_fallback",
         solve_time_ms=outcome.solve_ms,
         net_today_eur=None,
         net_month_eur=None,
@@ -77,7 +79,7 @@ def test_run_sets_the_snapshot_from_the_plan_and_the_problem():
     # No DP anywhere: until the selector chooses the LP, the native mode runs.
     assert snap.active_strategy == "native"
     assert snap.solve_time_ms == outcome.solve_ms
-    assert snap.fallback_reason is None
+    assert snap.fallback_reason == "unknown_fallback"
     assert snap.net_today_eur is None and snap.net_month_eur is None
     assert snap.plan_horizon_h is not None and snap.plan_horizon_h > 0
     # An existing insight sensor now has a state.

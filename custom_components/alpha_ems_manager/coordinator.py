@@ -43,12 +43,15 @@ from homeassistant.helpers.sun import get_astral_event_date
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
+from . import storage_reader as _storage_reader
 from .alphaess_adapter import (
     ControlActionNotPermitted,
     ControlExecutionUnavailable,
     async_execute,
     discover,
     dispatch_readback_compatible,
+    extended_dispatch_gate,
+    parse_extended_allowlist,
     read_snapshot,
 )
 from .alphaess_device import (
@@ -97,6 +100,7 @@ from .const import (
     AUTHORITY_BASIS_ADMITTED_PLAN,
     AUTHORITY_BASIS_CARRIED_RUN,
     AUTHORITY_BASIS_NONE,
+    BALANCE_REGIME_STEADY_STATE,
     BATTERY_MAX_SOC_PERCENT,
     BATTERY_OWNER_EXTERNAL,
     BATTERY_OWNER_MANUAL,
@@ -120,6 +124,7 @@ from .const import (
     CLAIM_SCHEMA_VERSION,
     CONF_ALLOW_BATTERY_EXPORT,
     CONF_ALLOW_GRID_CHARGING,
+    CONF_ALPHAESS_EXTENDED_ALLOWLIST,
     CONF_BATTERY_CAPACITY_KWH,
     CONF_BATTERY_INVESTMENT_DATE,
     CONF_BATTERY_INVESTMENT_EUR,
@@ -169,6 +174,8 @@ from .const import (
     CONF_STEERING,
     CONF_SUPPLIER_ID,
     CONF_TARIFF_RULES_FROM,
+    CONF_TAX_REDUCTION_EUR_YEAR,
+    CONF_TAX_REDUCTION_FROM,
     CONF_USE_PV_FORECAST,
     CONF_USER_TERMS,
     CONTROL_EXECUTION_AVAILABLE,
@@ -192,6 +199,7 @@ from .const import (
     CONTROL_TICK_ENERGY_HORIZON_SECONDS,
     DEFAULT_ALLOW_BATTERY_EXPORT,
     DEFAULT_ALLOW_GRID_CHARGING,
+    DEFAULT_ALPHAESS_EXTENDED_ALLOWLIST,
     DEFAULT_BATTERY_MIN_SOC_PERCENT,
     DEFAULT_BATTERY_POWER_SIGN,
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
@@ -440,14 +448,18 @@ from .economic_snapshot import (
     floor_reached_index,
     start_energy_at_index,
 )
+from .ems.emergency_reserve.runtime import physical_floor_percent
+from .ems.emergency_reserve.types import ReserveDecision
 from .ems.execution.external_writes import ExternalWriteTracker
 from .ems.forecast.battery_learn import BatteryEstimate
+from .ems.forecast.error_trend import ErrorTrend
 from .ems.forecast.load import (
     BiasCorrectedLoadForecaster,  # noqa: F401 (patched by tests)
 )
 from .ems.forecast.price_plausibility import price_plausibility
 from .ems.forecast.state import LearnedState
 from .ems.insight.snapshot import build_snapshot
+from .ems.outage.publisher import OutagePublisher, outage_detection_configured
 from .ems.prices.blocks import price_day_to_blocks
 from .ems.prices.quarters import market_day_quarters
 from .ems.tariffs import options_from_config, priced_intervals, prices_for_quarters
@@ -456,7 +468,6 @@ from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
 from .ems_insight_inputs import capture_day_prices
 from .ems_ledger_store import LedgerStore
 from .ems_plan_view import (
-    PLAN_SOURCE_DP,
     PLAN_SOURCE_LP,
     LpPlanView,
     iso_utc,
@@ -472,6 +483,7 @@ from .ems_runner import (
     RefreshView,
     ShadowRunner,
     ev_options,
+    observed_indoor_c,
     observed_outdoor_c,
 )
 from .ems_runner import _tariff_options as _runner_tariff_options
@@ -483,8 +495,12 @@ from .ems_runtime import (
     learn_battery,
     live_targets,
     persist_learned,
+    record_indoor,
+    record_issued_champion,
     record_outdoor,
     register_finalised_quarter,
+    register_refresh,
+    run_outage_shadow,
     run_shadow,
     schedule_battery_learning,
     schedule_weather_learning,
@@ -504,12 +520,18 @@ from .ems_runtime.prices import update_price_history
 from .ems_runtime.roles import (
     build_role_accumulators,
     pair_role_quarter,
+    read_role_w,
     role_entities,
     sample_roles,
 )
 from .ems_runtime.weather_notice import WeatherNotice
 from .ems_runtime.weather_refresh import WeatherState, start_weather_refresh
-from .ems_store import EmsLearnedStore, EvWriteStore
+from .ems_store import (
+    AircoWriteStore,
+    BoilerWriteStore,
+    EmsLearnedStore,
+    EvWriteStore,
+)
 from .energy_balance import (
     COHERENCE_UNKNOWN,
     OUTCOME_SKIPPED_INCOHERENT,
@@ -585,6 +607,7 @@ from .price_forecast import (
     build_price_forecast,
     build_price_snapshot,
     cross_check,
+    cross_check_import,
     unavailable_price_forecast,
 )
 from .pv_forecast import (
@@ -642,6 +665,7 @@ from .storage import (
     interval_start_utc,
     utc_midnight,
 )
+from .storage_dual_write import _RUNTIME_KEYS, dual_write_sealed_day
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -974,6 +998,8 @@ class SourceConfig:
     #: Tariff options for the shadow runner prices. Off (empty date, None) means
     #: the runner keeps the prices the price forecast finished.
     tariff_rules_from: str = ""
+    tax_reduction_eur_year: str = ""
+    tax_reduction_from: str = ""
     energy_tax_eur_kwh: float | None = None
     export_tax_refund_eur_kwh: float | None = None
     export_floor_eur_kwh: float | None = None
@@ -994,6 +1020,8 @@ class SourceConfig:
     price_retention_days: int = DEFAULT_PRICE_RETENTION_DAYS
     #: Log and count the command list at the send site instead of writing.
     dry_run: bool = DEFAULT_DRY_RUN
+    #: ``model|firmware`` entries the extended dispatch gate accepts; empty = none.
+    alphaess_extended_allowlist: str = DEFAULT_ALPHAESS_EXTENDED_ALLOWLIST
 
     @classmethod
     def from_entry(cls, entry: ConfigEntry) -> SourceConfig:
@@ -1092,6 +1120,8 @@ class SourceConfig:
             ),
             battery_investment_date=_optional_date(value(CONF_BATTERY_INVESTMENT_DATE)),
             tariff_rules_from=str(value(CONF_TARIFF_RULES_FROM) or ""),
+            tax_reduction_eur_year=str(value(CONF_TAX_REDUCTION_EUR_YEAR) or ""),
+            tax_reduction_from=str(value(CONF_TAX_REDUCTION_FROM) or ""),
             energy_tax_eur_kwh=_optional_number(value(CONF_ENERGY_TAX_EUR_KWH)),
             export_tax_refund_eur_kwh=_optional_number(
                 value(CONF_EXPORT_TAX_REFUND_EUR_KWH)
@@ -1116,6 +1146,13 @@ class SourceConfig:
             entsoe_token=str(value(CONF_ENTSOE_TOKEN) or "").strip(),
             price_retention_days=_retention_days(value(CONF_PRICE_RETENTION_DAYS)),
             dry_run=bool(value(CONF_DRY_RUN, DEFAULT_DRY_RUN)),
+            alphaess_extended_allowlist=str(
+                value(
+                    CONF_ALPHAESS_EXTENDED_ALLOWLIST,
+                    DEFAULT_ALPHAESS_EXTENDED_ALLOWLIST,
+                )
+                or ""
+            ),
         )
 
 
@@ -1629,7 +1666,6 @@ def plan_projection(
     payload: dict[str, Any] = dict.fromkeys(_PROJECTION_FIELDS)
     payload["projection_basis"] = PROJECTION_BASIS
     payload["projection_unavailable_reason"] = None
-    payload["plan_source"] = PLAN_SOURCE_DP
     if not intervals:
         payload["projection_unavailable_reason"] = PROJECTION_UNAVAILABLE_NO_PLAN
         return payload
@@ -1842,6 +1878,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_interval=None,
         )
         self.entry = entry
+        #: Emergency reserve decision; set by the wiring, ``None`` while off.
+        self.emergency_reserve: ReserveDecision | None = None
         #: The inverter time-schedule options. An options change reloads the entry,
         #: so building them here covers setup and every options update.
         self._schedule_options: dict[str, Any] = {
@@ -1929,10 +1967,24 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Learned EMS-NG state and its store; both are assigned at setup.
         self.ems_store: EmsLearnedStore | None = None
         self.ev_write_store: EvWriteStore | None = None
+        #: Manual EV "charge now" switch. Memory only: off after a restart.
+        self.ev_charge_now: bool = False
+        #: Owner approval of the outage simulation, loaded at setup.
+        self.outage_approval: dict[str, Any] = {"simulation_approved": False}
+        self.boiler_write_store: BoilerWriteStore | None = None
+        self.airco_write_store: AircoWriteStore | None = None
         self.ems_learned: LearnedState = LearnedState()
+        self.ems_cop_samples: tuple = ()
+        self.forecast_error_trend = ErrorTrend()
+        #: Migration marker document, loaded read-only at setup (None = none).
+        self.storage_marker: dict[str, Any] | None = None
         # Legacy baseline P50 per quarter start (UTC) as issued; lets a closed
         # quarter teach the EMS-NG load learner. Lost on restart, never guessed.
         self._ems_issued_load: dict[datetime, float] = {}
+        # Weather-driven (challenger) and bias-corrected (champion) load P50 per
+        # quarter start (UTC) as issued; they feed the daily challenger gate.
+        self._ems_issued_challenger: dict[datetime, float] = {}
+        self._ems_issued_champion: dict[datetime, float] = {}
         # The same for the legacy PV P50, teaching the PV correction.
         self._ems_issued_pv: dict[datetime, float] = {}
         #: Forecast quality per closed local day (``QualityReport`` objects),
@@ -1941,6 +1993,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._insight_day: date | None = None
         #: Picks the LP's targets when steering is ``ems_lp``; data only.
         self.ems_live = LiveSelector()
+        #: Outage detection state machine, built on the first configured update.
+        self._outage_publisher: OutagePublisher | None = None
         self.ems_shadow.non_steerable_source = self.ems_live
         self.ems_fallback_notices = FallbackNotices()
         self.weather: WeatherState = WeatherState()
@@ -1958,6 +2012,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Weekly shadow ledger and its store; assigned at setup.
         self.ledger: LedgerStore | None = None
         register_finalised_quarter(self.ems_hooks, feed_weekly_ledger)
+        register_refresh(self.ems_hooks, run_outage_shadow)
         #: The same, as remembered across a restart. Only the fields
         #: ``execution_revision`` compares, so a reboot does not announce every
         #: target it has been tracking for hours as brand new.
@@ -2144,9 +2199,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._arm_observe_unsub: Callable[[], None] | None = None
         #: How many bounded passes the current arm has left. beta.47.
         self._arm_observe_left: int = 0
-        #: How many physical arms the latest published plan asks for, and what each
-        #: buys. A finished dict, so no reference to a solve is retained. beta.44.
-        self._arm_plan: dict[str, Any] = {}
         #: Which solved run each published target came from, so the arm plan can
         #: price an arm against the idle counterfactual without publishing a
         #: horizon index. Rebuilt with the targets every refresh. beta.44.
@@ -3777,6 +3829,38 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return None
         delivered = self._run_battery_delivered_kwh(run.run_id)
         return max(0.0, float(target_kwh) - delivered)
+
+    def campaign_starts_today(self) -> int:
+        """Return how many charge campaigns started on the current local day. #780.
+
+        Read from ``_completed_quarters`` only: a start is a charge row that does
+        not continue the row before it, i.e. the previous row is not a charge row
+        or does not end where this one begins. Consecutive charging quarters are
+        therefore one start. The row before midnight still counts as "before", so
+        a campaign running across midnight is not counted again on the new day.
+        The open quarter is not counted until it is recorded.
+        """
+        today = dt_util.now().date()
+        starts = 0
+        previous: dict[str, Any] | None = None
+        for row in self._completed_quarters:
+            charging = row.get("intent") == EXECUTION_INTENT_GRID_CHARGE
+            if charging:
+                continues = (
+                    previous is not None
+                    and previous.get("intent") == EXECUTION_INTENT_GRID_CHARGE
+                    and previous.get("quarter_end") == row.get("quarter_start")
+                )
+                raw = row.get("quarter_start")
+                start = dt_util.parse_datetime(raw) if isinstance(raw, str) else None
+                if (
+                    not continues
+                    and start is not None
+                    and dt_util.as_local(start).date() == today
+                ):
+                    starts += 1
+            previous = row
+        return starts
 
     @callback
     def _battery_delivered_since(self, moment: datetime) -> float:
@@ -7947,7 +8031,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Close the finished quarter and refresh the derived values."""
         self._sample(dt_util.as_local(now))
         self._step_battery_owner(reading=False)
-        record_outdoor(self, now, observed_outdoor_c(self, entry_options(self)))
+        options = entry_options(self)
+        record_outdoor(self, now, observed_outdoor_c(self, options))
+        role_entities_now = getattr(self, "_role_entities", {})
+        airco_w = (
+            read_role_w(self.hass, role_entities_now["airco"])
+            if "airco" in role_entities_now
+            else None
+        )
+        record_indoor(
+            self,
+            now,
+            observed_indoor_c(self, options),
+            None if airco_w is None else airco_w / 1000,
+        )
         self.hass.async_create_task(self.async_request_refresh())
 
     @callback
@@ -8851,9 +8948,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # for the comparison to mean anything. Recorded in diagnostics only.
             return
 
-        # The persisted tally now counts eligible samples only, so the stored
-        # pass rate carries the same meaning as the in-memory one.
-        self.store.balance.record(sample.within_tolerance)
+        # The persisted tally counts eligible *steady-state* samples only: a
+        # sample taken right after a setpoint write or a large step says how the
+        # battery follows a command, not how well the identity closes, and must
+        # not drag the stored score (and so the forecast confidence) down. A run
+        # of transition samples therefore leaves the persisted score unchanged.
+        # The in-memory ``pass_rate`` above still counts every eligible sample.
+        if sample.regime == BALANCE_REGIME_STEADY_STATE:
+            self.store.balance.record(sample.within_tolerance)
 
         if sample.within_tolerance:
             self._log.clear(_BALANCE_LOG_MODERATE)
@@ -8932,6 +9034,25 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Raise one repair issue per fallback reason; delete after 3 LP cycles."""
         sync_fallback_issues(self, steering)
 
+    def _publish_outage(self, now: datetime) -> dict[str, Any] | None:
+        """Run outage detection on HA states; ``None`` when off or failing.
+
+        Reads no device and writes nothing. A failure is logged and never
+        reaches the coordinator update.
+        """
+        try:
+            options = entry_options(self)
+            if not outage_detection_configured(options):
+                self._outage_publisher = None
+                return None
+            publisher = getattr(self, "_outage_publisher", None)
+            if publisher is None:
+                publisher = self._outage_publisher = OutagePublisher(options)
+            return publisher.update(self.hass.states, now)
+        except Exception as err:
+            _LOGGER.warning("Outage detection failed (%s: %s)", type(err).__name__, err)
+            return None
+
     async def _async_update_data(self) -> dict[str, Any]:
         """Recompute forecasts and confidence from the learned history."""
         now = dt_util.now()
@@ -8975,7 +9096,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             baseline_today, measured_baseline, baseline_so_far, elapsed
         )
 
-        learned = self.store.learned_days(before=today)
+        learned = _storage_reader.learned_days(self, before=today)
         breakdown = compute_confidence(learned, today, self.store.balance.score)
 
         record = await self._async_record_forecast_evidence(
@@ -9107,6 +9228,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self._async_dispatch(control, now)
         try:
             self._ems_issued_load = issued_base_by_quarter(shadow_view, tz)
+            record_issued_champion(self, self._ems_issued_load, tz)
         except Exception as err:
             _LOGGER.warning(
                 "EMS issued load buffer not refreshed (%s: %s)", type(err).__name__, err
@@ -9126,8 +9248,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # describe facts the write boundary has only just settled; this re-renders
         # them into the same dict before it becomes ``self.data``.
         self._settle_execution_payload(control)
+        outage = self._publish_outage(now)
 
         return {
+            "outage": outage,
             "today": adapted,
             "today_baseline": baseline_today,
             "tomorrow": forecast_tomorrow,
@@ -9299,6 +9423,52 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     @callback
+    def _ended_run_record(self) -> dict[str, Any] | None:
+        """Return ``_last_ended`` with its quarter figures from the completed row.
+
+        The latest ``_completed_quarters`` row starting inside the ended run's
+        window supplies target, realized, remaining and the quarter window. When
+        that row has not been recorded yet, the run's own target stands and
+        nothing is recorded yet, so realized is 0.0 (``figures_source`` says so).
+        """
+        if self._last_ended is None:
+            return None
+        record = dict(self._last_ended)
+        try:
+            start = datetime.fromisoformat(record["window_start"])
+            end = datetime.fromisoformat(record["window_end"])
+        except (KeyError, TypeError, ValueError):
+            start = end = None
+        row = None
+        if start is not None and end is not None:
+            for candidate in reversed(self._completed_quarters):
+                try:
+                    row_start = datetime.fromisoformat(candidate["quarter_start"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if start <= row_start < end:
+                    row = candidate
+                    break
+        if row is None:
+            record["battery_realized_kwh"] = 0.0
+            record["remaining_battery_kwh"] = record["battery_target_kwh"]
+            record["figures_source"] = "pending_completed_quarters_row"
+            return record
+        target = float(row["planned_battery_kwh"])
+        realized = float(row["realized_battery_kwh"])
+        record.update(
+            {
+                "battery_target_kwh": round(target, 3),
+                "battery_realized_kwh": round(realized, 3),
+                "remaining_battery_kwh": round(max(0.0, target - realized), 3),
+                "window_start": row["quarter_start"],
+                "window_end": row["quarter_end"],
+                "figures_source": "completed_quarters",
+            }
+        )
+        return record
+
+    @callback
     def _remember_ended_run(
         self, reason: str, run: Any, plan: Any, now: datetime
     ) -> None:
@@ -9308,22 +9478,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         publication, a prepared state or an ordinary armed refresh -- so the record
         always describes a real lifecycle event rather than the latest refresh.
 
-        The progress figures are read for the *ended* run's own key, which is still
-        the accumulator's key at this moment, so they are its closing figures and
-        not the next run's opening ones.
+        The closing row may not have reached ``_completed_quarters`` yet (it is
+        recorded after the terminal), so the figures are resolved at publication.
         """
-        progress = self._execution_progress(run.run_id, plan)
-        realized = max(0.0, float(progress.realized_kwh))
-        target = float(run.target.battery_target_kwh)
+        # Lifecycle facts only. The quarter figures (realized, remaining, window)
+        # are not computed here: ``_ended_run_record`` takes them from the matching
+        # ``_completed_quarters`` row when it is published, so the two bookkeepings
+        # cannot disagree. The target is the run's own, a plan fact.
         self._last_ended = {
             "reason": reason,
             "run_id": run.run_id,
             "plan_id": run.plan_id,
             "intent": run.intent,
             "ended_at": now.isoformat(),
-            "battery_target_kwh": round(target, 3),
-            "battery_realized_kwh": round(realized, 3),
-            "remaining_battery_kwh": round(max(0.0, target - realized), 3),
+            "battery_target_kwh": round(float(run.target.battery_target_kwh), 3),
             "window_start": run.window_start.isoformat(),
             "window_end": run.window_end.isoformat(),
             # What the lifecycle machine observed, restated in one token.
@@ -9429,6 +9597,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return {
             "mode": CONTROL_MODE_OFF,
             "state": CONTROL_STATE_OFF,
+            "extended_dispatch_gate": self._extended_dispatch_gate_report(snapshot),
             "execution_available": CONTROL_EXECUTION_AVAILABLE,
             "execution_enabled": self.config.control_execution_enabled,
             "authorization": decision.as_dict(),
@@ -9455,6 +9624,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ),
             "execution_scope": _EXECUTION_SCOPE,
         }
+
+    def _extended_dispatch_gate_report(self, snapshot: Any) -> dict[str, Any]:
+        """The extended dispatch gate as reported in the control block.
+
+        Nothing commands the PV switch yet, so no last command is known and the
+        PV-switch feature refuses. The gate is reported, never acted on here.
+        """
+        gate = extended_dispatch_gate(
+            snapshot,
+            parse_extended_allowlist(self.config.alphaess_extended_allowlist),
+            None,
+        )
+        return {"open": gate.open, "reason": gate.reason}
 
     @callback
     def _owned_run_action(self) -> str | None:
@@ -10429,7 +10611,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "ended_reason": outcome.ended,
             # Truthful on the ending refresh only, which is why ``last_ended``
             # exists beside it.
-            "last_ended": self._last_ended,
+            "last_ended": self._ended_run_record(),
             "window_open": None if carried is None else carried.actionable_at(now),
             "rule": (
                 "a published target always opens one interval from now, so the run "
@@ -11106,6 +11288,32 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.hass.bus.async_fire(EVENT_CAMPAIGN_LIFECYCLE, {"kind": kind, **data})
 
     @callback
+    def _campaign_trade_result(
+        self, mark: dict[str, Any] | None, now: datetime
+    ) -> float | None:
+        """Return the money the campaign's quarters made, ``None`` if unknown.
+
+        Read from the net-return accumulator's per-quarter ledger between the
+        start of the campaign and its stop (else ``now``). Never a partial sum.
+        """
+        try:
+            started = (mark or {}).get("started_at")
+            if not started:
+                return None
+            start = datetime.fromisoformat(started)
+            stopped = (mark or {}).get("stopped_at")
+            end = datetime.fromisoformat(stopped) if stopped else now
+            if start.tzinfo is None or end.tzinfo is None:
+                return None
+            value = self.ems_shadow.net_return.trade_result_eur(
+                start, end, dt_util.get_default_time_zone()
+            )
+        except Exception:
+            _LOGGER.debug("Campaign trade result failed", exc_info=True)
+            return None
+        return None if value is None else round(value, 6)
+
+    @callback
     def _owner_fields(self, stop_reason: str | None) -> dict[str, Any]:
         """Return ``interruption`` and ``owner_state`` for a closing event.
 
@@ -11639,6 +11847,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             **self._owner_fields(
                 (mark.get("stop_reason") if mark else None) or completion_reason
             ),
+            "trade_result_eur": self._campaign_trade_result(mark, now),
         }
         # **The physical context travels with the result. beta.56.** The event is
         # what an automation and the Trading Log read; leaving these in the
@@ -11967,6 +12176,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "objective_measurable": measurable,
             "success_tolerance_kwh": mark.get("success_tolerance_kwh"),
             **self._recovered_owner_fields(mark),
+            "trade_result_eur": self._campaign_trade_result(mark, now),
         }
         self.store.note_lifecycle_closed(instance_id)
         self.store.campaign_lifecycle = None
@@ -12693,10 +12903,40 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 basis_version=REALIZED_BENEFIT_BASIS_VERSION,
             ):
                 sealed += 1
+                await self._dual_write_sealed(day, record)
         if sealed:
             self.store.schedule_save()
         self._last_seal_count = sealed
         return sealed
+
+    async def _dual_write_sealed(self, day: date, record: Any) -> None:
+        """Mirror one just-sealed day into the new layout while that is on.
+
+        Skipped when a store is not attached. Never raises into the refresh.
+        """
+        stores = (
+            getattr(self, "quarter_store", None),
+            getattr(self, "net_return_store", None),
+            getattr(self, "runtime_store", None),
+        )
+        if any(store is None for store in stores) or record.final_benefit is None:
+            return
+        quarter_store, flow_store, runtime_store = stores
+        try:
+            document = self.store.to_dict()
+            await dual_write_sealed_day(
+                day=day.isoformat(),
+                day_record=record.to_dict(),
+                sealed_row={"bf": dict(record.final_benefit)},
+                runtime={k: document[k] for k in _RUNTIME_KEYS if k in document},
+                quarter_store=quarter_store,
+                flow_store=flow_store,
+                runtime_store=runtime_store,
+                learning=self.store,
+                coord=self,
+            )
+        except Exception as err:
+            _LOGGER.warning("Dual write of sealed day %s failed: %s", day, err)
 
     @callback
     def _day_benefit_eur(self, record: Any, day: date, limits: Any) -> float | None:
@@ -12738,9 +12978,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         property of the record rather than of the question being asked of it, and the
         caller needs it to work out where the bound goes in the first place.
         """
+        sealed_records = {
+            record.day: record for record in _storage_reader.all_days(self)
+        }
         finalised = {
             day: record.benefit_eur_final
-            for day, record in self.store.days.items()
+            for day, record in sealed_records.items()
             if record.benefit_eur_final is not None
         }
         in_scope = {
@@ -12783,7 +13026,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # honest about its own coverage or it is not a lifetime total.
         unsealed = sorted(
             day
-            for day, record in self.store.days.items()
+            for day, record in sealed_records.items()
             if day < today and record.final_benefit is None
         )
         return {
@@ -13135,6 +13378,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for interval, b, s in zip(placed, priced_buy, priced_sell, strict=True):
                 buy[interval.index] = b
                 sell[interval.index] = s
+            self._fill_price_holes_from_store(day, buy, sell)
             return buy, sell, PRICE_BASIS_LIVE_FORECAST
 
         snapshot = self.history.latest_price_snapshot(day)
@@ -13144,7 +13388,37 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         stored_sell = list(snapshot.export_price[:count])
         stored_buy += [None] * (count - len(stored_buy))
         stored_sell += [None] * (count - len(stored_sell))
+        self._fill_price_holes_from_store(day, stored_buy, stored_sell)
         return stored_buy, stored_sell, PRICE_BASIS_STORED_SNAPSHOT
+
+    def _fill_price_holes_from_store(
+        self, day: date, buy: list[float | None], sell: list[float | None]
+    ) -> None:
+        """Fill ``None`` slots in place from the persisted own price store.
+
+        Read only, and only the gaps: a slot another source already priced is never
+        overwritten, and a quarter the store lacks stays ``None`` so the seal check
+        still refuses with ``price_hole``. Stored values are the day's published
+        final prices (the same reading as :meth:`_own_price_forecast`, no adjustment
+        or VAT), so history is never re-priced under today's options and the basis
+        label of the day is unchanged.
+        """
+        if self.price_store is None or all(
+            b is not None and s is not None for b, s in zip(buy, sell, strict=True)
+        ):
+            return
+        stored = self.price_store.get_day(day)
+        if stored is None:
+            return
+        index_of = self._price_index_resolver(day, dt_util.get_default_time_zone())
+        for start, price in stored.prices:
+            index = index_of(start)
+            if index is None or index >= len(buy):
+                continue
+            if buy[index] is None:
+                buy[index] = price
+            if sell[index] is None:
+                sell[index] = price
 
     def _realized_series(
         self,
@@ -14240,7 +14514,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return forecast
 
         their_import, their_export = read_current_prices(self.hass, capability)
-        import_result = cross_check(current.import_price_eur_kwh, their_import)
+        import_result = cross_check_import(
+            current.import_price_eur_kwh,
+            their_import,
+            forecast.provenance.energy_tax_eur_kwh,
+        )
         export_result = cross_check(current.export_price_eur_kwh, their_export)
 
         flags = list(forecast.flags)
@@ -15293,7 +15571,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "is never zero"
             ),
         }
-        stage_b["arm_plan"] = self._arm_plan
         stage_b["dispatch_start_active_probe"] = {
             "samples": list(self._dispatch_start_active),
             "count": len(self._dispatch_start_active),
@@ -15674,6 +15951,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return {
             "mode": mode,
             "state": state,
+            "extended_dispatch_gate": self._extended_dispatch_gate_report(snapshot),
             "execution_available": CONTROL_EXECUTION_AVAILABLE,
             "execution_enabled": self.config.control_execution_enabled,
             "capability": capability.as_dict(),
@@ -15850,7 +16128,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 round_trip_efficiency_percent=(
                     self.config.battery_round_trip_efficiency_percent
                 ),
-                configured_min_soc_percent=self.config.battery_min_soc_percent,
+                # The physical floor: with the emergency reserve on, the manual
+                # minimum no longer feeds it, and the inverter cutoff derives from it.
+                configured_min_soc_percent=physical_floor_percent(
+                    self.config.battery_min_soc_percent, entry_options(self)
+                ),
                 today_forecast=load_forecast_from(baseline_today, tz_key=tz_key),
                 tomorrow_forecast=load_forecast_from(tomorrow, tz_key=tz_key),
                 elapsed_intervals=elapsed,
@@ -16105,5 +16387,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         return [
             record.day
-            for record in self.store.learned_days(before=dt_util.now().date())
+            for record in _storage_reader.learned_days(
+                self, before=dt_util.now().date()
+            )
         ]

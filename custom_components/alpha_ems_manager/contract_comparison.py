@@ -13,6 +13,7 @@ from typing import Any
 from .ems.comparison.report import build_report, empty_report
 from .ems.comparison.sensitivity import ContractCase
 from .ems.tariffs.registry import Registry
+from .ems.tariffs.rules import DUTCH_RULES, with_user_tax_reduction
 from .ems.tariffs.terms import UserTerms, resolve
 from .storage import interval_start_utc
 
@@ -34,6 +35,7 @@ def comparison_inputs(coordinator: Any) -> dict[str, Any] | None:
     imports: list[float] = []
     exports: list[float] = []
     years: list[int] = []
+    dates: list[date] = []
     used_days = 0
     for day, record in sorted(days.items()):
         before = len(market)
@@ -49,6 +51,7 @@ def comparison_inputs(coordinator: Any) -> dict[str, Any] | None:
             imports.append(imp)
             exports.append(exp)
             years.append(day.year)
+            dates.append(day)
         if len(market) > before:
             used_days += 1
     if not market:
@@ -58,6 +61,7 @@ def comparison_inputs(coordinator: Any) -> dict[str, Any] | None:
     return {
         "market": market,
         "years": years,
+        "dates": dates,
         "imports": [v * scale for v in imports],
         "exports": [v * scale for v in exports],
         "days": used_days,
@@ -102,7 +106,13 @@ def build_comparison(
         local_date=local_date,
         market=inputs["market"],
         years=inputs["years"],
+        quarter_dates=inputs["dates"],
         confirmed_conditions=terms.confirmed_conditions,
+        rule_set=with_user_tax_reduction(
+            DUTCH_RULES,
+            getattr(config, "tax_reduction_eur_year", ""),
+            getattr(config, "tax_reduction_from", ""),
+        ),
     )
     out["basis"] = {
         "days": inputs["days"],

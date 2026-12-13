@@ -19,8 +19,16 @@ EMS_DIR = PKG_DIR / "ems"
 #: HA adapters that live next to the pure tariff code, by path under ``ems/``:
 #: the opt-in remote registry fetch (default off) needs the HA session, store and
 #: timer. Everything else under the pure subpackages stays Home Assistant free.
-HA_ADAPTERS = frozenset({"tariffs/registry_source.py"})
-PURE_SUBPACKAGES = ("tariffs", "assets", "optimizer", "prices")
+HA_ADAPTERS = frozenset({"tariffs/registry_source.py", "outage/store.py"})
+PURE_SUBPACKAGES = (
+    "tariffs",
+    "assets",
+    "optimizer",
+    "prices",
+    "outage",
+    "ev",
+    "energy",
+)
 SUBPACKAGES = (
     "tariffs",
     "assets",
@@ -30,6 +38,9 @@ SUBPACKAGES = (
     "execution",
     "insight",
     "prices",
+    "outage",
+    "ev",
+    "energy",
 )
 
 

@@ -206,3 +206,33 @@ def test_simultaneous_steps_inside_negative_window_only() -> None:
     s2, _ = _negative_import_solve(WIN_CEILING, battery=worn)
     assert len(s2.relaxed_simultaneous_steps) == 0
     assert s2.simultaneous_steps == ()
+
+
+def test_curtail_write_path_negative_feed_in_respects_export_limit() -> None:
+    s, p = _solve(
+        True,
+        [1.0] * N,
+        exp=-0.1,
+        max_export_kw=2.0,
+        battery=INERT,
+        curtail_write_path=True,
+    )
+    assert (s.export_kwh <= p.max_export_kw * DT + 1e-6).all()
+    assert (s.curtailed_kwh > 0).all()
+    assert s.forced_spill_kwh.sum() == pytest.approx(0.0, abs=1e-6)
+
+
+def test_curtail_write_path_respects_connection_capacity() -> None:
+    s, p = _solve(
+        True,
+        [2.0] * N,
+        exp=-0.1,
+        ac=3.0,
+        load=0.2,
+        battery=INERT,
+        curtail_write_path=True,
+    )
+    cap = p.inverter.max_ac_kw * DT
+    assert (s.export_kwh <= cap + 1e-6).all()
+    assert (s.import_kwh <= cap + 1e-6).all()
+    assert s.curtailed_kwh.sum() > 0

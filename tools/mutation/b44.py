@@ -12,13 +12,8 @@ plausibly, and in a number nobody can check against anything. Worse, these parti
 numbers are the calibration set a later release will use to price a physical arm cycle,
 so a quietly wrong figure here becomes a quietly wrong economic parameter there.
 
-Two families:
-
-The ``A`` mutations attack the **arm boundary and the refused run**. The whole release
-rests on one claim: an arm is a maximal contiguous stretch of executable rows, because
-a non-executable row makes the tick stop the dispatch and the next executable row claim
-the marker again. Every way of getting that wrong produces a count that still looks
-like a count.
+The ``A`` family (arm boundary and refused run) targeted the removed DP arm-plan
+block and its deleted test file, so it was dropped; only the ``M`` family remains.
 
 The ``M`` mutations attack the **two clocks and the attribution**. The live capture is
 the reason: one arm measured 37.3 s at the vendor register and 91.7 s at the first tick
@@ -29,66 +24,9 @@ already crossing the meter, must never be read as proof that a dispatch started.
 
 from __future__ import annotations
 
-PLAN = "tests/test_beta44_arm_plan.py"
 MEAS = "tests/test_beta44_arm_measurement.py"
 
 MUTATIONS: list[tuple[str, str, str, str, str]] = [
-    # =====================================================================
-    # A -- the arm boundary and the refused run
-    # =====================================================================
-    (
-        "A1: a non-executable row no longer breaks the stretch, so gaps vanish",
-        "coordinator.py",
-        '            armable = row.get("not_executable") is None',
-        "            armable = True",
-        f"{PLAN}::test_a_non_executable_gap_creates_a_second_arm",
-    ),
-    (
-        "A2: every executable row is its own arm, so arm_count becomes a row count",
-        "coordinator.py",
-        "            elif not armable and first is not None:\n"
-        "                spans.append((first, index - 1))\n"
-        "                first = None",
-        "            if armable:\n"
-        "                spans.append((index, index))\n"
-        "                first = None",
-        f"{PLAN}::test_a_continuation_of_executable_rows_is_one_arm",
-    ),
-    (
-        "A3: the trailing stretch is dropped, so the last arm of a plan is lost",
-        "coordinator.py",
-        "        if first is not None:\n            spans.append((first, len(rows) - 1))",
-        "        if False:\n            spans.append((first, len(rows) - 1))",
-        f"{PLAN}::test_a_continuation_of_executable_rows_is_one_arm",
-    ),
-    (
-        "A4: serve_load counts as a published run, inflating the refusal denominator",
-        "coordinator.py",
-        '            if target.get("intent") not in CONTROL_LIVE_DISPATCH_INTENTS:',
-        "            if False:",
-        f"{PLAN}::test_a_serve_load_gap_inside_one_campaign_costs_two_arms",
-    ),
-    (
-        "A5: a refused run is counted as an arm rather than as refused",
-        "coordinator.py",
-        "            if not spans:",
-        "            if False:",
-        f"{PLAN}::test_a_refused_run_reports_its_energy_and_its_advantage",
-    ),
-    (
-        "A6: refused value is priced on raw cash, so ambient energy is credited",
-        "coordinator.py",
-        "                total -= entry.marginal_cost_eur\n        return total",
-        "                total -= entry.cost_eur\n        return total",
-        f"{PLAN}::test_the_refused_value_basis_excludes_ambient_energy",
-    ),
-    (
-        "A7: the published arm list is unbounded, so an attribute becomes a log",
-        "coordinator.py",
-        "                if len(arms) < MAX_ARM_PLAN_ENTRIES_PUBLISHED:",
-        "                if True:",
-        f"{PLAN}::test_the_published_arm_list_is_bounded",
-    ),
     # =====================================================================
     # M -- the two clocks, and attribution
     # =====================================================================

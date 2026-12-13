@@ -31,6 +31,14 @@ Daarnaast draait er elke minuut een korte controle die het vermogen bijstuurt bi
 kwartier waar je in zit. Die herrekent níets: hij leest het al vastgelegde doel en
 beweegt ernaartoe.
 
+## Eén verwachting, geen herberekening
+
+De sensoren en het dashboard lezen één centrale verwachting, opgebouwd uit het LP-plan en de
+geleerde modellen. Het huisverbruik van de hele dag is het tot nu toe gemeten deel plus het
+resterende deel van het plan: `expected_house_load_today` = `actual_load_so_far` +
+`expected_remaining_load`. De componentsensoren (basis, verwarmen/koelen, boiler, EV) dekken
+alleen dat resterende plan. Zie [Sensoren en entiteiten](entities.md#verwachtingssensoren).
+
 ## Veiligheid gaat vóór geld
 
 Dit is de belangrijkste regel, en hij is absoluut. Alpha EMS vergelijkt eerst of een plan

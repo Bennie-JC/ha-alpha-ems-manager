@@ -86,6 +86,7 @@ def build_report(
     overlapping_conditions: Collection[str] = frozenset(),
     energy_tax_alt_eur_kwh: float | None = None,
     rule_set: RuleSet = DUTCH_RULES,
+    quarter_dates: Sequence[date] | None = None,
 ) -> dict[str, Any]:
     """Build the report for at most ``MAX_CONTRACTS`` contracts."""
     names = list(contracts)[:MAX_CONTRACTS]
@@ -99,6 +100,7 @@ def build_report(
         "overlapping_conditions": overlapping_conditions,
         "energy_tax_alt_eur_kwh": energy_tax_alt_eur_kwh,
         "rule_set": rule_set,
+        "quarter_dates": quarter_dates,
     }
     volatility = volatility_sensitivity(chosen, **common)
     conflict = conflict_sensitivity(chosen, conflicts or {}, **common)

@@ -1,4 +1,4 @@
-"""Migration backup and marker document (passive).
+"""Migration backup and marker document.
 
 Before any ``Store`` load of the old ``.storage`` files, the raw bytes of
 ``.learning``, ``.ems``, ``.ev_write``, ``.ledger``, ``.forecast_index`` and
@@ -22,9 +22,10 @@ Verification (:func:`verify_migration`, :func:`async_verify_migration`) compares
 the old documents with the new stores and sets ``verified`` or ``failed``; after
 ``failed`` only the verification repeats, never the steps.
 
-This module is not wired into the integration: ``async_setup_entry`` and
-``async_remove_entry`` do not call it and the migration stays off. Wiring it is
-a named follow-up; a half-finished migration must never be active.
+``async_setup_entry`` starts :func:`async_activate_storage` in a background
+task unless the marker is ``rolled_back``, ``refused``, complete or verified.
+:func:`async_rollback_storage` sets ``rolled_back`` and drops ``verified``; the
+marker is saved, so a restart keeps the old layout as the source.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import logging
 import os
 from datetime import datetime
 from pathlib import Path
@@ -61,6 +63,8 @@ BACKUP_SUFFIX = ".beta59.bak"
 MIGRATION_STORAGE_KEY = f"{DOMAIN}.{{entry_id}}.migration"
 MIGRATION_STORAGE_VERSION = 1
 MARKER_LAYOUT = 1
+_LOGGER = logging.getLogger(__name__)
+
 STEP_BACKUP = "backup"
 STEP_COMPLETE = "complete"
 #: Stores the new layout adds; removed together with the marker and backups.
@@ -81,6 +85,7 @@ CONVERSION_STEPS = (STEP_S1, STEP_S2, STEP_S5, STEP_RUNTIME, STEP_LEARNED)
 STATE_STEPS_DONE = "steps_done"
 STATE_REFUSED = "refused:newer_than_known"
 STATE_FAILED = "failed"
+STATE_ROLLED_BACK = "rolled_back"
 STEP_VERIFIED = "verified"
 #: One tolerance for every kWh / EUR comparison of the verification.
 VERIFY_TOLERANCE = 1e-4
@@ -173,13 +178,23 @@ def is_verified(marker: Any) -> bool:
     return (
         isinstance(marker, dict)
         and STEP_VERIFIED in marker.get("steps", ())
-        and marker.get("state") != STATE_FAILED
+        and marker.get("state") not in (STATE_FAILED, STATE_ROLLED_BACK)
     )
+
+
+def is_refused(marker: Any) -> bool:
+    """True for a marker refused because a source is newer than known."""
+    return isinstance(marker, dict) and marker.get("state") == STATE_REFUSED
 
 
 def is_failed(marker: Any) -> bool:
     """True after a failed verification: the old paths stay the source."""
     return isinstance(marker, dict) and marker.get("state") == STATE_FAILED
+
+
+def is_rolled_back(marker: Any) -> bool:
+    """True after a rollback: the old layout is the source again."""
+    return isinstance(marker, dict) and marker.get("state") == STATE_ROLLED_BACK
 
 
 def _marker_store(hass: HomeAssistant, entry_id: str) -> Store:
@@ -188,6 +203,14 @@ def _marker_store(hass: HomeAssistant, entry_id: str) -> Store:
         MIGRATION_STORAGE_VERSION,
         MIGRATION_STORAGE_KEY.format(entry_id=entry_id),
     )
+
+
+async def async_load_marker(
+    hass: HomeAssistant, entry_id: str
+) -> dict[str, Any] | None:
+    """Return the stored migration marker, or None. Read-only: writes nothing."""
+    marker = await _marker_store(hass, entry_id).async_load()
+    return marker if isinstance(marker, dict) else None
 
 
 async def _async_save_marker(
@@ -237,6 +260,11 @@ def remove_migration_files(storage_dir: Path, entry_id: str) -> list[str]:
             path.unlink()
             removed.append(path.name)
     return removed
+
+
+async def async_remove_marker(hass: HomeAssistant, entry_id: str) -> None:
+    """Delete the migration marker store of a removed entry."""
+    await _marker_store(hass, entry_id).async_remove()
 
 
 async def async_remove_migration_files(hass: HomeAssistant, entry_id: str) -> list[str]:
@@ -545,3 +573,77 @@ async def async_verify_migration(hass: HomeAssistant, entry_id: str) -> dict[str
     marker["counts"] = counts
     await _async_save_marker(hass, entry_id, marker)
     return marker
+
+
+STATE_ERROR = "error"
+STATE_VERIFIED = "verified"
+
+
+async def async_rollback_storage(
+    hass: HomeAssistant, entry_id: str
+) -> dict[str, Any] | None:
+    """Make the old layout the source again; return the saved marker.
+
+    Sets ``state == "rolled_back"`` and removes ``verified`` from ``steps``.
+    Every old and new file and every backup stays. Idempotent. The marker is
+    saved, so the rollback survives a restart. Not a service: no caller yet
+    besides tests and an explicit helper call.
+    """
+    marker = await _marker_store(hass, entry_id).async_load()
+    if not isinstance(marker, dict):
+        return None
+    marker = dict(marker)
+    marker["state"] = STATE_ROLLED_BACK
+    marker["steps"] = [s for s in marker.get("steps", ()) if s != STEP_VERIFIED]
+    await _async_save_marker(hass, entry_id, marker)
+    return marker
+
+
+def needs_activation(marker: Any) -> bool:
+    """True when setup should start the activation in the background.
+
+    Absent, ``steps_done``, ``failed`` or a marker without ``verified`` need it.
+    ``rolled_back``, ``refused`` and verified or complete markers never do, so a
+    restart cannot undo a rollback.
+    """
+    if marker is None:
+        return True
+    if not isinstance(marker, dict):
+        return False
+    if is_rolled_back(marker) or is_refused(marker) or is_complete(marker):
+        return False
+    return not is_verified(marker)
+
+
+async def async_activate_storage(
+    hass: HomeAssistant, entry_id: str, version: str, now: datetime
+) -> dict[str, Any]:
+    """Back up, run the steps, then verify; return ``{state, failed_checks}``.
+
+    ``state`` is ``verified``, ``failed``, ``refused``, ``complete`` or
+    ``error``. A refused, complete or already verified marker is returned
+    without further work, so a repeat writes nothing. An exception is logged
+    and reported as ``error``; the marker stays as saved (no ``verified``
+    step), so a half-done migration never reads as active. Setup starts it in a
+    background task; on a ``rolled_back`` marker an explicit call re-verifies
+    and activates again.
+    """
+    try:
+        marker = await async_run_migration_steps(hass, entry_id, version, now)
+        if not (is_refused(marker) or is_complete(marker) or is_verified(marker)):
+            marker = await async_verify_migration(hass, entry_id)
+    except Exception as err:
+        _LOGGER.warning("Storage activation interrupted: %s", err)
+        return {"state": STATE_ERROR, "failed_checks": []}
+    if is_refused(marker):
+        state = "refused"
+    elif is_complete(marker):
+        state = "complete"
+    elif is_verified(marker):
+        state = STATE_VERIFIED
+    elif is_failed(marker):
+        state = STATE_FAILED
+    else:
+        state = STATE_ERROR
+    failed = list((marker.get("counts") or {}).get("failed_checks") or [])
+    return {"state": state, "failed_checks": failed}

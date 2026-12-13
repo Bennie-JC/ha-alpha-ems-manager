@@ -83,7 +83,7 @@ def test_successful_lp_run_gives_lp_and_matches_build_snapshot():
     assert out is not None and out.plan is not None
     insight = coord.insight
     assert insight.active_strategy == "lp"
-    assert insight.fallback_reason is not None  # the chain's own reason
+    assert insight.fallback_reason is None  # lp is not a fallback
     expected = build_snapshot(
         out.plan,
         plan_start=ems_runner._quarter_floor(NOW),
@@ -416,3 +416,40 @@ def test_reset_moments_change_in_the_same_call_as_the_values():
     assert fields["net_today_reset"] == datetime(2027, 2, 1, tzinfo=TZ)
     assert fields["net_month_reset"] == datetime(2027, 2, 1, tzinfo=TZ)
     assert today is not None and today == month
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "steering_own",
+        "lp_ok",
+        "lp_recovering",
+        "lp_missing",
+        "lp_timeout",
+        "lp_infeasible",
+        "lp_error",
+        "no_solver",
+        "selector_error",
+        "runner_error",
+        "something_new",
+        None,
+    ],
+)
+def test_native_strategy_always_has_a_published_reason(reason):
+    live = SimpleNamespace(chosen="alphaess_own", reason=reason)
+    strategy, mapped = ems_runner.strategy_fields(live)
+    assert strategy == "native"
+    assert mapped in ems_runner.NG_FALLBACK_REASON_OPTIONS
+
+
+@pytest.mark.parametrize("reason", ["lp_ok", "steering_own", "lp_timeout", None])
+def test_lp_strategy_has_no_reason(reason):
+    live = SimpleNamespace(chosen="lp", reason=reason)
+    assert ems_runner.strategy_fields(live) == ("lp", None)
+
+
+def test_reason_mapping_values():
+    cases = {"lp_timeout": "solver_timeout", "lp_missing": "plan_missing"}
+    for raw, want in cases.items():
+        live = SimpleNamespace(chosen="alphaess_own", reason=raw)
+        assert ems_runner.strategy_fields(live)[1] == want

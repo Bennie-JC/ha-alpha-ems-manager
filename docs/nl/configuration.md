@@ -434,6 +434,15 @@ alleen gebruikt als de primaire geen bruikbare voorspelling heeft. Kies een enti
 van een weerintegratie met een uurlijkse voorspelling, bijvoorbeeld
 `weather.test_primary` en `weather.test_secondary`.
 
+Geeft geen van beide een bruikbare voorspelling, dan doorloopt Alpha EMS een keten
+van vijf stappen en gebruikt de eerste die werkt: (1) de primaire entiteit, (2) de
+tweede entiteit, (3) de opgeslagen voorspelling (alleen het toekomstige deel,
+hoogstens 12 uur oud), (4) een seizoensprofiel per maand en lokaal uur, (5) de
+huidige temperatuur herhaald. Een voorspelling is verouderd, en wordt overgeslagen,
+als hij ouder is dan 3 uur (uurlijks) of 12 uur (dagelijks). Vanaf stap 3 verschijnt
+de melding **Weersverwachting verminderd**; die verdwijnt na 3 planningsrondes met
+een live bron.
+
 ### Check the forecast with weather.get_forecasts
 
 Controleer een bron voordat je erop vertrouwt: open **Ontwikkelhulpmiddelen → Acties**
@@ -450,8 +459,11 @@ Solcast nooit.
 
 ### The 48 h planning horizon
 
-De planner kijkt 48 uur vooruit. Temperatuurvoorspellingen voorbij die horizon
-worden niet voor het plan gebruikt. Hoe goed de temperatuurvoorspelling per
+De planner kijkt maximaal 48 uur vooruit (maximaal 96 uur met de optie uitgebreide
+horizon), afhankelijk van hoe ver de prijzen reiken. De sensor Plan horizon toont de
+geplande lengte; het attribuut `max_horizon_h` toont het maximum.
+Temperatuurvoorspellingen voorbij de geplande horizon worden niet voor het plan
+gebruikt. Hoe goed de temperatuurvoorspelling per
 voorspeltermijn is, en hoeveel het weer het verbruiksmodel verbetert, staat als
 `weather_quality` in het insight-blok van de diagnostiek-download (zie
 [Diagnostiek](diagnostics.md)). De verbruiks-R² is een in-sample-getal en dus een
@@ -569,11 +581,21 @@ blijft de oude waarde bewaard. Een andere waarde invullen werkt wel gewoon.
 
 ### Tariefregels en leverancier (optioneel)
 
-**Wat is dit?** De optionele tariefvelden op de economiepagina: "Tariefregels vanaf" (`tariff_rules_from`), de energiebelasting (`energy_tax_eur_kwh`, `energy_tax_table`), `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh` en de leverancierskeuze (`supplier_id`, `contract_id`).
+**Wat is dit?** De optionele tariefvelden op de economiepagina: "Tariefregels vanaf" (`tariff_rules_from`), de energiebelasting (`energy_tax_eur_kwh`, `energy_tax_table`), `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, je eigen heffingskorting per jaar (`tax_reduction_eur_year` met `tax_reduction_from`: gebruikt door de contractvergelijking vanaf het kalenderjaar van die datum; leeg betekent de ingebouwde waarde) en de leverancierskeuze (`supplier_id`, `contract_id`).
 
 **Leeg laten?** Dan verandert er niets. De leverancierskeuze werkt alleen als bij "Tariefregels vanaf" een datum staat; leverancier en contract kies je samen of laat je allebei leeg.
 
 Nadat je een leverancier en contract kiest en opslaat, volgt de stap **Confirm your supplier terms**: controleer elk component, vul eventueel je eigen waarde in en bevestig. Waarden die als onbevestigd zijn gemarkeerd (ook de regels voor 2027, die nog niet definitief zijn) worden nooit stilzwijgend toegepast. Verandert het register je profiel, dan blijven de prijzen het laatst bevestigde profiel gebruiken en vraagt een reparatiemelding om opnieuw te bevestigen. Details: [Economie: leveranciersregister](economics.md#leveranciersregister-regels-voor-2027-en-bevestiging).
+
+---
+
+## Noodreserve voor back-up
+
+Optionele optiepagina, standaard uit. Wanneer ingeschakeld vervangt een automatische reserve
+die het risico op een stroomstoring volgt de handmatige minimumreserve; de fysieke
+veiligheidsgrenzen blijven gelden. Locatie, postcode en API-sleutel blijven op deze
+installatie. Alle velden, bronnen, standaardwaarden en dashboardkaarten staan beschreven in
+[Noodreserve voor back-up](emergency-reserve.md).
 
 ---
 

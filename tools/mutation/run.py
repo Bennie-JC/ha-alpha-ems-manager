@@ -56,18 +56,13 @@ SNAPSHOT = HERE / ".snapshot.json"
 LOCK = HERE / ".lock"
 
 TABLES = (
-    "b35",
-    "b36",
-    "b37",
     "b38",
-    "b39",
-    "b40",
-    "b41",
-    "b42",
-    "b43",
     "b44",
     "b45",
     "b46",
+    "b47",
+    "b48",
+    "b49",
 )
 
 

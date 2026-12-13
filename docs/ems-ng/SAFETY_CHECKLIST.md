@@ -26,11 +26,15 @@ __init__.py::_migrate_2_2_to_2_3::async_update_entry config one-off options sche
 __init__.py::_migrate_2_3_to_2_4::async_update_entry config one-off options schema migration at setup; adds the own-engine and Frank supplier options for an FQP setup, never overwrites, touches options only
 __init__.py::_migrate_2_4_to_2_5::async_remove storage one-off registry cleanup at setup; removes only the three retired DP-tied sensor entries of this config entry (matched by unique_id suffix), nothing else
 __init__.py::_migrate_2_4_to_2_5::async_update_entry config one-off minor-version bump after the registry cleanup; touches nothing else
+config_flow.py::AlphaEmsOptionsFlow.async_step_outage::async_save storage saves the user's outage target policy in our own outage store; no actuator effect
+config_flow.py::AlphaEmsOptionsFlow.async_step_outage_priorities::async_save storage saves the user's outage priorities in our own outage store; no actuator effect
 __init__.py::async_remove_entry::async_remove storage runs only when the user removes the config entry; deletes our own stores
 alphaess_adapter.py::async_execute::async_call service the only inverter write; capability check, executable-set check and dispatch value check refuse first; its coordinator callers (`_async_send_locked` and the refresh path `_async_dispatch`) skip it entirely while the option dry_run (default off) is on
-easee_write.py::async_write_ev_limit::async_call service the only EV charger write, one literal call, payload carries time_to_live (EV_WRITE_TIME_TO_LIVE_MINUTES); needs release constant EV_CONTROL_EXECUTION_AVAILABLE (shipped false), option ev_control_enabled (default off) and control mode active; refuses while the battery owner is not automatic; writes on change only; yields for 4 h when the limit was changed externally; fails closed when the limit cannot be read
+easee_write.py::async_write_ev_limit::async_call service legacy device-specific EV charger write (deprecated, superseded by the generic adapter below, used only when no generic charger entity is configured), one literal call, payload carries time_to_live (EV_WRITE_TIME_TO_LIVE_MINUTES); needs release constant EV_CONTROL_EXECUTION_AVAILABLE (shipped false), option ev_control_enabled (default off) and control mode active; refuses while the battery owner is not automatic; writes on change only; yields for 4 h when the limit was changed externally; fails closed when the limit cannot be read
+ev_adapter.py::_call_service::async_call service generic EV charger write of the configured switch, number or select entity through a fixed service table (the service domain must match the entity domain, else refused before the call); same gates as the legacy path: release constant EV_CONTROL_EXECUTION_AVAILABLE (shipped false), option ev_control_enabled (default off), control mode active and battery owner automatic; skips on a reported conflict, honours min-on and min-off times, writes on change only, yields for 4 h after an external change, fails closed when the read-back is unavailable, never retried
 boiler_write.py::async_write_boiler_setpoint::async_call service the only boiler write, one literal call to the water heater set-temperature service; needs release constant BOILER_CONTROL_EXECUTION_AVAILABLE (shipped false), option boiler_control_enabled (default off) and control mode active; writes on change only
 airco_write.py::async_write_airco_setpoint::async_call service the only airco write, one literal call to the climate set-temperature service; needs release constant AIRCO_CONTROL_EXECUTION_AVAILABLE (shipped false), option airco_control_enabled (default off) and control mode active; writes on change only; yields to an external change
+outage_write.py::HassServiceActuator._execute::async_call service generic outage actuator; applies only gate-approved actions (ApprovedAction) through a fixed switch, climate, number or select service table, one call per action, never retried; a failure or timeout is logged and returned as a failed result with an error code
 coordinator.py::AlphaEmsCoordinator._async_store_site_selection::async_update_entry config stores the chosen site in options; no actuator effect
 coordinator.py::AlphaEmsCoordinator._fire_lifecycle::async_fire event campaign lifecycle event on the bus; informational only
 ems_runtime/learned.py::persist_learned::async_save storage hands the learned state to our own learned-state store (delayed save); no actuator effect
@@ -46,9 +50,23 @@ ems_store.py::EmsLearnedStore.async_remove::async_remove storage method sharing 
 ems_runner.py::ShadowRunner._persist_ev_write::async_save storage hands the last written EV limit to our own EV write-state store; no actuator effect, the charger is not called
 ems_store.py::EvWriteStore.async_remove::async_remove storage method sharing the name; deletes our own EV write-state store on entry removal
 ems_store.py::EvWriteStore.async_save::async_save storage writes our own last-written EV limit store; restoring it never writes to the charger
+ems_store.py::OutageApprovalStore.async_save::async_save storage writes our own outage approval flag store; no actuator effect
+ems_store.py::OutageApprovalStore.async_remove::async_remove storage method sharing the name; deletes our own outage approval flag store on entry removal
+ems_runtime/outage_failsafe.py::async_on_failsafe_trip::async_save storage writes only the shadow_forced key of our own outage flag store; no actuator effect
+ems_runtime/outage_failsafe.py::async_clear_failsafe::async_save storage clears only the shadow_forced key of our own outage flag store, from the owner re-enable path; no actuator effect
+ems_runner.py::ShadowRunner._persist_boiler_write::async_save storage hands the last written boiler setpoint to our own boiler write-state store; no actuator effect, the boiler is not called
+ems_runner.py::ShadowRunner._persist_airco_write::async_save storage hands the last written airco setpoint to our own airco write-state store; no actuator effect, the airco is not called
+ems_store.py::BoilerWriteStore.async_remove::async_remove storage method sharing the name; deletes our own boiler write-state store on entry removal
+ems_store.py::BoilerWriteStore.async_save::async_save storage writes our own last-written boiler setpoint store; restoring it never writes to the boiler
+ems_store.py::AircoWriteStore.async_remove::async_remove storage method sharing the name; deletes our own airco write-state store on entry removal
+ems_store.py::AircoWriteStore.async_save::async_save storage writes our own last-written airco setpoint store; restoring it never writes to the airco
 ems_store.py::EmsLearnedStore.async_save::async_delay_save storage delayed write of our own learned-state store
 ems/tariffs/registry_source.py::async_check_registry_update::async_save storage hands the last attempt day and a validated candidate to our own registry-cache store; the candidate is never applied, no actuator effect
 ems/tariffs/registry_source.py::RegistryCache.async_save::async_save storage writes our own registry-cache store (last attempt day, validated candidate); never applied, no actuator effect
+ems/outage/store.py::OutageConfigStore.async_save::async_save storage writes our own outage-configuration store (validated policy); no actuator effect
+ems/outage/store.py::OutageConfigStore.async_save_register::async_save storage writes the outage recovery register rows; no actuator effect
+config_flow.py::AlphaEmsOptionsFlow.async_step_outage::async_save storage options step saves the owner outage configuration to our own outage store; no actuator effect
+config_flow.py::AlphaEmsOptionsFlow.async_step_outage_priorities::async_save storage options step saves the outage priorities to our own outage store; no actuator effect
 ems_price_store.py::PriceStore.async_flush::async_save storage writes our own price-day store; no actuator effect
 ems_price_store.py::PriceStore.async_remove::async_remove storage deletes our own price-day store on entry removal
 ems_price_store.py::PriceStore.schedule_save::async_delay_save storage delayed write of our own price-day store
@@ -65,31 +83,59 @@ history_store.py::ForecastHistoryStore.async_save_now::async_save storage immedi
 history_store.py::ForecastHistoryStore.schedule_save::async_delay_save storage delayed write of our own history store
 sensor.py::AlphaEmsSensor._file_activity::async_fire event logbook entry only; informational
 services.py::async_unregister_services::async_remove storage unregisters our own two services (hass.services.async_remove) with the last entry; no store or actuator effect
+ems/emergency_reserve/sources/calendar.py::CalendarSource._fetch::async_call service read-only calendar.get_events query with return_response; no state change
 solcast_source.py::read_facts::async_call service read-only query action with return_response; no state change
 solcast_source.py::read_forecast::async_call service read-only query action with return_response; no state change
-storage_migration.py::_async_save_marker::async_save storage writes the migration marker document; passive, no caller at runtime
-storage_migration.py::_async_save_target::async_save storage writes one migration target document (month partition, net-return daily, runtime, learned carry-over) whole and atomically; passive, no caller at runtime
+storage_migration.py::_async_save_marker::async_save storage writes the migration marker document; run by the background activation task at setup and by the rollback helper
+storage_migration.py::_async_save_target::async_save storage writes one migration target document (month partition, net-return daily, runtime, learned carry-over) whole and atomically; run by the background activation task at setup
+storage_migration.py::async_remove_marker::async_remove storage runs only when the user removes the config entry; deletes our own migration marker store
 storage.py::LearningStore.async_remove::async_remove storage method sharing the name; deletes our own store on entry removal
 storage.py::LearningStore.async_save_now::async_save storage immediate write of our own learning store (also serves the internal compat write)
 storage.py::LearningStore.schedule_save::async_delay_save storage delayed write of our own learning store (also serves the internal compat write)
 weather_source.py::_get_forecasts::async_call service read-only query action with return_response; no state change; only the weather domain and get_forecasts
 -->
 
-`ems/`, `ems_runtime/` and `ems_runner.py` have no `service` site. A `Store` import is allowed
+`ems/`, `ems_runtime/` and `ems_runner.py` have no `service` site, except the read-only `calendar.get_events` query in `ems/emergency_reserve/sources/calendar.py`. A `Store` import is allowed
 only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`, `ems_flow_store.py`, `ems_price_store.py`, `ems_quarter_store.py`, `ems_runtime_store.py` and `storage_migration.py`.
 
 ## 2. Default-off flags
 
-- Steering defaults to `legacy_dp`; the LP path (`ems_lp`) is opt-in.
+- Steering defaults to `ems_lp`; nothing is sent until control execution is on.
+- The expectation sensors (`expected_*`, `actual_load_so_far`, `forecast_reliability`) are
+  read-only; the retired `learning_confidence` and `forecast_error_7_days` are no longer
+  created. None of this is a write site.
 - Shadow mode plans and compares only; it never reaches the adapter.
-- The EV charger write path (`easee_write.py`) is off by default and has three
-  gates that must all hold: the release constant `EV_CONTROL_EXECUTION_AVAILABLE`
-  (shipped false), the option `ev_control_enabled` (default false) and control
-  mode `active`. It sends one literal service call, `easee.set_circuit_dynamic_limit`,
-  with the keys `device_id`, `current_p1`, `current_p2`, `current_p3`, only when
-  the limit changed. Options: `ev_charger_device` (device id of the charger, no
-  default, nothing is sent without it) and `ev_max_current_a` (default 16 A, the
-  per-phase ceiling). The owner confirms the service contract before any live use.
+- Outage automatic control (`outage_automatic_control`) is off by default and sits
+  behind a validation gate (`ems/outage/validation_gate.py`): it can only be on when
+  a shadow export exists and the owner approved the private simulation in the
+  options form (`OutageApprovalStore`). No code or service sets that approval; a
+  stored True with a closed gate is treated as off at runtime.
+- The extended AlphaESS dispatch features (mode 1, PV switch, curtail) are behind
+  a gate in `alphaess_adapter.py::extended_dispatch_gate`: the release constant
+  `ALPHAESS_EXTENDED_DISPATCH_AVAILABLE` (shipped false), the option
+  `alphaess_extended_allowlist` (default empty, comma-separated `model|firmware`
+  entries), the Hillview helper entities, and a PV-switch readback equal to the
+  last commanded value. Unknown or unreadable means refuse; a refusal keeps the
+  mode-2-only behaviour. The gate adds no write site; diagnostics report it as
+  `control.extended_dispatch_gate`.
+- The EV charger write path is the generic adapter (`ev_adapter.py::_call_service`,
+  the single service call site). It is off by default and has four gates that must
+  all hold: the release constant `EV_CONTROL_EXECUTION_AVAILABLE` (shipped false),
+  the option `ev_control_enabled` (default false), control mode `active` and a
+  battery owner that is `automatic`. It actuates the configured switch, number or
+  select entity through a fixed service table (`switch` turn on/off, `number` set
+  value, `select` select option); the service domain must equal the entity domain,
+  else the action is refused before any call. It skips on a reported conflict,
+  honours min-on and min-off times, writes on change only, yields for 4 h after an
+  external change, fails closed when the read-back is unavailable and never retries.
+  Options: the charge switch, current number, power number and mode select entities
+  (none by default, nothing is sent without a matching entity) and `ev_max_current_a`
+  (default 16 A, the per-phase ceiling). The older device-specific path
+  (`easee_write.py`) is kept only as a deprecated fallback behind the same gates.
+  EV charging is also blocked unless the outage state is `normal` (an active charge
+  is stopped), and the charge-now switch only raises the plan target: it adds no
+  write site and every write still passes these gates. The owner confirms the
+  service contract before any live use. See `docs/en/ev-charging.md`.
 - The boiler write path (`boiler_write.py`) is off by default and has the same
   three gates: the release constant `BOILER_CONTROL_EXECUTION_AVAILABLE` (shipped
   false), the option `boiler_control_enabled` (default false) and control mode
@@ -98,6 +144,10 @@ only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`,
   Without a fresh intent for one hour it falls back to the owner's base setpoint.
   Option: `boiler_device` (device id, no default, nothing is sent without it).
   The owner confirms the service contract before any live use.
+  The shadow runner now calls it once per cycle (`_write_boiler`), with the
+  gate still false, so nothing is written. There is no boiler read-back yet, so
+  an external change to the boiler is not detected; a yield happens only while
+  a yield window is open.
 - The airco write path (`airco_write.py`) is off by default and has the same
   three gates: the release constant `AIRCO_CONTROL_EXECUTION_AVAILABLE` (shipped
   false), the option `airco_control_enabled` (default false) and control mode
@@ -106,6 +156,9 @@ only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`,
   intent), only when the value changed, and yields to an external change.
   Without a fresh intent for one hour it falls back to the base setpoint.
   Option: `airco_device` (device id, no default, nothing is sent without it).
+  The shadow runner now calls it once per cycle (`_write_airco`), with the gate
+  still false, so nothing is written. The base setpoint is a stand-in (the start
+  temperature, clamped to 10..35 C) and no `check_airco` result is passed yet.
   The owner confirms the service contract and the `hvac_mode` semantics of the
   unit before any live use.
 
@@ -163,6 +216,31 @@ is no middle step.
   (armed dispatch, failed readback, recovery, native at negative prices),
   `tests/test_beta39_lifecycle.py`, `tests/ems/planner/test_fallback.py` and
   `tests/test_ems_fallback_integration.py`.
+
+### Extended AlphaESS dispatch: limits and protections
+
+- **Gate.** Mode 1 (PV-only charge), the PV switch off and curtail run only
+  while `extended_dispatch_gate` is open. Every unknown, unreadable or
+  mismatching input refuses, and a lost snapshot (communication loss) closes
+  an open gate. The release constant ships false.
+- **Modes.** Mode 2 stays the only always-executable mode; mode 1 and a mode-2
+  arm with the PV switch off are gated. Neither may jump from or to discharge:
+  the state passes through hold, and a change inside the dwell is reported.
+- **Limits checked before a plan is executable:** battery charge and discharge
+  power, SoC window, inverter AC power, export limit, and simultaneous charge
+  and discharge. The commanded power is capped at the device ceiling. The
+  discharge cutoff rounds up (never below the floor), the charge cutoff rounds
+  down (never past the ceiling) and is refused when no ceiling is known.
+- **Restore.** Window end, an execution error and a safety stop (including an
+  unavailable device or helper) send the enable off first. Only after the
+  readback confirms it does the cleanup run, with the PV switch on. A failed
+  readback withholds the cleanup and retries.
+- **Not available.** No register source was found for battery temperature or
+  for charge/discharge current limits, so the integration neither reads nor
+  enforces them. It relies on the inverter's own battery management for those.
+- Verified by `tests/test_alphaess_extended_dispatch.py`,
+  `tests/test_pv_only_charge_dispatch.py` and `tests/test_dispatch_surface.py`.
+  No write site was added (`tests/test_ems_write_sites.py`).
 
 ## 5. Privacy guards
 

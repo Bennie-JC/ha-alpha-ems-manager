@@ -53,16 +53,14 @@ DAY_TWO = NORMAL + timedelta(days=1)
 DAY_THREE = NORMAL + timedelta(days=2)
 
 LEARNING_DAYS = "sensor.alpha_ems_learning_days"
-CONFIDENCE = "sensor.alpha_ems_learning_confidence"
 TODAY = "sensor.alpha_ems_expected_house_load_today"
 TOMORROW = "sensor.alpha_ems_expected_house_load_tomorrow"
 ERROR_YESTERDAY = "sensor.alpha_ems_forecast_error_yesterday"
-ERROR_WINDOW = "sensor.alpha_ems_forecast_error_7_days"
 PLANNED_POWER = "sensor.alpha_ems_planned_battery_power"
 USABLE_ENERGY = "sensor.alpha_ems_usable_battery_energy"
 
-PHASE_ONE = (TODAY, TOMORROW, CONFIDENCE, LEARNING_DAYS)
-PHASE_TWO = (ERROR_YESTERDAY, ERROR_WINDOW)
+PHASE_ONE = (TODAY, TOMORROW, LEARNING_DAYS)
+PHASE_TWO = (ERROR_YESTERDAY,)
 PHASE_THREE = (PLANNED_POWER, USABLE_ENERGY)
 
 
@@ -343,14 +341,15 @@ async def test_insufficient_evidence_still_withholds_the_rolling_rate(
     reseed(coordinator, {**base, DAY_ONE: flat_day(DAY_ONE, 9.6)})
     await refresh_at(coordinator, local(DAY_TWO, 0, 5))
 
-    window = hass.states.get(ERROR_WINDOW)
-    assert window.state == "unknown"
-    assert window.attributes["days_compared"] == 1
-    assert window.attributes["intervals_compared"] == 96
-    assert window.attributes["intervals_compared"] < FORECAST_MIN_INTERVALS_FOR_METRIC
+    # The rolling window is no longer a sensor; the coordinator still computes it.
+    window = coordinator.data["forecast_error_window"]
+    assert window.wape_percent is None
+    assert window.days_compared == 1
+    assert window.intervals_compared == 96
+    assert window.intervals_compared < FORECAST_MIN_INTERVALS_FOR_METRIC
     # The energies are facts and are still reported.
-    assert window.attributes["predicted_kwh"] == 12.0
-    assert window.attributes["actual_kwh"] == 9.6
+    assert window.predicted_kwh == 12.0
+    assert window.actual_kwh == 9.6
 
 
 async def test_an_unresolved_day_stays_unresolved_with_phase_three_running(
@@ -387,9 +386,9 @@ async def test_the_rolling_window_publishes_once_two_days_have_scored(
     reseed(coordinator, {**base, DAY_ONE: first, DAY_TWO: flat_day(DAY_TWO, 9.6)})
     await refresh_at(coordinator, local(DAY_THREE, 0, 5))
 
-    window = hass.states.get(ERROR_WINDOW)
-    assert float(window.state) == 22.5
-    assert window.attributes["intervals_compared"] == 192
+    window = coordinator.data["forecast_error_window"]
+    assert round(window.wape_percent, 1) == 22.5
+    assert window.intervals_compared == 192
     assert float(hass.states.get(ERROR_YESTERDAY).state) == 1.92
 
 

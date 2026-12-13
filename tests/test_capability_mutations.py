@@ -306,6 +306,8 @@ def test_the_service_caller_set_is_unchanged_by_the_fix() -> None:
         "alphaess_adapter",
         "solcast_source",
         "easee_write",
+        "ev_adapter",
+        "outage_write",
         "boiler_write",
         "airco_write",
         "weather_source",

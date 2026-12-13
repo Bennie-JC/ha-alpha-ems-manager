@@ -231,12 +231,10 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         "sensor.alpha_ems_expected_house_load_tomorrow": (
             f"{entry_id}_expected_house_load_tomorrow"
         ),
-        "sensor.alpha_ems_learning_confidence": f"{entry_id}_learning_confidence",
         "sensor.alpha_ems_learning_days": f"{entry_id}_learning_days",
         "sensor.alpha_ems_forecast_error_yesterday": (
             f"{entry_id}_forecast_error_yesterday"
         ),
-        "sensor.alpha_ems_forecast_error_7_days": f"{entry_id}_forecast_error_7d",
         "sensor.alpha_ems_planned_battery_power": f"{entry_id}_battery_planned_power",
         "sensor.alpha_ems_usable_battery_energy": (f"{entry_id}_battery_usable_energy"),
         "sensor.alpha_ems_dynamic_battery_reserve": (
@@ -263,6 +261,23 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         # is the identity and is frozen; the name is presentation.
         "sensor.alpha_ems_battery_return": f"{entry_id}_battery_roi",
         "sensor.alpha_ems_battery_owner": f"{entry_id}_battery_owner",
+        "sensor.alpha_ems_campaign_starts_today": f"{entry_id}_campaign_starts_today",
+        "sensor.alpha_ems_ev_charge_plan": f"{entry_id}_ev_charge_plan",
+        "switch.alpha_ems_ev_charge_now": f"{entry_id}_ev_charge_now",
+        "sensor.alpha_ems_ev_expected_soc_at_departure": (
+            f"{entry_id}_ev_expected_soc_at_departure"
+        ),
+        "sensor.alpha_ems_ev_decision_reason": f"{entry_id}_ev_decision_reason",
+        "sensor.alpha_ems_expected_base_load": f"{entry_id}_expected_base_load",
+        "sensor.alpha_ems_expected_pv": f"{entry_id}_expected_pv",
+        "sensor.alpha_ems_actual_load_so_far": f"{entry_id}_actual_load_so_far",
+        "sensor.alpha_ems_expected_energy_cost": f"{entry_id}_expected_energy_cost",
+        "sensor.alpha_ems_expected_net_export": f"{entry_id}_expected_net_export",
+        "sensor.alpha_ems_expected_net_import": f"{entry_id}_expected_net_import",
+        "sensor.alpha_ems_expected_remaining_load": (
+            f"{entry_id}_expected_remaining_load"
+        ),
+        "sensor.alpha_ems_forecast_reliability": f"{entry_id}_forecast_reliability",
         # The insight sensors (EMS next generation) are additive.
         "sensor.alpha_ems_next_action": f"{entry_id}_ng_next_action",
         "sensor.alpha_ems_decision_reason": f"{entry_id}_ng_decision_reason",
@@ -277,6 +292,16 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         "sensor.alpha_ems_throughput_today": f"{entry_id}_ng_throughput_today",
         "sensor.alpha_ems_equivalent_cycles_today": (
             f"{entry_id}_ng_equivalent_cycles_today"
+        ),
+        # Forecast error trend sensors (#910), additive.
+        "sensor.alpha_ems_load_forecast_error_trend": (
+            f"{entry_id}_forecast_error_trend_load"
+        ),
+        "sensor.alpha_ems_pv_forecast_error_trend": (
+            f"{entry_id}_forecast_error_trend_pv"
+        ),
+        "sensor.alpha_ems_cop_forecast_error_trend": (
+            f"{entry_id}_forecast_error_trend_cop"
         ),
         "binary_sensor.alpha_ems_problem": f"{entry_id}_problem",
         "select.alpha_ems_control_mode": f"{entry_id}_control_mode",

@@ -7,3 +7,8 @@
 ruff==0.16.1
 pytest-homeassistant-custom-component==0.13.316
 highspy==1.16.1
+# Coverage measurement (report only, no gate). pytest-homeassistant-custom-component
+# already requires both; they are pinned here to the versions it resolves to, so the
+# coverage-report job and the shards use the same `coverage` data format.
+pytest-cov==7.0.0
+coverage==7.10.6

@@ -18,6 +18,16 @@ component contributes either nothing or its full amount, so it spans a range
 from 0 to its amount. The annual netting credit is a separate yearly line
 item (``netting_credit``), never part of the per-quarter prices. Only totals
 and per-component sums are returned, never per-quarter values.
+
+Fraction units: a ``feed_in_bonus`` with unit ``fraction`` is a fraction of
+the export market value, ``market_export = sum(export_kwh[q] * market[q])``
+(EUR excl. VAT). Amount = ``value * market_export``, with no VAT factor: the
+base is the bare market value. A ``feed_in_markup`` with unit
+``fraction_of_supply_tariff`` is a statutory floor, the same rule as the
+tariff calculator (``floor_feed_in``): per quarter the feed-in price is
+``max(price without it, value * market)`` while ``market > 0``; its amount is
+the export-weighted top-up over the price without it. Every other unit keeps
+the EUR/kWh behaviour (``export_kwh * value``).
 """
 
 from __future__ import annotations
@@ -25,7 +35,9 @@ from __future__ import annotations
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
+from typing import Any
 
+from ..tariffs.calculator import floor_feed_in
 from ..tariffs.registry import Component, Profile
 from ..tariffs.rules import (
     CONFIRMED,
@@ -80,6 +92,66 @@ def _is_confirmed(comp: Component, confirmed_conditions: Collection[str]) -> boo
     return comp.confirmed
 
 
+def _is_floor(comp: Component) -> bool:
+    return comp.kind == "feed_in_markup" and comp.unit == "fraction_of_supply_tariff"
+
+
+def _is_fraction(comp: Component) -> bool:
+    return (comp.kind == "feed_in_bonus" and comp.unit == "fraction") or _is_floor(comp)
+
+
+def _feed_base(
+    profile: Profile, confirmed_conditions: Collection[str], vat: float
+) -> float:
+    """Per-kWh feed-in terms of the confirmed components, without any floor."""
+    total = 0.0
+    for c in profile.components:
+        if not _is_confirmed(c, confirmed_conditions) or _is_floor(c):
+            continue
+        if c.kind == "feed_in_markup" or (
+            c.kind == "feed_in_bonus" and c.unit != "fraction"
+        ):
+            total += _incl(c.value, c.incl_vat, vat)
+        elif c.kind == "feed_in_fee_per_kwh":
+            total -= _incl(c.value, c.incl_vat, vat)
+    return total
+
+
+def _floor_amounts(
+    profile: Profile,
+    market: Sequence[float],
+    export_kwh: Sequence[float],
+    base_terms: float,
+    confirmed_conditions: Collection[str],
+) -> dict[int, float]:
+    """Export-weighted floor top-up (EUR) per floor component, by list index.
+
+    Only the largest confirmed floor applies, as in the calculator, so the
+    whole confirmed top-up goes to that component (the first one on a tie) and
+    the other confirmed floors get 0. An unconfirmed floor gets the extra
+    top-up it would add on top of the confirmed floor, so it spans 0 to that.
+    """
+    floors = [(i, c) for i, c in enumerate(profile.components) if _is_floor(c)]
+    confirmed = [(i, c) for i, c in floors if _is_confirmed(c, confirmed_conditions)]
+    frac = max((c.value for _, c in confirmed), default=0.0)
+
+    def _top_up(fraction: float) -> float:
+        return sum(
+            e * (floor_feed_in(m + base_terms, m, fraction) - (m + base_terms))
+            for e, m in zip(export_kwh, market, strict=True)
+        )
+
+    confirmed_top_up = _top_up(frac)
+    out = {i: 0.0 for i, _ in floors}
+    if confirmed:
+        largest = max(confirmed, key=lambda ic: ic[1].value)[0]
+        out[largest] = confirmed_top_up
+    for i, c in floors:
+        if not _is_confirmed(c, confirmed_conditions):
+            out[i] = _top_up(max(frac, c.value)) - confirmed_top_up
+    return out
+
+
 def _status(confirmed: bool) -> str:
     return CONFIRMED if confirmed else UNCONFIRMED
 
@@ -89,6 +161,8 @@ def _build(
     *,
     vat: float,
     sums: dict[str, float],
+    market_export: float,
+    floor_amounts: dict[int, float],
     confirmed_conditions: Collection[str],
     double_tax: str,
     correction: float,
@@ -99,10 +173,14 @@ def _build(
     out: list[ComponentResult] = []
     seen: dict[str, int] = {}
     imp, exp = sums["import"], sums["export"]
-    for comp in profile.components:
+    for idx, comp in enumerate(profile.components):
         amount_incl = _incl(comp.value, comp.incl_vat, vat)
         if comp.kind == "purchase_markup":
             amount = -imp * amount_incl
+        elif _is_floor(comp):
+            amount = floor_amounts[idx]
+        elif _is_fraction(comp):
+            amount = comp.value * market_export
         elif comp.kind in ("feed_in_markup", "feed_in_bonus"):
             amount = exp * amount_incl
         elif comp.kind == "feed_in_fee_per_kwh":
@@ -150,6 +228,7 @@ def simulate_annual_cost(
     overlapping_conditions: Collection[str] = frozenset(),
     energy_tax_alt_eur_kwh: float | None = None,
     rule_set: RuleSet = DUTCH_RULES,
+    quarter_dates: Sequence[date] | None = None,
 ) -> SimulationResult:
     """Return the annual net result of ``profile`` for the given quarter flows.
 
@@ -162,9 +241,18 @@ def simulate_annual_cost(
     ``unknown`` both outcomes form a range. Bonuses whose condition is in
     ``overlapping_conditions`` cover the same effect and are excluded when the
     correction counts. ``energy_tax_alt_eur_kwh`` is the other energy tax
-    value for the range while the rule is unconfirmed.
+    value for the range while the rule is unconfirmed. ``quarter_dates`` holds
+    the local date per quarter: only quarters before ``rule_set.netting_ends``
+    net, so a series that crosses the end date nets its earlier quarters and
+    the ``netting_credit`` component is left out when none qualifies. The
+    netting fraction of a partly netted year is computed over the netted
+    quarters only. Without ``quarter_dates`` the whole series follows
+    ``local_date``.
     """
-    if len({len(market), len(import_kwh), len(export_kwh), len(years)}) > 1:
+    lengths = {len(market), len(import_kwh), len(export_kwh), len(years)}
+    if quarter_dates is not None:
+        lengths.add(len(quarter_dates))
+    if len(lengths) > 1:
         raise ValueError("all input sequences must have the same length")
     vat_rule = rule_set.vat
     if vat_rule.value is None:
@@ -193,7 +281,10 @@ def simulate_annual_cost(
     )
 
     tax_rule = year_rules.energy_tax_eur_kwh
-    tax = tax_rule.value if tax_rule.value is not None else 0.0
+    if tax_rule.value is None and energy_tax_alt_eur_kwh is None:
+        # An unset tax is never priced as 0: the caller must give a bound.
+        raise ValueError("energy tax is not known; pass energy_tax_alt_eur_kwh")
+    tax = tax_rule.value if tax_rule.value is not None else energy_tax_alt_eur_kwh
     tax_cost = -imp_total * tax * (1.0 + vat)
     if tax_rule.status == CONFIRMED:
         lo = hi = tax_cost
@@ -222,9 +313,14 @@ def simulate_annual_cost(
         )
     )
 
+    base_terms = _feed_base(profile, confirmed_conditions, vat)
     kwargs = {
         "vat": vat,
+        "floor_amounts": _floor_amounts(
+            profile, market, export_kwh, base_terms, confirmed_conditions
+        ),
         "sums": sums,
+        "market_export": market_export,
         "confirmed_conditions": confirmed_conditions,
         "correction": battery_double_tax_correction_eur,
         "overlapping": overlapping_conditions,
@@ -239,7 +335,11 @@ def simulate_annual_cost(
         profile_comps = _build(profile, double_tax=profile.battery_double_tax, **kwargs)  # type: ignore[arg-type]
     comps.extend(profile_comps)
 
-    if netting_active_at(local_date, rule_set):
+    if quarter_dates is None:
+        keep = [True] * len(market) if netting_active_at(local_date, rule_set) else []
+    else:
+        keep = [d < rule_set.netting_ends for d in quarter_dates]
+    if any(keep):
         confirmed = [
             c for c in profile.components if _is_confirmed(c, confirmed_conditions)
         ]
@@ -250,11 +350,21 @@ def simulate_annual_cost(
             )
 
         markup = _sum_kind("purchase_markup")
-        feed = _sum_kind("feed_in_markup") - _sum_kind("feed_in_fee_per_kwh")
+        feed = base_terms
         import_price = [(m + tax) * (1.0 + vat) + markup for m in market]
-        export_price = [m + feed for m in market]
+        floors = [c.value for c in confirmed if _is_floor(c)]
+        frac = max(floors, default=0.0)
+        export_price = [floor_feed_in(m + feed, m, frac) for m in market]
+
+        def _masked(seq: Sequence[Any]) -> list[Any]:
+            return [v for v, k in zip(seq, keep, strict=True) if k]
+
         credit = netting_credit(
-            years, import_kwh, export_kwh, import_price, export_price
+            _masked(years),
+            _masked(import_kwh),
+            _masked(export_kwh),
+            _masked(import_price),
+            _masked(export_price),
         )
         comps.append(ComponentResult("netting_credit", credit, credit, CONFIRMED, None))
 

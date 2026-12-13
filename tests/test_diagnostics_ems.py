@@ -43,6 +43,7 @@ CLOSED = {
     "stored",
     "seasonal",
     "current",
+    "learned",
     "default",
 }
 
@@ -143,6 +144,24 @@ async def test_diagnostics_weather_section(
     assert set(after) == set(before) | {"ems_weather"}
 
 
+async def test_diagnostics_load_gate_section(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    import dataclasses
+
+    coordinator = setup_integration.runtime_data
+    before = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert "ems_load_gate" not in before
+    gate = {"streak": 4, "last_day": "2026-03-02", "switched": False}
+    coordinator.ems_learned = dataclasses.replace(
+        coordinator.ems_learned,
+        extra={**coordinator.ems_learned.extra, "challenger": gate},
+    )
+    after = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert after["ems_load_gate"] == gate
+    assert set(after) == set(before) | {"ems_load_gate"}
+
+
 async def test_cop_status_in_diagnostics(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
@@ -211,3 +230,138 @@ def test_non_steerable_block_holds_only_numbers_and_counts() -> None:
     }
     assert block["non_steerable_share"] == 0.75
     assert not any(ENTITY_ID.match(k) for k in block["not_executable_by_reason"])
+
+
+async def test_weather_sigma_reports_the_real_source(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    coordinator.weather.status = WeatherStatus(3, "stored", 2.5, 96, False)
+    saved = coordinator.ems_learned
+    try:
+        coordinator.ems_learned = dataclasses.replace(
+            saved,
+            weather={"error_table": {"0": {"n": 100, "bias_k": 0.2, "sigma_k": 1.4}}},
+        )
+        block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+            "ems_weather"
+        ]
+        assert block["sigma"] == "learned"
+        coordinator.ems_learned = dataclasses.replace(saved, weather={})
+        block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+            "ems_weather"
+        ]
+        assert block["sigma"] == "default"
+    finally:
+        coordinator.ems_learned = saved
+
+
+async def test_decision_records_key_is_present_in_both_compat_modes(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, monkeypatch
+) -> None:
+    from custom_components.alpha_ems_manager import const
+
+    coordinator = setup_integration.runtime_data
+    coordinator.store.decisions[:] = [{"cost_eur": 1.0}]
+    monkeypatch.setattr(const, "STORAGE_LAYOUT_COMPAT", False)
+    off = await async_get_config_entry_diagnostics(hass, setup_integration)
+    monkeypatch.setattr(const, "STORAGE_LAYOUT_COMPAT", True)
+    on = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    def block(payload):
+        def walk(value):
+            if isinstance(value, dict):
+                if "decision_records" in value:
+                    return value["decision_records"]
+                for v in value.values():
+                    found = walk(v)
+                    if found is not None:
+                        return found
+            return None
+
+        return walk(payload)
+
+    assert block(off)["records"] == [] and block(off)["retained"] == 0
+    assert block(on)["records"] == [{"cost_eur": 1.0}]
+
+
+async def test_battery_efficiency_block(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The block carries exactly four numeric-or-None keys and no ledger field."""
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["battery_efficiency"]
+    assert set(block) == {"configured_pct", "learned_pct", "effective_pct", "gap_pct"}
+    assert block["learned_pct"] is None
+    assert block["gap_pct"] is None
+    assert block["effective_pct"] == block["configured_pct"]
+
+
+async def test_diagnostics_forecast_error_trend_has_no_raw_series(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager.ems.forecast.score import ForecastScore
+
+    coordinator = setup_integration.runtime_data
+    empty = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert empty["ems_forecast_error_trend"]["quantities"] == {}
+    today = dt_util.now().date()
+    for i in range(3):
+        coordinator.forecast_error_trend.record(
+            "pv",
+            "pv_correction",
+            today - timedelta(days=i),
+            ForecastScore(2.0, 1.0, 0.1, 0.1, 0.1, 0.8, 8),
+        )
+    coordinator.forecast_error_trend.set_active("pv", "pv_correction")
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "ems_forecast_error_trend"
+    ]
+    assert block["active"] == {"pv": "pv_correction"}
+    entry = block["quantities"]["pv"]["pv_correction"]
+    assert entry["7d"] == {"mae_kwh": 2.0, "samples": 24}
+    assert entry["weeks"] >= 1
+    assert "days" not in entry and "weekly" not in entry
+
+
+OUTAGE_KEYS = {
+    "cycles",
+    "modes_visited",
+    "mode_cycles",
+    "mode_seconds",
+    "safety_hits",
+    "safety_hit_total",
+}
+
+
+async def test_outage_block_has_only_the_documented_keys_and_no_ids(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.ems.outage.plan import (
+        Plan,
+        PlannedAction,
+    )
+    from custom_components.alpha_ems_manager.ems.outage.report import ShadowSummary
+
+    coordinator = setup_integration.runtime_data
+    empty = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert set(empty["outage"]) == OUTAGE_KEYS
+    assert empty["outage"]["cycles"] == 0
+
+    summary = ShadowSummary()
+    plan = Plan(
+        "saving",
+        (PlannedAction("switch.secret_boiler", "on", "safety: frost risk, x"),),
+    )
+    summary.observe(SimpleNamespace(mode="saving", plan=plan))
+    coordinator.outage_shadow = SimpleNamespace(summary=summary)
+    after = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert set(after["outage"]) == OUTAGE_KEYS
+    assert after["outage"]["safety_hits"] == {"frost_protection": 1}
+    assert "secret_boiler" not in str(after["outage"])

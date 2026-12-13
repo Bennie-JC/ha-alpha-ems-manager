@@ -31,6 +31,18 @@ entities:
   - entity: sensor.<device>_fallback_reason
 ```
 
+## EV charging
+
+```yaml
+type: entities
+title: EV charging
+entities:
+  - entity: sensor.<device>_ev_charge_plan
+  - entity: sensor.<device>_ev_expected_soc_at_departure
+  - entity: sensor.<device>_ev_decision_reason
+  - entity: switch.<device>_ev_charge_now
+```
+
 ## Net return
 
 ```yaml
@@ -86,6 +98,15 @@ six views: **Now**, **Plan**, **Financial**, **Learning**, **Diagnostics** and *
 cards only)**. Paste it into a dashboard in raw configuration mode. It uses the default
 entity ids of the integration (`sensor.alpha_ems_...`); if you renamed entities, replace the
 ids. A test checks that every entity id in the file exists in the integration.
+
+### Expectation cards
+
+The **Learning** view shows the central expectation as it is, without template maths:
+total today and tomorrow, measured so far, remaining, net import and export, cost, PV,
+reliability, and the component breakdown (base, heating/cooling, boiler, EV). The
+heating/cooling, boiler and EV cards are **optional**: those sensors exist only when the
+equipment is set up, so remove the rows you do not have. Total today = measured so far +
+remaining; the components cover the remaining plan only.
 
 ### Line convention
 

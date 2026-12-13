@@ -23,6 +23,7 @@ from homeassistant.helpers import entity_registry as er
 
 from custom_components.alpha_ems_manager.const import DOMAIN
 
+from .entity_ids import EXPECTATION_ENTITIES
 from .insight_entities import INSIGHT_ENTITIES
 
 pytestmark = pytest.mark.usefixtures("setup_integration")
@@ -45,14 +46,6 @@ CONTRACT: dict[str, dict[str, object]] = {
         "state_class": None,
         "icon": "mdi:home-clock",
     },
-    "sensor.alpha_ems_learning_confidence": {
-        "unique_id_suffix": "learning_confidence",
-        "name": "Alpha EMS Learning Confidence",
-        "unit": "%",
-        "device_class": None,
-        "state_class": "measurement",
-        "icon": "mdi:gauge",
-    },
     "sensor.alpha_ems_learning_days": {
         "unique_id_suffix": "learning_days",
         "name": "Alpha EMS Learning Days",
@@ -69,14 +62,6 @@ CONTRACT: dict[str, dict[str, object]] = {
         "state_class": "measurement",
         "icon": "mdi:delta",
     },
-    "sensor.alpha_ems_forecast_error_7_days": {
-        "unique_id_suffix": "forecast_error_7d",
-        "name": "Alpha EMS Forecast Error 7 Days",
-        "unit": "%",
-        "device_class": None,
-        "state_class": "measurement",
-        "icon": "mdi:chart-timeline-variant",
-    },
     # Phase 3. The recommendation is an enum, so it carries a device class and
     # deliberately no state class; the other two are measurements of a plan.
     "sensor.alpha_ems_battery_owner": {
@@ -86,6 +71,40 @@ CONTRACT: dict[str, dict[str, object]] = {
         "device_class": "enum",
         "state_class": None,
         "icon": "mdi:account-switch",
+    },
+    # #780: charge campaigns started today.
+    "sensor.alpha_ems_campaign_starts_today": {
+        "unique_id_suffix": "campaign_starts_today",
+        "name": "Alpha EMS Campaign Starts Today",
+        "unit": None,
+        "device_class": None,
+        "state_class": None,
+        "icon": "mdi:counter",
+    },
+    # #1007: the EV dashboard sensors.
+    "sensor.alpha_ems_ev_charge_plan": {
+        "unique_id_suffix": "ev_charge_plan",
+        "name": "Alpha EMS EV Charge Plan",
+        "unit": None,
+        "device_class": "timestamp",
+        "state_class": None,
+        "icon": "mdi:ev-station",
+    },
+    "sensor.alpha_ems_ev_expected_soc_at_departure": {
+        "unique_id_suffix": "ev_expected_soc_at_departure",
+        "name": "Alpha EMS EV Expected SoC at Departure",
+        "unit": "%",
+        "device_class": None,
+        "state_class": None,
+        "icon": "mdi:battery-charging-high",
+    },
+    "sensor.alpha_ems_ev_decision_reason": {
+        "unique_id_suffix": "ev_decision_reason",
+        "name": "Alpha EMS EV Decision Reason",
+        "unit": None,
+        "device_class": "enum",
+        "state_class": None,
+        "icon": "mdi:help-circle-outline",
     },
     "sensor.alpha_ems_planned_battery_power": {
         "unique_id_suffix": "battery_planned_power",
@@ -287,6 +306,15 @@ CONTRACT: dict[str, dict[str, object]] = {
         "state_class": None,
         "icon": None,
     },
+    # #1009: the manual EV charge-now switch (a new platform).
+    "switch.alpha_ems_ev_charge_now": {
+        "unique_id_suffix": "ev_charge_now",
+        "name": "Alpha EMS EV charge now",
+        "unit": None,
+        "device_class": None,
+        "state_class": None,
+        "icon": None,
+    },
 }
 
 
@@ -302,14 +330,51 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
         for entity in registry.entities.values()
         if entity.platform == DOMAIN
     }
-    assert created == set(CONTRACT) | INSIGHT_ENTITIES
+    assert (
+        created
+        == set(CONTRACT) | INSIGHT_ENTITIES | TREND_ENTITIES | EXPECTATION_ENTITIES
+    )
     # 31 -> 32 with the minimum-SoC forecast sensor (#529), 32 -> 33 with the
     # LP plan series sensor (#530), 33 -> 35 with the import and export price sensors
     # (#551), 35 -> 40 with the five measured mirror sensors (#553), 40 -> 41 with the
     # problem binary sensor (#554), 41 -> 42 with the battery throughput sensor (#556).
-    # 42 -> 39 with the three retired DP-tied sensors (#637).
-    assert len(created) == len(CONTRACT) + len(INSIGHT_ENTITIES) == 39
+    # 42 -> 39 with the three retired DP-tied sensors (#637), 39 -> 40 with the
+    # campaign starts counter (#780), 40 -> 43 with the three forecast error trend
+    # sensors (#910; named in ``TREND_ENTITIES``, outside the phase tables),
+    # 43 -> 46 with the three EV dashboard sensors (#1007), 46 -> 47 with the
+    # EV charge-now switch (#1009), 47 -> 49 with the two always-on expectation
+    # sensors (#1017), 49 -> 55 with six more (#1018; both in
+    # ``EXPECTATION_ENTITIES``), 55 -> 53 with the two retired forecast-quality
+    # sensors (#1019).
+    assert len(created) == (
+        len(CONTRACT)
+        + len(INSIGHT_ENTITIES)
+        + len(TREND_ENTITIES)
+        + len(EXPECTATION_ENTITIES)
+    )
+    assert len(created) == 53
 
+
+def test_trend_sensors_registry_metadata(hass: HomeAssistant) -> None:
+    """The three forecast error trend sensors: kWh measurement, diagnostic."""
+    registry = er.async_get(hass)
+    for entity_id in sorted(TREND_ENTITIES):
+        entry = registry.async_get(entity_id)
+        assert entry is not None, entity_id
+        assert entry.unit_of_measurement == "kWh"
+        assert entry.original_device_class is None
+        assert entry.entity_category == "diagnostic"
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.attributes.get("state_class") == "measurement"
+
+
+#: Forecast error trend sensors (#910): load, PV and COP.
+TREND_ENTITIES = {
+    "sensor.alpha_ems_load_forecast_error_trend",
+    "sensor.alpha_ems_pv_forecast_error_trend",
+    "sensor.alpha_ems_cop_forecast_error_trend",
+}
 
 #: The entity surface, phase by phase. Named rather than counted, so a new
 #: entity cannot be waved through by adjusting a single number -- and so it is
@@ -317,12 +382,10 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
 PHASE_ONE_ENTITIES = {
     "sensor.alpha_ems_expected_house_load_today",
     "sensor.alpha_ems_expected_house_load_tomorrow",
-    "sensor.alpha_ems_learning_confidence",
     "sensor.alpha_ems_learning_days",
 }
 PHASE_TWO_ENTITIES = {
     "sensor.alpha_ems_forecast_error_yesterday",
-    "sensor.alpha_ems_forecast_error_7_days",
 }
 PHASE_THREE_ENTITIES = {
     "sensor.alpha_ems_planned_battery_power",
@@ -394,6 +457,11 @@ PHASE_EIGHT_ENTITIES = {
     "binary_sensor.alpha_ems_problem",
     # The battery owner (who controls the battery) is one enum sensor.
     "sensor.alpha_ems_battery_owner",
+    "sensor.alpha_ems_campaign_starts_today",  # #780
+    "sensor.alpha_ems_ev_charge_plan",  # #1007
+    "switch.alpha_ems_ev_charge_now",  # #1009
+    "sensor.alpha_ems_ev_expected_soc_at_departure",  # #1007
+    "sensor.alpha_ems_ev_decision_reason",  # #1007
     *BETA_THIRTY_SEVEN_ENTITIES,
 }
 
@@ -480,11 +548,13 @@ def test_the_earlier_phase_entities_are_untouched_by_phase_four(
     existing = {
         "sensor.alpha_ems_expected_house_load_today": ("kWh", "energy", None),
         "sensor.alpha_ems_expected_house_load_tomorrow": ("kWh", "energy", None),
-        "sensor.alpha_ems_learning_confidence": ("%", None, "measurement"),
         "sensor.alpha_ems_learning_days": (None, None, "measurement"),
         "sensor.alpha_ems_forecast_error_yesterday": ("kWh", None, "measurement"),
-        "sensor.alpha_ems_forecast_error_7_days": ("%", None, "measurement"),
         "sensor.alpha_ems_battery_owner": (None, "enum", None),
+        "sensor.alpha_ems_campaign_starts_today": (None, None, None),
+        "sensor.alpha_ems_ev_charge_plan": (None, "timestamp", None),
+        "sensor.alpha_ems_ev_expected_soc_at_departure": ("%", None, None),
+        "sensor.alpha_ems_ev_decision_reason": (None, "enum", None),
         "sensor.alpha_ems_planned_battery_power": ("kW", None, "measurement"),
         "sensor.alpha_ems_usable_battery_energy": (
             "kWh",
@@ -515,10 +585,8 @@ def test_the_phase_one_and_two_entities_are_untouched_by_phase_three(
     existing = {
         "sensor.alpha_ems_expected_house_load_today": ("kWh", "energy", None),
         "sensor.alpha_ems_expected_house_load_tomorrow": ("kWh", "energy", None),
-        "sensor.alpha_ems_learning_confidence": ("%", None, "measurement"),
         "sensor.alpha_ems_learning_days": (None, None, "measurement"),
         "sensor.alpha_ems_forecast_error_yesterday": ("kWh", None, "measurement"),
-        "sensor.alpha_ems_forecast_error_7_days": ("%", None, "measurement"),
     }
     registry = er.async_get(hass)
     for entity_id, (unit, device_class, state_class) in existing.items():
@@ -535,10 +603,7 @@ def test_the_forecast_error_sensors_are_measurements_not_predictions(
     hass: HomeAssistant,
 ) -> None:
     """They record what already happened, so statistics are legitimate here."""
-    for entity_id in (
-        "sensor.alpha_ems_forecast_error_yesterday",
-        "sensor.alpha_ems_forecast_error_7_days",
-    ):
+    for entity_id in ("sensor.alpha_ems_forecast_error_yesterday",):
         state = hass.states.get(entity_id)
         assert state is not None
         assert state.attributes.get("state_class") == "measurement"
@@ -556,10 +621,7 @@ def test_an_unresolved_forecast_error_reads_unknown_rather_than_zero(
     yet been scored would be the "learned nothing must never read as zero" rule
     broken at the last possible moment.
     """
-    for entity_id in (
-        "sensor.alpha_ems_forecast_error_yesterday",
-        "sensor.alpha_ems_forecast_error_7_days",
-    ):
+    for entity_id in ("sensor.alpha_ems_forecast_error_yesterday",):
         state = hass.states.get(entity_id)
         assert state is not None
         assert state.state == "unknown"
@@ -577,7 +639,7 @@ def test_no_binary_sensors_or_other_platforms(hass: HomeAssistant) -> None:
     # third platform appearing still fails. The control mode has to be a runtime
     # control rather than a configuration field -- a user stopping the
     # integration should not have to open a dialog to do it.
-    assert domains == {"sensor", "select", "binary_sensor"}
+    assert domains == {"sensor", "select", "binary_sensor", "switch"}
 
 
 @pytest.mark.parametrize("entity_id", sorted(CONTRACT))
