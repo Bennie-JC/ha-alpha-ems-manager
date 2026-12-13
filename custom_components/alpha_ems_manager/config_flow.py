@@ -61,7 +61,6 @@ from .const import (
     CONF_BATTERY_MIN_SOC_PERCENT,
     CONF_BATTERY_POWER_ENTITY,
     CONF_BATTERY_POWER_SIGN,
-    CONF_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     CONF_BATTERY_SOC_ENTITY,
     CONF_BATTERY_SUBSIDY_EUR,
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
@@ -167,7 +166,6 @@ from .const import (
     DEFAULT_AUTO_DASHBOARD,
     DEFAULT_BATTERY_MIN_SOC_PERCENT,
     DEFAULT_BATTERY_POWER_SIGN,
-    DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     DEFAULT_BOILER_CONTROL_ENABLED,
     DEFAULT_BOILER_PLANNING_ENABLED,
@@ -1354,10 +1352,6 @@ def _battery_planning_schema(
                 ): _MIN_SOC_SELECTOR,
                 vol.Required(CONF_BATTERY_MAX_CHARGE_KW): _BATTERY_POWER_SELECTOR,
                 vol.Required(CONF_BATTERY_MAX_DISCHARGE_KW): _BATTERY_POWER_SELECTOR,
-                vol.Required(
-                    CONF_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
-                    default=DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
-                ): _EFFICIENCY_SELECTOR,
             }
         )
     return vol.Schema(
@@ -1386,13 +1380,6 @@ def _battery_planning_schema(
                     "suggested_value": current(CONF_BATTERY_MAX_DISCHARGE_KW, None)
                 },
             ): _BATTERY_POWER_SELECTOR,
-            vol.Required(
-                CONF_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
-                default=current(
-                    CONF_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
-                    DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
-                ),
-            ): _EFFICIENCY_SELECTOR,
         }
     )
 
