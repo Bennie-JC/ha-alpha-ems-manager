@@ -69,20 +69,8 @@ def _tracked() -> list[str]:
     return [f for f in out.splitlines() if f]
 
 
-# Handbook pages about outage management whose names do not contain "outage".
-EXTRA_PAGES = ("docs/en/emergency-power.md", "docs/nl/emergency-power.md")
-# Questions about the installation hardware belong in the private report only.
-FORBIDDEN_TERMS = re.compile(r"manufacturer|firmware|serial number|fabrikant", re.I)
-
-
-def forbidden_terms(text: str) -> list[str]:
-    return sorted({m.group(0).lower() for m in FORBIDDEN_TERMS.finditer(text)})
-
-
 def _in_scope(path: str) -> bool:
     low = path.lower()
-    if path in EXTRA_PAGES:
-        return True
     if Path(path).suffix not in TEXT_SUFFIXES:
         return False
     if (ROOT / path).resolve() == THIS_FILE:
@@ -130,21 +118,6 @@ def test_no_unlisted_entity_ids_or_addresses_in_tracked_outage_files() -> None:
         if hits:
             problems[rel] = sorted(set(hits))
     assert not problems, f"non-synthetic content: {problems}"
-
-
-def test_extra_pages_are_in_scope_and_free_of_forbidden_terms() -> None:
-    files = _scoped_files()
-    for rel in EXTRA_PAGES:
-        assert rel in files
-        assert forbidden_terms((ROOT / rel).read_text()) == []
-
-
-@pytest.mark.parametrize(
-    "text",
-    ["Ask the Manufacturer", "firmware version", "Serial Number", "de fabrikant"],
-)
-def test_forbidden_terms_are_flagged(text: str) -> None:
-    assert forbidden_terms(text)
 
 
 def test_no_private_run_output_files_are_tracked() -> None:

@@ -5,6 +5,10 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
+from tests.test_outage_privacy_guard import scan_text
+
 ROOT = Path(__file__).resolve().parents[1]
 EN = ROOT / "docs" / "en" / "emergency-power.md"
 NL = ROOT / "docs" / "nl" / "emergency-power.md"
@@ -51,3 +55,27 @@ def test_pages_are_linked_from_both_readmes() -> None:
     for lang in ("en", "nl"):
         readme = (ROOT / "docs" / lang / "README.md").read_text()
         assert "(emergency-power.md)" in readme
+
+
+# Questions about the installation hardware belong in the private report only.
+FORBIDDEN_TERMS = re.compile(r"manufacturer|firmware|serial number|fabrikant", re.I)
+
+
+def _forbidden_terms(text: str) -> list[str]:
+    return sorted({m.group(0).lower() for m in FORBIDDEN_TERMS.finditer(text)})
+
+
+@pytest.mark.parametrize("page", [EN, NL], ids=["en", "nl"])
+def test_pages_pass_the_privacy_guard_and_have_no_forbidden_terms(page: Path) -> None:
+    text = page.read_text()
+    assert scan_text(text) == []
+    assert _forbidden_terms(text) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Ask the Manufacturer", "firmware version", "Serial Number", "de fabrikant"],
+)
+def test_forbidden_terms_are_flagged(text: str) -> None:
+    assert _forbidden_terms(text)
+    assert scan_text("sensor.real_house_meter")
