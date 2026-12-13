@@ -156,3 +156,50 @@ def test_unset_energy_tax_is_none_unconfirmed_never_zero():
     value, status = rules.energy_tax_at(date(2027, 6, 1), unset_rules)
     assert value is None
     assert status == rules.UNCONFIRMED
+
+
+def test_every_shipped_period_has_an_explicit_ascending_valid_from():
+    assert [y.valid_from for y in rules.DUTCH_RULES.years] == [
+        date(2026, 1, 1),
+        date(2027, 1, 1),
+    ]
+    assert rules.valid_from_ascending(rules.DUTCH_RULES)
+
+
+def test_valid_from_check_flags_equal_or_descending_dates():
+    a, b = rules.DUTCH_RULES.years
+    same = dataclasses.replace(b, valid_from=a.valid_from)
+    swapped = dataclasses.replace(rules.DUTCH_RULES, years=(b, a))
+    assert not rules.valid_from_ascending(
+        dataclasses.replace(rules.DUTCH_RULES, years=(a, same))
+    )
+    assert not rules.valid_from_ascending(swapped)
+
+
+def test_year_rules_without_a_date_defaults_to_1_january():
+    rv = rules.RuleValue(0.1, rules.CONFIRMED, "x")
+    assert rules.YearRules(2030, rv, rv).valid_from == date(2030, 1, 1)
+
+
+@pytest.mark.parametrize(
+    ("day", "year"),
+    [
+        (date(2025, 12, 31), 2026),
+        (date(2026, 1, 1), 2026),
+        (date(2026, 7, 1), 2026),
+        (date(2026, 12, 31), 2026),
+        (date(2027, 1, 1), 2027),
+        (date(2030, 6, 1), 2027),
+    ],
+)
+def test_rules_at_selects_by_effective_date(day, year):
+    assert rules.rules_at(day).year == year
+    assert rules.rules_for(day) is rules.rules_at(day)
+
+
+def test_rules_at_uses_valid_from_not_the_calendar_year():
+    a, b = rules.DUTCH_RULES.years
+    mid = dataclasses.replace(b, valid_from=date(2026, 7, 1))
+    rs = dataclasses.replace(rules.DUTCH_RULES, years=(a, mid))
+    assert rules.rules_at(date(2026, 6, 30), rs) is a
+    assert rules.rules_at(date(2026, 7, 1), rs) is mid

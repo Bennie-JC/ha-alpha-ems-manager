@@ -340,7 +340,7 @@ Open **Settings → Devices & services → Alpha EMS Manager → Configure → E
 
 ## Supplier registry, 2027 rules and confirmation
 
-Alpha EMS Manager ships a small registry of supplier tariff profiles and a rule set for the Dutch 2026 and 2027 tariff rules. Both are optional and off by default.
+Alpha EMS Manager ships a small registry of supplier tariff profiles and a rule set for the Dutch 2026 and 2027 tariff rules. Both are optional. An empty "Tariff rules from" date means automatic: the rule set selects the rules by date, and you never enter statutory values yourself.
 
 **When it applies.** The supplier path only runs when "Tariff rules from" (`tariff_rules_from`) is set **and** a supplier and contract are chosen (`supplier_id`, `contract_id`). With an empty date or no supplier, prices do not change at all.
 

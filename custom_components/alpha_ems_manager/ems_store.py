@@ -13,6 +13,7 @@ an empty state and stays available for a fixed version or manual inspection.
 from __future__ import annotations
 
 import logging
+from datetime import date
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -125,6 +126,31 @@ class EvWriteStore:
         await self._store.async_remove()
 
 
+#: Most shadow days kept in the approval store (the newest ones).
+MAX_SHADOW_DAYS = 60
+
+
+def _clean_shadow_days(value: Any) -> list[str]:
+    """Sorted distinct valid ISO dates from ``value``, newest ``MAX_SHADOW_DAYS``."""
+    if not isinstance(value, (list, tuple)):
+        return []
+    days: set[str] = set()
+    for item in value:
+        if isinstance(item, str):
+            try:
+                days.add(date.fromisoformat(item).isoformat())
+            except ValueError:
+                continue
+    return sorted(days)[-MAX_SHADOW_DAYS:]
+
+
+def _clean_count(value: Any) -> int:
+    """A non-negative int, else 0 (bool and malformed values read as 0)."""
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return 0
+
+
 class OutageApprovalStore:
     """The owner's "private simulation approved" flag for outage auto control.
 
@@ -142,12 +168,18 @@ class OutageApprovalStore:
     async def async_load(self) -> dict[str, Any]:
         """Return the approval flags and the failsafe latch; not approved on error.
 
-        Keys: ``simulation_approved``, ``approved_at``, ``shadow_forced``.
+        Keys: ``simulation_approved``, ``approved_at``, ``shadow_forced`` and the
+        shadow evidence ``shadow_days`` (sorted ISO dates, capped),
+        ``shadow_cycles_total`` and ``shadow_safety_hits``. An old file
+        without the evidence keys loads as zero evidence.
         """
         empty: dict[str, Any] = {
             "simulation_approved": False,
             "approved_at": None,
             "shadow_forced": False,
+            "shadow_days": [],
+            "shadow_cycles_total": 0,
+            "shadow_safety_hits": 0,
         }
         try:
             raw = await self._store.async_load()
@@ -165,6 +197,9 @@ class OutageApprovalStore:
             "simulation_approved": approved,
             "approved_at": at if approved and isinstance(at, str) else None,
             "shadow_forced": raw.get("shadow_forced") is True,
+            "shadow_days": _clean_shadow_days(raw.get("shadow_days")),
+            "shadow_cycles_total": _clean_count(raw.get("shadow_cycles_total")),
+            "shadow_safety_hits": _clean_count(raw.get("shadow_safety_hits")),
         }
 
     async def async_save(self, data: dict[str, Any]) -> None:
@@ -179,6 +214,8 @@ class OutageApprovalStore:
             raw = None
         merged = dict(raw) if isinstance(raw, dict) else {}
         merged.update(data)
+        if "shadow_days" in merged:
+            merged["shadow_days"] = _clean_shadow_days(merged["shadow_days"])
         await self._store.async_save(merged)
 
     async def async_remove(self) -> None:

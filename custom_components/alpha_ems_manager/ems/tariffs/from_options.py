@@ -13,22 +13,45 @@ from datetime import date, datetime, tzinfo
 from typing import Any
 
 from .model import TariffRules, quarter_prices
-from .rules import DUTCH_RULES, netting_active_at
+from .rules import (
+    CONFIRMED,
+    DUTCH_RULES,
+    RuleSet,
+    energy_tax_at,
+    netting_active_at,
+    rules_for,
+)
 
 #: From this local date an empty ``tariff_rules_from`` is worth a warning: the
 #: 2027 rules start soon and without the option the supplier prices stay as is.
 TARIFF_RULES_WARN_FROM = date(2026, 12, 1)
 
 
-def tariff_rules_missing(raw_rules_from: Any, now_local_date: date) -> bool:
-    """True when the option is unset and ``now_local_date`` is on/after the warn date.
+def _year_in_table(day: date, rules: RuleSet) -> bool:
+    return bool(rules.years) and rules.years[0].year <= day.year <= rules.years[-1].year
 
-    A set option is never missing, even when malformed: the form validates it.
-    The caller passes the local date; there is no clock in here.
+
+def tariff_rules_missing(
+    raw_rules_from: Any, now_local_date: date, rules: RuleSet = DUTCH_RULES
+) -> bool:
+    """True in automatic mode when the table has no confirmed energy tax for the day.
+
+    A set option (manual override) is never missing, even when malformed: the
+    form validates it. An empty option means automatic: it is missing on/after
+    ``TARIFF_RULES_WARN_FROM`` when the statutory table has no confirmed rule
+    for ``now_local_date``, also when the date lies outside the table's years.
+    Never raises. The caller passes the local date; there is no clock in here.
     """
     if raw_rules_from is not None and str(raw_rules_from).strip():
         return False
-    return now_local_date >= TARIFF_RULES_WARN_FROM
+    if now_local_date < TARIFF_RULES_WARN_FROM:
+        return False
+    try:
+        if not _year_in_table(now_local_date, rules):
+            return True
+        return rules_for(now_local_date, rules).energy_tax_eur_kwh.status != CONFIRMED
+    except (StopIteration, ValueError, AttributeError, IndexError):
+        return True
 
 
 @dataclass(frozen=True)
@@ -36,10 +59,12 @@ class TariffOptions:
     """Tariff options. Prices in EUR/kWh, excl. VAT.
 
     ``rules_from`` is the single switch: quarters whose local date is before it
-    use netting, quarters on or after it use the 2027 rules. None means the
-    feature is off. ``export_tax_refund_eur_kwh`` is a flat amount per exported
-    kWh, applied on or after ``rules_from`` only. The optional export floor
-    (None = off) and the per-kWh feed-in fee follow the same rule.
+    use netting, quarters on or after it use the 2027 rules. With
+    ``automatic_rules`` (no date entered) it is the statutory netting end and the
+    energy tax comes from the statutory table. ``export_tax_refund_eur_kwh`` is a
+    flat amount per exported kWh, applied on or after ``rules_from`` only. The
+    optional export floor (None = off) and the per-kWh feed-in fee follow the
+    same rule.
     """
 
     rules_from: date | None = None
@@ -58,6 +83,8 @@ class TariffOptions:
     export_adjustment_eur_kwh: float | None = None
     feed_in_fee_profile_eur_kwh: float | None = None
     feed_in_fee_fixed_month_eur: float | None = None
+    #: True when the user left the date empty: the statutory table drives it.
+    automatic_rules: bool = False
 
 
 def parse_tax_table(raw: Any) -> tuple[tuple[date, float], ...]:
@@ -106,7 +133,11 @@ def energy_tax_unset(options: TariffOptions | None) -> bool:
     """True when the rules are on but neither a flat tax nor a table is set."""
     if options is None or options.rules_from is None:
         return False
-    return options.energy_tax_eur_kwh == 0.0 and not options.energy_tax_table
+    if options.energy_tax_eur_kwh != 0.0 or options.energy_tax_table:
+        return False
+    return not (
+        options.automatic_rules and energy_tax_at(options.rules_from)[0] is not None
+    )
 
 
 def tax_at(options: TariffOptions, local_date: date) -> float:
@@ -117,6 +148,12 @@ def tax_at(options: TariffOptions, local_date: date) -> float:
             tax = value
         else:
             break
+    if options.automatic_rules and tax == 0.0 and not options.energy_tax_table:
+        # Before the first table year there is no earlier value: 0.0. After the
+        # last year the last known value carries on (``rules_for`` clamps).
+        if local_date.year < DUTCH_RULES.years[0].year:
+            return 0.0
+        return energy_tax_at(local_date)[0] or 0.0
     return tax
 
 
@@ -135,17 +172,19 @@ def _non_negative(opts: Mapping[str, Any], key: str) -> float:
     return value
 
 
-def options_from_mapping(opts: Mapping[str, Any]) -> TariffOptions | None:
-    """Read tariff options; None when ``tariff_rules_from`` is missing or empty.
+def options_from_mapping(opts: Mapping[str, Any] | None) -> TariffOptions:
+    """Read tariff options; an empty or missing date means automatic rules.
 
     Raises ValueError on a malformed date or a negative or non-finite number.
     """
+    opts = opts or {}
     raw_date = opts.get("tariff_rules_from")
-    if raw_date is None or raw_date == "":
-        return None
-    if isinstance(raw_date, datetime):
+    automatic = raw_date is None or str(raw_date).strip() == ""
+    if automatic:
+        rules_from = DUTCH_RULES.netting_ends
+    elif isinstance(raw_date, datetime):
         raise ValueError(f"tariff_rules_from must be an ISO date, got {raw_date!r}")
-    if isinstance(raw_date, date):
+    elif isinstance(raw_date, date):
         rules_from = raw_date
     else:
         try:
@@ -156,6 +195,7 @@ def options_from_mapping(opts: Mapping[str, Any]) -> TariffOptions | None:
             ) from err
     return TariffOptions(
         rules_from=rules_from,
+        automatic_rules=automatic,
         energy_tax_eur_kwh=_non_negative(opts, "energy_tax_eur_kwh"),
         export_tax_refund_eur_kwh=_non_negative(opts, "export_tax_refund_eur_kwh"),
         export_floor_eur_kwh=_optional_non_negative(opts, "export_floor_eur_kwh"),
@@ -171,8 +211,8 @@ def _optional_non_negative(opts: Mapping[str, Any], key: str) -> float | None:
     return _non_negative(opts, key)
 
 
-def options_from_config(cfg: Any) -> TariffOptions | None:
-    """The tariff options of a config object, None when not configured.
+def options_from_config(cfg: Any) -> TariffOptions:
+    """The tariff options of a config object (automatic when no date is set).
 
     Reads attributes with defaults, so a partial object works.
     """

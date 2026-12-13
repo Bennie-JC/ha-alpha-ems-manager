@@ -131,7 +131,10 @@ def build_world(*, auto: bool) -> World:
             data={},
             options={"outage_automatic_control": auto, "steering": "ems_lp"},
         ),
-        outage_approval={"simulation_approved": True},
+        outage_approval={
+            "simulation_approved": True,
+            "shadow_days": [f"2026-12-0{d}" for d in range(1, 8)],
+        },
         outage_shadow=SimpleNamespace(summary=SimpleNamespace(cycles=3)),
         data={},
         config=SimpleNamespace(battery_capacity_kwh=10.0, battery_min_soc_percent=10),

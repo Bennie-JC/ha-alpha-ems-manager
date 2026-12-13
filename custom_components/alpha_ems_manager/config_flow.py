@@ -303,7 +303,11 @@ from .ems.outage.policy_schema import (
     validate_policy,
 )
 from .ems.outage.store import OutageConfigStore
-from .ems.outage.validation_gate import can_enable_auto_control
+from .ems.outage.validation_gate import (
+    can_enable_auto_control,
+    required_shadow_days,
+    shadow_day_count,
+)
 from .ems.tariffs import parse_tax_table
 from .ems.tariffs.from_options import options_from_mapping
 from .ems.tariffs.registry import Profile, Registry, profile_at
@@ -1294,8 +1298,8 @@ def _validate_tariff(user_input: dict[str, Any]) -> dict[str, str]:
     except ValueError:
         return {"base": "invalid_tax_table"}
     try:
-        # A probe date makes the parser validate the numbers even when the
-        # feature is off (empty date), so a bad tax is never stored.
+        # A probe date makes the parser validate the numbers even when the date is
+        # automatic (empty date), so a bad tax is never stored.
         options_from_mapping(
             {**user_input, CONF_TARIFF_RULES_FROM: raw_date or "2000-01-01"}
         )
@@ -1394,6 +1398,58 @@ def _validate_battery(user_input: dict[str, Any]) -> dict[str, str]:
         and minimum >= BATTERY_MAX_SOC_PERCENT
     ):
         errors[CONF_BATTERY_MIN_SOC_PERCENT] = "min_soc_not_below_max"
+    return errors
+
+
+#: Flat keys the safety step confirms; the missing step never asks them again.
+CONF_GRID_CONNECTION_KW = "grid_connection_kw"
+_SAFETY_KEYS = frozenset(
+    {
+        CONF_BATTERY_CAPACITY_KWH,
+        CONF_BATTERY_MAX_CHARGE_KW,
+        CONF_BATTERY_MAX_DISCHARGE_KW,
+        CONF_GRID_CONNECTION_KW,
+        CONF_BATTERY_MIN_SOC_PERCENT,
+        CONF_BATTERY_POWER_SIGN,
+        CONF_GRID_POWER_SIGN,
+    }
+)
+#: Profile items that prefill the safety step (category, key) -> flat key.
+_SAFETY_PROFILE_ITEMS = {
+    ("battery", "capacity_kwh"): CONF_BATTERY_CAPACITY_KWH,
+    ("grid", "connection_kw"): CONF_GRID_CONNECTION_KW,
+}
+_GRID_CONNECTION_MIN_KW = 0.1
+_GRID_CONNECTION_MAX_KW = 100.0
+
+
+def _in_range(value: Any, low: float, high: float) -> bool:
+    """Return whether ``value`` is a real number within ``low``..``high``."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and low <= value <= high
+    )
+
+
+def _validate_safety(user_input: dict[str, Any]) -> dict[str, str]:
+    """Return field errors for the safety step; empty when it may continue."""
+    errors = _validate_battery(user_input)
+    ranges = {
+        CONF_BATTERY_CAPACITY_KWH: (MIN_BATTERY_CAPACITY_KWH, MAX_BATTERY_CAPACITY_KWH),
+        CONF_BATTERY_MAX_CHARGE_KW: (MIN_BATTERY_POWER_KW, MAX_BATTERY_POWER_KW),
+        CONF_BATTERY_MAX_DISCHARGE_KW: (MIN_BATTERY_POWER_KW, MAX_BATTERY_POWER_KW),
+        CONF_GRID_CONNECTION_KW: (_GRID_CONNECTION_MIN_KW, _GRID_CONNECTION_MAX_KW),
+    }
+    for key, (low, high) in ranges.items():
+        if key not in errors and not _in_range(user_input.get(key), low, high):
+            errors[key] = "out_of_range"
+    for key, options in (
+        (CONF_BATTERY_POWER_SIGN, BATTERY_SIGN_OPTIONS),
+        (CONF_GRID_POWER_SIGN, GRID_SIGN_OPTIONS),
+    ):
+        if user_input.get(key) not in options:
+            errors[key] = "invalid_sign"
     return errors
 
 
@@ -1509,7 +1565,10 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
         """Return the wizard state, creating it on first use."""
         if self._wizard_state is None:
             profile = get_profile(self.hass)
-            needed = {"detected"} if profile.items else set()
+            # The safety step is never skipped, whatever the profile holds.
+            needed = {"safety"}
+            if profile.items:
+                needed.add("detected")
             if missing_items(profile):
                 needed.add("missing")
             self._wizard_state = WizardState(
@@ -1603,15 +1662,70 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_safety(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Placeholder for the safety step."""
-        return await self._async_goto("safety")
+        """Confirm the safety limits and sign conventions; never skipped.
+
+        Values found in the profile are only suggested. Nothing is stored until
+        the user submits the step, and a limit the profile does not give has no
+        default: the field stays empty and is required.
+        """
+        state = self._wizard()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            errors = _validate_safety(user_input)
+            if not errors:
+                state.draft.update(user_input)
+                return await self._async_goto("safety")
+        suggested: dict[str, Any] = {}
+        for ck, key in _SAFETY_PROFILE_ITEMS.items():
+            if ck in state.rejected:
+                continue
+            item = next(
+                (i for i in state.profile.items if (i.category, i.key) == ck), None
+            )
+            if item is not None:
+                suggested[key] = item.value
+        suggested.update({k: v for k, v in state.draft.items() if k in _SAFETY_KEYS})
+        suggested.update(user_input or {})
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_BATTERY_CAPACITY_KWH): _CAPACITY_SELECTOR,
+                vol.Required(CONF_BATTERY_MAX_CHARGE_KW): _BATTERY_POWER_SELECTOR,
+                vol.Required(CONF_BATTERY_MAX_DISCHARGE_KW): _BATTERY_POWER_SELECTOR,
+                vol.Required(CONF_GRID_CONNECTION_KW): _number_selector(
+                    minimum=_GRID_CONNECTION_MIN_KW,
+                    maximum=_GRID_CONNECTION_MAX_KW,
+                    step=0.1,
+                    unit="kW",
+                ),
+                vol.Required(
+                    CONF_BATTERY_MIN_SOC_PERCENT,
+                    default=DEFAULT_BATTERY_MIN_SOC_PERCENT,
+                ): _MIN_SOC_SELECTOR,
+                vol.Required(
+                    CONF_BATTERY_POWER_SIGN, default=DEFAULT_BATTERY_POWER_SIGN
+                ): _sign_selector(BATTERY_SIGN_OPTIONS, "battery_power_sign"),
+                vol.Required(
+                    CONF_GRID_POWER_SIGN, default=DEFAULT_GRID_POWER_SIGN
+                ): _sign_selector(GRID_SIGN_OPTIONS, "grid_power_sign"),
+            }
+        )
+        return self.async_show_form(
+            step_id="safety",
+            data_schema=self.add_suggested_values_to_schema(schema, suggested),
+            errors=errors,
+        )
 
     async def async_step_missing(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Ask only for absent, uncertain or rejected items; skip when none."""
         state = self._wizard()
-        wanted = missing_items(state.profile, state.rejected)
+        wanted = [
+            ck
+            for ck in missing_items(state.profile, state.rejected)
+            # Already confirmed in the safety step, which always runs first.
+            if spec_for(*ck).storage_key not in _SAFETY_KEYS
+        ]
         if not wanted:
             return await self._async_goto("missing")
         errors: dict[str, str] = {}
@@ -2328,6 +2442,8 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     )
                 ),
                 simulation_approved=want_approved,
+                shadow_days=shadow_day_count(approval),
+                required_days=required_shadow_days(self.config_entry.options),
             ):
                 errors[CONF_OUTAGE_AUTOMATIC_CONTROL] = "auto_control_gate_closed"
             try:

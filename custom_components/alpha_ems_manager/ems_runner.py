@@ -129,7 +129,11 @@ from .ems.outage import const as outage_const
 from .ems.outage.const import CONF_OUTAGE_AUTOMATIC_CONTROL
 from .ems.outage.lp_suspend import lp_suspended
 from .ems.outage.state import OutageState
-from .ems.outage.validation_gate import effective_auto_control
+from .ems.outage.validation_gate import (
+    effective_auto_control,
+    required_shadow_days,
+    shadow_day_count,
+)
 from .ems.planner.committed import (
     CommittedInputs,
     SequencedSample,
@@ -201,7 +205,7 @@ _tariff_warned_on: date | None = None
 
 
 def _warn_tariff_rules_missing(cfg: Any, now: datetime, tz: tzinfo) -> None:
-    """Log one warning per local day while ``tariff_rules_from`` is empty."""
+    """Log one warning per local day while the statutory table is unconfirmed."""
     global _tariff_warned_on
     today = now.astimezone(tz).date()
     if _tariff_warned_on == today:
@@ -210,8 +214,9 @@ def _warn_tariff_rules_missing(cfg: Any, now: datetime, tz: tzinfo) -> None:
         return
     _tariff_warned_on = today
     _LOGGER.warning(
-        "Tariff rules date is not set: prices keep the supplier values; set "
-        "'tariff_rules_from' before the 2027 rules start (warning since %s)",
+        "No confirmed statutory tariff rule for %s: prices use the unconfirmed "
+        "table values (warning since %s)",
+        today.isoformat(),
         TARIFF_RULES_WARN_FROM.isoformat(),
     )
 
@@ -635,9 +640,9 @@ def _day_values(forecast: Any) -> list[float | None] | None:
 
 
 def _tariff_options(cfg: Any) -> TariffOptions | None:
-    """The tariff options of the config, ``None`` when not configured.
+    """The tariff options of the config (automatic rules when no date is set).
 
-    Opt-in: with no ``supplier_id`` this is the plain option path. With a
+    With no ``supplier_id`` this is the plain option path. With a
     supplier whose profile resolves, the profile's terms replace the default
     margin and feed-in terms (compensation and per-kWh fee
     kept apart); the energy tax stays the user's own option and is applied once
@@ -1961,6 +1966,8 @@ def lp_suspended_now(coordinator: Any) -> bool:
             and approval.get("simulation_approved") is True,
             shadow_forced=isinstance(approval, Mapping)
             and approval.get("shadow_forced") is True,
+            shadow_days=shadow_day_count(approval),
+            required_days=required_shadow_days(entry_options(coordinator)),
         )
         data = getattr(coordinator, "data", None)
         outage = data.get("outage") if isinstance(data, Mapping) else None

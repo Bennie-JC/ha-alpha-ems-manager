@@ -54,6 +54,9 @@ async def test_trip_persists_latch_and_raises_one_notice() -> None:
         "simulation_approved": True,
         "approved_at": "t",
         "shadow_forced": True,
+        "shadow_days": [],
+        "shadow_cycles_total": 0,
+        "shadow_safety_hits": 0,
     }
 
 
@@ -91,6 +94,7 @@ async def test_latch_survives_reload_and_keeps_auto_control_off() -> None:
         shadow_export_present=True,
         simulation_approved=approval["simulation_approved"],
         shadow_forced=approval["shadow_forced"],
+        shadow_days=99,
     )
 
 
@@ -136,3 +140,29 @@ def test_nothing_clears_the_latch_elsewhere() -> None:
 def test_gate_read_sites_pass_the_latch() -> None:
     for name in ("ems_runtime/outage_shadow.py", "ems_runner.py"):
         assert 'approval.get("shadow_forced") is True' in (PKG / name).read_text()
+
+
+async def test_shadow_evidence_round_trips_is_capped_and_keeps_the_approval() -> None:
+    store = _store({"simulation_approved": True, "approved_at": "t"})
+    days = [f"2026-{m:02d}-{d:02d}" for m in (1, 2, 3, 4) for d in range(1, 29)]
+    await store.async_save(
+        {
+            "shadow_days": [*days, "junk"],
+            "shadow_cycles_total": 5,
+            "shadow_safety_hits": 2,
+        }
+    )
+    loaded = await _store(store._store.data).async_load()
+    assert loaded["shadow_days"] == sorted(days)[-60:]
+    assert loaded["shadow_cycles_total"] == 5
+    assert loaded["shadow_safety_hits"] == 2
+    assert loaded["simulation_approved"] is True
+
+
+async def test_malformed_evidence_loads_as_zero() -> None:
+    loaded = await _store(
+        {"shadow_days": 5, "shadow_cycles_total": -1, "shadow_safety_hits": True}
+    ).async_load()
+    assert loaded["shadow_days"] == []
+    assert loaded["shadow_cycles_total"] == 0
+    assert loaded["shadow_safety_hits"] == 0
