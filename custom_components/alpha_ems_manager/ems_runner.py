@@ -160,13 +160,11 @@ from .ems.planner.loop import PlannerLoop, PlannerOutcome
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
 from .ems.tariffs.assessment import assess_tariffs
 from .ems.tariffs.from_options import (
-    TARIFF_RULES_WARN_FROM,
     TariffOptions,
     energy_tax_unset,
     options_from_config,
     priced_intervals,
     prices_for_quarters,
-    tariff_rules_missing,
 )
 from .ems_bridge import (
     MAX_STEPS,
@@ -201,44 +199,23 @@ _LOGGER = logging.getLogger(__name__)
 _airco_unreadable_logged = False
 _boiler_invalid_logged = False
 
-#: Local date of the last "tariff rules date missing" warning (one per day).
-_tariff_warned_on: date | None = None
-
-
-def _warn_tariff_rules_missing(cfg: Any, now: datetime, tz: tzinfo) -> None:
-    """Log one warning per local day while the statutory table is unconfirmed."""
-    global _tariff_warned_on
-    today = now.astimezone(tz).date()
-    if _tariff_warned_on == today:
-        return
-    if not tariff_rules_missing(getattr(cfg, "tariff_rules_from", ""), today):
-        return
-    _tariff_warned_on = today
-    _LOGGER.warning(
-        "No confirmed statutory tariff rule for %s: prices use the unconfirmed "
-        "table values (warning since %s)",
-        today.isoformat(),
-        TARIFF_RULES_WARN_FROM.isoformat(),
-    )
-
-
 #: Local date of the last "energy tax unset" warning (one per day).
 _energy_tax_warned_on: date | None = None
 
 
 def _warn_energy_tax_unset(cfg: Any, now: datetime, tz: tzinfo) -> None:
-    """Log one warning per local day when tariff rules are on without energy tax."""
+    """Log one warning per local day when the statutory energy tax is missing."""
     global _energy_tax_warned_on
     today = now.astimezone(tz).date()
     if _energy_tax_warned_on == today:
         return
-    if not energy_tax_unset(options_from_config(cfg)):
+    if not energy_tax_unset(options_from_config(cfg), today):
         return
     _energy_tax_warned_on = today
     _LOGGER.warning(
-        "Tariff rules are on but the energy tax is not set: imports are priced "
-        "without energy tax and will sit below the supplier price; set "
-        "'energy_tax_eur_kwh' or 'energy_tax_table'"
+        "The statutory energy tax is not yet published for %s: imports keep the "
+        "supplier-finished price and are flagged unconfirmed",
+        today.isoformat(),
     )
 
 
@@ -1158,7 +1135,6 @@ def snapshot_from_refresh(
     ``sources``, when given, receives the chosen ``"load"`` and ``"pv"`` sources.
     """
     cfg = coordinator.config
-    _warn_tariff_rules_missing(cfg, now, view.tz)
     _warn_energy_tax_unset(cfg, now, view.tz)
     options = entry_options(coordinator)
     midnight = interval_start_utc(view.today, 0, view.tz)

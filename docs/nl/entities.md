@@ -534,10 +534,12 @@ Voor een Lovelace-voorbeeld om te kopiëren, zie [Dashboardvoorbeeld](dashboard.
 
 `sensor.alpha_ems_economic_value` — **EUR**
 
-De verwachte cash-winst van het gekozen plan ten opzichte van niets doen, over de nu
-bekende horizon.
+De gerealiseerde nettowaarde van het LP-grootboek: de som van de afgesloten dagen sinds de
+boekhoudstart, hetzelfde cijfer dat `battery_return` deelt door je netto-investering (zie
+[Economie](economics.md#één-grootboek-achter-de-financiële-sensoren)).
 
-`0.00` en `unknown` zijn verschillend: `0.00` is een geldige uitkomst.
+`0.00` en `unknown` zijn verschillend: `0.00` is een geldige uitkomst. `unknown` draagt
+`unavailable_reason` (`no_finalised_days`, `no_finalised_days_in_accounting_period`).
 
 **De vier termen die optellen tot vandaag** — zie [Economie](economics.md):
 `realised_today_eur`, `in_progress_interval_eur`, `remaining_expected_today_eur`,
@@ -557,8 +559,8 @@ vanaf nu, die je **niet** bij de vier termen mag optellen), `accounting_basis`,
 bedrag zegt of het `measured`, `attributed`, `estimated` of `unclassified` is — en dus
 welke getallen je bij elkaar mág optellen.
 
-**Wanneer `unknown`?** `plan_unavailable`, `horizon_empty`, `no_actionable_intervals` of
-`reserve_violation_outranks_money`.
+**Wanneer `unknown`?** `no_finalised_days` (nog geen afgesloten dag), `no_finalised_days_in_accounting_period`,
+of `plan_unavailable` buiten LP-sturing.
 
 ### Battery Return
 
