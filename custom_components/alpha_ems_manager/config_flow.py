@@ -313,6 +313,8 @@ from .ems_runtime.outage_shadow import shadow_export_present
 from .ems_runtime.registry_notice import async_load_registry
 from .ems_store import OutageApprovalStore
 from .energy_adapter import async_read_energy_prefs
+from .setup_profile import get_profile
+from .setup_wizard import WizardState, next_step, remaining_steps
 from .solcast_source import discover as discover_solcast
 from .solcast_source import read_facts
 from .validation import (
@@ -354,6 +356,9 @@ _BATTERY_SELECTOR = selector.EntitySelector(
 #: an implausible value being typed; ``build_limits`` stops one that arrives any
 #: other way -- a hand-edited entry, or a key carried over from a future release.
 #: A single guard at either layer alone would be a guard with a hole in it.
+CONF_CLASSIC_SETUP = "classic_setup"
+
+
 def _number_selector(
     *,
     minimum: float,
@@ -1484,10 +1489,99 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         """Start with an empty draft configuration."""
         self._data: dict[str, Any] = {}
+        self._wizard_state: WizardState | None = None
 
-    # -- step 1: identity and shape --------------------------------------
+    # -- guided wizard (skeleton) -----------------------------------------
+
+    def _wizard(self) -> WizardState:
+        """Return the wizard state, creating it on first use."""
+        if self._wizard_state is None:
+            profile = get_profile(self.hass)
+            needed = {"detected"} if profile.items else set()
+            self._wizard_state = WizardState(
+                profile=profile, remaining=remaining_steps(needed)
+            )
+        return self._wizard_state
+
+    async def _async_goto(self, current: str) -> ConfigFlowResult:
+        """Forward to the step that follows ``current`` in the router."""
+        target = next_step(self._wizard().remaining, current)
+        return await getattr(self, f"async_step_{target}")()
 
     async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show the welcome and forward to the router."""
+        return await self.async_step_welcome(user_input)
+
+    async def async_step_welcome(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Welcome screen; the classic toggle keeps the manual steps reachable."""
+        if user_input is not None:
+            if user_input.get(CONF_CLASSIC_SETUP):
+                return await self.async_step_identity()
+            return await self._async_goto("welcome")
+        schema = vol.Schema(
+            {
+                vol.Required(
+                    CONF_CLASSIC_SETUP, default=False
+                ): selector.BooleanSelector()
+            }
+        )
+        return self.async_show_form(step_id="welcome", data_schema=schema)
+
+    # Placeholders: routed to, then forward until their own issues land.
+    async def async_step_detected(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Placeholder for the detected-profile step."""
+        return await self._async_goto("detected")
+
+    async def async_step_safety(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Placeholder for the safety step."""
+        return await self._async_goto("safety")
+
+    async def async_step_missing(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Placeholder for the missing-data step."""
+        return await self._async_goto("missing")
+
+    async def async_step_supplier(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Placeholder for the supplier step."""
+        return await self._async_goto("supplier")
+
+    async def async_step_preferences(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Placeholder for the preferences step."""
+        return await self._async_goto("preferences")
+
+    async def async_step_summary(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show the detected profile and create the entry from it."""
+        if user_input is not None:
+            return self.async_create_entry(
+                title=DEFAULT_INSTANCE_NAME,
+                data={CONF_NAME: DEFAULT_INSTANCE_NAME, **self._wizard().draft},
+            )
+        profile = self._wizard().profile
+        summary = ", ".join(profile.categories()) or "-"
+        return self.async_show_form(
+            step_id="summary",
+            data_schema=vol.Schema({}),
+            description_placeholders={"detected": summary},
+        )
+
+    # -- classic step 1: identity and shape -------------------------------
+
+    async def async_step_identity(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Collect the instance name, learning source and system shape."""
@@ -1544,7 +1638,7 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
             }
         )
         return self.async_show_form(
-            step_id="user",
+            step_id="identity",
             data_schema=self.add_suggested_values_to_schema(schema, user_input),
             errors=errors,
         )

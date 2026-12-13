@@ -29,7 +29,7 @@ LANGUAGES = ("en", "nl")
 
 #: The field list each config step is expected to render, in order.
 EXPECTED_CONFIG_FIELDS: dict[str, list[str]] = {
-    "user": [
+    "identity": [
         "name",
         "house_load_entity",
         "daily_house_load_entity",
@@ -338,8 +338,12 @@ async def rendered_config_steps(
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
+    assert result["step_id"] == "welcome"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"classic_setup": True}
+    )
     assert result["type"] is FlowResultType.FORM
-    steps["user"] = [str(marker) for marker in result["data_schema"].schema]
+    steps["identity"] = [str(marker) for marker in result["data_schema"].schema]
 
     payloads = [
         user_step(use_pv_forecast=True),

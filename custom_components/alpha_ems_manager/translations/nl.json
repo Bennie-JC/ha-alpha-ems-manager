@@ -2,7 +2,17 @@
   "title": "Alpha EMS Manager",
   "config": {
     "step": {
-      "user": {
+      "welcome": {
+        "title": "Welkom bij Alpha EMS Manager",
+        "description": "Alpha EMS Manager stelt zichzelf in op basis van wat het in uw installatie vindt. Kies klassieke installatie alleen als u elke entiteit zelf wilt kiezen.",
+        "data": {
+          "classic_setup": "Klassieke installatie gebruiken"
+        },
+        "data_description": {
+          "classic_setup": "Doorloop de handmatige stappen in plaats van de begeleide installatie."
+        }
+      },
+      "identity": {
         "title": "Alpha EMS Manager",
         "description": "Alpha EMS Manager leert hoeveel stroom je huishouden werkelijk verbruikt. De integratie leest entiteiten die andere integraties al leveren en benadert zelf nooit een externe dienst.",
         "data": {
@@ -81,6 +91,10 @@
           "frank_entry_id": "Optionele terugval. Door de integratie te kiezen in plaats van losse entiteiten blijft alles werken als je later een entiteit hernoemt.",
           "solcast_entry_id": "Alleen vereist omdat je de PV-voorspelling hebt ingeschakeld."
         }
+      },
+      "summary": {
+        "title": "Overzicht",
+        "description": "Gedetecteerde categorieën: {detected}. Verstuur om de koppeling aan te maken."
       }
     },
     "error": {
