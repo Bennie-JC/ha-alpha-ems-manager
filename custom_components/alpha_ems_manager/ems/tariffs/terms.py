@@ -15,7 +15,7 @@ from datetime import date
 from typing import Any
 
 from .registry import COMPONENT_KINDS, Component, Profile, Registry, profile_at
-from .rules import DUTCH_RULES, UNCONFIRMED, RuleSet, rules_for
+from .rules import CONFIRMED, DUTCH_RULES, RuleSet, rules_at
 
 
 def _bool(raw: Any, name: str) -> bool:
@@ -39,6 +39,8 @@ class UserTerms:
     ``overrides`` maps a component kind to the user's own value (a personal
     discount or deviating markup). An override counts as confirmed.
     ``confirmed_conditions`` lists the bonus conditions the user confirmed.
+    ``confirmed_components`` lists the kinds of unconfirmed catalogue components
+    the user confirmed as they stand (an override needs no entry here).
     """
 
     overrides: tuple[tuple[str, float], ...] = ()
@@ -47,8 +49,12 @@ class UserTerms:
     yearly_volume_kwh: float | None = None
     confirmed_conditions: frozenset[str] = field(default_factory=frozenset)
     confirmed_profile_version: int | None = None
+    confirmed_components: frozenset[str] = field(default_factory=frozenset)
 
     def __post_init__(self) -> None:
+        for kind in self.confirmed_components:
+            if kind not in COMPONENT_KINDS:
+                raise ValueError(f"confirmed_components has unknown kind {kind!r}")
         for kind, value in self.overrides:
             if kind not in COMPONENT_KINDS:
                 raise ValueError(f"overrides has unknown kind {kind!r}")
@@ -62,6 +68,7 @@ class UserTerms:
             "yearly_volume_kwh": self.yearly_volume_kwh,
             "confirmed_conditions": sorted(self.confirmed_conditions),
             "confirmed_profile_version": self.confirmed_profile_version,
+            "confirmed_components": sorted(self.confirmed_components),
         }
 
     @classmethod
@@ -86,6 +93,13 @@ class UserTerms:
             raise ValueError(
                 f"confirmed_conditions must be a list of strings, got {raw_cond!r}"
             )
+        raw_comp = data.get("confirmed_components", [])
+        if not isinstance(raw_comp, list | tuple | set | frozenset) or not all(
+            isinstance(c, str) and c for c in raw_comp
+        ):
+            raise ValueError(
+                f"confirmed_components must be a list of strings, got {raw_comp!r}"
+            )
         version = data.get("confirmed_profile_version")
         if version is not None and (
             isinstance(version, bool) or not isinstance(version, int)
@@ -104,6 +118,7 @@ class UserTerms:
             yearly_volume_kwh=volume,
             confirmed_conditions=frozenset(raw_cond),
             confirmed_profile_version=version,
+            confirmed_components=frozenset(raw_comp),
         )
 
 
@@ -154,6 +169,9 @@ def _apply(profile: Profile, terms: UserTerms) -> tuple[Profile, list[str]]:
         ):
             continue  # bonus without a confirmed condition never counts
         if not comp.confirmed:
+            if comp.kind in terms.confirmed_components and comp.value is not None:
+                used.append(replace(comp, confirmed=True))
+                continue
             reasons.append(f"component {comp.kind} is unconfirmed")
         used.append(comp)
     return replace(profile, components=tuple(used)), reasons
@@ -200,6 +218,41 @@ def unconfirmed_kinds(profile: Profile | None) -> tuple[str, ...]:
     return tuple(sorted({c.kind for c in profile.components if not c.confirmed}))
 
 
+def field_status(profile: Profile | None, terms: UserTerms) -> dict[str, Any] | None:
+    """Per-field status of ``profile``: what is confirmed, missing or unconfirmed.
+
+    One row per component with its kind, a status and where the value comes
+    from. Resolution order per field: a user override (confirmed, because the
+    user entered it) over a confirmed catalogue value; anything else stays
+    ``unconfirmed`` (a value that is not confirmed, or a bonus whose condition
+    the user did not confirm) or ``missing`` (no value in the catalogue). It
+    never carries an amount and never turns a gap into 0. ``None`` without a
+    profile.
+    """
+    if profile is None:
+        return None
+    overrides = dict(terms.overrides)
+    rows: list[dict[str, str]] = []
+    for comp in profile.components:
+        if comp.kind in overrides:
+            status, source = "confirmed", "override"
+        elif comp.value is None or comp.status == "missing":
+            status, source = "missing", "catalogue"
+        elif (not comp.confirmed and comp.kind not in terms.confirmed_components) or (
+            comp.condition is not None
+            and comp.condition not in terms.confirmed_conditions
+        ):
+            status, source = "unconfirmed", "catalogue"
+        else:
+            status, source = "confirmed", "catalogue"
+        rows.append({"kind": comp.kind, "status": status, "source": source})
+    return {
+        "version": profile.version,
+        "profile_confirmed": terms.confirmed_profile_version == profile.version,
+        "fields": rows,
+    }
+
+
 def uncertain_terms(
     resolution: Resolution | None,
     rule_set: RuleSet = DUTCH_RULES,
@@ -213,9 +266,9 @@ def uncertain_terms(
     """
     names = set(unconfirmed_kinds(resolution.profile if resolution else None))
     if local_date is not None:
-        year = rules_for(local_date, rule_set)
+        year = rules_at(local_date, rule_set)
         for name in ("energy_tax_eur_kwh", "tax_reduction_eur_year"):
             rv = getattr(year, name)
-            if rv.status == UNCONFIRMED or rv.value is None:
+            if rv.status != CONFIRMED or rv.value is None:
                 names.add(name)
     return tuple(sorted(names))

@@ -12,7 +12,8 @@ EXPECTATION_ENTITIES = frozenset(
     {
         "sensor.alpha_ems_expected_base_load",
         "sensor.alpha_ems_expected_pv",
-        "sensor.alpha_ems_actual_load_so_far",
+        "sensor.alpha_ems_base_load_so_far",
+        "sensor.alpha_ems_measured_load_so_far",
         "sensor.alpha_ems_expected_energy_cost",
         "sensor.alpha_ems_expected_net_export",
         "sensor.alpha_ems_expected_net_import",
@@ -59,26 +60,28 @@ ALL_ENTITY_IDS = (
     # rows. Listed here rather than counted, so a *missing* one fails as loudly
     # as an extra one -- a length check alone passes on a swap.
     "sensor.alpha_ems_battery_return",
-    # The nine insight sensors (EMS next generation).
+    # The ten insight sensors (EMS next generation).
     "sensor.alpha_ems_next_action",
     "sensor.alpha_ems_decision_reason",
+    "sensor.alpha_ems_decision_explanation",
     "sensor.alpha_ems_plan_horizon",
     "sensor.alpha_ems_plan_net_cost",
     "sensor.alpha_ems_solve_time",
     "sensor.alpha_ems_active_strategy",
     "sensor.alpha_ems_fallback_reason",
+    "sensor.alpha_ems_system_status",
+    "sensor.alpha_ems_battery_efficiency",
     "sensor.alpha_ems_net_return_today",
     "sensor.alpha_ems_net_return_this_month",
     # Added later: start advice (#249), throughput and equivalent cycles (#247).
     "sensor.alpha_ems_start_advice",
-    "sensor.alpha_ems_throughput_today",
     "sensor.alpha_ems_equivalent_cycles_today",
     "sensor.alpha_ems_battery_throughput",  # #556
     "binary_sensor.alpha_ems_problem",  # #554
     "sensor.alpha_ems_load_forecast_error_trend",  # #910
     "sensor.alpha_ems_pv_forecast_error_trend",  # #910
-    "sensor.alpha_ems_cop_forecast_error_trend",  # #910
     "select.alpha_ems_control_mode",
+    "sensor.alpha_ems_steering_status",  # #1119
     *sorted(EXPECTATION_ENTITIES),  # #1017
 )
 

@@ -1,0 +1,81 @@
+"""The default wizard profile provider is real discovery, never the stub."""
+
+from __future__ import annotations
+
+from unittest.mock import patch
+
+from homeassistant.config_entries import SOURCE_USER
+from homeassistant.core import HomeAssistant
+
+from custom_components.alpha_ems_manager import setup_profile
+from custom_components.alpha_ems_manager.const import DOMAIN
+from custom_components.alpha_ems_manager.ems.discovery.classify import run_classifiers
+from custom_components.alpha_ems_manager.ems.discovery.reader import (
+    async_read_snapshot,
+    read_snapshot,
+)
+from custom_components.alpha_ems_manager.setup_profile import (
+    DISCOVERY_SOURCE,
+    STUB_SOURCE,
+    discovery_profile,
+    get_profile,
+    set_profile_provider,
+)
+from tests.ems.discovery.scenarios import ALL_SCENARIOS
+
+READER = "custom_components.alpha_ems_manager.ems.discovery.reader.read_snapshot"
+
+
+def test_default_provider_is_discovery_after_reset() -> None:
+    set_profile_provider(None)
+    assert setup_profile._provider is discovery_profile
+
+
+async def test_empty_registry_gives_empty_profile(hass: HomeAssistant) -> None:
+    set_profile_provider(None)
+    profile = get_profile(hass)
+    assert profile.items == ()
+    assert profile.categories() == ()
+
+
+async def test_snapshot_sync_and_async_agree(hass: HomeAssistant) -> None:
+    hass.states.async_set("sensor.x", "1")
+    assert read_snapshot(hass) == await async_read_snapshot(hass)
+
+
+def test_battery_and_grid_meter_become_discovery_items(hass: HomeAssistant) -> None:
+    set_profile_provider(None)
+    snapshot = ALL_SCENARIOS["no_pv"]().snapshot
+    with patch(READER, return_value=snapshot):
+        profile = get_profile(hass)
+    assert "battery" in profile.categories()
+    assert "grid" in profile.categories()
+    assert profile.items
+    assert {i.source for i in profile.items} == {DISCOVERY_SOURCE}
+    assert STUB_SOURCE not in {i.source for i in profile.items}
+    assert "solar" not in profile.categories()
+
+
+def test_full_scenario_populates_every_found_category(hass: HomeAssistant) -> None:
+    snapshot = ALL_SCENARIOS["full"]().snapshot
+    found = run_classifiers(snapshot)
+    with patch(READER, return_value=snapshot):
+        profile = discovery_profile(hass)
+    assert found.ups and found.climate
+    assert {"grid", "solar", "battery", "ev", "heating", "outage"} <= set(
+        profile.categories()
+    )
+
+
+def test_discovery_error_gives_empty_profile(hass: HomeAssistant) -> None:
+    with patch(READER, side_effect=RuntimeError("boom")):
+        assert discovery_profile(hass).items == ()
+
+
+async def test_empty_discovery_skips_detected_step(hass: HomeAssistant) -> None:
+    set_profile_provider(None)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] != "detected"

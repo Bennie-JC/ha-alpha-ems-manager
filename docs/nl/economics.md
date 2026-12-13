@@ -51,7 +51,7 @@ ervoor krijgt: het terugleverbedrag.
 
 ⚠️ Inkopen en terugleveren zijn **geen twee kanten van hetzelfde getal**. Aan de
 inkoopkant zit een vaste opslag van ongeveer € 0,129/kWh aan inkoopmarge en energiebelasting,
-en aan de teruglever­kant niet. Bij een negatieve marktprijs kost afnemen dus nog steeds
+en aan de terugleverkant niet. Bij een negatieve marktprijs kost afnemen dus nog steeds
 geld, terwijl terugleveren een negatief bedrag oplevert.
 
 ⚠️ **Deze regel is niet je meter.** Hij beantwoordt de vraag "wat zou deze installatie
@@ -168,7 +168,7 @@ Het is dus `realised_metered_export_kwh` die daarmee zou moeten kloppen.
 
 ⚠️ **Vergelijk hem niet met `realised_export_value_eur`.** Dat attribuut beantwoordt een
 andere vraag: wat een installatie als de jouwe *zonder* accu verkocht zou hebben. Het is
-het teruglever­onderdeel van de energiewaarde-som, en het komt met **geen enkele regel in
+het terugleveronderdeel van de energiewaarde-som, en het komt met **geen enkele regel in
 de Alpha-app** overeen.
 
 ### Zelfverbruik is nog niet te vergelijken
@@ -266,6 +266,25 @@ niet van een afspraak afhankelijk.
 
 ---
 
+## Eén grootboek achter de financiële sensoren
+
+Met LP-sturing lezen de drie financiële sensoren hetzelfde grootboek, de afgesloten
+LP-dagen (`realized_eur`: importbesparing + exportopbrengst − slijtage, zonder
+SoC-herwaardering):
+
+| Sensor | Toont | Periode |
+|---|---|---|
+| `sensor.alpha_ems_economic_value` | Gerealiseerde nettowaarde: de som van de afgesloten dagen | Vanaf de boekhoudstart (aankoopdatum, of alle historie) |
+| `sensor.alpha_ems_battery_return` | Dezelfde som als percentage van de netto-investering | Dezelfde periode |
+| Netto rendement vandaag / deze maand (`ng_net_return_*`) | Dezelfde cijfers voor de huidige dag of maand, ook met de lopende dag | Vandaag / deze maand |
+
+`economic_value` gedeeld door de netto-investering is dus `battery_return`. Is er nog geen
+dag afgesloten, dan is `economic_value` `unknown` met `unavailable_reason`
+`no_finalised_days` (of `no_finalised_days_in_accounting_period`). Buiten LP-sturing is de
+status `unknown`: de oude planverwachting bestaat niet meer.
+
+---
+
 ## Terugverdientijd: Battery Return
 
 `sensor.alpha_ems_battery_return` beantwoordt de andere geldvraag: **hoeveel van mijn
@@ -326,7 +345,7 @@ Twee optionele aannames aan de terugleverkant, beide standaard uit:
 
 De volgorde is: `ruw = marktprijs + aanpassing teruglevering + teruggave belasting`, `netto = ruw - terugleverkosten`, en met een ondergrens `teruglevering = max(netto, ondergrens)`. De ondergrens geldt voor de eindprijs na de kosten. Voorbeeld (verzonnen waarden): markt 0,05, aanpassing 0,0182 en kosten 0,01 geven 0,0582; een ondergrens van 0,07 verhoogt dat naar 0,07.
 
-**Beide opties hebben een datum nodig.** Ze worden alleen gelezen als "Tariefregels vanaf" is ingevuld. Zonder datum worden ze genegeerd en veranderen de prijzen niet. Vóór die datum (salderen) is de terugleverprijs gelijk aan de inkoopprijs en gelden ondergrens en kosten niet.
+**Beide opties volgen de regeldatum.** De regeldatum is automatisch: het wettelijke einde van salderen geldt, dus beide opties worden gelezen. Een datum die een oudere versie heeft opgeslagen (`tariff_rules_from`) blijft gelden als override; de leverancierspagina toont hem alleen-lezen. Vóór de regeldatum (salderen) is de terugleverprijs gelijk aan de inkoopprijs en gelden ondergrens en kosten niet.
 
 Of je een ondergrens nodig hebt hangt af van je contract. De wet stelt een minimum van niet minder dan 50% van de afgesproken prijs voor geleverde elektriciteit; hoe dat voor jouw contract uitpakt, moet je zelf nagaan. De integratie gaat daar niet van uit.
 
@@ -349,9 +368,11 @@ Open **Instellingen → Apparaten en diensten → Alpha EMS Manager → Configur
 
 ## Leveranciersregister, regels voor 2027 en bevestiging
 
-Alpha EMS Manager bevat een klein register met tariefprofielen van leveranciers en een regelset voor de Nederlandse tariefregels van 2026 en 2027. Beide zijn optioneel en standaard uit.
+Alpha EMS Manager bevat een klein register met tariefprofielen van leveranciers en een regelset voor de Nederlandse tariefregels van 2026 en 2027. Beide zijn optioneel. De regeldatum is automatisch (je vult hem niet in): de regelset kiest de regels op datum en je voert zelf nooit wettelijke waarden in.
 
-**Wanneer het geldt.** Het leveranciersspoor draait alleen als "Tariefregels vanaf" (`tariff_rules_from`) is ingevuld **en** een leverancier en contract zijn gekozen (`supplier_id`, `contract_id`). Met een lege datum of zonder leverancier veranderen de prijzen helemaal niet.
+**Wanneer het geldt.** Het leveranciersspoor draait als een leverancier en contract zijn gekozen (`supplier_id`, `contract_id`). De regeldatum is automatisch; een datum die een oudere versie heeft opgeslagen (`tariff_rules_from`) blijft behouden en het wettelijke einde van salderen overschrijft. Zonder leverancier worden prijzen nog steeds uit de wettelijke regels opgebouwd, nooit uit de kale marktprijs.
+
+**Energiebelasting.** Zonder eigen instelling komt de energiebelasting per datum uit de wettelijke tabel: 0,09161 EUR/kWh excl. btw in 2026 en 0,0880 vanaf 2027-01-01. Een vast bedrag boven 0 of een energiebelastingtabel overschrijft dit. Een vaste 0,0 telt als niet ingesteld en zet de belasting dus niet uit. Ontbreekt de wettelijke waarde voor een datum, dan wordt de prijs nooit met belasting 0 berekend: die intervallen houden de door de leverancier afgewerkte prijs en worden als onbevestigd gemarkeerd. Gebruikers die de energiebelasting leeg lieten, zien de inkoopprijzen met de wettelijke belasting stijgen.
 
 **Wat het register bevat.** Per leverancier en contract: gedateerde componenten zoals een inkoopopslag, een terugleveropslag, een vergoeding per kWh, een bonus of een vast maandbedrag, elk met een bron en een versie. Het register bevat geen persoonsgegevens. Het wordt met de integratie meegeleverd. Er staat geen remote update aan: de integratie haalt zelf geen registergegevens op, en een gedownload bestand wordt pas na strenge controles geaccepteerd en nooit toegepast zonder jouw bevestiging.
 
@@ -365,7 +386,9 @@ Alpha EMS Manager bevat een klein register met tariefprofielen van leveranciers 
 
 Laat je "bevestigen" uit, dan blijft het profiel onbevestigd en wordt het niet toegepast.
 
-**Als een profiel verandert.** Krijgt het register een nieuwe versie van je profiel, of is een component onbevestigd, dan toont Home Assistant een reparatiemelding "Supplier profile needs confirmation". Tot je de nieuwe versie bevestigt, **blijven de prijzen het laatst bevestigde profiel gebruiken** (of geen profiel als je nooit hebt bevestigd). Open de opties, ga naar de economiepagina en bevestig de leveranciersvoorwaarden om de nieuwe versie toe te passen.
+**Als een profiel verandert.** Krijgt het register een nieuwe versie van je profiel, of is een component onbevestigd, dan toont Home Assistant een reparatiemelding "Supplier profile needs confirmation". Tot je de nieuwe versie bevestigt, **blijven de prijzen het laatst bevestigde profiel gebruiken** (of geen profiel als je nooit hebt bevestigd). Open de opties, ga naar de pagina Leverancier en prijzen en bevestig de leveranciersvoorwaarden om de nieuwe versie toe te passen.
+
+**Onbevestigde tarieven: geen nethandel.** Zolang de tariefbeoordeling onbevestigd is (bijvoorbeeld energiebelasting of btw is niet bevestigd, of er is nog geen beoordeling direct na een herstart), plant Alpha EMS geen netladen of teruglevering, en weigert de dispatcher zo'n doel zelf als tweede beveiliging. De batterij blijft in eigen verbruik, de sensor voor de beslisreden toont `blocked_unconfirmed_tariffs` en Home Assistant toont de reparatiemelding `tariffs_unconfirmed`, die de ontbrekende onderdelen noemt (nooit bedragen). De melding verdwijnt vanzelf zodra de tarieven bevestigd zijn.
 
 **Regelwaarden, status en bron.** Waarden zoals geleverd (bedragen in EUR, excl. btw). Een bronlink staat er alleen als een officiële pagina is gelezen; de overige hebben er geen.
 
@@ -373,8 +396,9 @@ Laat je "bevestigen" uit, dan blijft het profiel onbevestigd en wordt het niet t
 |---|---|---|---|
 | Energiebelasting 0,09161 EUR/kWh (tot 10.000 kWh) | 2026 | bevestigd | [Wet belastingen op milieugrondslag, art. 59](https://wetten.overheid.nl/jci1.3:c:BWBR0007168&hoofdstuk=4&artikel=59&z=2026-01-01&g=2026-01-01) |
 | Belastingvermindering 519,80 EUR/jaar per aansluiting | 2026 | bevestigd | [Wet belastingen op milieugrondslag, art. 63(1)](https://wetten.overheid.nl/BWBR0007168/2026-01-01) |
-| Energiebelasting 0,0880 EUR/kWh | 2027 | onbevestigd | door de Tweede Kamer op 2026-11-12; geen officiële pagina gelinkt |
-| Belastingvermindering 519,58 EUR/jaar | 2027 | onbevestigd | alleen secundaire bronnen; geen officiële pagina gelinkt |
+| Energiebelasting 0,0880 EUR/kWh | 2027 | aangekondigd | door de Tweede Kamer op 2026-11-12; geen officiële pagina gelinkt |
+| Belastingvermindering 519,58 EUR/jaar | 2027 | aangekondigd | alleen secundaire bronnen; geen officiële pagina gelinkt |
+| Einde salderingsregeling 2027-01-01 | 2027 | bevestigd | [Rijksoverheid: Salderingsregeling stopt in 2027](https://www.rijksoverheid.nl/themas/klimaat-milieu-en-natuur/energie-thuis/salderingsregeling). Statussen: bevestigd, aangekondigd (nog niet definitief) of ontbreekt (niet gepubliceerd, nooit 0) |
 | Btw 21% | alle | bevestigd | [business.gov.nl](https://business.gov.nl/finance-and-taxes/vat/vat-rates-and-exemptions/) |
 
 **Energiebelasting en btw worden één keer toegepast.** Het profiel levert de opslag exclusief btw; energiebelasting en btw worden één keer door de prijsopbouw toegevoegd, niet nog eens bovenop de waarde van de leverancier. Aan de terugleverkant is er vanaf de ingangsdatum van de regels geen energiebelasting of btw op de teruglevering. Negatieve marktprijzen werken zoals beschreven onder [Export](#export) hierboven.
@@ -395,7 +419,7 @@ Tarieven veranderen. Dit hoofdstuk beschrijft hoe je ze zelf bijwerkt en wat de 
 
 1. het overschrijfbestand, als het de validatie doorstaat;
 2. het register dat met de integratie wordt meegeleverd;
-3. niets: kan zelfs het meegeleverde bestand niet worden gelezen, dan staat het leveranciersspoor uit en veranderen de prijzen niet.
+3. niets: kan zelfs het meegeleverde bestand niet worden gelezen, dan staat het leveranciersspoor uit en gelden de wettelijke regels met de standaardvoorwaarden.
 
 Een ontbrekend overschrijfbestand is normaal en geen fout.
 

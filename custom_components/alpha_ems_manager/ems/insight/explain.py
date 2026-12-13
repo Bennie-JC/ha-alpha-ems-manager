@@ -30,6 +30,8 @@ REASON_KEYS: tuple[str, ...] = (
     "curtail_export_limit",
     "curtail_no_room",
     "limited_by_soc_bound",
+    # Runner-produced (``LiveSelector``), never returned by ``explain_step``.
+    "blocked_unconfirmed_tariffs",
 )
 
 
@@ -77,17 +79,12 @@ def explain_step(
             return out("curtail_export_limit")
         return out("curtail_no_room")
     if action is Action.CHARGE:
-        # AC balance: pv - load = export + charge + spill - import - discharge.
-        surplus = (
-            s.export_kwh
-            + s.charge_ac_kwh
-            + s.spill_kwh
-            - s.import_kwh
-            - s.discharge_ac_kwh
-        )
-        if surplus >= s.charge_ac_kwh - eps_kwh:
-            return out("charge_pv_surplus")
-        return out("charge_cheap_vs_future", price)
+        # Label by charge source, not by net PV versus load: any grid-bought
+        # energy (StepPlan.grid_charge_kwh) is the economic decision to
+        # explain; otherwise the charge came from PV.
+        if s.grid_charge_kwh > eps_kwh:
+            return out("charge_cheap_vs_future", price)
+        return out("charge_pv_surplus")
     if action is Action.DISCHARGE:
         return out("discharge_high_price", price)
     if "soc_max" in binding or "soc_min" in binding:

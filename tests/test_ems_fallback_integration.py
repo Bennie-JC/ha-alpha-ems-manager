@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import asyncio
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -31,6 +32,7 @@ from custom_components.alpha_ems_manager.execution import (
     parse_target,
     stale_marker,
 )
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .test_ems_live_steering import (
     CHARGING,
@@ -41,6 +43,8 @@ from .test_ems_live_steering import (
 )
 
 NO_SOLVER = _outcome([], status="no_solver")
+
+pytestmark = pytest.mark.usefixtures("confirmed_tariffs")
 
 
 def _run(coord):
@@ -614,3 +618,100 @@ def test_quarter_intent_for_still_builds_no_command_for_a_pv_only_quarter():
         )
         is None
     )
+
+
+def _seed(hass, *issue_ids):
+    from homeassistant.helpers import issue_registry as ir
+
+    for issue_id in issue_ids:
+        ir.async_create_issue(
+            hass,
+            "alpha_ems_manager",
+            issue_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="ems_fallback",
+        )
+
+
+def _stored(hass):
+    from homeassistant.helpers import issue_registry as ir
+
+    return {i for d, i in ir.async_get(hass).issues if d == "alpha_ems_manager"}
+
+
+async def test_sweep_deletes_every_fallback_issue_and_keeps_the_others(hass):
+    from custom_components.alpha_ems_manager import sweep_fallback_issues
+
+    sweep_fallback_issues(hass)  # an empty registry is fine
+    _seed(
+        hass,
+        "ems_fallback_dp_unavailable",
+        "ems_fallback_stale_prices",
+        "ems_fallback_no_solver",
+        "battery_owner_x",
+        "weather_degraded",
+        "deprecated_sensor_y",
+    )
+    sweep_fallback_issues(hass)
+    assert _stored(hass) == {
+        "battery_owner_x",
+        "weather_degraded",
+        "deprecated_sensor_y",
+    }
+
+
+async def test_first_refresh_recreates_a_swept_non_enum_reason(hass):
+    from custom_components.alpha_ems_manager import sweep_fallback_issues
+    from custom_components.alpha_ems_manager.ems_runtime.shadow import (
+        sync_fallback_issues,
+    )
+
+    _seed(hass, "ems_fallback_stale_prices")
+    sweep_fallback_issues(hass)
+    assert _stored(hass) == set()
+    live = ems_runner.LiveSelector()
+    live.select(STEERING_EMS_LP, CHARGING, NOW, guard=_STALE)
+    assert live.reason == "stale_prices"
+    coord = SimpleNamespace(
+        hass=hass, ems_live=live, ems_fallback_notices=ems_runner.FallbackNotices()
+    )
+    sync_fallback_issues(coord, STEERING_EMS_LP)
+    assert _stored(hass) == {"ems_fallback_stale_prices"}
+
+
+async def test_problem_sensor_still_counts_a_raised_fallback_issue(hass):
+    from custom_components.alpha_ems_manager import (
+        binary_sensor,
+        sweep_fallback_issues,
+    )
+
+    _seed(hass, "ems_fallback_stale_prices")
+    sweep_fallback_issues(hass)
+    _seed(hass, "ems_fallback_stale_prices")  # raised again by the first refresh
+    sensor = binary_sensor.AlphaEmsProblemBinarySensor.__new__(
+        binary_sensor.AlphaEmsProblemBinarySensor
+    )
+    sensor.hass = hass
+    sensor.coordinator = SimpleNamespace(
+        ems_live=ems_runner.LiveSelector(),
+        entry=SimpleNamespace(options={}),
+        coherence_state=None,
+    )
+    assert binary_sensor.ISSUE_REPAIR_OPEN in sensor._issues()
+
+
+def test_sweep_runs_after_the_registry_prime_and_before_the_first_refresh():
+    import custom_components.alpha_ems_manager as pkg
+
+    with open(pkg.__file__, encoding="utf-8") as handle:
+        tree = ast.parse(handle.read())
+    setup = next(
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.AsyncFunctionDef) and n.name == "async_setup_entry"
+    )
+    src = ast.unparse(setup)
+    prime = src.index("await async_prime_registry(hass)")
+    sweep = src.index("sweep_fallback_issues(hass)")
+    assert prime < sweep < src.index("async_config_entry_first_refresh")

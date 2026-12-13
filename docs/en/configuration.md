@@ -316,6 +316,20 @@ forecast is on.
 **Settings → Devices & Services → Alpha EMS Manager → Configure** gives a menu of four
 pages.
 
+## Options menu
+
+The options menu is organised by category: **Grid and meter**, **Solar**, **Home battery**,
+**EV and charger**, **Heating, cooling and hot water**, **Outage and backup**, **Supplier and
+prices** (with *Trading and battery economics*), **Preferences** and **Advanced** (control
+and energy dashboard). A category is shown only when the installation profile contains that
+equipment; the supplier, preferences and advanced entries are always shown. Airco, boiler and
+weather settings moved to Heating, cooling and hot water; the steering choice, boiler
+temperatures, EV departure time and EV energy moved to Preferences (the same fields as the
+setup wizard step); the tariff, supplier and price-source fields moved to Supplier and prices. Every setting is on
+exactly one page. The former *Sources* page is split over Grid and meter, Solar, Home battery
+and EV and charger, and the *Battery planning* page is part of Home battery. Stored values and
+their keys are unchanged.
+
 ## Sources
 
 The same sensors as at setup, plus three fields that only appear here. The on-screen
@@ -414,6 +428,23 @@ This is one of two consents. The other is the **Control Mode** entity, and neith
 implies the other. See [Control and safety](control-and-safety.md).
 
 ⚠️ **Note:** only switch this on after watching what Alpha EMS would do in *Shadow*.
+
+### Create and update the Alpha EMS dashboard
+
+**What is this?** Alpha EMS creates a dashboard called *Alpha EMS* (`/alpha-ems`)
+and updates it after an upgrade (`auto_dashboard`).
+
+**Default: on.**
+
+| | |
+|---|---|
+| **OFF** | Alpha EMS neither creates nor updates the dashboard. An existing dashboard is left exactly as it is. |
+| **ON** | The dashboard is created on first start and regenerated after an upgrade, **only while you have not changed it**. |
+
+If you edited the dashboard, Alpha EMS keeps your version and shows the repair
+issue *Alpha EMS dashboard was changed*. To get the new dashboard, delete it in
+*Settings → Dashboards* and reload the integration. Other dashboards are never
+touched, and the dashboard stays when you unload or remove the integration.
 
 ### Weather entities (optional)
 
@@ -570,9 +601,9 @@ Entering a different value works normally.
 
 ### Tariff rules and supplier (optional)
 
-**What is this?** The optional tariff fields on the economics page: "Tariff rules from" (`tariff_rules_from`), the energy tax (`energy_tax_eur_kwh`, `energy_tax_table`), `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, your own yearly tax reduction (`tax_reduction_eur_year` with `tax_reduction_from`: used by the contract comparison from the calendar year of that date; empty means the built-in value), and the supplier choice (`supplier_id`, `contract_id`).
+**What is this?** The optional tariff fields on the supplier and prices page: the energy tax (`energy_tax_eur_kwh`, `energy_tax_table`), `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, your own yearly tax reduction (`tax_reduction_eur_year` with `tax_reduction_from`: used by the contract comparison from the calendar year of that date; empty means the built-in value), and the supplier choice (`supplier_id`, `contract_id`).
 
-**Leave it empty?** Then nothing changes. The supplier choice only works when a date is set in "Tariff rules from"; supplier and contract must be chosen together or both left empty.
+**Leave it empty?** Then the supplier terms are simply not used. The tariff rules date is not a field: the rules are selected automatically, and the page description shows the active date, its source (automatic or a stored override) and the fields that are not confirmed. A date stored by an older version stays in force as an override; supplier and contract must be chosen together or both left empty.
 
 After you choose a supplier and contract and save, a **Confirm your supplier terms** step follows: check each component, optionally enter your own value, and confirm. Values marked unconfirmed (including the 2027 rules, which are not final yet) are never applied silently. When the registry changes your profile, prices keep using the last confirmed profile and a repair issue asks you to confirm again. Details: [Economics: supplier registry](economics.md#supplier-registry-2027-rules-and-confirmation).
 

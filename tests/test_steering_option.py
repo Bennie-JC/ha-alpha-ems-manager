@@ -22,6 +22,9 @@ from custom_components.alpha_ems_manager.ems.execution.steering import (
 
 from .test_config_flow import open_options
 
+SLIDER = "savings_vs_comfort"
+SLIDER_FOR = {"ems_lp": 100, "alphaess_own": 0}
+
 
 def test_values_match_the_option_list() -> None:
     assert tuple(s.value for s in Steering) == STEERING_OPTIONS
@@ -46,28 +49,34 @@ def test_known_values_round_trip(steering: Steering) -> None:
 
 
 def _control_default(result: dict[str, Any]) -> Any:
+    """Return the steering the preferences slider currently stands for."""
     for marker in result["data_schema"].schema:
-        if str(marker) == CONF_STEERING:
-            return marker.default()
-    raise AssertionError("steering field missing from the control form")
+        if str(marker) == SLIDER:
+            return "ems_lp" if marker.default() >= 50 else "alphaess_own"
+    raise AssertionError("steering slider missing from the preferences form")
 
 
-async def test_menu_still_has_the_same_four_options(
+async def test_menu_lists_the_category_pages(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     result = await hass.config_entries.options.async_init(setup_integration.entry_id)
     assert result["type"] is FlowResultType.MENU
     assert result["menu_options"] == [
-        "sources",
+        "grid",
+        "solar",
         "battery",
-        "control",
-        "economics",
         "ev",
         "ev_vehicle",
-        "energy",  # added by #242 (energy dashboard options page)
-        "emergency",
+        "heating",
         "outage",
         "outage_priorities",
+        "emergency",
+        "supplier",
+        "economics",
+        "preferences",
+        "control",
+        "energy",
+        "advanced",
     ]
 
 
@@ -76,10 +85,10 @@ async def test_fresh_entry_shows_ems_lp(
 ) -> None:
     # The fixture entry is at minor version 1, so setup migrates it to (2, 5),
     # which adds the defaulted option.
-    assert setup_integration.minor_version == 5
+    assert setup_integration.minor_version == 7
     assert setup_integration.options[CONF_STEERING] == DEFAULT_STEERING
-    result = await open_options(hass, setup_integration.entry_id, "control")
-    assert result["step_id"] == "control"
+    result = await open_options(hass, setup_integration.entry_id, "preferences")
+    assert result["step_id"] == "preferences"
     assert _control_default(result) == "ems_lp"
 
 
@@ -88,14 +97,14 @@ async def test_each_value_is_saved_and_other_options_kept(
     hass: HomeAssistant, setup_integration: MockConfigEntry, value: str
 ) -> None:
     before = dict(setup_integration.options)
-    result = await open_options(hass, setup_integration.entry_id, "control")
+    result = await open_options(hass, setup_integration.entry_id, "preferences")
     form_defaults = {
         str(m): m.default()
         for m in result["data_schema"].schema
         if m.default is not vol.UNDEFINED
     }
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {**form_defaults, CONF_STEERING: value}
+        result["flow_id"], {**form_defaults, SLIDER: SLIDER_FOR[value]}
     )
     await hass.async_block_till_done()
 
@@ -114,5 +123,8 @@ async def test_form_shows_the_saved_value(
         setup_integration,
         options={**setup_integration.options, CONF_STEERING: "ems_lp"},
     )
-    result = await open_options(hass, setup_integration.entry_id, "control")
+    result = await open_options(hass, setup_integration.entry_id, "preferences")
     assert _control_default(result) == "ems_lp"
+
+
+pytestmark = pytest.mark.usefixtures("full_profile")

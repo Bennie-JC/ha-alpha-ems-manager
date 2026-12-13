@@ -570,6 +570,8 @@ async def test_the_whole_diagnostics_payload_stays_bounded_and_serialisable(
     """Three phases of reporting, still small enough to attach to a bug report."""
     import json
 
+    from custom_components.alpha_ems_manager.steering_status import ALL_CODES
+
     coordinator = setup_integration.runtime_data
     base = history_before(DAY_ONE)
     seed(coordinator, base)
@@ -586,7 +588,10 @@ async def test_the_whole_diagnostics_payload_stays_bounded_and_serialisable(
             for key, item in value.items():
                 found += oversized(item, f"{path}.{key}")
         elif isinstance(value, (list, tuple)):
-            if len(value) > 16:
+            # The steering status lists every blocker of its fixed catalogue (#1248),
+            # so that list is bounded by the catalogue, not by the generic cap.
+            limit = len(ALL_CODES) if path == ".steering.blockers" else 16
+            if len(value) > limit:
                 found.append((path, len(value)))
             for index, item in enumerate(value):
                 found += oversized(item, f"{path}[{index}]")

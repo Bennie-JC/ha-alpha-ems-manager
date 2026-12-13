@@ -22,6 +22,9 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.alpha_ems_manager.const import DOMAIN
+from custom_components.alpha_ems_manager.steering_status import (
+    STATE_OPTIONS as STEERING_STATE_OPTIONS,
+)
 
 from .entity_ids import EXPECTATION_ENTITIES
 from .insight_entities import INSIGHT_ENTITIES
@@ -114,6 +117,15 @@ CONTRACT: dict[str, dict[str, object]] = {
         "state_class": "measurement",
         "icon": "mdi:transmission-tower",
     },
+    "sensor.alpha_ems_steering_status": {
+        "unique_id_suffix": "steering_status",
+        "name": "Alpha EMS Steering status",
+        "unit": None,
+        "device_class": "enum",
+        "state_class": None,
+        "icon": "mdi:steering",
+        "entity_category": "diagnostic",
+    },
     "sensor.alpha_ems_usable_battery_energy": {
         "unique_id_suffix": "battery_usable_energy",
         "name": "Alpha EMS Usable Battery Energy",
@@ -139,11 +151,10 @@ CONTRACT: dict[str, dict[str, object]] = {
     "sensor.alpha_ems_economic_value": {
         "unique_id_suffix": "economic_value",
         "name": "Alpha EMS Economic Value",
-        # ``CURRENCY_EURO``, Home Assistant's own constant, which is the symbol
-        # rather than the ISO code. The attribute names still carry ``_eur``; the
-        # *unit* uses the constant so the entity behaves like every other monetary
-        # sensor Home Assistant knows about.
-        "unit": "€",
+        # The HA currency (``hass.config.currency``, ISO code), the same rule the
+        # price sensors use; the test instance runs on the default ``EUR``. The
+        # attribute names still carry ``_eur``.
+        "unit": "EUR",
         "device_class": "monetary",
         # **No state class**, deliberately. ``MONETARY`` pairs with ``TOTAL`` in
         # Home Assistant, and this is neither a total nor a measurement: it is a
@@ -319,7 +330,7 @@ CONTRACT: dict[str, dict[str, object]] = {
 
 
 def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
-    """Exactly the eighteen documented entities and the twelve insight ones exist.
+    """Exactly the eighteen documented entities and the eleven insight ones exist.
 
     Covers both platforms, so the select is held to the same table as the
     sensors rather than being checked somewhere looser.
@@ -345,14 +356,19 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
     # EV charge-now switch (#1009), 47 -> 49 with the two always-on expectation
     # sensors (#1017), 49 -> 55 with six more (#1018; both in
     # ``EXPECTATION_ENTITIES``), 55 -> 53 with the two retired forecast-quality
-    # sensors (#1019).
+    # sensors (#1019), 53 -> 51 with the retired throughput-today sensor and the
+    # COP trend sensor, which needs airco planning (#1179).
+    # 51 -> 52 with the measured load so far sensor (#1176) and 52 -> 53 with the
+    # decision explanation insight sensor (#1190), 53 -> 54 with the steering
+    # status sensor (#1119), 54 -> 55 with the system status sensor (#1095) and
+    # 55 -> 56 with the battery efficiency sensor (#1138).
     assert len(created) == (
         len(CONTRACT)
         + len(INSIGHT_ENTITIES)
         + len(TREND_ENTITIES)
         + len(EXPECTATION_ENTITIES)
     )
-    assert len(created) == 53
+    assert len(created) == 56
 
 
 def test_trend_sensors_registry_metadata(hass: HomeAssistant) -> None:
@@ -369,11 +385,10 @@ def test_trend_sensors_registry_metadata(hass: HomeAssistant) -> None:
         assert state.attributes.get("state_class") == "measurement"
 
 
-#: Forecast error trend sensors (#910): load, PV and COP.
+#: Forecast error trend sensors (#910): load and PV; COP only with airco planning.
 TREND_ENTITIES = {
     "sensor.alpha_ems_load_forecast_error_trend",
     "sensor.alpha_ems_pv_forecast_error_trend",
-    "sensor.alpha_ems_cop_forecast_error_trend",
 }
 
 #: The entity surface, phase by phase. Named rather than counted, so a new
@@ -433,6 +448,8 @@ BETA_FORTY_TWO_ENTITIES = {
 }
 PHASE_EIGHT_ENTITIES = {
     "sensor.alpha_ems_economic_action",
+    # #1119: why control is not steering; diagnostic, state is a blocker code.
+    "sensor.alpha_ems_steering_status",
     *BETA_FORTY_TWO_ENTITIES,
     # beta.34, and it is one entity rather than a second attribute because the
     # two answer different questions. A single value publishing "current run or
@@ -719,12 +736,19 @@ def test_no_entity_exposes_a_large_array(hass: HomeAssistant) -> None:
         state = hass.states.get(entity_id)
         assert state is not None
         for key, value in state.attributes.items():
+            if entity_id == "sensor.alpha_ems_steering_status" and key in (
+                "blockers",
+                "options",
+            ):
+                # Bounded by the fixed blocker catalogue (#1119): short strings.
+                assert len(value) <= len(STEERING_STATE_OPTIONS)
+                continue
             if isinstance(value, (list, tuple)):
                 assert len(value) <= 8, f"{entity_id}.{key} exposes {len(value)} items"
             assert not isinstance(value, dict), f"{entity_id}.{key} exposes a mapping"
 
 
-#: The twelve EMS-NG sensors: key, English object id, unit, device class and
+#: The eleven EMS-NG sensors: key, English object id, unit, device class and
 #: state class. Kept apart from ``CONTRACT`` so the phase tables above stay as
 #: they were; ``INSIGHT_ENTITIES`` already pins that exactly these exist.
 NG_CONTRACT: dict[str, dict[str, object]] = {
@@ -740,6 +764,12 @@ NG_CONTRACT: dict[str, dict[str, object]] = {
         "device_class": "enum",
         "state_class": None,
     },
+    "ng_decision_explanation": {
+        "entity_id": "sensor.alpha_ems_decision_explanation",
+        "unit": None,
+        "device_class": None,
+        "state_class": None,
+    },
     "ng_plan_horizon": {
         "entity_id": "sensor.alpha_ems_plan_horizon",
         "unit": "h",
@@ -748,7 +778,7 @@ NG_CONTRACT: dict[str, dict[str, object]] = {
     },
     "ng_plan_net_cost": {
         "entity_id": "sensor.alpha_ems_plan_net_cost",
-        "unit": "€",
+        "unit": "EUR",
         "device_class": "monetary",
         "state_class": None,
     },
@@ -757,6 +787,20 @@ NG_CONTRACT: dict[str, dict[str, object]] = {
         "unit": "ms",
         "device_class": None,
         "state_class": "measurement",
+    },
+    "battery_efficiency": {
+        "entity_id": "sensor.alpha_ems_battery_efficiency",
+        "unit": "%",
+        "device_class": None,
+        "state_class": "measurement",
+        "entity_category": "diagnostic",
+    },
+    "system_status": {
+        "entity_id": "sensor.alpha_ems_system_status",
+        "unit": None,
+        "device_class": "enum",
+        "state_class": None,
+        "entity_category": "diagnostic",
     },
     "ng_active_strategy": {
         "entity_id": "sensor.alpha_ems_active_strategy",
@@ -772,13 +816,13 @@ NG_CONTRACT: dict[str, dict[str, object]] = {
     },
     "ng_net_return_today": {
         "entity_id": "sensor.alpha_ems_net_return_today",
-        "unit": "€",
+        "unit": "EUR",
         "device_class": "monetary",
         "state_class": "total",
     },
     "ng_net_return_month": {
         "entity_id": "sensor.alpha_ems_net_return_this_month",
-        "unit": "€",
+        "unit": "EUR",
         "device_class": "monetary",
         "state_class": "total",
     },
@@ -787,12 +831,6 @@ NG_CONTRACT: dict[str, dict[str, object]] = {
         "unit": None,
         "device_class": "timestamp",
         "state_class": None,
-    },
-    "ng_throughput_today": {
-        "entity_id": "sensor.alpha_ems_throughput_today",
-        "unit": "kWh",
-        "device_class": "energy",
-        "state_class": "total",
     },
     "ng_equivalent_cycles_today": {
         "entity_id": "sensor.alpha_ems_equivalent_cycles_today",
@@ -804,8 +842,8 @@ NG_CONTRACT: dict[str, dict[str, object]] = {
 
 
 def test_ng_contract_covers_exactly_the_insight_sensors() -> None:
-    """The table below pins all twelve ``ng_*`` sensors and no other."""
-    assert len(NG_CONTRACT) == 12
+    """The table below pins all eleven ``ng_*`` sensors and no other."""
+    assert len(NG_CONTRACT) == 14
     assert {row["entity_id"] for row in NG_CONTRACT.values()} == INSIGHT_ENTITIES
 
 

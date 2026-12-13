@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **50 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 53 (plus maximaal drie optionele verwachtingssensoren).
+**In één zin:** Alpha EMS maakt **53 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 56 (plus maximaal drie optionele verwachtingssensoren en de COP-prognosefoutentrend-sensor, alleen met airco-planning).
 
-<!-- entity-count: 53 -->
+<!-- entity-count: 56 -->
 
 ## Waarom dit belangrijk is
 
@@ -52,6 +52,7 @@ integratie zelf niet geladen is.
 | [Economic Action](#economic-action) | — | uitvoering |
 | [Next Planned Action](#next-planned-action) | — | planning |
 | [Control State](#control-state) | — | bediening |
+| [Steering Status](#steering-status) | — | diagnostisch |
 | [Economic Value](#economic-value) | EUR | gemengd |
 | [Battery Return](#battery-return) | % | meting |
 | [Minimum SoC Forecast](#plansensoren-en-plan_source) | tijdstip | plan |
@@ -341,6 +342,19 @@ Wat de bedieningsketen van het advies vond.
 Action* vraagt "wat is economisch het beste?", *Control State* vraagt "zou er nu
 überhaupt een commando mogen?". `export` naast `inhibited` is dus geen tegenspraak.
 
+### Steering Status
+
+`sensor.alpha_ems_steering_status` — diagnostisch. De status is de voornaamste reden dat de
+besturing niet stuurt (bijvoorbeeld `battery_mode_not_active`), of `steering` als niets
+blokkeert.
+
+**Attributen:** `reason` en `next_step` (de voornaamste blokkade, in jouw taal),
+`blocker_count` en `blockers`: alle blokkades, de voornaamste eerst, elk met `code`,
+`component`, `reason` en de concrete `step` die het oplost. Dezelfde lijst staat in de
+diagnose-download onder `steering`. Met de standaardopties is de eerste stap meestal
+"Zet de entiteit Control Mode op Live". De teksten worden bij het starten van de
+integratie geladen, dus een taalwissel zie je na een herstart van de integratie.
+
 ## Plan, prijzen en gemeten waarden
 
 ### EV-sensoren
@@ -375,8 +389,8 @@ verwarmen/koelen + boiler + EV is `expected_remaining_load`, niet
 **Eén bron.** Elke verwachtingssensor leest één centrale verwachting, opgebouwd uit het
 LP-plan en de geleerde modellen. Geen sensor of dashboardkaart rekent die opnieuw uit.
 
-**Stroominvariant.** `expected_house_load_today` (hele dag) = `actual_load_so_far`
-(gemeten) + `expected_remaining_load` (plan van nu tot middernacht).
+**Stroominvariant.** `expected_house_load_today` (hele dag) = `measured_load_so_far`
+(gemeten, inclusief EV) + `expected_remaining_load` (plan van nu tot middernacht).
 
 `sensor.alpha_ems_expected_base_load` — kWh
 
@@ -391,14 +405,22 @@ De PV-energie die het plan verwacht te gebruiken.
 
 Alleen aangemaakt als airco-/warmtepompplanning, boilerplanning of een EV-lader is ingesteld.
 
-`sensor.alpha_ems_actual_load_so_far` — kWh
+`sensor.alpha_ems_measured_load_so_far` — kWh
 
-Het verbruik dat vandaag tot nu toe is gemeten.
+Het verbruik van het hele huis dat vandaag tot nu toe is gemeten, **inclusief EV** (attribuut
+`includes_ev: true`; `base_kwh` en `ev_kwh` geven de verdeling). De EV zit al in de
+huismeter en wordt nooit opgeteld.
+
+`sensor.alpha_ems_actual_load_so_far` ("Basisverbruik tot nu toe") — kWh
+
+Het basisverbruik van vandaag tot nu toe, zonder EV en flexibele rollen (attribuut
+`excludes`). Sleutel en unieke id zijn ongewijzigd; alleen de naam is anders, dus een nieuwe
+installatie krijgt de entiteit-id `sensor.alpha_ems_base_load_so_far`.
 
 `sensor.alpha_ems_expected_remaining_load` — kWh
 
 Wat het plan van nu tot middernacht nog aan verbruik verwacht; nooit negatief.
-`sensor.alpha_ems_expected_house_load_today` is gelijk aan `actual_load_so_far` plus
+`sensor.alpha_ems_expected_house_load_today` is gelijk aan `measured_load_so_far` plus
 `expected_remaining_load`.
 
 `sensor.alpha_ems_expected_net_import` en `sensor.alpha_ems_expected_net_export` — kWh
@@ -475,7 +497,7 @@ voor batterijvermogen.
 De energiedoorvoer van de batterij van vandaag. Hij heeft **geen device class en geen state
 class**, dus is nooit een bron voor het Energiedashboard en wordt nooit langetermijnstatistiek.
 Hij reset met de accumulator in het geheugen. **Attributen:** `equivalent_cycles`,
-`usable_capacity_kwh`.
+`nominal_capacity_kwh`.
 
 ## Probleem (binaire sensor)
 
@@ -502,7 +524,7 @@ de kabel wordt losgekoppeld, en staat na een herstart uit (de status staat allee
 
 ## Inzichtsensoren
 
-Twaalf sensoren die uitleggen wat de EMS-planner van plan is en wat het opleverde. Ze lezen de
+Dertien sensoren die uitleggen wat de EMS-planner van plan is en wat het opleverde. Ze lezen de
 laatste inzichtmomentopname en zijn `unknown` zolang die er niet is; een onbekende waarde is
 nooit `0`.
 
@@ -510,16 +532,18 @@ nooit `0`.
 |---|---|---|---|
 | Next action | `sensor.alpha_ems_next_action` | — | `charge`, `discharge`, `hold`, `curtail` |
 | Decision reason | `sensor.alpha_ems_decision_reason` | — | redensleutel; attributen `binding` en de uitlegparameters |
+| Decision explanation | `sensor.alpha_ems_decision_explanation` | — | één zin (NL of EN, volgens de Home Assistant-taal, maximaal 255 tekens) over wat het plan nu doet, met het geschatte eurovoordeel ten opzichte van de batterij ongebruikt laten; toont geen eurobedrag bij onbevestigde tarieven. Attributen: `action`, `benefit_eur`, `alternative`, `estimate`, `tariffs_confirmed`, `reasons`, `chosen_cost_eur`, `alternative_cost_eur`, `text_en`, `text_nl` |
 | Plan horizon | `sensor.alpha_ems_plan_horizon` | h | lengte van het huidige plan |
 | Plan net cost | `sensor.alpha_ems_plan_net_cost` | EUR | prognose over een schuivende horizon, geen state class |
 | Solve time | `sensor.alpha_ems_solve_time` | ms | meting |
 | Active strategy | `sensor.alpha_ems_active_strategy` | — | `lp`, `native`, `off` (`dp` is een verouderde waarde die verdwijnt) |
+| System status | `sensor.alpha_ems_system_status` | — | `ok`, `warning`, `problem`: het slechtste resultaat van de installatiecontroles; attributen bevatten de aantallen en de mislukte controle-id's |
+| Battery efficiency | `sensor.alpha_ems_battery_efficiency` | % | De geleerde round-trip-efficiëntie van de batterij; attributen `configured`, `learned` en `gap_pct` (geleerd min ingesteld). Onbekend tot het geleerd is, met `unavailable_reason` als uitleg |
 | Fallback reason | `sensor.alpha_ems_fallback_reason` | — | `unknown` als er geen terugval is |
 | Net return today | `sensor.alpha_ems_net_return_today` | EUR | totaal, reset om lokale middernacht |
 | Net return this month | `sensor.alpha_ems_net_return_this_month` | EUR | totaal, reset op de eerste van de maand om lokale middernacht |
 | Start advice | `sensor.alpha_ems_start_advice` | tijdstip | het geadviseerde starttijdstip van een flexibele last; attributen `end`, `cost_eur`, `saving_eur`; niet beschikbaar zonder advies |
-| Throughput today | `sensor.alpha_ems_throughput_today` | kWh | **verouderd**, zie [Battery Throughput](#battery-throughput) |
-| Equivalent cycles today | `sensor.alpha_ems_equivalent_cycles_today` | cycles | doorvoer gedeeld door bruikbare capaciteit; een benadering, geen maat voor batterijgezondheid |
+| Equivalent cycles today | `sensor.alpha_ems_equivalent_cycles_today` | cycles | doorvoer gedeeld door tweemaal de geconfigureerde nominale capaciteit (het plan alleen als terugval); een benadering, geen maat voor batterijgezondheid |
 | Forecastfouttrend (load, PV, COP) | `sensor.alpha_ems_load_forecast_error_trend`, `sensor.alpha_ems_pv_forecast_error_trend`, `sensor.alpha_ems_cop_forecast_error_trend` | kWh | 7-daagse MAE van de actieve voorspeller; attributen bevatten MAE en bias over 24 u / 7 d / 30 d, de weektrend (max 12 weken) en aantallen; onbekend bij te weinig data |
 
 De twee netto-rendementsensoren hebben de componenten als attributen: `import_saving_eur`,
@@ -535,10 +559,12 @@ Voor een Lovelace-voorbeeld om te kopiëren, zie [Dashboardvoorbeeld](dashboard.
 
 `sensor.alpha_ems_economic_value` — **EUR**
 
-De verwachte cash-winst van het gekozen plan ten opzichte van niets doen, over de nu
-bekende horizon.
+De gerealiseerde nettowaarde van het LP-grootboek: de som van de afgesloten dagen sinds de
+boekhoudstart, hetzelfde cijfer dat `battery_return` deelt door je netto-investering (zie
+[Economie](economics.md#één-grootboek-achter-de-financiële-sensoren)).
 
-`0.00` en `unknown` zijn verschillend: `0.00` is een geldige uitkomst.
+`0.00` en `unknown` zijn verschillend: `0.00` is een geldige uitkomst. `unknown` draagt
+`unavailable_reason` (`no_finalised_days`, `no_finalised_days_in_accounting_period`).
 
 **De vier termen die optellen tot vandaag** — zie [Economie](economics.md):
 `realised_today_eur`, `in_progress_interval_eur`, `remaining_expected_today_eur`,
@@ -558,8 +584,8 @@ vanaf nu, die je **niet** bij de vier termen mag optellen), `accounting_basis`,
 bedrag zegt of het `measured`, `attributed`, `estimated` of `unclassified` is — en dus
 welke getallen je bij elkaar mág optellen.
 
-**Wanneer `unknown`?** `plan_unavailable`, `horizon_empty`, `no_actionable_intervals` of
-`reserve_violation_outranks_money`.
+**Wanneer `unknown`?** `no_finalised_days` (nog geen afgesloten dag), `no_finalised_days_in_accounting_period`,
+of `plan_unavailable` buiten LP-sturing.
 
 ### Battery Return
 
@@ -637,7 +663,7 @@ een latere release.
 |---|---|---|
 | `sensor.alpha_ems_learning_days` | `sensor.alpha_ems_load_forecast_error_trend` | Zelfde `unique_id`: historie blijft tot verwijdering |
 | `sensor.alpha_ems_forecast_error_yesterday` | `sensor.alpha_ems_forecast_reliability` | Zelfde `unique_id`: historie blijft tot verwijdering |
-| `sensor.alpha_ems_throughput_today` (ng_throughput_today) | `sensor.alpha_ems_battery_throughput` (geen energiesensor) | Zelfde `unique_id`: historie blijft tot verwijdering. De oude sensor mag niet als energiebron worden gebruikt |
+| `sensor.alpha_ems_throughput_today` (ng_throughput_today, vervallen) | `sensor.alpha_ems_battery_throughput` (geen energiesensor) | **Verwijderd.** De entiteit wordt niet meer aangemaakt; Battery Throughput is dezelfde waarde. De registervermelding wordt bij het opstarten verwijderd; de recorder-historie blijft. Een reparatiemelding noemt de vervanger zolang de vermelding bestaat |
 | `sensor.alpha_ems_learning_confidence` (vervallen) | `sensor.alpha_ems_load_forecast_error_trend` | **Verwijderd.** De entiteit wordt niet meer aangemaakt. Registerregel en historie blijven; een reparatiemelding noemt de vervanger zolang de regel bestaat |
 | `sensor.alpha_ems_forecast_error_7_days` (vervallen) | `sensor.alpha_ems_forecast_reliability` | **Verwijderd.** De entiteit wordt niet meer aangemaakt. Registerregel en historie blijven; een reparatiemelding noemt de vervanger zolang de regel bestaat |
 | Prijssensoren van Frank Quarter Prices | `sensor.alpha_ems_import_price` / `sensor.alpha_ems_export_price` | Zie [Migreren van Frank Quarter Prices](migration-frank-quarter-prices.md) |

@@ -13,11 +13,32 @@ from custom_components.alpha_ems_manager import sensor as sensor_module
 from custom_components.alpha_ems_manager.ems.insight.snapshot import build_snapshot
 from custom_components.alpha_ems_manager.ems.optimizer.result import solve_plan
 from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
+from custom_components.alpha_ems_manager.ems.tariffs.from_options import (
+    options_from_config,
+    prices_for_quarters,
+)
+from custom_components.alpha_ems_manager.storage import interval_start_utc
 
-from .test_ems_shadow_runner import NOW, _coordinator, _view
+from .test_ems_shadow_runner import NOW, TZ, _coordinator, _view
 
-#: Step-0 import price of the synthetic view: quarter 40 of the day.
-STEP0_IMPORT = 0.3 + 0.001 * (40 % 10)
+#: Raw supplier import price of the synthetic view at quarter 40 of the day.
+RAW_STEP0_IMPORT = 0.3 + 0.001 * (40 % 10)
+
+
+def _step0_all_in_import() -> float:
+    """Step-0 import price the runner publishes.
+
+    An empty "tariff rules from" date means automatic rules, so the runner
+    prices the synthetic market price (0.1 per quarter) all-in instead of
+    passing the raw supplier price through. Derived here from the same rules.
+    """
+    start = interval_start_utc(NOW.date(), 40, TZ)
+    opts = options_from_config(SimpleNamespace(tariff_rules_from=""))
+    imp, _ = prices_for_quarters([0.1], [start], opts, TZ)
+    return imp[0]
+
+
+STEP0_IMPORT = _step0_all_in_import()
 
 
 def _real_coordinator():
@@ -74,8 +95,15 @@ def test_run_sets_the_snapshot_from_the_plan_and_the_problem():
         solve_time_ms=outcome.solve_ms,
         net_today_eur=None,
         net_month_eur=None,
+        terminal_slope_eur_kwh=snap.plan_terminal_slope_eur_kwh,
+        terminal_basis=snap.plan_terminal_basis,
     )
     assert snap == expected
+    # The two terminal fields reach the snapshot and agree with each other.
+    assert snap.plan_terminal_basis is not None
+    assert (snap.plan_terminal_slope_eur_kwh is None) == (
+        snap.plan_terminal_basis.startswith("none")
+    )
     # No DP anywhere: until the selector chooses the LP, the native mode runs.
     assert snap.active_strategy == "native"
     assert snap.solve_time_ms == outcome.solve_ms
@@ -131,6 +159,7 @@ def test_last_plan_view_is_set_on_ok_and_kept_on_idle():
     assert view is not None and view.plan is outcome.plan
     assert view.anchor == ems_runner._quarter_floor(NOW)
     assert view.import_price[0] == STEP0_IMPORT
+    assert STEP0_IMPORT != RAW_STEP0_IMPORT
 
     runner.loop.step = lambda now, inputs: PlannerOutcome(None, "idle", 0.0, None)
     asyncio.run(runner.async_run(coord, NOW, _view()))

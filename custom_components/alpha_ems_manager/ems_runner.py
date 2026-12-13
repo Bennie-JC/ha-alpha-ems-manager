@@ -17,6 +17,7 @@ from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
 import numpy as np
+from homeassistant.util import dt as dt_util
 
 from .airco_write import AircoWriteState, async_write_airco_setpoint
 from .boiler_write import BoilerWriteState, async_write_boiler_setpoint
@@ -116,19 +117,26 @@ from .ems.forecast.weather_sigma import sigma_k
 from .ems.insight.accounting import (
     StepFlow,
     aggregate,
+    battery_throughput_dc_kwh,
     step_flow_from_dict,
     step_flow_to_dict,
 )
+from .ems.insight.decision_text import explain_decision
 from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metrics
 from .ems.insight.plan_execution import PlanExecutionTrace
 from .ems.insight.snapshot import build_snapshot
 from .ems.insight.start_advice import StartAdvice, best_start_window
 from .ems.optimizer.hold_rounding import round_to_hold
 from .ems.optimizer.result import PlanResult, solve_plan
+from .ems.outage import const as outage_const
 from .ems.outage.const import CONF_OUTAGE_AUTOMATIC_CONTROL
 from .ems.outage.lp_suspend import lp_suspended
 from .ems.outage.state import OutageState
-from .ems.outage.validation_gate import effective_auto_control
+from .ems.outage.validation_gate import (
+    effective_auto_control,
+    required_shadow_days,
+    shadow_day_count,
+)
 from .ems.planner.committed import (
     CommittedInputs,
     SequencedSample,
@@ -153,14 +161,13 @@ from .ems.planner.fallback import (
 )
 from .ems.planner.loop import PlannerLoop, PlannerOutcome
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
+from .ems.tariffs.all_in import AllInPriceService
+from .ems.tariffs.assessment import TariffAssessment, assess_tariffs
 from .ems.tariffs.from_options import (
-    TARIFF_RULES_WARN_FROM,
     TariffOptions,
-    energy_tax_unset,
+    config_rule_statuses,
     options_from_config,
     priced_intervals,
-    prices_for_quarters,
-    tariff_rules_missing,
 )
 from .ems_bridge import (
     MAX_STEPS,
@@ -195,43 +202,30 @@ _LOGGER = logging.getLogger(__name__)
 _airco_unreadable_logged = False
 _boiler_invalid_logged = False
 
-#: Local date of the last "tariff rules date missing" warning (one per day).
-_tariff_warned_on: date | None = None
+#: Local date of the last tariff-fields warning (one per day).
+_tariff_fields_warned_on: date | None = None
 
 
-def _warn_tariff_rules_missing(cfg: Any, now: datetime, tz: tzinfo) -> None:
-    """Log one warning per local day while ``tariff_rules_from`` is empty."""
-    global _tariff_warned_on
+def _warn_tariff_fields(cfg: Any, now: datetime, tz: tzinfo) -> None:
+    """Log one warning per local day naming missing or announced tariff fields."""
+    global _tariff_fields_warned_on
     today = now.astimezone(tz).date()
-    if _tariff_warned_on == today:
+    if _tariff_fields_warned_on == today:
         return
-    if not tariff_rules_missing(getattr(cfg, "tariff_rules_from", ""), today):
+    open_fields = [
+        f"{f.name} ({f.status})"
+        for f in config_rule_statuses(cfg, today)
+        if f.status in ("missing", "announced")
+    ]
+    if not open_fields:
         return
-    _tariff_warned_on = today
+    _tariff_fields_warned_on = today
     _LOGGER.warning(
-        "Tariff rules date is not set: prices keep the supplier values; set "
-        "'tariff_rules_from' before the 2027 rules start (warning since %s)",
-        TARIFF_RULES_WARN_FROM.isoformat(),
-    )
-
-
-#: Local date of the last "energy tax unset" warning (one per day).
-_energy_tax_warned_on: date | None = None
-
-
-def _warn_energy_tax_unset(cfg: Any, now: datetime, tz: tzinfo) -> None:
-    """Log one warning per local day when tariff rules are on without energy tax."""
-    global _energy_tax_warned_on
-    today = now.astimezone(tz).date()
-    if _energy_tax_warned_on == today:
-        return
-    if not energy_tax_unset(options_from_config(cfg)):
-        return
-    _energy_tax_warned_on = today
-    _LOGGER.warning(
-        "Tariff rules are on but the energy tax is not set: imports are priced "
-        "without energy tax and will sit below the supplier price; set "
-        "'energy_tax_eur_kwh' or 'energy_tax_table'"
+        "Statutory tariff fields not yet confirmed on %s: %s. Imports keep the "
+        "supplier-finished price where a value is missing and are flagged "
+        "unconfirmed",
+        today.isoformat(),
+        ", ".join(open_fields),
     )
 
 
@@ -572,14 +566,29 @@ class EvShadow:
 
 
 def _plan_view_with_expectation(
-    plan: Any, problem: Any, now: datetime, tz: tzinfo
+    plan: Any,
+    problem: Any,
+    now: datetime,
+    tz: tzinfo,
+    actual_so_far_kwh: float = 0.0,
 ) -> LpPlanView:
     """Plan view with its expectation; a failing expectation keeps the plan."""
     try:
-        return build_plan_view(plan, problem, now, tz)
+        return build_plan_view(
+            plan, problem, now, tz, actual_so_far_kwh=actual_so_far_kwh
+        )
     except Exception:
         _LOGGER.debug("Energy expectation failed", exc_info=True)
         return build_plan_view(plan, problem, now)
+
+
+def _measured_so_far_kwh(coordinator: Any) -> float:
+    """Today's measured energy so far; 0.0 when unknown, never raises."""
+    try:
+        value = coordinator.today_forecast.actual_so_far_kwh
+        return max(0.0, float(value))
+    except (AttributeError, TypeError, ValueError):
+        return 0.0
 
 
 @dataclass(frozen=True)
@@ -634,9 +643,9 @@ def _day_values(forecast: Any) -> list[float | None] | None:
 
 
 def _tariff_options(cfg: Any) -> TariffOptions | None:
-    """The tariff options of the config, ``None`` when not configured.
+    """The tariff options of the config (automatic rules when no date is set).
 
-    Opt-in: with no ``supplier_id`` this is the plain option path. With a
+    With no ``supplier_id`` this is the plain option path. With a
     supplier whose profile resolves, the profile's terms replace the default
     margin and feed-in terms (compensation and per-kWh fee
     kept apart); the energy tax stays the user's own option and is applied once
@@ -660,6 +669,7 @@ def _tariff_options(cfg: Any) -> TariffOptions | None:
         export_adjustment_eur_kwh=terms.feed_in_compensation,
         feed_in_fee_profile_eur_kwh=terms.feed_in_fee_per_kwh,
         feed_in_fee_fixed_month_eur=terms.feed_in_fee_fixed_month_eur,
+        export_floor_fraction_profile=terms.feed_in_floor_fraction,
     )
 
 
@@ -705,7 +715,7 @@ def _extend_prices(
         starts = [first + _STEP * i for i in range(n, horizon_steps)]
         offset = (first - series.start) // _STEP
         market = [series.p50[offset + i] for i in range(n, horizon_steps)]
-        return prices_for_quarters(market, starts, opts, view.tz)
+        return AllInPriceService.prices(market, starts, opts, view.tz)
     except Exception as err:
         _LOGGER.warning(
             "EMS price extension failed, keeping supplier prices (%s: %s)",
@@ -1136,8 +1146,7 @@ def snapshot_from_refresh(
     ``sources``, when given, receives the chosen ``"load"`` and ``"pv"`` sources.
     """
     cfg = coordinator.config
-    _warn_tariff_rules_missing(cfg, now, view.tz)
-    _warn_energy_tax_unset(cfg, now, view.tz)
+    _warn_tariff_fields(cfg, now, view.tz)
     options = entry_options(coordinator)
     midnight = interval_start_utc(view.today, 0, view.tz)
     state = getattr(view.plan, "state", None)
@@ -1210,8 +1219,24 @@ def snapshot_from_refresh(
     )
     imports, exports = imports + add_imp, exports + add_exp
 
+    from .ems_runtime.registry_notice import resolve_supplier
+
+    assessment = assess_tariffs(
+        _tariff_options(cfg),
+        resolve_supplier(cfg),
+        local_date=now.astimezone(view.tz).date(),
+        import_prices=imports,
+        export_prices=exports,
+        supplier_configured=bool(
+            getattr(cfg, "supplier_id", "") and getattr(cfg, "contract_id", "")
+        ),
+    )
+    learned = getattr(coordinator, "learned_battery", None)
+    learned_confidence = getattr(learned, "confidence", None)
     return BridgeSnapshot(
         now=now,
+        tariffs_confirmed=assessment.confirmed,
+        tariff_reasons=assessment.reasons,
         soc_kwh=soc,
         battery_capacity_kwh=cfg.battery_capacity_kwh,
         battery_min_soc_percent=physical_floor_percent(
@@ -1221,6 +1246,15 @@ def snapshot_from_refresh(
         battery_max_discharge_kw=cfg.battery_max_discharge_kw,
         battery_round_trip_efficiency_percent=(
             cfg.battery_round_trip_efficiency_percent
+        ),
+        battery_round_trip_learned=getattr(learned, "round_trip", None),
+        battery_round_trip_confidence=(
+            learned_confidence.get("round_trip")
+            if isinstance(learned_confidence, Mapping)
+            else None
+        ),
+        battery_efficiency_override_percent=getattr(
+            cfg, "battery_efficiency_override_percent", None
         ),
         prices_start=first if imports else None,
         load_forecast=load,
@@ -1728,7 +1762,7 @@ class NetReturnAccumulator:
                             pv,
                             imp,
                             exp,
-                            chg + dis,
+                            battery_throughput_dc_kwh(chg, dis),
                             soc_kwh,
                             discharge_dc_kwh=dis,
                         )
@@ -1792,6 +1826,9 @@ class NetReturnAccumulator:
             None if month is None else month.net.realized_eur,
         )
 
+
+#: Decision reason of a selector refusal on unconfirmed tariffs.
+BLOCKED_UNCONFIRMED_TARIFFS = "blocked_unconfirmed_tariffs"
 
 #: Internal selector / runner reasons -> published ``NG_FALLBACK_REASON_OPTIONS``.
 _FALLBACK_REASON_MAP = {
@@ -1933,8 +1970,14 @@ def _outage_state_of(coordinator: Any) -> str | None:
 
 
 def lp_suspended_now(coordinator: Any) -> bool:
-    """True while an outage holds the LP back; never raises, False in shadow mode."""
+    """True while an outage holds the LP back; never raises, False in shadow mode.
+
+    Also False while ``OUTAGE_EXECUTOR_WIRED`` is False: no code executes the
+    outage plan yet, so suspending the LP would leave nothing steering.
+    """
     try:
+        if not outage_const.OUTAGE_EXECUTOR_WIRED:
+            return False
         approval = getattr(coordinator, "outage_approval", None)
         stored = entry_options(coordinator).get(CONF_OUTAGE_AUTOMATIC_CONTROL)
         auto_on = effective_auto_control(
@@ -1954,6 +1997,8 @@ def lp_suspended_now(coordinator: Any) -> bool:
             and approval.get("simulation_approved") is True,
             shadow_forced=isinstance(approval, Mapping)
             and approval.get("shadow_forced") is True,
+            shadow_days=shadow_day_count(approval),
+            required_days=required_shadow_days(entry_options(coordinator)),
         )
         data = getattr(coordinator, "data", None)
         outage = data.get("outage") if isinstance(data, Mapping) else None
@@ -1979,6 +2024,8 @@ class ShadowRunner:
     )
     timings: SolveTimings = field(default_factory=SolveTimings)
     last_outcome: PlannerOutcome | None = None
+    #: When the planner last ran for real (any non-idle outcome); health age source.
+    last_solved_at: datetime | None = None
     #: The last good LP plan with its inputs; idle cycles keep the previous one.
     last_plan_view: LpPlanView | None = None
     last_reason: str | None = None
@@ -2006,6 +2053,9 @@ class ShadowRunner:
     price_fill: dict[str, Any] | None = None
     #: Input ages and modelled quarters of the last run, read by ``LiveSelector``.
     input_guard: InputGuard | None = None
+    #: Tariff assessment of the last run (read from the snapshot, never
+    #: recomputed); ``None`` until a run happened, which the selector refuses.
+    tariff_assessment: TariffAssessment | None = None
     #: Where the shadow count of non-steerable quarters is read from (the live
     #: selector); ``None`` leaves it out of the diagnostics.
     non_steerable_source: Any = None
@@ -2052,6 +2102,7 @@ class ShadowRunner:
         if self.suspended and not now_suspended:
             self.loop = PlannerLoop(self.loop._solve_fn, self.loop._time_limit_s)
             self.last_outcome = None
+            self.last_solved_at = None
             self.last_plan_view = None
             live = getattr(coordinator, "ems_live", None)
             if live is not None:
@@ -2071,11 +2122,13 @@ class ShadowRunner:
         sync_weather_issue(coordinator)
         from .ems_runtime.registry_notice import (
             async_prime_registry,
+            sync_price_supplier_issue,
             sync_registry_issue,
         )
 
         await async_prime_registry(coordinator.hass)
         sync_registry_issue(coordinator)
+        sync_price_supplier_issue(coordinator)
         source = sources.get("load")
         if source != self.load_source:
             _LOGGER.info("EMS shadow load series source: %s", source)
@@ -2091,6 +2144,16 @@ class ShadowRunner:
             "source": PRICE_SOURCE_LOCAL if filled else PRICE_SOURCE_SUPPLIER,
         }
         self.input_guard = input_guard(snapshot)
+        self.tariff_assessment = TariffAssessment(
+            getattr(snapshot, "tariffs_confirmed", False),
+            tuple(getattr(snapshot, "tariff_reasons", ())),
+        )
+        from .ems_runtime.tariff_notice import sync_tariff_issue
+
+        try:
+            sync_tariff_issue(coordinator, self.tariff_assessment)
+        except Exception:  # a notice must never stop the planning run
+            _LOGGER.debug("tariff notice failed", exc_info=True)
         result = build_problem_inputs(snapshot)
         self.last_reason = result.reason
         if result.reason != OK or result.inputs is None:
@@ -2108,10 +2171,16 @@ class ShadowRunner:
             self.loop.step, now, inputs
         )
         self.last_outcome = outcome
+        if outcome.status != "idle":
+            self.last_solved_at = dt_util.utcnow()
         await self._emergency.async_finish(coordinator, inputs, outcome)
         if outcome.status == STATUS_OK and outcome.plan is not None:
             self.last_plan_view = _plan_view_with_expectation(
-                outcome.plan, result.inputs.problem, now, view.tz
+                outcome.plan,
+                result.inputs.problem,
+                now,
+                view.tz,
+                _measured_so_far_kwh(coordinator),
             )
         if outcome.horizon_fallback:
             _LOGGER.info(
@@ -2246,10 +2315,43 @@ class ShadowRunner:
                 incomplete_minutes_today=incomplete[0],
                 incomplete_minutes_month=incomplete[1],
                 start_advice=_start_advice(coordinator, problem.import_price),
+                terminal_slope_eur_kwh=(
+                    None
+                    if problem.terminal is None
+                    else problem.terminal.slopes_eur_kwh[0]
+                ),
+                terminal_basis=problem.terminal_basis,
                 **self.net_return.snapshot_fields(),
             )
+            self._set_decision_explanation(coordinator, inputs, outcome)
         except Exception:
             _LOGGER.debug("Insight snapshot failed", exc_info=True)
+
+    def _set_decision_explanation(
+        self, coordinator: Any, inputs: Any, outcome: Any
+    ) -> None:
+        """Set ``coordinator.decision_explanation`` for ``ng_decision_explanation``.
+
+        Uses the stored tariff assessment; without one the tariffs count as
+        unconfirmed, so no euro figure is ever shown by default.
+        """
+        problem = inputs.problem
+        snapshot = coordinator.insight
+        action = None if snapshot is None else snapshot.next_action
+        if action is None or not outcome.plan.steps:
+            return
+        assessment = self.tariff_assessment or TariffAssessment(False)
+        segments = problem.battery.discharge_segments(problem.step_h)
+        eta = segments[0].eta_discharge if segments else 1.0
+        coordinator.decision_explanation = explain_decision(
+            action,
+            outcome.plan.steps[0],
+            assessment,
+            soc0_kwh=problem.soc0_kwh,
+            import_price=problem.import_price[0],
+            export_price=problem.export_price[0],
+            wear_eur_per_ac_kwh=problem.battery.wear_eur_per_dc_kwh / eta,
+        )
 
     def _net_totals(
         self,
@@ -3064,6 +3166,10 @@ class LiveSelector:
         #: Read-only for the publish site: True while the chosen strategy is
         #: ``alphaess_own``, when no new plan or target may be admitted.
         self.own_mode_active: bool = False
+        #: Set while the last ``select`` refused on unconfirmed tariffs, with the
+        #: names (reason codes, no amounts) of the missing items.
+        self.blocked_reason: str | None = None
+        self.blocked_missing: tuple[str, ...] = ()
         #: Charge rows of the last ``select`` left out of the steered target
         #: because their quarter is priced by the local forecast.
         self.skipped_modelled_quarters: int = 0
@@ -3179,6 +3285,7 @@ class LiveSelector:
         revision: Any = None,
         allow_grid_charging: bool = True,
         guard: InputGuard | None = None,
+        tariffs: TariffAssessment | None = None,
     ) -> tuple[dict[str, Any], ...]:
         """Run ``_select`` and log one INFO line when the chosen source changed."""
         try:
@@ -3191,6 +3298,7 @@ class LiveSelector:
                 revision,
                 allow_grid_charging,
                 guard,
+                tariffs,
             )
         finally:
             self._log_source_change()
@@ -3221,12 +3329,17 @@ class LiveSelector:
         revision: Any = None,
         allow_grid_charging: bool = True,
         guard: InputGuard | None = None,
+        tariffs: TariffAssessment | None = None,
     ) -> tuple[dict[str, Any], ...]:
         """Return the targets to publish; none, in own mode, on any doubt.
 
-        When the LP cannot steer, the native AlphaESS mode runs.
+        When the LP cannot steer, the native AlphaESS mode runs. ``tariffs`` is
+        the runner's stored assessment, never recomputed here; ``None`` (no
+        assessment yet) counts as unconfirmed and refuses every target.
         """
         self.source, self.reason, self.chosen = SOURCE_OWN, None, SOURCE_OWN
+        self.blocked_reason = None
+        self.blocked_missing = ()
         self.own_mode_active = False
         self.skipped_modelled_quarters = 0
         self.commanded_battery_kw = None
@@ -3251,6 +3364,14 @@ class LiveSelector:
             stale = stale_input_reason(guard, now)
             if stale is not None:
                 self._own_mode(stale)
+                return ()
+            if tariffs is None or not tariffs.confirmed:
+                # Second, independent safeguard next to the LP block: never
+                # publish a grid-charge or export target on unconfirmed tariffs,
+                # whatever the plan holds. Checked before any row is built.
+                self.blocked_reason = BLOCKED_UNCONFIRMED_TARIFFS
+                self.blocked_missing = () if tariffs is None else tariffs.reasons
+                self._own_mode(BLOCKED_UNCONFIRMED_TARIFFS)
                 return ()
             simultaneous = simultaneous_battery_reason(outcome.plan)
             if simultaneous is not None:

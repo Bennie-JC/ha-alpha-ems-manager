@@ -266,7 +266,11 @@ CONFIG_ENTRY_VERSION: Final = 2
 #: the former default steering option. Minor 4 maps an FQP setup onto the own
 #: price engine and the Frank supplier profile (options are only added, never changed).
 #: Minor 5 removes the registry entries of the three retired DP-tied sensors.
-CONFIG_ENTRY_MINOR_VERSION: Final = 5
+#: Minor 6 drops a stored throughput cost of exactly 0.0 (the old default) so
+#: the new non-zero default applies; any other stored value is kept.
+#: Minor 7 moves the retired ``ev_label`` and ``boiler_control_confirmed``
+#: options into ``options["_retired_options"]``.
+CONFIG_ENTRY_MINOR_VERSION: Final = 7
 
 #: A key that only ever existed in the v1 configuration model, used to identify
 #: a legacy entry precisely rather than by absence of the new keys.
@@ -746,15 +750,17 @@ DEFAULT_EV_POWER_MAX_W: Final = 11000.0
 MAX_EV_REQUIRED_ENERGY_KWH: Final = 200.0
 MAX_EV_POWER_W: Final = 22000.0
 
-#: Tariff options (economics page). ``tariff_rules_from`` is an ISO date, empty
-#: means off. Prices in EUR/kWh, excl. VAT; the refund is a flat amount per
+#: Tariff options (economics page). ``tariff_rules_from`` is an ISO date; empty
+#: means automatic (the statutory netting end), a date is an override. It is no
+#: form field any more: an older stored date is kept and shown read-only. Prices
+#: in EUR/kWh, excl. VAT; the refund is a flat amount per
 #: exported kWh. Not stored until the user saves the page, so existing entries
 #: load unchanged and the entry version is not bumped.
 CONF_TARIFF_RULES_FROM: Final = "tariff_rules_from"
 CONF_ENERGY_TAX_EUR_KWH: Final = "energy_tax_eur_kwh"
 CONF_EXPORT_TAX_REFUND_EUR_KWH: Final = "export_tax_refund_eur_kwh"
 #: Optional export price floor (EUR/kWh; empty = off) and a per-kWh feed-in fee
-#: (default 0). Both are read only when ``tariff_rules_from`` is set.
+#: (default 0). Both follow the rules switch date (automatic or override).
 CONF_EXPORT_FLOOR_EUR_KWH: Final = "export_floor_eur_kwh"
 CONF_FEED_IN_FEE_EUR_KWH: Final = "feed_in_fee_eur_kwh"
 DEFAULT_EXPORT_FLOOR_EUR_KWH: Final = ""
@@ -801,16 +807,11 @@ DEFAULT_EXPORT_TAX_REFUND_EUR_KWH: Final = 0.0
 
 #: Boiler as a forecast-only load. ``boiler_forecast_enabled`` (default off) is
 #: kept for stored options but has no effect and is not offered in the options
-#: form; nothing reads it. ``boiler_control_confirmed``
-#: is RESERVED: it defaults to false, nothing reads it and it has no effect; the
-#: boiler is never steered until its control path is confirmed.
+#: form; nothing reads it.
 CONF_BOILER_FORECAST_ENABLED: Final = "boiler_forecast_enabled"
-CONF_BOILER_CONTROL_CONFIRMED: Final = "boiler_control_confirmed"
 DEFAULT_BOILER_FORECAST_ENABLED: Final = False
-DEFAULT_BOILER_CONTROL_CONFIRMED: Final = False
 #: Release gate of the boiler write path (``boiler_write.py``). Shipped False: no
-#: boiler command can be sent until a release flips it on purpose. A separate
-#: option from the reserved ``boiler_control_confirmed``, which nothing reads.
+#: boiler command can be sent until a release flips it on purpose.
 BOILER_CONTROL_EXECUTION_AVAILABLE: Final = False
 CONF_BOILER_CONTROL_ENABLED: Final = "boiler_control_enabled"
 CONF_BOILER_DEVICE: Final = "boiler_device"
@@ -865,6 +866,34 @@ CONF_BATTERY_MAX_DISCHARGE_KW: Final = "battery_max_discharge_kw"
 CONF_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT: Final = (
     "battery_round_trip_efficiency_percent"
 )
+#: Advanced override of the round-trip efficiency the LP uses, in percent. Empty
+#: (absent) means no override. When set it wins over the learned value.
+CONF_BATTERY_EFFICIENCY_OVERRIDE: Final = "battery_efficiency_override"
+#: Advanced overrides of the learned daily energy of the boiler and the EV, in
+#: kWh/day. Empty (absent) means the learned value, or the default while the
+#: learned one is not reliable.
+CONF_BOILER_KWH_DAY_OVERRIDE: Final = "boiler_kwh_day_override"
+CONF_EV_KWH_DAY_OVERRIDE: Final = "ev_kwh_day_override"
+#: Advanced measurement-source selection for the grid-power and PV-power flows:
+#: one optional alternative (second candidate) sensor per flow and one source
+#: override per flow. Empty alternative means a single source and no change.
+CONF_GRID_POWER_ALT_ENTITY: Final = "grid_power_alt_entity"
+CONF_PV_POWER_ALT_ENTITY: Final = "pv_power_alt_entity"
+CONF_GRID_SOURCE_OVERRIDE: Final = "grid_source_override"
+CONF_PV_SOURCE_OVERRIDE: Final = "pv_source_override"
+SOURCE_OVERRIDE_AUTO: Final = "auto"
+SOURCE_OVERRIDE_PRIMARY: Final = "primary"
+SOURCE_OVERRIDE_ALTERNATIVE: Final = "alternative"
+SOURCE_OVERRIDES: Final = (
+    SOURCE_OVERRIDE_AUTO,
+    SOURCE_OVERRIDE_PRIMARY,
+    SOURCE_OVERRIDE_ALTERNATIVE,
+)
+#: Safe defaults (kWh/day) and the accepted range of a device demand override.
+DEFAULT_DEVICE_DEMAND_KWH_DAY: Final = {"boiler": 3.0, "ev": 5.0}
+MAX_DEVICE_DEMAND_KWH_DAY: Final = {"boiler": 50.0, "ev": 200.0}
+#: A learned device demand counts only from this confidence on (0..1).
+MIN_LEARNED_DEMAND_CONFIDENCE: Final = 0.5
 
 # --- Sign conventions ---------------------------------------------------------
 
@@ -945,6 +974,9 @@ MAX_BATTERY_POWER_KW: Final = 50.0
 #: would otherwise model a plausible-looking 90 %-loss battery.
 MIN_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT: Final = 50.0
 MAX_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT: Final = 100.0
+#: A learned round-trip efficiency feeds the LP only from this confidence on
+#: (0..1, the learner's own scale); below it the configured value is used.
+MIN_LEARNED_EFFICIENCY_CONFIDENCE: Final = 0.5
 
 #: How far outside 0..100 a state-of-charge reading may sit and still be clamped
 #: back rather than refused. Sensor noise around either end is real; anything
@@ -1290,6 +1322,11 @@ CONF_CONTROL_EXECUTION_ENABLED: Final = "control_execution_enabled"
 #: mode it stops only at the send, so it shows what active mode would have written.
 CONF_DRY_RUN: Final = "dry_run"
 DEFAULT_DRY_RUN: Final = False
+
+# Managed "Alpha EMS" dashboard: install and update it (default on). Off leaves an
+# existing dashboard exactly as it is.
+CONF_AUTO_DASHBOARD: Final = "auto_dashboard"
+DEFAULT_AUTO_DASHBOARD: Final = True
 
 #: Release flag for the extended AlphaESS dispatch features (mode 1, PV switch,
 #: curtail). Shipped false: the gate in ``alphaess_adapter`` stays closed until a
@@ -1658,6 +1695,7 @@ SENSOR_EXPECTED_BOILER: Final = "expected_boiler"
 SENSOR_EXPECTED_EV: Final = "expected_ev_need"
 SENSOR_EXPECTED_PV: Final = "expected_pv"
 SENSOR_ACTUAL_LOAD_SO_FAR: Final = "actual_load_so_far"
+SENSOR_MEASURED_LOAD_SO_FAR: Final = "measured_load_so_far"
 SENSOR_EXPECTED_REMAINING_LOAD: Final = "expected_remaining_load"
 SENSOR_EXPECTED_NET_IMPORT: Final = "expected_net_import"
 SENSOR_EXPECTED_NET_EXPORT: Final = "expected_net_export"
@@ -2271,6 +2309,11 @@ ECONOMIC_FINGERPRINT_CHARS: Final = 16
 #: kilowatt-hour is not ignored, it is unrepresentable, and reserve protection
 #: cannot cost real money to defend an imaginary quantity.
 ECONOMIC_BUCKET_KWH: Final = 0.25
+#: Smallest battery target a *new* grid-charge run is admitted for, unless the
+#: reserve is breached or the target is compelled. One lattice bucket: below it
+#: the planner cannot resolve a difference. Deliberately larger than
+#: ``MIN_EXECUTABLE_QUARTER_KWH``, which is the actuator's step, not a purpose.
+MIN_SAFETY_BUY_KWH: Final = ECONOMIC_BUCKET_KWH
 
 #: Decimal places for reported money and power.
 ECONOMIC_EUR_PRECISION: Final = 4
@@ -2521,15 +2564,18 @@ MIN_GRID_CHARGE_MARGIN_EUR_PER_KWH: Final = 0.0
 #: not a cycle kept, and the marginal cost of one more ordinary cycle is about
 #: nothing. It becomes real only past ~2 cycles/day, where the two limits
 #: converge; that shape is convex, and a convex term would need throughput-so-far
-#: as a fourth solver dimension. So this is offered linear, defaulted off, and
-#: documented -- not guessed at.
+#: as a fourth solver dimension. So this is offered linear, documented, and
+#: defaulted to a small non-zero floor (0.005 EUR per AC kWh on the charge and on
+#: the discharge energy, about 0.01 EUR per DC kWh cycled at efficiency 1.0) so
+#: that flat and sub-cent spread curves do not cycle the pack. It is not a
+#: depreciation estimate.
 #:
 #: **Three disjoint bases, and they must stay disjoint.** ``minimum_trade_gain``
 #: is per run; ``grid_charge_margin`` is per grid-caused charge kWh; this is per
 #: kWh of total throughput. Setting two of them to "depreciation" double-charges
 #: the buy side, which is why none of the three is named after it.
 CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: Final = "battery_throughput_cost_eur_per_kwh"
-DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: Final = 0.0
+DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: Final = 0.005
 MIN_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: Final = 0.0
 MAX_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: Final = 1.0
 
@@ -2815,11 +2861,17 @@ SENSOR_BATTERY_ROI: Final = "battery_roi"
 #: Insight sensors (EMS next generation). They read ``coordinator.insight``.
 SENSOR_NG_NEXT_ACTION: Final = "ng_next_action"
 SENSOR_NG_DECISION_REASON: Final = "ng_decision_reason"
+SENSOR_NG_DECISION_EXPLANATION: Final = "ng_decision_explanation"
 SENSOR_NG_PLAN_HORIZON: Final = "ng_plan_horizon"
 SENSOR_NG_PLAN_NET_COST: Final = "ng_plan_net_cost"
 SENSOR_NG_SOLVE_TIME: Final = "ng_solve_time"
 SENSOR_NG_ACTIVE_STRATEGY: Final = "ng_active_strategy"
 SENSOR_NG_FALLBACK_REASON: Final = "ng_fallback_reason"
+#: Worst result of the installation health checks (ok / warning / problem).
+SENSOR_SYSTEM_STATUS: Final = "system_status"
+#: Learned round-trip efficiency in percent, beside the configured value.
+SENSOR_BATTERY_EFFICIENCY: Final = "battery_efficiency"
+SYSTEM_STATUS_OPTIONS: Final = ("ok", "warning", "problem")
 SENSOR_NG_NET_RETURN_TODAY: Final = "ng_net_return_today"
 SENSOR_NG_NET_RETURN_MONTH: Final = "ng_net_return_month"
 SENSOR_NG_START_ADVICE_TIME: Final = "ng_start_advice_time"
@@ -3698,6 +3750,10 @@ DISPATCH_LIMIT_FREE_PV_ABSORPTION: Final = "free_pv_absorption"
 #: A reader seeing it knows the row bought past the split its forecast assumed, and
 #: that it bought no more than the objective it was already committed to.
 DISPATCH_LIMIT_COMPELLED_OBJECTIVE: Final = "compelled_objective"
+#: Projected grid import exceeds the row's planned import: forecast-error guard.
+DISPATCH_LIMIT_LOAD_ABOVE_FORECAST: Final = "load_above_forecast"
+#: kW the projected grid import may exceed the plan before a charge row is released.
+CHARGE_LOAD_ABOVE_FORECAST_KW: Final = 0.5
 
 #: What bounded a charge row's grid contribution. beta.54.
 #:
@@ -3925,6 +3981,7 @@ RETENTION_GATES: Final = frozenset(
 EXECUTION_STOP_QUARTER_TARGET_REACHED: Final = "quarter_target_reached"
 EXECUTION_STOP_QUARTER_EXPIRED: Final = "quarter_expired"
 EXECUTION_STOP_QUARTER_PROGRESS_UNKNOWN: Final = "quarter_progress_unknown"
+EXECUTION_STOP_LOAD_ABOVE_FORECAST: Final = "load_above_forecast"
 
 #: The clamp that bound an export setpoint, in the documented order.
 DISPATCH_LIMIT_MAX_DISCHARGE: Final = "inverter_discharge"
@@ -5695,6 +5752,10 @@ CONF_EMERGENCY_BACKUP_MAX_KW: Final = "emergency_backup_max_kw"
 DEFAULT_EMERGENCY_BACKUP_MAX_KW: Final = None
 CONF_EMERGENCY_CRITICAL_LOAD_KW: Final = "emergency_critical_load_kw"
 DEFAULT_EMERGENCY_CRITICAL_LOAD_KW: Final = None
+#: Advanced override of the everyday (normal) emergency reserve, in percent of
+#: the battery. Empty (absent) means the learned suggestion, else the configured
+#: ``CONF_EMERGENCY_TARGET_NORMAL``.
+CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT: Final = "emergency_reserve_override_percent"
 # Latitude and longitude default to the Home Assistant home location.
 CONF_EMERGENCY_LATITUDE: Final = "emergency_latitude"
 CONF_EMERGENCY_LONGITUDE: Final = "emergency_longitude"

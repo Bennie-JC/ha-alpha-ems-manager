@@ -1,0 +1,129 @@
+"""Card, view and dashboard titles of the generated dashboard (NL and EN).
+
+Pure code, no Home Assistant imports: the generator also runs outside Home
+Assistant (test harness, export), so the Home Assistant translation files are
+not used. The language is ``hass.config.language``; anything other than
+``nl`` falls back to ``en``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+DEFAULT_LANGUAGE = "en"
+
+#: Looks up the title for a key.
+TitleLookup = Callable[[str], str]
+
+TITLES: dict[str, dict[str, str]] = {
+    "nl": {
+        "dashboard": "Alpha EMS",
+        "view_plan": "Plan en beslissingen",
+        "card_plan_decision": "Huidige beslissing",
+        "card_plan_upcoming": "Komende acties",
+        "card_plan_blocked": "Handel geblokkeerd",
+        "card_plan_prices": "Prijzen en batterijvermogen",
+        "plan_label_action": "Actie",
+        "plan_label_alternative": "Beste alternatief",
+        "plan_label_benefit": "Voordeel (schatting)",
+        "plan_action_charge_grid": "Laden van het net",
+        "plan_action_charge_pv": "Laden met zonnestroom",
+        "plan_action_discharge": "Ontladen naar het huis",
+        "plan_action_export": "Terugleveren",
+        "plan_no_actions": "Geen acties gepland.",
+        "plan_blocked_warning": (
+            "**Geen handel:** de tarieven zijn niet bevestigd. De batterij "
+            "koopt en verkoopt niet tot u de tarieven bevestigt. Zie de "
+            "reparatiemelding van Alpha EMS Manager."
+        ),
+        "view_flows": "Energiestromen",
+        "view_expectations": "Verwachtingen",
+        "view_solar": "Zon",
+        "view_battery": "Batterijplan",
+        "view_ev": "EV's en laadplan",
+        "view_thermal": "Verwarmen, koelen en warm water",
+        "view_prices": "Koop- en verkoopmomenten",
+        "view_financial": "Financieel resultaat",
+        "view_reserve": "Reserve en storingen",
+        "view_learning": "Leren en voorspelkwaliteit",
+        "view_status": "Systeemstatus",
+        "card_power_flows": "Vermogensstromen",
+        "card_battery": "Batterij",
+        "card_expected_today_tomorrow": "Verwacht vandaag en morgen",
+        "card_solar_production": "Zonneproductie",
+        "card_battery_plan": "Batterijplan",
+        "card_battery_state_plan": "Batterijstatus en plan",
+        "card_ev_charge_plan": "EV-laadplan",
+        "card_expected_demand": "Verwachte vraag",
+        "card_prices_start_advice": "Prijzen en startadvies",
+        "card_prices": "Prijzen",
+        "card_net_return_today": "Nettorendement vandaag",
+        "card_net_return_month": "Nettorendement deze maand",
+        "card_battery_return_wear": "Batterijrendement en slijtage",
+        "card_emergency_reserve": "Noodreserve",
+        "card_outage_management": "Storingsbeheer",
+        "card_learning": "Leren",
+        "card_system_status": "Systeemstatus en problemen",
+    },
+    "en": {
+        "dashboard": "Alpha EMS",
+        "view_plan": "Plan and decisions",
+        "card_plan_decision": "Current decision",
+        "card_plan_upcoming": "Upcoming actions",
+        "card_plan_blocked": "Trading blocked",
+        "card_plan_prices": "Prices and battery power",
+        "plan_label_action": "Action",
+        "plan_label_alternative": "Best alternative",
+        "plan_label_benefit": "Benefit (estimate)",
+        "plan_action_charge_grid": "Charge from grid",
+        "plan_action_charge_pv": "Charge from solar",
+        "plan_action_discharge": "Discharge to the house",
+        "plan_action_export": "Export",
+        "plan_no_actions": "No actions planned.",
+        "plan_blocked_warning": (
+            "**Not trading:** the tariffs are not confirmed. The battery will "
+            "not buy or sell until you confirm the tariffs. See the repair "
+            "notice of Alpha EMS Manager."
+        ),
+        "view_flows": "Energy flows",
+        "view_expectations": "Expectations",
+        "view_solar": "Solar",
+        "view_battery": "Battery plan",
+        "view_ev": "EVs and charge plan",
+        "view_thermal": "Heating, cooling and hot water",
+        "view_prices": "Buy and sell moments",
+        "view_financial": "Financial result",
+        "view_reserve": "Reserve and outages",
+        "view_learning": "Learning and forecast quality",
+        "view_status": "System status",
+        "card_power_flows": "Power flows",
+        "card_battery": "Battery",
+        "card_expected_today_tomorrow": "Expected today and tomorrow",
+        "card_solar_production": "Solar production",
+        "card_battery_plan": "Battery plan",
+        "card_battery_state_plan": "Battery state and plan",
+        "card_ev_charge_plan": "EV charge plan",
+        "card_expected_demand": "Expected demand",
+        "card_prices_start_advice": "Prices and start advice",
+        "card_prices": "Prices",
+        "card_net_return_today": "Net return today",
+        "card_net_return_month": "Net return this month",
+        "card_battery_return_wear": "Battery return and wear",
+        "card_emergency_reserve": "Emergency reserve",
+        "card_outage_management": "Outage management",
+        "card_learning": "Learning",
+        "card_system_status": "System status and problems",
+    },
+}
+
+
+def normalize_language(language: str | None) -> str:
+    """Return ``nl`` or ``en`` for a Home Assistant language code (``nl-BE`` too)."""
+    base = (language or "").strip().lower().replace("_", "-").split("-")[0]
+    return base if base in TITLES else DEFAULT_LANGUAGE
+
+
+def title_lookup(language: str | None) -> TitleLookup:
+    """Return the title lookup for ``language`` (unknown language: English)."""
+    table = TITLES[normalize_language(language)]
+    return table.__getitem__

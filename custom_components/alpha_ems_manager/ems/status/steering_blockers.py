@@ -1,0 +1,199 @@
+"""Steering blockers (pure): ordered reasons control is not steering.
+
+No Home Assistant imports. From a plain snapshot of facts this returns, per
+component, the blockers that currently keep control from steering, deepest cause
+first. It only reads: no gate or safety rule is changed here. Release gates are
+read from the constants in ``const`` and never copied.
+
+``reason_key`` and ``step_key`` are translation keys. A step that cannot be taken
+in this release uses :data:`STEP_NOT_AVAILABLE`.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+
+from ...const import (
+    AIRCO_CONTROL_EXECUTION_AVAILABLE,
+    BOILER_CONTROL_EXECUTION_AVAILABLE,
+    CONTROL_EXECUTION_AVAILABLE,
+    CONTROL_MODE_ACTIVE,
+    EV_CONTROL_EXECUTION_AVAILABLE,
+    REFUSE_EXECUTION_NOT_ENABLED,
+    REFUSE_EXECUTION_UNAVAILABLE,
+    REFUSE_MODE_NOT_ACTIVE,
+    REFUSE_OWNER_NOT_AUTOMATIC,
+)
+
+COMPONENT_BATTERY = "battery"
+COMPONENT_EV = "ev"
+COMPONENT_BOILER = "boiler"
+COMPONENT_AIRCO = "airco"
+COMPONENT_OUTAGE = "outage"
+COMPONENTS = (
+    COMPONENT_BATTERY,
+    COMPONENT_EV,
+    COMPONENT_BOILER,
+    COMPONENT_AIRCO,
+    COMPONENT_OUTAGE,
+)
+
+_PREFIX = "steering.blocker."
+STEP_NOT_AVAILABLE = "steering.step.not_available_in_release"
+
+# Codes that reuse a refusal code from ``safety`` end in that constant.
+BLOCKER_NOT_PLANNED = "not_planned"
+BLOCKER_RELEASE_GATE = REFUSE_EXECUTION_UNAVAILABLE
+BLOCKER_MODE_NOT_ACTIVE = REFUSE_MODE_NOT_ACTIVE
+BLOCKER_EXECUTION_NOT_ENABLED = REFUSE_EXECUTION_NOT_ENABLED
+BLOCKER_DRY_RUN = "dry_run"
+BLOCKER_OWNER_NOT_AUTOMATIC = REFUSE_OWNER_NOT_AUTOMATIC
+BLOCKER_ACTION_NOT_EXECUTABLE = "action_not_executable"
+BLOCKER_CONTROL_DISABLED = "control_disabled"
+BLOCKER_SHADOW_FORCED = "shadow_forced"
+BLOCKER_NO_SHADOW_EXPORT = "no_shadow_export"
+BLOCKER_NOT_APPROVED = "simulation_not_approved"
+BLOCKER_SHADOW_PERIOD = "shadow_period"
+
+
+@dataclass(frozen=True)
+class SteeringFacts:
+    """Plain snapshot of what the steering decision depends on."""
+
+    mode: str = "off"
+    execution_enabled: bool = False
+    dry_run: bool = True
+    lp_plan_exists: bool = False
+    battery_owner_automatic: bool = False
+    battery_action_executable: bool = False
+    ev_control_enabled: bool = False
+    ev_owner_automatic: bool = False
+    boiler_control_enabled: bool = False
+    airco_control_enabled: bool = False
+    outage_shadow_export_present: bool = False
+    outage_simulation_approved: bool = False
+    outage_shadow_forced: bool = False
+    #: Distinct shadow days recorded and the number the gate requires; a
+    #: required count of 0 means "not known" and raises no shadow-period blocker.
+    outage_shadow_days: int = 0
+    outage_required_days: int = 0
+
+
+@dataclass(frozen=True)
+class Blocker:
+    """One reason a component is not steered, with the step that lifts it."""
+
+    code: str
+    component: str
+    reason_key: str
+    step_key: str
+    #: Values for the ``{name}`` placeholders in the reason text.
+    params: tuple[tuple[str, int], ...] = ()
+
+
+def _b(component: str, name: str, step: str | None = None) -> Blocker:
+    base = f"{_PREFIX}{component}.{name}"
+    return Blocker(
+        code=f"{component}.{name}",
+        component=component,
+        reason_key=base,
+        step_key=step if step is not None else f"steering.step.{component}.{name}",
+    )
+
+
+def _not_available(component: str, name: str) -> Blocker:
+    return _b(component, name, STEP_NOT_AVAILABLE)
+
+
+def _battery(f: SteeringFacts) -> list[Blocker]:
+    out: list[Blocker] = []
+    if not f.lp_plan_exists:
+        out.append(_b(COMPONENT_BATTERY, BLOCKER_NOT_PLANNED))
+    if not CONTROL_EXECUTION_AVAILABLE:
+        out.append(_not_available(COMPONENT_BATTERY, BLOCKER_RELEASE_GATE))
+    if f.mode != CONTROL_MODE_ACTIVE:
+        out.append(_b(COMPONENT_BATTERY, BLOCKER_MODE_NOT_ACTIVE))
+    if not f.execution_enabled:
+        out.append(_b(COMPONENT_BATTERY, BLOCKER_EXECUTION_NOT_ENABLED))
+    if f.dry_run:
+        out.append(_b(COMPONENT_BATTERY, BLOCKER_DRY_RUN))
+    if not f.battery_owner_automatic:
+        out.append(_b(COMPONENT_BATTERY, BLOCKER_OWNER_NOT_AUTOMATIC))
+    if not f.battery_action_executable:
+        out.append(_b(COMPONENT_BATTERY, BLOCKER_ACTION_NOT_EXECUTABLE))
+    return out
+
+
+def _ev(f: SteeringFacts) -> list[Blocker]:
+    out: list[Blocker] = []
+    if not f.lp_plan_exists:
+        out.append(_b(COMPONENT_EV, BLOCKER_NOT_PLANNED))
+    if not EV_CONTROL_EXECUTION_AVAILABLE:
+        out.append(_not_available(COMPONENT_EV, BLOCKER_RELEASE_GATE))
+    if f.mode != CONTROL_MODE_ACTIVE:
+        out.append(_b(COMPONENT_EV, BLOCKER_MODE_NOT_ACTIVE))
+    if not f.ev_control_enabled:
+        out.append(_b(COMPONENT_EV, BLOCKER_CONTROL_DISABLED))
+    if not f.ev_owner_automatic:
+        out.append(_b(COMPONENT_EV, BLOCKER_OWNER_NOT_AUTOMATIC))
+    return out
+
+
+def _simple(
+    component: str, available: bool, enabled: bool, f: SteeringFacts
+) -> list[Blocker]:
+    out: list[Blocker] = []
+    if not f.lp_plan_exists:
+        out.append(_b(component, BLOCKER_NOT_PLANNED))
+    if not available:
+        out.append(_not_available(component, BLOCKER_RELEASE_GATE))
+    if not enabled:
+        out.append(_b(component, BLOCKER_CONTROL_DISABLED))
+    return out
+
+
+def _outage(f: SteeringFacts) -> list[Blocker]:
+    out: list[Blocker] = []
+    if f.outage_shadow_forced:
+        out.append(_b(COMPONENT_OUTAGE, BLOCKER_SHADOW_FORCED))
+    if not f.outage_shadow_export_present:
+        out.append(_b(COMPONENT_OUTAGE, BLOCKER_NO_SHADOW_EXPORT))
+    if not f.outage_simulation_approved:
+        out.append(_b(COMPONENT_OUTAGE, BLOCKER_NOT_APPROVED))
+    if f.outage_required_days > 0 and f.outage_shadow_days < f.outage_required_days:
+        out.append(
+            replace(
+                _b(COMPONENT_OUTAGE, BLOCKER_SHADOW_PERIOD),
+                params=(
+                    ("days", max(f.outage_shadow_days, 0)),
+                    ("required", f.outage_required_days),
+                ),
+            )
+        )
+    return out
+
+
+def steering_blockers(facts: SteeringFacts) -> tuple[Blocker, ...]:
+    """Return every blocker, grouped per component, deepest cause first."""
+    return tuple(
+        _battery(facts)
+        + _ev(facts)
+        + _simple(
+            COMPONENT_BOILER,
+            BOILER_CONTROL_EXECUTION_AVAILABLE,
+            facts.boiler_control_enabled,
+            facts,
+        )
+        + _simple(
+            COMPONENT_AIRCO,
+            AIRCO_CONTROL_EXECUTION_AVAILABLE,
+            facts.airco_control_enabled,
+            facts,
+        )
+        + _outage(facts)
+    )
+
+
+def primary(blockers: tuple[Blocker, ...]) -> Blocker | None:
+    """Return the deepest blocker (the first), or None when nothing blocks."""
+    return blockers[0] if blockers else None

@@ -1,0 +1,354 @@
+"""Grid, house load, PV and PV forecast classifiers."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from custom_components.alpha_ems_manager.ems.discovery import (
+    Confidence,
+    InstallationProfile,
+    RegistrySnapshot,
+    SignDetection,
+    SignResult,
+    StateSnap,
+    apply_sign_detection,
+)
+from custom_components.alpha_ems_manager.ems.discovery.classify import (
+    grid_pv as module,
+)
+from custom_components.alpha_ems_manager.ems.discovery.classify import (
+    run_classifiers,
+)
+from tests.ems.discovery.scenarios import ALL_SCENARIOS, find_denied
+from tests.ems.discovery.scenarios.builders import Builder, add_grid_meter
+
+
+def _profile(name: str) -> InstallationProfile:
+    return run_classifiers(ALL_SCENARIOS[name]().snapshot)
+
+
+def _with_load(name: str) -> RegistrySnapshot:
+    sc = ALL_SCENARIOS[name]()
+    b = Builder()
+    b.entity(
+        "sensor.test_house_power",
+        device_id=None,
+        category=None,
+        device_class="power",
+        unit="W",
+        state_class="measurement",
+        translation_key="house_load",
+    )
+    snap = sc.snapshot
+    return RegistrySnapshot(
+        snap.config_entries,
+        snap.devices,
+        snap.entities + tuple(b.entities),
+        snap.states + tuple(b.states),
+    )
+
+
+@pytest.mark.parametrize("name", sorted(ALL_SCENARIOS))
+def test_grid_and_pv_match_ground_truth(name):
+    sc = ALL_SCENARIOS[name]()
+    profile = run_classifiers(sc.snapshot)
+    assert (profile.grid_meter is not None) == (
+        sc.expected_counts.get("grid_meter", 0) > 0
+    )
+    assert len(profile.pv) == (1 if sc.expected_counts.get("pv", 0) else 0)
+    assert profile.house_load is None
+    assert profile.pv_forecast == ()
+
+
+def test_grid_found_with_source_and_confidence():
+    grid = _profile("full").grid_meter
+    assert grid is not None
+    field = grid.power_entity
+    assert field.value == "sensor.test_grid_meter_power"
+    assert field.confidence is Confidence.LIKELY
+    assert field.source.kind and field.source.ref == "dev_grid_meter"
+
+
+def test_connection_limit_never_inferred():
+    grid = _profile("full").grid_meter
+    assert grid.connection_limit_kw is None
+
+
+def test_single_signed_power_sensor_sign_is_uncertain():
+    sign = _profile("grid_only").grid_meter.sign_convention
+    assert sign.confidence is Confidence.UNCERTAIN
+    assert sign.needs_confirmation
+    assert sign.safety_critical
+    assert "grid_meter.sign_convention" in _profile("grid_only").confirmations_needed()
+
+
+def test_sign_detection_can_overwrite():
+    profile = _profile("grid_only")
+    result = SignDetection(
+        grid=SignResult("export_positive", Confidence.CERTAIN, 0.9, 30)
+    )
+    out = apply_sign_detection(profile, result)
+    assert out.grid_meter.sign_convention.value == "export_positive"
+    assert not out.grid_meter.sign_convention.needs_confirmation
+
+
+def test_pv_is_not_the_inverter_or_battery_sensor():
+    profile = _profile("no_pv")
+    assert profile.pv == ()
+    assert profile.house_load is None
+
+
+def test_paired_counters_without_grid_name_give_likely():
+    b = Builder()
+    dev = b.device("meter", "Test meter")
+    b.entity(
+        "sensor.a",
+        device_id=dev,
+        category=None,
+        device_class="power",
+        unit="kW",
+        state_class="measurement",
+    )
+    for key in ("energy_import", "energy_export"):
+        b.entity(
+            f"sensor.{key}",
+            device_id=dev,
+            category=None,
+            device_class="energy",
+            unit="kWh",
+            state_class="total_increasing",
+        )
+    # original_name of the power sensor carries no grid token
+    grid = run_classifiers(b.build("x").snapshot).grid_meter
+    assert grid.power_entity.value == "sensor.a"
+    assert grid.power_entity.confidence is Confidence.LIKELY
+
+
+def test_house_load_found_and_has_source():
+    profile = run_classifiers(_with_load("full"))
+    load = profile.house_load.power_entity
+    assert load.value == "sensor.test_house_power"
+    assert load.confidence is Confidence.LIKELY
+    assert load.source.kind
+
+
+def test_house_load_absent_without_hint():
+    # Appliance power sensors (heat pump, charger, battery) are not house load.
+    assert _profile("full").house_load is None
+
+
+def test_house_load_ambiguous_is_uncertain():
+    snap = _with_load("no_battery")
+    b = Builder()
+    b.entity(
+        "sensor.test_home_consumption",
+        device_id=None,
+        category=None,
+        device_class="power",
+        unit="W",
+        state_class="measurement",
+    )
+    snap = replace(
+        snap,
+        entities=snap.entities + tuple(b.entities),
+        states=snap.states + tuple(b.states),
+    )
+    load = run_classifiers(snap).house_load.power_entity
+    assert load.confidence is Confidence.UNCERTAIN
+    assert load.needs_confirmation
+
+
+def test_net_metering_sensor_is_not_house_load():
+    b = Builder()
+    b.entity(
+        "sensor.net_power",
+        device_id=None,
+        category=None,
+        device_class="power",
+        unit="W",
+        state_class="measurement",
+        translation_key="net_house_load",
+    )
+    assert run_classifiers(b.build("x").snapshot).house_load is None
+
+
+def test_pv_found_with_source_and_confidence():
+    (pv,) = _profile("full").pv
+    assert pv.power_entity.value == "sensor.test_pv_power"
+    assert pv.power_entity.confidence is Confidence.LIKELY
+    assert pv.power_entity.source.ref == pv.ref
+    assert pv.peak_kwp is None
+
+
+def test_noisy_duplicates_stay_one_pv_and_flag_ambiguity():
+    (pv,) = _profile("noisy").pv
+    assert pv.power_entity.confidence is Confidence.LIKELY
+
+
+def test_pv_forecast_by_attributes_and_translation_key():
+    snap = ALL_SCENARIOS["no_battery"]().snapshot
+    b = Builder()
+    dev = b.device("fc", "Test forecast")
+    b.entity(
+        "sensor.test_fc_today",
+        device_id=dev,
+        category=None,
+        device_class="energy",
+        unit="kWh",
+        translation_key="energy_forecast_today",
+    )
+    b.entity(
+        "sensor.test_plain_energy",
+        device_id=dev,
+        category=None,
+        device_class="energy",
+        unit="kWh",
+        state_class="total_increasing",
+    )
+    b.entity(
+        "sensor.test_shaped",
+        device_id=None,
+        category=None,
+        device_class="energy",
+        unit="Wh",
+    )
+    states = tuple(
+        replace(s, attributes=(("wh_period", {"x": 1}),))
+        if s.entity_id == "sensor.test_shaped"
+        else s
+        for s in b.states
+    )
+    full = RegistrySnapshot(
+        snap.config_entries + tuple(b.entries),
+        snap.devices + tuple(b.devices),
+        snap.entities + tuple(b.entities),
+        snap.states + states,
+    )
+    forecasts = run_classifiers(full).pv_forecast
+    refs = sorted(f.ref for f in forecasts)
+    assert refs == ["dev_fc", "sensor.test_shaped"]
+    for f in forecasts:
+        assert f.provider.source.kind
+        assert f.provider.confidence is Confidence.LIKELY
+    # Forecast sensors are never counted as PV production.
+    assert len(run_classifiers(full).pv) == 1
+
+
+def _rename(snap: RegistrySnapshot) -> tuple[RegistrySnapshot, dict[str, str]]:
+    mapping = {e.entity_id: f"sensor.renamed_{i}" for i, e in enumerate(snap.entities)}
+    ents = tuple(replace(e, entity_id=mapping[e.entity_id]) for e in snap.entities)
+    sts = tuple(replace(s, entity_id=mapping[s.entity_id]) for s in snap.states)
+    return replace(snap, entities=ents, states=sts), mapping
+
+
+def _entity_ids(profile: InstallationProfile) -> list[str]:
+    out = []
+    if profile.grid_meter:
+        out.append(profile.grid_meter.power_entity.value)
+    if profile.house_load:
+        out.append(profile.house_load.power_entity.value)
+    out += [p.power_entity.value for p in profile.pv]
+    return out
+
+
+@pytest.mark.parametrize("name", ["full", "no_battery", "noisy"])
+def test_renamed_entity_ids_give_the_same_result(name):
+    snap = _with_load(name)
+    renamed, mapping = _rename(snap)
+    before = run_classifiers(snap)
+    after = run_classifiers(renamed)
+    assert [mapping[i] for i in _entity_ids(before)] == _entity_ids(after)
+    assert before.grid_meter.sign_convention == replace(
+        after.grid_meter.sign_convention,
+        source=before.grid_meter.sign_convention.source,
+    )
+    assert [p.power_entity.confidence for p in before.pv] == [
+        p.power_entity.confidence for p in after.pv
+    ]
+
+
+def test_every_result_has_source_and_confidence():
+    profile = run_classifiers(_with_load("full"))
+    fields = [
+        profile.grid_meter.power_entity,
+        profile.grid_meter.sign_convention,
+        profile.house_load.power_entity,
+        profile.pv[0].power_entity,
+    ]
+    for f in fields:
+        assert isinstance(f.confidence, Confidence)
+        assert f.source.kind
+
+
+def test_no_state_attributes_needed_for_grid():
+    snap = ALL_SCENARIOS["grid_only"]().snapshot
+    snap = replace(snap, states=tuple(StateSnap(s.entity_id) for s in snap.states))
+    assert run_classifiers(snap).grid_meter is not None
+
+
+def test_two_grid_devices_tie_is_uncertain():
+    b = Builder()
+    add_grid_meter(b, "grid_a")
+    add_grid_meter(b, "grid_b")
+    grid = run_classifiers(b.build("x").snapshot).grid_meter
+    assert grid.power_entity.confidence is Confidence.UNCERTAIN
+    assert grid.power_entity.needs_confirmation
+
+
+def test_module_source_has_no_denied_tokens():
+    source = Path(module.__file__).read_text(encoding="utf-8")
+    assert find_denied(source) == []
+
+
+def _power(b, eid, dev, key=None):
+    b.entity(
+        eid,
+        device_id=dev,
+        category=None,
+        device_class="power",
+        unit="W",
+        state_class="measurement",
+        translation_key=key,
+    )
+
+
+def _inverter_with_grid(b):
+    dev = b.device("hyb", "Hybrid inverter")
+    _power(b, "sensor.hyb_grid_power", dev, "grid_power")
+    _power(b, "sensor.hyb_pv1_power", dev)
+    return dev
+
+
+def test_dedicated_meter_beats_inverter_grid_power():
+    # Inverter first in sort order and equally "named": meter must still win.
+    b = Builder()
+    _inverter_with_grid(b)
+    meter = b.device("p1", "P1 smart meter")
+    _power(b, "sensor.p1_power", meter, "grid_power")
+    grid = run_classifiers(b.build("both").snapshot).grid_meter
+    assert grid.power_entity.value == "sensor.p1_power"
+    assert grid.power_entity.confidence is Confidence.LIKELY
+    assert not grid.power_entity.needs_confirmation
+
+
+def test_inverter_only_grid_unchanged():
+    b = Builder()
+    _inverter_with_grid(b)
+    profile = run_classifiers(b.build("inv").snapshot)
+    assert profile.grid_meter.power_entity.value == "sensor.hyb_grid_power"
+
+
+def test_hybrid_inverter_pv_string_is_pv_even_when_grid_device():
+    b = Builder()
+    dev = _inverter_with_grid(b)
+    profile = run_classifiers(b.build("inv").snapshot)
+    assert [p.ref for p in profile.pv] == [dev]
+    assert profile.pv[0].power_entity.value == "sensor.hyb_pv1_power"
+
+
+def test_non_inverter_grid_device_is_not_pv():
+    profile = _profile("grid_only")
+    assert profile.pv == ()

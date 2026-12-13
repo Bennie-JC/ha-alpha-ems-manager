@@ -422,7 +422,8 @@ async def test_the_entity_set_is_unchanged(
     assert ours == [
         "select.alpha_ems_control_mode",
         "sensor.alpha_ems_active_strategy",
-        "sensor.alpha_ems_actual_load_so_far",  # #1018
+        "sensor.alpha_ems_base_load_so_far",  # #1018, #1176
+        "sensor.alpha_ems_battery_efficiency",  # #1138
         "sensor.alpha_ems_battery_owner",
         "sensor.alpha_ems_battery_power",  # #553
         "sensor.alpha_ems_battery_return",
@@ -430,7 +431,7 @@ async def test_the_entity_set_is_unchanged(
         "sensor.alpha_ems_battery_throughput",  # #556
         "sensor.alpha_ems_campaign_starts_today",  # #780
         "sensor.alpha_ems_control_state",
-        "sensor.alpha_ems_cop_forecast_error_trend",
+        "sensor.alpha_ems_decision_explanation",  # #1190
         "sensor.alpha_ems_decision_reason",
         "sensor.alpha_ems_dynamic_battery_reserve",
         "sensor.alpha_ems_economic_action",
@@ -457,6 +458,7 @@ async def test_the_entity_set_is_unchanged(
         "sensor.alpha_ems_learning_days",
         "sensor.alpha_ems_load_forecast_error_trend",
         "sensor.alpha_ems_lp_plan_series",  # #530
+        "sensor.alpha_ems_measured_load_so_far",  # #1176
         "sensor.alpha_ems_minimum_soc_forecast",  # #529
         "sensor.alpha_ems_net_return_this_month",
         "sensor.alpha_ems_net_return_today",
@@ -469,7 +471,8 @@ async def test_the_entity_set_is_unchanged(
         "sensor.alpha_ems_solar_power",  # #553
         "sensor.alpha_ems_solve_time",
         "sensor.alpha_ems_start_advice",  # #249
-        "sensor.alpha_ems_throughput_today",  # #247
+        "sensor.alpha_ems_steering_status",  # #1119
+        "sensor.alpha_ems_system_status",
         "sensor.alpha_ems_usable_battery_energy",
     ]
 

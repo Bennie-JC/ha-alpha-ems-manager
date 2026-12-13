@@ -1,0 +1,364 @@
+"""Install and update of the managed dashboard, over a fake Lovelace backend."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import issue_registry as ir
+
+from custom_components.alpha_ems_manager.const import DOMAIN
+from custom_components.alpha_ems_manager.dashboard import (
+    DashboardAction,
+    InstallationProfile,
+    build_dashboard,
+    config_hash,
+)
+from custom_components.alpha_ems_manager.ems_runtime import dashboard_sync as ds
+
+ENTRY = "entry1"
+PROFILE = InstallationProfile(has_pv=True, has_battery=True)
+
+
+def resolve(key):
+    return f"sensor.{key}"
+
+
+GENERATED = build_dashboard(PROFILE, resolve)
+
+
+class FakeBackend:
+    """One dashboard (the managed path) plus a bystander that must stay unread."""
+
+    def __init__(self, live: dict[str, Any] | None = None) -> None:
+        self.live = live
+        self.saves: list[dict[str, Any]] = []
+        self.unavailable = False
+
+    async def async_load(self):
+        if self.unavailable:
+            raise ds.DashboardUnavailable("no lovelace")
+        return self.live
+
+    async def async_save(self, config):
+        self.saves.append(config)
+        self.live = config
+
+
+async def sync(hass, backend, *, version="1.0", enabled=True, **extra):
+    return await ds.async_sync_dashboard(
+        hass,
+        ENTRY,
+        enabled=enabled,
+        profile=PROFILE,
+        version=version,
+        backend=backend,
+        resolve=resolve,
+        **extra,
+    )
+
+
+def issue(hass):
+    return ir.async_get(hass).async_get_issue(DOMAIN, ds.dashboard_issue_id(ENTRY))
+
+
+async def test_first_run_creates_the_dashboard(hass: HomeAssistant) -> None:
+    backend = FakeBackend()
+    assert await sync(hass, backend) is DashboardAction.INSTALL
+    assert backend.saves == [GENERATED]
+    stored = await ds.dashboard_store(hass, ENTRY).async_load()
+    assert stored == {
+        "hash": config_hash(GENERATED),
+        "version": "1.0",
+        "language": "en",
+    }
+    assert issue(hass) is None
+
+
+async def test_same_version_changes_nothing(hass: HomeAssistant) -> None:
+    backend = FakeBackend()
+    await sync(hass, backend)
+    assert await sync(hass, backend) is DashboardAction.UNCHANGED
+    assert len(backend.saves) == 1
+
+
+async def test_version_change_with_untouched_hash_updates(
+    hass: HomeAssistant,
+) -> None:
+    backend = FakeBackend()
+    await sync(hass, backend, version="1.0")
+    assert await sync(hass, backend, version="2.0") is DashboardAction.UPDATE
+    assert len(backend.saves) == 2
+    stored = await ds.dashboard_store(hass, ENTRY).async_load()
+    assert stored["version"] == "2.0"
+
+
+async def test_edited_dashboard_is_kept_and_raises_the_issue(
+    hass: HomeAssistant,
+) -> None:
+    backend = FakeBackend()
+    await sync(hass, backend, version="1.0")
+    edited = {"title": "mine", "views": []}
+    backend.live = edited
+    assert await sync(hass, backend, version="2.0") is DashboardAction.OWNER_MODIFIED
+    assert backend.live == edited
+    assert len(backend.saves) == 1
+    raised = issue(hass)
+    assert raised is not None
+    assert raised.translation_key == "dashboard_modified"
+    stored = await ds.dashboard_store(hass, ENTRY).async_load()
+    assert stored["version"] == "1.0"
+
+
+async def test_foreign_dashboard_at_the_path_is_not_overwritten(
+    hass: HomeAssistant,
+) -> None:
+    backend = FakeBackend({"views": [{"title": "theirs"}]})
+    assert await sync(hass, backend) is DashboardAction.OWNER_MODIFIED
+    assert backend.saves == []
+    assert issue(hass) is not None
+
+
+async def test_own_output_without_a_record_is_adopted(hass: HomeAssistant) -> None:
+    backend = FakeBackend(GENERATED)
+    assert await sync(hass, backend) is DashboardAction.UPDATE
+    assert issue(hass) is None
+
+
+async def test_issue_clears_once_the_dashboard_is_ours_again(
+    hass: HomeAssistant,
+) -> None:
+    backend = FakeBackend()
+    await sync(hass, backend)
+    backend.live = {"views": []}
+    await sync(hass, backend)
+    assert issue(hass) is not None
+    backend.live = GENERATED
+    await sync(hass, backend)
+    assert issue(hass) is None
+
+
+async def test_option_off_prevents_install_and_update(hass: HomeAssistant) -> None:
+    backend = FakeBackend()
+    assert await sync(hass, backend, enabled=False) is None
+    assert backend.saves == []
+    assert await ds.dashboard_store(hass, ENTRY).async_load() is None
+    await sync(hass, backend)
+    assert await sync(hass, backend, version="2.0", enabled=False) is None
+    assert len(backend.saves) == 1
+
+
+async def test_unavailable_lovelace_is_skipped(hass: HomeAssistant) -> None:
+    backend = FakeBackend()
+    backend.unavailable = True
+    assert await sync(hass, backend) is None
+    assert backend.saves == []
+
+
+async def test_clear_issue_removes_it(hass: HomeAssistant) -> None:
+    await sync(hass, FakeBackend({"views": []}))
+    assert issue(hass) is not None
+    ds.clear_dashboard_issue(hass, ENTRY)
+    assert issue(hass) is None
+
+
+async def test_removing_the_store_leaves_the_dashboard(hass: HomeAssistant) -> None:
+    backend = FakeBackend()
+    await sync(hass, backend)
+    await ds.dashboard_store(hass, ENTRY).async_remove()
+    assert await ds.dashboard_store(hass, ENTRY).async_load() is None
+    assert backend.live is not None
+
+
+GENERATED_NL = build_dashboard(PROFILE, resolve, "nl")
+
+
+def view_titles(config):
+    return [view.get("title") for view in config["views"]]
+
+
+@pytest.mark.parametrize(
+    ("language", "expected"),
+    [
+        ("nl", GENERATED_NL),
+        ("nl-BE", GENERATED_NL),
+        ("en", GENERATED),
+        (None, GENERATED),
+    ],
+)
+async def test_install_uses_the_configured_language(
+    hass: HomeAssistant, language, expected
+) -> None:
+    backend = FakeBackend()
+    assert await sync(hass, backend, language=language) is DashboardAction.INSTALL
+    assert backend.saves == [expected]
+    stored = await ds.dashboard_store(hass, ENTRY).async_load()
+    assert stored["language"] == ("nl" if expected is GENERATED_NL else "en")
+    assert stored["hash"] == config_hash(expected)
+
+
+def test_nl_and_en_dashboards_differ_in_their_titles() -> None:
+    assert view_titles(GENERATED_NL) != view_titles(GENERATED)
+    assert "Plan en beslissingen" in view_titles(GENERATED_NL)
+    assert "Plan en beslissingen" not in view_titles(GENERATED)
+
+
+async def test_language_change_regenerates_an_owned_dashboard(
+    hass: HomeAssistant,
+) -> None:
+    backend = FakeBackend()
+    await sync(hass, backend, language="en")
+    assert await sync(hass, backend, language="nl") is DashboardAction.UPDATE
+    assert backend.saves == [GENERATED, GENERATED_NL]
+    stored = await ds.dashboard_store(hass, ENTRY).async_load()
+    assert stored == {
+        "hash": config_hash(GENERATED_NL),
+        "version": "1.0",
+        "language": "nl",
+    }
+    assert await sync(hass, backend, language="nl") is DashboardAction.UNCHANGED
+    assert len(backend.saves) == 2
+    assert issue(hass) is None
+
+
+async def test_language_change_never_overwrites_an_edited_dashboard(
+    hass: HomeAssistant,
+) -> None:
+    backend = FakeBackend()
+    await sync(hass, backend, language="en")
+    edited = {"title": "mine", "views": [{"title": "My own view"}]}
+    backend.live = edited
+    result = await sync(hass, backend, language="nl")
+    assert result is DashboardAction.OWNER_MODIFIED
+    assert backend.live == edited
+    assert len(backend.saves) == 1
+    assert issue(hass) is not None
+    stored = await ds.dashboard_store(hass, ENTRY).async_load()
+    assert stored["language"] == "en"
+
+
+async def test_record_without_a_language_counts_as_english(
+    hass: HomeAssistant,
+) -> None:
+    store = ds.dashboard_store(hass, ENTRY)
+    await store.async_save({"hash": config_hash(GENERATED), "version": "1.0"})
+    backend = FakeBackend(GENERATED)
+    assert await sync(hass, backend, language="en") is DashboardAction.UNCHANGED
+    assert backend.saves == []
+    assert await sync(hass, backend, language="nl") is DashboardAction.UPDATE
+    assert backend.saves == [GENERATED_NL]
+
+
+def _entry():
+    from types import SimpleNamespace
+
+    config = SimpleNamespace(
+        auto_dashboard=True,
+        has_pv=True,
+        battery_soc_entity="sensor.x",
+        ev_power_entity="",
+    )
+    return SimpleNamespace(entry_id=ENTRY, runtime_data=SimpleNamespace(config=config))
+
+
+@pytest.mark.parametrize(("configured", "passed"), [("nl", "nl"), ("en", "en")])
+async def test_run_passes_the_home_assistant_language(
+    hass: HomeAssistant, configured, passed
+) -> None:
+    from unittest.mock import AsyncMock, patch
+
+    hass.config.language = configured
+    with patch.object(ds, "async_sync_dashboard", AsyncMock()) as sync_mock:
+        await ds.async_run_dashboard_sync(hass, _entry())
+    sync_mock.assert_awaited_once()
+    assert sync_mock.await_args.kwargs["language"] == passed
+
+
+async def test_run_without_a_language_falls_back_to_english(
+    hass: HomeAssistant,
+) -> None:
+    from unittest.mock import AsyncMock, patch
+
+    hass.config.language = ""
+    with patch.object(ds, "async_sync_dashboard", AsyncMock()) as sync_mock:
+        await ds.async_run_dashboard_sync(hass, _entry())
+    assert sync_mock.await_args.kwargs["language"] == "en"
+
+
+async def test_language_listener_resyncs_only_on_a_language_change(
+    hass: HomeAssistant,
+) -> None:
+    from unittest.mock import AsyncMock, patch
+
+    from homeassistant.const import EVENT_CORE_CONFIG_UPDATE
+
+    entry = _entry()
+    with patch.object(ds, "async_run_dashboard_sync", AsyncMock()) as run_mock:
+        unsub = ds.async_track_language_change(hass, entry)
+        hass.bus.async_fire(EVENT_CORE_CONFIG_UPDATE, {"time_zone": "UTC"})
+        await hass.async_block_till_done()
+        run_mock.assert_not_awaited()
+        hass.bus.async_fire(EVENT_CORE_CONFIG_UPDATE, {"language": "nl"})
+        await hass.async_block_till_done()
+        run_mock.assert_awaited_once_with(hass, entry)
+        unsub()
+        hass.bus.async_fire(EVENT_CORE_CONFIG_UPDATE, {"language": "en"})
+        await hass.async_block_till_done()
+        assert run_mock.await_count == 1
+
+
+class _Bystander:
+    mode = "storage"
+
+    async def async_load(self, force):
+        raise AssertionError("another dashboard was read")
+
+    async def async_save(self, config):
+        raise AssertionError("another dashboard was written")
+
+
+async def test_lovelace_backend_touches_only_its_own_path(
+    hass: HomeAssistant,
+) -> None:
+    from homeassistant.components.lovelace.const import LOVELACE_DATA
+
+    class Ours(_Bystander):
+        saved: dict | None = None
+
+        async def async_load(self, force):
+            return self.saved or {}
+
+        async def async_save(self, config):
+            self.saved = config
+
+    ours = Ours()
+    data = type("D", (), {"dashboards": {None: _Bystander(), "map": _Bystander()}})()
+    data.dashboards[ds.DASHBOARD_URL_PATH] = ours
+    hass.data[LOVELACE_DATA] = data
+    backend = ds.LovelaceBackend(hass)
+    assert await backend.async_load() == {}
+    await backend.async_save({"views": []})
+    assert ours.saved == {"views": []}
+
+
+async def test_lovelace_backend_without_lovelace_is_unavailable(
+    hass: HomeAssistant,
+) -> None:
+    with pytest.raises(ds.DashboardUnavailable):
+        await ds.LovelaceBackend(hass).async_load()
+
+
+async def test_lovelace_backend_creates_the_dashboard_once(
+    hass: HomeAssistant,
+) -> None:
+    """The real collection creates the item and the dashboard becomes usable."""
+    from homeassistant.components.lovelace.const import LOVELACE_DATA
+
+    data = type("D", (), {"dashboards": {None: _Bystander()}})()
+    hass.data[LOVELACE_DATA] = data
+    backend = ds.LovelaceBackend(hass)
+    assert await backend.async_load() is None
+    await backend.async_save({"views": [{"title": "x"}]})
+    assert ds.DASHBOARD_URL_PATH in data.dashboards
+    assert await backend.async_load() == {"views": [{"title": "x"}]}

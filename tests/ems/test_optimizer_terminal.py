@@ -19,6 +19,9 @@ from custom_components.alpha_ems_manager.ems.optimizer import (
     terminal_from_outlook,
     terminal_from_scenarios,
 )
+from custom_components.alpha_ems_manager.ems.optimizer.terminal import (
+    conservative_import_price,
+)
 
 BAT = BatterySpec(
     capacity_kwh=10.0,
@@ -195,3 +198,70 @@ def test_outlook_rejects_bad_quantile(q):
 def test_outlook_rejects_bad_input(imp, exp, load, sur):
     with pytest.raises(ValueError, match=r"empty|>= 0"):
         terminal_from_outlook(imp, exp, load, sur, BAT)
+
+
+# --- conservative (capped) first slope ----------------------------------------
+
+
+def test_conservative_price_is_min_of_q25_and_trailing_mean():
+    later = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]  # q25 nearest rank = 0.2
+    assert conservative_import_price(later, [0.5] * 4) == pytest.approx(0.2)
+    assert conservative_import_price(later, [0.1, 0.1]) == pytest.approx(0.1)
+
+
+def test_conservative_price_short_trailing_window_and_single_element():
+    # Fewer than 96 quarters and a one-element list are both valid.
+    assert conservative_import_price([0.4], [0.3]) == pytest.approx(0.3)
+    assert conservative_import_price([0.2], [0.3]) == pytest.approx(0.2)
+    assert conservative_import_price([0.2, 0.9], [0.5] * 10) == pytest.approx(0.2)
+
+
+@pytest.mark.parametrize(
+    ("later", "trailing", "q"),
+    [
+        ([], [0.3], 0.25),
+        ([0.3], [], 0.25),
+        ([float("nan")], [0.3], 0.25),
+        ([0.3], [float("inf")], 0.25),
+        ([0.3], [0.3], 0.0),
+        ([0.3], [0.3], 1.5),
+    ],
+)
+def test_conservative_price_rejects_bad_input(later, trailing, q):
+    with pytest.raises(ValueError, match=r"empty|finite"):
+        conservative_import_price(later, trailing, q)
+
+
+def test_cap_lowers_only_the_first_slope_and_keeps_concavity():
+    exp = [0.1] * 20
+    free = terminal_from_outlook(_PEAK, exp, 2.0, 1.0, BAT)
+    capped = terminal_from_outlook(
+        _PEAK, exp, 2.0, 1.0, BAT, max_high_import_eur_kwh=0.3
+    )
+    eta_d = BAT.nominal_efficiencies()[1]
+    assert capped.slopes_eur_kwh[0] == pytest.approx(
+        0.3 * eta_d - BAT.wear_eur_per_dc_kwh
+    )
+    assert capped.slopes_eur_kwh[0] < free.slopes_eur_kwh[0]
+    assert all(b <= a for a, b in pairwise(capped.slopes_eur_kwh))
+    assert capped.slopes_eur_kwh[1:] == free.slopes_eur_kwh[1:]
+
+
+def test_cap_above_the_price_changes_nothing_and_default_is_unchanged():
+    exp = [0.1] * 20
+    free = terminal_from_scenarios(_PEAK, exp, 2.0, 1.0, BAT)
+    assert free == terminal_from_scenarios(
+        _PEAK, exp, 2.0, 1.0, BAT, max_high_import_eur_kwh=5.0
+    )
+    capped = terminal_from_scenarios(
+        _PEAK, exp, 2.0, 1.0, BAT, max_high_import_eur_kwh=0.15
+    )
+    assert capped.slopes_eur_kwh[0] <= free.slopes_eur_kwh[0]
+
+
+def test_cap_below_the_export_slope_pulls_the_mid_slope_down():
+    # The min chain keeps concavity when the cap undercuts the export value.
+    t = terminal_from_scenarios(
+        [0.3] * 10, [0.2] * 10, 2.0, 0.0, BAT, max_high_import_eur_kwh=0.1
+    )
+    assert all(b <= a for a, b in pairwise(t.slopes_eur_kwh))

@@ -8,15 +8,17 @@ INSIGHT_ENTITIES = frozenset(
     {
         "sensor.alpha_ems_next_action",
         "sensor.alpha_ems_decision_reason",
+        "sensor.alpha_ems_decision_explanation",
         "sensor.alpha_ems_plan_horizon",
         "sensor.alpha_ems_plan_net_cost",
         "sensor.alpha_ems_solve_time",
         "sensor.alpha_ems_active_strategy",
         "sensor.alpha_ems_fallback_reason",
+        "sensor.alpha_ems_system_status",
+        "sensor.alpha_ems_battery_efficiency",
         "sensor.alpha_ems_net_return_today",
         "sensor.alpha_ems_net_return_this_month",
         "sensor.alpha_ems_start_advice",
-        "sensor.alpha_ems_throughput_today",
         "sensor.alpha_ems_equivalent_cycles_today",
     }
 )
@@ -31,5 +33,7 @@ INSIGHT_ENTITIES = frozenset(
 # 34 -> 35 with the EV charge-now switch (#1009), 35 -> 37 with the two always-on
 # expectation sensors (#1017), 37 -> 43 with the six totals/import/export/cost/
 # reliability sensors (#1018), 43 -> 41 with the two retired forecast-quality
-# sensors (#1019).
-LEGACY_ENTITY_COUNT = 41
+# sensors (#1019), 41 -> 40 with the COP trend sensor (airco planning only, #1179).
+# 40 -> 41 with the measured load so far sensor (#1176), 41 -> 42 with the
+# steering status sensor (#1119).
+LEGACY_ENTITY_COUNT = 42

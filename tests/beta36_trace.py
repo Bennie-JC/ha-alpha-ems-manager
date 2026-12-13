@@ -251,7 +251,12 @@ def rows(first: int, count: int) -> tuple[QuarterRow, ...]:
                 grid_authorised_kwh=0.0 if index == GAP_ROW else ROW_GRID_KWH,
                 grid_export_target_kwh=0.0,
                 grid_export_caused_kwh=0.0,
-                desired_grid_kw=0.0 if index == GAP_ROW else battery / 0.25,
+                # The site draws its house load on top of the charge; plan it too, so
+                # the forecast-error guard (#1263) does not read it as load above
+                # forecast and release the row.
+                desired_grid_kw=(
+                    0.0 if index == GAP_ROW else battery / 0.25 + SITE_LOAD_W / 1000.0
+                ),
                 not_executable="serve_load" if index == GAP_ROW else None,
             )
         )

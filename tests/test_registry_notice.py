@@ -113,9 +113,9 @@ def test_resolved_profile_sets_margin_and_adjustment(at):
     at(date(2027, 2, 1), _registry())
     opts = ems_runner._tariff_options(_cfg())
     assert opts.purchase_margin_eur_kwh == 0.0
-    # Compensation (the 0.1 bonus) and the 0.02 per-kWh fee stay separate; the
-    # energy tax stays the user's.
-    assert opts.export_adjustment_eur_kwh == pytest.approx(0.1)
+    # The 0.1 bonus is a fraction, not a flat amount: nothing added; the 0.02
+    # per-kWh fee stays separate; the energy tax stays the user's.
+    assert opts.export_adjustment_eur_kwh == 0.0
     assert opts.feed_in_fee_profile_eur_kwh == pytest.approx(0.02)
     assert opts.feed_in_fee_fixed_month_eur == 0.0
     assert opts.energy_tax_eur_kwh == 0.1
@@ -141,7 +141,7 @@ def test_tax_and_vat_applied_once(at):
     start = datetime(2027, 2, 1, 12, tzinfo=ZoneInfo("UTC"))
     imp, exp = prices_for_quarters([0.10], [start], opts, ZoneInfo("Europe/Amsterdam"))
     assert imp == [pytest.approx((0.10 + 0.0 + 0.1) * 1.21)]
-    assert exp == [pytest.approx(0.10 + 0.08)]
+    assert exp == [pytest.approx(0.10 - 0.02)]
 
 
 def test_unresolved_profile_keeps_the_plain_path(at):
@@ -173,7 +173,7 @@ def test_fixed_monthly_fee_is_separate_and_never_per_kwh(at):
     terms = profile_terms_excl_vat(prof)
     assert terms.feed_in_fee_fixed_month_eur == pytest.approx(1.5)
     assert terms.feed_in_fee_per_kwh == pytest.approx(0.02)
-    assert terms.feed_in_compensation == pytest.approx(0.1)
+    assert terms.feed_in_compensation == pytest.approx(0.0)
     start = datetime(2027, 2, 1, 12, tzinfo=ZoneInfo("UTC"))
     tz = ZoneInfo("Europe/Amsterdam")
     base = ems_runner.options_from_config(_cfg())
@@ -233,9 +233,7 @@ def test_changed_version_keeps_old_profile_and_raises_one_issue(at, spies):
     cfg = _cfg()
     res = resolve_supplier(cfg)
     assert res.needs_confirmation and res.profile.version == 1
-    assert ems_runner._tariff_options(cfg).export_adjustment_eur_kwh == pytest.approx(
-        0.1
-    )
+    assert ems_runner._tariff_options(cfg).export_adjustment_eur_kwh == 0.0
     coord = _coord(cfg)
     sync_registry_issue(coord)
     sync_registry_issue(coord)
@@ -472,6 +470,7 @@ def test_bad_override_raises_one_invalid_issue(spies):
         "reason": "override_invalid",
         "uncertain": ["energy_tax_eur_kwh", "tax_reduction_eur_year"],
         "any_uncertain": True,
+        "profile_fields": {"current": None, "year_2027": None},
     }
 
 
@@ -511,6 +510,7 @@ def test_health_reports_expired_profile_without_contents(at):
         "reason",
         "uncertain",
         "any_uncertain",
+        "profile_fields",
     }
     assert health["expired"] is True and health["valid"] is True
 
@@ -562,3 +562,217 @@ def test_unconfirmed_skip_leaves_confirmed_values_numerically_unchanged():
     assert got.unconfirmed == tuple(
         sorted({c.kind for c in mixed.components if not c.confirmed})
     )
+
+
+# --- #1175: price supplier repair issue ----------------------------------------
+
+
+def _price_coord(cfg, store=True):
+    coord = _coord(cfg)
+    coord.price_store = object() if store else None
+    coord.priced_quarters_error = None
+    coord.tariff_rules_missing = False
+    return coord
+
+
+def test_price_supplier_unresolved_issue_raised_and_cleared(at, spies):
+    create, delete = spies
+    at(date(2027, 2, 1), _registry())
+    coord = _price_coord(_cfg(contract_id="no-such-contract"))
+    registry_notice.sync_price_supplier_issue(coord)
+    registry_notice.sync_price_supplier_issue(coord)
+    assert create.call_count == 1
+    assert create.call_args.args[2] == "price_supplier_unresolved_e1"
+    assert create.call_args.kwargs["translation_key"] == "price_supplier_unresolved"
+    coord.config = _cfg()
+    registry_notice.sync_price_supplier_issue(coord)
+    registry_notice.sync_price_supplier_issue(coord)
+    assert delete.call_count == 1
+    assert create.call_count == 1
+
+
+def test_no_supplier_raises_no_price_issue(at, spies):
+    create, delete = spies
+    at(date(2027, 2, 1), _registry())
+    coord = _price_coord(_cfg(supplier_id="", contract_id=""))
+    registry_notice.sync_price_supplier_issue(coord)
+    create.assert_not_called()
+    delete.assert_not_called()
+
+
+def test_beta61_state_supplier_set_empty_date_raises_no_issue(at, spies):
+    create, _ = spies
+    at(date(2027, 2, 1), _registry())
+    coord = _price_coord(_cfg(tariff_rules_from=""))
+    registry_notice.sync_price_supplier_issue(coord)
+    create.assert_not_called()
+
+
+def test_unload_clears_the_price_issue_and_state(at, spies):
+    create, delete = spies
+    at(date(2027, 2, 1), _registry())
+    coord = _price_coord(_cfg(contract_id="no-such-contract"))
+    registry_notice.sync_price_supplier_issue(coord)
+    registry_notice.clear_price_supplier_issue(coord.hass, "e1")
+    assert delete.call_args.args[2] == "price_supplier_unresolved_e1"
+    registry_notice.sync_price_supplier_issue(coord)
+    assert create.call_count == 2
+
+
+def test_health_flags_configured_supplier_without_resolvable_profile(at):
+    at(date(2027, 7, 1), _registry())
+    with (
+        _with_state("bundled", None),
+        patch.object(registry_notice, "_BUNDLED", _registry()),
+    ):
+        health = registry_notice.registry_health(
+            _cfg(contract_id="no_such_contract"), date(2027, 7, 1)
+        )
+        none_set = registry_notice.registry_health(
+            _cfg(supplier_id="", contract_id=""), date(2027, 7, 1)
+        )
+    assert health["any_uncertain"] is True
+    assert "unconfirmed_supplier_profile" in health["uncertain"]
+    assert "unconfirmed_supplier_profile" not in none_set["uncertain"]
+
+
+def test_health_lists_field_status_for_current_and_2027_profile(at):
+    registry = _registry(confirmed=False)
+    at(date(2026, 12, 1), registry)
+    with (
+        _with_state("bundled", None),
+        patch.object(registry_notice, "_BUNDLED", registry),
+    ):
+        health = registry_notice.registry_health(_cfg(), date(2027, 1, 5))
+        before = registry_notice.registry_health(_cfg(), date(2026, 12, 1))
+        none = registry_notice.registry_health(
+            _cfg(supplier_id="", contract_id=""), date(2027, 1, 5)
+        )
+    fields = health["profile_fields"]
+    assert fields["current"]["version"] == 1
+    assert fields["current"]["profile_confirmed"] is True
+    assert {r["status"] for r in fields["current"]["fields"]} == {"unconfirmed"}
+    assert fields["year_2027"] == fields["current"]
+    # before 2027 there is no profile today, but the 2027 one is still reported
+    assert before["profile_fields"]["current"] is None
+    assert before["profile_fields"]["year_2027"] == fields["current"]
+    assert none["profile_fields"] == {"current": None, "year_2027": None}
+
+
+def test_health_override_confirms_only_that_field(at):
+    registry = _registry(confirmed=False)
+    at(date(2027, 1, 5), registry)
+    cfg = _cfg(user_terms={"overrides": {"feed_in_bonus": 0.01}})
+    with (
+        _with_state("bundled", None),
+        patch.object(registry_notice, "_BUNDLED", registry),
+    ):
+        rows = registry_notice.registry_health(cfg, date(2027, 1, 5))["profile_fields"][
+            "current"
+        ]["fields"]
+    by = {r["kind"]: r for r in rows}
+    assert by["feed_in_bonus"] == {
+        "kind": "feed_in_bonus",
+        "status": "confirmed",
+        "source": "override",
+    }
+    assert any(r["status"] == "unconfirmed" for r in rows)
+
+
+def _profile_with(*specs):
+    prof = _registry().profiles[0]
+    comp = prof.components[0]
+    comps = tuple(
+        dataclasses.replace(comp, kind=k, unit=u, value=v, incl_vat=False)
+        for k, u, v in specs
+    )
+    return dataclasses.replace(prof, components=comps)
+
+
+def test_fraction_markup_is_a_floor_not_a_flat_amount():
+    prof = _profile_with(
+        ("feed_in_markup", "fraction_of_supply_tariff", 0.5),
+        ("feed_in_markup", "fraction_of_supply_tariff", 0.3),
+        ("feed_in_bonus", "fraction", 0.2),
+        ("feed_in_markup", "eur_per_kwh", 0.01),
+        ("feed_in_bonus", "eur_per_kwh", 0.02),
+    )
+    terms = profile_terms_excl_vat(prof)
+    assert terms.feed_in_compensation == pytest.approx(0.03)
+    assert terms.feed_in_floor_fraction == 0.5
+
+
+def test_fraction_floor_reaches_the_live_export_price(at):
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.ems.tariffs.from_options import (
+        prices_for_quarters,
+    )
+
+    prof = _profile_with(
+        ("feed_in_markup", "fraction_of_supply_tariff", 0.5),
+        ("feed_in_fee_per_kwh", "eur_per_kwh", 0.15),
+    )
+    registry = _registry()
+    registry = dataclasses.replace(registry, profiles=(prof,))
+    at(date(2027, 2, 1), registry)
+    opts = ems_runner._tariff_options(_cfg())
+    assert opts.export_floor_fraction_profile == 0.5
+    tz = ZoneInfo("Europe/Amsterdam")
+    post = datetime(2027, 2, 1, 12, tzinfo=ZoneInfo("UTC"))
+    assert prices_for_quarters([0.20], [post], opts, tz)[1] == [pytest.approx(0.10)]
+    assert prices_for_quarters([-0.05], [post], opts, tz)[1] == [pytest.approx(-0.20)]
+    pre = datetime(2026, 12, 1, 12, tzinfo=ZoneInfo("UTC"))
+    imp, exp = prices_for_quarters([0.20], [pre], opts, tz)
+    assert exp == imp
+
+
+# --- #1298: unconfirmed supplier profile -----------------------------------------
+
+
+def test_unconfirmed_profile_reason_and_exactly_one_repair(at, spies):
+    from custom_components.alpha_ems_manager.sensor_provider import (
+        REASON_SUPPLIER_UNCONFIRMED,
+        price_unavailable_reason,
+    )
+
+    create, _ = spies
+    at(date(2027, 7, 1), _registry(v2=True))
+    coord = _price_coord(_cfg(user_terms={}))
+    assert resolve_supplier(coord.config).profile is None
+    assert price_unavailable_reason(coord) == REASON_SUPPLIER_UNCONFIRMED
+    sync_registry_issue(coord)
+    registry_notice.sync_price_supplier_issue(coord)
+    registry_notice.sync_price_supplier_issue(coord)
+    sync_registry_issue(coord)
+    assert create.call_count == 1
+    assert create.call_args.args[2] == ISSUE_ID
+    assert create.call_args.kwargs["translation_key"] == "supplier_profile_unconfirmed"
+
+
+def test_unconfirmed_repair_switches_text_when_a_confirmed_version_exists(at, spies):
+    create, _ = spies
+    at(date(2027, 7, 1), _registry(v2=True))
+    coord = _price_coord(_cfg(user_terms={}))
+    sync_registry_issue(coord)
+    coord.config = _cfg()  # version 1 confirmed, version 2 pending
+    sync_registry_issue(coord)
+    keys = [c.kwargs["translation_key"] for c in create.call_args_list]
+    assert keys == ["supplier_profile_unconfirmed", "supplier_profile"]
+
+
+def test_unresolvable_contract_stays_unresolved_with_its_own_repair(at, spies):
+    from custom_components.alpha_ems_manager.sensor_provider import (
+        REASON_SUPPLIER_UNRESOLVED,
+        price_unavailable_reason,
+    )
+
+    create, _ = spies
+    at(date(2027, 2, 1), _registry())
+    coord = _price_coord(_cfg(contract_id="no-such-contract"))
+    assert price_unavailable_reason(coord) == REASON_SUPPLIER_UNRESOLVED
+    sync_registry_issue(coord)
+    registry_notice.sync_price_supplier_issue(coord)
+    assert [c.kwargs["translation_key"] for c in create.call_args_list] == [
+        "price_supplier_unresolved"
+    ]

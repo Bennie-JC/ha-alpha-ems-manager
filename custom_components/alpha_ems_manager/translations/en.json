@@ -2,99 +2,85 @@
   "title": "Alpha EMS Manager",
   "config": {
     "step": {
-      "user": {
-        "title": "Alpha EMS Manager",
-        "description": "Alpha EMS Manager learns how much electricity your household actually uses. It reads entities that other integrations already provide and never contacts an external service itself.",
+      "welcome": {
+        "title": "Welcome to Alpha EMS Manager",
+        "description": "Alpha EMS Manager sets itself up from what it finds in your installation."
+      },
+      "summary": {
+        "title": "Summary",
+        "description": "Detected categories: {detected}. Submit to create the entry."
+      },
+      "detected": {
+        "title": "Detected installation",
+        "description": "This is what was found in your installation, with how sure we are:\n{detected}\nMark the items that are wrong; you will be asked for them next.",
         "data": {
-          "name": "Instance name",
-          "house_load_entity": "House load power",
-          "daily_house_load_entity": "Daily house load (validation, optional)",
-          "has_pv": "This system has solar panels",
-          "use_pv_forecast": "Use a PV forecast source",
-          "ev_power_entity": "EV charger power (optional)"
+          "wrong_items": "Wrong items"
         },
         "data_description": {
-          "name": "Used for the device name and the entity ids. Leave it as Alpha EMS unless you run more than one instance.",
-          "house_load_entity": "Instantaneous household consumption in W or kW, independent of solar, battery and grid flows. On AlphaESS this is Current House Load.",
-          "daily_house_load_entity": "Optional cumulative daily total in kWh, used only as an end-of-day cross-check. It is never used as the learning source.",
-          "has_pv": "Enables the solar production source on the next screens.",
-          "use_pv_forecast": "Requires a configured Solcast PV Forecast integration. When on, expected production is netted against predicted load and recorded as evidence against what the panels actually produced.",
-          "ev_power_entity": "Optional. If your EV charges behind the house-load meter, select its power sensor here and Alpha EMS will learn household demand with EV charging removed. Any W or kW sensor works; no particular charger brand is assumed."
+          "wrong_items": "Leave empty when everything is correct."
         }
       },
-      "battery": {
-        "title": "Battery",
-        "description": "Select the battery sensors, confirm how your system reports charging, and enter the battery's own limits. The limits are used only to work out what the battery could do; Alpha EMS never sends a command to it.",
+      "safety": {
+        "title": "Safety limits",
+        "description": "Confirm the limits below before continuing. Values found in your installation are only suggestions; nothing is stored until you confirm.",
         "data": {
-          "battery_soc_entity": "Battery state of charge",
-          "battery_power_entity": "Battery power",
+          "battery_capacity_kwh": "Battery capacity (kWh)",
+          "battery_max_charge_kw": "Maximum charge power (kW)",
+          "battery_max_discharge_kw": "Maximum discharge power (kW)",
+          "grid_connection_kw": "Grid connection limit (kW)",
+          "battery_min_soc_percent": "Minimum state of charge (%)",
           "battery_power_sign": "Battery power sign convention",
-          "battery_capacity_kwh": "Usable battery capacity (DC)",
-          "battery_min_soc_percent": "Minimum state of charge",
-          "battery_max_charge_kw": "Maximum charge power (AC)",
-          "battery_max_discharge_kw": "Maximum discharge power (AC)",
-          "battery_round_trip_efficiency_percent": "Round-trip efficiency"
-        },
-        "data_description": {
-          "battery_soc_entity": "A percentage sensor, for example AlphaESS SoC Battery.",
-          "battery_power_entity": "Instantaneous battery power in W or kW.",
-          "battery_power_sign": "Check a moment when the battery is charging. AlphaESS reports a negative value while charging, which is the default here.",
-          "battery_capacity_kwh": "The usable energy of the pack itself, on the DC side, in kWh. Take the usable figure from your battery's data sheet rather than a charge or discharge test result, which is measured on the AC side and is a few per cent smaller. Nothing can work this out from a percentage sensor, so it has no default: leave it empty and the battery planning stays unavailable rather than guessing.",
-          "battery_min_soc_percent": "The lowest state of charge the planning will ever use. It is a hard floor: no recommendation and no simulation crosses it. 0 % is allowed and means no reserve of its own, in which case only your inverter's own floor applies.",
-          "battery_max_charge_kw": "The most the battery can be charged at, measured on the AC side, in kW. Usually the inverter's rating. No default, for the same reason as capacity.",
-          "battery_max_discharge_kw": "The most the battery can be discharged at, measured on the AC side, in kW. Usually the inverter's rating.",
-          "battery_round_trip_efficiency_percent": "How much of the energy put in comes back out again, AC to AC, as a percentage. Around 90 % is typical for a home battery. Enter 90, not 0.9."
+          "grid_power_sign": "Grid power sign convention"
         }
       },
-      "solar": {
-        "title": "Solar production",
-        "description": "Select the sensor that reports how much your panels are generating right now.",
+      "missing": {
+        "title": "Missing information",
+        "description": "These items are absent, uncertain or marked wrong: {missing}",
         "data": {
-          "pv_power_entity": "PV production power"
-        },
-        "data_description": {
-          "pv_power_entity": "Instantaneous solar generation in W or kW. Recorded per quarter-hour for the energy-balance check and as evidence against the forecast; it never changes the learned household load."
+          "grid_connection_kw": "Grid connection (kW)",
+          "grid_power_entity": "Grid power sensor",
+          "solar_peak_kw": "Solar peak power (kW)",
+          "battery_capacity_kwh": "Battery capacity (kWh)",
+          "ev_present": "Electric vehicle present"
         }
       },
-      "grid": {
-        "title": "Grid meter",
-        "description": "Any meter integration works here, such as HomeWizard P1, DSMR or SlimmeLezer.",
+      "supplier": {
+        "title": "Energy supplier",
+        "description": "Choose your supplier and contract, or leave it empty to skip. You can confirm the contract's price components later in the options.",
         "data": {
-          "grid_power_entity": "Grid power",
-          "grid_power_sign": "Grid power sign convention",
-          "grid_export_energy_entity": "Cumulative grid export counter (optional)"
+          "supplier_choice": "Supplier and contract"
         },
         "data_description": {
-          "grid_power_entity": "Instantaneous grid exchange in W or kW.",
-          "grid_power_sign": "Check a moment when you are drawing from the grid. Most Dutch meters report a positive value while importing, which is the default here.",
-          "grid_export_energy_entity": "A total exported energy counter from the meter itself, in kWh. Optional, and used only to audit reported export against what physically crossed the meter. It never influences planning, trading or control."
+          "supplier_choice": "Optional. Stored as the same supplier and contract as the supplier and prices options page."
         }
       },
-      "sources": {
-        "title": "Prices and forecast",
-        "description": "Alpha EMS Manager reads these integrations through Home Assistant. It never calls their APIs and never duplicates their entities.",
+      "preferences": {
+        "title": "Preferences",
+        "description": "Set your preferences. Only equipment found in your installation is asked about.",
         "data": {
-          "frank_entry_id": "Frank Quarter Prices instance",
-          "solcast_entry_id": "Solcast PV Forecast instance"
+          "savings_vs_comfort": "Savings versus comfort",
+          "boiler_t_min_c": "Minimum boiler temperature (°C)",
+          "boiler_t_max_c": "Maximum boiler temperature (°C)",
+          "ev_departure_time": "EV departure time",
+          "ev_required_energy_kwh": "Energy to charge the EV (kWh)"
         },
         "data_description": {
-          "frank_entry_id": "Optional fallback. Selecting the integration instead of individual entities means renaming an entity later will not break anything.",
-          "solcast_entry_id": "Only required because you enabled the PV forecast."
+          "savings_vs_comfort": "0 to 100. From 50 upwards the optimiser steers the battery for savings; below 50 the inverter keeps its own control.",
+          "boiler_t_min_c": "Lowest acceptable water temperature.",
+          "boiler_t_max_c": "Highest water temperature the boiler may be heated to.",
+          "ev_departure_time": "When the EV must be ready.",
+          "ev_required_energy_kwh": "How much energy the EV should have charged by departure."
         }
       }
     },
     "error": {
       "entity_not_found": "That entity does not exist. Pick one that is currently available.",
       "invalid_power_entity": "This must be a power sensor measured in W or kW.",
-      "invalid_energy_entity": "This must be an energy sensor measured in Wh or kWh.",
-      "invalid_percentage_entity": "This must be a percentage sensor measured in %.",
       "entity_not_numeric": "That entity does not report a number, so it cannot be used as a measurement.",
-      "solcast_not_configured": "You enabled the PV forecast, but Solcast PV Forecast is not set up. Add that integration first, or turn the PV forecast off.",
-      "ev_entity_same_as_house_load": "The flexible-load sensor must be a different entity from the house-load sensor. Baseline load is measured load minus flexible load, so selecting the same entity twice would make it zero for every interval.",
-      "min_soc_not_below_max": "The minimum state of charge must leave some usable energy, so it has to be below 100 %."
-    },
-    "abort": {
-      "solcast_not_configured": "You enabled the PV forecast, but Solcast PV Forecast is not set up. Add that integration first, or go back and turn the PV forecast off."
+      "out_of_range": "Out of range: enter a value within the allowed limits.",
+      "invalid_sign": "Choose one of the listed sign conventions.",
+      "boiler_t_min_above_t_max": "The minimum boiler temperature cannot be higher than the maximum.",
+      "supplier_unknown": "No bundled tariff profile exists for this supplier and contract today."
     }
   },
   "options": {
@@ -121,7 +107,7 @@
       "boiler_t_min_above_t_max": "The minimum boiler temperature cannot be higher than the maximum.",
       "invalid_postcode": "Enter exactly four digits (PC4), or leave it empty.",
       "invalid_emergency_targets": "Targets must be between 0 and 100 % and may not decrease from normal to winter, elevated, storm and announced interruption.",
-      "auto_control_gate_closed": "Automatic control needs a shadow export and your approval of the private simulation first. It stays off.",
+      "auto_control_gate_closed": "Automatic control needs a shadow export, your approval of the private simulation and the required shadow days first (day {shadow_days} of {required_days} recorded). It stays off.",
       "invalid_outage_selection": "The selection could not be saved.",
       "invalid_outage_policy": "The priority or actions are not valid. P0 can never be switched off.",
       "invalid_outage_assumption": "Enter a value inside the allowed range. P90 may not be shorter than P50.",
@@ -134,144 +120,119 @@
         "title": "Alpha EMS Manager settings",
         "description": "Choose what to change. Learned history and forecast evidence are kept either way.",
         "menu_options": {
-          "sources": "Sources",
-          "battery": "Battery planning",
-          "control": "Control",
-          "economics": "Economics",
-          "ev": "EV charging",
+          "grid": "Grid and meter",
+          "solar": "Solar",
+          "battery": "Home battery",
+          "ev": "EV and charger",
           "ev_vehicle": "EV vehicle and charging",
-          "energy": "Energy dashboard",
+          "outage": "Outage and backup",
+          "outage_priorities": "Outage priorities and assumptions",
           "emergency": "Emergency reserve",
-          "outage": "Outage management",
-          "outage_priorities": "Outage priorities and assumptions"
+          "economics": "Trading and battery economics",
+          "control": "Advanced: control",
+          "energy": "Advanced: energy dashboard",
+          "advanced": "Advanced: learned values and overrides",
+          "heating": "Heating, cooling and hot water",
+          "supplier": "Supplier and prices",
+          "preferences": "Preferences"
         }
       },
-      "sources": {
-        "title": "Sources",
-        "description": "Changing a source reloads the integration. Learned history is kept.",
+      "grid": {
+        "title": "Grid and meter",
+        "description": "The grid connection and the house-load meter. Changing a source reloads the integration. Learned history is kept.",
         "data": {
           "house_load_entity": "House load power",
           "daily_house_load_entity": "Daily house load (validation, optional)",
-          "battery_soc_entity": "Battery state of charge",
-          "battery_power_entity": "Battery power",
-          "battery_power_sign": "Battery power sign convention",
-          "has_pv": "This system has solar panels",
-          "pv_power_entity": "PV production power",
           "grid_power_entity": "Grid power",
           "grid_power_sign": "Grid power sign convention",
-          "frank_entry_id": "Frank Quarter Prices instance",
-          "use_pv_forecast": "Use a PV forecast source",
-          "solcast_entry_id": "Solcast PV Forecast instance",
-          "ev_power_entity": "EV charger power (optional)",
-          "selected_solcast_site_ids": "Solcast sites that belong to this system",
-          "grid_export_energy_entity": "Cumulative grid export counter (optional)"
+          "grid_export_energy_entity": "Cumulative grid export counter (optional)",
+          "frank_entry_id": "Frank Quarter Prices instance"
         },
         "data_description": {
           "house_load_entity": "Instantaneous household consumption in W or kW, independent of solar, battery and grid flows.",
           "daily_house_load_entity": "Optional cumulative daily total in kWh, used only as an end-of-day cross-check.",
-          "battery_soc_entity": "A percentage sensor, for example AlphaESS SoC Battery.",
-          "battery_power_entity": "Instantaneous battery power in W or kW.",
-          "battery_power_sign": "AlphaESS reports a negative value while charging.",
-          "has_pv": "Turn this on to record solar production, use it in the energy-balance check, and compare it against the PV forecast.",
-          "pv_power_entity": "Required when this system has solar panels. Recorded per quarter-hour as evidence and compared against the forecast; it never changes the learned household load.",
           "grid_power_entity": "Instantaneous grid exchange in W or kW.",
           "grid_power_sign": "Most Dutch meters report a positive value while importing.",
-          "frank_entry_id": "Optional. Frank Quarter Prices is only a fallback price source; leave this empty to use the built-in price engine alone.",
+          "grid_export_energy_entity": "A total exported energy counter from the meter itself, in kWh. Optional, and used only to audit reported export against what physically crossed the meter. It never influences planning, trading or control.",
+          "frank_entry_id": "Optional. Frank Quarter Prices is only a fallback price source; leave this empty to use the built-in price engine alone."
+        }
+      },
+      "solar": {
+        "title": "Solar",
+        "description": "The solar production sensor and the PV forecast source. Changing a source reloads the integration. Learned history is kept.",
+        "data": {
+          "has_pv": "This system has solar panels",
+          "pv_power_entity": "PV production power",
+          "use_pv_forecast": "Use a PV forecast source",
+          "solcast_entry_id": "Solcast PV Forecast instance",
+          "selected_solcast_site_ids": "Solcast sites that belong to this system"
+        },
+        "data_description": {
+          "has_pv": "Turn this on to record solar production, use it in the energy-balance check, and compare it against the PV forecast.",
+          "pv_power_entity": "Required when this system has solar panels. Recorded per quarter-hour as evidence and compared against the forecast; it never changes the learned household load.",
           "use_pv_forecast": "Requires a configured Solcast PV Forecast integration. When on, expected production is netted against predicted load, so the battery is not asked to supply energy the sun is already supplying.",
           "solcast_entry_id": "Required when the PV forecast is enabled.",
-          "ev_power_entity": "Optional flexible load. Learned demand excludes EV charging when this is set.",
-          "selected_solcast_site_ids": "Select every rooftop site in your Solcast account that feeds this AlphaESS system. Others -- a second property, someone else's array -- are left out of the plan. You are not asked which site connects to which inverter.",
-          "grid_export_energy_entity": "A total exported energy counter from the meter itself, in kWh. Optional, and used only to audit reported export against what physically crossed the meter. It never influences planning, trading or control."
+          "selected_solcast_site_ids": "Select every rooftop site in your Solcast account that feeds this AlphaESS system. Others -- a second property, someone else's array -- are left out of the plan. You are not asked which site connects to which inverter."
         }
       },
       "battery": {
-        "title": "Battery planning",
-        "description": "The battery's own limits, used to work out what it could do. Alpha EMS never sends a command to the battery. Leaving the capacity or a power limit empty keeps the battery planning unavailable rather than guessing; learned history and forecast evidence are untouched either way.",
+        "title": "Home battery",
+        "description": "The battery sources and the battery's own limits, used to work out what it could do. Alpha EMS never sends a command to the battery. Leaving the capacity or a power limit empty keeps the battery planning unavailable rather than guessing; learned history and forecast evidence are untouched either way.",
         "data": {
+          "battery_soc_entity": "Battery state of charge",
+          "battery_power_entity": "Battery power",
+          "battery_power_sign": "Battery power sign convention",
           "battery_capacity_kwh": "Usable battery capacity (DC)",
           "battery_min_soc_percent": "Minimum state of charge",
           "battery_max_charge_kw": "Maximum charge power (AC)",
-          "battery_max_discharge_kw": "Maximum discharge power (AC)",
-          "battery_round_trip_efficiency_percent": "Round-trip efficiency"
+          "battery_max_discharge_kw": "Maximum discharge power (AC)"
         },
         "data_description": {
+          "battery_soc_entity": "A percentage sensor, for example AlphaESS SoC Battery.",
+          "battery_power_entity": "Instantaneous battery power in W or kW.",
+          "battery_power_sign": "AlphaESS reports a negative value while charging.",
           "battery_capacity_kwh": "The usable energy of the pack itself, on the DC side, in kWh. Take the usable figure from your battery's data sheet rather than a charge or discharge test result, which is measured on the AC side and is a few per cent smaller. Nothing can work this out from a percentage sensor, so it has no default: leave it empty and the battery planning stays unavailable rather than guessing.",
-          "battery_min_soc_percent": "The lowest state of charge the planning will ever use. It is a hard floor: no recommendation and no simulation crosses it. 0 % is allowed and means no reserve of its own, in which case only your inverter's own floor applies.",
+          "battery_min_soc_percent": "The lowest state of charge the planning uses. Without the emergency reserve it is a hard floor. With the emergency reserve on, the reserve rules apply and this value is not an absolute floor. 0 % is allowed and means no reserve of its own, in which case only your inverter's own floor applies.",
           "battery_max_charge_kw": "The most the battery can be charged at, measured on the AC side, in kW. Usually the inverter's rating. No default, for the same reason as capacity.",
-          "battery_max_discharge_kw": "The most the battery can be discharged at, measured on the AC side, in kW. Usually the inverter's rating.",
-          "battery_round_trip_efficiency_percent": "How much of the energy put in comes back out again, AC to AC, as a percentage. Around 90 % is typical for a home battery. Enter 90, not 0.9."
+          "battery_max_discharge_kw": "The most the battery can be discharged at, measured on the AC side, in kW. Usually the inverter's rating."
         }
       },
       "control": {
-        "title": "Control",
-        "description": "How Alpha EMS should behave if it is ever allowed to act on its own recommendation. This release cannot send a command to your inverter at all: the control pipeline is built and checked end to end, and the final step that would write to the battery is unavailable. Set the Control Mode entity to Shadow to watch what it would have done.",
+        "title": "Advanced control",
+        "description": "How Alpha EMS should behave if it is ever allowed to act on its own recommendation. In this release only charging can be executed, and only when the Control Mode entity is Active and execution is enabled below. Discharge, export and curtailment are planned but not executed. Set the Control Mode entity to Shadow to watch what it would have done.",
         "data": {
           "control_export_margin_percent": "Export safety margin",
           "grid_charge_budget_kwh": "Grid energy budget per charge run",
           "control_execution_enabled": "Allow Alpha EMS to send commands",
           "dry_run": "Dry run (do not send commands)",
+          "auto_dashboard": "Create and update the Alpha EMS dashboard",
           "alphaess_extended_allowlist": "AlphaESS extended dispatch allowlist",
-          "steering": "Who steers",
           "horizon_extended_enabled": "Extended planning horizon (96 h)",
           "pv_curtail_supported": "PV curtailment supported",
-          "airco_planning_enabled": "Plan the airco (shadow)",
-          "airco_outdoor_temperature_entity": "Airco outdoor temperature entity",
-          "airco_indoor_temperature_entity": "Airco indoor temperature entity",
           "schedule_enabled": "Report inverter time schedule as conflict",
           "schedule_charge_start": "Schedule charge start entity",
           "schedule_charge_stop": "Schedule charge stop entity",
           "schedule_discharge_start": "Schedule discharge start entity",
-          "schedule_discharge_stop": "Schedule discharge stop entity",
-          "airco_power_max_kw": "Airco maximum electrical power",
-          "airco_heat_below_c": "Heat below outdoor temperature",
-          "airco_cool_above_c": "Cool above outdoor temperature",
-          "weather_load_enabled": "Weather-driven house load (shadow)",
-          "airco_control_enabled": "Allow airco control",
-          "airco_device": "Airco device",
-          "weather_entity": "Weather entity (optional)",
-          "weather_fallback_entity": "Second weather entity (optional)",
-          "boiler_planning_enabled": "Plan the boiler (shadow)",
-          "boiler_power_max_kw": "Boiler maximum electrical power",
-          "boiler_volume_l": "Boiler volume",
-          "boiler_t_min_c": "Boiler minimum temperature",
-          "boiler_t_max_c": "Boiler maximum temperature",
-          "boiler_temperature_entity": "Boiler temperature entity"
+          "schedule_discharge_stop": "Schedule discharge stop entity"
         },
         "data_description": {
           "control_export_margin_percent": "How far below your current house load a discharge command must stay, in percent. A forced discharge sets the battery's rate, so anything the house cannot use goes out to the grid -- and the inverter's own feed-in limit does not apply to it. If a command would exceed this, the whole command is refused rather than made smaller.",
           "grid_charge_budget_kwh": "A commissioning limit on how much energy one charge run may buy from the grid, in kilowatt-hours. Leave it at zero to switch the limit off -- zero means no extra limit, not a ban on charging. The plan's own expected grid contribution is always the real ceiling; this can only ever stop a run earlier, which is what makes it useful for a first supervised run. Energy the sun puts into the battery does not count against it.",
-          "control_execution_enabled": "Your consent for Alpha EMS to write to the inverter. It is one of two things that must both be true, and it is the only one you control: this release also holds the final step closed in its own code, so turning this on does not by itself make anything happen. Set the Control Mode entity to Shadow to watch what would have been sent.",
+          "control_execution_enabled": "Your consent for Alpha EMS to write to the inverter. A charge command is sent only when this is on and the Control Mode entity is Active. Discharge, export and curtailment are not executed in this release, whatever this setting says. Set the Control Mode entity to Shadow to watch what would have been sent.",
           "dry_run": "Off by default. When on, the full control path runs but the command list is only logged and counted; nothing is written to the inverter, not even a stop or cleanup.",
+          "auto_dashboard": "On by default. Alpha EMS creates its own dashboard and updates it after an upgrade, but only while you have not changed it. Turn this off to stop creating and updating it; an existing dashboard is left as it is.",
           "alphaess_extended_allowlist": "Empty by default, which keeps mode 2 only. Comma-separated model|firmware entries (as shown on the inverter device) that may use mode 1, the PV switch and curtail. Also needs the helper entities and a matching PV-switch readback. Unknown or unreadable means refuse.",
-          "steering": "The planner that decides what the battery does. EMS LP is the shared optimizer (default). AlphaESS own mode leaves steering to the inverter's own mode. This is separate from the Control Mode entity, which only decides whether commands may be sent.",
-          "horizon_extended_enabled": "Plan up to four days ahead instead of two, using a coarse PV and load estimate for days 3 and 4. It only affects the shadow plan and makes solves longer; when a solve times out the planner falls back to the 48 h horizon. Default off.",
-          "pv_curtail_supported": "Turn on if your inverter can curtail PV output. It only affects the shadow plan (the new optimizer's comparison run); the legacy planner never reads it. Default off.",
-          "airco_planning_enabled": "Off by default. Adds the airco to the shadow plan only; nothing is ever sent to the airco. Needs a local outdoor temperature entity.",
-          "airco_outdoor_temperature_entity": "A local sensor or weather entity with the outdoor temperature. Read locally, no external service. Default empty.",
-          "airco_indoor_temperature_entity": "Optional indoor temperature sensor. Without it the plan starts from 22 °C.",
+          "horizon_extended_enabled": "Plan up to four days ahead instead of two, using a coarse PV and load estimate for days 3 and 4. It makes solves longer; when a solve times out the planner falls back to the 48 h horizon. Default off.",
+          "pv_curtail_supported": "Turn on if your inverter can curtail PV output. It lets the planner consider curtailing PV output; curtailment itself is not executed in this release. Default off.",
           "schedule_enabled": "Off by default. When on, an active charge or discharge window of the inverter makes Alpha EMS stand down. Read only.",
           "schedule_charge_start": "Time or input_datetime entity with the start of the inverter charge window.",
           "schedule_charge_stop": "Time or input_datetime entity with the end of the inverter charge window.",
           "schedule_discharge_start": "Time or input_datetime entity with the start of the inverter discharge window.",
-          "schedule_discharge_stop": "Time or input_datetime entity with the end of the inverter discharge window.",
-          "airco_power_max_kw": "Maximum electrical power of the airco in kW (0.5 to 10, default 2.0).",
-          "airco_heat_below_c": "The airco heats when the outdoor temperature is below this value (default 14 °C).",
-          "airco_cool_above_c": "The airco cools when the outdoor temperature is above this value (default 18 °C). Must not be below the heating value; in between the airco is idle.",
-          "weather_load_enabled": "Off by default. Uses the weather forecast and the learned temperature signature as the house load of the shadow plan. Falls back to the learned or legacy load on any problem, and is skipped while the airco is planned.",
-          "airco_control_enabled": "Off by default. When on, and only in the active control mode, the planned airco setpoint is sent to the airco device with one service call per changed value; without a fresh plan for an hour it falls back to the base setpoint. This release does not enable it.",
-          "airco_device": "The airco device (with a climate entity) that receives the setpoint. Optional; without it nothing is sent.",
-          "weather_entity": "Primary weather entity (weather domain), the first source of the temperature forecast. A forecast older than 3 h (hourly) or 12 h (daily) is ignored.",
-          "weather_fallback_entity": "Optional second weather entity, used when the primary one has no usable forecast. If neither works, Alpha EMS falls back to the last stored forecast, a seasonal profile and finally the current temperature.",
-          "boiler_planning_enabled": "Off by default. Prepares the boiler input for the shadow plan only; nothing is ever sent to the boiler. The values below are rough estimates, not measured.",
-          "boiler_power_max_kw": "Maximum electrical power of the boiler element in kW (0.5 to 10, default 2.0; a rough estimate).",
-          "boiler_volume_l": "Tank volume in litres (50 to 1000, default 200; a rough estimate).",
-          "boiler_t_min_c": "Lowest acceptable tank temperature in °C (30 to 85, default 45; a rough estimate).",
-          "boiler_t_max_c": "Highest allowed tank temperature in °C (30 to 85, default 65; a rough estimate). Must be at least 60 °C and not below the minimum.",
-          "boiler_temperature_entity": "Optional local sensor with the tank temperature. Without a usable reading the plan starts from 55 °C. Default empty."
+          "schedule_discharge_stop": "Time or input_datetime entity with the end of the inverter discharge window."
         }
       },
       "economics": {
-        "title": "Economics",
+        "title": "Trading and battery economics",
         "description": "What Alpha EMS should consider worth doing with your battery. These settings change the plan it publishes and the figures beside it -- they do not make anything happen. This release sends no command to your inverter, so an economic plan here is a recommendation you can watch, compare against your bill and disagree with.",
         "data": {
           "minimum_trade_gain_eur": "Minimum gain per trade",
@@ -283,57 +244,33 @@
           "battery_investment_eur": "Battery investment (gross)",
           "battery_subsidy_eur": "Subsidy received",
           "other_one_time_credit_eur": "Other one-time credit",
-          "battery_investment_date": "Purchase date",
-          "tariff_rules_from": "Tariff rules from (date)",
-          "energy_tax_eur_kwh": "Energy tax (EUR/kWh)",
-          "export_tax_refund_eur_kwh": "Export tax refund (EUR/kWh)",
-          "export_floor_eur_kwh": "Export price floor (EUR/kWh)",
-          "feed_in_fee_eur_kwh": "Feed-in fee (EUR/kWh)",
-          "energy_tax_table": "Energy tax table (dated, JSON)",
-          "tax_reduction_eur_year": "Tax reduction (EUR per year)",
-          "tax_reduction_from": "Tax reduction valid from (date)",
-          "supplier_id": "Supplier (optional)",
-          "contract_id": "Contract (optional)",
-          "registry_remote_update": "Update supplier registry from GitHub (optional)",
-          "own_price_source_enabled": "Use own price source",
-          "own_price_source_order": "Price source order",
-          "entsoe_token": "ENTSO-E token (optional)",
-          "price_retention_days": "Keep price history (days)"
+          "battery_investment_date": "Purchase date"
         },
         "data_description": {
           "minimum_trade_gain_eur": "How much a single charge or discharge has to earn before it is worth planning, in euros. Charged once per stretch of one action, not per kilowatt-hour, which is what stops a plan full of two-cent trades that wear the battery for nothing. Zero means take every trade the prices justify. This is not a wear model: it is your answer to \"how small is too small\". Charging to protect the reserve ignores it, because keeping the house supplied is not a trade -- and so does your own solar entering the battery, because nobody chose to do that.",
-          "grid_charge_margin_eur_per_kwh": "An additional economic requirement, in euros per kilowatt-hour, on the energy a charge actually causes to be bought from the grid. Zero -- the default -- behaves exactly as before, so upgrading changes nothing until you set it. It exists because the minimum gain per trade is a fixed amount: once a trade clears it the volume behind it is unconstrained, so a fourteen-kilowatt-hour round trip can be planned while earning under four cents a kilowatt-hour. Set this and every bought kilowatt-hour has to earn its keep, not just the trade as a whole. Four things are outside it by construction: your own solar entering the battery, the solar share of a quarter that mixes sun and grid, discharging to supply the house, and charging to protect the reserve -- keeping the house supplied outranks every economic figure. It is not a wear model.",
+          "grid_charge_margin_eur_per_kwh": "An additional economic requirement, in euros per kilowatt-hour, on the energy a charge actually causes to be bought from the grid. The default is a small floor of 0.005 euro per kilowatt-hour, applied on both the energy charged and the energy discharged (per AC kWh), so flat or near-flat price curves do not cycle the battery. Set zero to switch it off. Upgrading replaces a stored zero with this default; any other value you set is kept. It exists because the minimum gain per trade is a fixed amount: once a trade clears it the volume behind it is unconstrained, so a fourteen-kilowatt-hour round trip can be planned while earning under four cents a kilowatt-hour. Set this and every bought kilowatt-hour has to earn its keep, not just the trade as a whole. Four things are outside it by construction: your own solar entering the battery, the solar share of a quarter that mixes sun and grid, discharging to supply the house, and charging to protect the reserve -- keeping the house supplied outranks every economic figure. It is not a wear model.",
           "max_export_kw": "Optional maximum power in kW the site may export at the meter. Leave empty for no limit. The plan never exports more than this per quarter.",
-          "battery_throughput_cost_eur_per_kwh": "A cost, in euros per kilowatt-hour, charged on every kilowatt-hour that moves through the battery in either direction. Zero -- the default -- behaves exactly as before, so upgrading changes nothing until you set it. It is the only one of the three economic terms whose basis is throughput: the minimum gain per trade is charged once per run, and the grid-charge margin only on energy a charge actually causes to be bought. Set this and a plan has to earn more than the cycling it asks for, which suppresses long shallow round trips that clear every other test on volume alone. Charged linearly, which under-prices deep cycling and over-prices shallow cycling: real degradation is convex in depth, and modelling that honestly would need throughput-so-far as a fourth solver dimension. So it is a lever, not a wear model, and it was reachable only by hand-editing storage before this release.",
-          "allow_grid_charging": "Whether the plan may **buy** energy from the grid to put in the battery. Off by default, because a battery that only ever stores your own solar cannot lose money on a price forecast. Turning it on lets the plan buy in cheap hours -- and lets it plan a safety purchase when the reserve cannot be met from your panels. This is about buying only: your panels filling the battery is not grid charging, needs no permission, and shows as \"hold\" rather than \"charge\".",
+          "battery_throughput_cost_eur_per_kwh": "A cost, in euros per kilowatt-hour, charged on every kilowatt-hour that moves through the battery in either direction. The default is a small floor of 0.005 euro per kilowatt-hour, applied on both the energy charged and the energy discharged (per AC kWh), so flat or near-flat price curves do not cycle the battery. Set zero to switch it off. Upgrading replaces a stored zero with this default; any other value you set is kept. It is the only one of the three economic terms whose basis is throughput: the minimum gain per trade is charged once per run, and the grid-charge margin only on energy a charge actually causes to be bought. Set this and a plan has to earn more than the cycling it asks for, which suppresses long shallow round trips that clear every other test on volume alone. Charged linearly, which under-prices deep cycling and over-prices shallow cycling: real degradation is convex in depth, and modelling that honestly would need throughput-so-far as a fourth solver dimension. So it is a lever, not a wear model, and it was reachable only by hand-editing storage before this release.",
+          "allow_grid_charging": "Whether the plan may **buy** energy from the grid to put in the battery. Off by default, because a battery that only ever stores your own solar cannot lose money on a price forecast. Turning it on lets the plan buy in cheap hours. This is about buying only: your panels filling the battery is not grid charging, needs no permission, and shows as \"hold\" rather than \"charge\".",
           "allow_battery_export": "Whether the plan may sell stored energy back to the grid. Off by default. Turning it on lets the plan value your battery at the export price rather than only at the import price it avoids, which usually finds more to do in the evening peak. **Since beta.32 this is executed rather than only advised**: an inverter command exists, so a sale the plan announces is a sale it will attempt. Two things follow. The plan will now refuse a sale whose price does not beat what that energy is worth to your house before the next cheap window -- selling at 0.29 to buy the same energy back at 0.30 is a loss, however good the headline price looks -- and it publishes what that protection cost, so you can check it. And with this switched off the battery still feeds the house exactly as before; nothing about this setting has ever stopped ordinary self-consumption.",
           "battery_investment_eur": "What the battery installation cost, in euros, before any subsidy. Optional, and leaving it empty is not the same as entering zero: with no figure here the Battery Return sensor is unavailable with a reason, rather than reporting a recovery against a battery that cost nothing. This setting reaches nothing that decides -- capital cost is not a marginal cost and most of an installed battery is sunk, so a purchase price must never be able to move a dispatch.",
           "battery_subsidy_eur": "Any subsidy or rebate received, in euros. Subtracted from the gross figure to give the net investment the recovery percentage is measured against.",
           "other_one_time_credit_eur": "Any other one-time credit against the purchase, in euros -- a trade-in, a supplier contribution, a warranty settlement. Subtracted alongside the subsidy.",
-          "battery_investment_date": "When the battery was bought. Used only to say what period the cumulative figure covers: if it predates the first day this integration has authoritative accounting for, the total is still published -- it is a true measurement of the days it does cover -- and the sensor reports that the lifetime history is incomplete rather than implying benefit was measured before it was. The gap is never estimated.",
-          "tariff_rules_from": "Date (YYYY-MM-DD) from which the 2027 tariff rules apply; before it, netting is used. Leave empty to switch the tariff rules off.",
-          "energy_tax_eur_kwh": "Energy tax per kWh, excl. VAT. Zero by default.",
-          "export_tax_refund_eur_kwh": "Flat refund per exported kWh, applied on or after the date above. Zero by default.",
-          "export_floor_eur_kwh": "Optional. The lowest export price you expect to receive, after the feed-in fee. Leave empty for no floor. Only used when a date is set above.",
-          "feed_in_fee_eur_kwh": "Supplier fee per exported kWh. Zero by default. Only used when a date is set above.",
-          "energy_tax_table": "Optional. Your own assumption, not an official figure: a JSON list of [valid-from date, EUR/kWh excl. VAT] rows in ascending date order, for example [[\"2026-01-01\", 0.0916], [\"2027-01-01\", 0.0880]] (invented values). Each quarter uses the row valid on its local date; before the first row the flat energy tax above applies. Leave empty for no table.",
-          "tax_reduction_eur_year": "Optional. Your own yearly tax reduction (heffingskorting) in euros per year, used by the contract comparison instead of the built-in value. Leave empty to use the built-in value.",
-          "tax_reduction_from": "Date (YYYY-MM-DD) from which your tax reduction applies. It applies to the whole calendar year of this date and to later years: 2027-07-01 counts for all of 2027. Ignored while the amount is empty.",
-          "supplier_id": "Optional. Choose your energy supplier to be asked to confirm its tariff components. Leave empty to switch this off; nothing changes then.",
-          "contract_id": "Optional. The contract type that belongs to the supplier above. Both must be chosen together.",
-          "registry_remote_update": "Off by default. When on, the integration fetches the public supplier registry once a day from raw.githubusercontent.com (no account, no key). A valid update is only cached and reported as a repair notice; nothing is applied until you confirm the supplier terms. Off means no network request.",
-          "own_price_source_enabled": "Off by default. When on, prices are fetched from the sources below instead of requiring a Frank entry. Nothing uses this setting yet.",
-          "own_price_source_order": "The sources to try, in order. Each source may be chosen once. Default: Nord Pool, then Energy-Charts.",
-          "entsoe_token": "Optional. Only needed for ENTSO-E: you must request a free ENTSO-E API token yourself; this integration does not request one for you. The token is stored in your options and never logged.",
-          "price_retention_days": "How many days of price history to keep. 0 keeps everything. Default 400."
+          "battery_investment_date": "When the battery was bought. Used only to say what period the cumulative figure covers: if it predates the first day this integration has authoritative accounting for, the total is still published -- it is a true measurement of the days it does cover -- and the sensor reports that the lifetime history is incomplete rather than implying benefit was measured before it was. The gap is never estimated."
         }
       },
       "supplier_terms": {
         "title": "Confirm your supplier terms",
-        "description": "Profile {supplier} (source: {source}). Check every component below against your own contract. Components marked UNCONFIRMED are never applied silently: confirm the profile as shown, or enter your own value.\n\n{components}",
+        "description": "Profile {supplier} (source: {source}). Check every component below against your own contract. Components marked UNCONFIRMED are never applied silently: confirm the profile as shown, or enter your own value.\n\n{components}\n\nStill open: {open}. Confirm each one below or enter an amount; until then it counts as 0 in the price.",
         "data": {
           "confirm_profile": "I checked these components and confirm them",
           "confirmed_conditions": "Bonus conditions that apply to me",
+          "confirm_purchase_markup": "Confirm purchase markup",
+          "confirm_feed_in_markup": "Confirm feed-in markup",
+          "confirm_feed_in_fee_per_kwh": "Confirm feed-in fee per kWh",
+          "confirm_feed_in_fee_fixed_month": "Confirm fixed feed-in fee per month",
+          "confirm_feed_in_bonus": "Confirm feed-in bonus",
+          "confirm_fixed_monthly": "Confirm fixed monthly fee",
           "override_purchase_markup": "Your own value for purchase markup (optional)",
           "override_feed_in_markup": "Your own value for feed-in markup (optional)",
           "override_feed_in_fee_per_kwh": "Your own value for feed-in fee per kWh (optional)",
@@ -343,17 +280,22 @@
         },
         "data_description": {
           "confirm_profile": "Leave off to keep the profile unconfirmed.",
-          "confirmed_conditions": "Only confirmed bonus conditions count."
+          "confirmed_conditions": "Only confirmed bonus conditions count.",
+          "confirm_purchase_markup": "Confirm the catalogue value as it stands, or enter an amount in the field below.",
+          "confirm_feed_in_markup": "Confirm the catalogue value as it stands, or enter an amount in the field below.",
+          "confirm_feed_in_fee_per_kwh": "Confirm the catalogue value as it stands, or enter an amount in the field below.",
+          "confirm_feed_in_fee_fixed_month": "Confirm the catalogue value as it stands, or enter an amount in the field below.",
+          "confirm_feed_in_bonus": "Confirm the catalogue value as it stands, or enter an amount in the field below.",
+          "confirm_fixed_monthly": "Confirm the catalogue value as it stands, or enter an amount in the field below."
         }
       },
       "ev": {
         "title": "EV charging",
         "description": "Optional planning for charging an electric vehicle. Planning is off by default; nothing is stored until you save this page.",
         "data": {
+          "ev_power_entity": "EV charger power (optional)",
           "ev_planning_enabled": "Plan EV charging",
           "ev_charger_entity": "Charger entity",
-          "ev_departure_time": "Default departure time (used on weekdays without its own time)",
-          "ev_required_energy_kwh": "Required energy",
           "ev_power_min_w": "Minimum charge power",
           "ev_power_max_w": "Maximum charge power",
           "ev_control_enabled": "Allow EV charger control",
@@ -362,34 +304,27 @@
           "ev_soc_entity": "Battery level sensor",
           "ev_state_entity": "Charging state sensor",
           "ev_energy_added_entity": "Energy added sensor",
-          "ev_label": "Car or charger name",
           "ev_charge_switch_entity": "Charge switch",
           "ev_current_number_entity": "Charge current number",
           "ev_power_number_entity": "Charge power number",
-          "ev_mode_select_entity": "Charge mode select",
-          "boiler_control_enabled": "Allow boiler control",
-          "boiler_device": "Boiler device"
+          "ev_mode_select_entity": "Charge mode select"
         },
         "data_description": {
+          "ev_power_entity": "Optional flexible load. Learned demand excludes EV charging when this is set.",
           "ev_planning_enabled": "Off by default. When on, EV charging is included in planning.",
           "ev_charger_entity": "The entity that controls or represents your EV charger. Optional.",
-          "ev_departure_time": "The time of day by which the vehicle should be charged.",
-          "ev_required_energy_kwh": "The energy, in kWh, the vehicle needs by the departure time.",
           "ev_power_min_w": "The lowest power the charger can deliver while charging, in W.",
           "ev_power_max_w": "The highest power the charger can deliver, in W.",
-          "ev_control_enabled": "Off by default. When on, and only in active control mode, the planned EV limit is sent to the charger device with one service call per changed limit. This release does not enable it.",
+          "ev_control_enabled": "Off by default. When on, and only in active control mode, the planned EV limit is sent to the charger device with one service call per changed limit. Writing to the EV charger is not enabled in this release.",
           "ev_charger_device": "The Easee charger device that receives the circuit dynamic limit. Optional; without it nothing is sent.",
           "ev_max_current_a": "The ceiling, in A per phase, of any current sent to the charger.",
           "ev_soc_entity": "Optional. The sensor with the car's state of charge in %.",
           "ev_state_entity": "Optional. The sensor that reports whether the car is charging.",
           "ev_energy_added_entity": "Optional. The sensor with the energy added in the current session, in kWh.",
-          "ev_label": "Optional. A descriptive label for the car or charger.",
           "ev_charge_switch_entity": "Optional. A switch that starts and stops charging, for the generic adapter.",
           "ev_current_number_entity": "Optional. A number entity that sets the charge current, for the generic adapter.",
           "ev_power_number_entity": "Optional. A number entity that sets the charge power, for the generic adapter.",
-          "ev_mode_select_entity": "Optional. A select entity that sets the charger mode, for the generic adapter.",
-          "boiler_control_enabled": "Off by default. When on, and only in active control mode, a boiler setpoint could be sent. This release sends nothing.",
-          "boiler_device": "The boiler's water heater device. Optional; this release sends nothing."
+          "ev_mode_select_entity": "Optional. A select entity that sets the charger mode, for the generic adapter."
         }
       },
       "energy": {
@@ -443,7 +378,7 @@
       },
       "outage": {
         "title": "Outage management",
-        "description": "Choose the areas, devices and entities that take part in outage management. Nothing is selected by default, and anything not selected is never controlled.",
+        "description": "Choose the areas, devices and entities that take part in outage management. Nothing is selected by default, and anything not selected is never controlled. Shadow period: day {shadow_days} of {required_days} recorded. Automatic control stays unavailable until the required number of days is reached.",
         "data": {
           "outage_areas": "Areas",
           "outage_devices": "Devices",
@@ -528,6 +463,128 @@
           "ev_kwh_per_100km": "Optional. The car's consumption, needed with a distance.",
           "ev_grid_import_limit_kw": "Optional. The maximum grid import in kW while charging."
         }
+      },
+      "heating": {
+        "title": "Heating, cooling and hot water",
+        "description": "Airco, boiler and weather settings that steer heating, cooling and hot water planning.",
+        "data": {
+          "airco_planning_enabled": "Plan the airco (shadow)",
+          "airco_outdoor_temperature_entity": "Airco outdoor temperature entity",
+          "airco_indoor_temperature_entity": "Airco indoor temperature entity",
+          "airco_power_max_kw": "Airco maximum electrical power",
+          "airco_heat_below_c": "Heat below outdoor temperature",
+          "airco_cool_above_c": "Cool above outdoor temperature",
+          "airco_control_enabled": "Allow airco control",
+          "airco_device": "Airco device",
+          "weather_load_enabled": "Weather-driven house load (shadow)",
+          "weather_entity": "Weather entity (optional)",
+          "weather_fallback_entity": "Second weather entity (optional)",
+          "boiler_planning_enabled": "Plan the boiler (shadow)",
+          "boiler_power_max_kw": "Boiler maximum electrical power",
+          "boiler_volume_l": "Boiler volume",
+          "boiler_temperature_entity": "Boiler temperature entity",
+          "boiler_control_enabled": "Allow boiler control",
+          "boiler_device": "Boiler device"
+        },
+        "data_description": {
+          "airco_planning_enabled": "Off by default. Adds the airco to the plan; nothing is sent to the airco in this release. Needs a local outdoor temperature entity.",
+          "airco_outdoor_temperature_entity": "A local sensor or weather entity with the outdoor temperature. Read locally, no external service. Default empty.",
+          "airco_indoor_temperature_entity": "Optional indoor temperature sensor. Without it the plan starts from 22 °C.",
+          "airco_power_max_kw": "Maximum electrical power of the airco in kW (0.5 to 10, default 2.0).",
+          "airco_heat_below_c": "The airco heats when the outdoor temperature is below this value (default 14 °C).",
+          "airco_cool_above_c": "The airco cools when the outdoor temperature is above this value (default 18 °C). Must not be below the heating value; in between the airco is idle.",
+          "airco_control_enabled": "Off by default. When on, and only in the active control mode, the planned airco setpoint is sent to the airco device with one service call per changed value; without a fresh plan for an hour it falls back to the base setpoint. Writing to the airco is not enabled in this release.",
+          "airco_device": "The airco device (with a climate entity) that receives the setpoint. Optional; without it nothing is sent.",
+          "weather_load_enabled": "Off by default. Uses the weather forecast and the learned temperature signature as the house load of the plan. Falls back to the learned load on any problem, and is skipped while the airco is planned.",
+          "weather_entity": "Primary weather entity (weather domain), the first source of the temperature forecast. A forecast older than 3 h (hourly) or 12 h (daily) is ignored.",
+          "weather_fallback_entity": "Optional second weather entity, used when the primary one has no usable forecast. If neither works, Alpha EMS falls back to the last stored forecast, a seasonal profile and finally the current temperature.",
+          "boiler_planning_enabled": "Off by default. Prepares the boiler input for the plan; nothing is sent to the boiler in this release. The values below are rough estimates, not measured.",
+          "boiler_power_max_kw": "Maximum electrical power of the boiler element in kW (0.5 to 10, default 2.0; a rough estimate).",
+          "boiler_volume_l": "Tank volume in litres (50 to 1000, default 200; a rough estimate).",
+          "boiler_temperature_entity": "Optional local sensor with the tank temperature. Without a usable reading the plan starts from 55 °C. Default empty.",
+          "boiler_control_enabled": "Off by default. When on, and only in active control mode, a boiler setpoint could be sent. Writing to the boiler is not enabled in this release; nothing is sent.",
+          "boiler_device": "The boiler's water heater device. Optional; this release sends nothing."
+        }
+      },
+      "preferences": {
+        "title": "Preferences",
+        "description": "Your comfort and savings preferences. Only equipment found in your installation is asked about.",
+        "data": {
+          "savings_vs_comfort": "Savings versus comfort",
+          "steering": "Who steers",
+          "boiler_t_min_c": "Boiler minimum temperature",
+          "boiler_t_max_c": "Boiler maximum temperature",
+          "ev_departure_time": "Default departure time (used on weekdays without its own time)",
+          "ev_required_energy_kwh": "Required energy"
+        },
+        "data_description": {
+          "savings_vs_comfort": "0 to 100. From 50 upwards the optimiser steers the battery for savings; below 50 the inverter keeps its own control.",
+          "steering": "The planner that decides what the battery does. EMS LP is the shared optimizer (default). AlphaESS own mode leaves steering to the inverter's own mode. This is separate from the Control Mode entity, which only decides whether commands may be sent.",
+          "boiler_t_min_c": "Lowest acceptable tank temperature in °C (30 to 85, default 45; a rough estimate).",
+          "boiler_t_max_c": "Highest allowed tank temperature in °C (30 to 85, default 65; a rough estimate). Must be at least 60 °C and not below the minimum.",
+          "ev_departure_time": "The time of day by which the vehicle should be charged.",
+          "ev_required_energy_kwh": "The energy, in kWh, the vehicle needs by the departure time."
+        }
+      },
+      "supplier": {
+        "title": "Supplier and prices",
+        "description": "Your supplier and contract, tariff details and price sources.\n\nStatutory tariff rules: the 2027 rules apply from {rules_from} (source: {rules_source}). Not confirmed: {rules_unconfirmed}. The rules date is selected automatically; you do not enter it.",
+        "data": {
+          "energy_tax_eur_kwh": "Energy tax (EUR/kWh)",
+          "export_tax_refund_eur_kwh": "Export tax refund (EUR/kWh)",
+          "export_floor_eur_kwh": "Export price floor (EUR/kWh)",
+          "feed_in_fee_eur_kwh": "Feed-in fee (EUR/kWh)",
+          "energy_tax_table": "Energy tax table (dated, JSON)",
+          "tax_reduction_eur_year": "Tax reduction (EUR per year)",
+          "tax_reduction_from": "Tax reduction valid from (date)",
+          "supplier_id": "Supplier (optional)",
+          "contract_id": "Contract (optional)",
+          "registry_remote_update": "Update supplier registry from GitHub (optional)",
+          "own_price_source_enabled": "Use own price source",
+          "own_price_source_order": "Price source order",
+          "entsoe_token": "ENTSO-E token (optional)",
+          "price_retention_days": "Keep price history (days)"
+        },
+        "data_description": {
+          "energy_tax_eur_kwh": "Energy tax per kWh, excl. VAT. Zero by default.",
+          "export_tax_refund_eur_kwh": "Flat refund per exported kWh, applied from the rules date shown in the page description. Zero by default.",
+          "export_floor_eur_kwh": "Optional. The lowest export price you expect to receive, after the feed-in fee. Leave empty for no floor. Applies from the rules date shown in the page description.",
+          "feed_in_fee_eur_kwh": "Supplier fee per exported kWh. Zero by default. Applies from the rules date shown in the page description.",
+          "energy_tax_table": "Optional. Your own assumption, not an official figure: a JSON list of [valid-from date, EUR/kWh excl. VAT] rows in ascending date order, for example [[\"2026-01-01\", 0.0916], [\"2027-01-01\", 0.0880]] (invented values). Each quarter uses the row valid on its local date; before the first row the flat energy tax above applies. Leave empty for no table.",
+          "tax_reduction_eur_year": "Optional. Your own yearly tax reduction (heffingskorting) in euros per year, used by the contract comparison instead of the built-in value. Leave empty to use the built-in value.",
+          "tax_reduction_from": "Date (YYYY-MM-DD) from which your tax reduction applies. It applies to the whole calendar year of this date and to later years: 2027-07-01 counts for all of 2027. Ignored while the amount is empty.",
+          "supplier_id": "Optional. Choose your energy supplier to be asked to confirm its tariff components. Leave empty to switch this off; nothing changes then.",
+          "contract_id": "Optional. The contract type that belongs to the supplier above. Both must be chosen together.",
+          "registry_remote_update": "Off by default. When on, the integration fetches the public supplier registry once a day from raw.githubusercontent.com (no account, no key). A valid update is only cached and reported as a repair notice; nothing is applied until you confirm the supplier terms. Off means no network request.",
+          "own_price_source_enabled": "On by default. Prices are fetched from the sources below instead of requiring a Frank entry. Turn it off only to fall back on a Frank entry.",
+          "own_price_source_order": "The sources to try, in order. Each source may be chosen once. Default: Nord Pool, then Energy-Charts.",
+          "entsoe_token": "Optional. Only needed for ENTSO-E: you must request a free ENTSO-E API token yourself; this integration does not request one for you. The token is stored in your options and never logged.",
+          "price_retention_days": "How many days of price history to keep. 0 keeps everything. Default 400."
+        }
+      },
+      "advanced": {
+        "title": "Advanced: learned values",
+        "description": "The EMS works these values out itself, so nothing here is required. Learned battery round-trip efficiency: {learned_efficiency}. Fill in an override only to force a value; clear it to go back to the learned one.",
+        "data": {
+          "battery_efficiency_override": "Efficiency override (advanced)",
+          "boiler_kwh_day_override": "Boiler energy override (advanced)",
+          "emergency_reserve_override_percent": "Normal emergency reserve override (advanced)",
+          "ev_kwh_day_override": "EV energy override (advanced)",
+          "grid_power_alt_entity": "Alternative grid power sensor (advanced)",
+          "grid_source_override": "Grid power source (advanced)",
+          "pv_power_alt_entity": "Alternative PV power sensor (advanced)",
+          "pv_source_override": "PV power source (advanced)"
+        },
+        "data_description": {
+          "battery_efficiency_override": "Optional. Forces the round-trip efficiency the planner uses, in percent (50 to 100), instead of the learned or configured value. Leave empty to use the learned value once it is reliable, otherwise the figure above.",
+          "boiler_kwh_day_override": "Optional. Forces the daily boiler energy the planner uses, in kWh per day, instead of the learned value. Leave empty to use the learned value once it is reliable, otherwise a safe default.",
+          "emergency_reserve_override_percent": "Optional. Forces the everyday emergency reserve, in percent of the battery, instead of the learned suggestion or the configured normal target. It is still kept between the battery floor and the maximum charge level. Leave empty to use the learned suggestion once it is reliable, otherwise the configured target.",
+          "ev_kwh_day_override": "Optional. Forces the daily EV charging energy the planner uses, in kWh per day, instead of the learned value. Leave empty to use the learned value once it is reliable, otherwise a safe default.",
+          "grid_power_alt_entity": "Optional. A second sensor measuring the same grid power. The EMS compares it with the configured sensor and, in automatic mode, only switches when it is clearly better.",
+          "grid_source_override": "Automatic follows the comparison: the configured sensor stays unless the alternative is clearly better. Primary or alternative forces that sensor.",
+          "pv_power_alt_entity": "Optional. A second sensor measuring the same PV power. The EMS compares it with the configured sensor and, in automatic mode, only switches when it is clearly better.",
+          "pv_source_override": "Automatic follows the comparison: the configured sensor stays unless the alternative is clearly better. Primary or alternative forces that sensor."
+        }
       }
     }
   },
@@ -606,6 +663,24 @@
         "garage": "Garage",
         "pets": "Pets"
       }
+    },
+    "unavailable_reason": {
+      "options": {
+        "no_plan_yet": "No plan has been made yet.",
+        "no_price_data": "No day-ahead prices have been stored yet.",
+        "no_pv": "No PV forecast is available.",
+        "no_reserve_projection": "No reserve projection could be formed.",
+        "no_tariff_rules": "The statutory tariff rules are not confirmed for today. Set the tariff rules date in the supplier and prices options.",
+        "price_calculation_failed": "The all-in price could not be calculated from the tariff options.",
+        "no_supplier": "No supplier is configured, so there is no supplier-based price. Choose a supplier in the supplier and prices options.",
+        "own_price_source_off": "The own price source is switched off, so there are no prices to show.",
+        "supplier_unresolved": "The configured supplier and contract cannot be resolved to a price profile. Check the supplier in the supplier and prices options.",
+        "no_learned_efficiency": "The battery round-trip efficiency has not been learned yet; only the configured value is known.",
+        "supplier_unconfirmed": "The supplier profile has not been confirmed yet, so there is no price profile to use. Confirm the supplier terms on the economics page of the options.",
+        "no_ledger_yet": "The energy ledger has not produced a result yet, so there is no value to show.",
+        "no_day_data": "The ledger has no data for this period yet, so there is no value to show.",
+        "no_usable_capacity": "The battery capacity is not known, so equivalent cycles cannot be calculated."
+      }
     }
   },
   "exceptions": {
@@ -632,6 +707,129 @@
     },
     "entry_required": {
       "message": "More than one Alpha EMS Manager entry is loaded; pass entry_id."
+    },
+    "steering_status_blocker_battery_not_planned": {
+      "message": "There is no optimizer plan yet, so there is nothing to send to the battery."
+    },
+    "steering_status_step_battery_not_planned": {
+      "message": "Wait for the next planning round, or check the Diagnostics for planner problems."
+    },
+    "steering_status_blocker_battery_execution_unavailable": {
+      "message": "This release does not ship battery commands."
+    },
+    "steering_status_blocker_battery_mode_not_active": {
+      "message": "Control Mode is not set to Live, so no commands are sent."
+    },
+    "steering_status_step_battery_mode_not_active": {
+      "message": "Set the Control Mode entity to Live."
+    },
+    "steering_status_blocker_battery_execution_not_enabled": {
+      "message": "Sending commands to the battery is not enabled in the options."
+    },
+    "steering_status_step_battery_execution_not_enabled": {
+      "message": "Enable sending commands in the control step of the integration options."
+    },
+    "steering_status_blocker_battery_dry_run": {
+      "message": "Dry run is on: commands are logged and counted but not written."
+    },
+    "steering_status_step_battery_dry_run": {
+      "message": "Turn off Dry run in the integration options."
+    },
+    "steering_status_blocker_battery_owner_not_automatic": {
+      "message": "The battery is under manual or external control, so the EMS leaves it alone."
+    },
+    "steering_status_step_battery_owner_not_automatic": {
+      "message": "Release the manual override, or wait until the external control ends."
+    },
+    "steering_status_blocker_battery_action_not_executable": {
+      "message": "The current plan step does not need a battery command."
+    },
+    "steering_status_step_battery_action_not_executable": {
+      "message": "Nothing to do: commands are sent when the plan calls for a charge, discharge or export."
+    },
+    "steering_status_blocker_ev_not_planned": {
+      "message": "There is no optimizer plan yet, so there is nothing to send to the EV charger."
+    },
+    "steering_status_step_ev_not_planned": {
+      "message": "Wait for the next planning round, or check the Diagnostics for planner problems."
+    },
+    "steering_status_blocker_ev_execution_unavailable": {
+      "message": "This release does not write to the EV charger."
+    },
+    "steering_status_blocker_ev_mode_not_active": {
+      "message": "Control Mode is not set to Live, so the EV charger is not steered."
+    },
+    "steering_status_step_ev_mode_not_active": {
+      "message": "Set the Control Mode entity to Live."
+    },
+    "steering_status_blocker_ev_control_disabled": {
+      "message": "EV control is turned off in the options."
+    },
+    "steering_status_step_ev_control_disabled": {
+      "message": "Enable EV control in the integration options."
+    },
+    "steering_status_blocker_ev_owner_not_automatic": {
+      "message": "The EV charger is under manual or external control."
+    },
+    "steering_status_step_ev_owner_not_automatic": {
+      "message": "Release the manual override, or wait until the external control ends."
+    },
+    "steering_status_blocker_boiler_not_planned": {
+      "message": "There is no optimizer plan yet, so there is nothing to send to the boiler."
+    },
+    "steering_status_step_boiler_not_planned": {
+      "message": "Wait for the next planning round, or check the Diagnostics for planner problems."
+    },
+    "steering_status_blocker_boiler_execution_unavailable": {
+      "message": "This release does not write to the boiler."
+    },
+    "steering_status_blocker_boiler_control_disabled": {
+      "message": "Boiler control is turned off in the options."
+    },
+    "steering_status_step_boiler_control_disabled": {
+      "message": "Enable boiler control in the integration options."
+    },
+    "steering_status_blocker_airco_not_planned": {
+      "message": "There is no optimizer plan yet, so there is nothing to send to the air conditioner."
+    },
+    "steering_status_step_airco_not_planned": {
+      "message": "Wait for the next planning round, or check the Diagnostics for planner problems."
+    },
+    "steering_status_blocker_airco_execution_unavailable": {
+      "message": "This release does not write to the air conditioner."
+    },
+    "steering_status_blocker_airco_control_disabled": {
+      "message": "Air conditioner control is turned off in the options."
+    },
+    "steering_status_step_airco_control_disabled": {
+      "message": "Enable air conditioner control in the integration options."
+    },
+    "steering_status_blocker_outage_shadow_forced": {
+      "message": "The outage fail-safe has forced the outage logic back to shadow."
+    },
+    "steering_status_step_outage_shadow_forced": {
+      "message": "Review the outage diagnostics, then re-approve the outage simulation."
+    },
+    "steering_status_blocker_outage_no_shadow_export": {
+      "message": "There is no outage shadow export yet to validate."
+    },
+    "steering_status_step_outage_no_shadow_export": {
+      "message": "Enable outage detection and let it run in shadow for a while."
+    },
+    "steering_status_blocker_outage_simulation_not_approved": {
+      "message": "The outage simulation has not been approved."
+    },
+    "steering_status_step_outage_simulation_not_approved": {
+      "message": "Approve the outage simulation after reviewing the shadow evidence."
+    },
+    "steering_status_blocker_outage_shadow_period": {
+      "message": "Outage shadow period: day {days} of {required}."
+    },
+    "steering_status_step_outage_shadow_period": {
+      "message": "Keep outage detection running in shadow until the required number of days is recorded."
+    },
+    "steering_status_step_not_available_in_release": {
+      "message": "This step is not available in this release."
     }
   },
   "entity": {
@@ -651,39 +849,6 @@
       }
     },
     "sensor": {
-      "actual_load_so_far": {
-        "name": "Actual load so far"
-      },
-      "expected_remaining_load": {
-        "name": "Expected remaining load"
-      },
-      "expected_net_import": {
-        "name": "Expected net import"
-      },
-      "expected_net_export": {
-        "name": "Expected net export"
-      },
-      "expected_energy_cost": {
-        "name": "Expected energy cost"
-      },
-      "forecast_reliability": {
-        "name": "Forecast reliability"
-      },
-      "expected_base_load": {
-        "name": "Expected base load"
-      },
-      "expected_heating_cooling": {
-        "name": "Expected heating cooling"
-      },
-      "expected_boiler": {
-        "name": "Expected boiler"
-      },
-      "expected_ev_need": {
-        "name": "Expected EV need"
-      },
-      "expected_pv": {
-        "name": "Expected PV"
-      },
       "outage_mode": {
         "name": "Outage mode"
       },
@@ -697,6 +862,7 @@
         "name": "Outage status"
       },
       "ng_decision_reason": {
+        "name": "Decision reason",
         "state": {
           "charge_cheap_vs_future": "Charging: the price is low compared to the expected future value",
           "charge_pv_surplus": "Charging from surplus solar power",
@@ -706,7 +872,8 @@
           "curtail_negative_price": "Curtailing solar: the export price is negative",
           "curtail_export_limit": "Curtailing solar: the export limit is reached",
           "curtail_no_room": "Curtailing solar: nowhere to put the energy",
-          "limited_by_soc_bound": "Limited by the battery charge limits"
+          "limited_by_soc_bound": "Limited by the battery charge limits",
+          "blocked_unconfirmed_tariffs": "Not trading: the tariffs are not confirmed"
         }
       },
       "control_state": {
@@ -722,6 +889,7 @@
         }
       },
       "battery_owner": {
+        "name": "Battery Owner",
         "state": {
           "automatic": "Automatic",
           "manual": "Manual",
@@ -730,6 +898,7 @@
         }
       },
       "ev_decision_reason": {
+        "name": "EV Decision Reason",
         "state": {
           "charging": "Charging",
           "waiting": "Waiting for a cheaper slot",
@@ -766,6 +935,7 @@
         }
       },
       "ng_next_action": {
+        "name": "Next action",
         "state": {
           "charge": "Charge",
           "discharge": "Discharge",
@@ -774,6 +944,7 @@
         }
       },
       "ng_active_strategy": {
+        "name": "Active strategy",
         "state": {
           "lp": "LP optimizer",
           "dp": "Dynamic-programming optimizer (removed)",
@@ -782,6 +953,7 @@
         }
       },
       "ng_fallback_reason": {
+        "name": "Fallback reason",
         "state": {
           "solver_failed": "Solver failed",
           "solver_timeout": "Solver timed out",
@@ -799,7 +971,19 @@
           "unknown_fallback": "Unknown fallback"
         }
       },
+      "battery_efficiency": {
+        "name": "Battery efficiency"
+      },
+      "system_status": {
+        "name": "System status",
+        "state": {
+          "ok": "OK",
+          "warning": "Warning",
+          "problem": "Problem"
+        }
+      },
       "ng_plan_net_cost": {
+        "name": "Plan net cost",
         "state_attributes": {
           "sign": {
             "name": "Sign",
@@ -816,6 +1000,7 @@
         }
       },
       "emergency_reserve_reason": {
+        "name": "Emergency reserve reason",
         "state_attributes": {
           "level": {
             "name": "Risk level"
@@ -832,6 +1017,7 @@
         }
       },
       "emergency_weather_warnings": {
+        "name": "Emergency weather warnings",
         "state_attributes": {
           "warnings": {
             "name": "Warnings"
@@ -839,6 +1025,7 @@
         }
       },
       "emergency_interruptions": {
+        "name": "Emergency grid interruptions",
         "state_attributes": {
           "interruptions": {
             "name": "Interruptions"
@@ -846,6 +1033,7 @@
         }
       },
       "emergency_next_change": {
+        "name": "Emergency reserve next change",
         "state_attributes": {
           "next_percent": {
             "name": "Next reserve"
@@ -853,15 +1041,198 @@
         }
       },
       "emergency_sources": {
+        "name": "Emergency sources healthy",
         "state_attributes": {
           "sources": {
             "name": "Sources"
           }
         }
+      },
+      "steering_status": {
+        "name": "Steering status",
+        "state": {
+          "steering": "Steering",
+          "battery_not_planned": "Battery: no plan",
+          "battery_execution_unavailable": "Battery: not in this release",
+          "battery_mode_not_active": "Battery: Control Mode not Live",
+          "battery_execution_not_enabled": "Battery: sending not enabled",
+          "battery_dry_run": "Battery: dry run",
+          "battery_owner_not_automatic": "Battery: not under automatic control",
+          "battery_action_not_executable": "Battery: nothing to send now",
+          "ev_not_planned": "EV: no plan",
+          "ev_execution_unavailable": "EV: not in this release",
+          "ev_mode_not_active": "EV: Control Mode not Live",
+          "ev_control_disabled": "EV: control off",
+          "ev_owner_not_automatic": "EV: not under automatic control",
+          "boiler_not_planned": "Boiler: no plan",
+          "boiler_execution_unavailable": "Boiler: not in this release",
+          "boiler_control_disabled": "Boiler: control off",
+          "airco_not_planned": "Air conditioner: no plan",
+          "airco_execution_unavailable": "Air conditioner: not in this release",
+          "airco_control_disabled": "Air conditioner: control off",
+          "outage_shadow_forced": "Outage: forced to shadow",
+          "outage_no_shadow_export": "Outage: no shadow data",
+          "outage_simulation_not_approved": "Outage: simulation not approved",
+          "outage_shadow_period": "Outage: shadow period running"
+        }
+      },
+      "expected_house_load_today": {
+        "name": "Expected House Load Today"
+      },
+      "expected_house_load_tomorrow": {
+        "name": "Expected House Load Tomorrow"
+      },
+      "learning_days": {
+        "name": "Learning Days"
+      },
+      "forecast_error_yesterday": {
+        "name": "Forecast Error Yesterday"
+      },
+      "campaign_starts_today": {
+        "name": "Campaign Starts Today"
+      },
+      "battery_planned_power": {
+        "name": "Planned Battery Power"
+      },
+      "battery_usable_energy": {
+        "name": "Usable Battery Energy"
+      },
+      "dynamic_battery_reserve": {
+        "name": "Dynamic Battery Reserve"
+      },
+      "minimum_soc_forecast": {
+        "name": "Minimum SoC Forecast"
+      },
+      "ev_charge_plan": {
+        "name": "EV Charge Plan"
+      },
+      "ev_expected_soc_at_departure": {
+        "name": "EV Expected SoC at Departure"
+      },
+      "lp_plan_series": {
+        "name": "LP Plan Series"
+      },
+      "import_price": {
+        "name": "Import Price"
+      },
+      "export_price": {
+        "name": "Export Price"
+      },
+      "house_load_power": {
+        "name": "House Load Power"
+      },
+      "solar_power": {
+        "name": "Solar Power"
+      },
+      "grid_power": {
+        "name": "Grid Power"
+      },
+      "battery_power": {
+        "name": "Battery Power"
+      },
+      "battery_soc": {
+        "name": "Battery SoC"
+      },
+      "battery_throughput": {
+        "name": "Battery Throughput"
+      },
+      "economic_value": {
+        "name": "Economic Value"
+      },
+      "battery_roi": {
+        "name": "Battery Return"
+      },
+      "ng_decision_explanation": {
+        "name": "Decision explanation"
+      },
+      "ng_plan_horizon": {
+        "name": "Plan horizon"
+      },
+      "ng_solve_time": {
+        "name": "Solve time"
+      },
+      "ng_net_return_today": {
+        "name": "Net return today"
+      },
+      "ng_net_return_month": {
+        "name": "Net return this month"
+      },
+      "ng_start_advice_time": {
+        "name": "Start advice"
+      },
+      "ng_equivalent_cycles_today": {
+        "name": "Equivalent cycles today"
+      },
+      "forecast_error_trend_load": {
+        "name": "Load forecast error trend"
+      },
+      "forecast_error_trend_pv": {
+        "name": "PV forecast error trend"
+      },
+      "forecast_error_trend_cop": {
+        "name": "COP forecast error trend"
+      },
+      "expected_base_load": {
+        "name": "Expected base load"
+      },
+      "expected_pv": {
+        "name": "Expected PV"
+      },
+      "measured_load_so_far": {
+        "name": "Measured load so far"
+      },
+      "actual_load_so_far": {
+        "name": "Base load so far"
+      },
+      "expected_remaining_load": {
+        "name": "Expected remaining load"
+      },
+      "expected_net_import": {
+        "name": "Expected net import"
+      },
+      "expected_net_export": {
+        "name": "Expected net export"
+      },
+      "expected_energy_cost": {
+        "name": "Expected energy cost"
+      },
+      "forecast_reliability": {
+        "name": "Forecast reliability"
+      },
+      "expected_heating_cooling": {
+        "name": "Expected heating cooling"
+      },
+      "expected_boiler": {
+        "name": "Expected boiler"
+      },
+      "expected_ev_need": {
+        "name": "Expected EV need"
+      },
+      "emergency_reserve_percent": {
+        "name": "Emergency reserve"
+      },
+      "emergency_reserve_kwh": {
+        "name": "Emergency reserve energy"
+      },
+      "emergency_backup_hours": {
+        "name": "Emergency backup duration"
+      },
+      "emergency_reserve_cost": {
+        "name": "Emergency reserve cost"
+      },
+      "outage_state": {
+        "name": "Outage state"
+      },
+      "outage_shadow_decision": {
+        "name": "Outage shadow decision"
       }
     }
   },
   "issues": {
+    "dashboard_modified": {
+      "title": "Alpha EMS dashboard was changed",
+      "description": "The {title} dashboard (/{url_path}) was edited, so Alpha EMS no longer updates it and keeps your version. To get the new dashboard: delete the {title} dashboard in Settings > Dashboards and reload the Alpha EMS Manager integration, or turn off \"Create and update the Alpha EMS dashboard\" in the integration options to stop this notice."
+    },
     "outage_failsafe": {
       "title": "Outage automatic control fell back to shadow mode",
       "description": "Outage automatic control hit a fault (reason: {reason}) and was switched back to shadow mode. It stays off until you re-enable it: open Alpha EMS Manager, choose Configure, go to the outage page and confirm the private simulation approval and automatic control again."
@@ -886,9 +1257,9 @@
       "title": "Sensor {sensor} has been removed",
       "description": "The sensor {sensor} no longer exists. Its history is kept, but it reports nothing new. Update any automation, card or template that uses it and use {replacement} instead."
     },
-    "deprecated_sensor_energy": {
-      "title": "Sensor {sensor} is deprecated as an energy source",
-      "description": "The sensor {sensor} measures DC battery throughput and is not a meter, so it should not be used as an energy source. It will be removed in a later release. Use {replacement} instead. It keeps working until then."
+    "all_prices_unavailable": {
+      "title": "All price sources are unavailable",
+      "description": "Alpha EMS cannot get today's electricity prices from any price source, and no stored prices cover the planning period. Automatic control stays off until prices are back, so the battery is not steered on old prices. Check your internet connection and the price sources in the integration options. This notice clears by itself once prices are available again."
     },
     "weather_degraded": {
       "title": "Weather forecast degraded",
@@ -898,6 +1269,10 @@
       "title": "Supplier profile needs confirmation",
       "description": "The tariff profile of {supplier} changed or has an unconfirmed component ({reasons}). Prices keep using the last confirmed profile. Open the integration options, go to the economics page and confirm the supplier terms to apply the new profile."
     },
+    "supplier_profile_unconfirmed": {
+      "title": "Supplier profile needs confirmation",
+      "description": "The tariff profile of {supplier} has not been confirmed yet ({reasons}) and no earlier confirmed version exists, so the import and export price sensors stay unknown (reason: supplier_unconfirmed) and trading is blocked. Open the integration options, go to the economics page and confirm the supplier terms. This notice clears once the profile is confirmed."
+    },
     "tariff_registry_invalid": {
       "title": "Supplier registry is not the intended one",
       "description": "The local registry override is invalid or the bundled supplier registry is unreadable (reason code: {reason}). Alpha EMS keeps using the bundled registry when it can, otherwise no supplier profile applies. Fix or remove the override file, or reinstall the integration."
@@ -905,6 +1280,78 @@
     "registry_update_available": {
       "title": "Supplier registry update available",
       "description": "A validated update of the supplier registry (version {version}) was downloaded and stored. Nothing is applied yet. Open the integration options, go to the economics page and confirm the supplier terms."
+    },
+    "health_sensor_missing": {
+      "title": "A sensor is missing",
+      "description": "The sensor for {role} does not exist. Open Alpha EMS Manager, choose Configure and select an existing sensor for it."
+    },
+    "health_sensor_unavailable": {
+      "title": "A sensor is unavailable",
+      "description": "The sensor for {role} reports no value. Check the device or integration behind it in Settings > Devices & services, then reload it."
+    },
+    "health_sensor_stale": {
+      "title": "A sensor has stopped updating",
+      "description": "The sensor for {role} has not updated for more than 15 minutes. Check that the device is online and its integration is running, then reload that integration."
+    },
+    "health_unit_wrong": {
+      "title": "A sensor uses the wrong unit",
+      "description": "The sensor for {role} reports in the unit {unit}, which the EMS cannot use. Open Alpha EMS Manager, choose Configure and select a sensor in W, kW, Wh or kWh as required, or fix the unit in the source integration."
+    },
+    "health_sign_swapped": {
+      "title": "A sensor has its sign swapped",
+      "description": "The sensor for {role} appears to count in the opposite direction. Open Alpha EMS Manager, choose Configure and change the power sign convention setting for this sensor."
+    },
+    "health_balance_invalid": {
+      "title": "The energy balance cannot be checked",
+      "description": "The energy flows do not form a usable balance. Open Alpha EMS Manager, choose Configure and check that every energy sensor is a different meter."
+    },
+    "health_balance_open": {
+      "title": "The energy flows do not add up",
+      "description": "The measured flows exceed the household total by {residual_kwh} kWh in a quarter hour, so one flow is probably counted twice. Open Alpha EMS Manager, choose Configure and make sure no meter is selected for two roles."
+    },
+    "health_writer_conflict": {
+      "title": "Another automation controls the same device",
+      "description": "The automation or script that writes to {entity} conflicts with the EMS. Open Settings > Automations & scenes and turn off or remove whatever controls that entity."
+    },
+    "health_catalogue_unusable": {
+      "title": "The tariff catalogue cannot be used",
+      "description": "The tariff catalogue could not be read, so it is not used. Open Alpha EMS Manager, choose Configure and, on the Economy page, remove the custom tariff file or replace it with a valid one."
+    },
+    "health_terms_unconfirmed": {
+      "title": "Supplier terms are not confirmed",
+      "description": "These supplier terms are not confirmed yet: {terms}. Open Alpha EMS Manager, choose Configure, go to the Economy page and confirm or correct them."
+    },
+    "health_solve_stale": {
+      "title": "The planner has not run recently",
+      "description": "The EMS has not produced a plan for more than 30 minutes. Check that the price and sensor data are available, then reload Alpha EMS Manager."
+    },
+    "health_solve_slow": {
+      "title": "The planner is slow",
+      "description": "The last plan took {duration_s} seconds to calculate. Restart Home Assistant, and if it stays slow, reduce the other load on the system."
+    },
+    "health_solve_fallback": {
+      "title": "The planner used a simpler plan",
+      "description": "The planner could not find a full plan and used a simpler one. Check that the price and sensor data are complete, then reload Alpha EMS Manager."
+    },
+    "health_safety_missing": {
+      "title": "A safety provision is missing",
+      "description": "A safety setting required for automatic control is not set up. Open Alpha EMS Manager, choose Configure and complete the safety page."
+    },
+    "health_check_failed": {
+      "title": "A health check could not run",
+      "description": "One of the health checks could not run. Reload Alpha EMS Manager from Settings > Devices & services; if it returns, update the integration."
+    },
+    "tariff_rules_missing": {
+      "description": "The statutory tariff rules (energy tax) are not confirmed for today, so import and export prices may be unknown or based on unconfirmed values. Open Alpha EMS Manager, choose Configure, go to the economics page and set the tariff rules date (and the energy tax) yourself. This notice clears once the rules are confirmed or you set the date.",
+      "title": "Tariff rules are not confirmed"
+    },
+    "price_supplier_unresolved": {
+      "description": "The configured supplier ({supplier}) cannot be resolved to a price profile, so the import and export price sensors stay unknown (reason: supplier_unresolved); market prices are never shown as all-in prices. Open Alpha EMS Manager, choose Configure, go to the economics page and check or re-select the supplier and contract. This notice clears once the supplier resolves.",
+      "title": "Price supplier cannot be resolved"
+    },
+    "tariffs_unconfirmed": {
+      "description": "Alpha EMS cannot confirm these tariff items: {missing}. Until they are confirmed, the battery stays in self-consumption mode and no grid charging or export is planned or executed. This also applies briefly after a restart, until the first planning run. Open Alpha EMS Manager, choose Configure, go to the economics page and complete the items. This notice clears once the tariffs are confirmed.",
+      "title": "Tariffs are not confirmed: no grid trading"
     }
   },
   "services": {

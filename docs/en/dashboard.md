@@ -93,32 +93,59 @@ series:
 
 ## Complete dashboard file
 
-[`docs/dashboards/alpha-ems.yaml`](../dashboards/alpha-ems.yaml) is a complete dashboard with
-six views: **Now**, **Plan**, **Financial**, **Learning**, **Diagnostics** and **Plan (core
-cards only)**. Paste it into a dashboard in raw configuration mode. It uses the default
-entity ids of the integration (`sensor.alpha_ems_...`); if you renamed entities, replace the
-ids. A test checks that every entity id in the file exists in the integration.
+Alpha EMS creates and updates its own dashboard automatically (option `auto_dashboard`, on
+by default, see [configuration](configuration.md)). The dashboard only shows the equipment
+you have set up, and it is not overwritten if you edit it yourself.
 
-### Expectation cards
+[`docs/dashboards/alpha-ems.yaml`](../dashboards/alpha-ems.yaml) is a **manual export** of
+that dashboard for an installation with all equipment (PV, battery, EV, heating/cooling,
+boiler, outage management). Use it if you switch `auto_dashboard` off. Paste it into a
+dashboard in raw configuration mode. It uses the default entity ids of the integration
+(`sensor.alpha_ems_...`); if you renamed entities, replace the ids, and remove the cards
+for equipment you do not have.
 
-The **Learning** view shows the central expectation as it is, without template maths:
-total today and tomorrow, measured so far, remaining, net import and export, cost, PV,
-reliability, and the component breakdown (base, heating/cooling, boiler, EV). The
-heating/cooling, boiler and EV cards are **optional**: those sensors exist only when the
-equipment is set up, so remove the rows you do not have. Total today = measured so far +
-remaining; the components cover the remaining plan only.
-
-### Line convention
-
-- **Measured** values are a thick solid line.
-- **Forecast** values are a dashed line.
-- **Planned** values (the battery plan) are a translucent fill.
+The file is generated: do not edit it by hand. Run `python scripts/export_dashboard.py` to
+rewrite it after the generator changes; a test checks that the committed file equals the
+generator output and that every entity id in it exists in the integration.
 
 ### Requirements
 
-- Views 1 to 5 use `custom:apexcharts-card` for charts of future data (plan, prices). Install
-  it separately, for example through HACS.
-- View 6 uses core cards only, so it works without any custom card.
-- The apexcharts options in the file have not been verified against a specific card version,
-  and the dashboard has not been tested in a running Home Assistant. If a chart does not
-  render, check the card's own documentation.
+- The file uses core Lovelace cards only (entities, statistic, history-graph, gauge), so it
+  works without any custom card.
+- The dashboard has not been tested in a running Home Assistant by hand; the managed
+  dashboard is the supported route.
+
+## How the managed dashboard is created and updated
+
+- **Creation.** When `auto_dashboard` is on and no Alpha EMS dashboard exists, the
+  integration builds one from your entity registry, so it only shows the equipment you
+  have set up, and stores it.
+- **Update.** After a change in your equipment or in the integration, the integration
+  regenerates the dashboard and replaces the stored one.
+- **Protection from overwrite (hash ownership).** Every time the integration writes the
+  dashboard it stores a hash of that configuration. Before it replaces the dashboard it
+  hashes the live configuration. Only when both hashes are equal is the dashboard still
+  the integration's own and is it updated. If you edited it, the hashes differ and the
+  integration leaves your version alone. A dashboard that has content but no stored hash
+  is never replaced.
+
+## Regenerating the YAML export
+
+[`docs/dashboards/alpha-ems.yaml`](../dashboards/alpha-ems.yaml) is generated and must
+never be edited by hand. Change the generator, then run `python scripts/export_dashboard.py`
+to rewrite the file (`--check` only reports whether it is up to date). A test fails when the
+committed file differs from the generator output.
+
+## Release check
+
+Before a release, check the managed dashboard against a real Home Assistant:
+
+- `python -m scripts.dashboard_e2e.run` boots a Home Assistant, opens the dashboard in a
+  browser and reports every card that shows an error. It exits 0 only for a clean
+  dashboard.
+- `python scripts/dashboard_registry_check.py --export <export.json> --dashboard <dashboard>`
+  compares the dashboard with a registry and state export. It reports every dashboard
+  entity that is missing or unavailable, and it never writes.
+
+The export for the second tool comes from a real installation and is private: keep it
+outside the repository and never commit it.

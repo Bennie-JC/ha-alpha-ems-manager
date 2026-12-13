@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -14,11 +15,17 @@ from custom_components.alpha_ems_manager.ems.tariffs import (
     options_from_mapping,
     parse_tax_table,
     priced_intervals,
+    priced_intervals_checked,
     prices_for_quarters,
 )
+from custom_components.alpha_ems_manager.ems.tariffs.from_options import tax_at
 from custom_components.alpha_ems_manager.ems.tariffs.model import (
     TariffRules,
     quarter_prices,
+)
+from custom_components.alpha_ems_manager.ems.tariffs.rules import (
+    DUTCH_RULES,
+    energy_tax_at,
 )
 
 AMS = ZoneInfo("Europe/Amsterdam")
@@ -89,8 +96,23 @@ def test_empty_and_length():
 
 
 @pytest.mark.parametrize("opts", [{}, {"tariff_rules_from": ""}])
-def test_mapping_none(opts):
-    assert options_from_mapping(opts) is None
+def test_mapping_empty_is_automatic(opts):
+    o = options_from_mapping(opts)
+    assert o.automatic_rules is True
+    assert o.rules_from == DUTCH_RULES.netting_ends
+
+
+def test_mapping_none_is_automatic():
+    o = options_from_mapping(None)
+    assert o.automatic_rules is True
+    assert o.rules_from == DUTCH_RULES.netting_ends
+
+
+def test_manual_date_is_not_automatic():
+    assert (
+        options_from_mapping({"tariff_rules_from": "2027-03-01"}).automatic_rules
+        is False
+    )
 
 
 def test_mapping_ok():
@@ -101,7 +123,7 @@ def test_mapping_ok():
             "export_tax_refund_eur_kwh": "0.02",
         }
     )
-    assert o == TariffOptions(D, 0.1, 0.02)
+    assert o == TariffOptions(D, 0.1, 0.02, rules_from_source="override")
 
 
 @pytest.mark.parametrize(
@@ -321,10 +343,10 @@ def test_adapter_local_date_across_dst():
 
 
 def test_options_from_config_bare_object():
-    from types import SimpleNamespace
-
-    assert options_from_config(SimpleNamespace()) is None
-    assert options_from_config(SimpleNamespace(tariff_rules_from="")) is None
+    for cfg in (SimpleNamespace(), SimpleNamespace(tariff_rules_from="")):
+        auto = options_from_config(cfg)
+        assert auto.automatic_rules is True
+        assert auto.rules_from == DUTCH_RULES.netting_ends
     opts = options_from_config(SimpleNamespace(tariff_rules_from="2027-01-01"))
     assert opts is not None
     assert opts.rules_from == D
@@ -332,28 +354,83 @@ def test_options_from_config_bare_object():
     assert opts.energy_tax_table == ()
 
 
-def test_tariff_rules_missing_boundary():
-    from datetime import date
+def test_rules_from_source_auto_and_override():
+    for raw in ({}, {"tariff_rules_from": ""}, {"tariff_rules_from": "  "}):
+        o = options_from_mapping(raw)
+        assert (o.rules_from, o.rules_from_source) == (D, "auto")
+    o = options_from_mapping({"tariff_rules_from": "2027-03-01"})
+    assert (o.rules_from, o.rules_from_source) == (date(2027, 3, 1), "override")
+    assert options_from_config(SimpleNamespace()).rules_from_source == "auto"
 
-    from custom_components.alpha_ems_manager.ems.tariffs.from_options import (
-        tariff_rules_missing,
+
+def test_empty_date_never_returns_bare_market_prices():
+    """Synthetic regression: an empty date gives all-in prices, import != export."""
+    tz = ZoneInfo("Europe/Amsterdam")
+    starts = [datetime(2027, 1, 5, 12, 0, tzinfo=tz)]
+    imp, exp = prices_for_quarters(
+        [0.10], starts, options_from_mapping({"tariff_rules_from": ""}), tz
     )
-
-    assert tariff_rules_missing("", date(2026, 12, 15)) is True
-    assert tariff_rules_missing(None, date(2026, 12, 15)) is True
-    assert tariff_rules_missing("  ", date(2026, 12, 15)) is True
-    assert tariff_rules_missing("", date(2026, 11, 30)) is False
-    assert tariff_rules_missing("", date(2026, 12, 1)) is True
+    assert imp[0] != 0.10
+    assert imp[0] != exp[0]
 
 
-def test_tariff_rules_missing_false_when_set():
-    from datetime import date
+def test_warn_from_date_constant_is_gone():
+    from custom_components.alpha_ems_manager.ems.tariffs import from_options
 
-    from custom_components.alpha_ems_manager.ems.tariffs.from_options import (
-        tariff_rules_missing,
+    assert not hasattr(from_options, "TARIFF_RULES_WARN_FROM")
+
+
+def test_automatic_tax_beyond_table_does_not_raise():
+    from custom_components.alpha_ems_manager.ems.tariffs.from_options import tax_at
+
+    o = options_from_mapping({})
+    assert tax_at(o, date(2040, 1, 1)) == energy_tax_at(date(2027, 6, 1))[0]
+    assert tax_at(o, date(2020, 1, 1)) == energy_tax_at(date(2026, 1, 1))[0]
+
+
+def test_automatic_switch_at_local_midnight_over_netting_end():
+    o = options_from_mapping({})
+    mkt = [0.10] * 8
+    starts = _starts(datetime(2026, 12, 31, 23, 0, tzinfo=AMS), 8)
+    imp, exp = prices_for_quarters(mkt, starts, o, AMS)
+    old = TariffRules(energy_tax=energy_tax_at(date(2026, 12, 31))[0], netting=True)
+    new = TariffRules(energy_tax=energy_tax_at(date(2027, 1, 1))[0], netting=False)
+    want_i, want_e = quarter_prices(mkt[:4], old)
+    new_i, new_e = quarter_prices(mkt[4:], new)
+    assert imp == pytest.approx(want_i + new_i)
+    assert exp == pytest.approx(want_e + new_e)
+    assert imp[0] != imp[4]
+
+
+def test_automatic_tax_from_table_and_user_override():
+    o = options_from_mapping({})
+    assert tax_at(o, date(2026, 6, 1)) == energy_tax_at(date(2026, 6, 1))[0]
+    assert tax_at(o, date(2027, 6, 1)) == energy_tax_at(date(2027, 6, 1))[0]
+    assert energy_tax_unset(o, date(2027, 6, 1)) is False
+    assert tax_at(o, date(2026, 12, 31)) == 0.09161
+    assert tax_at(o, date(2027, 1, 1)) == 0.0880
+    flat = options_from_mapping({"energy_tax_eur_kwh": 0.05})
+    assert tax_at(flat, date(2027, 6, 1)) == 0.05
+    table = options_from_mapping({"energy_tax_table": [["2027-01-01", 0.07]]})
+    assert tax_at(table, date(2027, 6, 1)) == 0.07
+    assert tax_at(table, date(2026, 6, 1)) == 0.09161  # before the table: statutory
+    assert table.energy_tax_override and flat.energy_tax_override
+    assert not o.energy_tax_override
+
+
+def test_priced_intervals_empty_date_is_never_bare_market():
+    mkt = [0.10, 0.20]
+    starts = _starts(datetime(2027, 1, 5, 10, 0, tzinfo=AMS), 2)
+    imp, _exp = priced_intervals(
+        mkt,
+        starts,
+        options_from_config(SimpleNamespace(tariff_rules_from="")),
+        AMS,
+        [0.10, 0.20],
+        [0.10, 0.20],
     )
-
-    assert tariff_rules_missing("2027-01-01", date(2026, 12, 15)) is False
+    assert imp != mkt
+    assert imp[0] > 0.10
 
 
 def test_floor_and_fee_validation():
@@ -378,8 +455,10 @@ def test_floor_and_fee_validation():
 
 def test_floor_and_fee_ignored_without_rules_from_date():
     cfg = {"export_floor_eur_kwh": 0.5, "feed_in_fee_eur_kwh": 0.1}
-    assert options_from_mapping({"tariff_rules_from": "", **cfg}) is None
-    assert options_from_mapping(cfg) is None
+    for raw in ({"tariff_rules_from": "", **cfg}, cfg):
+        o = options_from_mapping(raw)
+        assert o.automatic_rules is True
+        assert o.export_floor_eur_kwh == 0.5
 
 
 def test_floor_and_fee_only_after_rules_from():
@@ -394,15 +473,72 @@ def test_floor_and_fee_only_after_rules_from():
     assert exp[0] == pytest.approx(0.5 + 0.0182 - 0.01)
 
 
+def _missing_rules():
+    from dataclasses import replace
+
+    from custom_components.alpha_ems_manager.ems.tariffs.rules import (
+        DUTCH_RULES,
+        MISSING,
+        RuleValue,
+    )
+
+    gap = RuleValue(None, MISSING, "not published")
+    return replace(
+        DUTCH_RULES,
+        years=tuple(replace(y, energy_tax_eur_kwh=gap) for y in DUTCH_RULES.years),
+    )
+
+
 def test_energy_tax_unset_cases():
     on = {"rules_from": D}
-    assert energy_tax_unset(TariffOptions(**on))
-    assert not energy_tax_unset(TariffOptions(**on, energy_tax_eur_kwh=0.0916))
+    gap = _missing_rules()
+    day = date(2027, 6, 1)
+    assert energy_tax_unset(TariffOptions(**on), day, gap)
+    assert not energy_tax_unset(TariffOptions(**on), day)  # statutory is known
     assert not energy_tax_unset(
-        TariffOptions(**on, energy_tax_table=((date(2026, 1, 1), 0.0916),))
+        TariffOptions(**on, energy_tax_eur_kwh=0.0916), day, gap
     )
-    assert not energy_tax_unset(TariffOptions(energy_tax_eur_kwh=0.0))
-    assert not energy_tax_unset(None)
+    assert not energy_tax_unset(
+        TariffOptions(**on, energy_tax_table=((date(2026, 1, 1), 0.0916),)), day, gap
+    )
+    assert energy_tax_unset(TariffOptions(**on, energy_tax_eur_kwh=0.0), day, gap)
+    assert not energy_tax_unset(TariffOptions(), day, gap)
+    assert not energy_tax_unset(None, day, gap)
+
+
+def test_missing_statutory_tax_is_never_zero_and_keeps_fallback():
+    gap = _missing_rules()
+    o = options_from_mapping({})
+    assert tax_at(o, date(2027, 6, 1), gap) is None
+    mkt = [0.10, 0.10]
+    starts = _starts(datetime(2027, 1, 5, 10, 0, tzinfo=AMS), 2)
+    res = priced_intervals_checked(mkt, starts, o, AMS, [0.5, 0.6], [0.2, 0.3], gap)
+    assert res.unconfirmed == (True, True)
+    assert res.imports == [0.5, 0.6]
+    assert res.exports == [0.2, 0.3]
+    with pytest.raises(ValueError, match="energy tax is not known"):
+        prices_for_quarters(mkt, starts, o, AMS, gap)
+    # a user override still prices the interval and is confirmed
+    flat = options_from_mapping({"energy_tax_eur_kwh": 0.05})
+    ok = priced_intervals_checked(mkt, starts, flat, AMS, [0.5, 0.6], [0.2, 0.3], gap)
+    assert ok.unconfirmed == (False, False)
+    assert ok.imports[0] == pytest.approx((0.10 + 0.015 + 0.05) * 1.21)
+
+
+def test_priced_intervals_checked_mixed_and_holes():
+    gap = _missing_rules()
+    o = options_from_mapping({"energy_tax_table": [["2027-01-01", 0.07]]})
+    starts = _starts(datetime(2026, 12, 31, 23, 0, tzinfo=AMS), 8)
+    mkt = [0.1, None, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1]
+    fb = [9.0] * 8
+    res = priced_intervals_checked(mkt, starts, o, AMS, fb, fb, gap)
+    assert res.unconfirmed == (True, False, True, True) + (False,) * 4
+    assert res.imports[1] == 9.0
+    assert res.imports[0] == 9.0 and res.imports[4] != 9.0
+    assert priced_intervals(mkt, starts, o, AMS, fb, fb) == (
+        priced_intervals_checked(mkt, starts, o, AMS, fb, fb).imports,
+        priced_intervals_checked(mkt, starts, o, AMS, fb, fb).exports,
+    )
 
 
 def test_frank_capture_all_in_price_needs_the_energy_tax():
@@ -487,3 +623,17 @@ def test_year_boundary_utc_versus_local():
     # In UTC the whole pair is still 2026: both net.
     imp_u, exp_u = prices_for_quarters([0.10, 0.10], s, _late_opts(), UTC)
     assert exp_u == imp_u
+
+
+def test_profile_floor_fraction_applies_after_rules_date_only():
+    opts = _opts(
+        export_adjustment_eur_kwh=0.0,
+        feed_in_fee_profile_eur_kwh=0.15,
+        export_floor_fraction_profile=0.5,
+    )
+    post = _starts(datetime(2027, 1, 1, tzinfo=AMS), 1)
+    assert prices_for_quarters([0.20], post, opts, AMS)[1][0] == pytest.approx(0.10)
+    assert prices_for_quarters([-0.05], post, opts, AMS)[1][0] == pytest.approx(-0.20)
+    pre = _starts(datetime(2026, 12, 31, 23, 45, tzinfo=AMS), 1)
+    imp, exp = prices_for_quarters([0.20], pre, opts, AMS)
+    assert exp == imp

@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from custom_components.alpha_ems_manager import ems_runner
+from custom_components.alpha_ems_manager.ems.outage import const as outage_const
 from custom_components.alpha_ems_manager.ems.outage.lp_suspend import lp_suspended
 from custom_components.alpha_ems_manager.ems_runner import (
     LiveSelector,
@@ -16,6 +17,15 @@ from custom_components.alpha_ems_manager.ems_runner import (
     lp_suspended_now,
 )
 from custom_components.alpha_ems_manager.ems_runtime.shadow import live_targets
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("confirmed_tariffs")
+
+
+@pytest.fixture(autouse=True)
+def _executor_wired(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Suspension assertions assume an outage executor is wired."""
+    monkeypatch.setattr(outage_const, "OUTAGE_EXECUTOR_WIRED", True)
 
 
 @pytest.mark.parametrize(
@@ -35,7 +45,10 @@ def test_truth_table(auto: bool, confirmed: bool, recovering: bool) -> None:
 def _coord(state: str | None, *, auto: bool = True, gate: bool = True):
     return SimpleNamespace(
         entry=SimpleNamespace(data={}, options={"outage_automatic_control": auto}),
-        outage_approval={"simulation_approved": gate},
+        outage_approval={
+            "simulation_approved": gate,
+            "shadow_days": [f"2026-12-0{d}" for d in range(1, 8)],
+        },
         outage_shadow=SimpleNamespace(summary=SimpleNamespace(cycles=3 if gate else 0)),
         data={"outage": {"state": state}} if state else {},
         ems_shadow=ShadowRunner(),
@@ -63,6 +76,14 @@ def test_runner_input_follows_published_state(state, expected) -> None:
 )
 def test_shadow_mode_never_suspends(kwargs) -> None:
     assert lp_suspended_now(_coord("confirmed", **kwargs)) is False
+
+
+@pytest.mark.parametrize("state", ["confirmed", "recovering"])
+def test_open_gate_without_executor_keeps_lp_running(monkeypatch, state) -> None:
+    monkeypatch.setattr(outage_const, "OUTAGE_EXECUTOR_WIRED", False)
+    assert lp_suspended_now(_coord(state)) is False
+    monkeypatch.setattr(outage_const, "OUTAGE_EXECUTOR_WIRED", True)
+    assert lp_suspended_now(_coord(state)) is True
 
 
 async def test_live_targets_write_nothing_during_outage_and_replan_after() -> None:

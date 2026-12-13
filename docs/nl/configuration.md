@@ -321,6 +321,21 @@ voorspelling aan staat.
 **Instellingen → Apparaten en diensten → Alpha EMS Manager → Configureren** geeft een
 menu met vier pagina's.
 
+## Optiemenu
+
+Het optiemenu is per categorie ingedeeld: **Net en meter**, **Zon**, **Thuisaccu**,
+**Elektrische auto en lader**, **Verwarming, koeling en warm water**, **Storing en back-up**,
+**Leverancier en prijzen** (met *Handel en accu-economie*), **Voorkeuren** en **Geavanceerd**
+(besturing en energiedashboard). Een categorie verschijnt alleen als het installatieprofiel die
+apparatuur bevat; leverancier, voorkeuren en geavanceerd zijn altijd zichtbaar. Airco-, boiler-
+en weerinstellingen staan nu bij Verwarming, koeling en warm water; de sturingskeuze, de
+boilertemperaturen, de vertrektijd en de energie van de auto bij Voorkeuren (dezelfde velden als
+de stap in de installatiewizard); de tarief-, leveranciers- en prijsbronvelden bij Leverancier en
+prijzen. Elke instelling
+staat op precies één pagina. De vroegere pagina *Bronnen* is verdeeld over Net en meter, Zon,
+Thuisaccu en Elektrische auto en lader; *Accuplanning* is onderdeel van Thuisaccu. Opgeslagen
+waarden en sleutels blijven ongewijzigd.
+
 ## Bronnen (Sources)
 
 Dezelfde sensoren als bij de installatie, plus drie velden die alleen hier staan. De
@@ -419,6 +434,24 @@ Dit is één van de twee toestemmingen. De andere is de entiteit **Control Mode*
 één impliceert de ander niet. Zie [Veiligheid en bediening](control-and-safety.md).
 
 ⚠️ **Let op:** zet dit pas aan nadat je in *Shadow* hebt gezien wat Alpha EMS zou doen.
+
+### Alpha EMS-dashboard aanmaken en bijwerken
+
+**Wat is dit?** Alpha EMS maakt een dashboard met de naam *Alpha EMS* (`/alpha-ems`)
+en werkt het bij na een upgrade (`auto_dashboard`).
+
+**Standaard: aan.**
+
+| | |
+|---|---|
+| **UIT** | Alpha EMS maakt het dashboard niet aan en werkt het niet bij. Een bestaand dashboard blijft precies zoals het is. |
+| **AAN** | Het dashboard wordt bij de eerste start aangemaakt en na een upgrade opnieuw opgebouwd, **alleen zolang je het niet hebt aangepast**. |
+
+Heb je het dashboard aangepast, dan laat Alpha EMS jouw versie staan en toont het de
+reparatiemelding *Alpha EMS-dashboard is aangepast*. Voor het nieuwe dashboard
+verwijder je het onder *Instellingen → Dashboards* en laad je de integratie opnieuw.
+Andere dashboards worden nooit aangeraakt, en het dashboard blijft staan als je de
+integratie uitlaadt of verwijdert.
 
 ### Weerentiteiten (optioneel)
 
@@ -581,9 +614,9 @@ blijft de oude waarde bewaard. Een andere waarde invullen werkt wel gewoon.
 
 ### Tariefregels en leverancier (optioneel)
 
-**Wat is dit?** De optionele tariefvelden op de economiepagina: "Tariefregels vanaf" (`tariff_rules_from`), de energiebelasting (`energy_tax_eur_kwh`, `energy_tax_table`), `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, je eigen heffingskorting per jaar (`tax_reduction_eur_year` met `tax_reduction_from`: gebruikt door de contractvergelijking vanaf het kalenderjaar van die datum; leeg betekent de ingebouwde waarde) en de leverancierskeuze (`supplier_id`, `contract_id`).
+**Wat is dit?** De optionele tariefvelden op de pagina Leverancier en prijzen: de energiebelasting (`energy_tax_eur_kwh`, `energy_tax_table`), `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, je eigen heffingskorting per jaar (`tax_reduction_eur_year` met `tax_reduction_from`: gebruikt door de contractvergelijking vanaf het kalenderjaar van die datum; leeg betekent de ingebouwde waarde) en de leverancierskeuze (`supplier_id`, `contract_id`).
 
-**Leeg laten?** Dan verandert er niets. De leverancierskeuze werkt alleen als bij "Tariefregels vanaf" een datum staat; leverancier en contract kies je samen of laat je allebei leeg.
+**Leeg laten?** Dan worden de leveranciersvoorwaarden niet gebruikt. De tariefregeldatum is geen veld: de regels worden automatisch gekozen en de paginabeschrijving toont de geldende datum, de bron (automatisch of een opgeslagen overschrijving) en de velden die niet bevestigd zijn. Een datum die een oudere versie heeft opgeslagen blijft gelden als overschrijving; leverancier en contract kies je samen of laat je allebei leeg.
 
 Nadat je een leverancier en contract kiest en opslaat, volgt de stap **Confirm your supplier terms**: controleer elk component, vul eventueel je eigen waarde in en bevestig. Waarden die als onbevestigd zijn gemarkeerd (ook de regels voor 2027, die nog niet definitief zijn) worden nooit stilzwijgend toegepast. Verandert het register je profiel, dan blijven de prijzen het laatst bevestigde profiel gebruiken en vraagt een reparatiemelding om opnieuw te bevestigen. Details: [Economie: leveranciersregister](economics.md#leveranciersregister-regels-voor-2027-en-bevestiging).
 

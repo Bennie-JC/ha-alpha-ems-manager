@@ -47,6 +47,19 @@ BY_KEY = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _provider_from_forecast(monkeypatch):
+    """Serve the household load provider from the fake's measured-so-far value."""
+    from custom_components.alpha_ems_manager.sensor_provider import HouseholdLoad
+
+    def load(coordinator):
+        forecast = getattr(coordinator, "today_forecast", None)
+        value = getattr(forecast, "actual_so_far_kwh", None)
+        return HouseholdLoad(total_kwh=value, base_kwh=value, ev_kwh=0.0)
+
+    monkeypatch.setattr(sensor_module, "household_load_today", load)
+
+
 def _view(loads: dict[str, tuple[float, ...]] | None = None):
     steps = tuple(StepPlan(i, 0.3, 0.0, 0, 0, 0.2, 0, 0, 0, 0) for i in range(N))
     plan = PlanResult(
@@ -199,6 +212,7 @@ async def test_a_bare_installation_registers_only_the_always_on_pair(
 # --- totals, import/export, cost and reliability (#1018) -------------------------
 
 TOTAL_KEYS = (
+    "measured_load_so_far",
     "actual_load_so_far",
     "expected_remaining_load",
     "expected_net_import",
@@ -244,9 +258,12 @@ def _view_with_flows(import_kwh: float, export_kwh: float, pv: float = 0.0):
     return build_plan_view(plan, problem, NOW, TZ)
 
 
-def test_the_total_sensors_are_the_six_expected_keys() -> None:
+def test_the_total_sensors_are_the_seven_expected_keys() -> None:
     assert tuple(TOTAL_BY_KEY) == TOTAL_KEYS
-    assert {f"sensor.alpha_ems_{k}" for k in TOTAL_KEYS} <= EXPECTATION_ENTITIES
+    # The base-load sensor keeps its key (and unique id) but its name, and so
+    # its entity id on a new installation, is "Base load so far" (#1176).
+    ids = {f"sensor.alpha_ems_{k}" for k in TOTAL_KEYS if k != "actual_load_so_far"}
+    assert ids | {"sensor.alpha_ems_base_load_so_far"} <= EXPECTATION_ENTITIES
 
 
 def test_remaining_and_actual_equal_their_sources() -> None:
@@ -255,14 +272,14 @@ def test_remaining_and_actual_equal_their_sources() -> None:
     assert _total(coordinator, "expected_remaining_load") == pytest.approx(
         view.expectation.today.total_kwh, abs=0.005
     )
-    assert _total(coordinator, "actual_load_so_far") == ACTUAL_SO_FAR
+    assert _total(coordinator, "measured_load_so_far") == ACTUAL_SO_FAR
 
 
 def test_today_total_is_actual_plus_remaining() -> None:
     view = _view(FULL_LOADS)
     coordinator = _with_pv(_coordinator(view))
     assert sensor_module._today_value(coordinator) == pytest.approx(
-        _total(coordinator, "actual_load_so_far")
+        _total(coordinator, "measured_load_so_far")
         + _total(coordinator, "expected_remaining_load"),
         abs=0.01,
     )
@@ -276,9 +293,9 @@ def test_today_total_is_actual_plus_remaining() -> None:
 def test_invariant_holds_for_odd_actuals(actual) -> None:
     coordinator = _with_pv(_coordinator(_view(FULL_LOADS)))
     coordinator.today_forecast = SimpleNamespace(actual_so_far_kwh=actual)
-    assert _total(coordinator, "actual_load_so_far") >= 0.0
+    assert _total(coordinator, "measured_load_so_far") >= 0.0
     assert sensor_module._today_value(coordinator) == pytest.approx(
-        _total(coordinator, "actual_load_so_far")
+        _total(coordinator, "measured_load_so_far")
         + _total(coordinator, "expected_remaining_load"),
         abs=0.01,
     )
@@ -287,7 +304,7 @@ def test_invariant_holds_for_odd_actuals(actual) -> None:
 def test_remaining_is_never_negative() -> None:
     view = _view(FULL_LOADS)
     negative = SimpleNamespace(
-        today=SimpleNamespace(total_kwh=-0.4),
+        today=SimpleNamespace(total_kwh=-0.4, components_kwh={}),
         tomorrow=None,
     )
     coordinator = _with_pv(
@@ -299,7 +316,7 @@ def test_remaining_is_never_negative() -> None:
     )
     assert view is not None
     assert _total(coordinator, "expected_remaining_load") == 0.0
-    assert _total(coordinator, "actual_load_so_far") == 0.0
+    assert _total(coordinator, "measured_load_so_far") == 0.0
 
 
 def test_net_import_export_cost_equal_the_expectation_fields() -> None:
@@ -396,3 +413,86 @@ def test_total_sensors_are_registered_on_a_bare_installation_set() -> None:
         d.key for d in sensor_module._expectation_descriptions({}, _coordinator(None))
     }
     assert set(TOTAL_KEYS) <= found
+
+
+def test_sensor_states_unchanged_by_the_view_carrying_actual() -> None:
+    def states(view_actual: float) -> dict:
+        view = _view(FULL_LOADS)
+        if view_actual:
+            plan_view = view
+            exp = plan_view.expectation
+            assert exp is not None
+            object.__setattr__(exp, "actual_so_far_kwh", view_actual)
+        coordinator = _with_pv(_coordinator(view))
+        coordinator.today_forecast = SimpleNamespace(actual_so_far_kwh=3.0)
+        return {
+            k: _total(coordinator, k)
+            for k in ("measured_load_so_far", "expected_remaining_load")
+        } | {"today": sensor_module._today_value(coordinator)}
+
+    assert states(0.0) == states(3.0)
+    assert states(3.0)["measured_load_so_far"] == 3.0
+
+
+# ---- Measured total includes the EV once; base load excludes it (#1176) ----
+
+
+def _base_coordinator(view, baseline: float):
+    coordinator = _with_pv(_coordinator(view))
+    day = SimpleNamespace(baseline_total_kwh=baseline)
+    coordinator.store = SimpleNamespace(days=SimpleNamespace(get=lambda _d: day))
+    return coordinator
+
+
+def test_expected_total_counts_the_ev_once(monkeypatch) -> None:
+    """Synthetic day: 10.0 measured (EV 3.0), plan remaining 5.0 (EV 2.0)."""
+    from custom_components.alpha_ems_manager.ems_history import FLEX_ROLES
+    from custom_components.alpha_ems_manager.sensor_provider import HouseholdLoad
+
+    monkeypatch.setattr(
+        sensor_module,
+        "household_load_today",
+        lambda _c: HouseholdLoad(total_kwh=10.0, base_kwh=7.0, ev_kwh=3.0),
+    )
+    day = SimpleNamespace(total_kwh=5.0, components_kwh={"ev": 2.0})
+    view = SimpleNamespace(
+        expectation=SimpleNamespace(today=day, tomorrow=None),
+    )
+    coordinator = _base_coordinator(view, baseline=6.0)
+    # Not 18.0 (EV added twice) and not 12.0 (EV missing).
+    assert sensor_module._today_value(coordinator) == 15.0
+    assert _total(coordinator, "measured_load_so_far") == 10.0
+    attrs = TOTAL_BY_KEY["measured_load_so_far"].attributes_fn(coordinator)
+    assert attrs["includes_ev"] is True and attrs["ev_kwh"] == 3.0
+    # Base load: baseline only, EV and flexible roles left out.
+    assert _total(coordinator, "actual_load_so_far") == 6.0
+    base = TOTAL_BY_KEY["actual_load_so_far"]
+    assert base.attributes_fn(coordinator)["excludes"] == [
+        "ev",
+        "airco",
+        "boiler",
+        "deferrable",
+    ]
+    assert "ev" not in FLEX_ROLES
+
+
+def test_base_load_is_unknown_without_a_plan_or_record() -> None:
+    assert _total(_with_pv(_coordinator(None)), "actual_load_so_far") is None
+    coordinator = _with_pv(_coordinator(_view(FULL_LOADS)))
+    assert _total(coordinator, "actual_load_so_far") is None
+    assert TOTAL_BY_KEY["actual_load_so_far"].attributes_fn(coordinator) == {}
+
+
+def test_expectation_descriptions_have_stable_english_ids() -> None:
+    """The literal English name decides the entity id, not the translated name."""
+    from homeassistant.util import slugify
+
+    options = {
+        "airco_planning_enabled": True,
+        "boiler_planning_enabled": True,
+    }
+    found = sensor_module._expectation_descriptions(options, _coordinator(None, True))
+    expected = EXPECTATION_ENTITIES | EXPECTATION_OPTIONAL_ENTITIES
+    assert {f"sensor.alpha_ems_{slugify(d.name)}" for d in found} == expected
+    for description in found:
+        assert description.translation_key == description.key, description.key

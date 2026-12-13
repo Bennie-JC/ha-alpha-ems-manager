@@ -35,7 +35,7 @@ class QuarterTariff:
 _PER_KWH_ONLY = ("feed_in_markup", "feed_in_bonus")
 # The one fraction unit that is supported: a statutory floor on feed-in, as a
 # share of the bare market (supply) price.
-_FRACTION_UNIT = "fraction_of_supply_tariff"
+FRACTION_UNIT = "fraction_of_supply_tariff"
 
 
 def floor_feed_in(base: float, market: float, fraction: float) -> float:
@@ -55,21 +55,23 @@ def _sum(profile: Profile, kind: str, *, confirmed_only: bool = True) -> float:
     for c in profile.components:
         if c.kind != kind or not (c.confirmed or not confirmed_only):
             continue
-        if kind == "feed_in_markup" and c.unit == _FRACTION_UNIT:
-            continue  # a floor, applied by _markup_fraction
+        if c.value is None:
+            continue  # missing: never read as 0
+        if kind == "feed_in_markup" and c.unit == FRACTION_UNIT:
+            continue  # a floor, applied by markup_fraction
         if kind in _PER_KWH_ONLY and c.unit != "eur_per_kwh":
             raise ValueError(f"unsupported unit {c.unit!r} for {kind}")
         total += c.value
     return total
 
 
-def _markup_fraction(profile: Profile) -> float:
+def markup_fraction(profile: Profile) -> float:
     """Largest confirmed fraction floor of the bare market price (0 if none)."""
     return max(
         (
             c.value
             for c in profile.components
-            if c.kind == "feed_in_markup" and c.unit == _FRACTION_UNIT and c.confirmed
+            if c.kind == "feed_in_markup" and c.unit == FRACTION_UNIT and c.confirmed
         ),
         default=0.0,
     )
@@ -98,7 +100,7 @@ def _tariff_for(
         - _sum(profile, "feed_in_fee_per_kwh")
         + _sum(profile, "feed_in_bonus")
     )
-    net = floor_feed_in(base, m, _markup_fraction(profile))
+    net = floor_feed_in(base, m, markup_fraction(profile))
     if export_floor is not None:
         net = max(net, export_floor)
     fixed = sum(

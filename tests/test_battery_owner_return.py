@@ -289,6 +289,8 @@ async def test_the_lp_signal_survives_the_refresh(setup_integration) -> None:
     assert coord._last_refresh_used_lp is False
 
 
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: E402,F401
+
 from .beta36_trace import PLAN_B, drive_quarter, opens_at, step_clock  # noqa: E402
 from .test_beta36_lifecycle import (  # noqa: E402
     LiveSurface,
@@ -304,7 +306,7 @@ def live_surface(hass, control_surface) -> LiveSurface:
     return LiveSurface(hass)
 
 
-@pytest.mark.usefixtures("control_surface")
+@pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
 async def test_the_old_plan_is_not_reused(
     hass, config_data, source_entities, frank, live_surface: LiveSurface, monkeypatch
 ) -> None:

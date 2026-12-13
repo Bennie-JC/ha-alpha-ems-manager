@@ -13,22 +13,41 @@ from datetime import date, datetime, tzinfo
 from typing import Any
 
 from .model import TariffRules, quarter_prices
-from .rules import DUTCH_RULES, netting_active_at
+from .rule_status import FieldStatus, tariff_rule_statuses
+from .rules import (
+    CONFIRMED,
+    DUTCH_RULES,
+    RuleSet,
+    energy_tax_at,
+    netting_active_at,
+    rules_for,
+)
 
-#: From this local date an empty ``tariff_rules_from`` is worth a warning: the
-#: 2027 rules start soon and without the option the supplier prices stay as is.
-TARIFF_RULES_WARN_FROM = date(2026, 12, 1)
+
+def _year_in_table(day: date, rules: RuleSet) -> bool:
+    return bool(rules.years) and rules.years[0].year <= day.year <= rules.years[-1].year
 
 
-def tariff_rules_missing(raw_rules_from: Any, now_local_date: date) -> bool:
-    """True when the option is unset and ``now_local_date`` is on/after the warn date.
+def tariff_rules_missing(
+    raw_rules_from: Any, now_local_date: date, rules: RuleSet = DUTCH_RULES
+) -> bool:
+    """True in automatic mode when the table has no confirmed energy tax for the day.
 
-    A set option is never missing, even when malformed: the form validates it.
-    The caller passes the local date; there is no clock in here.
+    A set option (manual override) is never missing, even when malformed: the
+    form validates it. An empty option means automatic: it is missing when the
+    statutory table has no confirmed rule for ``now_local_date``, also when the
+    date lies outside the table's years. Never raises. Only the repair issue and
+    the price-unavailable reason read this; there is no "date is not set"
+    warning any more. The caller passes the local date; there is no clock here.
     """
     if raw_rules_from is not None and str(raw_rules_from).strip():
         return False
-    return now_local_date >= TARIFF_RULES_WARN_FROM
+    try:
+        if not _year_in_table(now_local_date, rules):
+            return True
+        return rules_for(now_local_date, rules).energy_tax_eur_kwh.status != CONFIRMED
+    except (StopIteration, ValueError, AttributeError, IndexError):
+        return True
 
 
 @dataclass(frozen=True)
@@ -36,10 +55,12 @@ class TariffOptions:
     """Tariff options. Prices in EUR/kWh, excl. VAT.
 
     ``rules_from`` is the single switch: quarters whose local date is before it
-    use netting, quarters on or after it use the 2027 rules. None means the
-    feature is off. ``export_tax_refund_eur_kwh`` is a flat amount per exported
-    kWh, applied on or after ``rules_from`` only. The optional export floor
-    (None = off) and the per-kWh feed-in fee follow the same rule.
+    use netting, quarters on or after it use the 2027 rules. With
+    ``automatic_rules`` (no date entered) it is the statutory netting end and the
+    energy tax comes from the statutory table. ``export_tax_refund_eur_kwh`` is a
+    flat amount per exported kWh, applied on or after ``rules_from`` only. The
+    optional export floor (None = off) and the per-kWh feed-in fee follow the
+    same rule.
     """
 
     rules_from: date | None = None
@@ -58,6 +79,32 @@ class TariffOptions:
     export_adjustment_eur_kwh: float | None = None
     feed_in_fee_profile_eur_kwh: float | None = None
     feed_in_fee_fixed_month_eur: float | None = None
+    export_floor_fraction_profile: float | None = None
+    #: True when the user left the date empty: the statutory table drives it.
+    automatic_rules: bool = False
+    #: ``"auto"`` (statutory netting end, no date entered) or ``"override"`` (a
+    #: stored date wins).
+    rules_from_source: str = "auto"
+
+    @property
+    def energy_tax_override(self) -> bool:
+        """True when the user set a flat tax above 0 or a tax table.
+
+        A flat 0.0 cannot be told from unset, so it is not an override.
+        """
+        return self.energy_tax_eur_kwh > 0.0 or bool(self.energy_tax_table)
+
+
+@dataclass(frozen=True)
+class PricedIntervals:
+    """Prices per interval plus one flag each: True = built on a missing tax.
+
+    An unconfirmed interval holds the fallback value, never a price without tax.
+    """
+
+    imports: list[float | None]
+    exports: list[float | None]
+    unconfirmed: tuple[bool, ...]
 
 
 def parse_tax_table(raw: Any) -> tuple[tuple[date, float], ...]:
@@ -102,21 +149,37 @@ def parse_tax_table(raw: Any) -> tuple[tuple[date, float], ...]:
     return tuple(rows)
 
 
-def energy_tax_unset(options: TariffOptions | None) -> bool:
-    """True when the rules are on but neither a flat tax nor a table is set."""
+def energy_tax_unset(
+    options: TariffOptions | None,
+    local_date: date,
+    rules: RuleSet = DUTCH_RULES,
+) -> bool:
+    """True only without an override and with a missing statutory tax on the date."""
     if options is None or options.rules_from is None:
         return False
-    return options.energy_tax_eur_kwh == 0.0 and not options.energy_tax_table
+    if options.energy_tax_override:
+        return False
+    return energy_tax_at(local_date, rules)[0] is None
 
 
-def tax_at(options: TariffOptions, local_date: date) -> float:
-    """Energy tax valid on ``local_date``: last row on or before it, else flat."""
-    tax = options.energy_tax_eur_kwh
+def tax_at(
+    options: TariffOptions, local_date: date, rules: RuleSet = DUTCH_RULES
+) -> float | None:
+    """Energy tax valid on ``local_date``; None when it is not known.
+
+    A user table row on or before the date, else a flat tax above 0, wins. Else
+    the statutory value (None when missing, never 0). Announced values count.
+    """
+    tax: float | None = None
     for valid_from, value in options.energy_tax_table:
         if valid_from <= local_date:
             tax = value
         else:
             break
+    if tax is None and options.energy_tax_eur_kwh > 0.0:
+        tax = options.energy_tax_eur_kwh
+    if tax is None:
+        tax = energy_tax_at(local_date, rules)[0]
     return tax
 
 
@@ -135,17 +198,19 @@ def _non_negative(opts: Mapping[str, Any], key: str) -> float:
     return value
 
 
-def options_from_mapping(opts: Mapping[str, Any]) -> TariffOptions | None:
-    """Read tariff options; None when ``tariff_rules_from`` is missing or empty.
+def options_from_mapping(opts: Mapping[str, Any] | None) -> TariffOptions:
+    """Read tariff options; an empty or missing date means automatic rules.
 
     Raises ValueError on a malformed date or a negative or non-finite number.
     """
+    opts = opts or {}
     raw_date = opts.get("tariff_rules_from")
-    if raw_date is None or raw_date == "":
-        return None
-    if isinstance(raw_date, datetime):
+    automatic = raw_date is None or str(raw_date).strip() == ""
+    if automatic:
+        rules_from = DUTCH_RULES.netting_ends
+    elif isinstance(raw_date, datetime):
         raise ValueError(f"tariff_rules_from must be an ISO date, got {raw_date!r}")
-    if isinstance(raw_date, date):
+    elif isinstance(raw_date, date):
         rules_from = raw_date
     else:
         try:
@@ -156,6 +221,8 @@ def options_from_mapping(opts: Mapping[str, Any]) -> TariffOptions | None:
             ) from err
     return TariffOptions(
         rules_from=rules_from,
+        automatic_rules=automatic,
+        rules_from_source="auto" if automatic else "override",
         energy_tax_eur_kwh=_non_negative(opts, "energy_tax_eur_kwh"),
         export_tax_refund_eur_kwh=_non_negative(opts, "export_tax_refund_eur_kwh"),
         export_floor_eur_kwh=_optional_non_negative(opts, "export_floor_eur_kwh"),
@@ -171,8 +238,8 @@ def _optional_non_negative(opts: Mapping[str, Any], key: str) -> float | None:
     return _non_negative(opts, key)
 
 
-def options_from_config(cfg: Any) -> TariffOptions | None:
-    """The tariff options of a config object, None when not configured.
+def options_from_config(cfg: Any) -> TariffOptions:
+    """The tariff options of a config object (automatic when no date is set).
 
     Reads attributes with defaults, so a partial object works.
     """
@@ -190,27 +257,43 @@ def options_from_config(cfg: Any) -> TariffOptions | None:
     )
 
 
-def prices_for_quarters(
+def config_rule_statuses(
+    cfg: Any, local_date: date, rules: RuleSet = DUTCH_RULES
+) -> tuple[FieldStatus, ...]:
+    """Per-field statutory status for a config, with its override flags."""
+    return tariff_rule_statuses(
+        rules,
+        local_date,
+        energy_tax_override=options_from_config(cfg).energy_tax_override,
+        tax_reduction_override=bool(
+            str(getattr(cfg, "tax_reduction_eur_year", "") or "").strip()
+        ),
+    )
+
+
+def _price_segments(
     market: Sequence[float],
     starts: Sequence[datetime],
     options: TariffOptions,
     tz: tzinfo,
-) -> tuple[list[float], list[float]]:
-    """Return (import, export) prices per quarter; same length as ``market``."""
+    rules_set: RuleSet,
+) -> tuple[list[float | None], list[float | None], list[bool]]:
+    """Prices with None holes (and True flags) where the energy tax is missing."""
     if len(market) != len(starts):
         raise ValueError("market and starts must have the same length")
     if options.rules_from is None:
         raise ValueError("options.rules_from must be set")
     rules_from = options.rules_from
-    imports: list[float] = []
-    exports: list[float] = []
+    imports: list[float | None] = []
+    exports: list[float | None] = []
+    unconfirmed: list[bool] = []
 
-    def segment(k: int) -> tuple[bool, bool, float]:
+    def segment(k: int) -> tuple[bool, bool, float | None]:
         local = starts[k].astimezone(tz).date()
         is_post = local >= rules_from
         # Netting ends by law on ``netting_ends``, whatever ``rules_from`` is.
         netting = (not is_post) and netting_active_at(local, DUTCH_RULES)
-        return is_post, netting, tax_at(options, local)
+        return is_post, netting, tax_at(options, local, rules_set)
 
     i = 0
     n = len(market)
@@ -220,6 +303,12 @@ def prices_for_quarters(
         while j < n and segment(j) == key:
             j += 1
         is_post, netting, tax = key
+        if tax is None:
+            imports.extend([None] * (j - i))
+            exports.extend([None] * (j - i))
+            unconfirmed.extend([True] * (j - i))
+            i = j
+            continue
         extra: dict[str, float] = {}
         if options.purchase_margin_eur_kwh is not None:
             extra["purchase_margin"] = options.purchase_margin_eur_kwh
@@ -233,6 +322,7 @@ def prices_for_quarters(
                 export_floor=options.export_floor_eur_kwh,
                 feed_in_fee=options.feed_in_fee_eur_kwh
                 + (options.feed_in_fee_profile_eur_kwh or 0.0),
+                export_floor_fraction=options.export_floor_fraction_profile or 0.0,
                 **extra,
             )
         else:
@@ -240,8 +330,69 @@ def prices_for_quarters(
         imp, exp = quarter_prices(market[i:j], rules)
         imports.extend(imp)
         exports.extend(exp)
+        unconfirmed.extend([False] * (j - i))
         i = j
-    return imports, exports
+    return imports, exports, unconfirmed
+
+
+def prices_for_quarters(
+    market: Sequence[float],
+    starts: Sequence[datetime],
+    options: TariffOptions,
+    tz: tzinfo,
+    rules: RuleSet = DUTCH_RULES,
+) -> tuple[list[float], list[float]]:
+    """Return (import, export) prices per quarter; same length as ``market``.
+
+    Raises ValueError when an interval has no known energy tax: it has no
+    fallback here and a price without tax is never returned. Use
+    ``priced_intervals_checked`` to get the fallback and a flag instead.
+    """
+    imports, exports, unconfirmed = _price_segments(market, starts, options, tz, rules)
+    if any(unconfirmed):
+        raise ValueError("energy tax is not known for every interval")
+    return imports, exports  # type: ignore[return-value]
+
+
+def priced_intervals_checked(
+    market: Sequence[float | None],
+    starts: Sequence[datetime],
+    options: TariffOptions | None,
+    tz: tzinfo,
+    fallback_import: Sequence[float | None],
+    fallback_export: Sequence[float | None],
+    rules: RuleSet = DUTCH_RULES,
+) -> PricedIntervals:
+    """The one price adapter shared by the LP and the accounting.
+
+    Without options the fallback sequences come back unchanged. With options
+    every interval that has a market price is priced; an interval without one
+    keeps its fallback value (a hole stays a hole). An interval whose energy tax
+    is missing also keeps its fallback value and is flagged unconfirmed.
+    """
+    if not (len(market) == len(starts) == len(fallback_import) == len(fallback_export)):
+        raise ValueError("market, starts and fallbacks must have the same length")
+    out_imp = list(fallback_import)
+    out_exp = list(fallback_export)
+    flags = [False] * len(market)
+    if options is None:
+        return PricedIntervals(out_imp, out_exp, tuple(flags))
+    known = [i for i, m in enumerate(market) if m is not None]
+    if not known:
+        return PricedIntervals(out_imp, out_exp, tuple(flags))
+    new_imp, new_exp, new_flags = _price_segments(
+        [market[i] for i in known],  # type: ignore[misc]
+        [starts[i] for i in known],
+        options,
+        tz,
+        rules,
+    )
+    for k, i in enumerate(known):
+        if new_flags[k]:
+            flags[i] = True
+        else:
+            out_imp[i], out_exp[i] = new_imp[k], new_exp[k]
+    return PricedIntervals(out_imp, out_exp, tuple(flags))
 
 
 def priced_intervals(
@@ -252,27 +403,8 @@ def priced_intervals(
     fallback_import: Sequence[float | None],
     fallback_export: Sequence[float | None],
 ) -> tuple[list[float | None], list[float | None]]:
-    """The one price adapter shared by the LP and the accounting.
-
-    Without options the fallback sequences come back unchanged. With options
-    every interval that has a market price is priced by ``prices_for_quarters``;
-    an interval without one keeps its fallback value (a hole stays a hole).
-    """
-    if not (len(market) == len(starts) == len(fallback_import) == len(fallback_export)):
-        raise ValueError("market, starts and fallbacks must have the same length")
-    if options is None:
-        return list(fallback_import), list(fallback_export)
-    known = [i for i, m in enumerate(market) if m is not None]
-    out_imp = list(fallback_import)
-    out_exp = list(fallback_export)
-    if not known:
-        return out_imp, out_exp
-    new_imp, new_exp = prices_for_quarters(
-        [market[i] for i in known],  # type: ignore[misc]
-        [starts[i] for i in known],
-        options,
-        tz,
+    """``priced_intervals_checked`` without the flags: ``(imports, exports)``."""
+    result = priced_intervals_checked(
+        market, starts, options, tz, fallback_import, fallback_export
     )
-    for k, i in enumerate(known):
-        out_imp[i], out_exp[i] = new_imp[k], new_exp[k]
-    return out_imp, out_exp
+    return result.imports, result.exports

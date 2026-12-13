@@ -1,0 +1,291 @@
+"""Install and update the managed "Alpha EMS" dashboard.
+
+The dashboard is created once in Home Assistant's own Lovelace dashboards
+(storage mode, url path ``alpha-ems``). The hash, integration version and title
+language of the config we last wrote are kept in a Store. A later version, or a
+change of Home Assistant's language, regenerates the dashboard only while the
+live config still hashes to the stored value; an edited dashboard is never
+overwritten and raises the ``dashboard_modified`` repair issue instead. No other
+dashboard is ever read or written.
+
+Lovelace internals are not a stable API, so everything that touches them sits
+behind :class:`DashboardBackend`; when it is unavailable the sync logs and skips.
+The dashboard itself is deliberately left in place on unload and removal: it
+belongs to the user's Home Assistant.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from typing import Any, Protocol
+
+from homeassistant.const import EVENT_CORE_CONFIG_UPDATE
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.storage import Store
+
+from ..const import DOMAIN
+from ..dashboard import (
+    DashboardAction,
+    InstallationProfile,
+    build_dashboard,
+    config_hash,
+    decide_dashboard_action,
+    registry_resolver,
+)
+from ..dashboard.titles import DEFAULT_LANGUAGE, normalize_language
+
+_LOGGER = logging.getLogger(__name__)
+
+Resolver = Callable[[str], str | None]
+
+DASHBOARD_URL_PATH = "alpha-ems"
+DASHBOARD_TITLE = "Alpha EMS"
+DASHBOARD_ICON = "mdi:lightning-bolt"
+DASHBOARD_STORAGE_VERSION = 1
+DASHBOARD_STORAGE_KEY = f"{DOMAIN}.dashboard.{{entry_id}}"
+ISSUE_TRANSLATION_KEY = "dashboard_modified"
+
+
+class DashboardUnavailable(Exception):
+    """The Lovelace dashboards cannot be reached on this Home Assistant."""
+
+
+class DashboardBackend(Protocol):
+    """The only Lovelace surface used; always for ``DASHBOARD_URL_PATH``."""
+
+    async def async_load(self) -> dict[str, Any] | None:
+        """Return the live config, or ``None`` when there is none (yet)."""
+
+    async def async_save(self, config: dict[str, Any]) -> None:
+        """Create the dashboard if needed and store ``config`` in it."""
+
+
+class LovelaceBackend:
+    """Backend over Home Assistant's lovelace dashboards."""
+
+    def __init__(self, hass: Any) -> None:
+        self._hass = hass
+
+    def _dashboards(self) -> dict[str | None, Any]:
+        try:
+            from homeassistant.components.lovelace.const import LOVELACE_DATA
+        except ImportError as err:  # pragma: no cover - depends on the core
+            raise DashboardUnavailable("lovelace is not importable") from err
+        data = self._hass.data.get(LOVELACE_DATA)
+        if data is None:
+            raise DashboardUnavailable("lovelace is not set up")
+        return data.dashboards
+
+    async def async_load(self) -> dict[str, Any] | None:
+        existing = self._dashboards().get(DASHBOARD_URL_PATH)
+        if existing is None:
+            return None
+        if existing.mode != "storage":
+            # A YAML dashboard at our path is the user's, and cannot be saved to.
+            raise DashboardUnavailable("the dashboard path is not in storage mode")
+        from homeassistant.components.lovelace.dashboard import ConfigNotFound
+
+        try:
+            return await existing.async_load(False)
+        except ConfigNotFound:
+            return None
+
+    async def async_save(self, config: dict[str, Any]) -> None:
+        dashboards = self._dashboards()
+        if DASHBOARD_URL_PATH not in dashboards:
+            await self._async_create(dashboards)
+        await dashboards[DASHBOARD_URL_PATH].async_save(config)
+
+    async def _async_create(self, dashboards: dict[str | None, Any]) -> None:
+        """Create the dashboard entry the way the lovelace setup does.
+
+        The lovelace collection is not reachable from ``hass.data``, so a second
+        collection over the same store creates the item, and the dashboard and
+        panel are registered here.
+        """
+        try:
+            from homeassistant.components.lovelace import _register_panel
+            from homeassistant.components.lovelace.dashboard import (
+                DashboardsCollection,
+                LovelaceStorage,
+            )
+        except ImportError as err:  # pragma: no cover - depends on the core
+            raise DashboardUnavailable("lovelace API changed") from err
+
+        collection = DashboardsCollection(self._hass)
+        await collection.async_load()
+        item = next(
+            (
+                i
+                for i in collection.async_items()
+                if i.get("url_path") == DASHBOARD_URL_PATH
+            ),
+            None,
+        )
+        if item is None:
+            item = await collection.async_create_item(
+                {
+                    "url_path": DASHBOARD_URL_PATH,
+                    "title": DASHBOARD_TITLE,
+                    "icon": DASHBOARD_ICON,
+                    "show_in_sidebar": True,
+                    "require_admin": False,
+                    "allow_single_word": False,
+                }
+            )
+        dashboards[DASHBOARD_URL_PATH] = LovelaceStorage(self._hass, item)
+        try:
+            _register_panel(self._hass, DASHBOARD_URL_PATH, "storage", item, False)
+        except ValueError:
+            _LOGGER.warning("Alpha EMS dashboard panel was already registered")
+
+
+def dashboard_store(hass: Any, entry_id: str) -> Store[dict[str, Any]]:
+    """The Store holding the hash and version of the config we last wrote."""
+    return Store(
+        hass,
+        DASHBOARD_STORAGE_VERSION,
+        DASHBOARD_STORAGE_KEY.format(entry_id=entry_id),
+    )
+
+
+def dashboard_issue_id(entry_id: str) -> str:
+    """Issue id of the "dashboard was edited" repair issue of one entry."""
+    return f"dashboard_modified_{entry_id}"
+
+
+def clear_dashboard_issue(hass: Any, entry_id: str) -> None:
+    """Delete the repair issue (entry unload)."""
+    ir.async_delete_issue(hass, DOMAIN, dashboard_issue_id(entry_id))
+
+
+def _raise_modified_issue(hass: Any, entry_id: str) -> None:
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        dashboard_issue_id(entry_id),
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key=ISSUE_TRANSLATION_KEY,
+        translation_placeholders={
+            "title": DASHBOARD_TITLE,
+            "url_path": DASHBOARD_URL_PATH,
+        },
+    )
+
+
+async def async_sync_dashboard(
+    hass: Any,
+    entry_id: str,
+    *,
+    enabled: bool,
+    profile: InstallationProfile,
+    version: str,
+    backend: DashboardBackend | None = None,
+    resolve: Resolver | None = None,
+    language: str | None = DEFAULT_LANGUAGE,
+) -> DashboardAction | None:
+    """Install or update the dashboard; ``None`` when nothing was decided.
+
+    ``language`` is Home Assistant's configured language; the titles follow it
+    (``nl`` or ``en``, anything else English). A record without a language was
+    written in English. Never raises for an unreachable Lovelace: it logs and
+    skips.
+    """
+    language = normalize_language(language)
+    if not enabled:
+        clear_dashboard_issue(hass, entry_id)
+        return None
+    backend = backend or LovelaceBackend(hass)
+    store = dashboard_store(hass, entry_id)
+    stored = await store.async_load() or {}
+    try:
+        live = await backend.async_load()
+        live_hash = config_hash(live) if live else None
+        generated = build_dashboard(profile, resolve, language)
+        action = decide_dashboard_action(
+            stored_hash=stored.get("hash"),
+            stored_version=stored.get("version"),
+            live_hash=live_hash,
+            current_version=version,
+        )
+        if (
+            action is DashboardAction.UNCHANGED
+            and stored.get("language", DEFAULT_LANGUAGE) != language
+        ):
+            # Still our own output (live hash matches the record): follow the
+            # new language. An edited dashboard never gets here.
+            action = DashboardAction.UPDATE
+        if (
+            action is DashboardAction.OWNER_MODIFIED
+            and stored.get("hash") is None
+            and live_hash == config_hash(generated)
+        ):
+            # Our own output, only the record is gone (store removed): adopt it.
+            action = DashboardAction.UPDATE
+        if action in (DashboardAction.INSTALL, DashboardAction.UPDATE):
+            await backend.async_save(generated)
+            await store.async_save(
+                {
+                    "hash": config_hash(generated),
+                    "version": version,
+                    "language": language,
+                }
+            )
+    except DashboardUnavailable as err:
+        _LOGGER.info("Alpha EMS dashboard not managed: %s", err)
+        return None
+    if action is DashboardAction.OWNER_MODIFIED:
+        _raise_modified_issue(hass, entry_id)
+    else:
+        clear_dashboard_issue(hass, entry_id)
+    return action
+
+
+def profile_from_config(config: Any) -> InstallationProfile:
+    """The equipment the dashboard shows, from the effective source config."""
+    return InstallationProfile(
+        has_pv=bool(config.has_pv),
+        has_battery=bool(config.battery_soc_entity),
+        has_ev=bool(config.ev_power_entity),
+    )
+
+
+async def async_run_dashboard_sync(hass: Any, entry: Any) -> None:
+    """Sync once for ``entry``; never raises (a dashboard must not stop setup)."""
+    from homeassistant.loader import async_get_integration
+
+    try:
+        integration = await async_get_integration(hass, DOMAIN)
+        config = entry.runtime_data.config
+        resolver = registry_resolver(
+            er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id),
+            entry.entry_id,
+        )
+        await async_sync_dashboard(
+            hass,
+            entry.entry_id,
+            enabled=bool(config.auto_dashboard),
+            profile=profile_from_config(config),
+            version=str(integration.version),
+            resolve=resolver,
+            language=getattr(hass.config, "language", None) or DEFAULT_LANGUAGE,
+        )
+    except Exception as err:
+        _LOGGER.warning("Alpha EMS dashboard sync failed: %s", err)
+
+
+def async_track_language_change(hass: Any, entry: Any) -> Callable[[], None]:
+    """Re-sync the dashboard when Home Assistant's language changes.
+
+    Returns the unsubscribe callback. The sync itself decides whether the
+    dashboard may follow (only while it is still our own output).
+    """
+
+    async def _on_core_config_update(event: Any) -> None:
+        if "language" in (event.data or {}):
+            await async_run_dashboard_sync(hass, entry)
+
+    return hass.bus.async_listen(EVENT_CORE_CONFIG_UPDATE, _on_core_config_update)

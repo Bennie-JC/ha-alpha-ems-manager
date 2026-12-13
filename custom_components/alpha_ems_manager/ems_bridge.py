@@ -45,9 +45,9 @@ from .ems.execution.steering import Steering, parse_steering
 from .ems.execution.translate import ACTION_CHARGE, RowSpec
 from .ems.forecast.battery_learn import (
     CAPACITY_FRAC_RANGE,
-    ROUND_TRIP_RANGE,
     STANDBY_W_RANGE,
 )
+from .ems.forecast.efficiency_resolve import EfficiencyResolution, resolve_efficiency
 from .ems.forecast.thermal import CopParams
 from .ems.forecast.types import ForecastSeries
 from .ems.optimizer.margins import effective_hurdle, wear_dc_from_ac_option
@@ -55,6 +55,7 @@ from .ems.optimizer.model import Problem, clamp_exports
 from .ems.optimizer.scenarios import expected_load_surplus, generate_scenarios
 from .ems.optimizer.terminal import (
     TerminalValue,
+    conservative_import_price,
     terminal_from_outlook,
     terminal_from_scenarios,
 )
@@ -157,6 +158,10 @@ class BridgeSnapshot:
     # fraction; each value is used only inside the learner's range constants.
     battery_standby_w: float | None = None
     battery_round_trip_learned: float | None = None
+    # Confidence (0..1) of the learned round trip, and the Advanced override in
+    # percent (None = no override); see ``resolve_efficiency``.
+    battery_round_trip_confidence: float | None = None
+    battery_efficiency_override_percent: float | None = None
     battery_capacity_learned_kwh: float | None = None
     # Shadow-LP only: the PV-curtail option and the steering mode it depends on.
     # Off/legacy defaults keep every existing construction unchanged.
@@ -178,6 +183,11 @@ class BridgeSnapshot:
     # (EUR), grid-charge margin (EUR/kWh) and the wear option (EUR per AC kWh
     # charged plus discharged). Neutral defaults change no existing construction.
     allow_grid_charging: bool = True
+    # False when the tariffs behind the prices are not confirmed (see
+    # ``ems.tariffs.assessment``); the LP then blocks arbitrage. ``tariff_reasons``
+    # names the unconfirmed inputs (no amounts).
+    tariffs_confirmed: bool = True
+    tariff_reasons: tuple[str, ...] = ()
     minimum_trade_gain_eur: float = 0.0
     grid_charge_margin_eur_per_kwh: float = 0.0
     battery_throughput_cost_eur_per_kwh: float = 0.0
@@ -262,11 +272,33 @@ def _in_range(value: Any, lo: float, hi: float) -> bool:
     return _fin(value) and lo <= value <= hi
 
 
-def effective_round_trip_percent(configured_pct: float, learned: Any) -> float:
-    """The round-trip efficiency in percent the LP uses (learned when in range)."""
-    if _in_range(learned, *ROUND_TRIP_RANGE):
-        return learned * 100.0
-    return configured_pct
+def effective_round_trip_percent(
+    configured_pct: float,
+    learned: Any,
+    confidence: Any = None,
+    override_pct: Any = None,
+) -> float:
+    """The round-trip efficiency in percent the LP uses (``resolve_efficiency``)."""
+    return resolve_efficiency(
+        configured_pct, override_pct, learned, confidence
+    ).value_pct
+
+
+def resolve_coordinator_efficiency(coordinator: Any) -> EfficiencyResolution:
+    """Resolve the LP efficiency from a coordinator's config and learned model."""
+    cfg = getattr(coordinator, "config", None)
+    learned = getattr(coordinator, "learned_battery", None)
+    conf = getattr(learned, "confidence", None)
+    return resolve_efficiency(
+        getattr(
+            cfg,
+            "battery_round_trip_efficiency_percent",
+            DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
+        ),
+        getattr(cfg, "battery_efficiency_override_percent", None),
+        getattr(learned, "round_trip", None),
+        conf.get("round_trip") if isinstance(conf, Mapping) else None,
+    )
 
 
 def _battery(snap: BridgeSnapshot) -> BatterySpec | None:
@@ -281,7 +313,12 @@ def _battery(snap: BridgeSnapshot) -> BatterySpec | None:
     standby_kw = 0.0
     if _in_range(snap.battery_standby_w, *STANDBY_W_RANGE):
         standby_kw = snap.battery_standby_w / 1000.0
-    rt = effective_round_trip_percent(rt, snap.battery_round_trip_learned)
+    rt = effective_round_trip_percent(
+        rt,
+        snap.battery_round_trip_learned,
+        snap.battery_round_trip_confidence,
+        snap.battery_efficiency_override_percent,
+    )
     if cap > 0 and _in_range(
         snap.battery_capacity_learned_kwh,
         CAPACITY_FRAC_RANGE[0] * cap,
@@ -347,8 +384,14 @@ def terminal_for_horizon(
     expected_load = sum(max(0.0, d - p) for d, p in zip(w_load, w_pv, strict=True))
     expected_surplus = sum(max(0.0, p - d) for d, p in zip(w_load, w_pv, strict=True))
     try:
+        window = imports[-n:]
         return terminal_from_scenarios(
-            imports[-n:], exports[-n:], expected_load, expected_surplus, battery
+            window,
+            exports[-n:],
+            expected_load,
+            expected_surplus,
+            battery,
+            max_high_import_eur_kwh=conservative_import_price(window, window),
         )
     except ValueError:
         return None
@@ -385,12 +428,14 @@ def terminal_from_scenario_tail(
             load_fc, pv_fc, prices, n=TERMINAL_SCENARIOS, seed=TERMINAL_SEED
         )
         expected_load, expected_surplus = expected_load_surplus(scenarios, steps - n)
+        window = imports[steps - n :]
         return terminal_from_scenarios(
-            imports[steps - n :],
+            window,
             exports[steps - n :],
             expected_load,
             expected_surplus,
             battery,
+            max_high_import_eur_kwh=conservative_import_price(window, window),
         )
     except ValueError:
         return None
@@ -539,25 +584,39 @@ def _make_problem(
 ) -> Problem:
     """``scenario_bands`` (extended horizon) selects the scenario terminal value."""
     terminal: TerminalValue | None = None
-    if snap.terminal_enabled:
+    terminal_basis = "none"
+    # Unconfirmed tariffs: no terminal value (it would value energy at guessed
+    # prices). This sits before every path, the outlook one included.
+    if not snap.tariffs_confirmed:
+        terminal_basis = "none_unconfirmed_tariffs"
+    elif snap.terminal_enabled:
         outlook = snap.later_outlook
         if outlook is not None:
             try:
+                n = round(24 / STEP_H)
                 terminal = terminal_from_outlook(
                     outlook.import_prices,
                     outlook.export_prices,
                     outlook.expected_load_kwh,
                     outlook.expected_surplus_kwh,
                     battery,
+                    max_high_import_eur_kwh=conservative_import_price(
+                        outlook.import_prices, imports[-n:]
+                    ),
                 )
+                terminal_basis = "conservative_outlook"
             except ValueError:
                 terminal = None
         elif scenario_bands is None:
             terminal = terminal_for_horizon(imports, exports, load, pv, battery, STEP_H)
+            terminal_basis = "horizon_tail"
         else:
             terminal = terminal_from_scenario_tail(
                 imports, exports, *scenario_bands, battery, STEP_H, steps
             )
+            terminal_basis = "scenario_tail"
+    if terminal is None and terminal_basis != "none_unconfirmed_tariffs":
+        terminal_basis = "none"
     airco = _airco_load(snap.airco, steps, pv)
     boiler = _boiler_load(snap.boiler, steps)
     cap = snap.actuator_capability
@@ -585,9 +644,11 @@ def _make_problem(
         soc0_kwh=soc,
         hurdle_eur_kwh=hurdle,
         allow_grid_charging=snap.allow_grid_charging,
+        block_arbitrage=not snap.tariffs_confirmed,
         max_export_kw=snap.max_export_kw,
         loads=tuple(x for x in (airco, boiler) if x is not None),
         terminal=terminal,
+        terminal_basis=terminal_basis,
         **cap_fields,
     )
 
@@ -702,6 +763,10 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         now=now,
         battery_standby_w=getattr(learned, "standby_w", None),
         battery_round_trip_learned=getattr(learned, "round_trip", None),
+        battery_round_trip_confidence=resolve_coordinator_efficiency(
+            coordinator
+        ).confidence,
+        battery_efficiency_override_percent=c("battery_efficiency_override_percent"),
         battery_capacity_learned_kwh=getattr(learned, "capacity_kwh", None),
         soc_kwh=g("soc_kwh"),
         battery_capacity_kwh=c("battery_capacity_kwh"),

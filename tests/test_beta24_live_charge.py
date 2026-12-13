@@ -97,6 +97,7 @@ from custom_components.alpha_ems_manager.execution import (
     parse_target,
     target_as_published,
 )
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .live_capability import assert_charge_only_capability
 from .lp_targets import inject_targets
@@ -109,7 +110,7 @@ from .test_beta23_lifecycle_reporting import (
 from .test_control_pipeline import make_intent
 from .test_stage_b_controller import progress_of
 
-pytestmark = pytest.mark.usefixtures("control_surface")
+pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
 
 
 def charge_target():
@@ -1919,6 +1920,27 @@ RESET_ORDER = (
 )
 
 
+def plan_the_house_load(coordinator, house_kw: float = 2.0) -> None:
+    """Add the fixture site's house load to every row's planned grid import.
+
+    The synthetic row plans the charge alone; the site then draws ``house_kw`` on
+    top, which the forecast-error guard would read as load above forecast and use to
+    release the row. Plan rows are the single source of the executing quarter.
+    """
+    from dataclasses import replace
+
+    plan = coordinator._plan
+    if plan is None:
+        return
+    coordinator._plan = replace(
+        plan,
+        rows=tuple(
+            replace(row, desired_grid_kw=row.desired_grid_kw + house_kw)
+            for row in plan.rows
+        ),
+    )
+
+
 async def owned_live_charge(hass, config_data, frank, live_surface, *, quarters=5):
     """Return a coordinator owning a physically running charge."""
     coordinator, trace = await drive_live_charge(
@@ -1927,6 +1949,7 @@ async def owned_live_charge(hass, config_data, frank, live_surface, *, quarters=
     assert any(row["ownership"] == OWNERSHIP_OWNED for row in trace), trace
     assert hass.states.get(DISPATCH_ENABLE).state == "on"
     assert coordinator.store.execution_record is not None
+    plan_the_house_load(coordinator)
     live_surface.calls.clear()
     return coordinator
 

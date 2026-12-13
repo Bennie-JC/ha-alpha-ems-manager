@@ -2,7 +2,9 @@
 
 from .deprecation_notices import (
     clear_deprecation_issues,
+    remove_retired_sensor_entries,
     sync_deprecation_issues,
+    sync_tariff_rules_issue,
 )
 from .hooks import (
     EmsHooks,
@@ -42,6 +44,7 @@ __all__ = [
     "record_outdoor",
     "register_finalised_quarter",
     "register_refresh",
+    "remove_retired_sensor_entries",
     "run_outage_shadow",
     "run_shadow",
     "schedule_battery_learning",
@@ -49,6 +52,7 @@ __all__ = [
     "sync_deprecation_issues",
     "sync_fallback_issues",
     "sync_owner_issue",
+    "sync_tariff_rules_issue",
     "teach_load",
     "teach_pv",
 ]

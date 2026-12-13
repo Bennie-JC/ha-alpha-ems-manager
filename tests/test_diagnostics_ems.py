@@ -288,10 +288,21 @@ async def test_decision_records_key_is_present_in_both_compat_modes(
 async def test_battery_efficiency_block(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
-    """The block carries exactly four numeric-or-None keys and no ledger field."""
+    """The block carries the four numeric-or-None keys plus ``resolved``, no ledger."""
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     block = payload["battery_efficiency"]
-    assert set(block) == {"configured_pct", "learned_pct", "effective_pct", "gap_pct"}
+    assert set(block) == {
+        "configured_pct",
+        "learned_pct",
+        "effective_pct",
+        "gap_pct",
+        "resolved",
+    }
+    assert block["resolved"] == {
+        "value": block["configured_pct"],
+        "source": "default",
+        "confidence": None,
+    }
     assert block["learned_pct"] is None
     assert block["gap_pct"] is None
     assert block["effective_pct"] == block["configured_pct"]
@@ -365,3 +376,74 @@ async def test_outage_block_has_only_the_documented_keys_and_no_ids(
     assert set(after["outage"]) == OUTAGE_KEYS
     assert after["outage"]["safety_hits"] == {"frost_protection": 1}
     assert "secret_boiler" not in str(after["outage"])
+
+
+async def test_device_demand_block_defaults_and_override(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Nothing learned: defaults; an override replaces them; shares stay <= 1."""
+    from dataclasses import replace
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["learning"]["device_demand"]
+    assert block["devices"] == {}
+    assert block["resolved"]["boiler"]["source"] == "default"
+    assert block["resolved"]["ev"]["source"] == "default"
+    assert block["share_sum"] <= 1.0
+
+    coordinator = setup_integration.runtime_data
+    coordinator.ems_learned = replace(
+        coordinator.ems_learned,
+        extra={
+            "device_demand": {
+                "boiler": {
+                    "kwh_per_day": 2.0,
+                    "share_of_house_load": 0.3,
+                    "confidence": 0.9,
+                },
+                "ev": {
+                    "kwh_per_day": 8.0,
+                    "share_of_house_load": 0.6,
+                    "confidence": 0.2,
+                },
+            }
+        },
+    )
+    coordinator.config = replace(coordinator.config, boiler_kwh_day_override=4.0)
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "learning"
+    ]["device_demand"]
+    assert block["devices"]["ev"]["value"] == 8.0
+    assert block["devices"]["boiler"]["confidence"] == 0.9
+    assert block["resolved"]["boiler"]["source"] == "override"
+    assert block["resolved"]["boiler"]["value"] == 4.0
+    assert block["resolved"]["ev"]["source"] == "default"  # low confidence
+    assert block["share_sum"] == 0.9
+
+
+async def test_emergency_reserve_normal_block(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The normal reserve is listed with value, source and confidence."""
+    from custom_components.alpha_ems_manager.ems.emergency_reserve.learned import (
+        ReserveSuggestion,
+    )
+
+    coordinator = setup_integration.runtime_data
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "emergency_reserve_normal"
+    ]
+    assert set(block) == {"value", "source", "confidence"}
+    assert block["source"] == "default"
+    coordinator.learned_reserve = ReserveSuggestion(0.45, 4.5, "learned", 0.9)
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "emergency_reserve_normal"
+    ]
+    assert block == {"value": 45.0, "source": "learned", "confidence": 0.9}
+    coordinator.config = dataclasses.replace(
+        coordinator.config, emergency_reserve_override_percent=60.0
+    )
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "emergency_reserve_normal"
+    ]
+    assert block["source"] == "override" and block["value"] == 60.0

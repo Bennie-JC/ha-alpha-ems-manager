@@ -218,6 +218,28 @@ Onbekende waarden zijn `null`. Alleen getallen en vaste labels: geen entiteits-i
 
 ---
 
+## Wat is het installation-profile-blok?
+
+**Kijk in:** `installation_profile`
+
+Het geanonimiseerde ontdekkingsprofiel: categorieën, betrouwbaarheid, brontypes en
+openstaande bevestigingen, waarbij entiteit-id's, namen, serienummers en waarden
+zijn vervangen door plaatshouders (`entity_1`, ...). Het is `null` zolang er geen
+profiel is ontdekt, en als de entry niet geladen is.
+
+---
+
+## Wat is het health-blok?
+
+Het `health`-blok vat de installatiecontroles samen: `status` (`ok`, `warning` of
+`problem`, het slechtste resultaat, dezelfde waarde als de sensor Systeemstatus), de
+aantallen per ernst en `failing`: groep, controle-id en ernst van elke controle die niet
+ok is. Het is `null` tot de eerste run. De controles draaien bij het opstarten (dus ook na
+een wijziging van de opties) en elk heel uur. Het bevat geen entiteits-id's en geen
+foutteksten.
+
+---
+
 ## Wat er níet in de diagnostiek staat
 
 Geen inloggegevens, geen volledige leergeschiedenis, en geen prijsreeksen. Het `price`-blok

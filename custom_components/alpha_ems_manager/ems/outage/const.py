@@ -176,3 +176,17 @@ MAX_RESTORE_RETRIES: Final = 3
 BOILER_RESTORE_TARGET_C: Final = 60
 COMPRESSOR_DEFAULT_MIN_OFF_SECONDS: Final = 300
 BOILER_HYGIENE_HOLD_SECONDS: Final = 600
+
+#: True only once a runtime caller executes the outage plan (``outage_exec``,
+#: ownership bridge, network shedding). Shipped False: nothing executes the
+#: plan today, so ``lp_suspended_now`` must keep the normal LP running during a
+#: confirmed outage. The executor wiring issue flips this to True.
+OUTAGE_EXECUTOR_WIRED: Final = False
+
+#: Distinct shadow days the validation gate needs before automatic control may
+#: be enabled. The default is 7; options may raise it but never go below the
+#: fixed minimum of 3.
+OUTAGE_SHADOW_DAYS_DEFAULT: Final = 7
+OUTAGE_SHADOW_DAYS_MIN: Final = 3
+#: Optional options key (no form field) that raises the required days.
+OPT_OUTAGE_SHADOW_DAYS_REQUIRED: Final = "outage_shadow_days_required"

@@ -1,0 +1,203 @@
+"""Steering blockers: one test per code, ordering, open snapshot, purity."""
+
+from __future__ import annotations
+
+import ast
+import importlib
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from custom_components.alpha_ems_manager import const
+from custom_components.alpha_ems_manager.ems.status import (
+    Blocker,
+    SteeringFacts,
+    primary,
+    steering_blockers,
+)
+
+sb = importlib.import_module(
+    "custom_components.alpha_ems_manager.ems.status.steering_blockers"
+)
+
+OPEN = SteeringFacts(
+    mode="active",
+    execution_enabled=True,
+    dry_run=False,
+    lp_plan_exists=True,
+    battery_owner_automatic=True,
+    battery_action_executable=True,
+    ev_control_enabled=True,
+    ev_owner_automatic=True,
+    boiler_control_enabled=True,
+    airco_control_enabled=True,
+    outage_shadow_export_present=True,
+    outage_simulation_approved=True,
+)
+
+
+@pytest.fixture
+def released(monkeypatch):
+    """Pretend every release-gate constant is open."""
+    for name in (
+        "CONTROL_EXECUTION_AVAILABLE",
+        "EV_CONTROL_EXECUTION_AVAILABLE",
+        "BOILER_CONTROL_EXECUTION_AVAILABLE",
+        "AIRCO_CONTROL_EXECUTION_AVAILABLE",
+    ):
+        monkeypatch.setattr(sb, name, True)
+
+
+def codes(facts):
+    return [b.code for b in steering_blockers(facts)]
+
+
+def test_fully_open_returns_nothing(released):
+    assert steering_blockers(OPEN) == ()
+    assert primary(()) is None
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        ({"lp_plan_exists": False}, "battery.not_planned"),
+        ({"mode": "off"}, "battery.mode_not_active"),
+        ({"execution_enabled": False}, "battery.execution_not_enabled"),
+        ({"dry_run": True}, "battery.dry_run"),
+        ({"battery_owner_automatic": False}, "battery.owner_not_automatic"),
+        ({"battery_action_executable": False}, "battery.action_not_executable"),
+        ({"lp_plan_exists": False}, "ev.not_planned"),
+        ({"mode": "off"}, "ev.mode_not_active"),
+        ({"ev_control_enabled": False}, "ev.control_disabled"),
+        ({"ev_owner_automatic": False}, "ev.owner_not_automatic"),
+        ({"lp_plan_exists": False}, "boiler.not_planned"),
+        ({"boiler_control_enabled": False}, "boiler.control_disabled"),
+        ({"lp_plan_exists": False}, "airco.not_planned"),
+        ({"airco_control_enabled": False}, "airco.control_disabled"),
+        ({"outage_shadow_forced": True}, "outage.shadow_forced"),
+        ({"outage_shadow_export_present": False}, "outage.no_shadow_export"),
+        ({"outage_simulation_approved": False}, "outage.simulation_not_approved"),
+        (
+            {"outage_shadow_days": 3, "outage_required_days": 7},
+            "outage.shadow_period",
+        ),
+    ],
+)
+def test_each_code_alone(released, change, code):
+    assert code in codes(replace(OPEN, **change))
+
+
+@pytest.mark.parametrize("component", ["battery", "ev", "boiler", "airco"])
+def test_release_gate_reported_whatever_the_options(monkeypatch, component):
+    name = {
+        "battery": "CONTROL_EXECUTION_AVAILABLE",
+        "ev": "EV_CONTROL_EXECUTION_AVAILABLE",
+        "boiler": "BOILER_CONTROL_EXECUTION_AVAILABLE",
+        "airco": "AIRCO_CONTROL_EXECUTION_AVAILABLE",
+    }[component]
+    monkeypatch.setattr(sb, name, False)
+    found = [
+        b
+        for b in steering_blockers(OPEN)
+        if b.code == f"{component}.execution_unavailable"
+    ]
+    assert len(found) == 1
+    assert found[0].step_key == sb.STEP_NOT_AVAILABLE
+
+
+def test_release_gate_constants_are_read_not_copied():
+    assert const.EV_CONTROL_EXECUTION_AVAILABLE is sb.EV_CONTROL_EXECUTION_AVAILABLE
+    assert (
+        const.BOILER_CONTROL_EXECUTION_AVAILABLE
+        is sb.BOILER_CONTROL_EXECUTION_AVAILABLE
+    )
+    assert (
+        const.AIRCO_CONTROL_EXECUTION_AVAILABLE is sb.AIRCO_CONTROL_EXECUTION_AVAILABLE
+    )
+
+
+def test_battery_order_deepest_first():
+    facts = SteeringFacts()
+    battery = [b.code for b in steering_blockers(facts) if b.component == "battery"]
+    expected = [
+        "battery.not_planned",
+        "battery.execution_unavailable",
+        "battery.mode_not_active",
+        "battery.execution_not_enabled",
+        "battery.dry_run",
+        "battery.owner_not_automatic",
+        "battery.action_not_executable",
+    ]
+    if const.CONTROL_EXECUTION_AVAILABLE:
+        expected.remove("battery.execution_unavailable")
+    assert battery == expected
+    assert primary(steering_blockers(facts)).code == "battery.not_planned"
+
+
+def test_ev_order_and_outage_order(released):
+    facts = SteeringFacts()
+    ev = [b.code for b in steering_blockers(facts) if b.component == "ev"]
+    assert ev == [
+        "ev.not_planned",
+        "ev.mode_not_active",
+        "ev.control_disabled",
+        "ev.owner_not_automatic",
+    ]
+    outage = [
+        b.code
+        for b in steering_blockers(replace(facts, outage_shadow_forced=True))
+        if b.component == "outage"
+    ]
+    assert outage == [
+        "outage.shadow_forced",
+        "outage.no_shadow_export",
+        "outage.simulation_not_approved",
+    ]
+
+
+def test_shadow_period_blocker_carries_the_progress():
+    facts = replace(OPEN, outage_shadow_days=3, outage_required_days=7)
+    found = [b for b in steering_blockers(facts) if b.code == "outage.shadow_period"]
+    assert [b.params for b in found] == [(("days", 3), ("required", 7))]
+
+
+@pytest.mark.parametrize(("days", "required"), [(7, 7), (9, 7), (0, 0)])
+def test_shadow_period_blocker_absent_when_complete_or_unknown(days, required):
+    facts = replace(OPEN, outage_shadow_days=days, outage_required_days=required)
+    assert "outage.shadow_period" not in codes(facts)
+
+
+def test_components_are_grouped_in_fixed_order():
+    seen = []
+    for b in steering_blockers(SteeringFacts()):
+        if not seen or seen[-1] != b.component:
+            seen.append(b.component)
+    assert seen == ["battery", "ev", "boiler", "airco", "outage"]
+
+
+def test_blocker_shape():
+    for b in steering_blockers(SteeringFacts()):
+        assert isinstance(b, Blocker)
+        assert b.component in sb.COMPONENTS
+        assert b.reason_key.startswith("steering.blocker.")
+        assert b.step_key.startswith("steering.step.")
+
+
+def test_reused_refusal_codes_match_safety_constants():
+    assert sb.BLOCKER_RELEASE_GATE == const.REFUSE_EXECUTION_UNAVAILABLE
+    assert sb.BLOCKER_MODE_NOT_ACTIVE == const.REFUSE_MODE_NOT_ACTIVE
+    assert sb.BLOCKER_EXECUTION_NOT_ENABLED == const.REFUSE_EXECUTION_NOT_ENABLED
+    assert sb.BLOCKER_OWNER_NOT_AUTOMATIC == const.REFUSE_OWNER_NOT_AUTOMATIC
+
+
+def test_module_is_pure_and_has_no_owned_comparison():
+    path = Path(sb.__file__)
+    tree = ast.parse(path.read_text())
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            assert not any(a.name.startswith("homeassistant") for a in node.names)
+        if isinstance(node, ast.ImportFrom):
+            assert not (node.module or "").startswith("homeassistant")
+        if isinstance(node, ast.Compare):
+            assert "owned" not in ast.unparse(node)

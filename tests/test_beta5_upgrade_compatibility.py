@@ -270,7 +270,9 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         "sensor.alpha_ems_ev_decision_reason": f"{entry_id}_ev_decision_reason",
         "sensor.alpha_ems_expected_base_load": f"{entry_id}_expected_base_load",
         "sensor.alpha_ems_expected_pv": f"{entry_id}_expected_pv",
-        "sensor.alpha_ems_actual_load_so_far": f"{entry_id}_actual_load_so_far",
+        # Renamed to "Base load so far" (#1176): the unique id is unchanged.
+        "sensor.alpha_ems_base_load_so_far": f"{entry_id}_actual_load_so_far",
+        "sensor.alpha_ems_measured_load_so_far": f"{entry_id}_measured_load_so_far",
         "sensor.alpha_ems_expected_energy_cost": f"{entry_id}_expected_energy_cost",
         "sensor.alpha_ems_expected_net_export": f"{entry_id}_expected_net_export",
         "sensor.alpha_ems_expected_net_import": f"{entry_id}_expected_net_import",
@@ -281,15 +283,18 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         # The insight sensors (EMS next generation) are additive.
         "sensor.alpha_ems_next_action": f"{entry_id}_ng_next_action",
         "sensor.alpha_ems_decision_reason": f"{entry_id}_ng_decision_reason",
+        "sensor.alpha_ems_decision_explanation": f"{entry_id}_ng_decision_explanation",
         "sensor.alpha_ems_plan_horizon": f"{entry_id}_ng_plan_horizon",
         "sensor.alpha_ems_plan_net_cost": f"{entry_id}_ng_plan_net_cost",
         "sensor.alpha_ems_solve_time": f"{entry_id}_ng_solve_time",
         "sensor.alpha_ems_active_strategy": f"{entry_id}_ng_active_strategy",
         "sensor.alpha_ems_fallback_reason": f"{entry_id}_ng_fallback_reason",
+        "sensor.alpha_ems_system_status": f"{entry_id}_system_status",
+        "sensor.alpha_ems_battery_efficiency": f"{entry_id}_battery_efficiency",
+        "sensor.alpha_ems_steering_status": f"{entry_id}_steering_status",  # #1119
         "sensor.alpha_ems_net_return_today": f"{entry_id}_ng_net_return_today",
         "sensor.alpha_ems_net_return_this_month": f"{entry_id}_ng_net_return_month",
         "sensor.alpha_ems_start_advice": f"{entry_id}_ng_start_advice_time",
-        "sensor.alpha_ems_throughput_today": f"{entry_id}_ng_throughput_today",
         "sensor.alpha_ems_equivalent_cycles_today": (
             f"{entry_id}_ng_equivalent_cycles_today"
         ),
@@ -299,9 +304,6 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         ),
         "sensor.alpha_ems_pv_forecast_error_trend": (
             f"{entry_id}_forecast_error_trend_pv"
-        ),
-        "sensor.alpha_ems_cop_forecast_error_trend": (
-            f"{entry_id}_forecast_error_trend_cop"
         ),
         "binary_sensor.alpha_ems_problem": f"{entry_id}_problem",
         "select.alpha_ems_control_mode": f"{entry_id}_control_mode",

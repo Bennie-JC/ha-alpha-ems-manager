@@ -27,7 +27,6 @@ from custom_components.alpha_ems_manager.const import (
     CONF_BATTERY_MIN_SOC_PERCENT,
     CONF_BATTERY_POWER_ENTITY,
     CONF_BATTERY_POWER_SIGN,
-    CONF_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     CONF_BATTERY_SOC_ENTITY,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_POWER_ENTITY,
@@ -292,7 +291,7 @@ async def test_every_entity_id_and_unique_id_survives(
         assert ours[entity_id].startswith(f"{upgraded.entry_id}_")
     for entity_id in BATTERY_ENTITIES:
         assert entity_id in ours, entity_id
-    # The twelve insight sensors are additive; named, so a swap fails as loudly.
+    # The eleven insight sensors are additive; named, so a swap fails as loudly.
     assert set(ours) >= INSIGHT_ENTITIES
     assert len(ours) == LEGACY_ENTITY_COUNT + len(INSIGHT_ENTITIES)
     assert not any("_2" in entity_id for entity_id in ours)
@@ -499,7 +498,6 @@ async def test_a_partially_configured_battery_still_declines(
             {
                 CONF_BATTERY_CAPACITY_KWH: 10.0,
                 CONF_BATTERY_MIN_SOC_PERCENT: 20.0,
-                CONF_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT: 90.0,
             },
         )
         await hass.async_block_till_done()

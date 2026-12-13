@@ -25,6 +25,7 @@ from ...const import (
     CONF_EMERGENCY_LONGITUDE,
     CONF_EMERGENCY_POSTCODE,
     CONF_EMERGENCY_RESERVE_ENABLED,
+    CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT,
     CONF_EMERGENCY_TARGET_ANNOUNCED,
     CONF_EMERGENCY_TARGET_ELEVATED,
     CONF_EMERGENCY_TARGET_NORMAL,
@@ -83,12 +84,10 @@ def physical_floor_percent(
 ) -> float:
     """The physical SoC floor in percent that the LP and the inverter use.
 
-    Feature off: the manual minimum, exactly as before. Feature on: the manual
-    minimum no longer feeds the floor; the floor is the safety minimum that
-    applies today when the manual value is 0 (the device's own cutoff and
-    hardware minimum), never lower. The emergency floor is a planning bound
-    only and never reaches this function, so the discharge cutoff written to
-    the inverter always comes from here.
+    Feature off: the configured minimum, exactly as before. Feature on: the
+    configured minimum is not an absolute floor and this returns 0.0; the
+    reserve rules (the emergency floor and targets, a planning bound only) take
+    over. The discharge cutoff written to the inverter always comes from here.
     """
     if emergency_enabled(options):
         return 0.0
@@ -127,6 +126,59 @@ def targets_from_options(options: Mapping[str, Any]) -> ReserveTargets:
     except ValueError:
         return defaults
     return targets
+
+
+#: Confidence from which the learned suggestion replaces the configured target.
+LEARNED_CONFIDENCE_MIN = 0.5
+
+
+@dataclasses.dataclass(frozen=True)
+class NormalReserve:
+    """The resolved everyday reserve: fraction, origin and confidence."""
+
+    frac: float
+    source: str  # "override", "learned" or "default"
+    confidence: float | None
+
+
+def resolve_normal_reserve(
+    configured_normal: float,
+    override_percent: float | None,
+    suggestion: Any,
+    *,
+    physical_floor_frac: float,
+    user_cap_frac: float,
+) -> NormalReserve:
+    """Override beats a confident learned suggestion beats the configured value.
+
+    The result lies between the physical floor and the user cap (the floor wins
+    when the cap is below it), so no source can break either bound.
+    """
+    confidence = getattr(suggestion, "confidence", None)
+    if override_percent is not None and 0.0 <= override_percent <= 100.0:
+        frac, source = override_percent / 100.0, "override"
+    elif (
+        getattr(suggestion, "source", None) == "learned"
+        and isinstance(confidence, (int, float))
+        and confidence >= LEARNED_CONFIDENCE_MIN
+    ):
+        frac, source = float(suggestion.frac), "learned"
+    else:
+        frac, source = configured_normal, "default"
+    frac = max(physical_floor_frac, min(frac, user_cap_frac))
+    return NormalReserve(frac, source, confidence if source != "override" else None)
+
+
+def targets_with_normal(
+    configured: ReserveTargets, normal: NormalReserve
+) -> ReserveTargets:
+    """Replace only ``normal``; a non-monotonic result keeps the configured ones."""
+    candidate = dataclasses.replace(configured, normal=normal.frac)
+    try:
+        candidate.validate()
+    except ValueError:
+        return configured
+    return candidate
 
 
 def _text(value: Any) -> str | None:
@@ -336,9 +388,17 @@ class EmergencyReserveRuntime:
         )
         starts = _step_starts(now, problem.steps)
         eta = battery.bands[0].eta_discharge
+        configured = targets_from_options(options)
+        normal = resolve_normal_reserve(
+            configured.normal,
+            _number(options.get(CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT), None),
+            getattr(coordinator, "learned_reserve", None),
+            physical_floor_frac=battery.min_soc_frac,
+            user_cap_frac=battery.max_soc_frac,
+        )
         floors = size_reserve(
             assessment,
-            targets_from_options(options),
+            targets_with_normal(configured, normal),
             step_starts=starts,
             load_kwh_per_step=list(problem.load_kwh),
             capacity_kwh=battery.capacity_kwh,

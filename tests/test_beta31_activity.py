@@ -66,6 +66,7 @@ from custom_components.alpha_ems_manager.const import (
     EXECUTION_STOP_PLAN_REPLACED,
     EXECUTION_STOP_SWITCHED_TO_SHADOW,
     EXECUTION_STOP_TARGET_REACHED,
+    EXECUTION_STOP_TIMER_NOT_REFRESHED,
     EXECUTION_STOP_WINDOW_ENDED,
     QUARTER_MINUTES,
 )
@@ -579,6 +580,44 @@ def test_a_command_failure_is_an_error_and_not_a_cancellation() -> None:
     assert lines[-1][1].startswith("Failed Plan ID:")
     assert "Command Failed" in lines[-1][1]
     assert "Finished" not in lines[-1][1]
+
+
+@pytest.mark.parametrize(
+    ("reason", "detail"),
+    [
+        (EXECUTION_STOP_EXECUTION_ERROR, "Command Failed"),
+        (EXECUTION_STOP_TIMER_NOT_REFRESHED, "Timer Not Refreshed"),
+    ],
+)
+def test_a_run_level_failure_carries_realised_and_target_kwh(
+    reason: str, detail: str
+) -> None:
+    """The run-level Failed line ends in ``<realised> / <target> kWh``."""
+    end = NOW + 4 * QUARTER
+    run = run_at(start=NOW + QUARTER, end=end)
+    lines = feed(
+        [
+            (NOW, (run,), None),
+            (
+                NOW + QUARTER,
+                (run,),
+                dispatch(end=end, activation_confirmed=True),
+            ),
+            (
+                NOW + 2 * QUARTER,
+                (run,),
+                dispatch(
+                    end=end,
+                    objective_realized_kwh=0.8,
+                    running=False,
+                    stop_reason=reason,
+                ),
+            ),
+        ]
+    )
+
+    assert lines[-1][0] == ECONOMIC_EVENT_ERROR
+    assert lines[-1][1].endswith(f"— {detail} — 0.80 / 2.22 kWh"), lines[-1][1]
 
 
 def test_refreshes_after_completion_produce_nothing() -> None:

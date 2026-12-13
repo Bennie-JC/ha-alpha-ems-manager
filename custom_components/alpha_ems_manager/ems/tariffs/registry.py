@@ -36,6 +36,15 @@ Nothing here imports Home Assistant. The registry is a JSON document::
     }
 
 ``schema_version`` is the integer 1; later versions only add optional fields.
+Optional profile keys: ``contract_type`` (dynamic | fixed, default dynamic) and
+``price_source`` (free text naming the dynamic price integration or day-ahead
+feed, default null). Optional component keys: ``status`` (confirmed | missing |
+assumed; default derived from ``confirmed``: true -> confirmed, false ->
+assumed), ``source_url`` and ``source_date``. An explicit ``status`` of
+``confirmed`` requires ``confirmed: true``, an https ``source_url`` and a
+``source_date``. ``missing`` requires ``confirmed: false`` and allows
+``value: null`` (exposed as ``None``, never read as 0). Energy tax and VAT stay
+in ``rules.py``.
 ``data_version`` is an integer that grows with every data release. Component
 kinds: purchase_markup, feed_in_markup, feed_in_fee_per_kwh,
 feed_in_fee_fixed_month, feed_in_bonus, fixed_monthly. Every error raised by
@@ -66,6 +75,8 @@ COMPONENT_KINDS = frozenset(
         "fixed_monthly",
     }
 )
+CONTRACT_TYPES = frozenset({"dynamic", "fixed"})
+COMPONENT_STATUSES = frozenset({"confirmed", "missing", "assumed"})
 RESOLUTIONS = frozenset({"hour", "quarter"})
 DOUBLE_TAX_VALUES = frozenset({"yes", "no", "unknown"})
 
@@ -80,12 +91,15 @@ class Source:
 @dataclass(frozen=True, slots=True)
 class Component:
     kind: str
-    value: float
+    value: float | None  # None only for status "missing"; never read as 0
     unit: str
     incl_vat: bool
     condition: str | None
     confirmed: bool
     note: str | None
+    status: str = "assumed"
+    source_url: str | None = None
+    source_date: date | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +113,8 @@ class Profile:
     resolution: str
     battery_double_tax: str
     components: tuple[Component, ...]
+    contract_type: str = "dynamic"
+    price_source: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,14 +196,49 @@ def _source(raw: Any, field: str) -> Source:
 
 def _component(raw: Any, field: str) -> Component:
     data = _mapping(raw, field)
+    confirmed = _bool(data.get("confirmed"), f"{field}.confirmed")
+    status_raw = data.get("status")
+    status = (
+        ("confirmed" if confirmed else "assumed")
+        if status_raw is None
+        else _choice(status_raw, f"{field}.status", COMPONENT_STATUSES)
+    )
+    if status_raw is not None and (status == "confirmed") != confirmed:
+        raise ValueError(
+            f"{field}.status {status!r} contradicts confirmed={confirmed!r}"
+        )
+    url_raw = data.get("source_url")
+    source_url = None
+    if url_raw is not None:
+        source_url = _str(url_raw, f"{field}.source_url")
+        if not source_url.startswith("https://") or len(source_url) <= 8:
+            raise ValueError(
+                f"{field}.source_url must be an https URL, got {source_url!r}"
+            )
+    date_raw = data.get("source_date")
+    source_date = None if date_raw is None else _date(date_raw, f"{field}.source_date")
+    if status_raw is not None and status == "confirmed":
+        if source_url is None:
+            raise ValueError(f"{field}.source_url is required for a confirmed status")
+        if source_date is None:
+            raise ValueError(f"{field}.source_date is required for a confirmed status")
+    value_raw = data.get("value")
+    value = (
+        None
+        if status == "missing" and value_raw is None
+        else _number(value_raw, f"{field}.value")
+    )
     return Component(
         kind=_choice(data.get("kind"), f"{field}.kind", COMPONENT_KINDS),
-        value=_number(data.get("value"), f"{field}.value"),
+        value=value,
         unit=_str(data.get("unit"), f"{field}.unit"),
         incl_vat=_bool(data.get("incl_vat"), f"{field}.incl_vat"),
         condition=_opt_str(data.get("condition"), f"{field}.condition"),
-        confirmed=_bool(data.get("confirmed"), f"{field}.confirmed"),
+        confirmed=confirmed,
         note=_opt_str(data.get("note"), f"{field}.note"),
+        status=status,
+        source_url=source_url,
+        source_date=source_date,
     )
 
 
@@ -205,7 +256,14 @@ def _profile(raw: Any, field: str) -> Profile:
     comps_raw = data.get("components")
     if not isinstance(comps_raw, Sequence) or isinstance(comps_raw, str | bytes):
         raise ValueError(f"{field}.components must be a list, got {comps_raw!r}")
+    contract_type_raw = data.get("contract_type")
     return Profile(
+        contract_type=(
+            "dynamic"
+            if contract_type_raw is None
+            else _choice(contract_type_raw, f"{field}.contract_type", CONTRACT_TYPES)
+        ),
+        price_source=_opt_str(data.get("price_source"), f"{field}.price_source"),
         supplier_id=_str(data.get("supplier_id"), f"{field}.supplier_id"),
         contract_id=_str(data.get("contract_id"), f"{field}.contract_id"),
         valid_from=valid_from,

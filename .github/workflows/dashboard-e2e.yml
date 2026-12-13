@@ -1,0 +1,67 @@
+name: Dashboard e2e
+
+# Boots a real Home Assistant with the integration and checks the dashboard in a
+# browser (NL and EN). Slow, so it is opt-in: a PR runs it only with the
+# ci:heavy label; workflow_dispatch always runs it. Not a required check: a job
+# skipped by its condition never blocks a merge.
+on:
+  workflow_dispatch:
+    inputs:
+      ha_version:
+        description: Home Assistant version (empty = RELEASE_CHECK_HA_VERSION of the script)
+        required: false
+        default: ""
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    branches: ["agent/ems-beta*", "release/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  dashboard-e2e:
+    name: Dashboard e2e (real HA, browser)
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'ci:heavy') ||
+      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'ci:heavy'))
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
+    # The full Python image has gcc and headers (lru-dict has no 3.13 wheel); the
+    # pool runners have neither. Same image as the EMS-NG CI jobs.
+    container: python:3.13-bookworm@sha256:24350ce1cdf71fde4eb3d42047cb2e822b461d9ec32308138e0fec7d450c4135
+    env:
+      PIP_CACHE_DIR: /github/home/.cache/pip
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - name: Trust the checkout inside the container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/cache@v4
+        with:
+          path: /github/home/.cache/pip
+          key: pip-${{ runner.os }}-py3.13-bookworm-${{ hashFiles('requirements-test.txt') }}
+          restore-keys: |
+            pip-${{ runner.os }}-py3.13-bookworm-
+      - name: Install the harness and Chromium
+        run: |
+          pip install -r requirements-test.txt playwright
+          python -m playwright install --with-deps chromium
+      - name: Run the dashboard e2e check
+        env:
+          HA_VERSION: ${{ inputs.ha_version }}
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/dashboard-e2e"
+          args=(--artifacts-dir "$RUNNER_TEMP/dashboard-e2e")
+          if [ -n "$HA_VERSION" ]; then
+            args+=(--ha-version "$HA_VERSION")
+          fi
+          python -m scripts.dashboard_e2e.run "${args[@]}" | tee "$RUNNER_TEMP/dashboard-e2e/report.json"
+      - name: Upload screenshots and report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dashboard-e2e
+          path: ${{ runner.temp }}/dashboard-e2e
+          if-no-files-found: warn

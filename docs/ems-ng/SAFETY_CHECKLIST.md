@@ -26,9 +26,13 @@ __init__.py::_migrate_2_2_to_2_3::async_update_entry config one-off options sche
 __init__.py::_migrate_2_3_to_2_4::async_update_entry config one-off options schema migration at setup; adds the own-engine and Frank supplier options for an FQP setup, never overwrites, touches options only
 __init__.py::_migrate_2_4_to_2_5::async_remove storage one-off registry cleanup at setup; removes only the three retired DP-tied sensor entries of this config entry (matched by unique_id suffix), nothing else
 __init__.py::_migrate_2_4_to_2_5::async_update_entry config one-off minor-version bump after the registry cleanup; touches nothing else
+__init__.py::_migrate_2_5_to_2_6::async_update_entry config one-off options schema migration at setup; writes the backup marker, applies the key mapping, sets the default battery throughput cost when absent, bumps the minor version; touches options only
+__init__.py::_migrate_2_6_to_2_7::async_update_entry config one-off options migration at setup; moves two retired option keys into _retired_options, touches options only
 config_flow.py::AlphaEmsOptionsFlow.async_step_outage::async_save storage saves the user's outage target policy in our own outage store; no actuator effect
 config_flow.py::AlphaEmsOptionsFlow.async_step_outage_priorities::async_save storage saves the user's outage priorities in our own outage store; no actuator effect
 __init__.py::async_remove_entry::async_remove storage runs only when the user removes the config entry; deletes our own stores
+ems_runtime/dashboard_sync.py::LovelaceBackend.async_save::async_save storage saves the generated dashboard config into the integration's own "alpha-ems" Lovelace dashboard, only when the live config is empty or still hashes to the stored hash; never touches another dashboard; no actuator effect
+ems_runtime/dashboard_sync.py::async_sync_dashboard::async_save storage saves the hash and integration version of the dashboard config we last wrote in our own store; no actuator effect
 alphaess_adapter.py::async_execute::async_call service the only inverter write; capability check, executable-set check and dispatch value check refuse first; its coordinator callers (`_async_send_locked` and the refresh path `_async_dispatch`) skip it entirely while the option dry_run (default off) is on
 easee_write.py::async_write_ev_limit::async_call service legacy device-specific EV charger write (deprecated, superseded by the generic adapter below, used only when no generic charger entity is configured), one literal call, payload carries time_to_live (EV_WRITE_TIME_TO_LIVE_MINUTES); needs release constant EV_CONTROL_EXECUTION_AVAILABLE (shipped false), option ev_control_enabled (default off) and control mode active; refuses while the battery owner is not automatic; writes on change only; yields for 4 h when the limit was changed externally; fails closed when the limit cannot be read
 ev_adapter.py::_call_service::async_call service generic EV charger write of the configured switch, number or select entity through a fixed service table (the service domain must match the entity domain, else refused before the call); same gates as the legacy path: release constant EV_CONTROL_EXECUTION_AVAILABLE (shipped false), option ev_control_enabled (default off), control mode active and battery owner automatic; skips on a reported conflict, honours min-on and min-off times, writes on change only, yields for 4 h after an external change, fails closed when the read-back is unavailable, never retried
@@ -52,8 +56,10 @@ ems_store.py::EvWriteStore.async_remove::async_remove storage method sharing the
 ems_store.py::EvWriteStore.async_save::async_save storage writes our own last-written EV limit store; restoring it never writes to the charger
 ems_store.py::OutageApprovalStore.async_save::async_save storage writes our own outage approval flag store; no actuator effect
 ems_store.py::OutageApprovalStore.async_remove::async_remove storage method sharing the name; deletes our own outage approval flag store on entry removal
+ems_runtime/deprecation_notices.py::remove_retired_sensor_entries::async_remove storage idempotent registry cleanup at setup; removes only the retired sensor entries (exact unique id, sensor platform) of this config entry, recorder history untouched
 ems_runtime/outage_failsafe.py::async_on_failsafe_trip::async_save storage writes only the shadow_forced key of our own outage flag store; no actuator effect
 ems_runtime/outage_failsafe.py::async_clear_failsafe::async_save storage clears only the shadow_forced key of our own outage flag store, from the owner re-enable path; no actuator effect
+ems_runtime/outage_shadow.py::async_save_evidence::async_save storage writes only the shadow evidence keys (days, cycle count, safety hit count) of our own outage flag store; no actuator effect
 ems_runner.py::ShadowRunner._persist_boiler_write::async_save storage hands the last written boiler setpoint to our own boiler write-state store; no actuator effect, the boiler is not called
 ems_runner.py::ShadowRunner._persist_airco_write::async_save storage hands the last written airco setpoint to our own airco write-state store; no actuator effect, the airco is not called
 ems_store.py::BoilerWriteStore.async_remove::async_remove storage method sharing the name; deletes our own boiler write-state store on entry removal
@@ -109,7 +115,10 @@ only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`,
   behind a validation gate (`ems/outage/validation_gate.py`): it can only be on when
   a shadow export exists and the owner approved the private simulation in the
   options form (`OutageApprovalStore`). No code or service sets that approval; a
-  stored True with a closed gate is treated as off at runtime.
+  stored True with a closed gate is treated as off at runtime. Even with the gate
+  open, the LP is not suspended during a confirmed outage while
+  `OUTAGE_EXECUTOR_WIRED` (`ems/outage/const.py`, shipped False) is False, because
+  no runtime code executes the outage plan yet; the executor wiring change flips it.
 - The extended AlphaESS dispatch features (mode 1, PV switch, curtail) are behind
   a gate in `alphaess_adapter.py::extended_dispatch_gate`: the release constant
   `ALPHAESS_EXTENDED_DISPATCH_AVAILABLE` (shipped false), the option

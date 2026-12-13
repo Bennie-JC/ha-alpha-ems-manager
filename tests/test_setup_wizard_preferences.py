@@ -1,0 +1,331 @@
+"""Supplier and preferences steps of the guided wizard."""
+
+from __future__ import annotations
+
+import pytest
+import voluptuous as vol
+from homeassistant.config_entries import SOURCE_USER
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
+
+from custom_components.alpha_ems_manager.config_flow import steering_for_slider
+from custom_components.alpha_ems_manager.const import (
+    CONF_BATTERY_CAPACITY_KWH,
+    CONF_BATTERY_MAX_CHARGE_KW,
+    CONF_BATTERY_MAX_DISCHARGE_KW,
+    CONF_BATTERY_MIN_SOC_PERCENT,
+    CONF_BATTERY_POWER_SIGN,
+    CONF_BOILER_T_MAX_C,
+    CONF_BOILER_T_MIN_C,
+    CONF_CONTRACT_ID,
+    CONF_EV_DEPARTURE_TIME,
+    CONF_EV_REQUIRED_ENERGY_KWH,
+    CONF_GRID_POWER_SIGN,
+    CONF_STEERING,
+    CONF_SUPPLIER_ID,
+    DOMAIN,
+    SIGN_BATTERY_NEGATIVE_IS_CHARGE,
+    SIGN_GRID_POSITIVE_IS_IMPORT,
+    STEERING_ALPHAESS_OWN,
+    STEERING_EMS_LP,
+)
+from custom_components.alpha_ems_manager.setup_profile import (
+    InstallationProfile,
+    ProfileItem,
+    set_profile_provider,
+)
+from custom_components.alpha_ems_manager.supplier_catalogue import (
+    SupplierChoice,
+    set_supplier_provider,
+)
+
+SAFETY = {
+    CONF_BATTERY_CAPACITY_KWH: 10.0,
+    CONF_BATTERY_MAX_CHARGE_KW: 5.0,
+    CONF_BATTERY_MAX_DISCHARGE_KW: 5.0,
+    "grid_connection_kw": 17.0,
+    CONF_BATTERY_MIN_SOC_PERCENT: 20.0,
+    CONF_BATTERY_POWER_SIGN: SIGN_BATTERY_NEGATIVE_IS_CHARGE,
+    CONF_GRID_POWER_SIGN: SIGN_GRID_POSITIVE_IS_IMPORT,
+}
+
+
+@pytest.fixture(autouse=True)
+def _restore():
+    yield
+    set_profile_provider(None)
+    set_supplier_provider(None)
+
+
+def _profile(*categories: str) -> InstallationProfile:
+    values = {
+        "grid": ("connection_kw", 10.0),
+        "solar": ("peak_kw", 5.0),
+        "battery": ("capacity_kwh", 10.0),
+        "ev": ("present", True),
+        "heating": ("boiler_present", True),
+    }
+    return InstallationProfile(
+        tuple(ProfileItem(c, *values[c], 0.95, "test") for c in categories)
+    )
+
+
+async def _to_supplier(hass, *categories: str, ev_answer: bool | None = None):
+    set_profile_provider(lambda _hass: _profile(*categories))
+    set_supplier_provider(_catalogue)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    if result["step_id"] == "detected":
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], SAFETY)
+    if result["step_id"] == "missing":
+        # Answer what the profile lacks; the EV is only present when listed.
+        answers = {
+            str(k): (
+                ("ev" in categories if ev_answer is None else ev_answer)
+                if str(k) == "ev_present"
+                else 5.0
+            )
+            for k in result["data_schema"].schema
+        }
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], answers
+        )
+    return result
+
+
+async def _catalogue(hass, today):
+    return (SupplierChoice("acme", "dynamic"), SupplierChoice("acme", "fixed"))
+
+
+async def test_supplier_step_stores_the_economics_keys(hass) -> None:
+    result = await _to_supplier(hass, "grid", "battery")
+    assert result["step_id"] == "supplier"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"supplier_choice": "acme/fixed"}
+    )
+    assert result["step_id"] == "preferences"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"savings_vs_comfort": 80}
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_SUPPLIER_ID] == "acme"
+    assert result["data"][CONF_CONTRACT_ID] == "fixed"
+
+
+async def test_supplier_left_empty_stores_nothing(hass) -> None:
+    result = await _to_supplier(hass, "grid")
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    # No battery, EV or heating: the preferences step is skipped.
+    assert result["step_id"] == "summary"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert CONF_SUPPLIER_ID not in result["data"]
+    assert CONF_CONTRACT_ID not in result["data"]
+
+
+async def test_unknown_supplier_is_rejected_and_stores_nothing(hass) -> None:
+    result = await _to_supplier(hass, "grid")
+    flow = hass.config_entries.flow._progress[result["flow_id"]]
+    with pytest.raises(InvalidData):
+        await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"supplier_choice": "nobody/none"}
+        )
+    assert CONF_SUPPLIER_ID not in flow._wizard().draft
+
+
+async def test_default_provider_lists_registry_pairs(hass) -> None:
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.supplier_catalogue import (
+        async_supplier_choices,
+    )
+
+    choices = await async_supplier_choices(hass, date(2026, 12, 13))
+    assert choices
+    assert all(c.supplier_id and c.contract_id for c in choices)
+
+
+@pytest.mark.parametrize(
+    ("categories", "expected"),
+    [
+        (("grid",), None),
+        (("battery",), {"savings_vs_comfort"}),
+        (("heating",), {CONF_BOILER_T_MIN_C, CONF_BOILER_T_MAX_C}),
+        (("ev",), {CONF_EV_DEPARTURE_TIME, CONF_EV_REQUIRED_ENERGY_KWH}),
+    ],
+)
+async def test_preference_fields_only_for_present_equipment(
+    hass, categories, expected
+) -> None:
+    result = await _to_supplier(hass, *categories)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    if expected is None:
+        assert result["step_id"] == "summary"
+        return
+    assert result["step_id"] == "preferences"
+    assert {str(k) for k in result["data_schema"].schema} == expected
+
+
+async def test_all_categories_show_all_fields_and_store_mapped_keys(hass) -> None:
+    result = await _to_supplier(hass, "battery", "ev", "heating")
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert len(result["data_schema"].schema) == 5
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            "savings_vs_comfort": 20,
+            CONF_BOILER_T_MIN_C: 50,
+            CONF_BOILER_T_MAX_C: 60,
+            CONF_EV_DEPARTURE_TIME: "06:30:00",
+            CONF_EV_REQUIRED_ENERGY_KWH: 25.0,
+        },
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    data = result["data"]
+    assert data[CONF_STEERING] == STEERING_ALPHAESS_OWN
+    assert "savings_vs_comfort" not in data
+    assert data[CONF_BOILER_T_MIN_C] == 50
+    assert data[CONF_BOILER_T_MAX_C] == 60
+    assert data[CONF_EV_DEPARTURE_TIME] == "06:30:00"
+    assert data[CONF_EV_REQUIRED_ENERGY_KWH] == 25.0
+
+
+async def test_boiler_min_above_max_is_rejected(hass) -> None:
+    result = await _to_supplier(hass, "heating")
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    flow = hass.config_entries.flow._progress[result["flow_id"]]
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_BOILER_T_MIN_C: 70, CONF_BOILER_T_MAX_C: 50}
+    )
+    assert result["step_id"] == "preferences"
+    assert result["errors"] == {"base": "boiler_t_min_above_t_max"}
+    assert CONF_BOILER_T_MIN_C not in flow._wizard().draft
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (0, STEERING_ALPHAESS_OWN),
+        (49, STEERING_ALPHAESS_OWN),
+        (50, STEERING_EMS_LP),
+        (100, STEERING_EMS_LP),
+    ],
+)
+def test_slider_maps_to_steering(value, expected) -> None:
+    assert steering_for_slider(value) == expected
+
+
+async def test_ev_answered_yes_in_missing_step_gets_preferences(hass) -> None:
+    """The EV is absent from the profile but confirmed in the missing step."""
+    result = await _to_supplier(hass, "grid", ev_answer=True)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "preferences"
+    assert {str(k) for k in result["data_schema"].schema} == {
+        CONF_EV_DEPARTURE_TIME,
+        CONF_EV_REQUIRED_ENERGY_KWH,
+    }
+
+
+async def test_ev_present_false_in_profile_skips_preferences(hass) -> None:
+    """A profile that says there is no EV asks no EV preferences."""
+    profile = InstallationProfile(
+        (
+            ProfileItem("grid", "connection_kw", 10.0, 0.95, "test"),
+            ProfileItem("solar", "peak_kw", 5.0, 0.95, "test"),
+            ProfileItem("battery", "capacity_kwh", 10.0, 0.95, "test"),
+            ProfileItem("ev", "present", False, 0.95, "test"),
+        )
+    )
+    set_profile_provider(lambda _hass: profile)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], SAFETY)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "preferences"
+    assert CONF_EV_DEPARTURE_TIME not in {str(k) for k in result["data_schema"].schema}
+
+
+async def test_rejected_only_category_gets_no_preferences(hass) -> None:
+    """Rejecting the only EV item in the detected step leaves no EV fields."""
+    set_profile_provider(lambda _hass: _profile("grid", "ev"))
+    set_supplier_provider(_catalogue)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"wrong_items": ["ev_present"]}
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], SAFETY)
+    assert result["step_id"] == "missing"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {str(k): 5.0 for k in result["data_schema"].schema if str(k) != "ev_present"}
+        | {"ev_present": False},
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "summary"
+
+
+async def test_wizard_and_options_economics_store_the_same_keys(
+    hass, setup_integration
+) -> None:
+    """Same supplier answer through the wizard and the supplier options page."""
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager.supplier_catalogue import (
+        async_supplier_choices,
+    )
+
+    from .test_config_flow import open_options
+
+    choice = (await async_supplier_choices(hass, dt_util.now().date()))[0]
+
+    result = await open_options(hass, setup_integration.entry_id, "supplier")
+    defaults = {
+        str(m): m.default()
+        for m in result["data_schema"].schema
+        if m.default is not vol.UNDEFINED
+    }
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            **defaults,
+            CONF_SUPPLIER_ID: choice.supplier_id,
+            CONF_CONTRACT_ID: choice.contract_id,
+        },
+    )
+    assert result["step_id"] == "supplier_terms"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"confirm_profile": True}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    classic = {k: result["data"][k] for k in (CONF_SUPPLIER_ID, CONF_CONTRACT_ID)}
+
+    set_profile_provider(lambda _hass: _profile("grid"))
+    set_supplier_provider(None)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    if result["step_id"] == "detected":
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], SAFETY)
+    if result["step_id"] == "missing":
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                str(k): (False if str(k) == "ev_present" else 5.0)
+                for k in result["data_schema"].schema
+            },
+        )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"supplier_choice": choice.value}
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert {k: result["data"][k] for k in classic} == classic

@@ -1,0 +1,158 @@
+"""Read-only Home Assistant registry reader for discovery.
+
+This is the only module of the discovery package that imports Home
+Assistant. It is deliberately NOT exported from ``ems/discovery/__init__.py``
+(that would make the whole package import Home Assistant); callers import it
+explicitly as ``ems.discovery.reader``.
+
+Strictly read-only: it never updates a registry, calls a service or saves a
+store. Missing values map to ``None``; attribute access is defensive
+(``getattr`` with defaults) because registry APIs drift between HA versions.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+
+from ...const import DOMAIN
+from .snapshot import (
+    ConfigEntrySnap,
+    DeviceSnap,
+    EntitySnap,
+    RegistrySnapshot,
+    StateSnap,
+)
+
+
+def _enum_value(value: Any) -> str | None:
+    if value is None:
+        return None
+    return str(getattr(value, "value", value))
+
+
+def _json_safe(value: Any) -> Any:
+    try:
+        json.dumps(value)
+    except (TypeError, ValueError):
+        return str(value)
+    return json.loads(json.dumps(value))
+
+
+def _pairs(mapping: Any) -> tuple[tuple[str, object], ...]:
+    if not mapping:
+        return ()
+    return tuple(
+        (str(key), _json_safe(mapping[key])) for key in sorted(mapping, key=str)
+    )
+
+
+def _config_entries(hass: HomeAssistant) -> tuple[ConfigEntrySnap, ...]:
+    return tuple(
+        ConfigEntrySnap(
+            entry_id=str(entry.entry_id),
+            domain=str(entry.domain),
+            title=str(getattr(entry, "title", "") or ""),
+        )
+        for entry in hass.config_entries.async_entries()
+    )
+
+
+def _devices(hass: HomeAssistant) -> tuple[DeviceSnap, ...]:
+    registry = dr.async_get(hass)
+    out = []
+    for dev in registry.devices.values():
+        name = getattr(dev, "name_by_user", None) or getattr(dev, "name", None)
+        out.append(
+            DeviceSnap(
+                device_id=str(dev.id),
+                name=str(name or ""),
+                manufacturer=getattr(dev, "manufacturer", None),
+                model=getattr(dev, "model", None),
+                config_entry_ids=tuple(sorted(getattr(dev, "config_entries", ()))),
+                sw_version=getattr(dev, "sw_version", None),
+                via_device_id=getattr(dev, "via_device_id", None),
+            )
+        )
+    return tuple(sorted(out, key=lambda d: d.device_id))
+
+
+def _entities(hass: HomeAssistant) -> tuple[EntitySnap, ...]:
+    registry = er.async_get(hass)
+    out = []
+    for ent in registry.entities.values():
+        if getattr(ent, "disabled_by", None) is not None:
+            continue
+        if str(getattr(ent, "platform", "") or "") == DOMAIN:
+            # Never offer this integration's own entities as candidates.
+            continue
+        original_dc = _enum_value(getattr(ent, "original_device_class", None))
+        device_class = _enum_value(getattr(ent, "device_class", None)) or original_dc
+        unit = getattr(ent, "unit_of_measurement", None) or getattr(
+            ent, "original_unit_of_measurement", None
+        )
+        out.append(
+            EntitySnap(
+                entity_id=ent.entity_id,
+                platform=str(getattr(ent, "platform", "") or ""),
+                device_id=getattr(ent, "device_id", None),
+                device_class=device_class,
+                unit=unit,
+                original_name=getattr(ent, "original_name", None),
+                disabled=False,
+                domain=ent.entity_id.split(".", 1)[0],
+                original_device_class=original_dc,
+                entity_category=_enum_value(getattr(ent, "entity_category", None)),
+                translation_key=getattr(ent, "translation_key", None),
+                hidden=getattr(ent, "hidden_by", None) is not None,
+                capabilities=_pairs(getattr(ent, "capabilities", None)),
+            )
+        )
+    return tuple(sorted(out, key=lambda e: e.entity_id))
+
+
+def _states(hass: HomeAssistant, entity_ids: set[str]) -> tuple[StateSnap, ...]:
+    out = []
+    for state in hass.states.async_all():
+        if state.entity_id not in entity_ids:
+            continue
+        out.append(
+            StateSnap(
+                entity_id=state.entity_id,
+                state=str(state.state),
+                attributes=_pairs(dict(state.attributes)),
+            )
+        )
+    return tuple(sorted(out, key=lambda s: s.entity_id))
+
+
+def read_snapshot(hass: HomeAssistant) -> RegistrySnapshot:
+    """Build an immutable snapshot of the registries and current states.
+
+    States are kept only for entities that survive the disabled filter, plus
+    entities that have a state but no registry entry (YAML entities).
+    """
+    entities = _entities(hass)
+    registry = er.async_get(hass)
+    disabled = {
+        eid
+        for eid, ent in registry.entities.items()
+        if getattr(ent, "disabled_by", None) is not None
+        or str(getattr(ent, "platform", "") or "") == DOMAIN
+    }
+    wanted = {s.entity_id for s in hass.states.async_all()} - disabled
+    return RegistrySnapshot(
+        config_entries=_config_entries(hass),
+        devices=_devices(hass),
+        entities=entities,
+        states=_states(hass, wanted),
+    )
+
+
+async def async_read_snapshot(hass: HomeAssistant) -> RegistrySnapshot:
+    """Build the snapshot; see :func:`read_snapshot` (it has no awaits)."""
+    return read_snapshot(hass)

@@ -45,6 +45,7 @@ async def test_diagnostics_report_every_documented_section(
         "forecast_history",
         "battery_plan",
         "battery_efficiency",
+        "emergency_reserve_normal",
         # Phase 7. How much stored energy the forecast says must remain
         # available, and the counterfactuals it is bracketed by. Nothing
         # enforces it, and the calculation reads none of the provenance beside
@@ -58,6 +59,8 @@ async def test_diagnostics_report_every_documented_section(
         # Neutral contract comparison report (aggregates, component status,
         # disclaimers); empty with a reason while no quarter flows are offered.
         "contract_comparison",
+        # Redacted installation profile; null until a workstream sets one.
+        "installation_profile",
         "control",
         # Stage B, new in beta.19. What the physical controller measured, what it
         # would ask the inverter for, and why not more. Zero on every path in this
@@ -78,6 +81,10 @@ async def test_diagnostics_report_every_documented_section(
         "ems_forecast_error_trend",
         # Outage shadow validation export (#939): counts and categories only.
         "outage",
+        # Why control is not steering (#1119): blocker codes, reason and step.
+        "steering",
+        # Installation health checks: status, counts and failing check ids.
+        "health",
     }
 
 
@@ -196,6 +203,26 @@ async def test_diagnostics_expose_no_credentials(
         assert secret not in flattened
 
 
+async def test_diagnostics_do_not_contain_the_migration_backup(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The backup may hold user-entered values and must never be exported."""
+    backup = {
+        "source_minor_version": 5,
+        "timestamp": "2026-01-01T00:00:00+00:00",
+        "dropped": [{"key": "ev_label", "value": "Marker-Car", "target": None}],
+    }
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, "migration_backup": backup},
+    )
+    assert "migration_backup" in setup_integration.options
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    flattened = repr(payload)
+    assert "migration_backup" not in flattened
+    assert "Marker-Car" not in flattened
+
+
 async def test_diagnostics_do_not_dump_the_full_history(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
@@ -210,14 +237,19 @@ async def test_diagnostics_do_not_dump_the_full_history(
     assert isinstance(payload["learning"]["learned_days"], int)
     assert isinstance(payload["learning"]["measured_valid_intervals"], int)
 
-    def walk(value: object) -> None:
+    from custom_components.alpha_ems_manager.steering_status import ALL_CODES
+
+    def walk(value: object, path: str = "") -> None:
         if isinstance(value, dict):
-            for item in value.values():
-                walk(item)
+            for key, item in value.items():
+                walk(item, f"{path}.{key}")
         elif isinstance(value, (list, tuple)):
-            assert len(value) <= 16, f"a {len(value)}-item list is too large"
-            for item in value:
-                walk(item)
+            # The steering status lists every blocker of its fixed catalogue (#1248),
+            # so that list is bounded by the catalogue, not by the generic cap.
+            limit = len(ALL_CODES) if path == ".steering.blockers" else 24
+            assert len(value) <= limit, f"{path}: a {len(value)}-item list is too large"
+            for index, item in enumerate(value):
+                walk(item, f"{path}[{index}]")
 
     walk(payload)
 
@@ -541,6 +573,8 @@ async def test_insight_block_has_all_keys_and_none_without_data(
         "plan_horizon_h",
         "plan_net_cost_eur",
         "plan_terminal_value_eur",
+        "plan_terminal_slope_eur_kwh",
+        "plan_terminal_basis",
         "net_today_eur",
         "net_month_eur",
         "last_campaign_trade_result_eur",
@@ -594,6 +628,7 @@ async def test_unloaded_entry_reports_the_price_source_disabled(
 
     assert payload["price_source"] == {"enabled": False}
     assert payload["integration"]["loaded"] is False
+    assert payload["installation_profile"] is None
 
 
 # --- Privacy scan -----------------------------------------------------------
@@ -830,3 +865,45 @@ async def test_the_gate_report_names_the_refusal_when_the_allowlist_is_set(
     report = coordinator._extended_dispatch_gate_report(None)
 
     assert report == {"open": False, "reason": "release_flag_off"}
+
+
+async def test_installation_profile_is_null_without_a_profile(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """No profile on the coordinator: the block is present and null."""
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    assert payload["installation_profile"] is None
+
+
+async def test_installation_profile_is_the_redacted_export(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A profile set on the coordinator is exported redacted."""
+    from custom_components.alpha_ems_manager.ems.discovery import (
+        Confidence,
+        GridMeterInfo,
+        InstallationProfile,
+        Source,
+        discovered,
+    )
+    from custom_components.alpha_ems_manager.ems.discovery.export import (
+        redacted_profile,
+    )
+
+    profile = InstallationProfile(
+        grid_meter=GridMeterInfo(
+            ref="sensor.test_grid",
+            power_entity=discovered(
+                "sensor.test_grid",
+                Confidence.LIKELY,
+                Source("entity", "sensor.test_grid"),
+            ),
+        )
+    )
+    setup_integration.runtime_data.installation_profile = profile
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    assert payload["installation_profile"] == redacted_profile(profile)
+    assert "sensor.test_grid" not in repr(payload["installation_profile"])

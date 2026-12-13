@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "data_version": 3,
-  "generated_at": "2026-12-12T00:00:00+00:00",
+  "data_version": 5,
+  "generated_at": "2026-12-13T00:00:00+00:00",
   "profiles": [
     {
       "supplier_id": "frank-energie",
@@ -24,7 +24,7 @@
           "incl_vat": true,
           "condition": null,
           "confirmed": false,
-          "note": "Unconfirmed: value comes from a contract capture, not from the official page above."
+          "note": "Unconfirmed: value comes from a contract capture; no official page found in the 2026-12-13 research states the purchase markup. Left as is, not confirmed."
         },
         {
           "kind": "feed_in_fee_per_kwh",
@@ -33,7 +33,7 @@
           "incl_vat": false,
           "condition": null,
           "confirmed": false,
-          "note": "Feed-in compensation of 0.0182 EUR/kWh is on the official page; whether it includes VAT is unresolved, so unconfirmed."
+          "note": "Official page quote: 'de actuele marktprijs plus een inkoopvergoeding van €0,0182/kWh'. The page does not state whether VAT is included, so this stays unconfirmed. Re-checked 2026-12-13."
         }
       ]
     },
@@ -138,7 +138,7 @@
       "version": 1,
       "source": {
         "url": "https://tibber.com/nl/energiecontract",
-        "retrieved_at": "2026-12-12",
+        "retrieved_at": "2026-12-13",
         "doc_date": null
       },
       "resolution": "quarter",
@@ -151,7 +151,8 @@
           "incl_vat": true,
           "condition": null,
           "confirmed": false,
-          "note": "Unconfirmed: figure reported by the 2026-12-11 evidence review of issue 500; the builder had no network access to re-fetch the page, so it stays unconfirmed until read again. Markup 0.0180 EUR/kWh; aggregator sites list 0.0248 instead, so the conflict is recorded here and no value is silently picked. VAT treatment unresolved."
+          "note": "Evidence review run 2026-12-13: stays unconfirmed. The page states no VAT basis for this figure. Candidate evidence, retrieved 2026-12-13: Source quote: 'plus een inkoopvergoeding van €0,0180 per kWh voor stroom' (valid per 1 september 2026). The page does not state VAT for this figure; incl_vat=true is the nearest schema value. Retrieved 2026-12-13. An earlier evidence review of issue 500 reported 0.0248 EUR/kWh for this contract; the official page shows 0.0180, which is used.",
+          "status": "assumed"
         },
         {
           "kind": "fixed_monthly",
@@ -160,7 +161,20 @@
           "incl_vat": true,
           "condition": null,
           "confirmed": false,
-          "note": "Electricity fee 6.99 EUR/month per 2026-09-01. Unconfirmed: figure reported by the 2026-12-11 evidence review of issue 500; the builder had no network access to re-fetch the page, so it stays unconfirmed until read again."
+          "note": "Evidence review run 2026-12-13: stays unconfirmed. The page states no VAT basis for this figure. Candidate evidence, retrieved 2026-12-13: Source quote: 'Per 1 september 2026 zijn je enige vaste kosten bij Tibber €6,99 per maand voor stroom'. VAT not stated; incl_vat=true is the nearest schema value. Retrieved 2026-12-13.",
+          "status": "assumed"
+        },
+        {
+          "kind": "feed_in_fee_per_kwh",
+          "value": 0.018,
+          "unit": "eur_per_kwh",
+          "incl_vat": true,
+          "condition": null,
+          "confirmed": true,
+          "note": "Confirmed 2026-12-13 by evidence review. Source https://tibber.com/nl/energiecontract, quote: 'minus de verkoopvergoeding van €0,0180 per kWh incl. btw'. Figure, unit and VAT basis (incl. btw) are stated; the period is the page's 'Per 1 september 2026' cost description. The 2027 profile records that this fee lapses.",
+          "status": "confirmed",
+          "source_url": "https://tibber.com/nl/energiecontract",
+          "source_date": "2026-12-13"
         }
       ]
     },
@@ -215,7 +229,7 @@
       "version": 1,
       "source": {
         "url": "https://www.anwb.nl/energie/vaste-leveringskosten-energie",
-        "retrieved_at": "2026-12-12",
+        "retrieved_at": "2026-12-13",
         "doc_date": null
       },
       "resolution": "quarter",
@@ -228,7 +242,8 @@
           "incl_vat": true,
           "condition": null,
           "confirmed": false,
-          "note": "Electricity fee 8.50 EUR/month; the page carries no date. Unconfirmed: figure reported by the 2026-12-11 evidence review of issue 500; the builder had no network access to re-fetch the page, so it stays unconfirmed until read again."
+          "note": "Evidence review run 2026-12-13: stays unconfirmed. The page states no VAT basis and no date. Candidate evidence, retrieved 2026-12-13: Source quote: 'Bij ANWB Energie bedragen de vaste leveringskosten voor stroom €8,50 ... per aansluiting per maand'. The page carries no date and no VAT statement; incl_vat=true is the nearest schema value. Retrieved 2026-12-13.",
+          "status": "assumed"
         },
         {
           "kind": "purchase_markup",
@@ -237,7 +252,8 @@
           "incl_vat": true,
           "condition": null,
           "confirmed": false,
-          "note": "Unconfirmed: markup of 0.018 EUR/kWh is not on an official page; source unknown."
+          "note": "Evidence review run 2026-12-13: stays unconfirmed. The page states no VAT basis, and the asterisk changes the figure per 2027-01-01. Candidate evidence, retrieved 2026-12-13: Source quote: 'betaal je over elke kilowattuur altijd de inkoopkosten (€0,018*)'; the asterisk lowers it per 2027-01-01 (see the 2027 profile). The page does not state VAT; incl_vat=true is the nearest schema value. Retrieved 2026-12-13.",
+          "status": "assumed"
         }
       ]
     },
@@ -283,7 +299,7 @@
       "version": 1,
       "source": {
         "url": "https://www.nextenergy.nl/dynamische-energie",
-        "retrieved_at": "2026-12-12",
+        "retrieved_at": "2026-12-13",
         "doc_date": null
       },
       "resolution": "quarter",
@@ -295,8 +311,11 @@
           "unit": "eur_per_kwh",
           "incl_vat": true,
           "condition": null,
-          "confirmed": false,
-          "note": "Markup 2.1 ct/kWh for 2026. Unconfirmed: figure reported by the 2026-12-11 evidence review of issue 500; the builder had no network access to re-fetch the page, so it stays unconfirmed until read again. 2027 values and the conditions of the 50% zonnebonus are unconfirmed and not included."
+          "confirmed": true,
+          "note": "Confirmed 2026-12-13 by evidence review. Source https://www.nextenergy.nl/dynamische-energie, quote: 'Ook in 2026 zit je bij ons goed. Je betaalt slechts 2,1 cent per kWh en 7,9 cent per m³ (incl. btw) aan inkoopvergoeding'. Figure, VAT basis and period (2026) are stated. The page says existing customers may pay a different purchase fee depending on their start date.",
+          "status": "confirmed",
+          "source_url": "https://www.nextenergy.nl/dynamische-energie",
+          "source_date": "2026-12-13"
         },
         {
           "kind": "fixed_monthly",
@@ -305,7 +324,8 @@
           "incl_vat": true,
           "condition": null,
           "confirmed": false,
-          "note": "Fixed fee 5.99 EUR per connection for 2026 (per month assumed). Unconfirmed: figure reported by the 2026-12-11 evidence review of issue 500; the builder had no network access to re-fetch the page, so it stays unconfirmed until read again."
+          "note": "Evidence review run 2026-12-13: stays unconfirmed. The page states no VAT basis and the 2026 sentence gives no period (per month is inferred). Candidate evidence, retrieved 2026-12-13: Source quote: '€ 5,99 vaste kosten per aansluiting' (2026). The period is not in that sentence; https://www.nextenergy.nl/2027 defines fixed delivery costs as 'het vaste bedrag per maand', so per month. VAT not stated for this figure; incl_vat=true is the nearest schema value. Retrieved 2026-12-13.",
+          "status": "assumed"
         }
       ]
     },

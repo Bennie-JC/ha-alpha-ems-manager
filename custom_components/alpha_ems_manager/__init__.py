@@ -24,7 +24,7 @@ import asyncio
 import logging
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import entity_registry as er
@@ -32,6 +32,7 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_CONTRACT_ID,
     CONF_FRANK_ENTRY_ID,
     CONF_OWN_PRICE_SOURCE_ENABLED,
@@ -58,8 +59,17 @@ from .ems_price_store import PriceStore
 from .ems_runtime import (
     clear_deprecation_issues,
     clear_owner_issues,
+    remove_retired_sensor_entries,
     sync_deprecation_issues,
 )
+from .ems_runtime.dashboard_sync import (
+    async_run_dashboard_sync,
+    async_track_language_change,
+    clear_dashboard_issue,
+    dashboard_store,
+)
+from .ems_runtime.health_collect import run_health
+from .ems_runtime.health_notices import clear_health_issues
 from .ems_store import (
     AircoWriteStore,
     BoilerWriteStore,
@@ -68,6 +78,7 @@ from .ems_store import (
     OutageApprovalStore,
 )
 from .history_store import ForecastHistoryStore
+from .migration import MIGRATION_BACKUP_KEY, apply_mapping
 from .services import async_register_services, async_unregister_services
 from .storage import LearningStore
 from .storage_dual_write import converge_sealed_cursor
@@ -245,12 +256,103 @@ def _migrate_2_4_to_2_5(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
     hass.config_entries.async_update_entry(entry, minor_version=5)
 
 
+def sweep_fallback_issues(hass: HomeAssistant) -> None:
+    """Delete every stored ``ems_fallback_*`` repair issue.
+
+    Raised reasons are free strings and older versions stored reasons that no
+    longer exist, so the enum loop alone leaves orphans. The first refresh
+    raises again what still holds.
+    """
+    stored = ir.async_get(hass).issues
+    for domain, issue_id in list(stored):
+        if domain == DOMAIN and issue_id.startswith("ems_fallback_"):
+            ir.async_delete_issue(hass, DOMAIN, issue_id)
+
+
+#: Options nothing reads any more; their stored values are kept, not dropped.
+RETIRED_OPTIONS_KEY = "_retired_options"
+_RETIRED_OPTION_KEYS = ("ev_label", "boiler_control_confirmed")
+
+
+def _migrate_2_6_to_2_7(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+    """Move the two retired option keys into ``options["_retired_options"]``.
+
+    Only keys that are present are copied, an existing entry there is never
+    overwritten and no empty container is invented. ``data`` is untouched.
+    """
+    options = dict(entry.options)
+    present = [key for key in _RETIRED_OPTION_KEYS if key in options]
+    if present:
+        retired = dict(options.get(RETIRED_OPTIONS_KEY) or {})
+        for key in present:
+            value = options.pop(key)
+            retired.setdefault(key, value)
+        options[RETIRED_OPTIONS_KEY] = retired
+        marker = options.get(MIGRATION_BACKUP_KEY)
+        if isinstance(marker, dict):
+            recorded = {item.get("key") for item in marker.get("dropped", [])}
+            marker = {
+                **marker,
+                "dropped": [
+                    *marker.get("dropped", []),
+                    *(
+                        {
+                            "key": key,
+                            "value": retired[key],
+                            "target": RETIRED_OPTIONS_KEY,
+                        }
+                        for key in present
+                        if key not in recorded
+                    ),
+                ],
+            }
+            options[MIGRATION_BACKUP_KEY] = marker
+    hass.config_entries.async_update_entry(entry, options=options, minor_version=7)
+
+
+def _migrate_2_5_to_2_6(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+    """Back up what changes, apply the key mapping, then the throughput default.
+
+    The ``migration_backup`` marker is written first and only if absent, so a
+    rerun keeps the first one. ``KEY_MAPPING`` is applied next (built from
+    ``config_keymap.RENAMED_KEYS``). Then the new non-zero throughput-cost default
+    reaches old installs: the old default was 0.0 and the options form stores
+    what it shows, so an untouched install holds exactly 0.0. That value is
+    dropped and the default applies; any other stored value is a deliberate
+    choice and stays. Options only: ``data``, unique ids and stores are untouched.
+    """
+    options, dropped = apply_mapping(dict(entry.options))
+    stored = options.get(CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH)
+    if (
+        isinstance(stored, int | float)
+        and not isinstance(stored, bool)
+        and stored == 0.0
+    ):
+        del options[CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH]
+        dropped.append(
+            {
+                "key": CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+                "value": stored,
+                "target": None,
+            }
+        )
+    if MIGRATION_BACKUP_KEY not in options:
+        options[MIGRATION_BACKUP_KEY] = {
+            "source_minor_version": entry.minor_version,
+            "timestamp": dt_util.utcnow().isoformat(),
+            "dropped": dropped,
+        }
+    hass.config_entries.async_update_entry(entry, options=options, minor_version=6)
+
+
 #: Table-driven minor steps keyed by (major, minor) they migrate *from*.
 _MINOR_STEPS = {
     (2, 1): _migrate_2_1_to_2_2,
     (2, 2): _migrate_2_2_to_2_3,
     (2, 3): _migrate_2_3_to_2_4,
     (2, 4): _migrate_2_4_to_2_5,
+    (2, 5): _migrate_2_5_to_2_6,
+    (2, 6): _migrate_2_6_to_2_7,
 }
 
 
@@ -294,9 +396,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     # intent can still clear a limit written before the restart.
     # The owner's outage simulation approval (loaded only; just the options
     # form saves it). It feeds the validation gate of automatic control.
-    coordinator.outage_approval = await OutageApprovalStore(
-        hass, entry.entry_id
-    ).async_load()
+    outage_approval_store = OutageApprovalStore(hass, entry.entry_id)
+    coordinator.outage_approval_store = outage_approval_store
+    coordinator.outage_approval = await outage_approval_store.async_load()
 
     ev_write_store = EvWriteStore(hass, entry.entry_id)
     coordinator.ev_write_store = ev_write_store
@@ -339,9 +441,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     from .ems_runtime.registry_notice import async_prime_registry
 
     await async_prime_registry(hass)
+    sweep_fallback_issues(hass)
     await coordinator.async_config_entry_first_refresh()
+    # Also covers an options change: the update listener reloads the entry.
+    run_health(coordinator)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    remove_retired_sensor_entries(hass, entry.entry_id)
     sync_deprecation_issues(hass, entry.entry_id)
 
     # Listeners and timers are registered after the platforms exist, and every
@@ -358,6 +464,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _flush_on_stop)
     )
     entry.async_on_unload(async_setup_registry_update(hass, entry))
+    # The dashboard needs Lovelace, which can come up after this entry on a
+    # cold start: sync now, and once more when Home Assistant has started.
+    entry.async_create_background_task(
+        hass,
+        async_run_dashboard_sync(hass, entry),
+        name=f"{DOMAIN}_dashboard_sync_{entry.entry_id}",
+    )
+    if not hass.is_running:
+
+        async def _sync_dashboard_when_started(_event: Event) -> None:
+            await async_run_dashboard_sync(hass, entry)
+
+        entry.async_on_unload(
+            hass.bus.async_listen_once(
+                EVENT_HOMEASSISTANT_STARTED, _sync_dashboard_when_started
+            )
+        )
+    entry.async_on_unload(async_track_language_change(hass, entry))
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
     if not hass.services.has_service(DOMAIN, SERVICE_TAKE_OVER):
         async_register_services(hass)
@@ -374,7 +498,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
         # could otherwise fire after teardown and run against a dead entry.
         await coordinator.async_shutdown()
         clear_owner_issues(hass, entry.entry_id)
+        clear_health_issues(hass, entry.entry_id)
+        clear_dashboard_issue(hass, entry.entry_id)
         clear_deprecation_issues(hass, entry.entry_id)
+        from .ems_runtime.registry_notice import clear_price_supplier_issue
+
+        clear_price_supplier_issue(hass, entry.entry_id)
         # Flush before the entry goes away so a reload resumes from the last
         # finalised interval rather than from the last debounced write.
         await coordinator.async_shutdown_store()
@@ -425,6 +554,9 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     await LedgerStore(hass, entry.entry_id).async_remove()
     await NetReturnStore(hass, entry.entry_id).async_remove()
     await PriceStore(hass, entry.entry_id).async_remove()
+    # Only our record of the dashboard; the dashboard itself stays (it is the
+    # user's).
+    await dashboard_store(hass, entry.entry_id).async_remove()
     await async_remove_marker(hass, entry.entry_id)
 
     history = ForecastHistoryStore(hass, entry.entry_id)

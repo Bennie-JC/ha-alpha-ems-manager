@@ -21,7 +21,7 @@ An installation that has not changed any of these options behaves as before:
 | Allow airco control | `airco_control_enabled` | off |
 | Weather-driven house load (shadow) | `weather_load_enabled` | off |
 | Extended planning horizon (96 h) | `horizon_extended_enabled` | off |
-| Tariff rules from (date) | `tariff_rules_from` | empty (off) |
+| Tariff rules date (not a form field; shown read-only) | `tariff_rules_from` | empty (automatic) |
 
 A test proves the first part of this: `tests/test_ems_ng_default_off_control.py`.
 
@@ -47,11 +47,13 @@ temperature repeated. A source whose forecast is stale (older than 3 h hourly or
 12 h daily) is skipped. When the forecast comes from step 3, 4 or 5, the
 `weather_degraded` repair issue is raised.
 
-## 2. Set the tariff start date
+## 2. Check the tariff rules status
 
-On the Economics page, set **Tariff rules from (date)** (`tariff_rules_from`)
-to an ISO date such as `2027-01-01`. Empty means the tariff rules are off. Set
-prices and taxes on the same page.
+You do not enter a tariff date. The built-in statutory rules are selected by
+date. The Supplier and prices page shows, read-only, the date the 2027 rules
+apply from, its source (automatic or a stored override) and the fields that are
+not confirmed. A `tariff_rules_from` date stored by an older version is kept as
+an override. Set prices and taxes on the same page.
 
 ## 3. Watch shadow planning first
 

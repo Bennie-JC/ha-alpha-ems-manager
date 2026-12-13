@@ -24,10 +24,11 @@ from custom_components.alpha_ems_manager.safety import (
     authorize_reset,
     authorize_start,
 )
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .test_beta24_live_charge import LiveSurface
 
-pytestmark = pytest.mark.usefixtures("control_surface")
+pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
 
 
 @pytest.fixture

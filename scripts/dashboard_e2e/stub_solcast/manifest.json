@@ -1,0 +1,10 @@
+{
+  "domain": "solcast_solar",
+  "name": "E2E Solcast stub (synthetic)",
+  "codeowners": [],
+  "config_flow": true,
+  "documentation": "https://example.invalid/e2e-stub",
+  "iot_class": "local_polling",
+  "requirements": [],
+  "version": "0.0.1"
+}

@@ -2,7 +2,8 @@
   "domain": "alpha_ems_manager",
   "name": "Alpha EMS Manager",
   "after_dependencies": [
-    "energy"
+    "energy",
+    "lovelace"
   ],
   "codeowners": [
     "@Bennie-JC"
@@ -15,5 +16,5 @@
   "requirements": [
     "highspy==1.16.1"
   ],
-  "version": "1.0.0-beta.61"
+  "version": "1.0.0-beta.62"
 }

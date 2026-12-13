@@ -1,0 +1,505 @@
+"""Pure parts of the real-HA dashboard harness. None of these start Home Assistant."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from datetime import date, timedelta
+from pathlib import Path
+
+import pytest
+
+from scripts.dashboard_e2e import (
+    RELEASE_CHECK_HA_VERSION,
+    boot,
+    drive,
+    expect,
+    seed,
+    token,
+)
+from tests.fixtures import beta58_seed as fixture
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_default_version_is_the_release_check_version() -> None:
+    assert boot.build_parser().parse_args([]).ha_version == RELEASE_CHECK_HA_VERSION
+
+
+def test_help_exits_zero() -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "scripts.dashboard_e2e.boot", "--help"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0
+    assert "--ha-version" in result.stdout
+
+
+def test_workdir_inside_the_repo_is_refused(capsys) -> None:
+    inside = ROOT / "tmp-e2e-workdir"
+    with pytest.raises(ValueError, match="inside the repository"):
+        boot.resolve_workdir(inside)
+    assert not inside.exists()
+    assert boot.main(["--workdir", str(inside)]) == 2
+    assert '"ok": false' in capsys.readouterr().out
+    assert not inside.exists()
+
+
+def test_paths_are_outside_the_repo(tmp_path) -> None:
+    workdir = boot.resolve_workdir(tmp_path / "w")
+    for path in boot.paths(workdir, "1.2.3").values():
+        assert not boot.inside_repo(path)
+    assert boot.paths(workdir, "1.2.3")["token"] == token.token_path(workdir)
+
+
+def test_default_workdir_is_outside_the_repo() -> None:
+    assert not boot.inside_repo(boot.resolve_workdir(None))
+
+
+def test_seed_content_is_synthetic_only(tmp_path) -> None:
+    assert seed.SOURCE_ENTITY_IDS
+    assert all(i.startswith("sensor.test_") for i in seed.SOURCE_ENTITY_IDS)
+    yaml = seed.configuration_yaml(8123)
+    assert "server_port: 8123" in yaml
+    template = json.loads(yaml.split("template: ", 1)[1])
+    unique = {s["unique_id"] for s in template[0]["sensor"]}
+    assert unique == {i.split(".", 1)[1] for i in seed.SOURCE_ENTITY_IDS}
+
+
+def test_seed_copies_the_working_tree_integration(tmp_path) -> None:
+    assert seed.INTEGRATION_SOURCE == ROOT / "custom_components" / "alpha_ems_manager"
+    entry_id = seed.seed_config_dir(tmp_path, 8123)
+    copied = tmp_path / "custom_components" / "alpha_ems_manager"
+    assert (copied / "manifest.json").read_bytes() == (
+        seed.INTEGRATION_SOURCE / "manifest.json"
+    ).read_bytes()
+    store = json.loads((tmp_path / ".storage" / "core.config_entries").read_text())
+    entries = store["data"]["entries"]
+    assert entries[0]["entry_id"] == entry_id
+    assert entries[0]["disabled_by"] is None
+    assert entries[0]["domain"] == "alpha_ems_manager"
+    assert (tmp_path / "configuration.yaml").exists()
+
+
+def test_token_is_written_to_the_temp_dir_only(tmp_path) -> None:
+    path = token.write_token(tmp_path, "abc")
+    assert path.parent == tmp_path
+    assert json.loads(path.read_text()) == {"access_token": "abc"}
+    assert path.stat().st_mode & 0o777 == 0o600
+
+
+def test_dashboards_reads_the_storage_list(tmp_path) -> None:
+    assert boot.dashboards(tmp_path) == []
+    (tmp_path / ".storage").mkdir()
+    (tmp_path / ".storage" / "lovelace_dashboards").write_text(
+        json.dumps({"data": {"items": [{"url_path": "alpha-ems"}]}})
+    )
+    assert boot.dashboards(tmp_path) == ["alpha-ems"]
+
+
+def test_managed_dashboard_path_matches_the_integration() -> None:
+    source = (
+        ROOT / "custom_components/alpha_ems_manager/ems_runtime/dashboard_sync.py"
+    ).read_text()
+    assert f'DASHBOARD_URL_PATH = "{boot.DASHBOARD_URL_PATH}"' in source
+    parsed = boot.build_parser().parse_args(["--expect-dashboard"])
+    assert parsed.expect_dashboard == boot.DASHBOARD_URL_PATH
+    assert boot.build_parser().parse_args([]).expect_dashboard is None
+
+
+def test_blocked_seed_leaves_tariffs_unset_and_confirmed_sets_them() -> None:
+    blocked = seed.entry_options("blocked")
+    confirmed = seed.entry_options("confirmed")
+    for key in seed.CONFIRMED_TARIFF_OPTIONS:
+        assert key not in blocked
+        assert confirmed[key] == seed.CONFIRMED_TARIFF_OPTIONS[key]
+    with pytest.raises(ValueError, match="unknown scenario"):
+        seed.entry_options("nope")
+
+
+def test_every_scenario_seed_is_synthetic() -> None:
+    for scenario in expect.SCENARIOS:
+        options = seed.entry_options(scenario)
+        entities = [v for k, v in options.items() if k.endswith("_entity")]
+        assert entities
+        assert all(e.startswith("sensor.test_") for e in entities)
+        store = seed.config_entries_store("E", "F", scenario)
+        assert store["data"]["entries"][0]["domain"] == seed.DOMAIN
+
+
+def test_boot_accepts_the_scenario() -> None:
+    args = boot.build_parser().parse_args(["--scenario", "confirmed"])
+    assert args.scenario == "confirmed"
+    assert boot.build_parser().parse_args([]).scenario == "blocked"
+
+
+@pytest.mark.parametrize("language", ["nl", "en"])
+def test_blocked_expectations_find_title_and_notice(language) -> None:
+    titles = expect._load_titles()[language]
+    page = (
+        f"{titles['card_plan_blocked']}\n"
+        f"{expect._plain(titles['plan_blocked_warning'])}\n"
+    )
+    assert expect.missing("blocked", language, page) == []
+    assert len(expect.missing("blocked", language, "empty page")) == 2
+    only_title = titles["card_plan_blocked"]
+    assert len(expect.missing("blocked", language, only_title)) == 1
+
+
+def test_blocked_state_is_asserted_per_scenario() -> None:
+    held = [{"state": expect.BLOCKED_STATE}, {"state": "on"}]
+    other = [{"state": "on"}]
+    assert expect.state_problems("blocked", held) == []
+    assert expect.state_problems("blocked", other)
+    assert expect.state_problems("confirmed", other) == []
+    assert expect.state_problems("confirmed", held)
+    page = "x"
+    assert expect.missing("blocked", "en", page, other)[-1].startswith("missing state")
+
+
+@pytest.mark.parametrize("language", ["nl", "en"])
+def test_confirmed_expectations_need_the_euro_benefit(language) -> None:
+    titles = expect._load_titles()[language]
+    card = titles["card_plan_decision"]
+    label = titles["plan_label_benefit"]
+    assert expect.missing("confirmed", language, f"{card} {label}: 1.25 EUR") == []
+    assert expect.missing("confirmed", language, f"{card} {label}:") != []
+    blocked_title = titles["card_plan_blocked"]
+    page = f"{card} {label}: 1.25 EUR {blocked_title}"
+    assert expect.missing("confirmed", language, page) != []
+
+
+def test_expectation_texts_are_nl_and_en_distinct() -> None:
+    nl = expect.expectations("blocked", "nl")["present"]
+    en = expect.expectations("blocked", "en")["present"]
+    assert nl[1] != en[1]
+    with pytest.raises(ValueError, match="unknown scenario"):
+        expect.expectations("nope", "en")
+
+
+def test_text_walker_skips_hidden_subtrees() -> None:
+    from scripts.dashboard_e2e import browser
+
+    assert "display === 'none'" in browser.TEXT_JS
+    assert "visibility === 'hidden'" in browser.TEXT_JS
+    assert "shadowRoot" in browser.TEXT_JS
+
+
+@pytest.mark.parametrize("language", ["nl", "en"])
+def test_blocked_state_failure_is_reported_per_language(language) -> None:
+    titles = expect._load_titles()[language]
+    page = (
+        f"{titles['card_plan_blocked']} {expect._plain(titles['plan_blocked_warning'])}"
+    )
+    assert expect.missing("blocked", language, page, [{"state": "on"}]) == [
+        f"missing state: {expect.BLOCKED_STATE}"
+    ]
+
+
+def test_finish_onboarding_posts_only_the_open_steps(monkeypatch) -> None:
+    calls: list = []
+
+    def fake(url, *, data=None, headers=None):
+        calls.append((url, data, headers))
+        if url.endswith("/api/onboarding"):
+            return [
+                {"step": "user", "done": True},
+                {"step": "core_config", "done": True},
+                {"step": "analytics", "done": False},
+                {"step": "integration", "done": False},
+            ]
+        return {}
+
+    monkeypatch.setattr(token, "_request", fake)
+    assert token.finish_onboarding("http://h:1", "tok") == ["analytics", "integration"]
+    posted = {url.rsplit("/", 1)[1]: (data, headers) for url, data, headers in calls}
+    assert "core_config" not in posted
+    assert posted["analytics"][1]["Authorization"] == "Bearer tok"
+    body = json.loads(posted["integration"][0])
+    assert body["client_id"] == "http://h:1/"
+    assert body["redirect_uri"].startswith("http://h:1/")
+
+
+def _component(root: Path, name: str, reqs=(), deps=(), after=()) -> None:
+    (root / name).mkdir(parents=True)
+    manifest = {
+        "requirements": list(reqs),
+        "dependencies": list(deps),
+        "after_dependencies": list(after),
+    }
+    (root / name / "manifest.json").write_text(json.dumps(manifest))
+
+
+def test_base_component_requirements_follow_dependencies(tmp_path) -> None:
+    package = tmp_path / "homeassistant"
+    components = package / "components"
+    (package / "helpers").mkdir(parents=True)
+    (package / "helpers" / "service.py").write_text(
+        "def _base_components():\n"
+        "    from homeassistant.components import (  # noqa: PLC0415\n"
+        "        ai_task,\n"
+        "        camera,\n"
+        "    )\n"
+    )
+    _component(components, "ai_task", deps=["conversation"])
+    _component(components, "conversation", reqs=["hassil==1"], deps=["http"])
+    _component(components, "camera", reqs=["PyTurboJPEG==1"], after=["stream"])
+    _component(components, "stream", reqs=["av==1"])
+    _component(components, "http", reqs=["aiohttp==1"])
+    _component(components, "unused", reqs=["never==1"])
+    assert boot.base_component_requirements(components) == [
+        "PyTurboJPEG==1",
+        "aiohttp==1",
+        "av==1",
+        "hassil==1",
+    ]
+
+
+def test_base_component_requirements_without_the_function_is_empty(tmp_path) -> None:
+    (tmp_path / "helpers").mkdir()
+    (tmp_path / "helpers" / "service.py").write_text("x = 1\n")
+    assert boot.base_component_requirements(tmp_path / "components") == []
+
+
+# --- plan driving (scripts/dashboard_e2e/drive.py) ---------------------------
+
+EXPLANATION = "sensor.test_ems_decision_explanation"
+
+
+def _explanation(benefit) -> dict:
+    return {
+        "entity_id": EXPLANATION,
+        "state": "x",
+        "attributes": {"action": "hold", "alternative": "hold", "benefit_eur": benefit},
+    }
+
+
+class _FakeHA:
+    """Records the harness's REST calls; ``states`` advance per nudge."""
+
+    def __init__(self, timeline: list[list[dict]]) -> None:
+        self.timeline = timeline
+        self.posts: list = []
+        self.nudges = 0
+
+    def request(self, url, *, data=None, headers=None):
+        path = url.split("http://h:1", 1)[1]
+        self.posts.append((path, json.loads(data)))
+        if path == "/api/services/homeassistant/update_entity":
+            self.nudges += 1
+        return []
+
+    def api_get(self, base_url, access, path):
+        if path == "/api/states":
+            return self.timeline[min(self.nudges, len(self.timeline) - 1)]
+        return {"entity_id": drive.SOC_ENTITY, "attributes": {"unit": "%"}}
+
+
+def _drive(monkeypatch, fake, scenario, **kw):
+    monkeypatch.setattr(drive.token, "_request", fake.request)
+    monkeypatch.setattr(drive.token, "api_get", fake.api_get)
+    slept: list = []
+    result = drive.drive("http://h:1", "tok", scenario, sleep=slept.append, **kw)
+    return result, slept
+
+
+def test_drive_stops_at_once_when_the_state_is_there(monkeypatch) -> None:
+    fake = _FakeHA([[_explanation(0.03)]])
+    result, slept = _drive(monkeypatch, fake, "confirmed")
+    assert result["reached"] is True and result["nudges"] == 0
+    assert slept == []
+    assert fake.posts == [
+        (
+            "/api/services/select/select_option",
+            {"entity_id": drive.CONTROL_MODE_ENTITY, "option": "shadow"},
+        )
+    ]
+
+
+def test_drive_nudges_soc_and_refreshes_until_blocked(monkeypatch) -> None:
+    blocked = {"entity_id": "sensor.test_ems_decision_reason", "state": BLOCKED}
+    fake = _FakeHA(
+        [[_explanation(None)], [_explanation(None)], [_explanation(None), blocked]]
+    )
+    result, slept = _drive(monkeypatch, fake, "blocked")
+    assert result["reached"] is True and result["nudges"] == 2
+    assert slept == [drive.NUDGE_INTERVAL_S] * 2
+    soc = [b["state"] for p, b in fake.posts if p == f"/api/states/{drive.SOC_ENTITY}"]
+    assert soc == list(drive.SOC_VALUES)
+    assert all(
+        b["attributes"] == {"unit": "%"}
+        for p, b in fake.posts
+        if p == f"/api/states/{drive.SOC_ENTITY}"
+    )
+    refreshed = [
+        b["entity_id"]
+        for p, b in fake.posts
+        if p == "/api/services/homeassistant/update_entity"
+    ]
+    assert refreshed == [EXPLANATION, EXPLANATION]
+
+
+def test_drive_gives_up_after_the_timeout(monkeypatch) -> None:
+    fake = _FakeHA([[_explanation(None)]])
+    ticks = iter([0.0, 0.0, 100.0, 200.0, 200.0])
+    result, _ = _drive(
+        monkeypatch, fake, "blocked", timeout_s=150.0, clock=lambda: next(ticks)
+    )
+    assert result["reached"] is False
+    assert result["nudges"] == 2
+    assert result["seconds"] == 200.0
+
+
+def test_drive_without_an_explanation_sensor_raises(monkeypatch) -> None:
+    fake = _FakeHA([[{"entity_id": "sensor.other", "state": "1", "attributes": {}}]])
+    with pytest.raises(RuntimeError, match="explanation"):
+        _drive(monkeypatch, fake, "blocked")
+
+
+def test_drive_only_touches_synthetic_entities() -> None:
+    assert drive.SOC_ENTITY.startswith("sensor.test_")
+    assert drive.CONTROL_MODE_ENTITY.startswith("select.test_ems_")
+    assert drive.CONTROL_MODE == "shadow"
+    assert fixture.BETA58_OPTIONS_FIXTURE["battery_soc_entity"] == drive.SOC_ENTITY
+
+
+# --- scenario state (expect.py) -----------------------------------------------
+
+BLOCKED = "blocked_unconfirmed_tariffs"
+
+
+@pytest.mark.parametrize(
+    ("value", "number"),
+    [(0.03, 0.03), (0, 0.0), (-1.5, -1.5), (None, None), ("0.03", None), (True, None)],
+)
+def test_benefit_eur_only_accepts_numbers(value, number) -> None:
+    assert expect.benefit_eur([_explanation(value)]) == number
+
+
+def test_plan_reached_per_scenario() -> None:
+    blocked = {"entity_id": "sensor.r", "state": BLOCKED}
+    assert expect.plan_reached("blocked", [_explanation(None), blocked])
+    assert not expect.plan_reached("blocked", [_explanation(0.1)])
+    assert expect.plan_reached("confirmed", [_explanation(0.1)])
+    assert not expect.plan_reached("confirmed", [_explanation(None)])
+    assert not expect.plan_reached("confirmed", [_explanation(0.1), blocked])
+    assert expect.explanation_entity([{"entity_id": "x", "attributes": {}}]) is None
+    with pytest.raises(ValueError, match="unknown scenario"):
+        expect.plan_reached("nope", [])
+
+
+def test_view_title_comes_from_the_title_table() -> None:
+    titles = expect._load_titles()
+    assert expect.view_title("view_plan", "nl") == titles["nl"]["view_plan"]
+    assert expect.view_title("view_plan", "en") == titles["en"]["view_plan"]
+
+
+# --- synthetic price feed and PV stub (seed.py, stub_solcast) -----------------
+
+
+def test_both_scenarios_enable_the_plan_inputs() -> None:
+    for scenario in expect.SCENARIOS:
+        options = seed.entry_options(scenario)
+        assert options["own_price_source_enabled"] is True
+        assert options["use_pv_forecast"] is True
+
+
+@pytest.mark.parametrize(
+    ("now", "counts"),
+    [
+        ("2026-12-13T19:00:00+00:00", (96, 96)),
+        ("2026-03-28T12:00:00+00:00", (96, 92)),  # spring forward tomorrow
+        ("2026-10-25T08:00:00+00:00", (100, 96)),  # autumn back today
+    ],
+)
+def test_price_store_holds_complete_days_for_today_and_tomorrow(now, counts) -> None:
+    from datetime import datetime
+
+    from custom_components.alpha_ems_manager.ems.forecast.price_plausibility import (
+        price_plausibility,
+    )
+    from custom_components.alpha_ems_manager.ems.prices.quarters import (
+        market_day_quarters,
+    )
+
+    instant = datetime.fromisoformat(now)
+    document = seed.price_store_document("E1", instant)
+    assert document["key"] == f"{seed.DOMAIN}.E1.prices"
+    days = document["data"]["days"]
+    assert len(days) == 2
+    for (key, day), count in zip(sorted(days.items()), counts, strict=True):
+        assert day["complete"] is True and day["quarter_count"] == count
+        starts = [datetime.fromisoformat(k) for k in day["prices"]]
+        assert tuple(starts) == market_day_quarters(date.fromisoformat(key))
+        rows = list(zip(starts, day["prices"].values(), strict=True))
+        end = starts[-1] + timedelta(minutes=15)
+        assert price_plausibility(rows, now=instant, horizon=end).ok
+
+
+def test_synthetic_prices_have_a_spread_and_stay_in_bounds() -> None:
+    values = [seed.synthetic_price(h / 4) for h in range(96)]
+    assert all(0.0 <= v <= 0.35 for v in values)
+    assert max(values) - min(values) > 0.1
+    assert seed.synthetic_price(19.0) == max(values)
+
+
+def test_seed_registers_and_copies_the_solcast_stub(tmp_path) -> None:
+    seed.seed_config_dir(tmp_path, 8123, "confirmed")
+    stub = tmp_path / "custom_components" / seed.SOLCAST_DOMAIN
+    assert (stub / "manifest.json").exists()
+    assert (stub / "config_flow.py").exists()
+    store = json.loads((tmp_path / ".storage" / "core.config_entries").read_text())
+    stubs = [e for e in store["data"]["entries"] if e["domain"] == seed.SOLCAST_DOMAIN]
+    assert [e["entry_id"] for e in stubs] == [
+        fixture.BETA58_OPTIONS_FIXTURE["solcast_entry_id"]
+    ]
+    prices = [p for p in (tmp_path / ".storage").iterdir() if p.name.endswith("prices")]
+    assert len(prices) == 1
+    yaml = (tmp_path / "configuration.yaml").read_text()
+    assert f"latitude: {seed.HOME_LATITUDE}" in yaml
+
+
+def _stub():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "e2e_solcast_stub", seed.SOLCAST_STUB_SOURCE / "__init__.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_solcast_stub_answers_like_the_real_actions() -> None:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.pv_forecast import _parse_rows
+    from custom_components.alpha_ems_manager.solcast_source import parse_diagnostic
+
+    stub = _stub()
+    facts = parse_diagnostic(stub.diagnostic_response())
+    assert {s.resource_id for s in facts.sites} == set(
+        fixture.BETA58_OPTIONS_FIXTURE["selected_solcast_site_ids"]
+    )
+    tz = ZoneInfo("Europe/Amsterdam")
+    start = datetime(2026, 12, 13, tzinfo=tz)
+    rows = stub.forecast_rows(start, start + timedelta(days=2), tz)
+    assert len(rows) == 96
+    parsed, malformed, duplicated, non_monotonic = _parse_rows(rows)
+    assert (len(parsed), malformed, duplicated, non_monotonic) == (96, 0, 0, 0)
+    noon = [r["pv_estimate"] for r in rows if r["period_start"].hour in (12, 13)]
+    night = [r["pv_estimate"] for r in rows if r["period_start"].hour < 7]
+    assert min(noon) > 0 and max(night) == 0
+    assert max(r["pv_estimate"] for r in rows) <= stub.PEAK_KW
+
+
+def test_confirmed_seed_chooses_no_supplier_and_blocked_leaves_it_to_migration() -> (
+    None
+):
+    assert seed.entry_options("confirmed")["supplier_id"] == ""
+    assert "supplier_id" not in seed.entry_options("blocked")

@@ -1,0 +1,160 @@
+"""assess_tariffs: one pure decision on whether the tariffs are confirmed."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import date
+
+import pytest
+
+from custom_components.alpha_ems_manager.ems.tariffs import (
+    TariffOptions,
+    assess_tariffs,
+)
+from custom_components.alpha_ems_manager.ems.tariffs.registry import (
+    Component,
+    Profile,
+    Source,
+)
+from custom_components.alpha_ems_manager.ems.tariffs.rules import (
+    ANNOUNCED,
+    CONFIRMED,
+    DUTCH_RULES,
+    MISSING,
+    RuleValue,
+)
+from custom_components.alpha_ems_manager.ems.tariffs.terms import Resolution
+
+D26 = date(2026, 6, 1)
+D27 = date(2027, 3, 1)
+OPTS = TariffOptions(rules_from=date(2027, 1, 1))
+
+
+def _comp(kind: str, confirmed: bool) -> Component:
+    return Component(
+        kind=kind,
+        value=0.01,
+        unit="eur_kwh",
+        incl_vat=False,
+        condition=None,
+        confirmed=confirmed,
+        note=None,
+    )
+
+
+def _resolution(*comps: Component) -> Resolution:
+    profile = Profile(
+        supplier_id="s",
+        contract_id="c",
+        valid_from=date(2026, 1, 1),
+        valid_to=None,
+        version=1,
+        source=Source("https://example.test", date(2026, 1, 1), None),
+        resolution="quarter",
+        battery_double_tax="unknown",
+        components=comps,
+    )
+    return Resolution(profile, False, ())
+
+
+def test_confirmed_happy_path() -> None:
+    res = _resolution(_comp("purchase_markup", True))
+    out = assess_tariffs(
+        OPTS, res, D26, import_prices=[0.3, 0.4], export_prices=[0.1, 0.2]
+    )
+    assert out.confirmed is True
+    assert out.reasons == ()
+
+
+def test_no_supplier_resolution_is_not_a_reason() -> None:
+    assert assess_tariffs(OPTS, None, D26).confirmed is True
+
+
+def test_unconfirmed_supplier_profile_names_the_kinds() -> None:
+    res = _resolution(_comp("purchase_markup", False), _comp("feed_in_fee", True))
+    out = assess_tariffs(OPTS, res, D26)
+    assert not out.confirmed
+    assert out.reasons == ("unconfirmed_supplier_profile:purchase_markup",)
+
+
+def test_missing_energy_tax_for_the_year_of_the_date() -> None:
+    out = assess_tariffs(OPTS, None, D27)
+    assert not out.confirmed
+    assert out.reasons == ("missing_energy_tax",)
+
+
+def test_missing_vat_unconfirmed_or_without_value() -> None:
+    for vat in (
+        RuleValue(0.21, ANNOUNCED, "x"),
+        RuleValue(0.21, MISSING, "x"),
+        RuleValue(None, CONFIRMED, "x"),
+    ):
+        rules = replace(DUTCH_RULES, vat=vat)
+        out = assess_tariffs(OPTS, None, D26, rule_set=rules)
+        assert not out.confirmed
+        assert out.reasons == ("missing_vat",)
+
+
+def test_no_tariff_options() -> None:
+    out = assess_tariffs(None, None, D26)
+    assert not out.confirmed
+    assert out.reasons == ("no_tariff_options",)
+
+
+def test_import_equals_export_only_when_the_whole_series_is_equal() -> None:
+    out = assess_tariffs(
+        OPTS, None, D26, import_prices=[0.2, 0.3], export_prices=[0.2, 0.3]
+    )
+    assert out.reasons == ("import_equals_export",)
+    mixed = assess_tariffs(
+        OPTS, None, D26, import_prices=[0.2, 0.3], export_prices=[0.2, 0.1]
+    )
+    assert mixed.confirmed
+    assert assess_tariffs(OPTS, None, D26, import_prices=[], export_prices=[]).confirmed
+
+
+def test_reasons_are_sorted_deduplicated_and_deterministic() -> None:
+    res = _resolution(
+        _comp("purchase_markup", False),
+        _comp("purchase_markup", False),
+        _comp("feed_in_fee", False),
+    )
+    args = (None, res, D27)
+    kw = {"import_prices": [0.2], "export_prices": [0.2]}
+    first = assess_tariffs(*args, **kw)
+    assert first == assess_tariffs(*args, **kw)
+    assert list(first.reasons) == sorted(set(first.reasons))
+    assert first.reasons == (
+        "import_equals_export",
+        "missing_energy_tax",
+        "no_tariff_options",
+        "unconfirmed_supplier_profile:feed_in_fee",
+        "unconfirmed_supplier_profile:purchase_markup",
+    )
+
+
+@pytest.mark.parametrize("reason", ["0.0", "0.09"])
+def test_reasons_carry_no_amounts(reason: str) -> None:
+    res = _resolution(_comp("purchase_markup", False))
+    assert all(reason not in r for r in assess_tariffs(OPTS, res, D27).reasons)
+
+
+def test_configured_supplier_without_profile_is_unconfirmed() -> None:
+    unresolved = Resolution(None, False, ("no profile valid on this date",))
+    for res in (None, unresolved):
+        out = assess_tariffs(OPTS, res, D26, supplier_configured=True)
+        assert out.confirmed is False
+        assert out.reasons == ("unconfirmed_supplier_profile",)
+
+
+def test_no_supplier_configured_leaves_the_assessment_unchanged() -> None:
+    unresolved = Resolution(None, False, ())
+    assert assess_tariffs(OPTS, unresolved, D26, supplier_configured=False).confirmed
+    assert assess_tariffs(OPTS, None, D26).reasons == ()
+
+
+def test_configured_supplier_with_confirmed_profile_stays_confirmed() -> None:
+    res = _resolution(_comp("purchase_markup", True))
+    out = assess_tariffs(OPTS, res, D26, supplier_configured=True)
+    assert out.confirmed is True
+    assert out.reasons == ()

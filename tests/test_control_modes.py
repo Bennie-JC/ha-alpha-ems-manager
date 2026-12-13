@@ -761,6 +761,7 @@ async def test_every_diagnostics_list_stays_within_the_cap(
     from custom_components.alpha_ems_manager.diagnostics import (
         async_get_config_entry_diagnostics,
     )
+    from custom_components.alpha_ems_manager.steering_status import ALL_CODES
 
     await set_mode(hass, CONTROL_MODE_SHADOW)
     await refresh(hass, setup_integration)
@@ -773,7 +774,10 @@ async def test_every_diagnostics_list_stays_within_the_cap(
             for key, item in value.items():
                 walk(item, f"{path}.{key}")
         elif isinstance(value, (list, tuple)):
-            if len(value) > 16:
+            # The steering status lists every blocker of its fixed catalogue (#1248),
+            # so that list is bounded by the catalogue, not by the generic cap.
+            limit = len(ALL_CODES) if path == "payload.steering.blockers" else 16
+            if len(value) > limit:
                 oversized.append(f"{path} has {len(value)}")
             for index, item in enumerate(value):
                 walk(item, f"{path}[{index}]")

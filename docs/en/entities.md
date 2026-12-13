@@ -2,9 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **50 sensors, one binary sensor, one select and one switch** — 53 in total, plus up to three optional expectation sensors.
+**In one sentence:** Alpha EMS creates **53 sensors, one binary sensor, one select and one switch** — 56 in total, plus up to three optional expectation sensors and the COP forecast error trend sensor (airco planning only).
 
-<!-- entity-count: 53 -->
+<!-- entity-count: 56 -->
 
 ## Why this matters
 
@@ -21,11 +21,16 @@ name, and Home Assistant derives the IDs from it. With the default `Alpha EMS` y
 `sensor.alpha_ems_economic_action`. If you named it `Home`, it is
 `sensor.home_economic_action`. Every ID on this page assumes the default name.
 
-**2. Enum sensors show raw values.** You will see `charge`, `mixed_buy`, `eligible`
-and `not_executed` — not a polished description. That is deliberate: the names are not
-translated, because Home Assistant derives the entity ID from the translated name and you
-would otherwise get different IDs in every language. If you want friendly labels on a
-dashboard, add them in the card.
+**2. Names are translated, entity IDs are not.** Every sensor has an English and a
+Dutch display name. The entity ID always comes from the English name, also on a Dutch
+instance, so `sensor.alpha_ems_economic_action` is the same everywhere and existing
+installs never get renamed IDs. The enum sensors still show raw values for their states
+in some places (`charge`, `mixed_buy`, `eligible`); the state translations are used
+where Home Assistant renders a state. You can rename any entity in the UI.
+
+**Money sensors use your Home Assistant currency.** Wherever this page says `EUR`, the
+unit is your Home Assistant currency (the same rule as the price sensors). The values
+are not converted.
 
 **3. Everything is a primary entity.** There are no diagnostic entities. And with no data
 they read `unknown`, not `unavailable` — you only see `unavailable` when the integration
@@ -52,6 +57,7 @@ itself is not loaded.
 | [Economic Action](#economic-action) | — | execution |
 | [Next Planned Action](#next-planned-action) | — | plan |
 | [Control State](#control-state) | — | control |
+| [Steering Status](#steering-status) | — | diagnostic |
 | [Economic Value](#economic-value) | EUR | mixed |
 | [Battery Return](#battery-return) | % | measured |
 | [Minimum SoC Forecast](#plan-sensors-and-plan_source) | timestamp | plan |
@@ -83,8 +89,13 @@ and *Throughput today* still exist. See the [migration table](#migration-and-rep
 
 `sensor.alpha_ems_expected_house_load_today` — **kWh**
 
-Your predicted house consumption for the whole day. This is *baseline* demand: if you
-configured an EV sensor, car charging is already subtracted.
+Your expected total house consumption for the whole day, **EV charging included**:
+the energy measured so far today (whole-house meter, EV included) plus what the LP plan
+still expects until midnight. The state never drops below the measured total. Without an
+LP plan it falls back to the legacy forecast (`source: legacy_forecast`).
+
+**Shares:** `base_kwh`, `ev_kwh` and `components` (other planned loads, by name) add up to
+the state. `source` is `lp` or `legacy_forecast`.
 
 **Key attributes:** `actual_so_far_kwh` (measured today so far),
 `forecast_remaining_kwh`, `measured_so_far_kwh` (raw, before subtraction),
@@ -102,7 +113,8 @@ the Energy dashboard.
 
 `sensor.alpha_ems_expected_house_load_tomorrow` — **kWh**
 
-The same, for tomorrow.
+The same, for tomorrow (EV included), with the shares `base_kwh`, `ev_kwh` and
+`components`.
 
 **Attributes:** `forecast_total_kwh`, `model_days`, `day_type`, `day_type_pooled`
 (whether weekdays and weekends are still pooled for lack of data), `windows_used_days`,
@@ -193,7 +205,10 @@ How much energy the battery should be holding right now.
 
 **Attributes:** `required_reserve_soc_percent`, `configured_min_soc_percent`,
 `reserve_shortfall_kwh`, `reserve_reachable`, `replenishment_dependency_kwh`,
-`lower_bound_reason`, `intervals_evaluated`, `basis`.
+`lower_bound_reason`, `intervals_evaluated`, `basis`, `reserve_source`, `effective_floor_kwh`,
+`effective_floor_percent`, `effective_floor_source`, `emergency_floor_kwh`,
+`outage_backup_hours`, `unavailable_reason`, `unavailable_reason_text`. See
+[Emergency reserve](emergency-reserve.md) for how the reserves combine.
 
 **`replenishment_dependency_kwh` is the attribute to know:** it says how much of the
 reduction rests on sun that has not arrived yet. When it is large, the figure beside it
@@ -337,6 +352,18 @@ What the control pipeline made of the plan.
 Action* asks "what is economically best?", *Control State* asks "would a command be
 allowed at all right now?". So `export` beside `inhibited` is not a contradiction.
 
+### Steering Status
+
+`sensor.alpha_ems_steering_status` — diagnostic. The state is the primary reason control is
+not steering (for example `battery_mode_not_active`), or `steering` when nothing blocks.
+
+**Attributes:** `reason` and `next_step` (the primary blocker, in your language),
+`blocker_count`, and `blockers`: every blocker, primary first, each with `code`,
+`component`, `reason` and the concrete `step` that resolves it. The same list is in
+the diagnostics download under `steering`. With the default options the first step is
+usually "Set the Control Mode entity to Live". Texts are loaded when the integration
+starts, so a language change shows after a reload.
+
 ## Plan, prices and measured values
 
 ### EV sensors
@@ -370,8 +397,8 @@ boiler + EV is `expected_remaining_load`, not `expected_house_load_today`.
 **Single source.** Every expectation sensor reads one central expectation, built from the
 LP plan and the learned models. No sensor or dashboard card recomputes it.
 
-**Load-flow invariant.** `expected_house_load_today` (whole day) = `actual_load_so_far`
-(measured) + `expected_remaining_load` (plan from now to midnight).
+**Load-flow invariant.** `expected_house_load_today` (whole day) = `measured_load_so_far`
+(measured, EV included) + `expected_remaining_load` (plan from now to midnight).
 
 `sensor.alpha_ems_expected_base_load` — kWh
 
@@ -386,14 +413,22 @@ The PV energy the plan expects to use.
 
 Only created when airco/heat pump planning, boiler planning or an EV charger is set up.
 
-`sensor.alpha_ems_actual_load_so_far` — kWh
+`sensor.alpha_ems_measured_load_so_far` — kWh
 
-The consumption measured so far today.
+The whole-house consumption measured so far today, **EV included** (attribute
+`includes_ev: true`; `base_kwh` and `ev_kwh` give the split). The EV is part of the house
+meter and is never added on top.
+
+`sensor.alpha_ems_actual_load_so_far` ("Base load so far") — kWh
+
+The baseline consumption so far today, with the EV and the flexible roles left out
+(attribute `excludes`). Its key and unique id are unchanged; only the name changed, so a new
+installation gets the entity id `sensor.alpha_ems_base_load_so_far`.
 
 `sensor.alpha_ems_expected_remaining_load` — kWh
 
 What the plan still expects from now to midnight; never negative.
-`sensor.alpha_ems_expected_house_load_today` equals `actual_load_so_far` plus
+`sensor.alpha_ems_expected_house_load_today` equals `measured_load_so_far` plus
 `expected_remaining_load`.
 
 `sensor.alpha_ems_expected_net_import` and `sensor.alpha_ems_expected_net_export` — kWh
@@ -440,7 +475,19 @@ The all-in price of the current quarter hour, in your Home Assistant currency pe
 
 **Attributes:** `known_until` and `prices` (`start`, `step_minutes` = 15, `known_until`,
 `values` — one value per quarter from the current one). The import price also has
-`market_eur_kwh`.
+`market_eur_kwh`. While the state is `unknown`, `unavailable_reason` holds a code and
+`unavailable_reason_text` a plain-language sentence (both `null` while the price is
+known). Price codes: `own_price_source_off` (own price source off), `no_supplier` (no supplier
+configured: a deliberate opt-out, attribute only), `supplier_unresolved` (a configured
+supplier and contract cannot be resolved; the sensors stay unknown and never show a market
+price), `no_price_data` (no prices
+stored yet), `no_tariff_rules` (statutory tariff rules not confirmed for today) and
+`price_calculation_failed` (the tariff options could not be applied; logged once). The
+code set also reserves `no_plan_yet`, `no_pv` and `no_reserve_projection` for other
+sensors. While the tariff rules are unconfirmed, Home Assistant also shows the repair
+issue "Tariff rules are not confirmed"; it clears once the rules are confirmed or you set
+the tariff rules date in the economics options. For `supplier_unresolved` only, the repair
+issue "Price supplier cannot be resolved" is raised; it clears once the supplier resolves.
 
 They are not recorded in the history. **Using them as an Energy dashboard price entity is
 unverified.** Do not rely on it.
@@ -469,7 +516,7 @@ sign convention.
 
 Today's battery energy throughput. It has **no device class and no state class**, so it is
 never an Energy dashboard source and never becomes long-term statistics. It resets with the
-in-memory accumulator. **Attributes:** `equivalent_cycles`, `usable_capacity_kwh`.
+in-memory accumulator. **Attributes:** `equivalent_cycles`, `nominal_capacity_kwh`.
 
 ## Problem binary sensor
 
@@ -496,23 +543,25 @@ and it is off after a restart (the state is kept in memory only).
 
 ## Insight sensors
 
-Twelve sensors that explain what the EMS planner intends and what it earned. They read the
+Thirteen sensors that explain what the EMS planner intends and what it earned. They read the
 latest insight snapshot and are `unknown` until one exists; an unknown value is never `0`.
 
 | Sensor | Entity | Unit | Notes |
 |---|---|---|---|
 | Next action | `sensor.alpha_ems_next_action` | — | `charge`, `discharge`, `hold`, `curtail` |
 | Decision reason | `sensor.alpha_ems_decision_reason` | — | reason key; attributes `binding` and the explanation parameters |
+| Decision explanation | `sensor.alpha_ems_decision_explanation` | — | one sentence (NL or EN, per the Home Assistant language, at most 255 characters) on what the plan does now, with the estimated euro benefit versus leaving the battery idle; shows no euro amount on unconfirmed tariffs. Attributes: `action`, `benefit_eur`, `alternative`, `estimate`, `tariffs_confirmed`, `reasons`, `chosen_cost_eur`, `alternative_cost_eur`, `text_en`, `text_nl` |
 | Plan horizon | `sensor.alpha_ems_plan_horizon` | h | length of the current plan |
 | Plan net cost | `sensor.alpha_ems_plan_net_cost` | EUR | forecast over a moving horizon, no state class |
 | Solve time | `sensor.alpha_ems_solve_time` | ms | measurement |
 | Active strategy | `sensor.alpha_ems_active_strategy` | — | `lp`, `native`, `off` (`dp` is a legacy value that is being removed) |
+| System status | `sensor.alpha_ems_system_status` | — | `ok`, `warning`, `problem`: the worst installation health check result; attributes hold the counts and the failing check ids |
+| Battery efficiency | `sensor.alpha_ems_battery_efficiency` | % | The learned battery round-trip efficiency; attributes `configured`, `learned` and `gap_pct` (learned minus configured). Unknown until learned, with `unavailable_reason` saying why |
 | Fallback reason | `sensor.alpha_ems_fallback_reason` | — | `unknown` when there is no fallback |
 | Net return today | `sensor.alpha_ems_net_return_today` | EUR | total, resets at local midnight |
 | Net return this month | `sensor.alpha_ems_net_return_this_month` | EUR | total, resets on the first of the month at local midnight |
 | Start advice | `sensor.alpha_ems_start_advice` | timestamp | the advised start of a flexible load; attributes `end`, `cost_eur`, `saving_eur`; unavailable without advice |
-| Throughput today | `sensor.alpha_ems_throughput_today` | kWh | **deprecated**, see [Battery Throughput](#battery-throughput) |
-| Equivalent cycles today | `sensor.alpha_ems_equivalent_cycles_today` | cycles | throughput divided by usable capacity; a proxy, not a battery-health measure |
+| Equivalent cycles today | `sensor.alpha_ems_equivalent_cycles_today` | cycles | throughput divided by twice the configured nominal capacity (the plan only as fallback); a proxy, not a battery-health measure |
 | Forecast error trend (load, PV, COP) | `sensor.alpha_ems_load_forecast_error_trend`, `sensor.alpha_ems_pv_forecast_error_trend`, `sensor.alpha_ems_cop_forecast_error_trend` | kWh | 7-day MAE of the active forecaster; attributes hold 24 h / 7 d / 30 d MAE and bias, the weekly trend (max 12 weeks) and sample counts; unknown with too little data |
 
 The two net-return sensors carry the components as attributes: `import_saving_eur`,
@@ -528,10 +577,12 @@ For a copy-paste Lovelace example, see [Dashboard example](dashboard.md).
 
 `sensor.alpha_ems_economic_value` — **EUR**
 
-The expected cash advantage of the selected plan over doing nothing, across the currently
-known horizon.
+The realised net value of the LP ledger: the sum of the closed days since the accounting
+start, the same figure `battery_return` divides by your net investment (see
+[Economics](economics.md#one-ledger-behind-the-financial-sensors)).
 
-`0.00` and `unknown` differ: `0.00` is a valid answer.
+`0.00` and `unknown` differ: `0.00` is a valid answer. `unknown` carries
+`unavailable_reason` (`no_finalised_days`, `no_finalised_days_in_accounting_period`).
 
 **The four terms that add up to today** — see [Economics](economics.md):
 `realised_today_eur`, `in_progress_interval_eur`, `remaining_expected_today_eur`,
@@ -551,8 +602,8 @@ that must **not** be added to the four terms), `accounting_basis`,
 to `measured`, `attributed`, `estimated` or `unclassified` — and therefore tells you
 which numbers may legitimately be added together.
 
-**When `unknown`?** `plan_unavailable`, `horizon_empty`, `no_actionable_intervals` or
-`reserve_violation_outranks_money`.
+**When `unknown`?** `no_finalised_days` (no closed day yet), `no_finalised_days_in_accounting_period`,
+or `plan_unavailable` outside LP steering.
 
 ### Battery Return
 
@@ -628,7 +679,7 @@ get a repair notice and a `deprecated_use` attribute, and are removed in a later
 |---|---|---|
 | `sensor.alpha_ems_learning_days` | `sensor.alpha_ems_load_forecast_error_trend` | Same `unique_id`: history is kept until removal |
 | `sensor.alpha_ems_forecast_error_yesterday` | `sensor.alpha_ems_forecast_reliability` | Same `unique_id`: history is kept until removal |
-| `sensor.alpha_ems_throughput_today` (ng_throughput_today) | `sensor.alpha_ems_battery_throughput` (not an energy sensor) | Same `unique_id`: history is kept until removal. The old sensor must not be used as an energy source |
+| `sensor.alpha_ems_throughput_today` (ng_throughput_today, retired) | `sensor.alpha_ems_battery_throughput` (not an energy sensor) | **Removed.** The entity is no longer created and has no separate quantity: Battery Throughput is the same value. Its registry entry is removed at setup; the recorder history stays. A repair notice names the replacement while the entry exists |
 | `sensor.alpha_ems_learning_confidence` (retired) | `sensor.alpha_ems_load_forecast_error_trend` | **Removed.** The entity is no longer created. Its registry entry and history stay; a repair notice names the replacement while the entry exists |
 | `sensor.alpha_ems_forecast_error_7_days` (retired) | `sensor.alpha_ems_forecast_reliability` | **Removed.** The entity is no longer created. Its registry entry and history stay; a repair notice names the replacement while the entry exists |
 | Frank Quarter Prices price sensors | `sensor.alpha_ems_import_price` / `sensor.alpha_ems_export_price` | See [Migrating from Frank Quarter Prices](migration-frank-quarter-prices.md) |

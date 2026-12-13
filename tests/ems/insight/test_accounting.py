@@ -239,3 +239,27 @@ def test_realized_return_leaves_out_the_soc_revaluation() -> None:
     net = NetReturn(1.0, 2.0, -0.5, 0.25, 2.75)
     assert net.realized_eur == 2.5
     assert net.total_eur - net.realized_eur == net.soc_adjust_eur
+
+
+def test_one_throughput_definition_for_realtime_and_history() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.accounting import (
+        battery_throughput_dc_kwh,
+        throughput_from_soc_step,
+    )
+
+    # Synthetic day, 15-minute steps: (charge, discharge) in DC kWh.
+    steps = [(1.0, 0.0), (0.5, 0.0), (0.0, 0.8), (0.0, 0.4), (0.3, 0.0)]
+    soc = 5.0
+    realtime = history = 0.0
+    for charge, discharge in steps:
+        end = soc + charge - discharge
+        realtime += battery_throughput_dc_kwh(charge, discharge)
+        history += throughput_from_soc_step(soc, end)
+        soc = end
+    # No step mixes charge and discharge, so both paths agree exactly; inside
+    # one step history is a lower bound (tolerance: the intra-step overlap).
+    assert history == pytest.approx(realtime)
+    assert realtime == pytest.approx(3.0)
+    assert throughput_from_soc_step(5.0, 5.0) == 0.0
+    assert battery_throughput_dc_kwh(0.5, 0.5) == pytest.approx(1.0)
+    assert throughput_from_soc_step(5.0, 5.0) <= battery_throughput_dc_kwh(0.5, 0.5)

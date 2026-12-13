@@ -8,20 +8,20 @@ from custom_components.alpha_ems_manager.ems.tariffs import rules
 
 def test_energy_tax_switches_on_2027_01_01():
     assert rules.energy_tax_at(date(2026, 12, 31)) == (0.09161, "confirmed")
-    assert rules.energy_tax_at(date(2027, 1, 1)) == (0.0880, "unconfirmed")
+    assert rules.energy_tax_at(date(2027, 1, 1)) == (0.0880, "announced")
     assert rules.energy_tax_at(date(2026, 1, 1)) == (0.09161, "confirmed")
 
 
 def test_2027_values_are_unconfirmed():
     y = rules.RULES_2027
-    assert y.energy_tax_eur_kwh.status == "unconfirmed"
-    assert y.tax_reduction_eur_year.status == "unconfirmed"
+    assert y.energy_tax_eur_kwh.status == "announced"
+    assert y.tax_reduction_eur_year.status == "announced"
     assert y.tax_reduction_eur_year.value == 519.58
 
 
 def test_unconfirmed_value_stays_unconfirmed_never_zero():
     y = rules.RULES_2027.tax_reduction_eur_year
-    assert y.status == "unconfirmed" and y.value != 0
+    assert y.status == "announced" and y.value != 0
 
 
 def test_netting_end_and_vat():
@@ -49,16 +49,52 @@ def test_describe_lists_every_value_with_status_and_source():
         (2027, "energy_tax_eur_kwh"),
         (2027, "tax_reduction_eur_year"),
         (None, "vat"),
+        (None, "netting_end"),
     ]
     by_key = {(r["year"], r["name"]): r for r in rows}
     assert by_key[(2026, "tax_reduction_eur_year")]["value"] == 519.80
-    assert by_key[(2027, "energy_tax_eur_kwh")]["status"] == "unconfirmed"
+    assert by_key[(2027, "energy_tax_eur_kwh")]["status"] == "announced"
     assert by_key[(2027, "tax_reduction_eur_year")]["value"] == 519.58
+
+
+def test_none_value_is_always_missing_over_the_whole_table():
+    rows = rules.describe()
+    assert any(r["name"] == "netting_end" for r in rows)
+    for r in rows:
+        if r["value"] is None:
+            assert r["status"] == "missing", r["name"]
+        else:
+            assert r["status"] != "missing", r["name"]
+
+
+def test_confirmed_values_have_a_specific_source_url():
+    from urllib.parse import urlparse
+
+    for r in rules.describe():
+        if r["status"] == "confirmed":
+            url = urlparse(str(r["source_url"]))
+            assert url.scheme == "https" and url.netloc, r["name"]
+            assert len(url.path.strip("/")) > 3, r["name"]
+
+
+def test_netting_end_row_shows_date_status_and_source():
+    row = {r["name"]: r for r in rules.describe()}["netting_end"]
+    assert row["value"] == "2027-01-01"
+    assert row["status"] == "confirmed"
+    assert "rijksoverheid.nl" in str(row["source_url"])
+
+
+def test_unset_netting_end_row_has_no_value():
+    bare = rules.RuleSet(
+        rules.DUTCH_RULES.years, rules.DUTCH_RULES.vat, date(2027, 1, 1)
+    )
+    row = {r["name"]: r for r in rules.describe(bare)}["netting_end"]
+    assert (row["value"], row["status"]) == (None, "missing")
 
 
 def test_unconfirmed_values_have_no_invented_url():
     for r in rules.describe():
-        if r["status"] == "unconfirmed":
+        if r["status"] == "announced":
             assert r["source_url"] is None
 
 
@@ -87,7 +123,7 @@ def test_every_confirmed_value_has_a_url():
 
 def test_source_check_flags_a_confirmed_value_without_url():
     bare = rules.RuleValue(0.05, rules.CONFIRMED, "no document")
-    year = rules.YearRules(2030, bare, rules.RuleValue(None, rules.UNCONFIRMED, ""))
+    year = rules.YearRules(2030, bare, rules.RuleValue(None, rules.ANNOUNCED, ""))
     rule_set = rules.RuleSet((year,), rules.DUTCH_RULES.vat, date(2027, 1, 1))
     assert _confirmed_without_source(rule_set) == [(2030, "energy_tax_eur_kwh")]
 
@@ -104,7 +140,7 @@ def test_2026_tax_reduction_is_pinned_to_the_law():
     assert (tr.value, tr.status) == (519.80, "confirmed")
     assert tr.source_url == "https://wetten.overheid.nl/BWBR0007168/2026-01-01"
     assert "art. 63(1)" in tr.source and "BWBR0007168" in tr.source
-    assert rules.RULES_2027.tax_reduction_eur_year.status == "unconfirmed"
+    assert rules.RULES_2027.tax_reduction_eur_year.status == "announced"
 
 
 def _reductions(rule_set):
@@ -145,7 +181,7 @@ def test_user_reduction_from_early_date_covers_every_year():
 
 
 def test_unset_energy_tax_is_none_unconfirmed_never_zero():
-    unset = rules.RuleValue(None, rules.UNCONFIRMED, "not published yet")
+    unset = rules.RuleValue(None, rules.ANNOUNCED, "not published yet")
     unset_rules = dataclasses.replace(
         rules.DUTCH_RULES,
         years=tuple(
@@ -155,4 +191,51 @@ def test_unset_energy_tax_is_none_unconfirmed_never_zero():
     )
     value, status = rules.energy_tax_at(date(2027, 6, 1), unset_rules)
     assert value is None
-    assert status == rules.UNCONFIRMED
+    assert status == rules.ANNOUNCED
+
+
+def test_every_shipped_period_has_an_explicit_ascending_valid_from():
+    assert [y.valid_from for y in rules.DUTCH_RULES.years] == [
+        date(2026, 1, 1),
+        date(2027, 1, 1),
+    ]
+    assert rules.valid_from_ascending(rules.DUTCH_RULES)
+
+
+def test_valid_from_check_flags_equal_or_descending_dates():
+    a, b = rules.DUTCH_RULES.years
+    same = dataclasses.replace(b, valid_from=a.valid_from)
+    swapped = dataclasses.replace(rules.DUTCH_RULES, years=(b, a))
+    assert not rules.valid_from_ascending(
+        dataclasses.replace(rules.DUTCH_RULES, years=(a, same))
+    )
+    assert not rules.valid_from_ascending(swapped)
+
+
+def test_year_rules_without_a_date_defaults_to_1_january():
+    rv = rules.RuleValue(0.1, rules.CONFIRMED, "x")
+    assert rules.YearRules(2030, rv, rv).valid_from == date(2030, 1, 1)
+
+
+@pytest.mark.parametrize(
+    ("day", "year"),
+    [
+        (date(2025, 12, 31), 2026),
+        (date(2026, 1, 1), 2026),
+        (date(2026, 7, 1), 2026),
+        (date(2026, 12, 31), 2026),
+        (date(2027, 1, 1), 2027),
+        (date(2030, 6, 1), 2027),
+    ],
+)
+def test_rules_at_selects_by_effective_date(day, year):
+    assert rules.rules_at(day).year == year
+    assert rules.rules_for(day) is rules.rules_at(day)
+
+
+def test_rules_at_uses_valid_from_not_the_calendar_year():
+    a, b = rules.DUTCH_RULES.years
+    mid = dataclasses.replace(b, valid_from=date(2026, 7, 1))
+    rs = dataclasses.replace(rules.DUTCH_RULES, years=(a, mid))
+    assert rules.rules_at(date(2026, 6, 30), rs) is a
+    assert rules.rules_at(date(2026, 7, 1), rs) is mid

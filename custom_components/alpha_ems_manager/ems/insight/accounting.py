@@ -124,17 +124,35 @@ def net_return(
     return NetReturn(import_saving, export_gain, wear, soc_adjust, total, throughput)
 
 
+def battery_throughput_dc_kwh(charge_dc_kwh: float, discharge_dc_kwh: float) -> float:
+    """Battery throughput, DC side: energy charged plus energy discharged.
+
+    The one definition behind realtime and history. History only knows the SoC
+    change of a step, so it passes the net change as charge or discharge; that
+    is a lower bound of the realtime value (charge and discharge inside one
+    step cancel out).
+    """
+    return abs(charge_dc_kwh) + abs(discharge_dc_kwh)
+
+
+def throughput_from_soc_step(soc_start_kwh: float, soc_end_kwh: float) -> float:
+    """Throughput of a step known only by its SoC change (history)."""
+    delta = soc_end_kwh - soc_start_kwh
+    return battery_throughput_dc_kwh(max(delta, 0.0), max(-delta, 0.0))
+
+
 def equivalent_cycles(
-    throughput_dc_kwh: float | None, usable_kwh: float | None
+    throughput_dc_kwh: float | None, capacity_kwh: float | None
 ) -> float | None:
-    """Equivalent full cycles: throughput over twice the usable capacity.
+    """Equivalent full cycles: throughput over twice the nominal capacity.
 
     Charge and discharge both count in the throughput, so one full cycle is
-    ``2 * usable_kwh``. ``None`` when an input is missing or usable is not positive.
+    ``2 * capacity_kwh``. ``None`` when an input is missing or the capacity is
+    not positive.
     """
-    if throughput_dc_kwh is None or usable_kwh is None or usable_kwh <= 0:
+    if throughput_dc_kwh is None or capacity_kwh is None or capacity_kwh <= 0:
         return None
-    return throughput_dc_kwh / (2 * usable_kwh)
+    return throughput_dc_kwh / (2 * capacity_kwh)
 
 
 def aggregate(

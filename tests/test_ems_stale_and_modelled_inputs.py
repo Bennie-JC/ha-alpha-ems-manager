@@ -7,6 +7,8 @@ from datetime import UTC, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from custom_components.alpha_ems_manager import const, ems_runner
 from custom_components.alpha_ems_manager.const import (
     EMS_MAX_PRICE_AGE_MINUTES,
@@ -20,7 +22,10 @@ from custom_components.alpha_ems_manager.ems_bridge import (
     BridgeSnapshot,
     snapshot_from_coordinator,
 )
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 from tests.test_ems_live_steering import CHARGING, NOW, _outcome, _step
+
+pytestmark = pytest.mark.usefixtures("confirmed_tariffs")
 
 FIRST = ems_runner._quarter_floor(NOW.astimezone(UTC))
 NEW_REASONS = ("stale_prices", "stale_pv_forecast", "modelled_prices_only")
@@ -276,3 +281,12 @@ def test_input_guard_fills_the_coverage_from_both_snapshot_forms():
     market = ems_runner.input_guard(_snap(market_prices=(0.1,) * 9))
     assert (market.prices_start, market.prices_count) == (FIRST, 9)
     assert ems_runner.input_guard(_snap()).prices_count == 0
+
+
+def test_own_source_prices_with_a_stale_fetch_stamp_are_stale():
+    limit = EMS_MAX_PRICE_AGE_MINUTES
+    guard = _guard(prices_age=limit + 1, prices_start=FIRST, prices_count=96)
+    assert ems_runner.stale_input_reason(guard, NOW) == "stale_prices"
+    selector, out = _select(guard)
+    assert out == () and selector.source == "alphaess_own"
+    assert selector.reason == "stale_prices"

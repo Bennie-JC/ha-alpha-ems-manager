@@ -26,6 +26,9 @@ from custom_components.alpha_ems_manager.price_forecast import (
 )
 from custom_components.alpha_ems_manager.pv_forecast import PvForecast
 from custom_components.alpha_ems_manager.storage import interval_start_utc
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("confirmed_tariffs")
 
 TZ = ZoneInfo("Europe/Amsterdam")
 TODAY = date(2027, 1, 5)
@@ -245,9 +248,10 @@ def test_real_refresh_view_builds_inputs_and_calls_the_solver():
     problem = seen[0]
     assert problem.steps >= 96
     assert problem.soc0_kwh == 5.0
-    # The finished prices of the refresh are used as they are.
-    assert problem.import_price[0] == 0.3 + 0.001 * (40 % 10)
-    assert problem.export_price[0] == 0.05
+    # An empty rules date means automatic rules: all-in prices, never the bare
+    # supplier or market prices of the refresh.
+    assert problem.import_price[0] != 0.3 + 0.001 * (40 % 10)
+    assert problem.import_price[0] != problem.export_price[0]
     assert coord.ems_shadow.timings.summary()["count"] == 1
 
 
@@ -401,28 +405,61 @@ def _tax_cfg(rules_from: str, tax=None):
 
 
 def _tax_warnings(caplog) -> int:
-    return sum("energy tax is not set" in r.message for r in caplog.records)
+    return sum("tariff fields not yet confirmed" in r.message for r in caplog.records)
 
 
-def test_energy_tax_warning_once_per_local_day(caplog, monkeypatch):
-    monkeypatch.setattr(ems_runner, "_energy_tax_warned_on", None)
-    cfg = _tax_cfg("2027-01-01")
+def _statutory_tax_missing(monkeypatch):
+    from dataclasses import replace
+
+    from custom_components.alpha_ems_manager.ems.tariffs import from_options
+    from custom_components.alpha_ems_manager.ems.tariffs.rules import (
+        DUTCH_RULES,
+        MISSING,
+        RuleValue,
+    )
+
+    gap = RuleValue(None, MISSING, "not published")
+    rules = replace(
+        DUTCH_RULES,
+        years=tuple(replace(y, energy_tax_eur_kwh=gap) for y in DUTCH_RULES.years),
+    )
+    real = from_options.config_rule_statuses
+    monkeypatch.setattr(
+        ems_runner, "config_rule_statuses", lambda c, d: real(c, d, rules)
+    )
+
+
+def test_tariff_fields_warning_silent_when_all_confirmed(caplog, monkeypatch):
+    from custom_components.alpha_ems_manager.ems.tariffs.rule_status import FieldStatus
+
+    monkeypatch.setattr(ems_runner, "_tariff_fields_warned_on", None)
+    ok = (FieldStatus("vat", "confirmed", 0.21, "x"),)
+    monkeypatch.setattr(ems_runner, "config_rule_statuses", lambda c, d: ok)
     with caplog.at_level("WARNING", logger=ems_runner.__name__):
-        ems_runner._warn_energy_tax_unset(cfg, NOW, TZ)
+        ems_runner._warn_tariff_fields(_tax_cfg(""), NOW, TZ)
+    assert _tax_warnings(caplog) == 0
+
+
+def test_tariff_fields_warning_once_per_local_day_names_fields(caplog, monkeypatch):
+    monkeypatch.setattr(ems_runner, "_tariff_fields_warned_on", None)
+    _statutory_tax_missing(monkeypatch)
+    cfg = _tax_cfg("")
+    with caplog.at_level("WARNING", logger=ems_runner.__name__):
+        ems_runner._warn_tariff_fields(cfg, NOW, TZ)
         assert _tax_warnings(caplog) == 1
-        ems_runner._warn_energy_tax_unset(cfg, NOW + timedelta(hours=1), TZ)
+        assert "energy_tax_eur_kwh (missing)" in caplog.text
+        ems_runner._warn_tariff_fields(cfg, NOW + timedelta(hours=1), TZ)
         assert _tax_warnings(caplog) == 1
-        ems_runner._warn_energy_tax_unset(cfg, NOW + timedelta(days=1), TZ)
+        ems_runner._warn_tariff_fields(cfg, NOW + timedelta(days=1), TZ)
         assert _tax_warnings(caplog) == 2
 
 
-def test_energy_tax_warning_silent_with_rules_off_or_tax_set(caplog, monkeypatch):
-    monkeypatch.setattr(ems_runner, "_energy_tax_warned_on", None)
+def test_tariff_fields_warning_skips_overridden_energy_tax(caplog, monkeypatch):
+    monkeypatch.setattr(ems_runner, "_tariff_fields_warned_on", None)
+    _statutory_tax_missing(monkeypatch)
     with caplog.at_level("WARNING", logger=ems_runner.__name__):
-        ems_runner._warn_energy_tax_unset(_tax_cfg(""), NOW, TZ)
-        ems_runner._warn_energy_tax_unset(_tax_cfg(""), NOW + timedelta(days=1), TZ)
-        ems_runner._warn_energy_tax_unset(_tax_cfg("2027-01-01", 0.0916), NOW, TZ)
-    assert _tax_warnings(caplog) == 0
+        ems_runner._warn_tariff_fields(_tax_cfg("", 0.0916), NOW, TZ)
+    assert "energy_tax_eur_kwh" not in caplog.text
 
 
 def _limits_after_a_shadow_run():

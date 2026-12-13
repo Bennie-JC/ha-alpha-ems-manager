@@ -125,7 +125,9 @@ from .const import (
     CONF_ALLOW_BATTERY_EXPORT,
     CONF_ALLOW_GRID_CHARGING,
     CONF_ALPHAESS_EXTENDED_ALLOWLIST,
+    CONF_AUTO_DASHBOARD,
     CONF_BATTERY_CAPACITY_KWH,
+    CONF_BATTERY_EFFICIENCY_OVERRIDE,
     CONF_BATTERY_INVESTMENT_DATE,
     CONF_BATTERY_INVESTMENT_EUR,
     CONF_BATTERY_MAX_CHARGE_KW,
@@ -137,14 +139,17 @@ from .const import (
     CONF_BATTERY_SOC_ENTITY,
     CONF_BATTERY_SUBSIDY_EUR,
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+    CONF_BOILER_KWH_DAY_OVERRIDE,
     CONF_CONTRACT_ID,
     CONF_CONTROL_EXECUTION_ENABLED,
     CONF_CONTROL_EXPORT_MARGIN_PERCENT,
     CONF_DAILY_HOUSE_LOAD_ENTITY,
     CONF_DRY_RUN,
+    CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT,
     CONF_ENERGY_TAX_EUR_KWH,
     CONF_ENERGY_TAX_TABLE,
     CONF_ENTSOE_TOKEN,
+    CONF_EV_KWH_DAY_OVERRIDE,
     CONF_EV_POWER_ENTITY,
     CONF_EXPORT_FLOOR_EUR_KWH,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
@@ -153,8 +158,10 @@ from .const import (
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
+    CONF_GRID_POWER_ALT_ENTITY,
     CONF_GRID_POWER_ENTITY,
     CONF_GRID_POWER_SIGN,
+    CONF_GRID_SOURCE_OVERRIDE,
     CONF_HAS_PV,
     CONF_HOUSE_LOAD_ENTITY,
     CONF_MAX_EXPORT_KW,
@@ -163,7 +170,9 @@ from .const import (
     CONF_OWN_PRICE_SOURCE_ENABLED,
     CONF_OWN_PRICE_SOURCE_ORDER,
     CONF_PRICE_RETENTION_DAYS,
+    CONF_PV_POWER_ALT_ENTITY,
     CONF_PV_POWER_ENTITY,
+    CONF_PV_SOURCE_OVERRIDE,
     CONF_SCHEDULE_CHARGE_START,
     CONF_SCHEDULE_CHARGE_STOP,
     CONF_SCHEDULE_DISCHARGE_START,
@@ -200,6 +209,7 @@ from .const import (
     DEFAULT_ALLOW_BATTERY_EXPORT,
     DEFAULT_ALLOW_GRID_CHARGING,
     DEFAULT_ALPHAESS_EXTENDED_ALLOWLIST,
+    DEFAULT_AUTO_DASHBOARD,
     DEFAULT_BATTERY_MIN_SOC_PERCENT,
     DEFAULT_BATTERY_POWER_SIGN,
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
@@ -215,6 +225,7 @@ from .const import (
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_STEERING,
+    DISPATCH_LIMIT_LOAD_ABOVE_FORECAST,
     DISPATCH_LIMIT_NONE,
     DISPATCH_POWER_DEADBAND_KW,
     DOMAIN,  # noqa: F401  (patched by tests)
@@ -237,6 +248,7 @@ from .const import (
     EXECUTION_STOP_COHERENCE_LOST,
     EXECUTION_STOP_EXECUTION_ERROR,
     EXECUTION_STOP_EXTERNAL_WRITER,
+    EXECUTION_STOP_LOAD_ABOVE_FORECAST,
     EXECUTION_STOP_MANUAL_TAKEOVER,
     EXECUTION_STOP_MARKER_LOST,
     EXECUTION_STOP_NO_BATTERY_PLAN,
@@ -408,6 +420,8 @@ from .const import (
     SHORTFALL_QUARTER_EXPIRED,
     SHORTFALL_SENSOR_INCOHERENCE,
     SHORTFALL_TARGET_REACHED,
+    SOURCE_OVERRIDE_AUTO,
+    SOURCE_OVERRIDES,
     STEERING_ALPHAESS_OWN,
     STEERING_EMS_LP,
     STOP_SCOPE_ABORT,
@@ -448,6 +462,8 @@ from .economic_snapshot import (
     floor_reached_index,
     start_energy_at_index,
 )
+from .ems.discovery.profile import InstallationProfile
+from .ems.emergency_reserve.learned import ReserveSuggestion
 from .ems.emergency_reserve.runtime import physical_floor_percent
 from .ems.emergency_reserve.types import ReserveDecision
 from .ems.execution.external_writes import ExternalWriteTracker
@@ -462,8 +478,10 @@ from .ems.insight.snapshot import build_snapshot
 from .ems.outage.publisher import OutagePublisher, outage_detection_configured
 from .ems.prices.blocks import price_day_to_blocks
 from .ems.prices.quarters import market_day_quarters
-from .ems.tariffs import options_from_config, priced_intervals, prices_for_quarters
-from .ems_bridge import entry_options
+from .ems.tariffs import options_from_config, priced_intervals
+from .ems.tariffs.all_in import AllInPriceService
+from .ems.tariffs.from_options import tariff_rules_missing
+from .ems_bridge import entry_options, resolve_coordinator_efficiency
 from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
 from .ems_insight_inputs import capture_day_prices
 from .ems_ledger_store import LedgerStore
@@ -506,6 +524,7 @@ from .ems_runtime import (
     schedule_weather_learning,
     sync_fallback_issues,
     sync_owner_issue,
+    sync_tariff_rules_issue,
     teach_load,
     teach_pv,
 )
@@ -515,7 +534,14 @@ from .ems_runtime import (
 from .ems_runtime import (
     quality as insight_quality,
 )
+from .ems_runtime.health_collect import run_health
+from .ems_runtime.learned import (
+    SourceResolution,
+    SourceSeries,
+    record_source_samples,
+)
 from .ems_runtime.load_models import teach_load_models
+from .ems_runtime.price_notice import PriceNotice, sync_price_issue
 from .ems_runtime.prices import update_price_history
 from .ems_runtime.roles import (
     build_role_accumulators,
@@ -653,6 +679,11 @@ from .safety import (
     emergency_self_stop_authorized,
     evaluate,
     safe_discharge_power_kw,
+)
+from .sensor_provider import (
+    REASON_SUPPLIER_UNCONFIRMED,
+    REASON_SUPPLIER_UNRESOLVED,
+    price_unavailable_reason,
 )
 from .soc_coherence import SocCoherenceMonitor
 from .solcast_source import SolcastCapability, SolcastFacts, read_facts, read_forecast
@@ -865,6 +896,11 @@ _EXECUTION_SCOPE = (
 )
 
 
+def _source_override(raw: Any) -> str:
+    """Return a stored source override, ``auto`` for anything unknown."""
+    return raw if raw in SOURCE_OVERRIDES else SOURCE_OVERRIDE_AUTO
+
+
 def _optional_number(raw: Any) -> float | None:
     """Return a stored numeric option as a float, or ``None``.
 
@@ -1011,6 +1047,22 @@ class SourceConfig:
     user_terms: dict[str, Any] | None = None
     #: Site export limit in kW at the meter; ``None`` means no limit.
     max_export_kw: float | None = None
+    #: Advanced override of the LP round-trip efficiency in percent; ``None`` =
+    #: none (the learned value or the configured one is used).
+    battery_efficiency_override_percent: float | None = None
+    #: Advanced override of the normal emergency reserve in percent; ``None`` =
+    #: the learned suggestion or the configured target.
+    emergency_reserve_override_percent: float | None = None
+    #: Advanced overrides of the learned boiler and EV energy (kWh/day);
+    #: ``None`` = learned value or default.
+    boiler_kwh_day_override: float | None = None
+    ev_kwh_day_override: float | None = None
+    #: Advanced measurement-source selection (grid and PV power): an optional
+    #: alternative sensor per flow and a source override (auto|primary|alternative).
+    grid_power_alt_entity: str | None = None
+    pv_power_alt_entity: str | None = None
+    grid_source_override: str = SOURCE_OVERRIDE_AUTO
+    pv_source_override: str = SOURCE_OVERRIDE_AUTO
     #: Own price source (default off; read-only plumbing, no consumer yet).
     own_price_source_enabled: bool = DEFAULT_OWN_PRICE_SOURCE_ENABLED
     own_price_source_order: tuple[str, ...] = DEFAULT_OWN_PRICE_SOURCE_ORDER
@@ -1020,6 +1072,8 @@ class SourceConfig:
     price_retention_days: int = DEFAULT_PRICE_RETENTION_DAYS
     #: Log and count the command list at the send site instead of writing.
     dry_run: bool = DEFAULT_DRY_RUN
+    #: Install and update the managed dashboard (off: leave it as it is).
+    auto_dashboard: bool = DEFAULT_AUTO_DASHBOARD
     #: ``model|firmware`` entries the extended dispatch gate accepts; empty = none.
     alphaess_extended_allowlist: str = DEFAULT_ALPHAESS_EXTENDED_ALLOWLIST
 
@@ -1074,6 +1128,20 @@ class SourceConfig:
                 value(CONF_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT),
                 DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
             ),
+            battery_efficiency_override_percent=_optional_number(
+                value(CONF_BATTERY_EFFICIENCY_OVERRIDE)
+            ),
+            emergency_reserve_override_percent=_optional_number(
+                value(CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT)
+            ),
+            boiler_kwh_day_override=_optional_number(
+                value(CONF_BOILER_KWH_DAY_OVERRIDE)
+            ),
+            ev_kwh_day_override=_optional_number(value(CONF_EV_KWH_DAY_OVERRIDE)),
+            grid_power_alt_entity=value(CONF_GRID_POWER_ALT_ENTITY) or None,
+            pv_power_alt_entity=value(CONF_PV_POWER_ALT_ENTITY) or None,
+            grid_source_override=_source_override(value(CONF_GRID_SOURCE_OVERRIDE)),
+            pv_source_override=_source_override(value(CONF_PV_SOURCE_OVERRIDE)),
             control_export_margin_percent=_number(
                 value(CONF_CONTROL_EXPORT_MARGIN_PERCENT),
                 DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
@@ -1146,6 +1214,7 @@ class SourceConfig:
             entsoe_token=str(value(CONF_ENTSOE_TOKEN) or "").strip(),
             price_retention_days=_retention_days(value(CONF_PRICE_RETENTION_DAYS)),
             dry_run=bool(value(CONF_DRY_RUN, DEFAULT_DRY_RUN)),
+            auto_dashboard=bool(value(CONF_AUTO_DASHBOARD, DEFAULT_AUTO_DASHBOARD)),
             alphaess_extended_allowlist=str(
                 value(
                     CONF_ALPHAESS_EXTENDED_ALLOWLIST,
@@ -1859,12 +1928,36 @@ def _daily_delta_attrs(pairs: Iterable[tuple[date, float]]) -> dict[str, Any]:
     }
 
 
+def _price_stored_days(
+    stored_days: tuple[tuple[Any, Any], ...], options: Any
+) -> list[tuple[datetime, float | None, float | None, float | None]]:
+    """Price the stored quarters of ``stored_days``; may raise ``ValueError``."""
+    quarters = sorted(
+        quarter
+        for _, stored in stored_days
+        if stored is not None
+        for quarter in stored.prices
+    )
+    if not quarters:
+        return []
+    starts = [start for start, _ in quarters]
+    market = [price for _, price in quarters]
+    rows = AllInPriceService.quarters(
+        market, starts, options, dt_util.get_default_time_zone()
+    )
+    return [(r.start, r.market, r.import_price, r.export_price) for r in rows]
+
+
 class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Learns household load and publishes derived forecasts."""
 
     #: Declared on the class so instances built without ``__init__`` (and spec
     #: mocks) see it; ``__init__`` assigns the real registry.
     own_contexts: OwnContextRegistry | None = None
+
+    #: The discovered installation profile, when a workstream has set one.
+    #: Diagnostics export a redacted view; nothing computes it here.
+    installation_profile: InstallationProfile | None = None
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Initialise the coordinator for ``entry``."""
@@ -1903,6 +1996,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.config = SourceConfig.from_entry(entry)
         #: Own price source; stay ``None`` unless the option is on.
         self.price_store: PriceStore | None = None
+        #: True while the statutory tariff table has no confirmed rule for today.
+        self.tariff_rules_missing = False
+        #: Why the last ``priced_quarters`` pricing failed, else ``None``.
+        self.priced_quarters_error: str | None = None
+        self._priced_quarters_cache: tuple[Any, Any] | None = None
         self.price_service: PriceService | None = None
         self.store = LearningStore(hass, entry.entry_id)
         #: Phase-2 forecast evidence. Deliberately a separate document set from
@@ -1964,6 +2062,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             net_today_eur=None,
             net_month_eur=None,
         )
+        #: Last health-check results; ``None`` until the first run.
+        self.health_results: tuple[Any, ...] | None = None
         #: Learned EMS-NG state and its store; both are assigned at setup.
         self.ems_store: EmsLearnedStore | None = None
         self.ev_write_store: EvWriteStore | None = None
@@ -1975,6 +2075,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.airco_write_store: AircoWriteStore | None = None
         self.ems_learned: LearnedState = LearnedState()
         self.ems_cop_samples: tuple = ()
+        #: Memory-only candidate series and the resolved measurement source per
+        #: flow ("grid", "pv"); empty while no alternative entity is configured.
+        self.source_series: dict[str, SourceSeries] = {}
+        self.source_resolution: dict[str, SourceResolution] = {}
         self.forecast_error_trend = ErrorTrend()
         #: Migration marker document, loaded read-only at setup (None = none).
         self.storage_marker: dict[str, Any] | None = None
@@ -1999,6 +2103,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.ems_fallback_notices = FallbackNotices()
         self.weather: WeatherState = WeatherState()
         self.ems_weather_notice = WeatherNotice()
+        self.ems_price_notice = PriceNotice()
         self._lp_ran_this_refresh = False
         #: Copy of ``_lp_ran_this_refresh`` taken before it is reset, so the owner
         #: return can tell whether the last refresh was steered by the LP.
@@ -2085,6 +2190,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Learned battery model (standby, round trip, capacity); ``None`` until
         #: enough evidence exists. Read by the planner bridge, bounds applied there.
         self.learned_battery: BatteryEstimate | None = None
+        #: Advisory learned normal emergency reserve (see ``learned_reserve``).
+        self.learned_reserve: ReserveSuggestion | None = None
         #: Local day on which the learner last ran (once per local day).
         self._battery_learn_day: date | None = None
         #: Local day on which the weather error learning last ran.
@@ -2994,19 +3101,44 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Public accessor for the battery state of charge in percent (#553)."""
         return self._read_soc_percent()
 
-    def read_flows(self) -> PowerFlows:
-        """Return the current snapshot in the canonical internal convention."""
+    def read_power_w(self, entity_id: str | None) -> float | None:
+        """Public read of a source power in watts (diagnostics)."""
+        return self._read_power(entity_id)
+
+    def resolved_entity(self, flow: str) -> str | None:
+        """Return the entity the LP reads for ``flow`` ("grid" or "pv").
+
+        The configured entity unless the source selector resolved the
+        alternative (an override, or a clearly better source in auto mode).
+        """
+        resolution = self.source_resolution.get(flow)
+        if resolution is not None:
+            return resolution.entity
+        return (
+            self.config.grid_power_entity
+            if flow == "grid"
+            else self.config.pv_power_entity
+        )
+
+    def read_flows(
+        self, *, grid_entity: str | None = None, pv_entity: str | None = None
+    ) -> PowerFlows:
+        """Return the current snapshot in the canonical internal convention.
+
+        ``grid_entity`` / ``pv_entity`` substitute a candidate sensor for that
+        flow (used to score duplicate sources); default is the resolved source.
+        """
         battery_charge, battery_discharge = split_battery_power(
             self._read_power(self.config.battery_power_entity),
             self.config.battery_power_sign,
         )
         grid_import, grid_export = split_grid_power(
-            self._read_power(self.config.grid_power_entity),
+            self._read_power(grid_entity or self.resolved_entity("grid")),
             self.config.grid_power_sign,
         )
         # With no PV array the generation term is a known zero, not missing
         # data, so the balance check stays usable for PV-less installations.
-        pv = self._read_power(self.config.pv_power_entity)
+        pv = self._read_power(pv_entity or self.resolved_entity("pv"))
         if not self.config.has_pv:
             pv = 0.0
 
@@ -3144,6 +3276,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # write -- and taken after the sample so the cursor is this tick's.
         self._snapshot_open_integration()
         self._sample_balance()
+        record_source_samples(self, moment.timestamp())
         self.hass.async_create_task(self._async_physical_tick(moment))
 
     async def _async_physical_tick(self, now: datetime) -> None:
@@ -3413,6 +3546,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         decision = self._dispatch_setpoint(now)
         if decision is None:
             self._note_tick(now, TICK_SKIPPED_STALE_TARGET)
+            return
+        # **Forecast-error guard.** A zero setpoint would be a Mode 2 total hold,
+        # which does not release discharge, so the row is stopped instead and the
+        # battery serves the house again. The next row is admitted as usual.
+        if decision.limited_by == DISPATCH_LIMIT_LOAD_ABOVE_FORECAST:
+            await self._async_stop_dispatch(
+                now,
+                snapshot,
+                EXECUTION_STOP_LOAD_ABOVE_FORECAST,
+                scope=STOP_SCOPE_ROW,
+            )
             return
         # **A rate the actuator cannot express is a rest, not a fault. beta.36.**
         #
@@ -4912,9 +5056,35 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         No economic (DP) outcome is computed any more, so the plan-based figures
         (state, stored value, ``today_accounting``) are unavailable by
-        construction. The realised figures come from the LP ledger in the sensor.
+        construction. Under LP steering the state is the realised net value of the
+        LP ledger (#1135): the same sealed-day ``realized_eur`` sum that
+        ``battery_return`` uses as its numerator, over the same accounting period,
+        so the two never disagree. Without a sealed day it is unknown, with a
+        ``ROI_UNAVAILABLE_*`` reason code.
         """
-        return economic_value_summary(None)
+        payload = economic_value_summary(None)
+        if self.entry.options.get(CONF_STEERING, DEFAULT_STEERING) != STEERING_EMS_LP:
+            return payload
+        today = (now or dt_util.now()).date()
+        since = self._accounting_start(today)
+        days = self._lp_ledger_days(today, since)
+        if not days:
+            before = since is not None and bool(self._lp_ledger_days(today, None))
+            return {
+                **payload,
+                "unavailable_reason": (
+                    ROI_UNAVAILABLE_BEFORE_INVESTMENT
+                    if before
+                    else ROI_UNAVAILABLE_NO_HISTORY
+                ),
+            }
+        return {
+            "available": True,
+            "state": round(sum(sealed.realized_eur for _, sealed in days), 2),
+            "unavailable_reason": None,
+            "lp_sealed_days": len(days),
+            "sealed_through": max(day for day, _ in days).isoformat(),
+        }
 
     @callback
     def priced_quarters(
@@ -4922,30 +5092,45 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     ) -> list[tuple[datetime, float | None, float | None, float | None]]:
         """Return ``(start_utc, market, import, export)`` per stored quarter (#551).
 
-        Reads the own price store and prices it with ``prices_for_quarters`` and
+        Reads the own price store and prices it with ``AllInPriceService`` and
         the runner's ``_tariff_options`` (supplier profile included), the pair the
-        LP uses. Empty, so the sensors are unknown, when the own price source is
-        off (no store) or no tariff options are configured: a market price is
-        never shown as an all-in price.
+        LP uses. Empty, so the sensors are unknown, only when there is no store,
+        no tariff options, pricing raised (the reason is kept in
+        ``priced_quarters_error`` and logged once), or the store is empty; a
+        market price is never shown as an all-in price. The sensors additionally
+        stay unknown when no stored quarter covers the current one.
+
+        The result is cached against the stored days and the tariff options, so
+        every sensor and attribute read of one state write prices the store once;
+        a store write or an options change makes the next call recompute.
         """
         store = self.price_store
         options = _runner_tariff_options(self.config)
         if store is None or options is None:
             return []
-        quarters = sorted(
-            quarter
-            for day in store.days()
-            if (stored := store.get_day(day)) is not None
-            for quarter in stored.prices
-        )
-        if not quarters:
+        if getattr(self.config, "supplier_id", "") and price_unavailable_reason(
+            self
+        ) in (REASON_SUPPLIER_UNRESOLVED, REASON_SUPPLIER_UNCONFIRMED):
+            # A configured supplier that does not resolve (or has no confirmed
+            # profile) is never priced from
+            # the plain options: the sensors stay unknown with the reason set.
             return []
-        starts = [start for start, _ in quarters]
-        market = [price for _, price in quarters]
-        buy, sell = prices_for_quarters(
-            market, starts, options, dt_util.get_default_time_zone()
-        )
-        return list(zip(starts, market, buy, sell, strict=True))
+        stored_days = tuple((day, store.get_day(day)) for day in store.days())
+        key = (stored_days, options)
+        cached = getattr(self, "_priced_quarters_cache", None)
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        try:
+            rows = _price_stored_days(stored_days, options)
+        except ValueError as err:
+            if getattr(self, "priced_quarters_error", None) != str(err):
+                _LOGGER.warning("Own price sensors unknown, pricing failed: %s", err)
+            self.priced_quarters_error = str(err)
+            rows = []
+        else:
+            self.priced_quarters_error = None
+        self._priced_quarters_cache = (key, rows)
+        return rows
 
     @callback
     def lp_plan_view(self) -> LpPlanView | None:
@@ -5273,6 +5458,21 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 0.0, quarter.battery_allowance_kwh() - self._quarter_objective_kwh
             ),
             grid_remaining_kwh=max(0.0, grid_remaining),
+            planned_grid_kw=(
+                quarter.initial_desired_grid_kw
+                if quarter.intent == EXECUTION_INTENT_GRID_CHARGE
+                else None
+            ),
+            planned_charge_kw=(
+                quarter.battery_target_kwh
+                / max(
+                    1e-6,
+                    (quarter.quarter_end - quarter.quarter_start).total_seconds()
+                    / 3600.0,
+                )
+                if quarter.intent == EXECUTION_INTENT_GRID_CHARGE
+                else None
+            ),
             # **Stage A's frozen verdict, beta.40.** Whether the tariff prefers
             # keeping free production to selling it.
             retention_authorised=quarter.absorption_authorised(),
@@ -8045,6 +8245,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             observed_indoor_c(self, options),
             None if airco_w is None else airco_w / 1000,
         )
+        if dt_util.as_local(now).minute == 0:
+            run_health(self)  # hourly; never raises
         self.hass.async_create_task(self.async_request_refresh())
 
     @callback
@@ -9053,6 +9255,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.warning("Outage detection failed (%s: %s)", type(err).__name__, err)
             return None
 
+    def _sync_tariff_rules_issue(self, today: date) -> None:
+        """Track unconfirmed tariff rules; raise or clear the repair issue."""
+        self.tariff_rules_missing = tariff_rules_missing(
+            getattr(self.config, "tariff_rules_from", ""), today
+        )
+        sync_tariff_rules_issue(self.hass, self.tariff_rules_missing)
+
     async def _async_update_data(self) -> dict[str, Any]:
         """Recompute forecasts and confidence from the learned history."""
         now = dt_util.now()
@@ -9063,6 +9272,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         tz = dt_util.get_default_time_zone()
         today = now.date()
         tomorrow = today + timedelta(days=1)
+        self._sync_tariff_rules_issue(today)
         records = list(self.store.days.values())
 
         # Prepared once and shared. The bucketing depends only on the records
@@ -10388,6 +10598,25 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Without this the run layer minted a fresh run from a target still naming a
         # torn-down campaign while the plan layer destroyed that run's plan on the
         # same refresh, once every fifteen minutes, for the rest of the session.
+        # **Reserve breach, for the minimum-buy guard.** The device snapshot carries
+        # no state of charge, so it is read from the SoC entity and converted with
+        # the plan's own limits, the same way the absorption bound does. An unknown
+        # SoC is NOT a breach; a compelled target is exempt in ``carry_forward``
+        # regardless, so an unreadable pack cannot strand a compelled buy.
+        reserve_breach_active = False
+        if self._carried is None:
+            soc_percent = self._read_soc_percent()
+            plan_state = None if self.battery_plan is None else self.battery_plan.state
+            floor_target = actionable_target(self.execution_targets, now)
+            if (
+                soc_percent is not None
+                and plan_state is not None
+                and floor_target is not None
+            ):
+                reserve_breach_active = (
+                    plan_state.limits.energy_for_soc(soc_percent)
+                    <= floor_target.reserve_floor_kwh
+                )
         outcome = carry_forward(
             self._carried,
             self.execution_targets,
@@ -10399,6 +10628,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # new horizon cannot describe it. Computed here because only this layer
             # can see the schedule; see :meth:`_opened_row_owns`.
             row_open=self._opened_row_owns(now, self._carried),
+            reserve_breach_active=reserve_breach_active,
         )
         self._carried = outcome.carried
         self._carry_refusal = outcome.refused
@@ -12641,6 +12871,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "benefit_basis_version": lifetime["basis_version"],
         }
 
+    def _lp_ledger_days(
+        self, today: date, since: date | None
+    ) -> list[tuple[date, Any]]:
+        """Return the LP sealed days before ``today`` from ``since`` on.
+
+        The one ledger read shared by ``economic_value`` and ``battery_return``.
+        """
+        days = []
+        for sealed in self.ems_shadow.net_return.sealed_days():
+            try:
+                day = date.fromisoformat(sealed.date)
+            except ValueError:
+                continue
+            if day < today and (since is None or day >= since):
+                days.append((day, sealed))
+        return days
+
     @callback
     def _battery_return_lp(
         self,
@@ -12658,14 +12905,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         accounting start on, so it matches ``economic_value``'s realised figure.
         Unsealed and completeness facts come from the LP days themselves.
         """
-        days = []
-        for sealed in self.ems_shadow.net_return.sealed_days():
-            try:
-                day = date.fromisoformat(sealed.date)
-            except ValueError:
-                continue
-            if day < today and (since is None or day >= since):
-                days.append((day, sealed))
+        days = self._lp_ledger_days(today, since)
         known = {day for day, _ in days}
         incomplete = sum(1 for _, sealed in days if sealed.incomplete_minutes > 0)
         base: dict[str, Any] = {
@@ -13603,7 +13843,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 max_charge_kw=self.config.battery_max_charge_kw,
                 max_discharge_kw=self.config.battery_max_discharge_kw,
                 round_trip_efficiency_percent=(
-                    self.config.battery_round_trip_efficiency_percent
+                    resolve_coordinator_efficiency(self).value_pct
                 ),
                 max_soc_percent=BATTERY_MAX_SOC_PERCENT,
             ),
@@ -13671,7 +13911,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         corrected: this release records, and what the record *means* belongs to a
         later phase that can only answer it honestly from an unadjusted series.
         """
+        # Capture runs from whatever leads the price path (own store first, Frank
+        # only as fallback). Without a Frank entry an unavailable day carries no
+        # information, so only available days are recorded.
         if not self.config.frank_entry_id:
+            forecasts = {d: f for d, f in forecasts.items() if f.available}
+        if not forecasts:
             return
 
         days = sorted(forecasts)
@@ -14267,8 +14512,51 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             apply_vat=False,
             today_available=True,
             tomorrow_available=True,
+            provenance=PriceProvenance(
+                source_updated_at=self.price_store.fetched_at(day)
+                if self.price_store
+                else None
+            ),
         )
-        return forecast if forecast.available else None
+        if not forecast.available:
+            return None
+        return self._all_in_forecast(forecast, tz)
+
+    def _all_in_forecast(self, forecast: PriceForecast, tz: tzinfo) -> PriceForecast:
+        """Carry the all-in import/export of the one price service (#1159).
+
+        The market price stays the raw wholesale price, which is what the LP's
+        ``_tariff_prices`` re-prices from, so a markup, tax or VAT is never
+        applied twice. Without tariff options, or when pricing fails, the
+        forecast is returned unchanged (the runner then decides as before).
+        """
+        options = _runner_tariff_options(self.config)
+        if options is None:
+            return forecast
+        usable = [i for i in forecast.intervals if i.market_price_eur_kwh is not None]
+        if not usable:
+            return forecast
+        try:
+            rows = AllInPriceService.quarters(
+                [i.market_price_eur_kwh for i in usable],  # type: ignore[misc]
+                [i.start_utc for i in usable],
+                options,
+                tz,
+            )
+        except ValueError:
+            return forecast
+        priced = {
+            id(i): replace(
+                i,
+                import_price_eur_kwh=r.import_price,
+                export_price_eur_kwh=r.export_price,
+            )
+            for i, r in zip(usable, rows, strict=True)
+        }
+        return replace(
+            forecast,
+            intervals=tuple(priced.get(id(i), i) for i in forecast.intervals),
+        )
 
     def _with_own_prices(
         self,
@@ -14352,6 +14640,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             store.schedule_save()
         except Exception:
             _LOGGER.debug("own price refresh failed", exc_info=True)
+        try:
+            sync_price_issue(self, now)
+        except Exception:
+            _LOGGER.debug("price notice failed", exc_info=True)
         held = [
             d
             for d in store.days()
@@ -16126,7 +16418,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 max_charge_kw=self.config.battery_max_charge_kw,
                 max_discharge_kw=self.config.battery_max_discharge_kw,
                 round_trip_efficiency_percent=(
-                    self.config.battery_round_trip_efficiency_percent
+                    resolve_coordinator_efficiency(self).value_pct
                 ),
                 # The physical floor: with the emergency reserve on, the manual
                 # minimum no longer feeds it, and the inverter cutoff derives from it.

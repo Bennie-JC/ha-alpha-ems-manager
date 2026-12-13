@@ -15,10 +15,13 @@ from custom_components.alpha_ems_manager.ems.insight.snapshot import build_snaps
 from custom_components.alpha_ems_manager.ems.planner.loop import PlannerLoop
 from custom_components.alpha_ems_manager.ems_runtime.shadow import live_targets
 from custom_components.alpha_ems_manager.normalization import PowerFlows
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .test_ems_shadow_runner import NOW, TZ, _coordinator, _view
 
 LEGACY = ({"plan_id": "legacy", "rows": []},)
+
+pytestmark = pytest.mark.usefixtures("confirmed_tariffs")
 
 
 def _live_coordinator(steering: str, *, solver_available: bool = True):
@@ -99,6 +102,11 @@ def test_successful_lp_run_gives_lp_and_matches_build_snapshot():
     assert insight.plan_net_cost_eur == expected.plan_net_cost_eur
     assert insight.plan_terminal_value_eur == expected.plan_terminal_value_eur
     assert insight.plan_horizon_end == expected.plan_horizon_end
+    # Both terminal fields reach coordinator.insight from the problem.
+    assert insight.plan_terminal_basis is not None
+    assert (insight.plan_terminal_slope_eur_kwh is None) == (
+        insight.plan_terminal_basis.startswith("none")
+    )
     assert insight.solve_time_ms == out.solve_ms
 
 
@@ -342,26 +350,29 @@ def _tariff_cfg(rules_from: str):
     return SimpleNamespace(tariff_rules_from=rules_from)
 
 
-def test_missing_rules_warning_is_throttled_per_day(caplog, monkeypatch):
-    monkeypatch.setattr(ems_runner, "_tariff_warned_on", None)
-    day1 = datetime(2026, 12, 15, 10, 0, tzinfo=TZ)
-    with caplog.at_level("WARNING", logger=ems_runner.__name__):
-        ems_runner._warn_tariff_rules_missing(_tariff_cfg(""), day1, TZ)
-        ems_runner._warn_tariff_rules_missing(_tariff_cfg(""), day1, TZ)
-        assert len(caplog.records) == 1
-        ems_runner._warn_tariff_rules_missing(
-            _tariff_cfg(""), day1 + timedelta(days=1), TZ
-        )
-    assert len(caplog.records) == 2
+def test_tariff_options_empty_date_applies_the_supplier_profile(monkeypatch):
+    from custom_components.alpha_ems_manager.ems_runtime import registry_notice
 
-
-def test_no_warning_when_rules_from_is_set(caplog, monkeypatch):
-    monkeypatch.setattr(ems_runner, "_tariff_warned_on", None)
-    with caplog.at_level("WARNING", logger=ems_runner.__name__):
-        ems_runner._warn_tariff_rules_missing(
-            _tariff_cfg("2027-01-01"), datetime(2026, 12, 15, tzinfo=TZ), TZ
-        )
-    assert not caplog.records
+    terms = SimpleNamespace(
+        purchase_margin=0.011,
+        feed_in_compensation=0.002,
+        feed_in_fee_per_kwh=0.003,
+        feed_in_fee_fixed_month_eur=1.5,
+        feed_in_floor_fraction=0.4,
+    )
+    monkeypatch.setattr(
+        registry_notice,
+        "resolve_supplier",
+        lambda cfg: SimpleNamespace(profile=object()),
+    )
+    monkeypatch.setattr(registry_notice, "profile_terms_excl_vat", lambda p: terms)
+    cfg = SimpleNamespace(tariff_rules_from="", supplier_id="acme")
+    opts = ems_runner._tariff_options(cfg)
+    assert opts.automatic_rules is True
+    assert opts.purchase_margin_eur_kwh == 0.011
+    assert opts.export_adjustment_eur_kwh == 0.002
+    assert opts.export_floor_fraction_profile == 0.4
+    assert opts.feed_in_fee_profile_eur_kwh == 0.003
 
 
 def test_net_return_total_ignores_the_export_price_but_not_the_soc_revaluation():

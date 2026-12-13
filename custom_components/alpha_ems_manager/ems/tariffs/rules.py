@@ -4,7 +4,7 @@ Pure Python, no Home Assistant imports. Only public rule values are held here.
 
 Re-check the 2027 values (energy tax and tax reduction) against the
 Belastingdienst tables once the Eerste Kamer has voted; until then they stay
-``unconfirmed``. A value that is not known is ``None``, never 0.
+``announced``. A value that is not known is ``None``, never 0.
 """
 
 from __future__ import annotations
@@ -12,12 +12,16 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, replace
 from datetime import date
+from itertools import pairwise
 from typing import Literal
 
-Status = Literal["confirmed", "unconfirmed"]
+Status = Literal["confirmed", "announced", "missing"]
 
 CONFIRMED: Status = "confirmed"
-UNCONFIRMED: Status = "unconfirmed"
+ANNOUNCED: Status = "announced"
+MISSING: Status = "missing"
+# Legacy name still imported by assessment.py and its tests.
+UNCONFIRMED: Status = MISSING
 
 
 @dataclass(frozen=True)
@@ -32,11 +36,20 @@ class RuleValue:
 
 @dataclass(frozen=True)
 class YearRules:
-    """Rule values valid for one calendar year; money in EUR, excl. VAT."""
+    """One rule period (named after its calendar year); money in EUR, excl. VAT.
+
+    The period applies from ``valid_from`` until the next period starts.
+    ``valid_from`` defaults to 1 January of ``year``.
+    """
 
     year: int
     energy_tax_eur_kwh: RuleValue
     tax_reduction_eur_year: RuleValue
+    valid_from: date | None = None
+
+    def __post_init__(self) -> None:
+        if self.valid_from is None:
+            object.__setattr__(self, "valid_from", date(self.year, 1, 1))
 
 
 @dataclass(frozen=True)
@@ -46,10 +59,13 @@ class RuleSet:
     years: tuple[YearRules, ...]
     vat: RuleValue
     netting_ends: date
+    # Status and source of ``netting_ends`` (``value`` stays None: it is a date).
+    netting_end_value: RuleValue = RuleValue(None, MISSING, "not set")
 
 
 RULES_2026 = YearRules(
     year=2026,
+    valid_from=date(2026, 1, 1),
     energy_tax_eur_kwh=RuleValue(
         0.09161,
         CONFIRMED,
@@ -71,15 +87,16 @@ RULES_2026 = YearRules(
 
 RULES_2027 = YearRules(
     year=2027,
+    valid_from=date(2027, 1, 1),
     energy_tax_eur_kwh=RuleValue(
         0.0880,
-        UNCONFIRMED,
+        ANNOUNCED,
         "Passed the Tweede Kamer on 2026-11-12; the Eerste Kamer has not "
         "decided. Re-check after that vote.",
     ),
     tax_reduction_eur_year=RuleValue(
         519.58,
-        UNCONFIRMED,
+        ANNOUNCED,
         "Per connection, excl. VAT; from secondary sources only.",
     ),
 )
@@ -93,6 +110,15 @@ DUTCH_RULES = RuleSet(
         "https://business.gov.nl/finance-and-taxes/vat/vat-rates-and-exemptions/",
     ),
     netting_ends=date(2027, 1, 1),
+    netting_end_value=RuleValue(
+        None,
+        CONFIRMED,
+        "Net metering (salderingsregeling) stops from 1 January 2027: "
+        "Rijksoverheid page 'Salderingsregeling stopt in 2027'. The date "
+        "itself is RuleSet.netting_ends; this entry holds its status and source.",
+        "https://www.rijksoverheid.nl/themas/klimaat-milieu-en-natuur/"
+        "energie-thuis/salderingsregeling",
+    ),
 )
 
 
@@ -120,17 +146,45 @@ def describe(rules: RuleSet = DUTCH_RULES) -> list[dict[str, object]]:
         add(y.year, "energy_tax_eur_kwh", y.energy_tax_eur_kwh)
         add(y.year, "tax_reduction_eur_year", y.tax_reduction_eur_year)
     add(None, "vat", rules.vat)
+    # The date lives in ``netting_ends``; ``netting_end_value`` carries only the
+    # status and source, so the row shows the date and a missing status maps to
+    # no value.
+    end = rules.netting_end_value
+    rows.append(
+        {
+            "year": None,
+            "name": "netting_end",
+            "value": rules.netting_ends.isoformat() if end.status != MISSING else None,
+            "status": end.status,
+            "source": end.source,
+            "source_url": end.source_url,
+        }
+    )
     return rows
 
 
+def rules_at(local_date: date, rules: RuleSet = DUTCH_RULES) -> YearRules:
+    """Rule period in force on ``local_date``.
+
+    The last period whose ``valid_from`` is <= ``local_date``; dates before the
+    first period use the first one.
+    """
+    chosen = rules.years[0]
+    for period in rules.years:
+        if period.valid_from is not None and period.valid_from <= local_date:
+            chosen = period
+    return chosen
+
+
 def rules_for(local_date: date, rules: RuleSet = DUTCH_RULES) -> YearRules:
-    """Rules of the year of ``local_date``; the nearest year outside the set."""
-    first, last = rules.years[0], rules.years[-1]
-    if local_date.year <= first.year:
-        return first
-    if local_date.year >= last.year:
-        return last
-    return next(y for y in rules.years if y.year == local_date.year)
+    """Alias of :func:`rules_at`, kept for existing callers."""
+    return rules_at(local_date, rules)
+
+
+def valid_from_ascending(rules: RuleSet = DUTCH_RULES) -> bool:
+    """True when the periods' ``valid_from`` dates are strictly ascending."""
+    dates = [y.valid_from for y in rules.years]
+    return all(a < b for a, b in pairwise(dates))
 
 
 def energy_tax_at(
@@ -140,7 +194,7 @@ def energy_tax_at(
 
     Switches from the 2026 to the 2027 value on 2027-01-01.
     """
-    tax = rules_for(local_date, rules).energy_tax_eur_kwh
+    tax = rules_at(local_date, rules).energy_tax_eur_kwh
     return tax.value, tax.status
 
 

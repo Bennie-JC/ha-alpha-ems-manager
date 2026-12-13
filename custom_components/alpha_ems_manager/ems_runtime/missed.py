@@ -18,6 +18,7 @@ from homeassistant.util import dt as dt_util
 from ..const import (
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_PV_CURTAIL_SUPPORTED,
+    DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
 )
 from ..ems.assets.pv import InverterSpec
 from ..ems.insight.missed import curtailment_value, missed_value
@@ -33,9 +34,12 @@ _LOGGER = logging.getLogger(__name__)
 
 
 def _wear(options: Any) -> float:
-    value = options.get(CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH, 0.0)
+    value = options.get(
+        CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+        DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+    )
     if isinstance(value, bool) or not isinstance(value, int | float):
-        return 0.0
+        return DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH
     return max(0.0, float(value))
 
 

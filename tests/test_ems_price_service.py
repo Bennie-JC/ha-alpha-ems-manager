@@ -265,3 +265,83 @@ async def test_unparseable_body_is_a_failure_not_an_exception() -> None:
     client = FakeClient({"nordpool": "not json", "energy-charts": OK})
     await svc.PriceService(store, client).async_refresh(_local(13))
     assert store.days[TOMORROW][0].source == "energycharts"
+
+
+# --- source health and fallback history -----------------------------------------
+
+
+async def test_fallback_then_recovery_is_recorded() -> None:
+    store = FakeStore((TODAY,))
+    client = FakeClient({"nordpool": None, "energy-charts": OK})
+    service = svc.PriceService(store, client)
+    status = await service.async_refresh(_local(13))
+    assert not status.all_sources_down
+    assert service.active_source == "energycharts"
+    assert [e.kind for e in service.fallback_history] == ["fallback"]
+    health = {h.source: h for h in service.source_health}
+    assert health["nordpool"].consecutive_failures == 1
+    assert health["energycharts"].last_success == _local(13)
+
+    store.days.pop(TOMORROW)
+    client.bodies["nordpool"] = OK
+    await service.async_refresh(_local(13, 20))
+    assert service.active_source == "nordpool"
+    assert [e.kind for e in service.fallback_history] == ["fallback", "recovered"]
+    assert service.source_health[0].consecutive_failures == 0
+
+
+async def test_both_down_flags_all_sources_down_once() -> None:
+    store = FakeStore()
+    client = FakeClient({"nordpool": None, "energy-charts": None})
+    service = svc.PriceService(store, client)
+    status = await service.async_refresh(_local(13))
+    assert status.all_sources_down
+    assert not store.days
+    assert all(h.last_failure_reason for h in service.source_health)
+    await service.async_refresh(_local(13, 20))
+    assert [e.kind for e in service.fallback_history] == ["all_down"]
+    client.bodies["nordpool"] = OK
+    status = await service.async_refresh(_local(13, 40))
+    assert not status.all_sources_down
+    assert service.fallback_history[-1].kind == "recovered"
+
+
+async def test_history_is_bounded_and_holds_no_secrets() -> None:
+    class Leaky:
+        async def fetch(self, url, *, params=None, headers=None) -> FetchResult:
+            return FetchResult(
+                ok=False, error=f"boom https://x.example/?securityToken={TOKEN}"
+            )
+
+    store = FakeStore((TODAY,))
+    service = svc.PriceService(
+        store, Leaky(), entsoe_token=TOKEN, source_order=("nordpool", "entsoe")
+    )
+    await service.async_refresh(_local(13))
+    # alternate the active source to generate many events
+    for i in range(30):
+        service._record_selected("entsoe" if i % 2 == 0 else "nordpool", _local(14))
+    assert len(service.fallback_history) == svc.FALLBACK_HISTORY_MAX
+    dump = repr(service.fallback_history) + repr(service.source_health)
+    assert TOKEN not in dump
+    assert "http" not in dump
+
+
+async def test_unpublished_tomorrow_is_not_all_sources_down() -> None:
+    store = FakeStore((TODAY,))
+    client = FakeClient({"nordpool": None, "energy-charts": None})
+    service = svc.PriceService(store, client)
+    status = await service.async_refresh(_local(11))
+    assert status.failures == 1  # tomorrow still counts as a failed refresh
+    assert not status.all_sources_down
+    assert service.fallback_history == ()
+    assert service.source_health[0].consecutive_failures == 1
+
+
+def test_safe_reason_scrubs_urls_from_failure_reasons() -> None:
+    service = svc.PriceService(FakeStore(), FakeClient({}), entsoe_token=TOKEN)
+    text = f"GET https://example.invalid/api?a=1&k={TOKEN} failed; http://h.invalid/x"
+    result = service._safe_reason(text)
+    assert result == "GET <url> failed; <url>"
+    assert "://" not in result and TOKEN not in result
+    assert service._safe_reason("plain failure") == "plain failure"

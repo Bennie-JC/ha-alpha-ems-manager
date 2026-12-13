@@ -23,6 +23,7 @@ from homeassistant.util import dt as dt_util
 from . import AlphaEmsConfigEntry, storage_reader
 from .const import (
     BATTERY_KW_PRECISION,
+    BATTERY_MAX_SOC_PERCENT,
     CONFIG_ENTRY_VERSION,
     ECONOMIC_MODEL_VERSION,
     ECONOMIC_UNAVAILABLE_HORIZON_EMPTY,
@@ -55,16 +56,26 @@ from .easee_write import EvWriteState
 from .economic_snapshot import (
     ECONOMIC_DECIDES_NOTHING,
 )
-from .ems.emergency_reserve.runtime import emergency_reserve_diagnostics
+from .ems.discovery.export import redacted_profile
+from .ems.emergency_reserve.runtime import (
+    emergency_enabled,
+    emergency_reserve_diagnostics,
+    resolve_normal_reserve,
+    targets_from_options,
+)
 from .ems.forecast.challenger import read_gate
+from .ems.forecast.device_demand_resolve import resolve_device_demand
 from .ems.forecast.state import LearnedState
 from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.report import insight_report
 from .ems.outage.report import export_summary
-from .ems.tariffs.from_options import TARIFF_RULES_WARN_FROM, tariff_rules_missing
-from .ems_bridge import effective_round_trip_percent
+from .ems.tariffs.from_options import config_rule_statuses, options_from_config
+from .ems.tariffs.rule_status import OVERRIDE
+from .ems.tariffs.rules import CONFIRMED
+from .ems_bridge import entry_options, resolve_coordinator_efficiency
 from .ems_price_service import RefreshStatus
+from .ems_runtime.health_collect import summarize
 from .ems_runtime.registry_notice import async_load_registry, registry_health
 from .forecast import REASON_NOT_BUILT, DayForecast
 from .forecast_history import (
@@ -87,12 +98,27 @@ from .reserve import reserve_as_dict
 from .sensor import last_campaign_trade_fields
 from .solcast_source import SolcastFacts
 from .solcast_source import discover as discover_solcast
+from .steering_status import STEERING_TEXTS_KEY, status_report
 from .storage import (
     DayRecord,
     elapsed_quarters_for,
     expected_quarters_for,
 )
 from .weather_select import learned_sigma_table
+
+
+def _tariff_rules_block(config: Any, today: date) -> dict[str, Any]:
+    """Tariff rules only: the date and the per-field status, no installation data."""
+    opts = options_from_config(config)
+    fields = config_rule_statuses(config, today)
+    return {
+        "rules_from": opts.rules_from.isoformat() if opts.rules_from else None,
+        "rules_from_source": opts.rules_from_source,
+        "fields": [
+            {"name": f.name, "status": f.status, "value": f.value} for f in fields
+        ],
+        "confirmed": all(f.status in (CONFIRMED, OVERRIDE) for f in fields),
+    }
 
 
 def _sigma_source(coordinator: Any) -> str:
@@ -859,17 +885,124 @@ MAX_PV_SITES_REPORTED = 12
 
 
 def _battery_efficiency_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-    """Configured, learned and effective round-trip efficiency (percent)."""
+    """Configured, learned and effective round-trip efficiency (percent).
+
+    ``resolved`` nests the value the LP uses, where it came from
+    (``override|learned|default``) and the learned value's confidence.
+    """
     configured = getattr(
         coordinator.config, "battery_round_trip_efficiency_percent", None
     )
     learned = getattr(getattr(coordinator, "learned_battery", None), "round_trip", None)
-    effective = (
-        effective_round_trip_percent(configured, learned)
-        if isinstance(configured, (int, float))
-        else None
+    resolution = resolve_coordinator_efficiency(coordinator)
+    effective = resolution.value_pct if isinstance(configured, (int, float)) else None
+    report: dict[str, Any] = dict(
+        efficiency_consistency(configured, learned, effective)
     )
-    return efficiency_consistency(configured, learned, effective)
+    report["resolved"] = {
+        "value": None if effective is None else round(effective, 2),
+        "source": resolution.source,
+        "confidence": resolution.confidence,
+    }
+    return report
+
+
+def _learned_reserve_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """The normal emergency reserve as ``{value, source, confidence}`` (percent).
+
+    Read-only: the resolution the sizing uses (override, learned or the
+    configured target), clamped to the battery's floor and maximum level.
+    """
+    options = entry_options(coordinator)
+    configured = targets_from_options(options).normal
+    cfg = getattr(coordinator, "config", None)
+    min_pct = getattr(cfg, "battery_min_soc_percent", None)
+    floor = 0.0 if emergency_enabled(options) or min_pct is None else min_pct / 100.0
+    resolved = resolve_normal_reserve(
+        configured,
+        getattr(cfg, "emergency_reserve_override_percent", None),
+        getattr(coordinator, "learned_reserve", None),
+        physical_floor_frac=floor,
+        user_cap_frac=BATTERY_MAX_SOC_PERCENT / 100.0,
+    )
+    return {
+        "value": round(resolved.frac * 100.0, 1),
+        "source": resolved.source,
+        "confidence": resolved.confidence,
+    }
+
+
+def _measurement_source_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Chosen measurement source per flow as ``{value, source, confidence}``.
+
+    Read-only. ``source`` is ``primary`` unless an alternative sensor is
+    configured and resolved; ``confidence`` is the selector's (``None`` while it
+    has not judged yet). Entity ids are not exported.
+    """
+    config = getattr(coordinator, "config", None)
+    resolution = getattr(coordinator, "source_resolution", None) or {}
+    report: dict[str, Any] = {}
+    for flow in ("grid", "pv"):
+        entity = coordinator.resolved_entity(flow)
+        res = resolution.get(flow)
+        has_alt = bool(getattr(config, f"{flow}_power_alt_entity", None))
+        report[flow] = {
+            "value": coordinator.read_power_w(entity) if entity else None,
+            "source": res.source if res is not None else "primary",
+            "confidence": None if res is None else res.confidence,
+            "mode": res.mode if res is not None else None,
+            "alternative_configured": has_alt,
+        }
+    return report
+
+
+def _device_demand_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Learned daily energy per device role, with the resolved boiler and EV value.
+
+    Each entry carries ``value``, ``source`` and ``confidence``. Shares are the
+    learner's own and never sum above 1; ``resolved`` is what an override, the
+    learned value or the default gives.
+    """
+    state = getattr(coordinator, "ems_learned", None)
+    raw = state.extra.get("device_demand") if isinstance(state, LearnedState) else None
+    learned: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    config = getattr(coordinator, "config", None)
+    overrides = {
+        "boiler": getattr(config, "boiler_kwh_day_override", None),
+        "ev": getattr(config, "ev_kwh_day_override", None),
+    }
+    devices: dict[str, Any] = {}
+    resolved: dict[str, Any] = {}
+    for role, entry in sorted(learned.items()):
+        if not isinstance(entry, dict):
+            continue
+        devices[role] = {
+            "value": entry.get("kwh_per_day"),
+            "source": "learned" if entry.get("kwh_per_day") is not None else "none",
+            "confidence": entry.get("confidence"),
+            "share_of_house_load": entry.get("share_of_house_load"),
+        }
+    for role, override in overrides.items():
+        entry = learned.get(role)
+        entry = entry if isinstance(entry, dict) else {}
+        res = resolve_device_demand(
+            role, override, entry.get("kwh_per_day"), entry.get("confidence")
+        )
+        resolved[role] = {
+            "value": round(res.value, 3),
+            "source": res.source,
+            "confidence": res.confidence,
+        }
+    shares = [
+        d["share_of_house_load"]
+        for d in devices.values()
+        if isinstance(d["share_of_house_load"], (int, float))
+    ]
+    return {
+        "devices": devices,
+        "resolved": resolved,
+        "share_sum": round(min(1.0, sum(shares)), 4),
+    }
 
 
 def _pv_site_report(
@@ -1116,12 +1249,47 @@ def _price_source_report(coordinator: Any) -> dict[str, Any]:
     status = getattr(service, "last_status", None) or getattr(
         coordinator, "price_status", None
     )
-    return price_source_diagnostics(
+    block = price_source_diagnostics(
         status,
         store,
         sources=tuple(getattr(service, "sources", ())),
         retention_days=getattr(store, "_retention_days", None),
     )
+    block["fallback"] = _price_fallback_report(service)
+    return block
+
+
+def _price_fallback_report(service: Any) -> dict[str, Any]:
+    """Active source, per-source health and the bounded fallback history.
+
+    Allow-listed fields only: source names, ISO timestamps, short reasons
+    (the service already strips URLs and tokens from them).
+    """
+    health = getattr(service, "source_health", None) or ()
+    history = getattr(service, "fallback_history", None) or ()
+    return {
+        "active_source": getattr(service, "active_source", None),
+        "source_health": [
+            {
+                "source": h.source,
+                "last_success": _iso(h.last_success),
+                "last_failure": _iso(h.last_failure),
+                "last_failure_reason": h.last_failure_reason,
+                "consecutive_failures": h.consecutive_failures,
+            }
+            for h in health
+        ],
+        "history": [
+            {
+                "at": _iso(e.at),
+                "kind": e.kind,
+                "source": e.source,
+                "previous": e.previous,
+                "reason": e.reason,
+            }
+            for e in tuple(history)[-20:]
+        ],
+    }
 
 
 async def _comparison_report(
@@ -1130,6 +1298,12 @@ async def _comparison_report(
     """The compare_contracts report; empty with a reason when inputs are missing."""
     registry = await async_load_registry(hass)
     return build_comparison(coordinator, registry, dt_util.now().date())
+
+
+def _installation_profile(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
+    """Redacted installation profile, or None while no workstream has set one."""
+    profile = getattr(coordinator, "installation_profile", None)
+    return None if profile is None else redacted_profile(profile)
 
 
 async def async_get_config_entry_diagnostics(
@@ -1158,6 +1332,8 @@ async def async_get_config_entry_diagnostics(
                 ),
             },
             "price_source": {"enabled": False},
+            "health": None,
+            "installation_profile": None,
         }
 
     config = coordinator.config
@@ -1207,12 +1383,14 @@ async def async_get_config_entry_diagnostics(
 
     report: dict[str, Any] = {
         "price_source": _price_source_report(coordinator),
+        "health": summarize(getattr(coordinator, "health_results", None)),
         "integration": {
             "version": entry.version,
             "entry_title": entry.title,
             "learning_interval_minutes": 15,
             "slots_per_day": SLOTS_PER_DAY,
         },
+        "installation_profile": _installation_profile(coordinator),
         "sources": {
             "house_load": _source_report(hass, config.house_load_entity),
             "daily_house_load_validation": _source_report(
@@ -1270,6 +1448,8 @@ async def async_get_config_entry_diagnostics(
             # learned day than the entity showed. Reading the published value
             # makes the two incapable of disagreeing.
             "learned_days": learned_days,
+            "device_demand": _device_demand_report(coordinator),
+            "measurement_source": _measurement_source_report(coordinator),
             "retained_days": len(days_by_date),
             # Real quarter-hours, so a fall-back day contributes 100 and a
             # spring-forward day 92.
@@ -1453,6 +1633,8 @@ async def async_get_config_entry_diagnostics(
         "battery_plan": _battery_report(coordinator, tz),
         # Configured, learned and effective round-trip efficiency (percent).
         "battery_efficiency": _battery_efficiency_report(coordinator),
+        # The normal emergency reserve: value, source and confidence.
+        "emergency_reserve_normal": _learned_reserve_report(coordinator),
         # Phase 7. How much stored energy the forecast says must remain
         # available, the two counterfactuals it is bracketed by, where the
         # projected trajectory would fall below it, and the provenance the
@@ -1584,11 +1766,7 @@ async def async_get_config_entry_diagnostics(
                 ),
             },
             "tariff_rules": {
-                "rules_from_set": bool(str(config.tariff_rules_from or "").strip()),
-                "missing": tariff_rules_missing(
-                    config.tariff_rules_from, dt_util.now().date()
-                ),
-                "warn_from": TARIFF_RULES_WARN_FROM.isoformat(),
+                **_tariff_rules_block(config, dt_util.now().date()),
             },
             "tariff_registry": registry_health(config, dt_util.now().date()),
             "leading_source": {
@@ -1652,6 +1830,8 @@ async def async_get_config_entry_diagnostics(
     # Outage shadow validation evidence: counts, durations, modes, safety hits.
     outage_shadow = getattr(coordinator, "outage_shadow", None)
     report["outage"] = export_summary(getattr(outage_shadow, "summary", None))
+    # Why control is not steering: the same blockers the steering_status sensor shows.
+    report["steering"] = status_report(coordinator, hass.data.get(STEERING_TEXTS_KEY))
     if ems_shadow_report is not None:
         report["ems_shadow"] = ems_shadow_report
     weather_status = getattr(getattr(coordinator, "weather", None), "status", None)

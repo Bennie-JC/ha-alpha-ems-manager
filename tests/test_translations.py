@@ -12,7 +12,6 @@ import json
 from pathlib import Path
 
 import pytest
-from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.translation import async_get_translations
@@ -27,56 +26,38 @@ from custom_components.alpha_ems_manager.const import (
 
 LANGUAGES = ("en", "nl")
 
-#: The field list each config step is expected to render, in order.
-EXPECTED_CONFIG_FIELDS: dict[str, list[str]] = {
-    "user": [
-        "name",
-        "house_load_entity",
-        "daily_house_load_entity",
-        "ev_power_entity",
-        "has_pv",
-        "use_pv_forecast",
-    ],
-    "battery": [
-        "battery_soc_entity",
-        "battery_power_entity",
-        "battery_power_sign",
-        # Phase 3. Required in the config flow so a new installation ends up with
-        # a battery that can actually be planned with.
-        "battery_capacity_kwh",
-        "battery_min_soc_percent",
-        "battery_max_charge_kw",
-        "battery_max_discharge_kw",
-        "battery_round_trip_efficiency_percent",
-    ],
-    "solar": ["pv_power_entity"],
-    # beta.48 added the optional cumulative export counter here: the one energy
-    # figure the integration can read that does not come from the power sensor
-    # beside it, and therefore the only one that can audit it. Read-only.
-    "grid": [
-        "grid_power_entity",
-        "grid_power_sign",
-        "grid_export_energy_entity",
-    ],
-    "sources": ["frank_entry_id", "solcast_entry_id"],
-}
-
 #: The options flow is a menu of three pages. All are checked, in order.
 EXPECTED_OPTIONS_MENU = (
-    "sources",
+    "grid",
+    "solar",
     "battery",
-    "control",
-    "economics",
     "ev",
     "ev_vehicle",
-    "energy",
-    "emergency",
     "outage",
     "outage_priorities",
+    "emergency",
+    "heating",
+    "supplier",
+    "economics",
+    "preferences",
+    "control",
+    "energy",
+    "advanced",
 )
 
 EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     "energy": ["energy_prefill_sources"],
+    # Overrides of learned values; the learned figure itself is a placeholder.
+    "advanced": [
+        "battery_efficiency_override",
+        "boiler_kwh_day_override",
+        "emergency_reserve_override_percent",
+        "ev_kwh_day_override",
+        "grid_power_alt_entity",
+        "grid_source_override",
+        "pv_power_alt_entity",
+        "pv_source_override",
+    ],
     "emergency": [
         "emergency_reserve_enabled",
         "emergency_has_backup",
@@ -113,23 +94,24 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "outage_min_dwell_minutes",
         "outage_protected_extra",
     ],
-    "sources": [
+    "grid": [
         "house_load_entity",
         "daily_house_load_entity",
-        "ev_power_entity",
-        "battery_soc_entity",
-        "battery_power_entity",
-        "battery_power_sign",
-        "has_pv",
-        "pv_power_entity",
         "grid_power_entity",
         "grid_power_sign",
         "grid_export_energy_entity",
         "frank_entry_id",
+    ],
+    "solar": [
+        "has_pv",
+        "pv_power_entity",
         "use_pv_forecast",
         "solcast_entry_id",
     ],
     "battery": [
+        "battery_soc_entity",
+        "battery_power_entity",
+        "battery_power_sign",
         # Optional here, unlike in the config flow: an installation upgrading
         # from an earlier release has none of the three hardware figures, and
         # forcing all three before a minimum state of charge could be changed
@@ -138,7 +120,6 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "battery_min_soc_percent",
         "battery_max_charge_kw",
         "battery_max_discharge_kw",
-        "battery_round_trip_efficiency_percent",
     ],
     # Phase 4. Two fields, both with defaults. The execution-enable key is
     # deliberately absent: while the release barrier makes it unable to change
@@ -149,54 +130,34 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     # absence from this list is what keeps the schema and both translation files
     # from drifting apart -- an orphaned label is exactly how a withdrawn setting
     # comes back looking configurable.
+    # Advanced control. Airco, boiler and weather moved to `heating`, steering
+    # to `preferences`.
     "control": [
         "control_export_margin_percent",
-        # beta.20. The commissioning tightener, and the user's half of the two
-        # consents a Live write needs. The other half is a release constant, and
-        # the form says so rather than implying this switch is sufficient.
         "grid_charge_budget_kwh",
         "control_execution_enabled",
-        # Dry run: the send site logs the command list instead of writing.
         "dry_run",
-        # AlphaESS extended dispatch allowlist (default empty = mode 2 only).
+        # Managed dashboard install and update (default on).
+        "auto_dashboard",
         "alphaess_extended_allowlist",
-        # Who steers (planner choice), separate from the control mode.
-        "steering",
         "horizon_extended_enabled",
         "pv_curtail_supported",
-        "airco_planning_enabled",
-        "airco_outdoor_temperature_entity",
-        "airco_indoor_temperature_entity",
-        # The inverter's own time schedule (read-only conflict report).
         "schedule_enabled",
         "schedule_charge_start",
         "schedule_charge_stop",
         "schedule_discharge_start",
         "schedule_discharge_stop",
-        "airco_power_max_kw",
-        "airco_heat_below_c",
-        "airco_cool_above_c",
-        "weather_load_enabled",
-        "airco_control_enabled",
-        "airco_device",
-        "boiler_planning_enabled",
-        "boiler_power_max_kw",
-        "boiler_volume_l",
-        "boiler_t_min_c",
-        "boiler_t_max_c",
-        "boiler_temperature_entity",
-        "weather_entity",
-        "weather_fallback_entity",
     ],
     # Phase 8. Three fields, all with defaults. The two opt-ins *are* offered,
     # unlike the execution enable, and the difference is that they change the
     # published plan: turning grid charging on moves the economic action, the
     # value forgone and the per-run diagnostics without a command being sent.
+    # EV planning and charger. Departure and energy moved to `preferences`,
+    # the boiler fields to `heating`.
     "ev": [
+        "ev_power_entity",
         "ev_planning_enabled",
         "ev_charger_entity",
-        "ev_departure_time",
-        "ev_required_energy_kwh",
         "ev_power_min_w",
         "ev_power_max_w",
         "ev_control_enabled",
@@ -205,13 +166,10 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "ev_soc_entity",
         "ev_state_entity",
         "ev_energy_added_entity",
-        "ev_label",
         "ev_charge_switch_entity",
         "ev_current_number_entity",
         "ev_power_number_entity",
         "ev_mode_select_entity",
-        "boiler_control_enabled",
-        "boiler_device",
     ],
     "ev_vehicle": [
         "ev_battery_kwh",
@@ -232,40 +190,49 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "ev_kwh_per_100km",
         "ev_grid_import_limit_kw",
     ],
+    # Trading and battery economics; the supplier and tariff fields are on `supplier`.
     "economics": [
         "minimum_trade_gain_eur",
-        # beta.18: an additional per-kWh requirement on marginal grid-caused
-        # charging. Listed beside the fixed per-run gain deliberately -- the two
-        # are different quantities and the form has to show both.
         "grid_charge_margin_eur_per_kwh",
-        # Optional site export limit at the meter; empty means no limit.
         "max_export_kw",
-        # CFG-004, beta.33: the throughput cost was implemented, solved on and
-        # published from beta.18 and had no field at all -- reachable only by
-        # hand-editing ``.storage``. Listed third because its basis is the third
-        # of the three, and the three must stay visibly distinct: per run, per
-        # grid-caused charged kWh, per kWh of throughput.
         "battery_throughput_cost_eur_per_kwh",
         "allow_grid_charging",
         "allow_battery_export",
-        # beta.42: what the battery cost, what came back and when it was bought.
-        # **Optional, unlike the five above**, and that is the whole of their
-        # semantics: an installation that has not entered a purchase price is not
-        # one whose battery was free, so the Battery Return sensor is unavailable
-        # with a named reason rather than reporting a recovery against zero.
-        #
-        # Listed here rather than on a page of their own because they belong to the
-        # same question the five above answer -- what this battery is worth -- and
-        # because none of them reaches a decision, which is the property that makes
-        # them safe to sit beside three genuine economic levers.
         "battery_investment_eur",
         "battery_subsidy_eur",
         "other_one_time_credit_eur",
-        # A date, and the only non-numeric field on this page. It says what period
-        # the cumulative figure covers and nothing else.
         "battery_investment_date",
-        # Tariff options (UI and stored options only).
-        "tariff_rules_from",
+    ],
+    # Heating, cooling and hot water: airco, boiler and weather.
+    "heating": [
+        "airco_planning_enabled",
+        "airco_outdoor_temperature_entity",
+        "airco_indoor_temperature_entity",
+        "airco_power_max_kw",
+        "airco_heat_below_c",
+        "airco_cool_above_c",
+        "weather_load_enabled",
+        "airco_control_enabled",
+        "airco_device",
+        "boiler_planning_enabled",
+        "boiler_power_max_kw",
+        "boiler_volume_l",
+        "boiler_temperature_entity",
+        "weather_entity",
+        "weather_fallback_entity",
+        "boiler_control_enabled",
+        "boiler_device",
+    ],
+    # Same keys as the wizard preferences step (shared schema helper).
+    "preferences": [
+        "savings_vs_comfort",
+        "boiler_t_min_c",
+        "boiler_t_max_c",
+        "ev_departure_time",
+        "ev_required_energy_kwh",
+    ],
+    # Supplier, tariff and price-source fields.
+    "supplier": [
         "energy_tax_eur_kwh",
         "export_tax_refund_eur_kwh",
         "export_floor_eur_kwh",
@@ -273,12 +240,9 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "energy_tax_table",
         "tax_reduction_eur_year",
         "tax_reduction_from",
-        # Opt-in supplier selection (empty means off).
         "supplier_id",
         "contract_id",
-        # Opt-in daily registry fetch (default off).
         "registry_remote_update",
-        # Own price source (default off, inert until wired).
         "own_price_source_enabled",
         "own_price_source_order",
         "entsoe_token",
@@ -289,15 +253,14 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
 CONFIG_ERRORS = (
     "entity_not_found",
     "invalid_power_entity",
-    "invalid_energy_entity",
-    "invalid_percentage_entity",
     "entity_not_numeric",
-    "min_soc_not_below_max",
-    "solcast_not_configured",
 )
 
 OPTIONS_ERRORS = (
-    *CONFIG_ERRORS[:-1],
+    *CONFIG_ERRORS,
+    "invalid_energy_entity",
+    "invalid_percentage_entity",
+    "min_soc_not_below_max",
     "pv_entity_required",
     "solcast_entry_required",
     "invalid_tax_table",
@@ -314,8 +277,6 @@ OPTIONS_ERRORS = (
     "ev_power_min_above_max",
 )
 
-ABORTS = ("solcast_not_configured",)
-
 
 async def bundle(hass: HomeAssistant, language: str, category: str) -> dict[str, str]:
     """Return the flattened translations Home Assistant would serve."""
@@ -325,49 +286,6 @@ async def bundle(hass: HomeAssistant, language: str, category: str) -> dict[str,
 def own_keys(payload: dict[str, str]) -> set[str]:
     """Return only this integration's keys."""
     return {key for key in payload if key.startswith(f"component.{DOMAIN}.")}
-
-
-async def rendered_config_steps(
-    hass: HomeAssistant,
-) -> dict[str, list[str]]:
-    """Walk the config flow and record the fields each step renders."""
-    from .test_config_flow import battery_step, grid_step, user_step
-
-    steps: dict[str, list[str]] = {}
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
-    assert result["type"] is FlowResultType.FORM
-    steps["user"] = [str(marker) for marker in result["data_schema"].schema]
-
-    payloads = [
-        user_step(use_pv_forecast=True),
-        battery_step(),
-        {"pv_power_entity": "sensor.alphaess_current_pv_production"},
-        grid_step(),
-    ]
-    for payload in payloads:
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], payload
-        )
-        assert result["type"] is FlowResultType.FORM, result
-        steps[result["step_id"]] = [
-            str(marker) for marker in result["data_schema"].schema
-        ]
-
-    return steps
-
-
-async def test_the_config_steps_render_the_documented_fields(
-    hass: HomeAssistant,
-    source_entities: None,
-    frank_config_entry: MockConfigEntry,
-    solcast_config_entry: MockConfigEntry,
-) -> None:
-    """Each step renders exactly the fields this module checks translations for."""
-    steps = await rendered_config_steps(hass)
-    assert steps == EXPECTED_CONFIG_FIELDS
 
 
 async def rendered_options_pages(
@@ -396,27 +314,6 @@ async def test_the_options_form_renders_the_documented_fields(
     pages = await rendered_options_pages(hass, setup_integration.entry_id)
 
     assert pages == EXPECTED_OPTIONS_FIELDS
-
-
-@pytest.mark.parametrize("language", LANGUAGES)
-async def test_every_config_field_has_a_label_and_a_description(
-    hass: HomeAssistant, language: str
-) -> None:
-    """No config field falls back to showing its raw key."""
-    payload = await bundle(hass, language, "config")
-
-    for step, fields in EXPECTED_CONFIG_FIELDS.items():
-        prefix = f"component.{DOMAIN}.config.step.{step}"
-        assert f"{prefix}.title" in payload, f"{step} has no title in {language}"
-        for field in fields:
-            label = payload.get(f"{prefix}.data.{field}")
-            assert label, f"{step}.{field} has no label in {language}"
-            assert label != field, f"{step}.{field} label is just the key"
-            assert label.strip() == label
-
-            description = payload.get(f"{prefix}.data_description.{field}")
-            assert description, f"{step}.{field} has no description in {language}"
-            assert description != field
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
@@ -461,11 +358,6 @@ async def test_every_error_and_abort_is_translated(
     for key in OPTIONS_ERRORS:
         message = options.get(f"component.{DOMAIN}.options.error.{key}")
         assert message, f"options error {key} missing in {language}"
-        assert message != key
-
-    for key in ABORTS:
-        message = config.get(f"component.{DOMAIN}.config.abort.{key}")
-        assert message, f"abort {key} missing in {language}"
         assert message != key
 
 
@@ -681,3 +573,79 @@ def test_every_service_has_texts_in_every_language(lang: str) -> None:
             text = block.get("fields", {}).get(field, {})
             assert text.get("name", "").strip(), (lang, name, field)
             assert text.get("description", "").strip(), (lang, name, field)
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_every_sensor_translation_key_exists_in_every_language(lang: str) -> None:
+    """Every sensor description has a translation_key with a name in en and nl."""
+    from custom_components.alpha_ems_manager import sensor as sensor_module
+
+    descriptions = [
+        d
+        for value in vars(sensor_module).values()
+        if isinstance(value, tuple)
+        for d in value
+        if isinstance(d, sensor_module.AlphaEmsSensorDescription)
+    ]
+    assert len(descriptions) > 60
+    blocks = _translations(lang)["entity"]["sensor"]
+    for description in descriptions:
+        assert description.translation_key, (lang, description.key)
+        block = blocks.get(description.translation_key)
+        assert block is not None, (lang, description.key)
+        assert str(block.get("name", "")).strip(), (lang, description.key)
+    assert blocks["control_state"]["state"]
+
+
+def test_price_supplier_issue_text_exists_in_en_and_nl():
+    for lang in ("en", "nl"):
+        data = json.loads(
+            (
+                Path(__file__).parent.parent
+                / "custom_components/alpha_ems_manager/translations"
+                / f"{lang}.json"
+            ).read_text("utf-8")
+        )
+        issue = data["issues"]["price_supplier_unresolved"]
+        assert issue["title"] and "{supplier}" in issue["description"]
+        options = data["selector"]["unavailable_reason"]["options"]
+        assert options["no_supplier"] and options["supplier_unresolved"]
+        assert options["supplier_unconfirmed"]
+        unconfirmed = data["issues"]["supplier_profile_unconfirmed"]
+        assert unconfirmed["title"] and "{supplier}" in unconfirmed["description"]
+        # No text may promise a last confirmed profile when none exists.
+        assert "last confirmed" not in unconfirmed["description"].lower()
+        assert "laatst bevestigd" not in unconfirmed["description"].lower()
+
+
+pytestmark = pytest.mark.usefixtures("full_profile")
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_outage_shadow_progress_placeholders_are_in_every_language(lang: str) -> None:
+    """The outage step and its gate error carry the day counters, or the form breaks."""
+    data = _translations(lang)
+    step = data["options"]["step"]["outage"]["description"]
+    error = data["options"]["error"]["auto_control_gate_closed"]
+    for text in (step, error):
+        assert "{shadow_days}" in text
+        assert "{required_days}" in text
+    status = data["exceptions"]["steering_status_blocker_outage_shadow_period"]
+    assert "{days}" in status["message"]
+    assert "{required}" in status["message"]
+
+
+def test_all_prices_unavailable_issue_exists_in_both_languages() -> None:
+    import json
+    from pathlib import Path
+
+    for lang in ("en", "nl"):
+        data = json.loads(
+            (
+                Path(__file__).resolve().parent.parent
+                / "custom_components/alpha_ems_manager/translations"
+                / f"{lang}.json"
+            ).read_text()
+        )
+        issue = data["issues"]["all_prices_unavailable"]
+        assert issue["title"] and issue["description"]
