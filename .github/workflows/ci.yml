@@ -7,14 +7,16 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref_type }}-${{ github.ref }}
+  # Only superseded PR runs are cancelled; a running main or tag run never is.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # The four neutrality baselines were captured under a fixed hash seed, and
@@ -46,10 +48,10 @@ jobs:
 
       - run: ruff format --check .
 
-  # A tag points at a commit that has usually already been tested on main. Re-running
-  # a two-hour suite for it is waste -- but "it is a tag" is not evidence, because a
-  # tag can point anywhere. So the skip is decided by proving that *this exact SHA*
-  # already passed *this exact workflow* on main, and anything less runs the suite.
+  # A push to main or a tag usually carries a tree that a release PR already tested
+  # green. Re-running a two-hour suite for it is waste -- but "same branch" is not
+  # evidence. scripts/ci_skip.py skips only when a green ci.yml run on the same git
+  # TREE ran the heavy jobs and no run on that tree failed; anything less runs.
   verify_sha:
     name: Prior verification
     runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
@@ -57,11 +59,15 @@ jobs:
     outputs:
       already_passed: ${{ steps.check.outputs.already_passed }}
     steps:
-      # The self-hosted container has no preinstalled gh or jq, so the lookup below
-      # is plain Python (urllib + json) with the same clauses and output.
+      # The self-hosted container has no preinstalled gh or jq: plain Python.
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
+
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: scripts/ci_skip.py
+          sparse-checkout-cone-mode: false
 
       - id: check
         env:
@@ -69,65 +75,8 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
           REF_TYPE: ${{ github.ref_type }}
-        shell: python
-        run: |
-          import json
-          import os
-          import sys
-          import urllib.request
-
-
-          def out(value):
-              with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
-                  fh.write(f"already_passed={value}\n")
-
-
-          def api(path):
-              req = urllib.request.Request(
-                  f"https://api.github.com/{path}",
-                  headers={
-                      "Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
-                      "Accept": "application/vnd.github+json",
-                  },
-              )
-              with urllib.request.urlopen(req, timeout=60) as resp:
-                  return json.load(resp)
-
-
-          repo, sha = os.environ["REPO"], os.environ["SHA"]
-          if os.environ["REF_TYPE"] != "tag":
-              out("false")
-              print("Not a tag: the suite runs.")
-              sys.exit(0)
-          # A successful run of THIS workflow file, on the main branch, for this
-          # exact head SHA, whose Tests job concluded success. Every clause matters:
-          # the name alone is not proof -- this repository has had two check runs
-          # called "Tests" on one SHA, one of them unfinished.
-          data = api(f"repos/{repo}/actions/runs?head_sha={sha}&status=success")
-          ids = [
-              r["id"]
-              for r in data["workflow_runs"]
-              if r.get("path") == ".github/workflows/ci.yml"
-              and r.get("head_branch") == "main"
-              and r.get("conclusion") == "success"
-          ]
-          if not ids:
-              out("false")
-              print(f"No successful main run for {sha}: the suite runs.")
-              sys.exit(0)
-          run_id = ids[0]
-          jobs = api(f"repos/{repo}/actions/runs/{run_id}/jobs")["jobs"]
-          concl = sorted(
-              {j["conclusion"] for j in jobs if (j.get("name") or "").startswith("Tests")},
-              key=lambda c: (c is not None, c or ""),
-          )
-          tests = json.dumps(concl, separators=(",", ":"))
-          print(f"Run {run_id} Tests conclusions: {tests}")
-          if tests == '["success"]':
-              out("true")
-              print(f"SHA {sha} already passed this workflow on main.")
-          else:
-              out("false")
+          EVENT_NAME: ${{ github.event_name }}
+        run: python scripts/ci_skip.py push
 
   test:
     name: Tests (shard ${{ matrix.shard }}/${{ strategy.job-total }})
@@ -424,6 +373,8 @@ jobs:
     name: Twin tests
     runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     timeout-minutes: 15
+    needs: [verify_sha]
+    if: needs.verify_sha.outputs.already_passed != 'true'
     steps:
       - uses: actions/checkout@v5
         with:
