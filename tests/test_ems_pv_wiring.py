@@ -373,3 +373,16 @@ def test_short_load_gives_no_outlook():
     load = ems_runner._make(NOW, NOW, [0.2] * 95)
     assert ems_runner._later_outlook(view, load, [0.3] * 96, [0.1] * 96, False) is None
     assert ems_runner._later_outlook(view, None, [0.3] * 96, [0.1] * 96, False) is None
+
+
+def test_coordinator_without_learned_store_gives_copy_fallback(caplog):
+    view = _view()
+    coord = SimpleNamespace()
+    with caplog.at_level(logging.WARNING):
+        history = ems_runner._base_history(coord, view, frozenset())
+    assert history == {}
+    assert "learned days unavailable" in caplog.text
+    load = ems_runner._make(NOW, NOW, [0.2] * COUNT)
+    extended, how = ems_runner._extended_load(load, COUNT, NOW, view, history)
+    assert how == ems_runner.LOAD_EXTENSION_COPY
+    assert len(extended.p50) == COUNT + 192

@@ -10,6 +10,9 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from custom_components.alpha_ems_manager.ems.energy import backtest as bt
+from custom_components.alpha_ems_manager.ems.forecast.multiday import (
+    day_type_load_profile,
+)
 
 TZ = ZoneInfo("Europe/Amsterdam")
 ID = re.compile(r"[a-z_]+\.[a-z0-9_]+")
@@ -67,8 +70,7 @@ def test_dst_quarters_in_parse_and_window(day, q):
     days = bt.parse_series(_export(day - timedelta(days=1), 3), SID, TZ)
     assert len(days[day]) == q
     for start in (day, day - timedelta(days=2)):
-        n = bt.window_quarters(start, TZ)
-        assert n == len(bt.stand_in_plan(start, TZ).steps) == 96 * 3 + q
+        assert bt.window_quarters(start, TZ) == 96 * 3 + q
     assert bt.window_quarters(day, TZ) == 96 * 3 + q
 
 
@@ -83,18 +85,52 @@ def test_sum_rows_use_difference():
     assert d[4] == pytest.approx(0.5)
 
 
-def test_day_type_profile_separates_weekend():
+def test_new_path_equals_production_day_type_profile():
     first = date(2026, 1, 1)
-    days = bt.parse_series(_export(first, 40), SID, TZ)
+    days = bt.parse_series(
+        _export(first, 40, fn=lambda d: _level(d) + d.day % 3 / 10), SID, TZ
+    )
     decision = date(2026, 2, 5)
-    sat, mon = date(2026, 2, 7), date(2026, 2, 9)
-    assert bt.day_type_profile(days, decision, sat, 96)[0] == pytest.approx(0.75)
-    assert bt.day_type_profile(days, decision, mon, 96)[0] == pytest.approx(0.25)
     totals = bt.new_forecast(days, decision, TZ)
-    assert totals[2] == pytest.approx(72.0) and totals[3] == pytest.approx(
-        72.0
-    )  # Sat, Sun
-    assert totals[0] == pytest.approx(24.0)  # Thu
+    for i, target in enumerate(bt.window_days(decision)):
+        prof = day_type_load_profile(
+            {d: s for d, s in days.items() if d < decision}, decision, target
+        )
+        assert totals[i] == pytest.approx(sum(prof))
+    assert totals[2] > totals[0] * 2  # Sat vs Thu: weekend level is higher
+    assert bt.NEW_SOURCE == "day_type"
+
+
+def _hourly_shape_export(first, days):
+    """Hourly mean that depends on the LOCAL hour of day (non-flat profile)."""
+    rows = []
+    t = datetime(first.year, first.month, first.day, tzinfo=TZ).astimezone(UTC)
+    end = first + timedelta(days=days)
+    end = datetime(end.year, end.month, end.day, tzinfo=TZ).astimezone(UTC)
+    while t < end:
+        rows.append({"start": t.isoformat(), "mean": 1.0 + t.astimezone(TZ).hour / 10})
+        t += timedelta(hours=1)
+    return {SID: rows}
+
+
+@pytest.mark.parametrize(
+    ("dst_day", "skipped_hour", "repeated_hour"),
+    [(date(2026, 3, 29), 2, None), (date(2026, 10, 25), None, 2)],
+)
+def test_new_path_dst_target_uses_local_wall_clock_slots(
+    dst_day, skipped_hour, repeated_hour
+):
+    days = bt.parse_series(
+        _hourly_shape_export(dst_day - timedelta(days=45), 50), SID, TZ
+    )
+    decision = dst_day - timedelta(days=1)
+    totals = bt.new_forecast(days, decision, TZ)
+    hours = [h for h in range(24) if h != skipped_hour]
+    if repeated_hour is not None:
+        hours.append(repeated_hour)  # 02:00-02:59 occurs twice
+    expected = sum(1.0 + h / 10 for h in hours)  # kWh/h == kWh per hour slot
+    assert len(bt._local_day_quarters(dst_day, TZ)) == 4 * len(hours)
+    assert totals[1] == pytest.approx(expected)
 
 
 def test_causality_garbage_on_or_after_decision():
@@ -115,7 +151,10 @@ def test_perfect_profile_zero_error_and_shape():
         assert new["wmape_pct"] == pytest.approx(0.0, abs=1e-9)
     assert res["horizons"]["day+2"]["old"] == {"applicable": False}
     assert res["horizons"]["today"]["old"] == {"applicable": True, "available": False}
-    assert res["new_label"] == "estimate" and res["new_source"] == bt.NEW_SOURCE
+    assert (
+        res["new_label"] == "estimate"
+        and res["new_source"] == bt.NEW_SOURCE == res["new_path_model"]
+    )
 
 
 def test_old_forecast_compared_and_aggregates_only():
