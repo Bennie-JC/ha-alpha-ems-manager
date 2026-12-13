@@ -990,7 +990,17 @@ def _base_history(
 ) -> dict[date, list[float | None]]:
     """Base kWh per wall-clock slot of each learned 96-quarter day (EV excluded)."""
     out: dict[date, list[float | None]] = {}
-    for record in learned_days(coordinator, before=view.today):
+    try:
+        records = learned_days(coordinator, before=view.today)
+    except Exception as err:
+        _LOGGER.warning(
+            "EMS learned days unavailable, load extension uses the copy fallback"
+            " (%s: %s)",
+            type(err).__name__,
+            err,
+        )
+        return out
+    for record in records:
         if record.interval_count != SLOTS_PER_DAY:
             continue
         out[record.day] = [
