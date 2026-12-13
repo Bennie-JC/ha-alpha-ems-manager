@@ -47,6 +47,19 @@ BY_KEY = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _provider_from_forecast(monkeypatch):
+    """Serve the household load provider from the fake's measured-so-far value."""
+    from custom_components.alpha_ems_manager.sensor_provider import HouseholdLoad
+
+    def load(coordinator):
+        forecast = getattr(coordinator, "today_forecast", None)
+        value = getattr(forecast, "actual_so_far_kwh", None)
+        return HouseholdLoad(total_kwh=value, base_kwh=value, ev_kwh=0.0)
+
+    monkeypatch.setattr(sensor_module, "household_load_today", load)
+
+
 def _view(loads: dict[str, tuple[float, ...]] | None = None):
     steps = tuple(StepPlan(i, 0.3, 0.0, 0, 0, 0.2, 0, 0, 0, 0) for i in range(N))
     plan = PlanResult(
@@ -287,7 +300,7 @@ def test_invariant_holds_for_odd_actuals(actual) -> None:
 def test_remaining_is_never_negative() -> None:
     view = _view(FULL_LOADS)
     negative = SimpleNamespace(
-        today=SimpleNamespace(total_kwh=-0.4),
+        today=SimpleNamespace(total_kwh=-0.4, components_kwh={}),
         tomorrow=None,
     )
     coordinator = _with_pv(

@@ -83,8 +83,13 @@ and *Throughput today* still exist. See the [migration table](#migration-and-rep
 
 `sensor.alpha_ems_expected_house_load_today` — **kWh**
 
-Your predicted house consumption for the whole day. This is *baseline* demand: if you
-configured an EV sensor, car charging is already subtracted.
+Your expected total house consumption for the whole day, **EV charging included**:
+the energy measured so far today (whole-house meter, EV included) plus what the LP plan
+still expects until midnight. The state never drops below the measured total. Without an
+LP plan it falls back to the legacy forecast (`source: legacy_forecast`).
+
+**Shares:** `base_kwh`, `ev_kwh` and `components` (other planned loads, by name) add up to
+the state. `source` is `lp` or `legacy_forecast`.
 
 **Key attributes:** `actual_so_far_kwh` (measured today so far),
 `forecast_remaining_kwh`, `measured_so_far_kwh` (raw, before subtraction),
@@ -102,7 +107,8 @@ the Energy dashboard.
 
 `sensor.alpha_ems_expected_house_load_tomorrow` — **kWh**
 
-The same, for tomorrow.
+The same, for tomorrow (EV included), with the shares `base_kwh`, `ev_kwh` and
+`components`.
 
 **Attributes:** `forecast_total_kwh`, `model_days`, `day_type`, `day_type_pooled`
 (whether weekdays and weekends are still pooled for lack of data), `windows_used_days`,
@@ -388,7 +394,9 @@ Only created when airco/heat pump planning, boiler planning or an EV charger is 
 
 `sensor.alpha_ems_actual_load_so_far` — kWh
 
-The consumption measured so far today.
+The whole-house consumption measured so far today, **EV included** (attribute
+`includes_ev: true`; `base_kwh` and `ev_kwh` give the split). Its unit and state class are
+unchanged; the state is higher than before by the EV share.
 
 `sensor.alpha_ems_expected_remaining_load` — kWh
 

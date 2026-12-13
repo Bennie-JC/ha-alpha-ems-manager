@@ -227,6 +227,7 @@ from .ems_runtime.deprecation_notices import deprecated_use
 from .plan import BatteryPlan
 from .realized import _basis_map
 from .reserve import RESERVE_BASIS, shortfall
+from .sensor_provider import household_load_today
 from .storage import interval_start_utc
 
 _LOGGER = logging.getLogger(__name__)
@@ -429,22 +430,51 @@ def _round(value: float | None, digits: int = 2) -> float | None:
     return None if value is None else round(value, digits)
 
 
-def _today_value(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Return today's expected total household consumption.
+def _today_split(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
+    """Today's whole-day load split into base, EV and other components (kWh).
 
-    The LP expectation is the source once a plan exists; the legacy forecast only
-    answers while there is none. The plan starts now, so its day total is only
-    what is still to come: the energy measured so far today is added, which keeps
-    the state a whole-day figure that does not drop as the day passes.
+    The measured part comes from the household load provider (EV included, the
+    house meter contains it); the LP remainder is added on top and never lowers
+    the state, so it cannot drop below the measured total. Base, EV and the
+    components sum to ``total``. ``None`` without an LP view.
     """
     day = _expectation_day(coordinator, 0)
-    if day is not None:
-        return _round(_actual_so_far(coordinator) + day.total_kwh)
+    if day is None:
+        return None
+    load = household_load_today(coordinator)
+    measured = max(0.0, load.total_kwh or 0.0)
+    remainder = max(0.0, day.total_kwh)
+    lp_ev = max(0.0, day.components_kwh.get("ev", 0.0))
+    ev = max(0.0, load.ev_kwh or 0.0) + min(lp_ev, remainder)
+    components = {k: max(0.0, v) for k, v in day.components_kwh.items() if k != "ev"}
+    total = measured + remainder
+    # Base is what is left, so the shares always add up to the state.
+    return {
+        "total": total,
+        "measured": measured,
+        "remainder": remainder,
+        "base": total - ev - sum(components.values()),
+        "ev": ev,
+        "components": components,
+    }
+
+
+def _today_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Return today's expected total household consumption, EV included.
+
+    The LP expectation is the source once a plan exists: measured total so far
+    (provider) plus the plan remainder. The legacy forecast only answers while
+    there is no plan, and never below the measured total.
+    """
+    split = _today_split(coordinator)
+    if split is not None:
+        return _round(split["total"])
     forecast = coordinator.today_forecast
     baseline = (coordinator.data or {}).get("today_baseline")
     if forecast is None or baseline is None or not baseline.available:
         return None
-    return _round(forecast.forecast_total_kwh)
+    measured = max(0.0, household_load_today(coordinator).total_kwh or 0.0)
+    return _round(max(forecast.forecast_total_kwh, measured))
 
 
 def _expectation_day(coordinator: AlphaEmsCoordinator, day_offset: int) -> Any:
@@ -456,25 +486,19 @@ def _expectation_day(coordinator: AlphaEmsCoordinator, day_offset: int) -> Any:
     return expectation.today if day_offset == 0 else expectation.tomorrow
 
 
-def _actual_so_far(coordinator: AlphaEmsCoordinator) -> float:
-    """Return the energy measured so far today, 0.0 without a forecast."""
-    forecast = coordinator.today_forecast
-    value = None if forecast is None else forecast.actual_so_far_kwh
-    return 0.0 if value is None else max(0.0, float(value))
-
-
 def _source_attributes(
     coordinator: AlphaEmsCoordinator, day_offset: int
 ) -> dict[str, Any]:
     """Say where the state comes from and which loads it includes.
 
     ``base_load_kwh`` and ``components_kwh`` cover the plan only: for today that
-    is the remaining part of the day (state = measured so far + plan remaining),
-    for tomorrow the whole day.
+    is the remaining part of the day, for tomorrow the whole day. ``base_kwh``,
+    ``ev_kwh`` and ``components`` are shares of the state itself (for today:
+    measured so far + plan remaining) and add up to it.
     """
     day = _expectation_day(coordinator, day_offset)
     if day is None:
-        return {"source": "legacy"}
+        return {"source": "legacy_forecast"}
     attrs: dict[str, Any] = {
         "source": "lp",
         "includes": ["base", *sorted(day.components_kwh)],
@@ -482,8 +506,19 @@ def _source_attributes(
         "components_kwh": {k: _round(v) for k, v in day.components_kwh.items()},
     }
     if day_offset == 0:
+        split = _today_split(coordinator)
+        assert split is not None
         attrs["plan_remaining_kwh"] = _round(day.total_kwh)
-        attrs["state_actual_so_far_kwh"] = _round(_actual_so_far(coordinator))
+        attrs["state_actual_so_far_kwh"] = _round(split["measured"])
+        attrs["base_kwh"] = _round(split["base"])
+        attrs["ev_kwh"] = _round(split["ev"])
+        attrs["components"] = {k: _round(v) for k, v in split["components"].items()}
+    else:
+        attrs["base_kwh"] = attrs["base_load_kwh"]
+        attrs["ev_kwh"] = _round(day.components_kwh.get("ev", 0.0))
+        attrs["components"] = {
+            k: _round(v) for k, v in day.components_kwh.items() if k != "ev"
+        }
     return attrs
 
 
@@ -2773,10 +2808,22 @@ def _plan_remaining_kwh(coordinator: AlphaEmsCoordinator) -> float | None:
 
 
 def _actual_load_so_far(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Energy measured so far today, None while there is no plan."""
-    if _expectation_day(coordinator, 0) is None:
-        return None
-    return _round(_actual_so_far(coordinator))
+    """Whole-house energy measured so far today, EV included; None without a plan."""
+    split = _today_split(coordinator)
+    return None if split is None else _round(split["measured"])
+
+
+def _actual_load_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """State that the measured total includes the EV and how it splits."""
+    split = _today_split(coordinator)
+    if split is None:
+        return {}
+    measured = household_load_today(coordinator)
+    return {
+        "includes_ev": True,
+        "base_kwh": _round(measured.base_kwh),
+        "ev_kwh": _round(measured.ev_kwh),
+    }
 
 
 def _has_pv(coordinator: AlphaEmsCoordinator) -> bool:
@@ -2837,6 +2884,9 @@ def _plain_expectation_sensor(
         device_class=device_class,
         native_unit_of_measurement=unit,
         value_fn=value_fn,
+        attributes_fn=_actual_load_attributes
+        if key == SENSOR_ACTUAL_LOAD_SO_FAR
+        else None,
         unrecorded=True,
     )
 
