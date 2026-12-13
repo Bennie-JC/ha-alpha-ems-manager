@@ -2,9 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **48 sensors, one binary sensor, one select and one switch** — 51 in total, plus up to three optional expectation sensors and the COP forecast error trend sensor (airco planning only).
+**In one sentence:** Alpha EMS creates **49 sensors, one binary sensor, one select and one switch** — 52 in total, plus up to three optional expectation sensors and the COP forecast error trend sensor (airco planning only).
 
-<!-- entity-count: 51 -->
+<!-- entity-count: 52 -->
 
 ## Why this matters
 
@@ -512,13 +512,14 @@ and it is off after a restart (the state is kept in memory only).
 
 ## Insight sensors
 
-Twelve sensors that explain what the EMS planner intends and what it earned. They read the
+Thirteen sensors that explain what the EMS planner intends and what it earned. They read the
 latest insight snapshot and are `unknown` until one exists; an unknown value is never `0`.
 
 | Sensor | Entity | Unit | Notes |
 |---|---|---|---|
 | Next action | `sensor.alpha_ems_next_action` | — | `charge`, `discharge`, `hold`, `curtail` |
 | Decision reason | `sensor.alpha_ems_decision_reason` | — | reason key; attributes `binding` and the explanation parameters |
+| Decision explanation | `sensor.alpha_ems_decision_explanation` | — | one sentence (NL or EN, per the Home Assistant language, at most 255 characters) on what the plan does now, with the estimated euro benefit versus leaving the battery idle; shows no euro amount on unconfirmed tariffs. Attributes: `action`, `benefit_eur`, `alternative`, `estimate`, `tariffs_confirmed`, `reasons`, `chosen_cost_eur`, `alternative_cost_eur`, `text_en`, `text_nl` |
 | Plan horizon | `sensor.alpha_ems_plan_horizon` | h | length of the current plan |
 | Plan net cost | `sensor.alpha_ems_plan_net_cost` | EUR | forecast over a moving horizon, no state class |
 | Solve time | `sensor.alpha_ems_solve_time` | ms | measurement |

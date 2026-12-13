@@ -8,6 +8,7 @@ INSIGHT_ENTITIES = frozenset(
     {
         "sensor.alpha_ems_next_action",
         "sensor.alpha_ems_decision_reason",
+        "sensor.alpha_ems_decision_explanation",
         "sensor.alpha_ems_plan_horizon",
         "sensor.alpha_ems_plan_net_cost",
         "sensor.alpha_ems_solve_time",

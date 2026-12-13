@@ -119,6 +119,7 @@ from .ems.insight.accounting import (
     step_flow_from_dict,
     step_flow_to_dict,
 )
+from .ems.insight.decision_text import explain_decision
 from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metrics
 from .ems.insight.plan_execution import PlanExecutionTrace
 from .ems.insight.snapshot import build_snapshot
@@ -2309,8 +2310,35 @@ class ShadowRunner:
                 start_advice=_start_advice(coordinator, problem.import_price),
                 **self.net_return.snapshot_fields(),
             )
+            self._set_decision_explanation(coordinator, inputs, outcome)
         except Exception:
             _LOGGER.debug("Insight snapshot failed", exc_info=True)
+
+    def _set_decision_explanation(
+        self, coordinator: Any, inputs: Any, outcome: Any
+    ) -> None:
+        """Set ``coordinator.decision_explanation`` for ``ng_decision_explanation``.
+
+        Uses the stored tariff assessment; without one the tariffs count as
+        unconfirmed, so no euro figure is ever shown by default.
+        """
+        problem = inputs.problem
+        snapshot = coordinator.insight
+        action = None if snapshot is None else snapshot.next_action
+        if action is None or not outcome.plan.steps:
+            return
+        assessment = self.tariff_assessment or TariffAssessment(False)
+        segments = problem.battery.discharge_segments(problem.step_h)
+        eta = segments[0].eta_discharge if segments else 1.0
+        coordinator.decision_explanation = explain_decision(
+            action,
+            outcome.plan.steps[0],
+            assessment,
+            soc0_kwh=problem.soc0_kwh,
+            import_price=problem.import_price[0],
+            export_price=problem.export_price[0],
+            wear_eur_per_ac_kwh=problem.battery.wear_eur_per_dc_kwh / eta,
+        )
 
     def _net_totals(
         self,
