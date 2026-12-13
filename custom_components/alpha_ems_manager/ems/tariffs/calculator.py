@@ -33,6 +33,8 @@ class QuarterTariff:
 
 # Kinds that are added as EUR/kWh; a fraction unit would be silently wrong.
 _PER_KWH_ONLY = ("feed_in_markup", "feed_in_bonus")
+# The one fraction unit that is supported: a share of the bare market price.
+_FRACTION_UNIT = "fraction_of_supply_tariff"
 
 
 def _sum(profile: Profile, kind: str, *, confirmed_only: bool = True) -> float:
@@ -40,10 +42,21 @@ def _sum(profile: Profile, kind: str, *, confirmed_only: bool = True) -> float:
     for c in profile.components:
         if c.kind != kind or not (c.confirmed or not confirmed_only):
             continue
+        if kind == "feed_in_markup" and c.unit == _FRACTION_UNIT:
+            continue  # counted by _markup_fraction
         if kind in _PER_KWH_ONLY and c.unit != "eur_per_kwh":
             raise ValueError(f"unsupported unit {c.unit!r} for {kind}")
         total += c.value
     return total
+
+
+def _markup_fraction(profile: Profile) -> float:
+    """Confirmed ``feed_in_markup`` fractions of the bare market price."""
+    return sum(
+        c.value
+        for c in profile.components
+        if c.kind == "feed_in_markup" and c.unit == _FRACTION_UNIT and c.confirmed
+    )
 
 
 def _markup_excl_vat(profile: Profile, vat: float) -> float:
@@ -64,7 +77,7 @@ def _tariff_for(
 ) -> QuarterTariff:
     import_price = (m + _markup_excl_vat(profile, vat) + energy_tax_excl) * (1.0 + vat)
     net = (
-        m
+        m * (1.0 + _markup_fraction(profile))
         + _sum(profile, "feed_in_markup")
         - _sum(profile, "feed_in_fee_per_kwh")
         + _sum(profile, "feed_in_bonus")
@@ -102,8 +115,10 @@ def supplier_quarter_tariffs(
 
     A confirmed ``feed_in_markup`` or ``feed_in_bonus`` whose unit is not
     ``eur_per_kwh`` raises ``ValueError`` (unconfirmed ones are skipped first).
-    This includes the confirmed Zonneplan ``fraction`` bonus of the bundled
-    registry; fraction pricing lives in the comparison simulator.
+    The one exception is a confirmed ``feed_in_markup`` in unit
+    ``fraction_of_supply_tariff``: it adds ``value * m`` (a share of the bare
+    market price, as in the comparison simulator). The ``fraction`` bonus is
+    still refused; its fraction pricing lives in the comparison simulator.
 
     ``starts`` are aware datetimes (UTC); each is converted to ``tz`` to pick
     the profile by local date, so a profile change at local midnight switches

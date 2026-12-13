@@ -133,11 +133,19 @@ def test_confirmed_fraction_bonus_is_refused():
         calc(reg, [0.1], starts)
 
 
-def test_confirmed_fraction_markup_is_refused():
-    starts = day_starts(date(2026, 6, 1))[:1]
-    reg = registry(profile([_unit("feed_in_markup", "fraction_of_supply_tariff")]))
-    with pytest.raises(ValueError, match="fraction_of_supply_tariff"):
-        calc(reg, [0.1], starts)
+def test_confirmed_fraction_markup_scales_the_market_price():
+    starts = day_starts(date(2026, 6, 1))[:2]
+    reg = registry(
+        profile(
+            [
+                {**comp("feed_in_markup", 0.5), "unit": "fraction_of_supply_tariff"},
+                comp("feed_in_markup", 0.01),
+            ]
+        )
+    )
+    t = calc(reg, [0.10, -0.20], starts)
+    assert t[0].net_feed_in == pytest.approx(0.10 * 1.5 + 0.01)
+    assert t[1].net_feed_in == pytest.approx(-0.20 * 1.5 + 0.01)
 
 
 def test_unconfirmed_fraction_components_contribute_nothing():
