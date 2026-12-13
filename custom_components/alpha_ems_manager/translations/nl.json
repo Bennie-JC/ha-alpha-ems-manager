@@ -123,7 +123,10 @@
       "invalid_emergency_targets": "Doelen moeten tussen 0 en 100 % liggen en mogen niet dalen van normaal naar winter, verhoogd, storm en aangekondigde onderbreking.",
       "invalid_outage_selection": "De selectie kon niet worden opgeslagen.",
       "invalid_outage_policy": "De prioriteit of acties zijn niet geldig. P0 kan nooit worden uitgeschakeld.",
-      "invalid_outage_assumption": "Vul een waarde binnen het toegestane bereik in. P90 mag niet korter zijn dan P50."
+      "invalid_outage_assumption": "Vul een waarde binnen het toegestane bereik in. P90 mag niet korter zijn dan P50.",
+      "ev_min_soc_above_target": "Het minimale laadniveau mag niet hoger zijn dan het doel.",
+      "ev_target_soc_above_limit": "Het doelniveau mag niet hoger zijn dan de laadlimiet van de auto.",
+      "ev_consumption_required": "Vul het verbruik in kWh/100 km in als je een afstand invult."
     },
     "step": {
       "init": {
@@ -135,6 +138,7 @@
           "control": "Regeling",
           "economics": "Economie",
           "ev": "EV-laden",
+          "ev_vehicle": "EV-voertuig en laden",
           "energy": "Energiedashboard",
           "emergency": "Noodreserve",
           "outage": "Stroomuitval",
@@ -347,7 +351,7 @@
         "data": {
           "ev_planning_enabled": "EV-laden plannen",
           "ev_charger_entity": "Laderentiteit",
-          "ev_departure_time": "Vertrektijd",
+          "ev_departure_time": "Standaard vertrektijd (gebruikt op weekdagen zonder eigen tijd)",
           "ev_required_energy_kwh": "Benodigde energie",
           "ev_power_min_w": "Minimaal laadvermogen",
           "ev_power_max_w": "Maximaal laadvermogen",
@@ -476,6 +480,48 @@
           "outage_duration_p50_hours": "Typische uitvalduur. Standaard 4 uur.",
           "outage_duration_p90_hours": "Lange uitvalduur, minstens de typische. Standaard 16 uur.",
           "outage_min_dwell_minutes": "Minimale tijd voor het wisselen van modus. Standaard 20 minuten."
+        }
+      },
+      "ev_vehicle": {
+        "title": "EV-voertuig en laden",
+        "description": "Voertuig- en laadparameters. Laadniveaus zijn in %. Vertrektijden per weekdag zijn optioneel.",
+        "data": {
+          "ev_battery_kwh": "Netto accucapaciteit",
+          "ev_min_soc": "Minimaal laadniveau",
+          "ev_target_soc": "Doellaadniveau",
+          "ev_charge_limit": "Laadlimiet van de auto",
+          "ev_charge_efficiency": "Laadrendement",
+          "ev_phases": "Aantal fasen",
+          "ev_departure_mon": "Vertrek maandag",
+          "ev_departure_tue": "Vertrek dinsdag",
+          "ev_departure_wed": "Vertrek woensdag",
+          "ev_departure_thu": "Vertrek donderdag",
+          "ev_departure_fri": "Vertrek vrijdag",
+          "ev_departure_sat": "Vertrek zaterdag",
+          "ev_departure_sun": "Vertrek zondag",
+          "ev_manual_kwh": "Handmatige energiebehoefte",
+          "ev_manual_km": "Handmatige afstandsbehoefte",
+          "ev_kwh_per_100km": "Verbruik",
+          "ev_grid_import_limit_kw": "Netafnamelimiet"
+        },
+        "data_description": {
+          "ev_battery_kwh": "Bruikbare (netto) accucapaciteit van de auto, in kWh.",
+          "ev_min_soc": "Plan de accu nooit onder dit laadniveau, in %.",
+          "ev_target_soc": "Het laadniveau dat bij vertrek bereikt moet zijn, in %.",
+          "ev_charge_limit": "Het maximum waartoe de auto zelf laadt, in %.",
+          "ev_charge_efficiency": "Deel van de energie uit het net dat in de accu terechtkomt, in %.",
+          "ev_phases": "Het aantal fasen waarmee geladen wordt: 1 of 3.",
+          "ev_departure_mon": "Optioneel. Laat leeg om de standaard vertrektijd te gebruiken.",
+          "ev_departure_tue": "Optioneel. Laat leeg om de standaard vertrektijd te gebruiken.",
+          "ev_departure_wed": "Optioneel. Laat leeg om de standaard vertrektijd te gebruiken.",
+          "ev_departure_thu": "Optioneel. Laat leeg om de standaard vertrektijd te gebruiken.",
+          "ev_departure_fri": "Optioneel. Laat leeg om de standaard vertrektijd te gebruiken.",
+          "ev_departure_sat": "Optioneel. Laat leeg om de standaard vertrektijd te gebruiken.",
+          "ev_departure_sun": "Optioneel. Laat leeg om de standaard vertrektijd te gebruiken.",
+          "ev_manual_kwh": "Optioneel. Energie die de auto nodig heeft, alleen gebruikt zonder laadniveausensor.",
+          "ev_manual_km": "Optioneel. Te rijden afstand, alleen gebruikt zonder laadniveausensor. Vereist het verbruik.",
+          "ev_kwh_per_100km": "Optioneel. Het verbruik van de auto, nodig bij een afstand.",
+          "ev_grid_import_limit_kw": "Optioneel. De maximale netafname in kW tijdens het laden."
         }
       }
     }
