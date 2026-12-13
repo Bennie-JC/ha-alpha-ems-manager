@@ -291,12 +291,12 @@ async def test_fallback_then_recovery_is_recorded() -> None:
 
 
 async def test_both_down_flags_all_sources_down_once() -> None:
-    store = FakeStore((TODAY,))
+    store = FakeStore()
     client = FakeClient({"nordpool": None, "energy-charts": None})
     service = svc.PriceService(store, client)
     status = await service.async_refresh(_local(13))
     assert status.all_sources_down
-    assert TOMORROW not in store.days
+    assert not store.days
     assert all(h.last_failure_reason for h in service.source_health)
     await service.async_refresh(_local(13, 20))
     assert [e.kind for e in service.fallback_history] == ["all_down"]
@@ -325,3 +325,14 @@ async def test_history_is_bounded_and_holds_no_secrets() -> None:
     dump = repr(service.fallback_history) + repr(service.source_health)
     assert TOKEN not in dump
     assert "http" not in dump
+
+
+async def test_unpublished_tomorrow_is_not_all_sources_down() -> None:
+    store = FakeStore((TODAY,))
+    client = FakeClient({"nordpool": None, "energy-charts": None})
+    service = svc.PriceService(store, client)
+    status = await service.async_refresh(_local(11))
+    assert status.failures == 1  # tomorrow still counts as a failed refresh
+    assert not status.all_sources_down
+    assert service.fallback_history == ()
+    assert service.source_health[0].consecutive_failures == 1

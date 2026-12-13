@@ -429,7 +429,8 @@ class PriceService:
             self._record_attempts(selection.attempts, now)
             if selection.day is not None:
                 self._record_selected(selection.day.source, now)
-            elif self._record_none(selection.attempts, now):
+            # Only today's day is needed now; tomorrow is often not published yet.
+            elif day == today and self._record_none(selection.attempts, now):
                 all_down = True
             attempts = tuple(
                 (a.source, a.ok, self._clean(a.reason) if a.reason else None)
