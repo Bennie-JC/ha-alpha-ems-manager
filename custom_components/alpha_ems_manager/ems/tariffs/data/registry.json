@@ -150,11 +150,9 @@
           "unit": "eur_per_kwh",
           "incl_vat": true,
           "condition": null,
-          "confirmed": true,
-          "note": "Source quote: 'plus een inkoopvergoeding van €0,0180 per kWh voor stroom' (valid per 1 september 2026). The page does not state VAT for this figure; incl_vat=true is the nearest schema value. Retrieved 2026-12-13. An earlier evidence review of issue 500 reported 0.0248 EUR/kWh for this contract; the official page shows 0.0180, which is used.",
-          "status": "confirmed",
-          "source_url": "https://tibber.com/nl/energiecontract",
-          "source_date": "2026-12-13"
+          "confirmed": false,
+          "note": "Unconfirmed pending an evidence-reviewer pass (not yet run). Candidate evidence, retrieved 2026-12-13: Source quote: 'plus een inkoopvergoeding van €0,0180 per kWh voor stroom' (valid per 1 september 2026). The page does not state VAT for this figure; incl_vat=true is the nearest schema value. Retrieved 2026-12-13. An earlier evidence review of issue 500 reported 0.0248 EUR/kWh for this contract; the official page shows 0.0180, which is used.",
+          "status": "assumed"
         },
         {
           "kind": "fixed_monthly",
@@ -162,11 +160,9 @@
           "unit": "eur",
           "incl_vat": true,
           "condition": null,
-          "confirmed": true,
-          "note": "Source quote: 'Per 1 september 2026 zijn je enige vaste kosten bij Tibber €6,99 per maand voor stroom'. VAT not stated; incl_vat=true is the nearest schema value. Retrieved 2026-12-13.",
-          "status": "confirmed",
-          "source_url": "https://tibber.com/nl/energiecontract",
-          "source_date": "2026-12-13"
+          "confirmed": false,
+          "note": "Unconfirmed pending an evidence-reviewer pass (not yet run). Candidate evidence, retrieved 2026-12-13: Source quote: 'Per 1 september 2026 zijn je enige vaste kosten bij Tibber €6,99 per maand voor stroom'. VAT not stated; incl_vat=true is the nearest schema value. Retrieved 2026-12-13.",
+          "status": "assumed"
         },
         {
           "kind": "feed_in_fee_per_kwh",
@@ -174,11 +170,9 @@
           "unit": "eur_per_kwh",
           "incl_vat": true,
           "condition": null,
-          "confirmed": true,
-          "status": "confirmed",
-          "source_url": "https://tibber.com/nl/energiecontract",
-          "source_date": "2026-12-13",
-          "note": "Source quote: 'minus de verkoopvergoeding van €0,0180 per kWh incl. btw'. Applies to the 2026 contract; the 2027 profile records that this fee lapses. Retrieved 2026-12-13."
+          "confirmed": false,
+          "status": "assumed",
+          "note": "Unconfirmed pending an evidence-reviewer pass (not yet run). Candidate evidence, retrieved 2026-12-13: Source quote: 'minus de verkoopvergoeding van €0,0180 per kWh incl. btw'. Applies to the 2026 contract; the 2027 profile records that this fee lapses. Retrieved 2026-12-13."
         }
       ]
     },
@@ -245,11 +239,9 @@
           "unit": "eur",
           "incl_vat": true,
           "condition": null,
-          "confirmed": true,
-          "note": "Source quote: 'Bij ANWB Energie bedragen de vaste leveringskosten voor stroom €8,50 ... per aansluiting per maand'. The page carries no date and no VAT statement; incl_vat=true is the nearest schema value. Retrieved 2026-12-13.",
-          "status": "confirmed",
-          "source_url": "https://www.anwb.nl/energie/vaste-leveringskosten-energie",
-          "source_date": "2026-12-13"
+          "confirmed": false,
+          "note": "Unconfirmed pending an evidence-reviewer pass (not yet run). Candidate evidence, retrieved 2026-12-13: Source quote: 'Bij ANWB Energie bedragen de vaste leveringskosten voor stroom €8,50 ... per aansluiting per maand'. The page carries no date and no VAT statement; incl_vat=true is the nearest schema value. Retrieved 2026-12-13.",
+          "status": "assumed"
         },
         {
           "kind": "purchase_markup",
@@ -257,11 +249,9 @@
           "unit": "eur_per_kwh",
           "incl_vat": true,
           "condition": null,
-          "confirmed": true,
-          "note": "Source quote: 'betaal je over elke kilowattuur altijd de inkoopkosten (€0,018*)'; the asterisk lowers it per 2027-01-01 (see the 2027 profile). The page does not state VAT; incl_vat=true is the nearest schema value. Retrieved 2026-12-13.",
-          "status": "confirmed",
-          "source_url": "https://www.anwb.nl/energie/wat-kost-1-kwh",
-          "source_date": "2026-12-13"
+          "confirmed": false,
+          "note": "Unconfirmed pending an evidence-reviewer pass (not yet run). Candidate evidence, retrieved 2026-12-13: Source quote: 'betaal je over elke kilowattuur altijd de inkoopkosten (€0,018*)'; the asterisk lowers it per 2027-01-01 (see the 2027 profile). The page does not state VAT; incl_vat=true is the nearest schema value. Retrieved 2026-12-13.",
+          "status": "assumed"
         }
       ]
     },
@@ -319,11 +309,9 @@
           "unit": "eur_per_kwh",
           "incl_vat": true,
           "condition": null,
-          "confirmed": true,
-          "note": "Source quote: 'Je betaalt slechts 2,1 cent per kWh en 7,9 cent per m³ (incl. btw) aan inkoopvergoeding'. Retrieved 2026-12-13.",
-          "status": "confirmed",
-          "source_url": "https://www.nextenergy.nl/dynamische-energie",
-          "source_date": "2026-12-13"
+          "confirmed": false,
+          "note": "Unconfirmed pending an evidence-reviewer pass (not yet run). Candidate evidence, retrieved 2026-12-13: Source quote: 'Je betaalt slechts 2,1 cent per kWh en 7,9 cent per m³ (incl. btw) aan inkoopvergoeding'. Retrieved 2026-12-13.",
+          "status": "assumed"
         },
         {
           "kind": "fixed_monthly",
@@ -331,11 +319,9 @@
           "unit": "eur",
           "incl_vat": true,
           "condition": null,
-          "confirmed": true,
-          "note": "Source quote: '€ 5,99 vaste kosten per aansluiting' (2026). The period is not in that sentence; https://www.nextenergy.nl/2027 defines fixed delivery costs as 'het vaste bedrag per maand', so per month. VAT not stated for this figure; incl_vat=true is the nearest schema value. Retrieved 2026-12-13.",
-          "status": "confirmed",
-          "source_url": "https://www.nextenergy.nl/dynamische-energie",
-          "source_date": "2026-12-13"
+          "confirmed": false,
+          "note": "Unconfirmed pending an evidence-reviewer pass (not yet run). Candidate evidence, retrieved 2026-12-13: Source quote: '€ 5,99 vaste kosten per aansluiting' (2026). The period is not in that sentence; https://www.nextenergy.nl/2027 defines fixed delivery costs as 'het vaste bedrag per maand', so per month. VAT not stated for this figure; incl_vat=true is the nearest schema value. Retrieved 2026-12-13. The 2026 sentence gives no period; per month is inferred, so it must stay unconfirmed.",
+          "status": "assumed"
         }
       ]
     },
