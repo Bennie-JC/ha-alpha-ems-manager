@@ -1043,6 +1043,9 @@
           "unknown_fallback": "Unknown fallback"
         }
       },
+      "battery_efficiency": {
+        "name": "Battery efficiency"
+      },
       "system_status": {
         "name": "System status",
         "state": {
