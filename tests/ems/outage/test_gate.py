@@ -70,7 +70,7 @@ def test_allowed_action_is_approved():
 
 
 def test_other_held_device_does_not_block():
-    state = _state(user_held_devices=frozenset({"switch.other"}))
+    state = _state(user_held_devices=frozenset({"switch.test_other"}))
     assert ActuationGate().authorize(_action(), state).allowed is True
 
 

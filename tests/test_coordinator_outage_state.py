@@ -94,8 +94,10 @@ def test_a_failure_is_swallowed_and_logged(caplog) -> None:
 
 def test_work_mode_text_source_is_bad_on_a_backup_value() -> None:
     states = _States()
-    publisher = OutagePublisher({CONF_OUTAGE_DETECT_INVERTER_WORK_MODE: "sensor.mode"})
-    states.set("sensor.mode", "backup", T0)
+    publisher = OutagePublisher(
+        {CONF_OUTAGE_DETECT_INVERTER_WORK_MODE: "sensor.test_mode"}
+    )
+    states.set("sensor.test_mode", "backup", T0)
     assert publisher.update(states, T0)["sources"] == {"work_mode": "bad"}
-    states.set("sensor.mode", "unavailable", T0)
+    states.set("sensor.test_mode", "unavailable", T0)
     assert publisher.update(states, T0)["sources"] == {"work_mode": "unknown"}
