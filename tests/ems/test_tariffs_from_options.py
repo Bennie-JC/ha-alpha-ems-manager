@@ -374,6 +374,12 @@ def test_empty_date_never_returns_bare_market_prices():
     assert imp[0] != exp[0]
 
 
+def test_warn_from_date_constant_is_gone():
+    from custom_components.alpha_ems_manager.ems.tariffs import from_options
+
+    assert not hasattr(from_options, "TARIFF_RULES_WARN_FROM")
+
+
 def test_automatic_tax_beyond_table_does_not_raise():
     from custom_components.alpha_ems_manager.ems.tariffs.from_options import tax_at
 

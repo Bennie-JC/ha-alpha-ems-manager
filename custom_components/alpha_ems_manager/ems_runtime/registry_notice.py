@@ -258,3 +258,53 @@ def sync_registry_issue(coord: Any) -> None:
     else:
         ir.async_delete_issue(hass, DOMAIN, ISSUE_ID)
     last[entry_id] = needs
+
+
+PRICE_SUPPLIER_ISSUE_ID = "price_supplier_unresolved"
+_LAST_PRICE_KEY = f"{DOMAIN}_price_supplier_issue_state"
+
+
+def sync_price_supplier_issue(coord: Any) -> None:
+    """Raise ``price_supplier_unresolved`` for an unresolvable configured supplier.
+
+    One issue per state change, keyed per entry. Only the reason
+    ``supplier_unresolved`` raises it: no supplier is a deliberate opt-out and
+    stays a sensor attribute. Created and deleted through the issue registry only.
+    """
+    from ..sensor_provider import REASON_SUPPLIER_UNRESOLVED, price_unavailable_reason
+
+    hass = getattr(coord, "hass", None)
+    entry_id = getattr(getattr(coord, "entry", None), "entry_id", None)
+    cfg = getattr(coord, "config", None)
+    if hass is None or entry_id is None or cfg is None:
+        return
+    data = getattr(hass, "data", None)
+    if not isinstance(data, dict):
+        return
+    wanted = price_unavailable_reason(coord) == REASON_SUPPLIER_UNRESOLVED
+    last: dict[str, bool] = data.setdefault(_LAST_PRICE_KEY, {})
+    if last.get(entry_id, False) == wanted:
+        return
+    if wanted:
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            f"{PRICE_SUPPLIER_ISSUE_ID}_{entry_id}",
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=PRICE_SUPPLIER_ISSUE_ID,
+            translation_placeholders={
+                "supplier": f"{cfg.supplier_id} / {getattr(cfg, 'contract_id', '')}"
+            },
+        )
+    else:
+        ir.async_delete_issue(hass, DOMAIN, f"{PRICE_SUPPLIER_ISSUE_ID}_{entry_id}")
+    last[entry_id] = wanted
+
+
+def clear_price_supplier_issue(hass: Any, entry_id: str) -> None:
+    """Delete the price supplier issue of an entry and forget its state (unload)."""
+    ir.async_delete_issue(hass, DOMAIN, f"{PRICE_SUPPLIER_ISSUE_ID}_{entry_id}")
+    data = getattr(hass, "data", None)
+    if isinstance(data, dict):
+        data.get(_LAST_PRICE_KEY, {}).pop(entry_id, None)

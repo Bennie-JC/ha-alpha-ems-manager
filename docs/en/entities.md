@@ -2,9 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **48 sensors, one binary sensor, one select and one switch** — 51 in total, plus up to three optional expectation sensors and the COP forecast error trend sensor (airco planning only).
+**In one sentence:** Alpha EMS creates **49 sensors, one binary sensor, one select and one switch** — 52 in total, plus up to three optional expectation sensors and the COP forecast error trend sensor (airco planning only).
 
-<!-- entity-count: 51 -->
+<!-- entity-count: 52 -->
 
 ## Why this matters
 
@@ -450,13 +450,17 @@ The all-in price of the current quarter hour, in your Home Assistant currency pe
 `values` — one value per quarter from the current one). The import price also has
 `market_eur_kwh`. While the state is `unknown`, `unavailable_reason` holds a code and
 `unavailable_reason_text` a plain-language sentence (both `null` while the price is
-known). Price codes: `no_price_store` (own price source off), `no_price_data` (no prices
+known). Price codes: `own_price_source_off` (own price source off), `no_supplier` (no supplier
+configured: a deliberate opt-out, attribute only), `supplier_unresolved` (a configured
+supplier and contract cannot be resolved; the sensors stay unknown and never show a market
+price), `no_price_data` (no prices
 stored yet), `no_tariff_rules` (statutory tariff rules not confirmed for today) and
 `price_calculation_failed` (the tariff options could not be applied; logged once). The
 code set also reserves `no_plan_yet`, `no_pv` and `no_reserve_projection` for other
 sensors. While the tariff rules are unconfirmed, Home Assistant also shows the repair
 issue "Tariff rules are not confirmed"; it clears once the rules are confirmed or you set
-the tariff rules date in the economics options.
+the tariff rules date in the economics options. For `supplier_unresolved` only, the repair
+issue "Price supplier cannot be resolved" is raised; it clears once the supplier resolves.
 
 They are not recorded in the history. **Using them as an Energy dashboard price entity is
 unverified.** Do not rely on it.
@@ -512,13 +516,14 @@ and it is off after a restart (the state is kept in memory only).
 
 ## Insight sensors
 
-Twelve sensors that explain what the EMS planner intends and what it earned. They read the
+Thirteen sensors that explain what the EMS planner intends and what it earned. They read the
 latest insight snapshot and are `unknown` until one exists; an unknown value is never `0`.
 
 | Sensor | Entity | Unit | Notes |
 |---|---|---|---|
 | Next action | `sensor.alpha_ems_next_action` | — | `charge`, `discharge`, `hold`, `curtail` |
 | Decision reason | `sensor.alpha_ems_decision_reason` | — | reason key; attributes `binding` and the explanation parameters |
+| Decision explanation | `sensor.alpha_ems_decision_explanation` | — | one sentence (NL or EN, per the Home Assistant language, at most 255 characters) on what the plan does now, with the estimated euro benefit versus leaving the battery idle; shows no euro amount on unconfirmed tariffs. Attributes: `action`, `benefit_eur`, `alternative`, `estimate`, `tariffs_confirmed`, `reasons`, `chosen_cost_eur`, `alternative_cost_eur`, `text_en`, `text_nl` |
 | Plan horizon | `sensor.alpha_ems_plan_horizon` | h | length of the current plan |
 | Plan net cost | `sensor.alpha_ems_plan_net_cost` | EUR | forecast over a moving horizon, no state class |
 | Solve time | `sensor.alpha_ems_solve_time` | ms | measurement |

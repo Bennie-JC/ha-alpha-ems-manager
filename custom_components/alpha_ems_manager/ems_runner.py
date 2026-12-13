@@ -119,6 +119,7 @@ from .ems.insight.accounting import (
     step_flow_from_dict,
     step_flow_to_dict,
 )
+from .ems.insight.decision_text import explain_decision
 from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metrics
 from .ems.insight.plan_execution import PlanExecutionTrace
 from .ems.insight.snapshot import build_snapshot
@@ -158,7 +159,7 @@ from .ems.planner.fallback import (
 )
 from .ems.planner.loop import PlannerLoop, PlannerOutcome
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
-from .ems.tariffs.assessment import assess_tariffs
+from .ems.tariffs.assessment import TariffAssessment, assess_tariffs
 from .ems.tariffs.from_options import (
     TariffOptions,
     energy_tax_unset,
@@ -1813,6 +1814,9 @@ class NetReturnAccumulator:
         )
 
 
+#: Decision reason of a selector refusal on unconfirmed tariffs.
+BLOCKED_UNCONFIRMED_TARIFFS = "blocked_unconfirmed_tariffs"
+
 #: Internal selector / runner reasons -> published ``NG_FALLBACK_REASON_OPTIONS``.
 _FALLBACK_REASON_MAP = {
     "steering_own": "steering_own",
@@ -2034,6 +2038,9 @@ class ShadowRunner:
     price_fill: dict[str, Any] | None = None
     #: Input ages and modelled quarters of the last run, read by ``LiveSelector``.
     input_guard: InputGuard | None = None
+    #: Tariff assessment of the last run (read from the snapshot, never
+    #: recomputed); ``None`` until a run happened, which the selector refuses.
+    tariff_assessment: TariffAssessment | None = None
     #: Where the shadow count of non-steerable quarters is read from (the live
     #: selector); ``None`` leaves it out of the diagnostics.
     non_steerable_source: Any = None
@@ -2099,11 +2106,13 @@ class ShadowRunner:
         sync_weather_issue(coordinator)
         from .ems_runtime.registry_notice import (
             async_prime_registry,
+            sync_price_supplier_issue,
             sync_registry_issue,
         )
 
         await async_prime_registry(coordinator.hass)
         sync_registry_issue(coordinator)
+        sync_price_supplier_issue(coordinator)
         source = sources.get("load")
         if source != self.load_source:
             _LOGGER.info("EMS shadow load series source: %s", source)
@@ -2119,6 +2128,16 @@ class ShadowRunner:
             "source": PRICE_SOURCE_LOCAL if filled else PRICE_SOURCE_SUPPLIER,
         }
         self.input_guard = input_guard(snapshot)
+        self.tariff_assessment = TariffAssessment(
+            getattr(snapshot, "tariffs_confirmed", False),
+            tuple(getattr(snapshot, "tariff_reasons", ())),
+        )
+        from .ems_runtime.tariff_notice import sync_tariff_issue
+
+        try:
+            sync_tariff_issue(coordinator, self.tariff_assessment)
+        except Exception:  # a notice must never stop the planning run
+            _LOGGER.debug("tariff notice failed", exc_info=True)
         result = build_problem_inputs(snapshot)
         self.last_reason = result.reason
         if result.reason != OK or result.inputs is None:
@@ -2280,8 +2299,35 @@ class ShadowRunner:
                 start_advice=_start_advice(coordinator, problem.import_price),
                 **self.net_return.snapshot_fields(),
             )
+            self._set_decision_explanation(coordinator, inputs, outcome)
         except Exception:
             _LOGGER.debug("Insight snapshot failed", exc_info=True)
+
+    def _set_decision_explanation(
+        self, coordinator: Any, inputs: Any, outcome: Any
+    ) -> None:
+        """Set ``coordinator.decision_explanation`` for ``ng_decision_explanation``.
+
+        Uses the stored tariff assessment; without one the tariffs count as
+        unconfirmed, so no euro figure is ever shown by default.
+        """
+        problem = inputs.problem
+        snapshot = coordinator.insight
+        action = None if snapshot is None else snapshot.next_action
+        if action is None or not outcome.plan.steps:
+            return
+        assessment = self.tariff_assessment or TariffAssessment(False)
+        segments = problem.battery.discharge_segments(problem.step_h)
+        eta = segments[0].eta_discharge if segments else 1.0
+        coordinator.decision_explanation = explain_decision(
+            action,
+            outcome.plan.steps[0],
+            assessment,
+            soc0_kwh=problem.soc0_kwh,
+            import_price=problem.import_price[0],
+            export_price=problem.export_price[0],
+            wear_eur_per_ac_kwh=problem.battery.wear_eur_per_dc_kwh / eta,
+        )
 
     def _net_totals(
         self,
@@ -3096,6 +3142,10 @@ class LiveSelector:
         #: Read-only for the publish site: True while the chosen strategy is
         #: ``alphaess_own``, when no new plan or target may be admitted.
         self.own_mode_active: bool = False
+        #: Set while the last ``select`` refused on unconfirmed tariffs, with the
+        #: names (reason codes, no amounts) of the missing items.
+        self.blocked_reason: str | None = None
+        self.blocked_missing: tuple[str, ...] = ()
         #: Charge rows of the last ``select`` left out of the steered target
         #: because their quarter is priced by the local forecast.
         self.skipped_modelled_quarters: int = 0
@@ -3211,6 +3261,7 @@ class LiveSelector:
         revision: Any = None,
         allow_grid_charging: bool = True,
         guard: InputGuard | None = None,
+        tariffs: TariffAssessment | None = None,
     ) -> tuple[dict[str, Any], ...]:
         """Run ``_select`` and log one INFO line when the chosen source changed."""
         try:
@@ -3223,6 +3274,7 @@ class LiveSelector:
                 revision,
                 allow_grid_charging,
                 guard,
+                tariffs,
             )
         finally:
             self._log_source_change()
@@ -3253,12 +3305,17 @@ class LiveSelector:
         revision: Any = None,
         allow_grid_charging: bool = True,
         guard: InputGuard | None = None,
+        tariffs: TariffAssessment | None = None,
     ) -> tuple[dict[str, Any], ...]:
         """Return the targets to publish; none, in own mode, on any doubt.
 
-        When the LP cannot steer, the native AlphaESS mode runs.
+        When the LP cannot steer, the native AlphaESS mode runs. ``tariffs`` is
+        the runner's stored assessment, never recomputed here; ``None`` (no
+        assessment yet) counts as unconfirmed and refuses every target.
         """
         self.source, self.reason, self.chosen = SOURCE_OWN, None, SOURCE_OWN
+        self.blocked_reason = None
+        self.blocked_missing = ()
         self.own_mode_active = False
         self.skipped_modelled_quarters = 0
         self.commanded_battery_kw = None
@@ -3283,6 +3340,14 @@ class LiveSelector:
             stale = stale_input_reason(guard, now)
             if stale is not None:
                 self._own_mode(stale)
+                return ()
+            if tariffs is None or not tariffs.confirmed:
+                # Second, independent safeguard next to the LP block: never
+                # publish a grid-charge or export target on unconfirmed tariffs,
+                # whatever the plan holds. Checked before any row is built.
+                self.blocked_reason = BLOCKED_UNCONFIRMED_TARIFFS
+                self.blocked_missing = () if tariffs is None else tariffs.reasons
+                self._own_mode(BLOCKED_UNCONFIRMED_TARIFFS)
                 return ()
             simultaneous = simultaneous_battery_reason(outcome.plan)
             if simultaneous is not None:
