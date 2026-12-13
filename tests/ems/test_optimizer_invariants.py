@@ -361,3 +361,22 @@ def test_lp_optimum_benefit_versus_restricted_alternative_is_non_negative(
     assert r.benefit_eur is not None
     assert r.benefit_eur >= 0.0
     assert r.alternative == "idle"
+
+
+def test_netting_haircut_plans_no_grid_charge_then_export_cycle() -> None:
+    n = 32
+    imp = [0.2] * n
+    p = Problem(
+        steps=n,
+        step_h=syn.STEP_H,
+        import_price=imp,
+        export_price=[i - 0.0001 for i in imp],
+        load_kwh=[0.2] * n,
+        pv_kwh=[0.0] * n,
+        battery=BatterySpec(wear_eur_per_dc_kwh=0.0),
+        inverter=INV,
+        soc0_kwh=5.0,
+    )
+    s = build_and_solve(p)
+    assert s.status == "Optimal"
+    assert float(np.sum(s.export_kwh)) < 1e-6

@@ -556,3 +556,22 @@ def test_resolve_coordinator_efficiency_sources():
         SimpleNamespace(config=cfg, learned_battery=None)
     )
     assert (none.source, none.value_pct) == ("default", 90.0)
+
+
+def test_netting_tariff_exports_sit_one_haircut_below_imports():
+    market = tuple(0.1 + 0.01 * (i % 7) for i in range(400))
+    on = b.build_problem_inputs(
+        _snap(market_prices=market, tariff=TariffRules(energy_tax=0.1, netting=True))
+    ).inputs.problem
+    for i, e in zip(on.import_price, on.export_price, strict=True):
+        assert e == pytest.approx(i - b.NETTING_EXPORT_HAIRCUT_EUR_KWH)
+
+
+def test_non_netting_prices_are_not_haircut():
+    market = tuple(0.1 + 0.01 * (i % 7) for i in range(400))
+    snap = _snap(market_prices=market, tariff=TariffRules(energy_tax=0.1))
+    p = b.build_problem_inputs(snap).inputs.problem
+    imports, exports = b.quarter_prices(market, snap.tariff)
+    off = (NOW - T0) // timedelta(minutes=15)
+    exports, _ = b.clamp_exports(imports, exports)
+    assert list(p.export_price) == exports[off : off + len(p.export_price)]
