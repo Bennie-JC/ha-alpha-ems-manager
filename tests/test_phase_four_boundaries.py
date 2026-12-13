@@ -228,7 +228,8 @@ def test_the_control_layer_does_not_publish_through_the_public_interface() -> No
 def test_only_two_named_modules_call_a_service() -> None:
     """Eight modules may call a service, and this is the whole list.
 
-    The list is alphaess_adapter, solcast_source, easee_write, ev_adapter (generic EV charger, four gates), boiler_write,
+    The list is alphaess_adapter, solcast_source, easee_write, ev_adapter
+    (generic EV charger, four gates), boiler_write,
     airco_write (gated, default off), outage_write (acts only on gate-approved
     outage actions) and weather_source (reads forecasts only).
     Widened from one deliberately in Phase 5, for a boundary that only ever
