@@ -242,6 +242,7 @@ from .sensor_provider import (
     household_load_today,
     reserve_view,
     unavailable_reason,
+    unconfirmed_components,
 )
 from .steering_status import (
     STATE_OPTIONS as STEERING_STATE_OPTIONS,
@@ -1453,6 +1454,9 @@ def _with_reason(
         reason = unavailable_reason(coordinator, key)
     attrs["unavailable_reason"] = reason["code"] if reason else None
     attrs["unavailable_reason_text"] = reason["text"] if reason else None
+    open_kinds = unconfirmed_components(coordinator)
+    attrs["uncertain"] = bool(open_kinds)
+    attrs["uncertain_components"] = list(open_kinds)
     return attrs
 
 

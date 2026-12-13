@@ -209,6 +209,25 @@ def price_unavailable_reason(coordinator: Any) -> str | None:
     return REASON_NO_PRICE_DATA
 
 
+def unconfirmed_components(coordinator: Any) -> tuple[str, ...]:
+    """Kinds of the supplier components still unconfirmed; empty without any.
+
+    A component the user confirmed or gave an amount counts as settled. Never
+    raises and never carries an amount.
+    """
+    cfg = getattr(coordinator, "config", None)
+    if not (getattr(cfg, "supplier_id", "") or ""):
+        return ()
+    from .ems.tariffs.terms import unconfirmed_kinds
+    from .ems_runtime.registry_notice import resolve_supplier
+
+    try:
+        resolution = resolve_supplier(cfg)
+        return unconfirmed_kinds(resolution.profile if resolution else None)
+    except Exception:
+        return ()
+
+
 def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
     """Explain why sensor ``key`` is unknown; None for an unexplained key.
 

@@ -428,3 +428,69 @@ def test_a_valued_price_has_no_reason(monkeypatch):
     coord = make_coordinator(config=config)
     assert state_of("import_price", coord) is not None
     assert attrs_of("import_price", coord)["unavailable_reason"] is None
+
+
+# --- uncertain attribute (#1299) -------------------------------------------
+
+
+def _supplier_config(**terms):
+    return SimpleNamespace(
+        supplier_id="frank-energie", contract_id="dynamic", user_terms=terms
+    )
+
+
+@pytest.fixture
+def real_resolver(monkeypatch):
+    from custom_components.alpha_ems_manager.ems.tariffs.registry import load_bundled
+    from custom_components.alpha_ems_manager.ems_runtime import registry_notice
+
+    monkeypatch.setattr(registry_notice, "_registry", load_bundled)
+    monkeypatch.setattr(
+        registry_notice.dt_util, "now", lambda: datetime(2026, 6, 1, tzinfo=UTC)
+    )
+
+
+def test_price_sensors_are_certain_without_a_supplier():
+    for key in ("import_price", "export_price"):
+        attrs = attrs_of(key, make_coordinator())
+        assert attrs["uncertain"] is False
+        assert attrs["uncertain_components"] == []
+
+
+def test_price_sensors_are_uncertain_while_a_component_is_unconfirmed(real_resolver):
+    from custom_components.alpha_ems_manager.ems.tariffs.registry import (
+        load_bundled,
+        profile_at,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import (
+        UserTerms,
+        resolve,
+        unconfirmed_kinds,
+    )
+
+    reg = load_bundled()
+    profile = profile_at(reg, "frank-energie", "dynamic", date(2026, 6, 1))
+    version = profile.version
+    open_kinds = unconfirmed_kinds(
+        resolve(
+            reg,
+            UserTerms(confirmed_profile_version=version),
+            "frank-energie",
+            "dynamic",
+            date(2026, 6, 1),
+        ).profile
+    )
+    assert open_kinds
+    cfg = _supplier_config(confirmed_profile_version=version)
+    for key in ("import_price", "export_price"):
+        attrs = attrs_of(key, make_coordinator(config=cfg))
+        assert attrs["uncertain"] is True
+        assert attrs["uncertain_components"] == list(open_kinds)
+
+    # Confirming every open component (no amounts) clears the flag.
+    cfg = _supplier_config(
+        confirmed_profile_version=version, confirmed_components=list(open_kinds)
+    )
+    attrs = attrs_of("import_price", make_coordinator(config=cfg))
+    assert attrs["uncertain"] is False
+    assert attrs["uncertain_components"] == []
