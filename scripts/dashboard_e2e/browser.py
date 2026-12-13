@@ -21,30 +21,18 @@ SETTLE_TIMEOUT_MS = 30_000
 COLLECT_JS = """(pattern) => {
   const re = new RegExp(pattern, 'i');
   const cards = [], texts = [];
-  const walk = (root) => {
-    for (const el of root.querySelectorAll('*')) {
-      if (el.localName === 'hui-error-card') {
-        cards.push((el.shadowRoot ? el.shadowRoot.textContent : el.textContent)
-          .trim().slice(0, 300));
-      }
-      if (el.shadowRoot) walk(el.shadowRoot);
+  const walk = (node) => {
+    if (node.nodeType === 3) {
+      if (re.test(node.textContent)) texts.push(node.textContent.trim().slice(0, 200));
+      return;
     }
-    for (const node of root.childNodes) {
-      if (node.nodeType === 3 && re.test(node.textContent)) {
-        texts.push(node.textContent.trim().slice(0, 200));
-      }
+    if (node.localName === 'hui-error-card') {
+      cards.push((node.shadowRoot || node).textContent.trim().slice(0, 300));
     }
+    if (node.shadowRoot) walk(node.shadowRoot);
+    for (const child of node.childNodes) walk(child);
   };
-  const visit = (root) => {
-    walk(root);
-    for (const el of root.querySelectorAll('*')) {
-      if (el.shadowRoot) { for (const n of el.shadowRoot.querySelectorAll('*'))
-        for (const c of n.childNodes)
-          if (c.nodeType === 3 && re.test(c.textContent))
-            texts.push(c.textContent.trim().slice(0, 200)); }
-    }
-  };
-  visit(document);
+  walk(document);
   return {cards, texts};
 }"""
 

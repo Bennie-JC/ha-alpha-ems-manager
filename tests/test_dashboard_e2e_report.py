@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -110,3 +112,32 @@ def test_broken_card_is_added_to_first_view() -> None:
 
 def test_view_paths_fall_back_to_index() -> None:
     assert lovelace.view_paths({"views": [{"path": "a"}, {}]}) == ["a", "1"]
+
+
+_FAKE_DOM = """
+const T = (t) => ({nodeType: 3, textContent: t});
+const E = (name, kids = [], shadow = null) =>
+  ({nodeType: 1, localName: name, childNodes: kids, shadowRoot: shadow,
+    get textContent() { return kids.map((k) => k.textContent).join(''); }});
+const R = (kids) => ({nodeType: 11, childNodes: kids,
+  get textContent() { return kids.map((k) => k.textContent).join(''); }});
+// text deep in light DOM, inside a nested shadow root, plus an error card
+const doc = R([E('div', [E('span', [T('Entity not available')])]),
+  E('hui-card', [], R([E('hui-warning', [E('p', [T('Entity not FOUND: x')])]),
+    E('hui-error-card', [], R([T('Custom element missing')]))])),
+  E('p', [T('all fine')])]);
+const document = doc;
+const found = (%s)('entity not available|entity not found');
+console.log(JSON.stringify(found));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_collect_js_finds_nested_texts_and_cards_once() -> None:
+    script = _FAKE_DOM % browser.COLLECT_JS
+    out = subprocess.run(
+        ["node", "-e", script], capture_output=True, text=True, check=True, timeout=60
+    )
+    found = json.loads(out.stdout)
+    assert found["cards"] == ["Custom element missing"]
+    assert found["texts"] == ["Entity not available", "Entity not FOUND: x"]
