@@ -57,6 +57,26 @@ from .scenarios_adapter import BETA61_MINOR_VERSION, scenario_for, wizard_profil
 # Steering tests are about the plan, not the tariff safeguard (lesson 78157751).
 pytestmark = pytest.mark.usefixtures("confirmed_tariffs")
 
+
+@pytest.fixture(autouse=True)
+def _confirmed_health_terms(monkeypatch):
+    """Report the synthetic tariffs as confirmed in the health inputs too.
+
+    The ``confirmed_tariffs`` fixture confirms what the runner derives; the health
+    check reads the bundled registry, whose profile stays unconfirmed (#1206). The
+    problem it raises is covered by ``tests/test_tariff_notice.py``; this matrix is
+    about the install types, not the tariff safeguard.
+    """
+    from custom_components.alpha_ems_manager.ems_runtime import health_collect
+
+    original = health_collect.registry_health
+    monkeypatch.setattr(
+        health_collect,
+        "registry_health",
+        lambda *a, **k: {**original(*a, **k), "uncertain": ()},
+    )
+
+
 #: Entity-selection keys that exist only for one kind of hardware.
 _HARDWARE_KEYS = {
     "battery": {CONF_BATTERY_SOC_ENTITY, CONF_BATTERY_POWER_ENTITY},
