@@ -243,7 +243,12 @@ async def _assert_intact(
     assert set(expected) <= set(stored)
     for key, value in MINOR2_NEW_OPTIONS.items():
         assert entry.options[key] == value
-    assert set(entry.options) - set(expected) == set(MINOR2_NEW_OPTIONS)
+    # The 2.5 -> 2.6 step also records its backup marker (never an EV key).
+    backup = entry.options["migration_backup"]
+    assert backup["source_minor_version"] <= 5
+    assert set(entry.options) - set(expected) == set(MINOR2_NEW_OPTIONS) | {
+        "migration_backup"
+    }
 
     # No beta.58 entity is gone or renamed (later entities may be added).
     ids = _entity_ids(hass, entry)

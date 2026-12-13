@@ -299,6 +299,15 @@ from .test_beta36_lifecycle import (  # noqa: E402
 STEERING_LEGACY_DP = "legacy_dp"
 
 
+@pytest.fixture(autouse=True)
+def _no_forecast_error_guard(monkeypatch):
+    """These tests are about the plan after a takeover, not the load guard."""
+    monkeypatch.setattr(
+        "custom_components.alpha_ems_manager.dispatch.CHARGE_LOAD_ABOVE_FORECAST_KW",
+        float("inf"),
+    )
+
+
 @pytest.fixture
 def live_surface(hass, control_surface) -> LiveSurface:
     return LiveSurface(hass)

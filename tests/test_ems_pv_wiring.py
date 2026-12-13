@@ -21,6 +21,7 @@ from custom_components.alpha_ems_manager.ems.forecast.pv import (
 from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
 from custom_components.alpha_ems_manager.pv_forecast import PvForecast
 from custom_components.alpha_ems_manager.quarter import QuarterResult
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 from tests.test_ems_shadow_runner import (
     NOW,
     TODAY,
@@ -333,6 +334,7 @@ def test_outlook_uses_trailing_prices_of_the_horizon():
     assert snap.later_outlook.export_prices == snap.export_prices[-96:]
 
 
+@pytest.mark.usefixtures("confirmed_tariffs")
 def test_low_pv_day2_gives_first_slope_at_least_that_of_high_pv():
     low = _first_slope(_outlook_snapshot(_day2(0.1)))
     high = _first_slope(_outlook_snapshot(_day2(0.5)))

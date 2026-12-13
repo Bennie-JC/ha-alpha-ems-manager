@@ -146,7 +146,11 @@ def test_unknown_values_are_none_not_zero() -> None:
     assert _sensor("ng_next_action", snap).native_value is None
     assert _sensor("ng_decision_reason", snap).native_value is None
     assert _sensor("ng_net_return_today", snap).extra_state_attributes == {
-        "incomplete_minutes": 0.0
+        "incomplete_minutes": 0.0,
+        "unavailable_reason": "no_day_data",
+        "unavailable_reason_text": (
+            "The ledger has no data for this period yet, so there is no value to show."
+        ),
     }
 
 
@@ -302,7 +306,11 @@ def test_throughput_and_cycles_from_nominal_capacity() -> None:
     assert _battery_throughput(snap, plan).native_value == 20.0
     cycles = _sensor("ng_equivalent_cycles_today", snap, plan)
     assert cycles.native_value == 2.0
-    assert cycles.extra_state_attributes == {"nominal_capacity_kwh": 5.0}
+    assert cycles.extra_state_attributes == {
+        "nominal_capacity_kwh": 5.0,
+        "unavailable_reason": None,
+        "unavailable_reason_text": None,
+    }
 
 
 def test_cycles_unknown_without_plan_but_throughput_stays() -> None:
@@ -405,6 +413,8 @@ def test_battery_throughput_carries_cycles() -> None:
     assert new.extra_state_attributes == {
         "equivalent_cycles": 2.0,
         "nominal_capacity_kwh": 5.0,
+        "unavailable_reason": None,
+        "unavailable_reason_text": None,
     }
     assert _battery_throughput(None, None).native_value is None
 
@@ -428,7 +438,9 @@ def test_net_return_sensors_expose_incomplete_minutes() -> None:
         incomplete_minutes_month=40.0,
     )
     assert _sensor("ng_net_return_today", snap).extra_state_attributes == {
-        "incomplete_minutes": 12.5
+        "incomplete_minutes": 12.5,
+        "unavailable_reason": None,
+        "unavailable_reason_text": None,
     }
     month = _sensor("ng_net_return_month", snap).extra_state_attributes
     assert month["incomplete_minutes"] == 40.0
@@ -628,6 +640,10 @@ def test_cycles_from_configured_capacity_without_plan() -> None:
     sensor = _sensor("ng_equivalent_cycles_today", snap, None)
     sensor.coordinator.config = SimpleNamespace(battery_capacity_kwh=5.0)
     assert sensor.native_value == 2.0
-    assert sensor.extra_state_attributes == {"nominal_capacity_kwh": 5.0}
+    assert sensor.extra_state_attributes == {
+        "nominal_capacity_kwh": 5.0,
+        "unavailable_reason": None,
+        "unavailable_reason_text": None,
+    }
     sensor.coordinator.config = SimpleNamespace(battery_capacity_kwh=None)
     assert sensor.native_value is None

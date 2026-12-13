@@ -27,10 +27,11 @@ from custom_components.alpha_ems_manager.const import (
     EXECUTION_INTENT_GRID_CHARGE,
     EXECUTION_INTENT_NET_EXPORT,
 )
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .test_beta33_campaign_wiring import planning_coordinator
 
-pytestmark = pytest.mark.usefixtures("control_surface")
+pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
 
 #: Fields that are legitimately absent on *every* target of an ordinary plan, each
 #: with the reason it is absent. Anything not listed here must be populated by at

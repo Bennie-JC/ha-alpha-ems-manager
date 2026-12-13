@@ -45,12 +45,13 @@ from custom_components.alpha_ems_manager.const import (
     EXECUTION_INTENT_GRID_CHARGE,
     OWNERSHIP_OWNED,
 )
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .forecast_helpers import NORMAL, local, refresh_at
 from .live_capability import assert_charge_only_capability
 from .test_stage_b_runtime import prepared
 
-pytestmark = pytest.mark.usefixtures("control_surface")
+pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
 
 #: The quarter-hours of the measured campaign: admitted at 00:00 with a window
 #: opening at 00:15, then affirmed and actionable for five consecutive refreshes.

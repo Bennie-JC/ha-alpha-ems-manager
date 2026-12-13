@@ -302,6 +302,8 @@ def test_legacy_dp_never_reads_the_option():
     assert readers <= {
         "const.py",
         "config_flow.py",
+        # Config-entry key mapping table (a list of key names, never a read).
+        "config_keymap.py",
         "ems_bridge.py",
         "ems_runner.py",
         # Shadow-only insight replay (ems_runtime/missed.py), never the DP.

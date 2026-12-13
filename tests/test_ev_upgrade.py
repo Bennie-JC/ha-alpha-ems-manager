@@ -16,11 +16,9 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.const import (
     CONF_EV_CHARGER_ENTITY,
-    CONF_EV_DEPARTURE_TIME,
     CONF_EV_PLANNING_ENABLED,
     CONF_EV_POWER_MAX_W,
     CONF_EV_POWER_MIN_W,
-    CONF_EV_REQUIRED_ENERGY_KWH,
     CONF_STEERING,
     CONFIG_ENTRY_MINOR_VERSION,
     CONFIG_ENTRY_VERSION,
@@ -112,7 +110,10 @@ async def test_an_older_minor_adds_only_the_steering_key(
 
     assert stored.state.name == "LOADED"
     assert dict(stored.data) == before_data
-    assert dict(stored.options) == {
+    options = dict(stored.options)
+    # The 2.5 -> 2.6 step records a backup marker; it is not an EV key.
+    assert options.pop("migration_backup")["source_minor_version"] == 5
+    assert options == {
         **OPTIONS,
         "own_price_source_enabled": True,
         "supplier_id": "frank-energie",
@@ -179,8 +180,6 @@ async def test_ev_options_set_then_cleared_keep_the_unrelated_keys(
         result["flow_id"],
         {
             CONF_EV_PLANNING_ENABLED: True,
-            CONF_EV_DEPARTURE_TIME: "06:30:00",
-            CONF_EV_REQUIRED_ENERGY_KWH: 12.5,
             CONF_EV_POWER_MIN_W: 1400,
             CONF_EV_POWER_MAX_W: 7400,
         },
@@ -194,8 +193,6 @@ async def test_ev_options_set_then_cleared_keep_the_unrelated_keys(
         result["flow_id"],
         {
             CONF_EV_PLANNING_ENABLED: False,
-            CONF_EV_DEPARTURE_TIME: "07:00:00",
-            CONF_EV_REQUIRED_ENERGY_KWH: 10,
             CONF_EV_POWER_MIN_W: 1400,
             CONF_EV_POWER_MAX_W: 11000,
         },

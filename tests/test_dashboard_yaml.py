@@ -26,6 +26,7 @@ CORE_CARDS = {
     "gauge",
     "glance",
     "markdown",
+    "conditional",
 }
 
 
@@ -60,7 +61,7 @@ def _view_cards(view: dict):
 
 def test_dashboard_has_unique_section_views():
     views = _load()["views"]
-    assert len(views) == 10
+    assert len(views) == 11
     assert len({view["path"] for view in views}) == len(views)
     assert {view["type"] for view in views} == {"sections"}
 
