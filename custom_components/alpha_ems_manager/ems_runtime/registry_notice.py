@@ -141,7 +141,7 @@ def profile_terms_excl_vat(profile: Profile) -> ProfileTerms:
     margin = compensation = fee = fixed = 0.0
     for comp in profile.components:
         if not comp.confirmed:
-            continue
+            continue  # also skips status "missing" (value None)
         if comp.kind == "purchase_markup":
             margin += comp.value / (1.0 + vat) if comp.incl_vat else comp.value
         elif comp.kind in ("feed_in_markup", "feed_in_bonus"):

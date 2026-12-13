@@ -58,6 +58,7 @@ from .ems_price_store import PriceStore
 from .ems_runtime import (
     clear_deprecation_issues,
     clear_owner_issues,
+    remove_retired_sensor_entries,
     sync_deprecation_issues,
 )
 from .ems_store import (
@@ -342,6 +343,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     await coordinator.async_config_entry_first_refresh()
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    remove_retired_sensor_entries(hass, entry.entry_id)
     sync_deprecation_issues(hass, entry.entry_id)
 
     # Listeners and timers are registered after the platforms exist, and every

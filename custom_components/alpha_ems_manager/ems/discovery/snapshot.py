@@ -19,6 +19,8 @@ class DeviceSnap:
     manufacturer: str | None = None
     model: str | None = None
     config_entry_ids: tuple[str, ...] = ()
+    sw_version: str | None = None
+    via_device_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -29,7 +31,15 @@ class EntitySnap:
     device_class: str | None = None
     unit: str | None = None
     original_name: str | None = None
+    state_class: str | None = None
     disabled: bool = False
+    domain: str = ""
+    original_device_class: str | None = None
+    entity_category: str | None = None
+    translation_key: str | None = None
+    hidden: bool = False
+    # Registry capabilities as sorted (key, value) pairs (hashable).
+    capabilities: tuple[tuple[str, object], ...] = ()
 
 
 @dataclass(frozen=True)

@@ -21,7 +21,7 @@ An installation that has not changed any of these options behaves as before:
 | Allow airco control | `airco_control_enabled` | off |
 | Weather-driven house load (shadow) | `weather_load_enabled` | off |
 | Extended planning horizon (96 h) | `horizon_extended_enabled` | off |
-| Tariff rules from (date) | `tariff_rules_from` | empty (off) |
+| Tariff rules from (date) | `tariff_rules_from` | empty (automatic) |
 
 A test proves the first part of this: `tests/test_ems_ng_default_off_control.py`.
 
@@ -50,7 +50,7 @@ temperature repeated. A source whose forecast is stale (older than 3 h hourly or
 ## 2. Set the tariff start date
 
 On the Economics page, set **Tariff rules from (date)** (`tariff_rules_from`)
-to an ISO date such as `2027-01-01`. Empty means the tariff rules are off. Set
+to an ISO date such as `2027-01-01`. Empty means automatic: the built-in statutory rules are selected by date. Set
 prices and taxes on the same page.
 
 ## 3. Watch shadow planning first

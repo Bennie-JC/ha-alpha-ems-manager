@@ -205,7 +205,7 @@ _tariff_warned_on: date | None = None
 
 
 def _warn_tariff_rules_missing(cfg: Any, now: datetime, tz: tzinfo) -> None:
-    """Log one warning per local day while ``tariff_rules_from`` is empty."""
+    """Log one warning per local day while the statutory table is unconfirmed."""
     global _tariff_warned_on
     today = now.astimezone(tz).date()
     if _tariff_warned_on == today:
@@ -214,8 +214,9 @@ def _warn_tariff_rules_missing(cfg: Any, now: datetime, tz: tzinfo) -> None:
         return
     _tariff_warned_on = today
     _LOGGER.warning(
-        "Tariff rules date is not set: prices keep the supplier values; set "
-        "'tariff_rules_from' before the 2027 rules start (warning since %s)",
+        "No confirmed statutory tariff rule for %s: prices use the unconfirmed "
+        "table values (warning since %s)",
+        today.isoformat(),
         TARIFF_RULES_WARN_FROM.isoformat(),
     )
 
@@ -639,9 +640,9 @@ def _day_values(forecast: Any) -> list[float | None] | None:
 
 
 def _tariff_options(cfg: Any) -> TariffOptions | None:
-    """The tariff options of the config, ``None`` when not configured.
+    """The tariff options of the config (automatic rules when no date is set).
 
-    Opt-in: with no ``supplier_id`` this is the plain option path. With a
+    With no ``supplier_id`` this is the plain option path. With a
     supplier whose profile resolves, the profile's terms replace the default
     margin and feed-in terms (compensation and per-kWh fee
     kept apart); the energy tax stays the user's own option and is applied once

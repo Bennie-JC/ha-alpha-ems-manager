@@ -7,9 +7,11 @@ consume the `InstallationProfile`. `PROFILE_SCHEMA_VERSION` is `1`.
 ## Input snapshot
 
 `RegistrySnapshot` holds tuples of frozen `ConfigEntrySnap` (entry_id, domain,
-title), `DeviceSnap` (device_id, name, manufacturer, model, config_entry_ids),
-`EntitySnap` (entity_id, platform, device_id, device_class, unit,
-original_name, disabled) and `StateSnap` (entity_id, state, attributes).
+title), `DeviceSnap` (device_id, name, manufacturer, model, config_entry_ids,
+sw_version, via_device_id), `EntitySnap` (entity_id, platform, device_id,
+device_class, unit, original_name, state_class, disabled, domain,
+original_device_class, entity_category, translation_key, hidden, capabilities)
+and `StateSnap` (entity_id, state, attributes).
 
 ## Discovered values
 
@@ -51,3 +53,33 @@ optional `Discovered` values defaulting to `None`.
 | `network` | `role` |
 | `price_sources` | `kind` |
 | `history` (single, no `ref`) | `recorder_available`, `days_available` |
+
+## History evidence (sign conventions and units)
+
+`ems/discovery/signs.py` derives the sign conventions and unit factors from
+short history samples. It is pure and does not read the recorder: callers pass
+samples as lists of `(timestamp, value)` (a `datetime` or epoch seconds).
+
+- **Grid sign:** `detect_grid_sign(grid, pv, load)` correlates grid power with
+  the PV surplus (`pv - load`). Positive correlation gives `export_positive`,
+  negative gives `import_positive`.
+- **Battery sign:** `detect_battery_sign(power, soc)` correlates battery power
+  with the SoC trend. Positive gives `charge_positive`, negative
+  `discharge_positive`.
+- **Pairing:** samples of two series are paired by nearest timestamp within
+  300 s. All series must be in the same unit (see below).
+- **Confidence:** `certain` needs at least 24 paired samples and
+  `|r| >= 0.8`; `likely` needs at least 8 and `|r| >= 0.5`; anything else is
+  `uncertain`. Flat or unpaired data returns no convention at all. Detection
+  never defaults to `certain`.
+- **Units:** `unit_factor` and `convert_samples` scale to W (`W` 1, `kW` 1000,
+  `MW` 1e6) or kWh (`Wh` 0.001, `kWh` 1, `MWh` 1000); unknown units give no
+  factor. `detect_unit` takes `(timestamp, unit)` observations, reports the
+  newest unit and flags `changed` when the unit differed over time.
+- **Profile update:** `apply_sign_detection(profile, SignDetection(grid=...,
+  battery=...))` returns a new profile. The battery result is applied to every
+  battery. A detected value replaces an existing sign field only when that
+  field is unset or not more confident, so a `certain` field is never
+  downgraded; a result without a value changes nothing. The written fields are
+  safety-critical with source `history`, so anything below `certain` needs
+  confirmation (`confirmations_needed()`).
