@@ -770,7 +770,8 @@
         "price_calculation_failed": "The all-in price could not be calculated from the tariff options.",
         "no_supplier": "No supplier is configured, so there is no supplier-based price. Choose a supplier in the supplier and prices options.",
         "own_price_source_off": "The own price source is switched off, so there are no prices to show.",
-        "supplier_unresolved": "The configured supplier and contract cannot be resolved to a price profile. Check the supplier in the supplier and prices options."
+        "supplier_unresolved": "The configured supplier and contract cannot be resolved to a price profile. Check the supplier in the supplier and prices options.",
+        "no_learned_efficiency": "The battery round-trip efficiency has not been learned yet; only the configured value is known."
       }
     }
   },
