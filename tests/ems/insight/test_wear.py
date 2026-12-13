@@ -23,3 +23,24 @@ def test_zero_throughput_is_zero_cycles() -> None:
 )
 def test_missing_or_non_positive_inputs_give_none(throughput, capacity) -> None:
     assert equivalent_cycles(throughput, capacity) is None
+
+
+def test_measured_and_planned_wear_share_the_dc_discharge_basis() -> None:
+    """Planned wear is ``wear * discharge / eta`` (committed.py); that quotient
+    is the DC energy leaving the battery, the same quantity the measured side
+    gets as ``discharge_dc_kwh``. Both therefore price DC discharge."""
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems.insight.accounting import (
+        StepFlow,
+        net_return,
+    )
+
+    wear, eta, delivered = 0.05, 0.9, 0.9
+    dc = delivered / eta
+    planned = wear * (delivered / eta)
+    t = datetime(2026, 1, 1, tzinfo=UTC)
+    flow = StepFlow(t, 0.25, 0.0, 0.0, 0.0, 0.0, dc, 4.0 - dc, discharge_dc_kwh=dc)
+    # Prices are zero, so the net return is the wear plus the SoC adjustment (0).
+    result = net_return([flow], [(0.0, 0.0)], wear, 4.0, 0.0)
+    assert result.wear_eur == pytest.approx(-planned)

@@ -77,6 +77,7 @@ from .ems_store import (
     OutageApprovalStore,
 )
 from .history_store import ForecastHistoryStore
+from .migration import MIGRATION_BACKUP_KEY, apply_mapping
 from .services import async_register_services, async_unregister_services
 from .storage import LearningStore
 from .storage_dual_write import converge_sealed_cursor
@@ -273,17 +274,36 @@ def _migrate_2_6_to_2_7(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
             value = options.pop(key)
             retired.setdefault(key, value)
         options[RETIRED_OPTIONS_KEY] = retired
+        marker = options.get(MIGRATION_BACKUP_KEY)
+        if isinstance(marker, dict):
+            recorded = {item.get("key") for item in marker.get("dropped", [])}
+            marker = {
+                **marker,
+                "dropped": [
+                    *marker.get("dropped", []),
+                    *(
+                        {"key": key, "target": RETIRED_OPTIONS_KEY}
+                        for key in present
+                        if key not in recorded
+                    ),
+                ],
+            }
+            options[MIGRATION_BACKUP_KEY] = marker
     hass.config_entries.async_update_entry(entry, options=options, minor_version=7)
 
 
 def _migrate_2_5_to_2_6(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
-    """Let the new non-zero throughput-cost default reach old installs.
+    """Back up what changes, apply the key mapping, then the throughput default.
 
-    The old default was 0.0 and the options form stores what it shows, so an
-    untouched install holds exactly 0.0. That value is dropped and the default
-    applies. Any other stored value is a deliberate choice and stays.
+    The ``migration_backup`` marker is written first and only if absent, so a
+    rerun keeps the first one. ``KEY_MAPPING`` is applied next (empty until the
+    wizard table of #1089 lands). Then the new non-zero throughput-cost default
+    reaches old installs: the old default was 0.0 and the options form stores
+    what it shows, so an untouched install holds exactly 0.0. That value is
+    dropped and the default applies; any other stored value is a deliberate
+    choice and stays. Options only: ``data``, unique ids and stores are untouched.
     """
-    options = dict(entry.options)
+    options, dropped = apply_mapping(dict(entry.options))
     stored = options.get(CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH)
     if (
         isinstance(stored, int | float)
@@ -291,6 +311,15 @@ def _migrate_2_5_to_2_6(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
         and stored == 0.0
     ):
         del options[CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH]
+        dropped.append(
+            {"key": CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH, "target": None}
+        )
+    if MIGRATION_BACKUP_KEY not in options:
+        options[MIGRATION_BACKUP_KEY] = {
+            "source_minor_version": entry.minor_version,
+            "timestamp": dt_util.utcnow().isoformat(),
+            "dropped": dropped,
+        }
     hass.config_entries.async_update_entry(entry, options=options, minor_version=6)
 
 

@@ -225,6 +225,7 @@
           "economics": "Trading and battery economics",
           "control": "Advanced: control",
           "energy": "Advanced: energy dashboard",
+          "advanced": "Advanced: learned values and overrides",
           "heating": "Heating, cooling and hot water",
           "supplier": "Supplier and prices",
           "preferences": "Preferences"
@@ -279,10 +280,7 @@
           "battery_min_soc_percent": "Minimum state of charge",
           "battery_max_charge_kw": "Maximum charge power (AC)",
           "battery_max_discharge_kw": "Maximum discharge power (AC)",
-          "battery_round_trip_efficiency_percent": "Round-trip efficiency",
-          "battery_efficiency_override": "Efficiency override (advanced)",
-          "boiler_kwh_day_override": "Boiler energy override (advanced)",
-          "ev_kwh_day_override": "EV energy override (advanced)"
+          "battery_round_trip_efficiency_percent": "Round-trip efficiency"
         },
         "data_description": {
           "battery_soc_entity": "A percentage sensor, for example AlphaESS SoC Battery.",
@@ -292,10 +290,7 @@
           "battery_min_soc_percent": "The lowest state of charge the planning uses. Without the emergency reserve it is a hard floor. With the emergency reserve on, the reserve rules apply and this value is not an absolute floor. 0 % is allowed and means no reserve of its own, in which case only your inverter's own floor applies.",
           "battery_max_charge_kw": "The most the battery can be charged at, measured on the AC side, in kW. Usually the inverter's rating. No default, for the same reason as capacity.",
           "battery_max_discharge_kw": "The most the battery can be discharged at, measured on the AC side, in kW. Usually the inverter's rating.",
-          "battery_round_trip_efficiency_percent": "How much of the energy put in comes back out again, AC to AC, as a percentage. Around 90 % is typical for a home battery. Enter 90, not 0.9.",
-          "battery_efficiency_override": "Optional. Forces the round-trip efficiency the planner uses, in percent (50 to 100), instead of the learned or configured value. Leave empty to use the learned value once it is reliable, otherwise the figure above.",
-          "boiler_kwh_day_override": "Optional. Forces the daily boiler energy the planner uses, in kWh per day, instead of the learned value. Leave empty to use the learned value once it is reliable, otherwise a safe default.",
-          "ev_kwh_day_override": "Optional. Forces the daily EV charging energy the planner uses, in kWh per day, instead of the learned value. Leave empty to use the learned value once it is reliable, otherwise a safe default."
+          "battery_round_trip_efficiency_percent": "How much of the energy put in comes back out again, AC to AC, as a percentage. Around 90 % is typical for a home battery. Enter 90, not 0.9."
         }
       },
       "control": {
@@ -651,6 +646,20 @@
           "own_price_source_order": "The sources to try, in order. Each source may be chosen once. Default: Nord Pool, then Energy-Charts.",
           "entsoe_token": "Optional. Only needed for ENTSO-E: you must request a free ENTSO-E API token yourself; this integration does not request one for you. The token is stored in your options and never logged.",
           "price_retention_days": "How many days of price history to keep. 0 keeps everything. Default 400."
+        }
+      },
+      "advanced": {
+        "title": "Advanced: learned values",
+        "description": "The EMS works these values out itself, so nothing here is required. Learned battery round-trip efficiency: {learned_efficiency}. Fill in an override only to force a value; clear it to go back to the learned one.",
+        "data": {
+          "battery_efficiency_override": "Efficiency override (advanced)",
+          "boiler_kwh_day_override": "Boiler energy override (advanced)",
+          "ev_kwh_day_override": "EV energy override (advanced)"
+        },
+        "data_description": {
+          "battery_efficiency_override": "Optional. Forces the round-trip efficiency the planner uses, in percent (50 to 100), instead of the learned or configured value. Leave empty to use the learned value once it is reliable, otherwise the figure above.",
+          "boiler_kwh_day_override": "Optional. Forces the daily boiler energy the planner uses, in kWh per day, instead of the learned value. Leave empty to use the learned value once it is reliable, otherwise a safe default.",
+          "ev_kwh_day_override": "Optional. Forces the daily EV charging energy the planner uses, in kWh per day, instead of the learned value. Leave empty to use the learned value once it is reliable, otherwise a safe default."
         }
       }
     }

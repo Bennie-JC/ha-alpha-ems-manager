@@ -46,15 +46,23 @@ def _unknown_ids(text: str) -> set[str]:
 
 
 def _cards(node):
+    """Yield ``node`` and the cards nested in stacks (``cards``) or sections."""
     yield node
     for child in node.get("cards", []):
         yield from _cards(child)
 
 
-def test_dashboard_has_seven_views():
+def _view_cards(view: dict):
+    for section in view.get("sections", []):
+        for top in section["cards"]:
+            yield from _cards(top)
+
+
+def test_dashboard_has_unique_section_views():
     views = _load()["views"]
-    assert len(views) == 7
-    assert len({view["path"] for view in views}) == 7
+    assert len(views) == 10
+    assert len({view["path"] for view in views}) == len(views)
+    assert {view["type"] for view in views} == {"sections"}
 
 
 def test_every_entity_id_exists():
@@ -76,22 +84,14 @@ def test_made_up_entity_id_is_caught():
     assert _unknown_ids(templated) == {"sensor.alpha_ems_plan_deviation"}
 
 
-def test_last_views_use_core_cards_only():
-    for view in _load()["views"][5:]:
-        types = {card["type"] for top in view["cards"] for card in _cards(top)}
+def test_all_views_use_core_cards_only():
+    for view in _load()["views"]:
+        types = {card["type"] for card in _view_cards(view)}
         assert types <= CORE_CARDS, (view["title"], types)
 
 
-def test_future_charts_use_apexcharts():
-    views = _load()["views"]
-    for view in views[:5]:
-        types = {card["type"] for top in view["cards"] for card in _cards(top)}
-        assert "custom:apexcharts-card" in types, view["title"]
-
-
-def test_optional_equipment_cards_are_marked_optional():
-    text = DASHBOARD.read_text(encoding="utf-8")
-    assert "Optional equipment" in text
-    for entity in EXPECTATION_OPTIONAL_ENTITIES:
-        assert entity in text
-        assert text.index("Optional equipment") < text.index(entity)
+def test_every_statistic_card_has_a_period():
+    cards = [c for v in _load()["views"] for c in _view_cards(v)]
+    stats = [card for card in cards if card["type"] == "statistic"]
+    assert stats
+    assert all("period" in card for card in stats)

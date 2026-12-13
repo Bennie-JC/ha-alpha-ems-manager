@@ -37,6 +37,11 @@ OWN = {CONF_OWN_PRICE_SOURCE_ENABLED: True}
 OPTIONS = {"control_horizon_minutes": 35, "custom": [1, 2]}
 
 
+def _opts(entry):
+    """Options without the backup marker written by the 2.5 -> 2.6 step."""
+    return {k: v for k, v in entry.options.items() if k != "migration_backup"}
+
+
 def _entry(hass, *, version=2, minor=1, data=None, options=None):
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -63,7 +68,7 @@ async def test_2_1_migrates_to_2_4_and_preserves_everything(
     assert await async_migrate_entry(hass, entry) is True
     assert (entry.version, entry.minor_version) == (2, 7)
     assert dict(entry.data) == DATA
-    assert dict(entry.options) == {**OPTIONS, CONF_STEERING: STEERING_EMS_LP, **OWN}
+    assert _opts(entry) == {**OPTIONS, CONF_STEERING: STEERING_EMS_LP, **OWN}
     assert DEFAULT_STEERING == STEERING_EMS_LP
 
 
@@ -83,17 +88,17 @@ async def test_2_2_steering_table(
     assert await async_migrate_entry(hass, entry) is True
     assert (entry.version, entry.minor_version) == (2, 7)
     assert dict(entry.data) == DATA
-    assert dict(entry.options) == {**OPTIONS, CONF_STEERING: expected, **OWN}
+    assert _opts(entry) == {**OPTIONS, CONF_STEERING: expected, **OWN}
     # A second pass changes nothing.
     assert await async_migrate_entry(hass, entry) is True
-    assert dict(entry.options) == {**OPTIONS, CONF_STEERING: expected, **OWN}
+    assert _opts(entry) == {**OPTIONS, CONF_STEERING: expected, **OWN}
 
 
 async def test_2_2_without_steering_stays_without_it(hass: HomeAssistant) -> None:
     entry = _entry(hass, minor=2)
     assert await async_migrate_entry(hass, entry) is True
     assert entry.minor_version == 7
-    assert dict(entry.options) == {**OPTIONS, **OWN}
+    assert _opts(entry) == {**OPTIONS, **OWN}
 
 
 async def test_existing_steering_is_kept(hass: HomeAssistant) -> None:
@@ -106,9 +111,9 @@ async def test_existing_steering_is_kept(hass: HomeAssistant) -> None:
 async def test_migration_is_idempotent(hass: HomeAssistant) -> None:
     entry = _entry(hass)
     assert await async_migrate_entry(hass, entry) is True
-    snapshot = (dict(entry.data), dict(entry.options), entry.minor_version)
+    snapshot = (dict(entry.data), _opts(entry), entry.minor_version)
     assert await async_migrate_entry(hass, entry) is True
-    assert (dict(entry.data), dict(entry.options), entry.minor_version) == snapshot
+    assert (dict(entry.data), _opts(entry), entry.minor_version) == snapshot
 
 
 async def test_v1_is_still_refused(
@@ -133,7 +138,7 @@ async def test_newer_minor_is_left_unchanged(hass: HomeAssistant) -> None:
     assert await async_migrate_entry(hass, entry) is True
     assert entry.minor_version == 8
     assert dict(entry.data) == DATA
-    assert dict(entry.options) == OPTIONS
+    assert _opts(entry) == OPTIONS
 
 
 async def test_migration_never_touches_the_stores(hass: HomeAssistant) -> None:
@@ -182,7 +187,7 @@ async def test_2_3_fqp_entry_migrates_losslessly_to_the_own_engine(
     assert (entry.version, entry.minor_version) == (2, 7)
     assert dict(entry.data) == beta59.DATA_WITH_FRANK
     assert entry.data[CONF_FRANK_ENTRY_ID] == beta59.FRANK_ENTRY_ID
-    assert dict(entry.options) == {**beta59.OPTIONS, **FQP_KEYS}
+    assert _opts(entry) == {**beta59.OPTIONS, **FQP_KEYS}
     assert (entry.unique_id, entry.entry_id) == (unique_id, entry_id)
 
 
@@ -192,7 +197,7 @@ async def test_2_3_without_frank_adds_only_the_own_engine_and_no_issue(
     entry = _beta59(hass, data=beta59.DATA_WITHOUT_FRANK)
     assert await async_migrate_entry(hass, entry) is True
     assert entry.minor_version == 7
-    assert dict(entry.options) == {**beta59.OPTIONS, **OWN}
+    assert _opts(entry) == {**beta59.OPTIONS, **OWN}
     assert _issue(hass) is None
 
 
@@ -204,7 +209,7 @@ async def test_user_set_keys_are_never_overwritten(hass: HomeAssistant) -> None:
     }
     entry = _beta59(hass, options={**beta59.OPTIONS, **mine})
     assert await async_migrate_entry(hass, entry) is True
-    assert dict(entry.options) == {**beta59.OPTIONS, **mine}
+    assert _opts(entry) == {**beta59.OPTIONS, **mine}
 
 
 async def test_a_user_supplier_without_contract_gets_no_frank_contract(
@@ -230,10 +235,10 @@ async def test_2_6_entry_is_untouched_and_raises_no_issue(
     hass: HomeAssistant,
 ) -> None:
     entry = _beta59(hass, minor=6)
-    before = (dict(entry.data), dict(entry.options))
+    before = (dict(entry.data), _opts(entry))
     assert await async_migrate_entry(hass, entry) is True
     assert entry.minor_version == 7
-    assert (dict(entry.data), dict(entry.options)) == before
+    assert (dict(entry.data), _opts(entry)) == before
     assert _issue(hass) is None
 
 
@@ -359,21 +364,21 @@ async def test_2_6_moves_retired_options_into_retired_options(
     assert await async_migrate_entry(hass, entry) is True
     assert entry.minor_version == 7
     assert dict(entry.data) == DATA
-    assert dict(entry.options) == {
+    assert _opts(entry) == {
         **OPTIONS,
         "_retired_options": {"ev_label": "Car", "boiler_control_confirmed": True},
     }
     # A second pass is a no-op.
-    snapshot = dict(entry.options)
+    snapshot = _opts(entry)
     assert await async_migrate_entry(hass, entry) is True
-    assert dict(entry.options) == snapshot
+    assert _opts(entry) == snapshot
 
 
 async def test_2_6_without_retired_options_is_unchanged(hass: HomeAssistant) -> None:
     entry = _entry(hass, minor=6)
     assert await async_migrate_entry(hass, entry) is True
     assert entry.minor_version == 7
-    assert dict(entry.options) == OPTIONS
+    assert _opts(entry) == OPTIONS
     assert "_retired_options" not in entry.options
 
 

@@ -125,7 +125,8 @@ def test_reset_and_soc_revaluation_fields_default_to_none_and_are_the_last() -> 
     )
 
     names = [f.name for f in fields(InsightSnapshot)]
-    assert names[-2:] == ["net_today_reset", "net_month_reset"]
+    assert names[-2:] == ["plan_terminal_slope_eur_kwh", "plan_terminal_basis"]
+    assert names[-4:-2] == ["net_today_reset", "net_month_reset"]
     snap = build_snapshot(
         None,
         plan_start=None,
@@ -139,4 +140,22 @@ def test_reset_and_soc_revaluation_fields_default_to_none_and_are_the_last() -> 
         net_month_eur=None,
     )
     assert snap.net_today_reset is None and snap.net_month_reset is None
+    assert snap.plan_terminal_slope_eur_kwh is None
+    assert snap.plan_terminal_basis is None
     assert snap.soc_revaluation_today_eur is None
+
+
+def test_terminal_slope_and_basis_pass_through():
+    s = build(plan(), terminal_slope_eur_kwh=0.21, terminal_basis="horizon_tail")
+    assert s.plan_terminal_slope_eur_kwh == 0.21
+    assert s.plan_terminal_basis == "horizon_tail"
+    assert s.plan_terminal_value_eur == pytest.approx(0.4, abs=1e-9)
+    default = build(plan())
+    assert default.plan_terminal_slope_eur_kwh is None
+    assert default.plan_terminal_basis is None
+
+
+def test_no_plan_drops_terminal_slope_and_basis():
+    s = build(None, terminal_slope_eur_kwh=0.21, terminal_basis="horizon_tail")
+    assert s.plan_terminal_slope_eur_kwh is None
+    assert s.plan_terminal_basis is None

@@ -1,0 +1,143 @@
+"""Report logic and CLI wiring of the dashboard browser check. No browser needed."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from scripts.dashboard_e2e import browser, lovelace, run
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _patch_pipeline(monkeypatch, tmp_path, results, calls):
+    monkeypatch.setattr(
+        run, "start_boot", lambda a, w: ({"base_url": "http://x:1"}, 4242)
+    )
+    monkeypatch.setattr(run, "stop_ha", lambda pid: calls.append(("stop", pid)))
+    monkeypatch.setattr(
+        run.token,
+        "token_path",
+        lambda w: _token_file(tmp_path),
+    )
+    monkeypatch.setattr(
+        run.lovelace, "inject_broken_card", lambda *a: calls.append(("inject",))
+    )
+
+    class _WS:
+        def close(self):
+            pass
+
+    monkeypatch.setattr(run.lovelace, "connect", lambda *a: _WS())
+    monkeypatch.setattr(run.lovelace, "get_config", lambda ws: {"views": [{}]})
+    monkeypatch.setattr(run.browser, "check_views", lambda *a, **k: results)
+    monkeypatch.setattr(run.boot, "resolve_workdir", lambda w: tmp_path)
+
+
+def _token_file(tmp_path: Path) -> Path:
+    path = tmp_path / "t.json"
+    path.write_text(json.dumps({"access_token": "tok"}))
+    return path
+
+
+def _args(tmp_path, *extra):
+    return ["--artifacts-dir", str(tmp_path / "art"), *extra]
+
+
+def test_clean_result_exits_zero(monkeypatch, tmp_path, capsys) -> None:
+    calls: list = []
+    clean = [browser.PageResult("0", "nl"), browser.PageResult("0", "en")]
+    _patch_pipeline(monkeypatch, tmp_path, clean, calls)
+    assert run.main(_args(tmp_path)) == 0
+    assert json.loads(capsys.readouterr().out)["ok"] is True
+    assert ("stop", 4242) in calls and ("inject",) not in calls
+
+
+def test_error_card_exits_nonzero_and_is_listed(monkeypatch, tmp_path, capsys) -> None:
+    bad = browser.PageResult("overview", "nl", error_cards=["Custom element missing"])
+    _patch_pipeline(monkeypatch, tmp_path, [browser.PageResult("0", "en"), bad], [])
+    assert run.main(_args(tmp_path)) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["ok"] is False
+    assert report["failing"] == [
+        {
+            "view": "overview",
+            "language": "nl",
+            "error_cards": ["Custom element missing"],
+            "bad_texts": [],
+            "console_errors": [],
+        }
+    ]
+
+
+def test_bad_text_and_console_error_fail() -> None:
+    for kwargs in ({"bad_texts": ["Entity not available"]}, {"console_errors": ["e"]}):
+        report = browser.build_report([browser.PageResult("v", "en", **kwargs)])
+        assert browser.exit_code(report) == 1
+
+
+def test_no_pages_is_not_clean() -> None:
+    assert browser.exit_code(browser.build_report([])) == 1
+
+
+def test_inject_flag_reaches_injection_step(monkeypatch, tmp_path) -> None:
+    assert run.build_parser().parse_args(_args(tmp_path)).inject_broken_card is False
+    calls: list = []
+    broken = [browser.PageResult("0", "en", error_cards=["x"])]
+    _patch_pipeline(monkeypatch, tmp_path, broken, calls)
+    assert run.main(_args(tmp_path, "--inject-broken-card")) == 1
+    assert ("inject",) in calls
+
+
+def test_artifacts_dir_inside_repo_is_refused(capsys) -> None:
+    inside = ROOT / "tmp-e2e-artifacts"
+    with pytest.raises(ValueError, match="inside the repository"):
+        browser.check_artifacts_dir(inside, ROOT)
+    assert run.main(["--artifacts-dir", str(inside)]) == 2
+    assert not inside.exists()
+
+
+def test_broken_card_is_added_to_first_view() -> None:
+    cfg = {"views": [{"cards": [{"type": "entities"}]}, {"cards": []}]}
+    out = lovelace.add_broken_card(cfg)
+    assert out["views"][0]["cards"][-1] == lovelace.BROKEN_CARD
+    assert len(cfg["views"][0]["cards"]) == 1
+    sections = lovelace.add_broken_card({"views": [{"sections": []}]})
+    assert sections["views"][0]["sections"][0]["cards"] == [lovelace.BROKEN_CARD]
+
+
+def test_view_paths_fall_back_to_index() -> None:
+    assert lovelace.view_paths({"views": [{"path": "a"}, {}]}) == ["a", "1"]
+
+
+_FAKE_DOM = """
+const T = (t) => ({nodeType: 3, textContent: t});
+const E = (name, kids = [], shadow = null) =>
+  ({nodeType: 1, localName: name, childNodes: kids, shadowRoot: shadow,
+    get textContent() { return kids.map((k) => k.textContent).join(''); }});
+const R = (kids) => ({nodeType: 11, childNodes: kids,
+  get textContent() { return kids.map((k) => k.textContent).join(''); }});
+// text deep in light DOM, inside a nested shadow root, plus an error card
+const doc = R([E('div', [E('span', [T('Entity not available')])]),
+  E('hui-card', [], R([E('hui-warning', [E('p', [T('Entity not FOUND: x')])]),
+    E('hui-error-card', [], R([T('Custom element missing')]))])),
+  E('p', [T('all fine')])]);
+const document = doc;
+const found = (%s)('entity not available|entity not found');
+console.log(JSON.stringify(found));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_collect_js_finds_nested_texts_and_cards_once() -> None:
+    script = _FAKE_DOM % browser.COLLECT_JS
+    out = subprocess.run(
+        ["node", "-e", script], capture_output=True, text=True, check=True, timeout=60
+    )
+    found = json.loads(out.stdout)
+    assert found["cards"] == ["Custom element missing"]
+    assert found["texts"] == ["Entity not available", "Entity not FOUND: x"]

@@ -95,8 +95,15 @@ def test_run_sets_the_snapshot_from_the_plan_and_the_problem():
         solve_time_ms=outcome.solve_ms,
         net_today_eur=None,
         net_month_eur=None,
+        terminal_slope_eur_kwh=snap.plan_terminal_slope_eur_kwh,
+        terminal_basis=snap.plan_terminal_basis,
     )
     assert snap == expected
+    # The two terminal fields reach the snapshot and agree with each other.
+    assert snap.plan_terminal_basis is not None
+    assert (snap.plan_terminal_slope_eur_kwh is None) == (
+        snap.plan_terminal_basis.startswith("none")
+    )
     # No DP anywhere: until the selector chooses the LP, the native mode runs.
     assert snap.active_strategy == "native"
     assert snap.solve_time_ms == outcome.solve_ms

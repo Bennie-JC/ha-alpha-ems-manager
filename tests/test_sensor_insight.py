@@ -621,3 +621,13 @@ def test_decision_explanation_unconfirmed_and_unknown() -> None:
     assert attrs["benefit_eur"] is None and attrs["tariffs_confirmed"] is False
     assert _explanation_sensor("en", None).native_value is None
     assert _explanation_sensor("en", None).extra_state_attributes == {}
+
+
+def test_cycles_from_configured_capacity_without_plan() -> None:
+    snap = _wear_snapshot(20.0)
+    sensor = _sensor("ng_equivalent_cycles_today", snap, None)
+    sensor.coordinator.config = SimpleNamespace(battery_capacity_kwh=5.0)
+    assert sensor.native_value == 2.0
+    assert sensor.extra_state_attributes == {"nominal_capacity_kwh": 5.0}
+    sensor.coordinator.config = SimpleNamespace(battery_capacity_kwh=None)
+    assert sensor.native_value is None

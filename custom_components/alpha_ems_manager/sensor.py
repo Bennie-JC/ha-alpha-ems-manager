@@ -469,6 +469,10 @@ def _ng_throughput_today(coordinator: AlphaEmsCoordinator) -> float | None:
 
 def _ng_nominal_kwh(coordinator: AlphaEmsCoordinator) -> float | None:
     """Nominal (rated) capacity; unlike usable energy it ignores SoC limits."""
+    config = getattr(coordinator, "config", None)
+    configured = getattr(config, "battery_capacity_kwh", None)
+    if isinstance(configured, (int, float)) and configured > 0:
+        return float(configured)
     plan = getattr(coordinator, "battery_plan", None)
     inputs = None if plan is None else getattr(plan, "inputs", None)
     return None if inputs is None else getattr(inputs, "capacity_kwh", None)

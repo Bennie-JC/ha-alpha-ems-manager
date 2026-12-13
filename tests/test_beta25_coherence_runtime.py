@@ -29,12 +29,13 @@ from custom_components.alpha_ems_manager.const import (
     SAFETY_SAMPLE_SECONDS,
     TICK_SKIPPED_INCOHERENT,
 )
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .conftest import GRID_POWER, HOUSE_LOAD, PV_POWER, set_sensor
 from .forecast_helpers import NORMAL, local
 from .test_beta24_live_charge import LiveSurface, owned_live_charge
 
-pytestmark = pytest.mark.usefixtures("control_surface")
+pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
 
 
 @pytest.fixture

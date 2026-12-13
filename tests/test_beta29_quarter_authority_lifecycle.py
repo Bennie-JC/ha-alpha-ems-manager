@@ -26,6 +26,8 @@ none of the fixes below touch ``carry_forward`` or ``carry_quarter``.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 from homeassistant.core import HomeAssistant
 
@@ -54,6 +56,7 @@ from custom_components.alpha_ems_manager.execution import (
     quarter_intent_for,
 )
 from custom_components.alpha_ems_manager.safety import authorize_export
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .forecast_helpers import NORMAL, local
 from .lp_targets import inject_targets
@@ -61,7 +64,7 @@ from .test_beta24_live_charge import LiveSurface, owned_live_charge, step_once
 from .test_beta27_live_export import authorised, startable
 from .test_beta27_quarter_execution import install, quarter_at
 
-pytestmark = pytest.mark.usefixtures("control_surface")
+pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
 
 
 @pytest.fixture
@@ -568,18 +571,19 @@ async def test_a_quarter_at_the_run_level_tolerance_still_executes(
         # the shape an export would actually have left it in.
         hass.states.async_set(DISPATCH_POWER, "0.7")
         await hass.async_block_till_done()
+    quarter = quarter_at(
+        10,
+        45,
+        intent=intent,
+        battery=TARGET_TOLERANCE_KWH,
+        authorised=TARGET_TOLERANCE_KWH,
+        export=TARGET_TOLERANCE_KWH if intent == EXECUTION_INTENT_NET_EXPORT else 0.0,
+    )
+    # Plan the fixture site's 2.0 kW house load too, so the forecast-error guard
+    # does not read it as load above forecast.
     orphan_the_quarter(
         coordinator,
-        quarter_at(
-            10,
-            45,
-            intent=intent,
-            battery=TARGET_TOLERANCE_KWH,
-            authorised=TARGET_TOLERANCE_KWH,
-            export=TARGET_TOLERANCE_KWH
-            if intent == EXECUTION_INTENT_NET_EXPORT
-            else 0.0,
-        ),
+        replace(quarter, initial_desired_grid_kw=quarter.initial_desired_grid_kw + 2.0),
     )
     withdraw_publications(coordinator, monkeypatch)
 
