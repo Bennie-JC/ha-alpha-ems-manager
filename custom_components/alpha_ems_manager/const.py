@@ -3724,6 +3724,10 @@ DISPATCH_LIMIT_FREE_PV_ABSORPTION: Final = "free_pv_absorption"
 #: A reader seeing it knows the row bought past the split its forecast assumed, and
 #: that it bought no more than the objective it was already committed to.
 DISPATCH_LIMIT_COMPELLED_OBJECTIVE: Final = "compelled_objective"
+#: Projected grid import exceeds the row's planned import: forecast-error guard.
+DISPATCH_LIMIT_LOAD_ABOVE_FORECAST: Final = "load_above_forecast"
+#: kW the projected grid import may exceed the plan before a charge row is released.
+CHARGE_LOAD_ABOVE_FORECAST_KW: Final = 0.5
 
 #: What bounded a charge row's grid contribution. beta.54.
 #:
@@ -3951,6 +3955,7 @@ RETENTION_GATES: Final = frozenset(
 EXECUTION_STOP_QUARTER_TARGET_REACHED: Final = "quarter_target_reached"
 EXECUTION_STOP_QUARTER_EXPIRED: Final = "quarter_expired"
 EXECUTION_STOP_QUARTER_PROGRESS_UNKNOWN: Final = "quarter_progress_unknown"
+EXECUTION_STOP_LOAD_ABOVE_FORECAST: Final = "load_above_forecast"
 
 #: The clamp that bound an export setpoint, in the documented order.
 DISPATCH_LIMIT_MAX_DISCHARGE: Final = "inverter_discharge"

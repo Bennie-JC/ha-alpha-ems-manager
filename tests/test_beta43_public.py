@@ -55,6 +55,19 @@ START = datetime(2026, 9, 5, 20, 30, tzinfo=UTC)
 # ===========================================================================
 
 
+@pytest.fixture(autouse=True)
+def _no_forecast_error_guard(monkeypatch):
+    """These tests are about campaign targets, not the load-above-forecast guard.
+
+    The fixture site's load and the late entry into the row's catch-up rate both
+    differ from the plan, which the guard would (correctly) read as forecast error.
+    """
+    monkeypatch.setattr(
+        "custom_components.alpha_ems_manager.dispatch.CHARGE_LOAD_ABOVE_FORECAST_KW",
+        float("inf"),
+    )
+
+
 async def _started(hass, config_data, frank, live_surface, monkeypatch):  # noqa: F811
     coordinator = await start_the_charge_campaign(
         hass, config_data, frank, live_surface, monkeypatch

@@ -220,6 +220,7 @@ from .const import (
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_STEERING,
+    DISPATCH_LIMIT_LOAD_ABOVE_FORECAST,
     DISPATCH_LIMIT_NONE,
     DISPATCH_POWER_DEADBAND_KW,
     DOMAIN,  # noqa: F401  (patched by tests)
@@ -242,6 +243,7 @@ from .const import (
     EXECUTION_STOP_COHERENCE_LOST,
     EXECUTION_STOP_EXECUTION_ERROR,
     EXECUTION_STOP_EXTERNAL_WRITER,
+    EXECUTION_STOP_LOAD_ABOVE_FORECAST,
     EXECUTION_STOP_MANUAL_TAKEOVER,
     EXECUTION_STOP_MARKER_LOST,
     EXECUTION_STOP_NO_BATTERY_PLAN,
@@ -3470,6 +3472,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if decision is None:
             self._note_tick(now, TICK_SKIPPED_STALE_TARGET)
             return
+        # **Forecast-error guard.** A zero setpoint would be a Mode 2 total hold,
+        # which does not release discharge, so the row is stopped instead and the
+        # battery serves the house again. The next row is admitted as usual.
+        if decision.limited_by == DISPATCH_LIMIT_LOAD_ABOVE_FORECAST:
+            await self._async_stop_dispatch(
+                now,
+                snapshot,
+                EXECUTION_STOP_LOAD_ABOVE_FORECAST,
+                scope=STOP_SCOPE_ROW,
+            )
+            return
         # **A rate the actuator cannot express is a rest, not a fault. beta.36.**
         #
         # On 2026-08-31 production covered the row and the grid ceiling was nearly
@@ -5370,6 +5383,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 0.0, quarter.battery_allowance_kwh() - self._quarter_objective_kwh
             ),
             grid_remaining_kwh=max(0.0, grid_remaining),
+            planned_grid_kw=(
+                quarter.initial_desired_grid_kw
+                if quarter.intent == EXECUTION_INTENT_GRID_CHARGE
+                else None
+            ),
             # **Stage A's frozen verdict, beta.40.** Whether the tariff prefers
             # keeping free production to selling it.
             retention_authorised=quarter.absorption_authorised(),
