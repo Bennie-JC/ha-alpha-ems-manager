@@ -464,6 +464,7 @@ from .ems.outage.publisher import OutagePublisher, outage_detection_configured
 from .ems.prices.blocks import price_day_to_blocks
 from .ems.prices.quarters import market_day_quarters
 from .ems.tariffs import options_from_config, priced_intervals, prices_for_quarters
+from .ems.tariffs.from_options import tariff_rules_missing
 from .ems_bridge import entry_options
 from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
 from .ems_insight_inputs import capture_day_prices
@@ -507,6 +508,7 @@ from .ems_runtime import (
     schedule_weather_learning,
     sync_fallback_issues,
     sync_owner_issue,
+    sync_tariff_rules_issue,
     teach_load,
     teach_pv,
 )
@@ -1860,6 +1862,26 @@ def _daily_delta_attrs(pairs: Iterable[tuple[date, float]]) -> dict[str, Any]:
     }
 
 
+def _price_stored_days(
+    stored_days: tuple[tuple[Any, Any], ...], options: Any
+) -> list[tuple[datetime, float | None, float | None, float | None]]:
+    """Price the stored quarters of ``stored_days``; may raise ``ValueError``."""
+    quarters = sorted(
+        quarter
+        for _, stored in stored_days
+        if stored is not None
+        for quarter in stored.prices
+    )
+    if not quarters:
+        return []
+    starts = [start for start, _ in quarters]
+    market = [price for _, price in quarters]
+    buy, sell = prices_for_quarters(
+        market, starts, options, dt_util.get_default_time_zone()
+    )
+    return list(zip(starts, market, buy, sell, strict=True))
+
+
 class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Learns household load and publishes derived forecasts."""
 
@@ -1908,6 +1930,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.config = SourceConfig.from_entry(entry)
         #: Own price source; stay ``None`` unless the option is on.
         self.price_store: PriceStore | None = None
+        #: True while the statutory tariff table has no confirmed rule for today.
+        self.tariff_rules_missing = False
+        #: Why the last ``priced_quarters`` pricing failed, else ``None``.
+        self.priced_quarters_error: str | None = None
+        self._priced_quarters_cache: tuple[Any, Any] | None = None
         self.price_service: PriceService | None = None
         self.store = LearningStore(hass, entry.entry_id)
         #: Phase-2 forecast evidence. Deliberately a separate document set from
@@ -4917,9 +4944,35 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         No economic (DP) outcome is computed any more, so the plan-based figures
         (state, stored value, ``today_accounting``) are unavailable by
-        construction. The realised figures come from the LP ledger in the sensor.
+        construction. Under LP steering the state is the realised net value of the
+        LP ledger (#1135): the same sealed-day ``realized_eur`` sum that
+        ``battery_return`` uses as its numerator, over the same accounting period,
+        so the two never disagree. Without a sealed day it is unknown, with a
+        ``ROI_UNAVAILABLE_*`` reason code.
         """
-        return economic_value_summary(None)
+        payload = economic_value_summary(None)
+        if self.entry.options.get(CONF_STEERING, DEFAULT_STEERING) != STEERING_EMS_LP:
+            return payload
+        today = (now or dt_util.now()).date()
+        since = self._accounting_start(today)
+        days = self._lp_ledger_days(today, since)
+        if not days:
+            before = since is not None and bool(self._lp_ledger_days(today, None))
+            return {
+                **payload,
+                "unavailable_reason": (
+                    ROI_UNAVAILABLE_BEFORE_INVESTMENT
+                    if before
+                    else ROI_UNAVAILABLE_NO_HISTORY
+                ),
+            }
+        return {
+            "available": True,
+            "state": round(sum(sealed.realized_eur for _, sealed in days), 2),
+            "unavailable_reason": None,
+            "lp_sealed_days": len(days),
+            "sealed_through": max(day for day, _ in days).isoformat(),
+        }
 
     @callback
     def priced_quarters(
@@ -4929,28 +4982,36 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         Reads the own price store and prices it with ``prices_for_quarters`` and
         the runner's ``_tariff_options`` (supplier profile included), the pair the
-        LP uses. Empty, so the sensors are unknown, when the own price source is
-        off (no store) or no tariff options are configured: a market price is
-        never shown as an all-in price.
+        LP uses. Empty, so the sensors are unknown, only when there is no store,
+        no tariff options, pricing raised (the reason is kept in
+        ``priced_quarters_error`` and logged once), or the store is empty; a
+        market price is never shown as an all-in price. The sensors additionally
+        stay unknown when no stored quarter covers the current one.
+
+        The result is cached against the stored days and the tariff options, so
+        every sensor and attribute read of one state write prices the store once;
+        a store write or an options change makes the next call recompute.
         """
         store = self.price_store
         options = _runner_tariff_options(self.config)
         if store is None or options is None:
             return []
-        quarters = sorted(
-            quarter
-            for day in store.days()
-            if (stored := store.get_day(day)) is not None
-            for quarter in stored.prices
-        )
-        if not quarters:
-            return []
-        starts = [start for start, _ in quarters]
-        market = [price for _, price in quarters]
-        buy, sell = prices_for_quarters(
-            market, starts, options, dt_util.get_default_time_zone()
-        )
-        return list(zip(starts, market, buy, sell, strict=True))
+        stored_days = tuple((day, store.get_day(day)) for day in store.days())
+        key = (stored_days, options)
+        cached = getattr(self, "_priced_quarters_cache", None)
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        try:
+            rows = _price_stored_days(stored_days, options)
+        except ValueError as err:
+            if getattr(self, "priced_quarters_error", None) != str(err):
+                _LOGGER.warning("Own price sensors unknown, pricing failed: %s", err)
+            self.priced_quarters_error = str(err)
+            rows = []
+        else:
+            self.priced_quarters_error = None
+        self._priced_quarters_cache = (key, rows)
+        return rows
 
     @callback
     def lp_plan_view(self) -> LpPlanView | None:
@@ -9058,6 +9119,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.warning("Outage detection failed (%s: %s)", type(err).__name__, err)
             return None
 
+    def _sync_tariff_rules_issue(self, today: date) -> None:
+        """Track unconfirmed tariff rules; raise or clear the repair issue."""
+        self.tariff_rules_missing = tariff_rules_missing(
+            getattr(self.config, "tariff_rules_from", ""), today
+        )
+        sync_tariff_rules_issue(self.hass, self.tariff_rules_missing)
+
     async def _async_update_data(self) -> dict[str, Any]:
         """Recompute forecasts and confidence from the learned history."""
         now = dt_util.now()
@@ -9068,6 +9136,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         tz = dt_util.get_default_time_zone()
         today = now.date()
         tomorrow = today + timedelta(days=1)
+        self._sync_tariff_rules_issue(today)
         records = list(self.store.days.values())
 
         # Prepared once and shared. The bucketing depends only on the records
@@ -12646,6 +12715,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "benefit_basis_version": lifetime["basis_version"],
         }
 
+    def _lp_ledger_days(
+        self, today: date, since: date | None
+    ) -> list[tuple[date, Any]]:
+        """Return the LP sealed days before ``today`` from ``since`` on.
+
+        The one ledger read shared by ``economic_value`` and ``battery_return``.
+        """
+        days = []
+        for sealed in self.ems_shadow.net_return.sealed_days():
+            try:
+                day = date.fromisoformat(sealed.date)
+            except ValueError:
+                continue
+            if day < today and (since is None or day >= since):
+                days.append((day, sealed))
+        return days
+
     @callback
     def _battery_return_lp(
         self,
@@ -12663,14 +12749,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         accounting start on, so it matches ``economic_value``'s realised figure.
         Unsealed and completeness facts come from the LP days themselves.
         """
-        days = []
-        for sealed in self.ems_shadow.net_return.sealed_days():
-            try:
-                day = date.fromisoformat(sealed.date)
-            except ValueError:
-                continue
-            if day < today and (since is None or day >= since):
-                days.append((day, sealed))
+        days = self._lp_ledger_days(today, since)
         known = {day for day, _ in days}
         incomplete = sum(1 for _, sealed in days if sealed.incomplete_minutes > 0)
         base: dict[str, Any] = {

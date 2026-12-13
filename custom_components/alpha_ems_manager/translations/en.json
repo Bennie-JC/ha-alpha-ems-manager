@@ -129,6 +129,34 @@
           "battery_capacity_kwh": "Battery capacity (kWh)",
           "ev_present": "Electric vehicle present"
         }
+      },
+      "supplier": {
+        "title": "Energy supplier",
+        "description": "Choose your supplier and contract, or leave it empty to skip. You can confirm the contract's price components later in the options.",
+        "data": {
+          "supplier_choice": "Supplier and contract"
+        },
+        "data_description": {
+          "supplier_choice": "Optional. Stored as the same supplier and contract as the economics options page."
+        }
+      },
+      "preferences": {
+        "title": "Preferences",
+        "description": "Set your preferences. Only equipment found in your installation is asked about.",
+        "data": {
+          "savings_vs_comfort": "Savings versus comfort",
+          "boiler_t_min_c": "Minimum boiler temperature (°C)",
+          "boiler_t_max_c": "Maximum boiler temperature (°C)",
+          "ev_departure_time": "EV departure time",
+          "ev_required_energy_kwh": "Energy to charge the EV (kWh)"
+        },
+        "data_description": {
+          "savings_vs_comfort": "0 to 100. From 50 upwards the optimiser steers the battery for savings; below 50 the inverter keeps its own control.",
+          "boiler_t_min_c": "Lowest acceptable water temperature.",
+          "boiler_t_max_c": "Highest water temperature the boiler may be heated to.",
+          "ev_departure_time": "When the EV must be ready.",
+          "ev_required_energy_kwh": "How much energy the EV should have charged by departure."
+        }
       }
     },
     "error": {
@@ -141,7 +169,9 @@
       "ev_entity_same_as_house_load": "The flexible-load sensor must be a different entity from the house-load sensor. Baseline load is measured load minus flexible load, so selecting the same entity twice would make it zero for every interval.",
       "min_soc_not_below_max": "The minimum state of charge must leave some usable energy, so it has to be below 100 %.",
       "out_of_range": "Out of range: enter a value within the allowed limits.",
-      "invalid_sign": "Choose one of the listed sign conventions."
+      "invalid_sign": "Choose one of the listed sign conventions.",
+      "boiler_t_min_above_t_max": "The minimum boiler temperature cannot be higher than the maximum.",
+      "supplier_unknown": "No bundled tariff profile exists for this supplier and contract today."
     },
     "abort": {
       "solcast_not_configured": "You enabled the PV forecast, but Solcast PV Forecast is not set up. Add that integration first, or go back and turn the PV forecast off."
@@ -352,9 +382,9 @@
         },
         "data_description": {
           "minimum_trade_gain_eur": "How much a single charge or discharge has to earn before it is worth planning, in euros. Charged once per stretch of one action, not per kilowatt-hour, which is what stops a plan full of two-cent trades that wear the battery for nothing. Zero means take every trade the prices justify. This is not a wear model: it is your answer to \"how small is too small\". Charging to protect the reserve ignores it, because keeping the house supplied is not a trade -- and so does your own solar entering the battery, because nobody chose to do that.",
-          "grid_charge_margin_eur_per_kwh": "An additional economic requirement, in euros per kilowatt-hour, on the energy a charge actually causes to be bought from the grid. Zero -- the default -- behaves exactly as before, so upgrading changes nothing until you set it. It exists because the minimum gain per trade is a fixed amount: once a trade clears it the volume behind it is unconstrained, so a fourteen-kilowatt-hour round trip can be planned while earning under four cents a kilowatt-hour. Set this and every bought kilowatt-hour has to earn its keep, not just the trade as a whole. Four things are outside it by construction: your own solar entering the battery, the solar share of a quarter that mixes sun and grid, discharging to supply the house, and charging to protect the reserve -- keeping the house supplied outranks every economic figure. It is not a wear model.",
+          "grid_charge_margin_eur_per_kwh": "An additional economic requirement, in euros per kilowatt-hour, on the energy a charge actually causes to be bought from the grid. The default is a small floor of 0.005 euro per kilowatt-hour, applied on both the energy charged and the energy discharged (per AC kWh), so flat or near-flat price curves do not cycle the battery. Set zero to switch it off. Upgrading replaces a stored zero with this default; any other value you set is kept. It exists because the minimum gain per trade is a fixed amount: once a trade clears it the volume behind it is unconstrained, so a fourteen-kilowatt-hour round trip can be planned while earning under four cents a kilowatt-hour. Set this and every bought kilowatt-hour has to earn its keep, not just the trade as a whole. Four things are outside it by construction: your own solar entering the battery, the solar share of a quarter that mixes sun and grid, discharging to supply the house, and charging to protect the reserve -- keeping the house supplied outranks every economic figure. It is not a wear model.",
           "max_export_kw": "Optional maximum power in kW the site may export at the meter. Leave empty for no limit. The plan never exports more than this per quarter.",
-          "battery_throughput_cost_eur_per_kwh": "A cost, in euros per kilowatt-hour, charged on every kilowatt-hour that moves through the battery in either direction. Zero -- the default -- behaves exactly as before, so upgrading changes nothing until you set it. It is the only one of the three economic terms whose basis is throughput: the minimum gain per trade is charged once per run, and the grid-charge margin only on energy a charge actually causes to be bought. Set this and a plan has to earn more than the cycling it asks for, which suppresses long shallow round trips that clear every other test on volume alone. Charged linearly, which under-prices deep cycling and over-prices shallow cycling: real degradation is convex in depth, and modelling that honestly would need throughput-so-far as a fourth solver dimension. So it is a lever, not a wear model, and it was reachable only by hand-editing storage before this release.",
+          "battery_throughput_cost_eur_per_kwh": "A cost, in euros per kilowatt-hour, charged on every kilowatt-hour that moves through the battery in either direction. The default is a small floor of 0.005 euro per kilowatt-hour, applied on both the energy charged and the energy discharged (per AC kWh), so flat or near-flat price curves do not cycle the battery. Set zero to switch it off. Upgrading replaces a stored zero with this default; any other value you set is kept. It is the only one of the three economic terms whose basis is throughput: the minimum gain per trade is charged once per run, and the grid-charge margin only on energy a charge actually causes to be bought. Set this and a plan has to earn more than the cycling it asks for, which suppresses long shallow round trips that clear every other test on volume alone. Charged linearly, which under-prices deep cycling and over-prices shallow cycling: real degradation is convex in depth, and modelling that honestly would need throughput-so-far as a fourth solver dimension. So it is a lever, not a wear model, and it was reachable only by hand-editing storage before this release.",
           "allow_grid_charging": "Whether the plan may **buy** energy from the grid to put in the battery. Off by default, because a battery that only ever stores your own solar cannot lose money on a price forecast. Turning it on lets the plan buy in cheap hours. This is about buying only: your panels filling the battery is not grid charging, needs no permission, and shows as \"hold\" rather than \"charge\".",
           "allow_battery_export": "Whether the plan may sell stored energy back to the grid. Off by default. Turning it on lets the plan value your battery at the export price rather than only at the import price it avoids, which usually finds more to do in the evening peak. **Since beta.32 this is executed rather than only advised**: an inverter command exists, so a sale the plan announces is a sale it will attempt. Two things follow. The plan will now refuse a sale whose price does not beat what that energy is worth to your house before the next cheap window -- selling at 0.29 to buy the same energy back at 0.30 is a loss, however good the headline price looks -- and it publishes what that protection cost, so you can check it. And with this switched off the battery still feeds the house exactly as before; nothing about this setting has ever stopped ordinary self-consumption.",
           "battery_investment_eur": "What the battery installation cost, in euros, before any subsidy. Optional, and leaving it empty is not the same as entering zero: with no figure here the Battery Return sensor is unavailable with a reason, rather than reporting a recovery against a battery that cost nothing. This setting reaches nothing that decides -- capital cost is not a marginal cost and most of an installed battery is sunk, so a purchase price must never be able to move a dispatch.",
@@ -653,6 +683,17 @@
         "heating_safety": "Heating safety",
         "garage": "Garage",
         "pets": "Pets"
+      }
+    },
+    "unavailable_reason": {
+      "options": {
+        "no_price_store": "The own price source is switched off, so there are no prices to show.",
+        "no_price_data": "No day-ahead prices have been stored yet.",
+        "no_tariff_rules": "The statutory tariff rules are not confirmed for today. Set the tariff rules date in the economics options.",
+        "price_calculation_failed": "The all-in price could not be calculated from the tariff options.",
+        "no_plan_yet": "No plan has been made yet.",
+        "no_pv": "No PV forecast is available.",
+        "no_reserve_projection": "No reserve projection could be formed."
       }
     }
   },
@@ -1061,6 +1102,10 @@
     "fqp_no_longer_needed": {
       "title": "Frank Quarter Prices is no longer needed",
       "description": "Alpha EMS Manager now fetches day-ahead prices itself and treats the Frank Quarter Prices integration only as a fallback. Your Frank setup was mapped to the Frank Energie supplier profile. You may now remove the Frank Quarter Prices integration; this notice clears when you do. To confirm the supplier terms: open Alpha EMS Manager, choose Configure, go to the economics page and confirm or correct the components of the Frank Energie profile."
+    },
+    "tariff_rules_missing": {
+      "title": "Tariff rules are not confirmed",
+      "description": "The statutory tariff rules (energy tax) are not confirmed for today, so import and export prices may be unknown or based on unconfirmed values. Open Alpha EMS Manager, choose Configure, go to the economics page and set the tariff rules date (and the energy tax) yourself. This notice clears once the rules are confirmed or you set the date."
     },
     "ems_fallback": {
       "title": "EMS fallback: AlphaESS own mode",

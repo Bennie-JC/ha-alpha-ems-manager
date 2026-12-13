@@ -10,6 +10,9 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from custom_components.alpha_ems_manager.const import (
+    DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+)
 from custom_components.alpha_ems_manager.ems.assets.battery import (
     BatterySpec,
     EfficiencyBand,
@@ -17,6 +20,9 @@ from custom_components.alpha_ems_manager.ems.assets.battery import (
 from custom_components.alpha_ems_manager.ems.optimizer import (
     TerminalValue,
     build_and_solve,
+)
+from custom_components.alpha_ems_manager.ems.optimizer.margins import (
+    wear_dc_from_ac_option,
 )
 from custom_components.alpha_ems_manager.ems.optimizer.model import RawSolution
 from custom_components.alpha_ems_manager.ems.tariffs.model import (
@@ -121,3 +127,56 @@ def test_equal_prices_with_wear_never_charge_then_discharge():
     assert sol.status == "Optimal"
     assert sum(sol.charge_ac_kwh) <= MIN_KWH or sum(sol.discharge_ac_kwh) <= MIN_KWH
     assert abs(net_return(sol) - net_return(no_battery(problem))) < 1e-6
+
+
+# --- default throughput cost: flat and sub-hurdle curves must not cycle ----------
+
+BASE = 0.20
+
+
+def _default_wear(eta_c: float, eta_d: float) -> float:
+    return wear_dc_from_ac_option(
+        DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH, eta_c, eta_d
+    )
+
+
+def _curve(spread: float) -> list[float]:
+    return [BASE] * HALF + [BASE + spread] * HALF
+
+
+def _cycles(spread: float, eta: float, wear: float) -> tuple[int, int]:
+    bat = _bat(eta_c=eta, eta_d=eta, wear=wear)
+    charge, dis = _steps(_solve(_curve(spread), NO_TAX_VAT, bat))
+    return len(charge), len(dis)
+
+
+def test_the_default_throughput_cost_is_a_non_zero_floor():
+    assert DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH == 0.005
+    assert _default_wear(1.0, 1.0) == 0.01
+
+
+def test_flat_curve_never_cycles_with_the_default_wear():
+    for eta in (1.0, 0.95):
+        assert _cycles(0.0, eta, _default_wear(eta, eta)) == (0, 0)
+
+
+def test_sub_hurdle_spread_at_unit_efficiency_never_cycles():
+    # 0.9 cent spread against 1.0 cent of wear per DC kWh cycled.
+    assert _cycles(0.009, 1.0, _default_wear(1.0, 1.0)) == (0, 0)
+
+
+def test_one_cent_spread_at_realistic_efficiency_never_cycles():
+    assert _cycles(0.010, 0.95, _default_wear(0.95, 0.95)) == (0, 0)
+
+
+def test_default_wear_stops_a_spread_that_cycles_without_wear():
+    # Margin per DC kWh is about +0.0037 without wear and -0.0063 with it.
+    free = _cycles(0.012, 0.98, 0.0)
+    worn = _cycles(0.012, 0.98, _default_wear(0.98, 0.98))
+    assert free[0] >= 4 and free[1] >= 4
+    assert worn == (0, 0)
+
+
+def test_a_ten_cent_spread_still_cycles_with_the_default_wear():
+    charge, dis = _cycles(0.10, 0.95, _default_wear(0.95, 0.95))
+    assert charge >= 4 and dis >= 4
