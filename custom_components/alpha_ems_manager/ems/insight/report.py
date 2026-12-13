@@ -9,6 +9,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .decision_text import TRADING_GAIN_TEXT_EN, TRADING_GAIN_TEXT_NL
+
 STRATEGIES = frozenset({"lp", "dp", "native", "off"})
 TERMINAL_BASES = frozenset(
     {
@@ -148,6 +150,7 @@ def insight_report(
     price_fill: Any = None,
     curtail: Any = None,
     weather_quality: Any = None,
+    trading_gain: Any = None,
 ) -> dict[str, Any]:
     """Return the JSON-serialisable insight block."""
 
@@ -181,4 +184,10 @@ def insight_report(
         "price_fill": _price_fill(price_fill),
         "curtailment": _curtailment(curtail),
         "weather_quality": _weather_quality(weather_quality),
+        "trading_gain_vs_self_consumption_eur": _num(trading_gain),
+        "trading_gain_explanation": {
+            "unit": "EUR",
+            "en": TRADING_GAIN_TEXT_EN,
+            "nl": TRADING_GAIN_TEXT_NL,
+        },
     }

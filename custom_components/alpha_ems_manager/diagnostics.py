@@ -664,6 +664,7 @@ def _insight_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         ),
         curtail=get("curtailment"),
         weather_quality=get("weather_quality"),
+        trading_gain=get("trading_gain"),
     )
     block["weekly_ledger"] = _weekly_ledger(coordinator)
     block |= last_campaign_trade_fields(coordinator)

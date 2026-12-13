@@ -587,8 +587,12 @@ async def test_insight_block_has_all_keys_and_none_without_data(
         "weekly_ledger",
         "reconciliation",
         "weather_quality",
+        "trading_gain_vs_self_consumption_eur",
+        "trading_gain_explanation",
     }
     assert insight["weather_quality"] is None
+    assert insight["trading_gain_vs_self_consumption_eur"] is None
+    assert insight["trading_gain_explanation"]["unit"] == "EUR"
     json.dumps(insight)
 
 
