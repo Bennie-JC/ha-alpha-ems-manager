@@ -2304,6 +2304,12 @@ class ShadowRunner:
                 incomplete_minutes_today=incomplete[0],
                 incomplete_minutes_month=incomplete[1],
                 start_advice=_start_advice(coordinator, problem.import_price),
+                terminal_slope_eur_kwh=(
+                    None
+                    if problem.terminal is None
+                    else problem.terminal.slopes_eur_kwh[0]
+                ),
+                terminal_basis=problem.terminal_basis,
                 **self.net_return.snapshot_fields(),
             )
             self._set_decision_explanation(coordinator, inputs, outcome)

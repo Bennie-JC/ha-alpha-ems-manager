@@ -18,6 +18,24 @@ TitleLookup = Callable[[str], str]
 TITLES: dict[str, dict[str, str]] = {
     "nl": {
         "dashboard": "Alpha EMS",
+        "view_plan": "Plan en beslissingen",
+        "card_plan_decision": "Huidige beslissing",
+        "card_plan_upcoming": "Komende acties",
+        "card_plan_blocked": "Handel geblokkeerd",
+        "card_plan_prices": "Prijzen en batterijvermogen",
+        "plan_label_action": "Actie",
+        "plan_label_alternative": "Beste alternatief",
+        "plan_label_benefit": "Voordeel (schatting)",
+        "plan_action_charge_grid": "Laden van het net",
+        "plan_action_charge_pv": "Laden met zonnestroom",
+        "plan_action_discharge": "Ontladen naar het huis",
+        "plan_action_export": "Terugleveren",
+        "plan_no_actions": "Geen acties gepland.",
+        "plan_blocked_warning": (
+            "**Geen handel:** de tarieven zijn niet bevestigd. De batterij "
+            "koopt en verkoopt niet tot u de tarieven bevestigt. Zie de "
+            "reparatiemelding van Alpha EMS Manager."
+        ),
         "view_flows": "Energiestromen",
         "view_expectations": "Verwachtingen",
         "view_solar": "Zon",
@@ -49,6 +67,24 @@ TITLES: dict[str, dict[str, str]] = {
     },
     "en": {
         "dashboard": "Alpha EMS",
+        "view_plan": "Plan and decisions",
+        "card_plan_decision": "Current decision",
+        "card_plan_upcoming": "Upcoming actions",
+        "card_plan_blocked": "Trading blocked",
+        "card_plan_prices": "Prices and battery power",
+        "plan_label_action": "Action",
+        "plan_label_alternative": "Best alternative",
+        "plan_label_benefit": "Benefit (estimate)",
+        "plan_action_charge_grid": "Charge from grid",
+        "plan_action_charge_pv": "Charge from solar",
+        "plan_action_discharge": "Discharge to the house",
+        "plan_action_export": "Export",
+        "plan_no_actions": "No actions planned.",
+        "plan_blocked_warning": (
+            "**Not trading:** the tariffs are not confirmed. The battery will "
+            "not buy or sell until you confirm the tariffs. See the repair "
+            "notice of Alpha EMS Manager."
+        ),
         "view_flows": "Energy flows",
         "view_expectations": "Expectations",
         "view_solar": "Solar",

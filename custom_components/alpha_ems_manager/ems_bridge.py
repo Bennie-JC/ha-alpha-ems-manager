@@ -55,6 +55,7 @@ from .ems.optimizer.model import Problem, clamp_exports
 from .ems.optimizer.scenarios import expected_load_surplus, generate_scenarios
 from .ems.optimizer.terminal import (
     TerminalValue,
+    conservative_import_price,
     terminal_from_outlook,
     terminal_from_scenarios,
 )
@@ -383,8 +384,14 @@ def terminal_for_horizon(
     expected_load = sum(max(0.0, d - p) for d, p in zip(w_load, w_pv, strict=True))
     expected_surplus = sum(max(0.0, p - d) for d, p in zip(w_load, w_pv, strict=True))
     try:
+        window = imports[-n:]
         return terminal_from_scenarios(
-            imports[-n:], exports[-n:], expected_load, expected_surplus, battery
+            window,
+            exports[-n:],
+            expected_load,
+            expected_surplus,
+            battery,
+            max_high_import_eur_kwh=conservative_import_price(window, window),
         )
     except ValueError:
         return None
@@ -421,12 +428,14 @@ def terminal_from_scenario_tail(
             load_fc, pv_fc, prices, n=TERMINAL_SCENARIOS, seed=TERMINAL_SEED
         )
         expected_load, expected_surplus = expected_load_surplus(scenarios, steps - n)
+        window = imports[steps - n :]
         return terminal_from_scenarios(
-            imports[steps - n :],
+            window,
             exports[steps - n :],
             expected_load,
             expected_surplus,
             battery,
+            max_high_import_eur_kwh=conservative_import_price(window, window),
         )
     except ValueError:
         return None
@@ -575,25 +584,39 @@ def _make_problem(
 ) -> Problem:
     """``scenario_bands`` (extended horizon) selects the scenario terminal value."""
     terminal: TerminalValue | None = None
-    if snap.terminal_enabled:
+    terminal_basis = "none"
+    # Unconfirmed tariffs: no terminal value (it would value energy at guessed
+    # prices). This sits before every path, the outlook one included.
+    if not snap.tariffs_confirmed:
+        terminal_basis = "none_unconfirmed_tariffs"
+    elif snap.terminal_enabled:
         outlook = snap.later_outlook
         if outlook is not None:
             try:
+                n = round(24 / STEP_H)
                 terminal = terminal_from_outlook(
                     outlook.import_prices,
                     outlook.export_prices,
                     outlook.expected_load_kwh,
                     outlook.expected_surplus_kwh,
                     battery,
+                    max_high_import_eur_kwh=conservative_import_price(
+                        outlook.import_prices, imports[-n:]
+                    ),
                 )
+                terminal_basis = "conservative_outlook"
             except ValueError:
                 terminal = None
         elif scenario_bands is None:
             terminal = terminal_for_horizon(imports, exports, load, pv, battery, STEP_H)
+            terminal_basis = "horizon_tail"
         else:
             terminal = terminal_from_scenario_tail(
                 imports, exports, *scenario_bands, battery, STEP_H, steps
             )
+            terminal_basis = "scenario_tail"
+    if terminal is None and terminal_basis != "none_unconfirmed_tariffs":
+        terminal_basis = "none"
     airco = _airco_load(snap.airco, steps, pv)
     boiler = _boiler_load(snap.boiler, steps)
     cap = snap.actuator_capability
@@ -625,6 +648,7 @@ def _make_problem(
         max_export_kw=snap.max_export_kw,
         loads=tuple(x for x in (airco, boiler) if x is not None),
         terminal=terminal,
+        terminal_basis=terminal_basis,
         **cap_fields,
     )
 

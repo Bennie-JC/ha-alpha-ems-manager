@@ -10,6 +10,15 @@ import re
 from typing import Any
 
 STRATEGIES = frozenset({"lp", "dp", "native", "off"})
+TERMINAL_BASES = frozenset(
+    {
+        "conservative_outlook",
+        "horizon_tail",
+        "scenario_tail",
+        "none_unconfirmed_tariffs",
+        "none",
+    }
+)
 # Mirrors ``const.NG_FALLBACK_REASON_OPTIONS`` (HA-bound, so not importable
 # here); ``tests/ems/insight/test_report.py`` pins that the two stay equal.
 FALLBACK_REASONS = frozenset(
@@ -154,6 +163,8 @@ def insight_report(
         "plan_horizon_h": _num(snap("plan_horizon_h")),
         "plan_net_cost_eur": _num(snap("plan_net_cost_eur")),
         "plan_terminal_value_eur": _num(snap("plan_terminal_value_eur")),
+        "plan_terminal_slope_eur_kwh": _num(snap("plan_terminal_slope_eur_kwh")),
+        "plan_terminal_basis": _enum(snap("plan_terminal_basis"), TERMINAL_BASES),
         "net_today_eur": _num(snap("net_today_eur")),
         "net_month_eur": _num(snap("net_month_eur")),
         "comparison": _comparison(comparison),
