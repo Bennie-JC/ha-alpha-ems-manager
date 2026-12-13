@@ -16,7 +16,7 @@ from ..const import (
     STEERING_EMS_LP,
 )
 from ..economic_snapshot import execution_revision
-from ..ems_runner import apply_strategy
+from ..ems_runner import apply_strategy, lp_suspended_now
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -52,6 +52,12 @@ async def live_targets(
             apply_strategy(coord)
             coord._sync_fallback_issues(steering)
             return targets
+        suspended = lp_suspended_now(coord)
+        if suspended or getattr(coord.ems_shadow, "suspended", False):
+            coord.ems_shadow.sync_suspension(coord)
+        if suspended:
+            # An outage holds the LP back: no plan, no target, no write.
+            return ()
         # The LP must plan before the targets are published, so it runs here
         # and the later shadow call is skipped for this refresh.
         coord._lp_ran_this_refresh = True
