@@ -4,10 +4,10 @@
 
 Steps: create a venv with the pinned ``homeassistant`` (never in the repo), seed a
 temp config dir (synthetic sources and entry, working-tree integration), start
-``hass`` on a free port, create the onboarding owner, write an access token to the
-temp dir, wait until the entry is loaded (and, with ``--expect-dashboard``, until
-that dashboard is registered). One JSON status line per step; non-zero exit on
-failure. The browser part lives elsewhere.
+``hass`` on a free port, create the onboarding owner, finish onboarding, write an
+access token to the temp dir, wait until the entry is loaded (and, with
+``--expect-dashboard``, until that dashboard is registered). One JSON status line
+per step; non-zero exit on failure. The browser part lives elsewhere.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -109,6 +110,35 @@ def free_port() -> int:
         return sock.getsockname()[1]
 
 
+def base_component_requirements(components_dir: Path) -> list[str]:
+    """Requirements of the components ``helpers/service.py`` imports eagerly.
+
+    ``get_services`` (needed by the frontend before any view renders) imports a
+    fixed set of base components, e.g. ``ai_task`` -> ``conversation`` ->
+    ``hassil``. A plain ``pip install homeassistant`` lacks their requirements, so
+    the frontend hangs on "Loading data". Read from the installed version's own
+    files, so the pins follow ``--ha-version``.
+    """
+    source = (components_dir.parent / "helpers" / "service.py").read_text()
+    found = re.search(r"def _base_components.*?import \((.*?)\)", source, re.S)
+    if found is None:
+        return []
+    names = re.sub(r"#[^\n]*", "", found.group(1)).split(",")
+    todo = [name.strip() for name in names if name.strip()]
+    seen: set[str] = set()
+    requirements: set[str] = set()
+    while todo:
+        name = todo.pop()
+        manifest = components_dir / name / "manifest.json"
+        if name in seen or not manifest.exists():
+            continue
+        seen.add(name)
+        data = json.loads(manifest.read_text())
+        requirements.update(data.get("requirements", []))
+        todo += data.get("dependencies", []) + data.get("after_dependencies", [])
+    return sorted(requirements)
+
+
 def ensure_venv(venv_dir: Path, python: str, ha_version: str) -> Path:
     """Create the venv and install the pinned Home Assistant (cached per version)."""
     exe = venv_dir / "bin" / "python"
@@ -119,6 +149,15 @@ def ensure_venv(venv_dir: Path, python: str, ha_version: str) -> Path:
             [str(exe), "-m", "pip", "install", "-q", f"homeassistant=={ha_version}"],
             check=True,
         )
+        package = subprocess.run(
+            [str(exe), "-c", "import homeassistant; print(homeassistant.__file__)"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        extra = base_component_requirements(Path(package).parent / "components")
+        if extra:
+            subprocess.run([str(exe), "-m", "pip", "install", "-q", *extra], check=True)
         marker.write_text(ha_version)
     return exe
 
@@ -187,6 +226,7 @@ def run(args: argparse.Namespace) -> int:
         status(step="http", ok=True)
         access = token.create_owner(base_url, "e2e-" + os.urandom(8).hex())
         token.write_token(workdir, access)
+        token.finish_onboarding(base_url, access)
         status(step="token", ok=True, token_file=str(where["token"]))
         while (state := entry_state(base_url, access)) != "loaded":
             if (

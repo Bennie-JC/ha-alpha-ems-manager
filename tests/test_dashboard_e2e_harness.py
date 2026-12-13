@@ -189,3 +189,68 @@ def test_blocked_state_failure_is_reported_per_language(language) -> None:
     assert expect.missing("blocked", language, page, [{"state": "on"}]) == [
         f"missing state: {expect.BLOCKED_STATE}"
     ]
+
+
+def test_finish_onboarding_posts_only_the_open_steps(monkeypatch) -> None:
+    calls: list = []
+
+    def fake(url, *, data=None, headers=None):
+        calls.append((url, data, headers))
+        if url.endswith("/api/onboarding"):
+            return [
+                {"step": "user", "done": True},
+                {"step": "core_config", "done": True},
+                {"step": "analytics", "done": False},
+                {"step": "integration", "done": False},
+            ]
+        return {}
+
+    monkeypatch.setattr(token, "_request", fake)
+    assert token.finish_onboarding("http://h:1", "tok") == ["analytics", "integration"]
+    posted = {url.rsplit("/", 1)[1]: (data, headers) for url, data, headers in calls}
+    assert "core_config" not in posted
+    assert posted["analytics"][1]["Authorization"] == "Bearer tok"
+    body = json.loads(posted["integration"][0])
+    assert body["client_id"] == "http://h:1/"
+    assert body["redirect_uri"].startswith("http://h:1/")
+
+
+def _component(root: Path, name: str, reqs=(), deps=(), after=()) -> None:
+    (root / name).mkdir(parents=True)
+    manifest = {
+        "requirements": list(reqs),
+        "dependencies": list(deps),
+        "after_dependencies": list(after),
+    }
+    (root / name / "manifest.json").write_text(json.dumps(manifest))
+
+
+def test_base_component_requirements_follow_dependencies(tmp_path) -> None:
+    package = tmp_path / "homeassistant"
+    components = package / "components"
+    (package / "helpers").mkdir(parents=True)
+    (package / "helpers" / "service.py").write_text(
+        "def _base_components():\n"
+        "    from homeassistant.components import (  # noqa: PLC0415\n"
+        "        ai_task,\n"
+        "        camera,\n"
+        "    )\n"
+    )
+    _component(components, "ai_task", deps=["conversation"])
+    _component(components, "conversation", reqs=["hassil==1"], deps=["http"])
+    _component(components, "camera", reqs=["PyTurboJPEG==1"], after=["stream"])
+    _component(components, "stream", reqs=["av==1"])
+    _component(components, "http", reqs=["aiohttp==1"])
+    _component(components, "unused", reqs=["never==1"])
+    assert boot.base_component_requirements(components) == [
+        "PyTurboJPEG==1",
+        "aiohttp==1",
+        "av==1",
+        "hassil==1",
+    ]
+
+
+def test_base_component_requirements_without_the_function_is_empty(tmp_path) -> None:
+    (tmp_path / "helpers").mkdir()
+    (tmp_path / "helpers" / "service.py").write_text("x = 1\n")
+    assert boot.base_component_requirements(tmp_path / "components") == []
