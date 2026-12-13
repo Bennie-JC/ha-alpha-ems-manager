@@ -44,7 +44,10 @@ async def test_a_deliberately_set_value_is_kept(hass, value):
 
 async def test_an_entry_without_the_key_is_left_alone(hass):
     entry = _migrate(hass, {"other": 1})
-    assert dict(entry.options) == {"other": 1}
+    # Only the (empty) backup marker is added; nothing was dropped.
+    assert entry.options["other"] == 1
+    assert entry.options["migration_backup"]["dropped"] == []
+    assert set(entry.options) == {"other", "migration_backup"}
     assert entry.minor_version == 6
 
 

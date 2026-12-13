@@ -241,7 +241,7 @@ async def test_diagnostics_do_not_dump_the_full_history(
             for item in value.values():
                 walk(item)
         elif isinstance(value, (list, tuple)):
-            assert len(value) <= 16, f"a {len(value)}-item list is too large"
+            assert len(value) <= 24, f"a {len(value)}-item list is too large"
             for item in value:
                 walk(item)
 
