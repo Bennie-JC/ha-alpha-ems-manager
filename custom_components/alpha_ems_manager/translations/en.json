@@ -687,7 +687,9 @@
     },
     "unavailable_reason": {
       "options": {
-        "no_price_store": "The own price source is switched off, so there are no prices to show.",
+        "own_price_source_off": "The own price source is switched off, so there are no prices to show.",
+        "no_supplier": "No supplier is configured, so there is no supplier-based price. Choose a supplier in the economics options.",
+        "supplier_unresolved": "The configured supplier and contract cannot be resolved to a price profile. Check the supplier in the economics options.",
         "no_price_data": "No day-ahead prices have been stored yet.",
         "no_tariff_rules": "The statutory tariff rules are not confirmed for today. Set the tariff rules date in the economics options.",
         "price_calculation_failed": "The all-in price could not be calculated from the tariff options.",
@@ -958,6 +960,10 @@
     "fqp_no_longer_needed": {
       "title": "Frank Quarter Prices is no longer needed",
       "description": "Alpha EMS Manager now fetches day-ahead prices itself and treats the Frank Quarter Prices integration only as a fallback. Your Frank setup was mapped to the Frank Energie supplier profile. You may now remove the Frank Quarter Prices integration; this notice clears when you do. To confirm the supplier terms: open Alpha EMS Manager, choose Configure, go to the economics page and confirm or correct the components of the Frank Energie profile."
+    },
+    "price_supplier_unresolved": {
+      "title": "Price supplier cannot be resolved",
+      "description": "The configured supplier ({supplier}) cannot be resolved to a price profile, so the import and export price sensors stay unknown (reason: supplier_unresolved); market prices are never shown as all-in prices. Open Alpha EMS Manager, choose Configure, go to the economics page and check or re-select the supplier and contract. This notice clears once the supplier resolves."
     },
     "tariff_rules_missing": {
       "title": "Tariff rules are not confirmed",
