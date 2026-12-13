@@ -8,6 +8,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from .calculator import floor_feed_in
+
 
 @dataclass(frozen=True)
 class TariffRules:
@@ -18,7 +20,8 @@ class TariffRules:
     (private export carries no VAT). ``energy_tax`` has no default: the caller
     supplies it. ``feed_in_fee`` is a supplier fee per exported kWh;
     ``export_floor`` (None = off) is the lowest final export price. Both apply
-    outside netting only.
+    outside netting only. ``export_floor_fraction`` is the statutory floor
+    ``fraction * market`` (market > 0 only), applied before ``export_floor``.
     """
 
     energy_tax: float
@@ -29,6 +32,7 @@ class TariffRules:
     export_tax_refund: float = 0.0
     export_floor: float | None = None
     feed_in_fee: float = 0.0
+    export_floor_fraction: float = 0.0
 
 
 def quarter_prices(
@@ -52,9 +56,11 @@ def quarter_prices(
     extra = rules.export_adjustment + rules.export_tax_refund
     fee = rules.feed_in_fee
     floor = rules.export_floor
-    if floor is None:
-        return imports, [m + extra - fee for m in market]
-    return imports, [max(m + extra - fee, floor) for m in market]
+    frac = rules.export_floor_fraction
+    exports = [floor_feed_in(m + extra - fee, m, frac) for m in market]
+    if floor is not None:
+        exports = [max(x, floor) for x in exports]
+    return imports, exports
 
 
 def breakeven_later_price(

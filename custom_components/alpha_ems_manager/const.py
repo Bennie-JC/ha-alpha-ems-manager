@@ -5747,6 +5747,10 @@ CONF_EMERGENCY_BACKUP_MAX_KW: Final = "emergency_backup_max_kw"
 DEFAULT_EMERGENCY_BACKUP_MAX_KW: Final = None
 CONF_EMERGENCY_CRITICAL_LOAD_KW: Final = "emergency_critical_load_kw"
 DEFAULT_EMERGENCY_CRITICAL_LOAD_KW: Final = None
+#: Advanced override of the everyday (normal) emergency reserve, in percent of
+#: the battery. Empty (absent) means the learned suggestion, else the configured
+#: ``CONF_EMERGENCY_TARGET_NORMAL``.
+CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT: Final = "emergency_reserve_override_percent"
 # Latitude and longitude default to the Home Assistant home location.
 CONF_EMERGENCY_LATITUDE: Final = "emergency_latitude"
 CONF_EMERGENCY_LONGITUDE: Final = "emergency_longitude"
