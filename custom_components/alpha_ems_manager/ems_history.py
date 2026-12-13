@@ -12,6 +12,7 @@ from dataclasses import replace
 from datetime import date, datetime
 from typing import Any
 
+from .ems.energy.load_flow import quarter_base_kwh
 from .ems.forecast.load import BiasCorrectedLoadForecaster
 from .ems.forecast.pv import BUCKETS, DEFAULT_RHO, ArrayCorrection, PvForecaster
 from .ems.forecast.state import LearnedState
@@ -53,15 +54,7 @@ def base_quarter_kwh(
     is missing, or when a classified role has no sample for the quarter: a gap
     is never zero-filled. Without ``flex`` this is the legacy baseline.
     """
-    if measured_kwh is None or (ev_expected and ev_kwh is None):
-        return None
-    value = measured_kwh - (ev_kwh or 0.0)
-    for role in flex:
-        sample = (role_kwh or {}).get(role)
-        if sample is None:
-            return None
-        value -= sample
-    return max(value, 0.0)
+    return quarter_base_kwh(measured_kwh, ev_kwh, ev_expected, role_kwh, flex)
 
 
 def _role_sample(record: DayRecord, role: str, index: int) -> float | None:

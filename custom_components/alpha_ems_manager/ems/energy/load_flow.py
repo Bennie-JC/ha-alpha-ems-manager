@@ -7,7 +7,7 @@ that ``base + sum(components) + residual == total`` for every quarter.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
 from ..forecast.base_load import derive_base_load
@@ -75,3 +75,30 @@ def assert_sums(flow: LoadFlow, tol: float = DEFAULT_TOLERANCE_KWH) -> float:
     if worst > tol:
         raise ValueError(f"load flow deviates from total by {worst} kWh (tol {tol})")
     return worst
+
+
+def quarter_base_kwh(
+    measured_kwh: float | None,
+    ev_kwh: float | None,
+    ev_expected: bool,
+    role_kwh: Mapping[str, float | None] | None,
+    subtract_roles: Collection[str],
+) -> float | None:
+    """Base load of one quarter: household minus EV minus the given roles.
+
+    The single derivation behind ``DayRecord.baseline_at`` and
+    ``ems_history.base_quarter_kwh``. ``None`` when the household reading is
+    missing, when an expected EV reading is missing, or when a role in
+    ``subtract_roles`` has no sample: a gap is never zero-filled. Meter noise
+    below zero clamps to 0.0 (legacy baseline behaviour). Without roles this is
+    the legacy EV-only baseline.
+    """
+    if measured_kwh is None or (ev_expected and ev_kwh is None):
+        return None
+    value = measured_kwh - (ev_kwh or 0.0)
+    for role in subtract_roles:
+        sample = (role_kwh or {}).get(role)
+        if sample is None:
+            return None
+        value -= sample
+    return max(value, 0.0)
