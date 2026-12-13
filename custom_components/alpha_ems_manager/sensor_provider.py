@@ -64,14 +64,20 @@ def household_load_from_record(record: Any) -> HouseholdLoad:
     if not valid:
         return HouseholdLoad()
     flow = separate([total[i] for i in valid], {"ev": [ev[i] for i in valid]})
-    # A quarter whose EV exceeds the house total is not trusted (base is None).
+    # A quarter whose EV exceeds the house total has no trusted base split
+    # (base is None), but the meter total and the EV reading are still real
+    # energy: keep both, with base 0 and the difference as (negative) residual,
+    # so the measured total never drops an EV quarter.
     kept = [i for i, base in enumerate(flow.base) if base is not None]
-    if not kept:
-        return HouseholdLoad()
-    total_kwh = sum(flow.total[i] for i in kept)  # type: ignore[misc]
+    odd = [i for i, base in enumerate(flow.base) if base is None]
+    total_kwh = sum(flow.total[i] for i in range(len(valid)))  # type: ignore[misc]
     base_kwh = sum(flow.base[i] for i in kept)  # type: ignore[misc]
-    ev_kwh = sum(flow.components["ev"][i] for i in kept)  # type: ignore[misc]
+    ev_kwh = sum(flow.components["ev"][i] for i in range(len(valid)))  # type: ignore[misc]
     residual = sum(flow.residual[i] for i in kept)  # type: ignore[misc]
+    residual += sum(
+        flow.total[i] - flow.components["ev"][i]  # type: ignore[operator]
+        for i in odd
+    )
     try:
         assert_sums(flow, DEFAULT_TOLERANCE_KWH)
         sums_ok = abs(total_kwh - base_kwh - ev_kwh - residual) <= SUM_TOLERANCE_KWH

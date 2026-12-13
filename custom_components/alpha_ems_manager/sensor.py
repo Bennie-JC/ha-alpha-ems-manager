@@ -679,12 +679,52 @@ def _today_value(coordinator: AlphaEmsCoordinator) -> float | None:
     split = _today_split(coordinator)
     if split is not None:
         return _round(split["total"])
-    forecast = coordinator.today_forecast
-    baseline = (coordinator.data or {}).get("today_baseline")
-    if forecast is None or baseline is None or not baseline.available:
+    fallback = _fallback_split(coordinator, 0)
+    return None if fallback is None else _round(fallback["total"])
+
+
+def _fallback_split(
+    coordinator: AlphaEmsCoordinator, day_offset: int
+) -> dict[str, Any] | None:
+    """Two-track fallback of one day without a plan: base track plus EV track.
+
+    Today is the measured total so far (EV included) plus the base remainder
+    plus the EV remainder; tomorrow is the learned base forecast plus the EV
+    expectation (zero without a plan or a reliable pattern). ``None`` while the
+    base track is not publishable.
+    """
+    ev_expected = _ev_expectation(coordinator, day_offset)
+    if day_offset == 0:
+        forecast = coordinator.today_forecast
+        baseline = (coordinator.data or {}).get("today_baseline")
+        if forecast is None or baseline is None or not baseline.available:
+            return None
+        load = household_load_today(coordinator)
+        measured = max(0.0, load.total_kwh or 0.0)
+        measured_ev = max(0.0, load.ev_kwh or 0.0)
+        base_remainder = max(0.0, forecast.forecast_remaining_kwh)
+        ev_kwh = max(0.0, ev_expected.kwh)
+        # A plan covers only the rest of today; a pattern covers the whole day,
+        # of which the measured EV is already part.
+        ev_remainder = (
+            ev_kwh if ev_expected.source == "plan" else max(0.0, ev_kwh - measured_ev)
+        )
+        return {
+            "total": measured + base_remainder + ev_remainder,
+            "measured": measured,
+            "ev": measured_ev + ev_remainder,
+            "base": measured - measured_ev + base_remainder,
+        }
+    forecast = coordinator.tomorrow_forecast
+    if forecast is None or not forecast.available:
         return None
-    measured = max(0.0, household_load_today(coordinator).total_kwh or 0.0)
-    return _round(measured + max(0.0, forecast.forecast_remaining_kwh))
+    ev = max(0.0, ev_expected.kwh)
+    return {
+        "total": forecast.total_kwh + ev,
+        "measured": 0.0,
+        "ev": ev,
+        "base": forecast.total_kwh,
+    }
 
 
 def _expectation_day(coordinator: AlphaEmsCoordinator, day_offset: int) -> Any:
@@ -701,37 +741,20 @@ def _legacy_source_attributes(
 ) -> dict[str, Any]:
     """Source and shares of the legacy fallback, when its state is available.
 
-    Today is measured so far (EV included) plus the forecast remainder, so it
-    includes the EV. Tomorrow is the baseline forecast only: ``["base"]`` is
-    TEMPORARY and only honest until P-705 adds the EV term; P-705 must replace
-    this assertion.
+    Both days are base plus EV (see :func:`_fallback_split`), so both include
+    the EV.
     """
     attrs: dict[str, Any] = {"source": "legacy_forecast"}
-    if day_offset == 0:
-        value = _today_value(coordinator)
-        if value is None:
-            return attrs
-        load = household_load_today(coordinator)
-        measured = max(0.0, load.total_kwh or 0.0)
-        ev = max(0.0, load.ev_kwh or 0.0)
-        attrs.update(
-            includes=["base", "ev"],
-            base_kwh=_round(value - ev),
-            ev_kwh=_round(ev),
-            components={},
-            measured_so_far_kwh=_round(measured),
-        )
-    else:
-        value = _tomorrow_value(coordinator)
-        if value is None:
-            return attrs
-        attrs.update(
-            includes=["base"],
-            base_kwh=value,
-            ev_kwh=0.0,
-            components={},
-            measured_so_far_kwh=0.0,
-        )
+    split = _fallback_split(coordinator, day_offset)
+    if split is None:
+        return attrs
+    attrs.update(
+        includes=["base", "ev"],
+        base_kwh=_round(split["base"]),
+        ev_kwh=_round(split["ev"]),
+        components={},
+        measured_so_far_kwh=_round(split["measured"]),
+    )
     return attrs
 
 
@@ -841,14 +864,12 @@ def _today_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
 
 
 def _tomorrow_value(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Return tomorrow's expected total household consumption (LP first)."""
+    """Return tomorrow's expected total household consumption, EV included."""
     day = _expectation_day(coordinator, 1)
     if day is not None:
         return _round(day.total_kwh)
-    forecast = coordinator.tomorrow_forecast
-    if forecast is None or not forecast.available:
-        return None
-    return _round(forecast.total_kwh)
+    fallback = _fallback_split(coordinator, 1)
+    return None if fallback is None else _round(fallback["total"])
 
 
 def _tomorrow_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:

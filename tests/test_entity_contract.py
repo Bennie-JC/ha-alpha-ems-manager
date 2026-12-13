@@ -35,7 +35,7 @@ pytestmark = pytest.mark.usefixtures("setup_integration")
 CONTRACT: dict[str, dict[str, object]] = {
     "sensor.alpha_ems_expected_house_load_today": {
         "unique_id_suffix": "expected_house_load_today",
-        "name": "Alpha EMS Expected House Load Today",
+        "name": "Alpha EMS Expected House Load Today (incl. EV)",
         "unit": "kWh",
         "device_class": "energy",
         "state_class": None,
@@ -43,7 +43,7 @@ CONTRACT: dict[str, dict[str, object]] = {
     },
     "sensor.alpha_ems_expected_house_load_tomorrow": {
         "unique_id_suffix": "expected_house_load_tomorrow",
-        "name": "Alpha EMS Expected House Load Tomorrow",
+        "name": "Alpha EMS Expected House Load Tomorrow (incl. EV)",
         "unit": "kWh",
         "device_class": "energy",
         "state_class": None,

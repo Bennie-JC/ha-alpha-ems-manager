@@ -75,6 +75,8 @@ async def test_the_coordinator_derives_the_breach_for_a_tiny_buy(
     assert (coordinator._carried is not None) is admitted
     expected = None if admitted else CARRY_REFUSED_BELOW_MINIMUM
     assert coordinator._carry_refusal == expected
+    state = {40.0: "yes", 42.5: "yes", 60.0: "no", None: "unknown"}[soc_percent]
+    assert coordinator._reserve_breach == state
 
 
 async def test_a_compelled_tiny_buy_is_admitted_without_a_breach(
@@ -89,3 +91,32 @@ async def test_a_compelled_tiny_buy_is_admitted_without_a_breach(
 
     assert coordinator._carried is not None
     assert coordinator._carry_refusal is None
+
+
+async def test_soc_between_protection_and_reserve_is_a_breach(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Capacity 10 kWh, protection 20 %, reserve 40 %: the target carries 4 kWh."""
+    coordinator = await stage_b_coordinator(hass, setup_integration)
+    _pack(monkeypatch, coordinator, 30.0)
+
+    report_at(coordinator, ADMITTED, [_tiny(reserve_floor_kwh=4.0)])
+
+    assert coordinator._reserve_breach == "yes"
+    assert coordinator._carried is not None
+
+
+async def test_soc_above_the_reserve_floor_is_no_breach(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    coordinator = await stage_b_coordinator(hass, setup_integration)
+    _pack(monkeypatch, coordinator, 50.0)
+
+    report_at(coordinator, ADMITTED, [_tiny(reserve_floor_kwh=4.0)])
+
+    assert coordinator._reserve_breach == "no"
+    assert coordinator._carry_refusal == CARRY_REFUSED_BELOW_MINIMUM
