@@ -19,12 +19,15 @@ from 0 to its amount. The annual netting credit is a separate yearly line
 item (``netting_credit``), never part of the per-quarter prices. Only totals
 and per-component sums are returned, never per-quarter values.
 
-Fraction units: a ``feed_in_bonus`` with unit ``fraction`` and a
-``feed_in_markup`` with unit ``fraction_of_supply_tariff`` are a fraction of
+Fraction units: a ``feed_in_bonus`` with unit ``fraction`` is a fraction of
 the export market value, ``market_export = sum(export_kwh[q] * market[q])``
 (EUR excl. VAT). Amount = ``value * market_export``, with no VAT factor: the
-base is the bare market value. Every other unit keeps the EUR/kWh behaviour
-(``export_kwh * value``).
+base is the bare market value. A ``feed_in_markup`` with unit
+``fraction_of_supply_tariff`` is a statutory floor, the same rule as the
+tariff calculator (``floor_feed_in``): per quarter the feed-in price is
+``max(price without it, value * market)`` while ``market > 0``; its amount is
+the export-weighted top-up over the price without it. Every other unit keeps
+the EUR/kWh behaviour (``export_kwh * value``).
 """
 
 from __future__ import annotations
@@ -34,6 +37,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
 
+from ..tariffs.calculator import floor_feed_in
 from ..tariffs.registry import Component, Profile
 from ..tariffs.rules import (
     CONFIRMED,
@@ -88,10 +92,64 @@ def _is_confirmed(comp: Component, confirmed_conditions: Collection[str]) -> boo
     return comp.confirmed
 
 
+def _is_floor(comp: Component) -> bool:
+    return comp.kind == "feed_in_markup" and comp.unit == "fraction_of_supply_tariff"
+
+
 def _is_fraction(comp: Component) -> bool:
-    return (comp.kind == "feed_in_bonus" and comp.unit == "fraction") or (
-        comp.kind == "feed_in_markup" and comp.unit == "fraction_of_supply_tariff"
-    )
+    return (comp.kind == "feed_in_bonus" and comp.unit == "fraction") or _is_floor(comp)
+
+
+def _feed_base(
+    profile: Profile, confirmed_conditions: Collection[str], vat: float
+) -> float:
+    """Per-kWh feed-in terms of the confirmed components, without any floor."""
+    total = 0.0
+    for c in profile.components:
+        if not _is_confirmed(c, confirmed_conditions) or _is_floor(c):
+            continue
+        if c.kind == "feed_in_markup" or (
+            c.kind == "feed_in_bonus" and c.unit != "fraction"
+        ):
+            total += _incl(c.value, c.incl_vat, vat)
+        elif c.kind == "feed_in_fee_per_kwh":
+            total -= _incl(c.value, c.incl_vat, vat)
+    return total
+
+
+def _floor_amounts(
+    profile: Profile,
+    market: Sequence[float],
+    export_kwh: Sequence[float],
+    base_terms: float,
+    confirmed_conditions: Collection[str],
+) -> dict[int, float]:
+    """Export-weighted floor top-up (EUR) per floor component, by list index.
+
+    Only the largest confirmed floor applies, as in the calculator, so the
+    whole confirmed top-up goes to that component (the first one on a tie) and
+    the other confirmed floors get 0. An unconfirmed floor gets the extra
+    top-up it would add on top of the confirmed floor, so it spans 0 to that.
+    """
+    floors = [(i, c) for i, c in enumerate(profile.components) if _is_floor(c)]
+    confirmed = [(i, c) for i, c in floors if _is_confirmed(c, confirmed_conditions)]
+    frac = max((c.value for _, c in confirmed), default=0.0)
+
+    def _top_up(fraction: float) -> float:
+        return sum(
+            e * (floor_feed_in(m + base_terms, m, fraction) - (m + base_terms))
+            for e, m in zip(export_kwh, market, strict=True)
+        )
+
+    confirmed_top_up = _top_up(frac)
+    out = {i: 0.0 for i, _ in floors}
+    if confirmed:
+        largest = max(confirmed, key=lambda ic: ic[1].value)[0]
+        out[largest] = confirmed_top_up
+    for i, c in floors:
+        if not _is_confirmed(c, confirmed_conditions):
+            out[i] = _top_up(max(frac, c.value)) - confirmed_top_up
+    return out
 
 
 def _status(confirmed: bool) -> str:
@@ -104,6 +162,7 @@ def _build(
     vat: float,
     sums: dict[str, float],
     market_export: float,
+    floor_amounts: dict[int, float],
     confirmed_conditions: Collection[str],
     double_tax: str,
     correction: float,
@@ -114,10 +173,12 @@ def _build(
     out: list[ComponentResult] = []
     seen: dict[str, int] = {}
     imp, exp = sums["import"], sums["export"]
-    for comp in profile.components:
+    for idx, comp in enumerate(profile.components):
         amount_incl = _incl(comp.value, comp.incl_vat, vat)
         if comp.kind == "purchase_markup":
             amount = -imp * amount_incl
+        elif _is_floor(comp):
+            amount = floor_amounts[idx]
         elif _is_fraction(comp):
             amount = comp.value * market_export
         elif comp.kind in ("feed_in_markup", "feed_in_bonus"):
@@ -252,8 +313,12 @@ def simulate_annual_cost(
         )
     )
 
+    base_terms = _feed_base(profile, confirmed_conditions, vat)
     kwargs = {
         "vat": vat,
+        "floor_amounts": _floor_amounts(
+            profile, market, export_kwh, base_terms, confirmed_conditions
+        ),
         "sums": sums,
         "market_export": market_export,
         "confirmed_conditions": confirmed_conditions,
@@ -285,13 +350,11 @@ def simulate_annual_cost(
             )
 
         markup = _sum_kind("purchase_markup")
-        feed = _sum_kind("feed_in_markup") - _sum_kind("feed_in_fee_per_kwh")
-        # Fraction components scale with the market price of each quarter.
-        fracs = [c for c in confirmed if c.kind == "feed_in_markup" and _is_fraction(c)]
-        frac = sum(c.value for c in fracs)
-        feed -= sum(_incl(c.value, c.incl_vat, vat) for c in fracs)
+        feed = base_terms
         import_price = [(m + tax) * (1.0 + vat) + markup for m in market]
-        export_price = [m * (1.0 + frac) + feed for m in market]
+        floors = [c.value for c in confirmed if _is_floor(c)]
+        frac = max(floors, default=0.0)
+        export_price = [floor_feed_in(m + feed, m, frac) for m in market]
 
         def _masked(seq: Sequence[Any]) -> list[Any]:
             return [v for v, k in zip(seq, keep, strict=True) if k]
