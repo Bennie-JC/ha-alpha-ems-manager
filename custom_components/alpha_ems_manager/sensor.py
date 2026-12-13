@@ -384,22 +384,24 @@ def _ng_throughput_today(coordinator: AlphaEmsCoordinator) -> float | None:
     return round(net.throughput_dc_kwh, 3)
 
 
-def _ng_usable_kwh(coordinator: AlphaEmsCoordinator) -> float | None:
+def _ng_nominal_kwh(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Nominal (rated) capacity; unlike usable energy it ignores SoC limits."""
     plan = getattr(coordinator, "battery_plan", None)
-    return None if plan is None else plan.usable_energy_kwh
+    inputs = None if plan is None else getattr(plan, "inputs", None)
+    return None if inputs is None else getattr(inputs, "capacity_kwh", None)
 
 
 def _ng_equivalent_cycles_today(coordinator: AlphaEmsCoordinator) -> float | None:
     """Today's equivalent full cycles, or ``None`` without throughput or capacity."""
     cycles = equivalent_cycles(
-        _ng_throughput_today(coordinator), _ng_usable_kwh(coordinator)
+        _ng_throughput_today(coordinator), _ng_nominal_kwh(coordinator)
     )
     return None if cycles is None else round(cycles, 3)
 
 
 def _ng_cycles_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """State the divisor: cycles are a proxy, not a battery-health measure."""
-    return {"usable_capacity_kwh": _ng_usable_kwh(coordinator)}
+    return {"nominal_capacity_kwh": _ng_nominal_kwh(coordinator)}
 
 
 def _battery_throughput_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:

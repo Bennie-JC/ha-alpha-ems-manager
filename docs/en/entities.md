@@ -477,7 +477,7 @@ sign convention.
 
 Today's battery energy throughput. It has **no device class and no state class**, so it is
 never an Energy dashboard source and never becomes long-term statistics. It resets with the
-in-memory accumulator. **Attributes:** `equivalent_cycles`, `usable_capacity_kwh`.
+in-memory accumulator. **Attributes:** `equivalent_cycles`, `nominal_capacity_kwh`.
 
 ## Problem binary sensor
 
@@ -519,7 +519,7 @@ latest insight snapshot and are `unknown` until one exists; an unknown value is 
 | Net return today | `sensor.alpha_ems_net_return_today` | EUR | total, resets at local midnight |
 | Net return this month | `sensor.alpha_ems_net_return_this_month` | EUR | total, resets on the first of the month at local midnight |
 | Start advice | `sensor.alpha_ems_start_advice` | timestamp | the advised start of a flexible load; attributes `end`, `cost_eur`, `saving_eur`; unavailable without advice |
-| Equivalent cycles today | `sensor.alpha_ems_equivalent_cycles_today` | cycles | throughput divided by usable capacity; a proxy, not a battery-health measure |
+| Equivalent cycles today | `sensor.alpha_ems_equivalent_cycles_today` | cycles | throughput divided by twice the nominal capacity; a proxy, not a battery-health measure |
 | Forecast error trend (load, PV, COP) | `sensor.alpha_ems_load_forecast_error_trend`, `sensor.alpha_ems_pv_forecast_error_trend`, `sensor.alpha_ems_cop_forecast_error_trend` | kWh | 7-day MAE of the active forecaster; attributes hold 24 h / 7 d / 30 d MAE and bias, the weekly trend (max 12 weeks) and sample counts; unknown with too little data |
 
 The two net-return sensors carry the components as attributes: `import_saving_eur`,
