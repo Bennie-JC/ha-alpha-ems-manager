@@ -2462,6 +2462,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_CONTROL_STATE,
+        translation_key=SENSOR_CONTROL_STATE,
         name="Control State",
         icon="mdi:shield-check-outline",
         # An enum, like the battery recommendation, and for the same reason: it
@@ -2778,7 +2779,6 @@ def _expectation_sensor(
         key=key,
         name=name,
         icon=icon,
-        translation_key=key,
         device_class=SensorDeviceClass.ENERGY,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         value_fn=_expectation_field(field, component),
@@ -2916,7 +2916,6 @@ def _plain_expectation_sensor(
         key=key,
         name=name,
         icon=icon,
-        translation_key=key,
         device_class=device_class,
         native_unit_of_measurement=unit,
         value_fn=value_fn,

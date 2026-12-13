@@ -481,3 +481,18 @@ def test_base_load_is_unknown_without_a_plan_or_record() -> None:
     coordinator = _with_pv(_coordinator(_view(FULL_LOADS)))
     assert _total(coordinator, "actual_load_so_far") is None
     assert TOTAL_BY_KEY["actual_load_so_far"].attributes_fn(coordinator) == {}
+
+
+def test_expectation_descriptions_have_stable_english_ids() -> None:
+    """No translation_key, so the literal English name decides the entity id."""
+    from homeassistant.util import slugify
+
+    options = {
+        "airco_planning_enabled": True,
+        "boiler_planning_enabled": True,
+    }
+    found = sensor_module._expectation_descriptions(options, _coordinator(None, True))
+    expected = EXPECTATION_ENTITIES | EXPECTATION_OPTIONAL_ENTITIES
+    assert {f"sensor.alpha_ems_{slugify(d.name)}" for d in found} == expected
+    for description in found:
+        assert description.translation_key is None, description.key

@@ -701,42 +701,6 @@
       }
     },
     "sensor": {
-      "measured_load_so_far": {
-        "name": "Measured load so far"
-      },
-      "actual_load_so_far": {
-        "name": "Base load so far"
-      },
-      "expected_remaining_load": {
-        "name": "Expected remaining load"
-      },
-      "expected_net_import": {
-        "name": "Expected net import"
-      },
-      "expected_net_export": {
-        "name": "Expected net export"
-      },
-      "expected_energy_cost": {
-        "name": "Expected energy cost"
-      },
-      "forecast_reliability": {
-        "name": "Forecast reliability"
-      },
-      "expected_base_load": {
-        "name": "Expected base load"
-      },
-      "expected_heating_cooling": {
-        "name": "Expected heating cooling"
-      },
-      "expected_boiler": {
-        "name": "Expected boiler"
-      },
-      "expected_ev_need": {
-        "name": "Expected EV need"
-      },
-      "expected_pv": {
-        "name": "Expected PV"
-      },
       "outage_mode": {
         "name": "Outage mode"
       },
@@ -763,7 +727,6 @@
         }
       },
       "control_state": {
-        "name": "Control State",
         "state": {
           "off": "Off",
           "inhibited": "Inhibited",
