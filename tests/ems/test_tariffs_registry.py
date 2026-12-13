@@ -7,12 +7,15 @@ import dataclasses
 import json
 import subprocess
 import sys
-from datetime import date
+from datetime import UTC, date, datetime
 from itertools import pairwise
 from pathlib import Path
 
 import pytest
 
+from custom_components.alpha_ems_manager.ems.tariffs.calculator import (
+    supplier_quarter_tariffs,
+)
 from custom_components.alpha_ems_manager.ems.tariffs.registry import (
     BUNDLED_PATH,
     load_bundled,
@@ -233,8 +236,48 @@ def test_bundled_frank_2027_is_a_confirmed_lower_bound():
     assert kinds["feed_in_markup"].confirmed
     assert "minimaal 50 procent" in kinds["feed_in_markup"].note
     assert set(kinds) == {"feed_in_markup"}
-    old = profile_at(reg, "frank-energie", "dynamic", date(2026, 6, 1))
-    assert {c.kind: c for c in old.components}["feed_in_fee_per_kwh"].value == 0.0182
+
+
+def test_bundled_frank_2026_purchase_compensation_is_a_feed_in_markup():
+    reg = load_bundled()
+    profile = profile_at(reg, "frank-energie", "dynamic", date(2026, 6, 1))
+    kinds = {c.kind: c for c in profile.components}
+    assert "feed_in_fee_per_kwh" not in kinds
+    assert kinds["feed_in_markup"].value == 0.0182
+    assert kinds["feed_in_markup"].unit == "eur_per_kwh"
+    assert not kinds["feed_in_markup"].confirmed
+    bonus = kinds["feed_in_bonus"]
+    assert (bonus.value, bonus.unit, bonus.confirmed) == (0.15, "fraction", False)
+    assert bonus.condition == "frank_panel_control_daytime"
+
+
+def test_frank_2026_markup_is_added_to_the_export_price_when_confirmed():
+    reg = load_bundled()
+    profile = profile_at(reg, "frank-energie", "dynamic", date(2026, 6, 1))
+    start = datetime(2026, 6, 1, 10, 0, tzinfo=UTC)
+
+    def export(prof):
+        new = dataclasses.replace(reg, profiles=(prof,))
+        (t,) = supplier_quarter_tariffs(
+            [0.10],
+            [start],
+            new,
+            "frank-energie",
+            "dynamic",
+            UTC,
+            energy_tax_excl=0.1,
+            vat=0.21,
+        )
+        return t.net_feed_in
+
+    # Unconfirmed: nothing counts, the bonus never changes a price.
+    assert export(profile) == pytest.approx(0.10)
+    comps = tuple(
+        dataclasses.replace(c, confirmed=True) if c.kind == "feed_in_markup" else c
+        for c in profile.components
+    )
+    confirmed = dataclasses.replace(profile, components=comps)
+    assert export(confirmed) == pytest.approx(0.1182)
 
 
 def test_bundled_other_suppliers_are_unconfirmed_unless_individually_sourced():
@@ -363,8 +406,8 @@ def test_bundled_2027_confirmed_components_only_carry_known_values():
     assert got["nextenergy"] == {"feed_in_fee_per_kwh": 0.0}
 
 
-def test_bundled_data_version_is_five():
-    assert load_bundled().data_version == 5
+def test_bundled_data_version_is_six():
+    assert load_bundled().data_version == 6
 
 
 # --- optional contract type, price source and per-component status ---------
