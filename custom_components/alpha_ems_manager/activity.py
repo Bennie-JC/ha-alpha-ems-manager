@@ -827,7 +827,16 @@ def _terminal_entry(
     if reason in _SUCCESS_REASONS:
         return _finished(state, lifecycle, execution, now=now)
     if reason in _ERROR_REASONS:
-        return _failed(state, lifecycle, _ERROR_REASONS[reason], reason=reason)
+        return _failed(
+            state,
+            lifecycle,
+            _ERROR_REASONS[reason],
+            figures=(
+                f"{execution.objective_realized_kwh:.2f} / "
+                f"{execution.objective_target_kwh:.2f} kWh"
+            ),
+            reason=reason,
+        )
     return _cancelled(
         state,
         lifecycle,
