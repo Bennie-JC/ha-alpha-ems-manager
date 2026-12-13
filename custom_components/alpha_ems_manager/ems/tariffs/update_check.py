@@ -96,12 +96,18 @@ def _quarter_start(day: date) -> date:
 
 
 def _components(profile: Profile) -> dict[tuple[str, str | None], float]:
-    return {(c.kind, c.condition): c.value for c in profile.components}
+    return {
+        (c.kind, c.condition): c.value
+        for c in profile.components
+        if c.value is not None
+    }
 
 
 def _check_limits(candidate: Registry) -> tuple[str, str] | None:
     for p in candidate.profiles:
         for c in p.components:
+            if c.value is None:
+                continue
             low, high = VALUE_LIMITS[c.kind]
             if not low <= c.value <= high:
                 return (

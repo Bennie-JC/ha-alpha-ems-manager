@@ -55,6 +55,8 @@ def _sum(profile: Profile, kind: str, *, confirmed_only: bool = True) -> float:
     for c in profile.components:
         if c.kind != kind or not (c.confirmed or not confirmed_only):
             continue
+        if c.value is None:
+            continue  # missing: never read as 0
         if kind == "feed_in_markup" and c.unit == _FRACTION_UNIT:
             continue  # a floor, applied by _markup_fraction
         if kind in _PER_KWH_ONLY and c.unit != "eur_per_kwh":
