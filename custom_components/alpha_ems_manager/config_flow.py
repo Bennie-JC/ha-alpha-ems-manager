@@ -91,6 +91,7 @@ from .const import (
     CONF_EMERGENCY_LONGITUDE,
     CONF_EMERGENCY_POSTCODE,
     CONF_EMERGENCY_RESERVE_ENABLED,
+    CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT,
     CONF_EMERGENCY_TARGET_ANNOUNCED,
     CONF_EMERGENCY_TARGET_ELEVATED,
     CONF_EMERGENCY_TARGET_NORMAL,
@@ -430,6 +431,10 @@ _EFFICIENCY_SELECTOR = _number_selector(
     maximum=MAX_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     step=1.0,
     unit="%",
+)
+
+_RESERVE_OVERRIDE_SELECTOR = _number_selector(
+    minimum=0.0, maximum=100.0, step=1.0, unit="%"
 )
 
 _BOILER_DEMAND_SELECTOR = _number_selector(
@@ -1400,6 +1405,7 @@ def _battery_planning_schema(
 _LEARNED_OVERRIDE_KEYS: tuple[str, ...] = (
     CONF_BATTERY_EFFICIENCY_OVERRIDE,
     CONF_BOILER_KWH_DAY_OVERRIDE,
+    CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT,
     CONF_EV_KWH_DAY_OVERRIDE,
     CONF_GRID_POWER_ALT_ENTITY,
     CONF_PV_POWER_ALT_ENTITY,
@@ -1426,6 +1432,14 @@ def _learned_override_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
                     "suggested_value": current(CONF_BOILER_KWH_DAY_OVERRIDE, None)
                 },
             ): _BOILER_DEMAND_SELECTOR,
+            vol.Optional(
+                CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT,
+                description={
+                    "suggested_value": current(
+                        CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT, None
+                    )
+                },
+            ): _RESERVE_OVERRIDE_SELECTOR,
             vol.Optional(
                 CONF_EV_KWH_DAY_OVERRIDE,
                 description={
