@@ -24,7 +24,7 @@ from __future__ import annotations
 import logging
 from collections import Counter, deque
 from collections.abc import Iterable, Mapping
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from homeassistant.util import dt as dt_util
@@ -48,8 +48,11 @@ from ..ems.health import (
     run_checks,
 )
 from ..ems.health.checks_inputs import (
+    BALANCE_KEY,
     SENSORS_KEY,
     UNAVAILABLE_STATES,
+    BalanceSnapshot,
+    EnergyBalanceCheck,
     SensorsAvailableCheck,
     SensorSnapshot,
     UnitsAndSignsCheck,
@@ -99,6 +102,7 @@ def build_registry() -> Registry:
     registry: dict[str, list] = {}
     register(registry, SensorsAvailableCheck())
     register(registry, UnitsAndSignsCheck())
+    register(registry, EnergyBalanceCheck())
     register(registry, TariffCatalogueCheck())
     register(registry, WriterConflictsCheck())
     register(registry, SolverCheck())
@@ -202,6 +206,30 @@ def solve_snapshot(coordinator: Any, now: datetime) -> SolveSnapshot | None:
     )
 
 
+def balance_snapshot(store: Any, today: date) -> BalanceSnapshot | None:
+    """The latest closed day as a balance input; ``None`` when unusable.
+
+    Only the household total and the EV flow are recorded per quarter, so only
+    an EV counted twice can show. Today's partial day is never used.
+    """
+    days = getattr(store, "days", None)
+    if not days:
+        return None
+    closed = [d for d in days if d < today]
+    if not closed:
+        return None
+    record = days[max(closed)]
+    n = record.interval_count
+    total = tuple(record.measured)
+    if len(total) != n or all(v is None for v in total):
+        return None
+    components: dict[str, tuple[float | None, ...]] = {}
+    ev = tuple(record.ev)
+    if len(ev) == n and any(record.ev_expected):
+        components["ev"] = ev
+    return BalanceSnapshot(total=total, components=components)
+
+
 def _writer_conflicts(coordinator: Any) -> tuple[str, ...] | None:
     """Foreign writers from this refresh's control report; ``None`` if unknown."""
     report = coordinator.control_report
@@ -243,6 +271,14 @@ def collect_inputs(coordinator: Any) -> HealthInputs:
             values[SOLVE_KEY] = solve
     except Exception:  # an odd planner state must not stop the other checks
         _LOGGER.debug("Health: solver state unavailable", exc_info=True)
+    try:
+        balance = balance_snapshot(
+            getattr(coordinator, "store", None), dt_util.as_local(now).date()
+        )
+        if balance is not None:
+            values[BALANCE_KEY] = balance
+    except Exception:  # an odd store must not stop the other checks
+        _LOGGER.debug("Health: energy balance unavailable", exc_info=True)
     try:
         values[SAFETY_KEY] = safety_snapshot(coordinator)
     except Exception:
