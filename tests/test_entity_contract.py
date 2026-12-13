@@ -319,7 +319,7 @@ CONTRACT: dict[str, dict[str, object]] = {
 
 
 def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
-    """Exactly the eighteen documented entities and the twelve insight ones exist.
+    """Exactly the eighteen documented entities and the eleven insight ones exist.
 
     Covers both platforms, so the select is held to the same table as the
     sensors rather than being checked somewhere looser.
@@ -345,14 +345,15 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
     # EV charge-now switch (#1009), 47 -> 49 with the two always-on expectation
     # sensors (#1017), 49 -> 55 with six more (#1018; both in
     # ``EXPECTATION_ENTITIES``), 55 -> 53 with the two retired forecast-quality
-    # sensors (#1019).
+    # sensors (#1019), 53 -> 51 with the retired throughput-today sensor and the
+    # COP trend sensor, which needs airco planning (#1179).
     assert len(created) == (
         len(CONTRACT)
         + len(INSIGHT_ENTITIES)
         + len(TREND_ENTITIES)
         + len(EXPECTATION_ENTITIES)
     )
-    assert len(created) == 53
+    assert len(created) == 51
 
 
 def test_trend_sensors_registry_metadata(hass: HomeAssistant) -> None:
@@ -369,11 +370,10 @@ def test_trend_sensors_registry_metadata(hass: HomeAssistant) -> None:
         assert state.attributes.get("state_class") == "measurement"
 
 
-#: Forecast error trend sensors (#910): load, PV and COP.
+#: Forecast error trend sensors (#910): load and PV; COP only with airco planning.
 TREND_ENTITIES = {
     "sensor.alpha_ems_load_forecast_error_trend",
     "sensor.alpha_ems_pv_forecast_error_trend",
-    "sensor.alpha_ems_cop_forecast_error_trend",
 }
 
 #: The entity surface, phase by phase. Named rather than counted, so a new
@@ -724,7 +724,7 @@ def test_no_entity_exposes_a_large_array(hass: HomeAssistant) -> None:
             assert not isinstance(value, dict), f"{entity_id}.{key} exposes a mapping"
 
 
-#: The twelve EMS-NG sensors: key, English object id, unit, device class and
+#: The eleven EMS-NG sensors: key, English object id, unit, device class and
 #: state class. Kept apart from ``CONTRACT`` so the phase tables above stay as
 #: they were; ``INSIGHT_ENTITIES`` already pins that exactly these exist.
 NG_CONTRACT: dict[str, dict[str, object]] = {
@@ -788,12 +788,6 @@ NG_CONTRACT: dict[str, dict[str, object]] = {
         "device_class": "timestamp",
         "state_class": None,
     },
-    "ng_throughput_today": {
-        "entity_id": "sensor.alpha_ems_throughput_today",
-        "unit": "kWh",
-        "device_class": "energy",
-        "state_class": "total",
-    },
     "ng_equivalent_cycles_today": {
         "entity_id": "sensor.alpha_ems_equivalent_cycles_today",
         "unit": "cycles",
@@ -804,8 +798,8 @@ NG_CONTRACT: dict[str, dict[str, object]] = {
 
 
 def test_ng_contract_covers_exactly_the_insight_sensors() -> None:
-    """The table below pins all twelve ``ng_*`` sensors and no other."""
-    assert len(NG_CONTRACT) == 12
+    """The table below pins all eleven ``ng_*`` sensors and no other."""
+    assert len(NG_CONTRACT) == 11
     assert {row["entity_id"] for row in NG_CONTRACT.values()} == INSIGHT_ENTITIES
 
 

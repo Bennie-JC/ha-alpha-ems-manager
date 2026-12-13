@@ -289,7 +289,6 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         "sensor.alpha_ems_net_return_today": f"{entry_id}_ng_net_return_today",
         "sensor.alpha_ems_net_return_this_month": f"{entry_id}_ng_net_return_month",
         "sensor.alpha_ems_start_advice": f"{entry_id}_ng_start_advice_time",
-        "sensor.alpha_ems_throughput_today": f"{entry_id}_ng_throughput_today",
         "sensor.alpha_ems_equivalent_cycles_today": (
             f"{entry_id}_ng_equivalent_cycles_today"
         ),
@@ -299,9 +298,6 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         ),
         "sensor.alpha_ems_pv_forecast_error_trend": (
             f"{entry_id}_forecast_error_trend_pv"
-        ),
-        "sensor.alpha_ems_cop_forecast_error_trend": (
-            f"{entry_id}_forecast_error_trend_cop"
         ),
         "binary_sensor.alpha_ems_problem": f"{entry_id}_problem",
         "select.alpha_ems_control_mode": f"{entry_id}_control_mode",

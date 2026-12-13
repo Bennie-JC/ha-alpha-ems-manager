@@ -44,7 +44,11 @@ def test_the_table_names_every_deprecated_sensor() -> None:
         "learning_confidence": "forecast_error_trend_load",
         "forecast_error_7d": "forecast_reliability",
     }
-    assert {"learning_confidence", "forecast_error_7d"} == RETIRED_SENSORS
+    assert {
+        "learning_confidence",
+        "forecast_error_7d",
+        "ng_throughput_today",
+    } == RETIRED_SENSORS
     # No row of a still-live sensor points at a retired one.
     live = {k: v for k, v in DEPRECATED_SENSORS if k not in RETIRED_SENSORS}
     assert not set(live.values()) & RETIRED_SENSORS
@@ -73,13 +77,7 @@ async def test_one_informational_issue_per_sensor(hass: HomeAssistant) -> None:
         assert issue.is_fixable is False
         assert issue.severity == ir.IssueSeverity.WARNING
         key = issue_id_key(issue)
-        expected = (
-            "deprecated_sensor_energy"
-            if key == "ng_throughput_today"
-            else "retired_sensor"
-            if key in RETIRED_SENSORS
-            else "deprecated_sensor"
-        )
+        expected = "retired_sensor" if key in RETIRED_SENSORS else "deprecated_sensor"
         assert issue.translation_key == expected
         assert (
             issue.translation_placeholders["replacement"]
@@ -219,6 +217,3 @@ def test_both_translations_carry_the_issue_text() -> None:
         assert "{sensor}" in retired["title"]
         assert "{sensor}" in retired["description"]
         assert "{replacement}" in retired["description"]
-        energy = data["issues"]["deprecated_sensor_energy"]
-        assert "{sensor}" in energy["title"]
-        assert "{replacement}" in energy["description"]
