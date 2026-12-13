@@ -54,6 +54,7 @@ from custom_components.alpha_ems_manager.execution import (
     quarter_intent_for,
 )
 from custom_components.alpha_ems_manager.safety import authorize_export
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .forecast_helpers import NORMAL, local
 from .lp_targets import inject_targets
@@ -61,7 +62,7 @@ from .test_beta24_live_charge import LiveSurface, owned_live_charge, step_once
 from .test_beta27_live_export import authorised, startable
 from .test_beta27_quarter_execution import install, quarter_at
 
-pytestmark = pytest.mark.usefixtures("control_surface")
+pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
 
 
 @pytest.fixture

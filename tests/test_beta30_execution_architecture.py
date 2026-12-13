@@ -55,11 +55,12 @@ from custom_components.alpha_ems_manager.execution import (
     carry_plan,
     ownership_of,
 )
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .forecast_helpers import NORMAL, local
 from .test_beta24_live_charge import LiveSurface, drive_live_charge, owned_live_charge
 
-pytestmark = pytest.mark.usefixtures("control_surface")
+pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
 
 NOW = datetime(2026, 8, 19, 10, 46, tzinfo=local(NORMAL, 10, 46).tzinfo)
 
