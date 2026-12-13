@@ -181,3 +181,38 @@ def test_without_options_the_forecast_is_unchanged(monkeypatch):
     state = make_state()
     forecast = own_forecast(state)
     assert forecast.intervals[0].import_price_eur_kwh == pytest.approx(MARKET[0])
+
+
+def test_no_production_module_prices_quarters_outside_the_service():
+    """Only the service (and the module defining the function) may call it."""
+    import pathlib
+    import re
+
+    root = pathlib.Path(__file__).parent.parent / "custom_components"
+    allowed = {"all_in.py", "from_options.py", "__init__.py"}
+    call = re.compile(r"\bprices_for_quarters\(")
+    offenders = [
+        str(path)
+        for path in root.rglob("*.py")
+        if path.name not in allowed and call.search(path.read_text())
+    ]
+    assert offenders == []
+
+
+def test_extension_prices_go_through_the_service(monkeypatch):
+    """The runner's price extension reads the service, not its own variant."""
+    from custom_components.alpha_ems_manager import ems_runner
+
+    calls = []
+    real = AllInPriceService.prices
+
+    def spy(market, starts, options, tz):
+        calls.append(len(market))
+        return real(market, starts, options, tz)
+
+    monkeypatch.setattr(ems_runner.AllInPriceService, "prices", staticmethod(spy))
+    import tests.test_ems_price_fill as fill
+
+    snap = fill._snap(fill._view_with_supplier(20))
+    assert len(snap.import_prices) > 20
+    assert calls
