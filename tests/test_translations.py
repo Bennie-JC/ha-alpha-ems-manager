@@ -739,3 +739,19 @@ def test_outage_shadow_progress_placeholders_are_in_every_language(lang: str) ->
     status = data["exceptions"]["steering_status_blocker_outage_shadow_period"]
     assert "{days}" in status["message"]
     assert "{required}" in status["message"]
+
+
+def test_all_prices_unavailable_issue_exists_in_both_languages() -> None:
+    import json
+    from pathlib import Path
+
+    for lang in ("en", "nl"):
+        data = json.loads(
+            (
+                Path(__file__).resolve().parent.parent
+                / "custom_components/alpha_ems_manager/translations"
+                / f"{lang}.json"
+            ).read_text()
+        )
+        issue = data["issues"]["all_prices_unavailable"]
+        assert issue["title"] and issue["description"]

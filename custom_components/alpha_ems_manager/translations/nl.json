@@ -1171,6 +1171,10 @@
       "title": "Sensor {sensor} is verwijderd",
       "description": "De sensor {sensor} bestaat niet meer. De historie blijft bewaard, maar er komen geen nieuwe waarden meer. Pas automatiseringen, kaarten of templates die hem gebruiken aan en gebruik {replacement}."
     },
+    "all_prices_unavailable": {
+      "title": "Alle prijsbronnen zijn niet beschikbaar",
+      "description": "Alpha EMS kan de stroomprijzen van vandaag bij geen enkele prijsbron ophalen en er zijn geen opgeslagen prijzen die de planperiode dekken. Automatische sturing blijft uit tot de prijzen terug zijn, zodat de batterij niet op oude prijzen wordt gestuurd. Controleer je internetverbinding en de prijsbronnen in de opties van de integratie. Deze melding verdwijnt vanzelf zodra er weer prijzen beschikbaar zijn."
+    },
     "weather_degraded": {
       "title": "Weersverwachting verminderd",
       "description": "De weersverwachting komt niet van een live bron. Alpha EMS probeert vijf stappen in volgorde: 1 de primaire weerentiteit, 2 de tweede weerentiteit, 3 de opgeslagen verwachting (alleen het toekomstige deel, hoogstens 12 uur oud), 4 een seizoensprofiel per maand en uur, 5 de huidige temperatuur herhaald. Een bron wordt overgeslagen als zijn verwachting verouderd is: ouder dan 3 uur (uurlijks) of 12 uur (dagelijks). Plannen blijven geldig maar temperatuurafhankelijke schattingen zijn minder nauwkeurig. Deze melding verdwijnt na 3 planningsrondes met een live bron."
