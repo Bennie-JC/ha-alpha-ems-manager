@@ -2,9 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **50 sensors, one binary sensor, one select and one switch** — 53 in total, plus up to three optional expectation sensors and the COP forecast error trend sensor (airco planning only).
+**In one sentence:** Alpha EMS creates **51 sensors, one binary sensor, one select and one switch** — 54 in total, plus up to three optional expectation sensors and the COP forecast error trend sensor (airco planning only).
 
-<!-- entity-count: 53 -->
+<!-- entity-count: 54 -->
 
 ## Why this matters
 
@@ -389,8 +389,8 @@ boiler + EV is `expected_remaining_load`, not `expected_house_load_today`.
 **Single source.** Every expectation sensor reads one central expectation, built from the
 LP plan and the learned models. No sensor or dashboard card recomputes it.
 
-**Load-flow invariant.** `expected_house_load_today` (whole day) = `actual_load_so_far`
-(measured) + `expected_remaining_load` (plan from now to midnight).
+**Load-flow invariant.** `expected_house_load_today` (whole day) = `measured_load_so_far`
+(measured, EV included) + `expected_remaining_load` (plan from now to midnight).
 
 `sensor.alpha_ems_expected_base_load` — kWh
 
@@ -405,16 +405,22 @@ The PV energy the plan expects to use.
 
 Only created when airco/heat pump planning, boiler planning or an EV charger is set up.
 
-`sensor.alpha_ems_actual_load_so_far` — kWh
+`sensor.alpha_ems_measured_load_so_far` — kWh
 
 The whole-house consumption measured so far today, **EV included** (attribute
-`includes_ev: true`; `base_kwh` and `ev_kwh` give the split). Its unit and state class are
-unchanged; the state is higher than before by the EV share.
+`includes_ev: true`; `base_kwh` and `ev_kwh` give the split). The EV is part of the house
+meter and is never added on top.
+
+`sensor.alpha_ems_actual_load_so_far` ("Base load so far") — kWh
+
+The baseline consumption so far today, with the EV and the flexible roles left out
+(attribute `excludes`). Its key and unique id are unchanged; only the name changed, so a new
+installation gets the entity id `sensor.alpha_ems_base_load_so_far`.
 
 `sensor.alpha_ems_expected_remaining_load` — kWh
 
 What the plan still expects from now to midnight; never negative.
-`sensor.alpha_ems_expected_house_load_today` equals `actual_load_so_far` plus
+`sensor.alpha_ems_expected_house_load_today` equals `measured_load_so_far` plus
 `expected_remaining_load`.
 
 `sensor.alpha_ems_expected_net_import` and `sensor.alpha_ems_expected_net_export` — kWh

@@ -358,8 +358,9 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
     # sensors (#1017), 49 -> 55 with six more (#1018; both in
     # ``EXPECTATION_ENTITIES``), 55 -> 53 with the two retired forecast-quality
     # sensors (#1019), 53 -> 51 with the retired throughput-today sensor and the
-    # COP trend sensor, which needs airco planning (#1179), 51 -> 52 with the
-    # decision explanation insight sensor (#1190), 52 -> 53 with the steering
+    # COP trend sensor, which needs airco planning (#1179).
+    # 51 -> 52 with the measured load so far sensor (#1176) and 52 -> 53 with the
+    # decision explanation insight sensor (#1190), 53 -> 54 with the steering
     # status sensor (#1119).
     assert len(created) == (
         len(CONTRACT)
@@ -367,7 +368,7 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
         + len(TREND_ENTITIES)
         + len(EXPECTATION_ENTITIES)
     )
-    assert len(created) == 53
+    assert len(created) == 54
 
 
 def test_trend_sensors_registry_metadata(hass: HomeAssistant) -> None:
