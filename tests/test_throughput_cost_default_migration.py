@@ -1,0 +1,52 @@
+"""Throughput-cost default 0.005: migration 2.5 -> 2.6 and the missed-value fallback."""
+
+from __future__ import annotations
+
+import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.alpha_ems_manager import _migrate_2_5_to_2_6
+from custom_components.alpha_ems_manager.const import (
+    CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH as KEY,
+)
+from custom_components.alpha_ems_manager.const import (
+    DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+    DOMAIN,
+)
+from custom_components.alpha_ems_manager.ems_runtime.missed import _wear
+
+
+def _migrate(hass, options):
+    entry = MockConfigEntry(
+        domain=DOMAIN, version=2, minor_version=5, data={}, options=options
+    )
+    entry.add_to_hass(hass)
+    _migrate_2_5_to_2_6(hass, entry)
+    return entry
+
+
+async def test_a_stored_zero_is_dropped_so_the_new_default_applies(hass):
+    entry = _migrate(hass, {KEY: 0.0, "other": 1})
+    assert KEY not in entry.options
+    assert entry.options["other"] == 1
+    assert entry.minor_version == 6
+
+
+@pytest.mark.parametrize("value", [0.02, 0.5, 0.001])
+async def test_a_deliberately_set_value_is_kept(hass, value):
+    entry = _migrate(hass, {KEY: value})
+    assert entry.options[KEY] == value
+    assert entry.minor_version == 6
+
+
+async def test_an_entry_without_the_key_is_left_alone(hass):
+    entry = _migrate(hass, {"other": 1})
+    assert dict(entry.options) == {"other": 1}
+    assert entry.minor_version == 6
+
+
+def test_missed_wear_falls_back_to_the_default_constant():
+    assert _wear({}) == DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH == 0.005
+    assert _wear({KEY: "junk"}) == DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH
+    assert _wear({KEY: 0.0}) == 0.0
+    assert _wear({KEY: 0.03}) == 0.03
