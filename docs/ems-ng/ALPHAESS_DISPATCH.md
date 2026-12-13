@@ -43,3 +43,22 @@ Open API.
   software.
 - 0x0880 = 0 is the only stop. The inverter falls back to normal operation
   after the duration expires.
+
+## Extended dispatch (gated)
+
+Mode 1 (PV-only charge) and the PV switch off (curtail, a mode-2 arm with the
+switch off) are executable only while `extended_dispatch_gate` is open. The gate
+needs the release constant, a non-empty model and firmware allowlist match, the
+helper entities, and a PV-switch readback equal to the last commanded value.
+Unknown means refuse, and the mode-2-only behaviour stays.
+
+- Transitions: PV-only charge and PV off never jump from or to discharge; they
+  pass through hold, and the dwell applies.
+- Limits: charge and discharge power, SoC window, AC power and export limit are
+  checked on the plan; the cutoff rounds in the safe direction.
+- Restore: stop (enable off), then, after the readback, cleanup with the PV
+  switch on. The same path serves window end, an error and communication loss.
+- **Not available:** battery temperature and charge/discharge current limits.
+  No register source was found, so they are neither read nor enforced here.
+
+Covered by `tests/test_alphaess_extended_dispatch.py`.

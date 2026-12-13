@@ -72,6 +72,16 @@ automation:
   `OWNER_RETURN_MAX_ATTEMPTS` (5) failed attempts it logs one warning and keeps
   retrying.
 
+## Extended dispatch modes and the owner
+
+The extended AlphaESS modes (PV-only charge, PV switch off) start only while the
+owner is `automatic` and the extended dispatch gate is open (see
+[the dispatch reference](ALPHAESS_DISPATCH.md)). In `manual`, `external` or
+`returning`, and with `dry_run` on, no such step is written. When the owner
+leaves `automatic` during a run, the run is stopped and the PV switch is
+restored to on. Battery temperature and charge/discharge current limits are not
+available to the integration; the inverter's own battery management applies.
+
 ## Campaign events
 
 When the owner leaves `automatic` while a campaign runs, the campaign is stopped and
