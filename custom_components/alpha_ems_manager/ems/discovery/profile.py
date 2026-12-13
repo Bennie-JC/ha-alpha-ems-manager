@@ -98,6 +98,8 @@ class ClimateInfo:
     ref: str
     kind: D[str] | None = None
     power_entity: D[str] | None = None
+    # The ``climate`` entity itself.
+    climate_entity: D[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -105,6 +107,9 @@ class BoilerInfo:
     ref: str
     power_kw: D[float] | None = None
     capacity_l: D[float] | None = None
+    # ``water_heater`` entity or the boiler switch, whichever was found.
+    entity: D[str] | None = None
+    power_entity: D[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -113,6 +118,9 @@ class TemperatureInfo:
 
     ref: str
     role: D[str] | None = None
+    unit: D[str] | None = None
+    # True for ``°F``: values must be converted to ``°C`` before use.
+    needs_normalisation: bool = False
 
 
 @dataclass(frozen=True)
