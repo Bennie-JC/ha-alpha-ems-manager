@@ -319,9 +319,13 @@ pages.
 ## Options menu
 
 The options menu is organised by category: **Grid and meter**, **Solar**, **Home battery**,
-**EV and charger**, **Outage and backup**, **Supplier and prices**, **Preferences** and
-**Advanced**. A category is shown only when the installation profile contains that
-equipment; the supplier, preferences and advanced entries are always shown. Every setting is on
+**EV and charger**, **Heating, cooling and hot water**, **Outage and backup**, **Supplier and
+prices** (with *Trading and battery economics*), **Preferences** and **Advanced** (control
+and energy dashboard). A category is shown only when the installation profile contains that
+equipment; the supplier, preferences and advanced entries are always shown. Airco, boiler and
+weather settings moved to Heating, cooling and hot water; the steering choice, boiler
+temperatures, EV departure time and EV energy moved to Preferences (the same fields as the
+setup wizard step); the tariff, supplier and price-source fields moved to Supplier and prices. Every setting is on
 exactly one page. The former *Sources* page is split over Grid and meter, Solar, Home battery
 and EV and charger, and the *Battery planning* page is part of Home battery. Stored values and
 their keys are unchanged.
@@ -580,7 +584,7 @@ Entering a different value works normally.
 
 ### Tariff rules and supplier (optional)
 
-**What is this?** The optional tariff fields on the economics page: "Tariff rules from" (`tariff_rules_from`), the energy tax (`energy_tax_eur_kwh`, `energy_tax_table`), `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, your own yearly tax reduction (`tax_reduction_eur_year` with `tax_reduction_from`: used by the contract comparison from the calendar year of that date; empty means the built-in value), and the supplier choice (`supplier_id`, `contract_id`).
+**What is this?** The optional tariff fields on the supplier and prices page: "Tariff rules from" (`tariff_rules_from`), the energy tax (`energy_tax_eur_kwh`, `energy_tax_table`), `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, your own yearly tax reduction (`tax_reduction_eur_year` with `tax_reduction_from`: used by the contract comparison from the calendar year of that date; empty means the built-in value), and the supplier choice (`supplier_id`, `contract_id`).
 
 **Leave it empty?** Then the supplier terms are simply not used. The supplier choice works without a date in "Tariff rules from" (empty means automatic); supplier and contract must be chosen together or both left empty.
 

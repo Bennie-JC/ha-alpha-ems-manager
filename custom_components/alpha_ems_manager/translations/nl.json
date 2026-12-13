@@ -222,9 +222,12 @@
           "outage": "Storing en back-up",
           "outage_priorities": "Storingsprioriteiten en aannames",
           "emergency": "Noodreserve",
-          "economics": "Leverancier en prijzen",
-          "control": "Voorkeuren",
-          "energy": "Geavanceerd: energiedashboard"
+          "economics": "Handel en accu-economie",
+          "control": "Geavanceerd: besturing",
+          "energy": "Geavanceerd: energiedashboard",
+          "heating": "Verwarming, koeling en warm water",
+          "supplier": "Leverancier en prijzen",
+          "preferences": "Voorkeuren"
         }
       },
       "grid": {
@@ -290,7 +293,7 @@
         }
       },
       "control": {
-        "title": "Regeling",
+        "title": "Geavanceerde besturing",
         "description": "Hoe Alpha EMS zich moet gedragen als het ooit zelf naar zijn eigen advies mag handelen. Deze versie kan helemaal geen opdracht naar je omvormer sturen: de regelketen is volledig gebouwd en getoetst, en de laatste stap die naar de batterij zou schrijven is niet beschikbaar. Zet de entiteit Control Mode op Shadow om te zien wat er gebeurd zou zijn.",
         "data": {
           "control_export_margin_percent": "Veiligheidsmarge teruglevering",
@@ -298,31 +301,13 @@
           "control_execution_enabled": "Alpha EMS mag opdrachten sturen",
           "dry_run": "Proefdraaien (geen opdrachten sturen)",
           "alphaess_extended_allowlist": "AlphaESS uitgebreide dispatch-toelatingslijst",
-          "steering": "Wie stuurt",
           "horizon_extended_enabled": "Verlengde planningshorizon (96 u)",
           "pv_curtail_supported": "PV-begrenzing ondersteund",
-          "airco_planning_enabled": "Airco plannen (schaduw)",
-          "airco_outdoor_temperature_entity": "Buitentemperatuur-entiteit airco",
-          "airco_indoor_temperature_entity": "Binnentemperatuur-entiteit airco",
           "schedule_enabled": "Omvormerschema als conflict melden",
           "schedule_charge_start": "Entiteit start laadschema",
           "schedule_charge_stop": "Entiteit einde laadschema",
           "schedule_discharge_start": "Entiteit start ontlaadschema",
-          "schedule_discharge_stop": "Entiteit einde ontlaadschema",
-          "airco_power_max_kw": "Maximaal elektrisch vermogen airco",
-          "airco_heat_below_c": "Verwarmen onder buitentemperatuur",
-          "airco_cool_above_c": "Koelen boven buitentemperatuur",
-          "weather_load_enabled": "Weergestuurd huisverbruik (schaduw)",
-          "airco_control_enabled": "Airco aansturen toestaan",
-          "airco_device": "Airco-apparaat",
-          "weather_entity": "Weerentiteit (optioneel)",
-          "weather_fallback_entity": "Tweede weerentiteit (optioneel)",
-          "boiler_planning_enabled": "Boiler plannen (schaduw)",
-          "boiler_power_max_kw": "Maximaal elektrisch vermogen boiler",
-          "boiler_volume_l": "Boilerinhoud",
-          "boiler_t_min_c": "Minimale boilertemperatuur",
-          "boiler_t_max_c": "Maximale boilertemperatuur",
-          "boiler_temperature_entity": "Boilertemperatuur-entiteit"
+          "schedule_discharge_stop": "Entiteit einde ontlaadschema"
         },
         "data_description": {
           "control_export_margin_percent": "Hoeveel procent onder je huidige huisverbruik een ontlaadopdracht moet blijven. Een geforceerde ontlading stelt het vermogen van de batterij in, dus wat het huis niet gebruikt gaat naar het net -- en de teruglevergrens van de omvormer geldt daar niet voor. Zou een opdracht hierboven uitkomen, dan wordt de hele opdracht geweigerd in plaats van verkleind.",
@@ -330,35 +315,17 @@
           "control_execution_enabled": "Jouw toestemming dat Alpha EMS naar de omvormer schrijft. Het is een van twee dingen die beide waar moeten zijn, en het enige waar jij over gaat: deze versie houdt de laatste stap ook in de eigen code gesloten, dus hiermee aanzetten laat op zichzelf niets gebeuren. Zet de entiteit Control Mode op Shadow om te zien wat er gestuurd zou zijn.",
           "dry_run": "Standaard uit. Als dit aan staat, loopt het hele regelpad maar worden de opdrachten alleen gelogd en geteld; er wordt niets naar de omvormer geschreven, ook geen stop of opruiming.",
           "alphaess_extended_allowlist": "Standaard leeg, dan blijft alleen modus 2 actief. Kommagescheiden model|firmware-items (zoals getoond op het omvormerapparaat) die modus 1, de PV-schakelaar en curtail mogen gebruiken. Vereist ook de helper-entiteiten en een kloppende PV-schakelaar-uitlezing. Onbekend of onleesbaar betekent weigeren.",
-          "steering": "De planner die bepaalt wat de batterij doet. EMS LP is de gedeelde optimizer (standaard). AlphaESS eigen modus laat de sturing aan de omvormer zelf. Dit staat los van de entiteit Control Mode, die alleen bepaalt of opdrachten gestuurd mogen worden.",
           "horizon_extended_enabled": "Plan tot vier dagen vooruit in plaats van twee, met een grove PV- en verbruiksschatting voor dag 3 en 4. Het werkt alleen op het schaduwplan en maakt berekeningen langer; bij een time-out valt de planner terug op 48 uur. Standaard uit.",
           "pv_curtail_supported": "Zet aan als jouw omvormer PV-opbrengst kan begrenzen. Het werkt alleen op het schaduwplan (de vergelijkingsrun van de nieuwe optimizer); de oude planner leest het nooit. Standaard uit.",
-          "airco_planning_enabled": "Standaard uit. Voegt de airco alleen toe aan het schaduwplan; er wordt nooit iets naar de airco gestuurd. Vereist een lokale buitentemperatuur-entiteit.",
-          "airco_outdoor_temperature_entity": "Een lokale sensor- of weer-entiteit met de buitentemperatuur. Lokaal gelezen, geen externe dienst. Standaard leeg.",
-          "airco_indoor_temperature_entity": "Optionele binnentemperatuursensor. Zonder start het plan op 22 °C.",
           "schedule_enabled": "Standaard uit. Indien aan, laat een actief laad- of ontlaadvenster van de omvormer Alpha EMS terugtreden. Alleen lezen.",
           "schedule_charge_start": "Time- of input_datetime-entiteit met het begin van het laadvenster van de omvormer.",
           "schedule_charge_stop": "Time- of input_datetime-entiteit met het einde van het laadvenster van de omvormer.",
           "schedule_discharge_start": "Time- of input_datetime-entiteit met het begin van het ontlaadvenster van de omvormer.",
-          "schedule_discharge_stop": "Time- of input_datetime-entiteit met het einde van het ontlaadvenster van de omvormer.",
-          "airco_power_max_kw": "Maximaal elektrisch vermogen van de airco in kW (0,5 tot 10, standaard 2,0).",
-          "airco_heat_below_c": "De airco verwarmt als de buitentemperatuur onder deze waarde ligt (standaard 14 °C).",
-          "airco_cool_above_c": "De airco koelt als de buitentemperatuur boven deze waarde ligt (standaard 18 °C). Mag niet onder de verwarmwaarde liggen; daartussen staat de airco uit.",
-          "weather_load_enabled": "Standaard uit. Gebruikt de weersverwachting en de geleerde temperatuursignatuur als huisverbruik van het schaduwplan. Valt bij elk probleem terug op het geleerde of oude verbruik en wordt overgeslagen zolang de airco wordt gepland.",
-          "airco_control_enabled": "Standaard uit. Indien aan, en alleen in de actieve regelmodus, wordt het geplande airco-setpoint met één serviceaanroep per gewijzigde waarde naar het airco-apparaat gestuurd; zonder vers plan valt het na een uur terug op het basissetpoint. Deze release schakelt dit niet in.",
-          "airco_device": "Het airco-apparaat (met een climate-entiteit) dat het setpoint ontvangt. Optioneel; zonder wordt niets verstuurd.",
-          "weather_entity": "Primaire weerentiteit (domein weather), de eerste bron van de temperatuurvoorspelling. Een voorspelling ouder dan 3 uur (uurlijks) of 12 uur (dagelijks) wordt genegeerd.",
-          "weather_fallback_entity": "Optionele tweede weerentiteit, gebruikt als de primaire geen bruikbare voorspelling heeft. Werkt geen van beide, dan valt Alpha EMS terug op de laatst opgeslagen voorspelling, een seizoensprofiel en ten slotte de huidige temperatuur.",
-          "boiler_planning_enabled": "Standaard uit. Bereidt alleen de boilerinvoer voor het schaduwplan voor; er wordt nooit iets naar de boiler gestuurd. De waarden hieronder zijn ruwe schattingen, niet gemeten.",
-          "boiler_power_max_kw": "Maximaal elektrisch vermogen van het boilerelement in kW (0,5 tot 10, standaard 2,0; een ruwe schatting).",
-          "boiler_volume_l": "Inhoud van het vat in liter (50 tot 1000, standaard 200; een ruwe schatting).",
-          "boiler_t_min_c": "Laagste acceptabele vattemperatuur in °C (30 tot 85, standaard 45; een ruwe schatting).",
-          "boiler_t_max_c": "Hoogste toegestane vattemperatuur in °C (30 tot 85, standaard 65; een ruwe schatting). Minimaal 60 °C en niet lager dan het minimum.",
-          "boiler_temperature_entity": "Optionele lokale sensor met de vattemperatuur. Zonder bruikbare meting start het plan op 55 °C. Standaard leeg."
+          "schedule_discharge_stop": "Time- of input_datetime-entiteit met het einde van het ontlaadvenster van de omvormer."
         }
       },
       "economics": {
-        "title": "Economie",
+        "title": "Handel en accu-economie",
         "description": "Wat Alpha EMS de moeite waard moet vinden om met je accu te doen. Deze instellingen veranderen het plan dat het publiceert en de cijfers ernaast -- ze laten niets gebeuren. Deze versie stuurt geen enkele opdracht naar je omvormer, dus een economisch plan is hier een advies dat je kunt volgen, met je rekening kunt vergelijken en waar je het oneens mee mag zijn.",
         "data": {
           "minimum_trade_gain_eur": "Minimale opbrengst per handeling",
@@ -370,22 +337,7 @@
           "battery_investment_eur": "Investering batterij (bruto)",
           "battery_subsidy_eur": "Ontvangen subsidie",
           "other_one_time_credit_eur": "Overige eenmalige vergoeding",
-          "battery_investment_date": "Aankoopdatum",
-          "tariff_rules_from": "Tariefregels vanaf (datum)",
-          "energy_tax_eur_kwh": "Energiebelasting (EUR/kWh)",
-          "export_tax_refund_eur_kwh": "Teruggave belasting op teruglevering (EUR/kWh)",
-          "export_floor_eur_kwh": "Ondergrens terugleverprijs (EUR/kWh)",
-          "feed_in_fee_eur_kwh": "Terugleverkosten (EUR/kWh)",
-          "energy_tax_table": "Energiebelasting-tabel (met datums, JSON)",
-          "tax_reduction_eur_year": "Heffingskorting (EUR per jaar)",
-          "tax_reduction_from": "Heffingskorting geldig vanaf (datum)",
-          "supplier_id": "Leverancier (optioneel)",
-          "contract_id": "Contract (optioneel)",
-          "registry_remote_update": "Leveranciersregister bijwerken via GitHub (optioneel)",
-          "own_price_source_enabled": "Eigen prijsbron gebruiken",
-          "own_price_source_order": "Volgorde van prijsbronnen",
-          "entsoe_token": "ENTSO-E-token (optioneel)",
-          "price_retention_days": "Prijsgeschiedenis bewaren (dagen)"
+          "battery_investment_date": "Aankoopdatum"
         },
         "data_description": {
           "minimum_trade_gain_eur": "Hoeveel een enkele laad- of ontlaadbeweging moet opbrengen voordat die het plannen waard is, in euro's. Eenmaal per aaneengesloten reeks van dezelfde handeling gerekend, niet per kilowattuur -- dat is wat een plan vol handelingen van twee cent voorkomt die de accu voor niets belasten. Nul betekent: neem elke handeling die de prijzen rechtvaardigen. Dit is geen slijtagemodel, maar jouw antwoord op \"hoe klein is te klein\". Laden om de reserve te beschermen negeert deze grens, want het huis voorzien is geen handel -- en je eigen zon die de accu in gaat ook, want daar heeft niemand voor gekozen.",
@@ -397,22 +349,7 @@
           "battery_investment_eur": "Wat de batterij-installatie heeft gekost, in euro, voor aftrek van subsidie. Optioneel, en leeg laten is niet hetzelfde als nul invullen: zonder bedrag is de sensor Batterijrendement niet beschikbaar met een reden, in plaats van een terugverdienpercentage te tonen tegen een batterij die niets kostte. Deze instelling raakt niets dat beslist -- investeringskosten zijn geen marginale kosten en het grootste deel van een geplaatste batterij is verzonken, dus een aanschafprijs mag nooit een aansturing kunnen verschuiven.",
           "battery_subsidy_eur": "Ontvangen subsidie of korting, in euro. Wordt van het brutobedrag afgetrokken om de netto-investering te bepalen waartegen het terugverdienpercentage wordt gemeten.",
           "other_one_time_credit_eur": "Elke andere eenmalige vergoeding op de aanschaf, in euro -- inruil, bijdrage van de leverancier, garantieafwikkeling. Wordt samen met de subsidie afgetrokken.",
-          "battery_investment_date": "Wanneer de batterij is gekocht. Wordt alleen gebruikt om te melden welke periode het cumulatieve bedrag dekt: ligt de datum voor de eerste dag waarvoor deze integratie gezaghebbende boekhouding heeft, dan wordt het totaal nog steeds gepubliceerd -- het is een echte meting van de dagen die het wel dekt -- en meldt de sensor dat de historie onvolledig is, in plaats van te suggereren dat het voordeel eerder is gemeten dan het geval was. Het gat wordt nooit geschat.",
-          "tariff_rules_from": "Datum (JJJJ-MM-DD) vanaf wanneer de tariefregels van 2027 gelden; ervoor wordt gesaldeerd. Laat leeg voor automatisch: de wettelijke regels worden op datum gekozen.",
-          "energy_tax_eur_kwh": "Energiebelasting per kWh, excl. btw. Standaard nul.",
-          "export_tax_refund_eur_kwh": "Vast bedrag teruggave per teruggeleverde kWh, vanaf de datum hierboven. Standaard nul.",
-          "export_floor_eur_kwh": "Optioneel. De laagste terugleverprijs die je verwacht te ontvangen, na de terugleverkosten. Leeg laten voor geen ondergrens. Wordt alleen gebruikt als hierboven een datum is ingevuld.",
-          "feed_in_fee_eur_kwh": "Vergoeding aan de leverancier per teruggeleverde kWh. Standaard nul. Wordt alleen gebruikt als hierboven een datum is ingevuld.",
-          "energy_tax_table": "Optioneel. Je eigen aanname, geen officieel cijfer: een JSON-lijst met rijen [geldig vanaf datum, EUR/kWh excl. btw] in oplopende datumvolgorde, bijvoorbeeld [[\"2026-01-01\", 0.0916], [\"2027-01-01\", 0.0880]] (verzonnen waarden). Elk kwartier gebruikt de rij die op zijn lokale datum geldt; vóór de eerste rij geldt de vaste energiebelasting hierboven. Laat leeg voor geen tabel.",
-          "tax_reduction_eur_year": "Optioneel. Je eigen heffingskorting in euro per jaar, die de contractvergelijking gebruikt in plaats van de ingebouwde waarde. Laat leeg om de ingebouwde waarde te gebruiken.",
-          "tax_reduction_from": "Datum (JJJJ-MM-DD) vanaf wanneer je heffingskorting geldt. Geldt voor het hele kalenderjaar van deze datum en latere jaren: 2027-07-01 telt voor heel 2027. Genegeerd zolang het bedrag leeg is.",
-          "supplier_id": "Optioneel. Kies je energieleverancier om de tariefonderdelen te bevestigen. Leeg laten zet dit uit; er verandert dan niets.",
-          "contract_id": "Optioneel. Het contracttype bij de leverancier hierboven. Kies beide samen.",
-          "registry_remote_update": "Standaard uit. Indien aan haalt de integratie één keer per dag het openbare leveranciersregister op bij raw.githubusercontent.com (geen account, geen sleutel). Een geldige update wordt alleen bewaard en gemeld als reparatiemelding; er wordt niets toegepast tot je de leveranciersvoorwaarden bevestigt. Uit betekent geen netwerkverzoek.",
-          "own_price_source_enabled": "Standaard uit. Indien aan worden prijzen opgehaald bij de bronnen hieronder in plaats van een Frank-koppeling te vereisen. Niets gebruikt deze instelling al.",
-          "own_price_source_order": "De bronnen die geprobeerd worden, in volgorde. Elke bron mag één keer gekozen worden. Standaard: Nord Pool, daarna Energy-Charts.",
-          "entsoe_token": "Optioneel. Alleen nodig voor ENTSO-E: je moet zelf een gratis ENTSO-E API-token aanvragen; deze integratie vraagt er geen voor je aan. Het token wordt in je opties bewaard en nooit gelogd.",
-          "price_retention_days": "Hoeveel dagen prijsgeschiedenis bewaard blijven. 0 bewaart alles. Standaard 400."
+          "battery_investment_date": "Wanneer de batterij is gekocht. Wordt alleen gebruikt om te melden welke periode het cumulatieve bedrag dekt: ligt de datum voor de eerste dag waarvoor deze integratie gezaghebbende boekhouding heeft, dan wordt het totaal nog steeds gepubliceerd -- het is een echte meting van de dagen die het wel dekt -- en meldt de sensor dat de historie onvolledig is, in plaats van te suggereren dat het voordeel eerder is gemeten dan het geval was. Het gat wordt nooit geschat."
         }
       },
       "supplier_terms": {
@@ -440,8 +377,6 @@
           "ev_power_entity": "Laadvermogen elektrische auto (optioneel)",
           "ev_planning_enabled": "EV-laden plannen",
           "ev_charger_entity": "Laderentiteit",
-          "ev_departure_time": "Standaard vertrektijd (gebruikt op weekdagen zonder eigen tijd)",
-          "ev_required_energy_kwh": "Benodigde energie",
           "ev_power_min_w": "Minimaal laadvermogen",
           "ev_power_max_w": "Maximaal laadvermogen",
           "ev_control_enabled": "EV-lader aansturen toestaan",
@@ -454,16 +389,12 @@
           "ev_charge_switch_entity": "Laadschakelaar",
           "ev_current_number_entity": "Laadstroom-nummer",
           "ev_power_number_entity": "Laadvermogen-nummer",
-          "ev_mode_select_entity": "Laadmodus-keuze",
-          "boiler_control_enabled": "Boilerbesturing toestaan",
-          "boiler_device": "Boilerapparaat"
+          "ev_mode_select_entity": "Laadmodus-keuze"
         },
         "data_description": {
           "ev_power_entity": "Optionele flexibele belasting. Het geleerde verbruik sluit het laden van de auto uit wanneer dit is ingesteld.",
           "ev_planning_enabled": "Standaard uit. Indien aan wordt EV-laden meegenomen in de planning.",
           "ev_charger_entity": "De entiteit die je EV-lader bestuurt of weergeeft. Optioneel.",
-          "ev_departure_time": "Het tijdstip waarop de auto geladen moet zijn.",
-          "ev_required_energy_kwh": "De energie in kWh die de auto nodig heeft op het vertrekmoment.",
           "ev_power_min_w": "Het laagste vermogen in W waarmee de lader kan laden.",
           "ev_power_max_w": "Het hoogste vermogen in W dat de lader kan leveren.",
           "ev_control_enabled": "Standaard uit. Indien aan, en alleen in de actieve regelmodus, wordt de geplande EV-limiet met één serviceaanroep per gewijzigde limiet naar het laderapparaat gestuurd. Deze release schakelt dit niet in.",
@@ -476,9 +407,7 @@
           "ev_charge_switch_entity": "Optioneel. Een schakelaar die het laden start en stopt, voor de generieke adapter.",
           "ev_current_number_entity": "Optioneel. Een number-entiteit die de laadstroom instelt, voor de generieke adapter.",
           "ev_power_number_entity": "Optioneel. Een number-entiteit die het laadvermogen instelt, voor de generieke adapter.",
-          "ev_mode_select_entity": "Optioneel. Een select-entiteit die de laadmodus van de lader instelt, voor de generieke adapter.",
-          "boiler_control_enabled": "Standaard uit. Indien aan, en alleen in actieve regelmodus, zou een boilersetpoint verstuurd kunnen worden. Deze release verstuurt niets.",
-          "boiler_device": "Het water_heater-apparaat van de boiler. Optioneel; deze release verstuurt niets."
+          "ev_mode_select_entity": "Optioneel. Een select-entiteit die de laadmodus van de lader instelt, voor de generieke adapter."
         }
       },
       "energy": {
@@ -616,6 +545,106 @@
           "ev_manual_km": "Optioneel. Te rijden afstand, alleen gebruikt zonder laadniveausensor. Vereist het verbruik.",
           "ev_kwh_per_100km": "Optioneel. Het verbruik van de auto, nodig bij een afstand.",
           "ev_grid_import_limit_kw": "Optioneel. De maximale netafname in kW tijdens het laden."
+        }
+      },
+      "heating": {
+        "title": "Verwarming, koeling en warm water",
+        "description": "Airco-, boiler- en weerinstellingen voor de planning van verwarming, koeling en warm water.",
+        "data": {
+          "airco_planning_enabled": "Airco plannen (schaduw)",
+          "airco_outdoor_temperature_entity": "Buitentemperatuur-entiteit airco",
+          "airco_indoor_temperature_entity": "Binnentemperatuur-entiteit airco",
+          "airco_power_max_kw": "Maximaal elektrisch vermogen airco",
+          "airco_heat_below_c": "Verwarmen onder buitentemperatuur",
+          "airco_cool_above_c": "Koelen boven buitentemperatuur",
+          "airco_control_enabled": "Airco aansturen toestaan",
+          "airco_device": "Airco-apparaat",
+          "weather_load_enabled": "Weergestuurd huisverbruik (schaduw)",
+          "weather_entity": "Weerentiteit (optioneel)",
+          "weather_fallback_entity": "Tweede weerentiteit (optioneel)",
+          "boiler_planning_enabled": "Boiler plannen (schaduw)",
+          "boiler_power_max_kw": "Maximaal elektrisch vermogen boiler",
+          "boiler_volume_l": "Boilerinhoud",
+          "boiler_temperature_entity": "Boilertemperatuur-entiteit",
+          "boiler_control_enabled": "Boilerbesturing toestaan",
+          "boiler_device": "Boilerapparaat"
+        },
+        "data_description": {
+          "airco_planning_enabled": "Standaard uit. Voegt de airco alleen toe aan het schaduwplan; er wordt nooit iets naar de airco gestuurd. Vereist een lokale buitentemperatuur-entiteit.",
+          "airco_outdoor_temperature_entity": "Een lokale sensor- of weer-entiteit met de buitentemperatuur. Lokaal gelezen, geen externe dienst. Standaard leeg.",
+          "airco_indoor_temperature_entity": "Optionele binnentemperatuursensor. Zonder start het plan op 22 °C.",
+          "airco_power_max_kw": "Maximaal elektrisch vermogen van de airco in kW (0,5 tot 10, standaard 2,0).",
+          "airco_heat_below_c": "De airco verwarmt als de buitentemperatuur onder deze waarde ligt (standaard 14 °C).",
+          "airco_cool_above_c": "De airco koelt als de buitentemperatuur boven deze waarde ligt (standaard 18 °C). Mag niet onder de verwarmwaarde liggen; daartussen staat de airco uit.",
+          "airco_control_enabled": "Standaard uit. Indien aan, en alleen in de actieve regelmodus, wordt het geplande airco-setpoint met één serviceaanroep per gewijzigde waarde naar het airco-apparaat gestuurd; zonder vers plan valt het na een uur terug op het basissetpoint. Deze release schakelt dit niet in.",
+          "airco_device": "Het airco-apparaat (met een climate-entiteit) dat het setpoint ontvangt. Optioneel; zonder wordt niets verstuurd.",
+          "weather_load_enabled": "Standaard uit. Gebruikt de weersverwachting en de geleerde temperatuursignatuur als huisverbruik van het schaduwplan. Valt bij elk probleem terug op het geleerde of oude verbruik en wordt overgeslagen zolang de airco wordt gepland.",
+          "weather_entity": "Primaire weerentiteit (domein weather), de eerste bron van de temperatuurvoorspelling. Een voorspelling ouder dan 3 uur (uurlijks) of 12 uur (dagelijks) wordt genegeerd.",
+          "weather_fallback_entity": "Optionele tweede weerentiteit, gebruikt als de primaire geen bruikbare voorspelling heeft. Werkt geen van beide, dan valt Alpha EMS terug op de laatst opgeslagen voorspelling, een seizoensprofiel en ten slotte de huidige temperatuur.",
+          "boiler_planning_enabled": "Standaard uit. Bereidt alleen de boilerinvoer voor het schaduwplan voor; er wordt nooit iets naar de boiler gestuurd. De waarden hieronder zijn ruwe schattingen, niet gemeten.",
+          "boiler_power_max_kw": "Maximaal elektrisch vermogen van het boilerelement in kW (0,5 tot 10, standaard 2,0; een ruwe schatting).",
+          "boiler_volume_l": "Inhoud van het vat in liter (50 tot 1000, standaard 200; een ruwe schatting).",
+          "boiler_temperature_entity": "Optionele lokale sensor met de vattemperatuur. Zonder bruikbare meting start het plan op 55 °C. Standaard leeg.",
+          "boiler_control_enabled": "Standaard uit. Indien aan, en alleen in actieve regelmodus, zou een boilersetpoint verstuurd kunnen worden. Deze release verstuurt niets.",
+          "boiler_device": "Het water_heater-apparaat van de boiler. Optioneel; deze release verstuurt niets."
+        }
+      },
+      "preferences": {
+        "title": "Voorkeuren",
+        "description": "Je voorkeuren voor comfort en besparing. Er wordt alleen gevraagd naar apparatuur die in je installatie is gevonden.",
+        "data": {
+          "savings_vs_comfort": "Besparen of comfort",
+          "steering": "Wie stuurt",
+          "boiler_t_min_c": "Minimale boilertemperatuur",
+          "boiler_t_max_c": "Maximale boilertemperatuur",
+          "ev_departure_time": "Standaard vertrektijd (gebruikt op weekdagen zonder eigen tijd)",
+          "ev_required_energy_kwh": "Benodigde energie"
+        },
+        "data_description": {
+          "savings_vs_comfort": "0 tot 100. Vanaf 50 stuurt de optimalisatie de batterij voor besparing; eronder houdt de omvormer zijn eigen sturing.",
+          "steering": "De planner die bepaalt wat de batterij doet. EMS LP is de gedeelde optimizer (standaard). AlphaESS eigen modus laat de sturing aan de omvormer zelf. Dit staat los van de entiteit Control Mode, die alleen bepaalt of opdrachten gestuurd mogen worden.",
+          "boiler_t_min_c": "Laagste acceptabele vattemperatuur in °C (30 tot 85, standaard 45; een ruwe schatting).",
+          "boiler_t_max_c": "Hoogste toegestane vattemperatuur in °C (30 tot 85, standaard 65; een ruwe schatting). Minimaal 60 °C en niet lager dan het minimum.",
+          "ev_departure_time": "Het tijdstip waarop de auto geladen moet zijn.",
+          "ev_required_energy_kwh": "De energie in kWh die de auto nodig heeft op het vertrekmoment."
+        }
+      },
+      "supplier": {
+        "title": "Leverancier en prijzen",
+        "description": "Je leverancier en contract, tariefgegevens en prijsbronnen.",
+        "data": {
+          "tariff_rules_from": "Tariefregels vanaf (datum)",
+          "energy_tax_eur_kwh": "Energiebelasting (EUR/kWh)",
+          "export_tax_refund_eur_kwh": "Teruggave belasting op teruglevering (EUR/kWh)",
+          "export_floor_eur_kwh": "Ondergrens terugleverprijs (EUR/kWh)",
+          "feed_in_fee_eur_kwh": "Terugleverkosten (EUR/kWh)",
+          "energy_tax_table": "Energiebelasting-tabel (met datums, JSON)",
+          "tax_reduction_eur_year": "Heffingskorting (EUR per jaar)",
+          "tax_reduction_from": "Heffingskorting geldig vanaf (datum)",
+          "supplier_id": "Leverancier (optioneel)",
+          "contract_id": "Contract (optioneel)",
+          "registry_remote_update": "Leveranciersregister bijwerken via GitHub (optioneel)",
+          "own_price_source_enabled": "Eigen prijsbron gebruiken",
+          "own_price_source_order": "Volgorde van prijsbronnen",
+          "entsoe_token": "ENTSO-E-token (optioneel)",
+          "price_retention_days": "Prijsgeschiedenis bewaren (dagen)"
+        },
+        "data_description": {
+          "tariff_rules_from": "Datum (JJJJ-MM-DD) vanaf wanneer de tariefregels van 2027 gelden; ervoor wordt gesaldeerd. Laat leeg voor automatisch: de wettelijke regels worden op datum gekozen.",
+          "energy_tax_eur_kwh": "Energiebelasting per kWh, excl. btw. Standaard nul.",
+          "export_tax_refund_eur_kwh": "Vast bedrag teruggave per teruggeleverde kWh, vanaf de datum hierboven. Standaard nul.",
+          "export_floor_eur_kwh": "Optioneel. De laagste terugleverprijs die je verwacht te ontvangen, na de terugleverkosten. Leeg laten voor geen ondergrens. Wordt alleen gebruikt als hierboven een datum is ingevuld.",
+          "feed_in_fee_eur_kwh": "Vergoeding aan de leverancier per teruggeleverde kWh. Standaard nul. Wordt alleen gebruikt als hierboven een datum is ingevuld.",
+          "energy_tax_table": "Optioneel. Je eigen aanname, geen officieel cijfer: een JSON-lijst met rijen [geldig vanaf datum, EUR/kWh excl. btw] in oplopende datumvolgorde, bijvoorbeeld [[\"2026-01-01\", 0.0916], [\"2027-01-01\", 0.0880]] (verzonnen waarden). Elk kwartier gebruikt de rij die op zijn lokale datum geldt; vóór de eerste rij geldt de vaste energiebelasting hierboven. Laat leeg voor geen tabel.",
+          "tax_reduction_eur_year": "Optioneel. Je eigen heffingskorting in euro per jaar, die de contractvergelijking gebruikt in plaats van de ingebouwde waarde. Laat leeg om de ingebouwde waarde te gebruiken.",
+          "tax_reduction_from": "Datum (JJJJ-MM-DD) vanaf wanneer je heffingskorting geldt. Geldt voor het hele kalenderjaar van deze datum en latere jaren: 2027-07-01 telt voor heel 2027. Genegeerd zolang het bedrag leeg is.",
+          "supplier_id": "Optioneel. Kies je energieleverancier om de tariefonderdelen te bevestigen. Leeg laten zet dit uit; er verandert dan niets.",
+          "contract_id": "Optioneel. Het contracttype bij de leverancier hierboven. Kies beide samen.",
+          "registry_remote_update": "Standaard uit. Indien aan haalt de integratie één keer per dag het openbare leveranciersregister op bij raw.githubusercontent.com (geen account, geen sleutel). Een geldige update wordt alleen bewaard en gemeld als reparatiemelding; er wordt niets toegepast tot je de leveranciersvoorwaarden bevestigt. Uit betekent geen netwerkverzoek.",
+          "own_price_source_enabled": "Standaard uit. Indien aan worden prijzen opgehaald bij de bronnen hieronder in plaats van een Frank-koppeling te vereisen. Niets gebruikt deze instelling al.",
+          "own_price_source_order": "De bronnen die geprobeerd worden, in volgorde. Elke bron mag één keer gekozen worden. Standaard: Nord Pool, daarna Energy-Charts.",
+          "entsoe_token": "Optioneel. Alleen nodig voor ENTSO-E: je moet zelf een gratis ENTSO-E API-token aanvragen; deze integratie vraagt er geen voor je aan. Het token wordt in je opties bewaard en nooit gelogd.",
+          "price_retention_days": "Hoeveel dagen prijsgeschiedenis bewaard blijven. 0 bewaart alles. Standaard 400."
         }
       }
     }

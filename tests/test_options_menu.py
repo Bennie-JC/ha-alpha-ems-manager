@@ -27,7 +27,7 @@ from custom_components.alpha_ems_manager.setup_profile import (
     set_profile_provider,
 )
 
-ALWAYS = ["economics", "control", "energy"]
+ALWAYS = ["supplier", "economics", "preferences", "control", "energy"]
 
 
 def _profile(*categories: str) -> InstallationProfile:
@@ -199,3 +199,286 @@ async def test_clearing_the_ev_power_entity_stores_none(
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert setup_integration.options[CONF_EV_POWER_ENTITY] is None
+
+
+async def _submit(
+    hass: HomeAssistant,
+    entry_id: str,
+    step: str,
+    overrides: dict[str, Any] | None = None,
+    *,
+    drop: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    """Open ``step``, submit its defaults plus ``overrides`` and return the result."""
+    page = await _page(hass, entry_id, step)
+    values = {
+        str(m): m.default()
+        for m in page["data_schema"].schema
+        if m.default is not vol.UNDEFINED
+    }
+    for key in drop:
+        values.pop(key, None)
+    return await hass.config_entries.options.async_configure(
+        page["flow_id"], {**values, **(overrides or {})}
+    )
+
+
+async def test_every_existing_setting_stays_reachable(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    full_profile: InstallationProfile,
+) -> None:
+    """The field move loses nothing: each key of the old forms is on a page."""
+    from custom_components.alpha_ems_manager.config_flow import (
+        _control_schema,
+        _economics_schema,
+        _ev_schema,
+    )
+
+    seen: set[str] = set()
+    for step in (await _menu(hass, setup_integration.entry_id))["menu_options"]:
+        page = await _page(hass, setup_integration.entry_id, step)
+        seen |= {str(m) for m in page["data_schema"].schema}
+
+    def current(key: str, default: Any = None) -> Any:
+        return default
+
+    old = {
+        str(m)
+        for schema in (
+            _control_schema(current),
+            _economics_schema(current),
+            _ev_schema(current, {}),
+        )
+        for m in schema.schema
+    }
+    # ``steering`` is now edited through the savings-versus-comfort slider.
+    assert old - seen == {"steering"}
+    assert "savings_vs_comfort" in seen
+
+
+async def test_moved_fields_live_on_their_new_page(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    full_profile: InstallationProfile,
+) -> None:
+    pages = {}
+    for step in (await _menu(hass, setup_integration.entry_id))["menu_options"]:
+        page = await _page(hass, setup_integration.entry_id, step)
+        pages[step] = {str(m) for m in page["data_schema"].schema}
+    assert {"airco_heat_below_c", "boiler_volume_l", "boiler_device"} <= pages[
+        "heating"
+    ]
+    assert {"boiler_t_min_c", "ev_departure_time"} <= pages["preferences"]
+    assert {"supplier_id", "tariff_rules_from"} <= pages["supplier"]
+    assert "max_export_kw" in pages["economics"]
+    assert not {"airco_heat_below_c", "boiler_t_min_c", "steering"} & pages["control"]
+    assert not {"supplier_id", "entsoe_token"} & pages["economics"]
+    # Outage priority and its siblings are only on the outage pages.
+    assert not {k for k in pages["control"] if k.startswith("outage")}
+    assert not {k for k in pages["preferences"] if k.startswith("outage")}
+
+
+async def test_heating_page_is_hidden_without_heating(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    set_profile_provider(lambda _hass: _profile("grid"))
+    assert (
+        "heating" not in (await _menu(hass, setup_integration.entry_id))["menu_options"]
+    )
+    set_profile_provider(lambda _hass: _profile("grid", "heating"))
+    assert "heating" in (await _menu(hass, setup_integration.entry_id))["menu_options"]
+
+
+async def test_heating_saves_flat_keys_and_clears_an_entity(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    full_profile: InstallationProfile,
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            "weather_entity": "weather.home",
+            "boiler_t_min_c": 41,
+            "future_option": "keep",
+        },
+    )
+    result = await _submit(
+        hass,
+        setup_integration.entry_id,
+        "heating",
+        {"airco_heat_below_c": 8, "airco_cool_above_c": 24},
+        drop=("weather_entity",),
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    opts = setup_integration.options
+    assert opts["airco_heat_below_c"] == 8
+    assert "weather_entity" not in opts  # cleared on this page
+    # Another page's values and unknown keys are untouched.
+    assert opts["boiler_t_min_c"] == 41
+    assert opts["future_option"] == "keep"
+
+
+async def test_heating_rejects_cooling_below_heating_threshold(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    full_profile: InstallationProfile,
+) -> None:
+    result = await _submit(
+        hass,
+        setup_integration.entry_id,
+        "heating",
+        {"airco_heat_below_c": 20, "airco_cool_above_c": 18},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"airco_cool_above_c": "airco_cool_below_heat"}
+
+
+async def test_control_page_keeps_heating_entities_when_saved(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    full_profile: InstallationProfile,
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, "weather_entity": "weather.home"},
+    )
+    result = await _submit(hass, setup_integration.entry_id, "control")
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["weather_entity"] == "weather.home"
+
+
+@pytest.mark.parametrize(("slider", "steering"), [(100, "ems_lp"), (0, "alphaess_own")])
+async def test_preferences_maps_the_slider_to_steering(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    full_profile: InstallationProfile,
+    slider: int,
+    steering: str,
+) -> None:
+    result = await _submit(
+        hass,
+        setup_integration.entry_id,
+        "preferences",
+        {"savings_vs_comfort": slider, "boiler_t_min_c": 40, "boiler_t_max_c": 55},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["steering"] == steering
+    assert setup_integration.options["boiler_t_max_c"] == 55
+    assert "savings_vs_comfort" not in setup_integration.options
+
+
+async def test_preferences_rejects_boiler_min_above_max(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    full_profile: InstallationProfile,
+) -> None:
+    result = await _submit(
+        hass,
+        setup_integration.entry_id,
+        "preferences",
+        {"boiler_t_min_c": 60, "boiler_t_max_c": 45},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "boiler_t_min_above_t_max"}
+
+
+async def test_preferences_page_and_wizard_share_one_helper(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    full_profile: InstallationProfile,
+) -> None:
+    from custom_components.alpha_ems_manager.config_flow import _preferences_schema
+
+    page = await _page(hass, setup_integration.entry_id, "preferences")
+    shared = _preferences_schema({"battery", "heating", "ev"})
+    assert [str(m) for m in page["data_schema"].schema] == [
+        str(m) for m in shared.schema
+    ]
+
+
+async def test_preferences_without_equipment_only_offers_the_slider(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    set_profile_provider(lambda _hass: _profile("grid"))
+    page = await _page(hass, setup_integration.entry_id, "preferences")
+    assert [str(m) for m in page["data_schema"].schema] == ["savings_vs_comfort"]
+
+
+async def test_preferences_slider_starts_at_the_stored_steering(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    full_profile: InstallationProfile,
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, "steering": "alphaess_own"},
+    )
+    page = await _page(hass, setup_integration.entry_id, "preferences")
+    marker = next(
+        m for m in page["data_schema"].schema if str(m) == "savings_vs_comfort"
+    )
+    assert marker.default() == 0
+
+
+async def test_economics_clears_the_export_limit_and_keeps_supplier_keys(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    full_profile: InstallationProfile,
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            "max_export_kw": 5.0,
+            "supplier_id": "kept",
+            "entsoe_token": "token",
+        },
+    )
+    result = await _submit(
+        hass, setup_integration.entry_id, "economics", drop=("max_export_kw",)
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    opts = setup_integration.options
+    assert "max_export_kw" not in opts
+    assert opts["supplier_id"] == "kept"
+    assert opts["entsoe_token"] == "token"
+
+
+async def test_supplier_page_validates_and_leaves_trading_keys_alone(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    full_profile: InstallationProfile,
+) -> None:
+    bad = await _submit(
+        hass, setup_integration.entry_id, "supplier", {"tariff_rules_from": "nope"}
+    )
+    assert bad["type"] is FlowResultType.FORM
+    assert bad["errors"] == {"base": "invalid_date"}
+
+    before = dict(setup_integration.options)
+    result = await _submit(hass, setup_integration.entry_id, "supplier")
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    for key in ("minimum_trade_gain_eur", "max_export_kw", "allow_grid_charging"):
+        assert setup_integration.options.get(key) == before.get(key)
+
+
+async def test_supplier_choice_continues_to_the_terms_step(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    full_profile: InstallationProfile,
+) -> None:
+    from custom_components.alpha_ems_manager.ems_runtime.registry_notice import (
+        async_load_registry,
+    )
+
+    profile = (await async_load_registry(hass)).profiles[0]
+    result = await _submit(
+        hass,
+        setup_integration.entry_id,
+        "supplier",
+        {"supplier_id": profile.supplier_id, "contract_id": profile.contract_id},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "supplier_terms"

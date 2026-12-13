@@ -107,7 +107,7 @@ invented household, not a prediction for yours.
 Personal discounts, member discounts and bonus conditions are not in published data.
 You enter them yourself:
 
-1. Open the integration options and go to the economics page.
+1. Open the integration options and go to the supplier and prices page.
 2. Choose your supplier and open the step that confirms the supplier terms.
 3. For each component, confirm the profile as shown or enter your own value. An own
    value counts as confirmed.

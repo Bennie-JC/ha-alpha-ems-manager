@@ -11,8 +11,6 @@ from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.const import (
-    CONF_BOILER_CONTROL_ENABLED,
-    CONF_BOILER_DEVICE,
     CONF_EV_CHARGER_DEVICE,
     CONF_EV_CHARGER_ENTITY,
     CONF_EV_CONTROL_ENABLED,
@@ -52,14 +50,10 @@ NEW_ENTITY_KEYS = {
 EV_KEYS = {
     CONF_EV_POWER_ENTITY,
     CONF_EV_PLANNING_ENABLED,
-    CONF_BOILER_CONTROL_ENABLED,
-    CONF_BOILER_DEVICE,
     CONF_EV_CHARGER_ENTITY,
     CONF_EV_CHARGER_DEVICE,
     CONF_EV_CONTROL_ENABLED,
     CONF_EV_MAX_CURRENT_A,
-    CONF_EV_DEPARTURE_TIME,
-    CONF_EV_REQUIRED_ENERGY_KWH,
     CONF_EV_POWER_MIN_W,
     CONF_EV_POWER_MAX_W,
     *NEW_ENTITY_KEYS,
@@ -113,8 +107,6 @@ async def test_saving_keeps_every_other_key(
         result["flow_id"],
         {
             CONF_EV_PLANNING_ENABLED: True,
-            CONF_EV_DEPARTURE_TIME: "06:30:00",
-            CONF_EV_REQUIRED_ENERGY_KWH: 12.5,
             CONF_EV_POWER_MIN_W: 1400,
             CONF_EV_POWER_MAX_W: 7400,
         },
@@ -139,8 +131,6 @@ async def test_min_power_above_max_is_rejected(
         result["flow_id"],
         {
             CONF_EV_PLANNING_ENABLED: False,
-            CONF_EV_DEPARTURE_TIME: "07:00:00",
-            CONF_EV_REQUIRED_ENERGY_KWH: 10,
             CONF_EV_POWER_MIN_W: 8000,
             CONF_EV_POWER_MAX_W: 2000,
         },
@@ -171,8 +161,6 @@ async def test_stored_boiler_forecast_key_survives_options_save(
         result["flow_id"],
         {
             CONF_EV_PLANNING_ENABLED: False,
-            CONF_EV_DEPARTURE_TIME: "07:00:00",
-            CONF_EV_REQUIRED_ENERGY_KWH: 10,
             CONF_EV_POWER_MIN_W: 1400,
             CONF_EV_POWER_MAX_W: 7400,
         },
@@ -194,8 +182,6 @@ async def test_new_entity_fields_are_optional_and_saved(
         result["flow_id"],
         {
             CONF_EV_PLANNING_ENABLED: False,
-            CONF_EV_DEPARTURE_TIME: "06:30:00",
-            CONF_EV_REQUIRED_ENERGY_KWH: 10,
             CONF_EV_POWER_MIN_W: 1400,
             CONF_EV_POWER_MAX_W: 7400,
             CONF_EV_SOC_ENTITY: "sensor.car_battery",
@@ -288,11 +274,20 @@ async def test_vehicle_step_clears_a_weekday_and_keeps_legacy_key(
     assert setup_integration.options["future_option"] == "keep me"
 
 
-async def test_ev_page_keeps_legacy_departure_visible(
-    hass: HomeAssistant, setup_integration: MockConfigEntry
+async def test_legacy_departure_moved_to_the_preferences_page(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    full_profile: Any,
 ) -> None:
-    result = await open_ev(hass, setup_integration.entry_id)
-    assert CONF_EV_DEPARTURE_TIME in {str(k) for k in result["data_schema"].schema}
+    """The ev page no longer shows the departure; preferences owns it."""
+    ev = await open_ev(hass, setup_integration.entry_id)
+    assert CONF_EV_DEPARTURE_TIME not in {str(k) for k in ev["data_schema"].schema}
+    menu = await hass.config_entries.options.async_init(setup_integration.entry_id)
+    prefs = await hass.config_entries.options.async_configure(
+        menu["flow_id"], {"next_step_id": "preferences"}
+    )
+    keys = {str(k) for k in prefs["data_schema"].schema}
+    assert {CONF_EV_DEPARTURE_TIME, CONF_EV_REQUIRED_ENERGY_KWH} <= keys
 
 
 @pytest.mark.parametrize(

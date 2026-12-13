@@ -419,7 +419,10 @@ async def test_the_options_flow_still_opens_normally(
         "outage",
         "outage_priorities",
         "emergency",
+        "heating",
+        "supplier",
         "economics",
+        "preferences",
         "control",
         "energy",
     }

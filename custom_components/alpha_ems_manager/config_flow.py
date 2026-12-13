@@ -1597,7 +1597,9 @@ def _preferences_schema(
 
     fields: dict[Any, Any] = {}
     if "battery" in present:
-        savings = 100 if stored(CONF_STEERING, DEFAULT_STEERING) == STEERING_EMS_LP else 0
+        savings = (
+            100 if stored(CONF_STEERING, DEFAULT_STEERING) == STEERING_EMS_LP else 0
+        )
         fields[vol.Required(_SAVINGS_COMFORT, default=savings)] = _number_selector(
             minimum=0, maximum=100, step=1, unit="%"
         )
@@ -1672,7 +1674,10 @@ _HEATING_KEYS: tuple[str, ...] = (
     CONF_BOILER_DEVICE,
 )
 #: Boiler fields that the EV schema carries; the heating page owns them.
-_BOILER_KEYS_IN_EV_SCHEMA: tuple[str, ...] = (CONF_BOILER_CONTROL_ENABLED, CONF_BOILER_DEVICE)
+_BOILER_KEYS_IN_EV_SCHEMA: tuple[str, ...] = (
+    CONF_BOILER_CONTROL_ENABLED,
+    CONF_BOILER_DEVICE,
+)
 #: Fields of the supplier and prices page; the rest of the economic schema stays
 #: on the economics page.
 _SUPPLIER_PAGE_KEYS: tuple[str, ...] = (
@@ -2533,7 +2538,7 @@ def options_menu_steps(profile_categories: Iterable[str]) -> list[str]:
 class AlphaEmsOptionsFlow(OptionsFlow):
     """Lets every selection be changed without re-adding the entry.
 
-    Four pages behind a menu rather than one long form. The source selections,
+    Category pages behind a menu rather than one long form. The source selections,
     the battery-planning figures, the control settings and the economic settings
     are edited on different occasions and by different reasoning -- "which
     sensor", "what hardware", "how to behave", "what is worth trading" -- and
@@ -3040,8 +3045,8 @@ class AlphaEmsOptionsFlow(OptionsFlow):
 
         No migration: stored data is never rewritten. The weekday times start
         empty; an empty weekday falls back to the legacy default departure time
-        of the ``ev`` page. Fields left empty are removed from the options, so a
-        cleared weekday time really clears.
+        of the ``preferences`` page. Fields left empty are removed from the
+        options, so a cleared weekday time really clears.
         """
         entry = self.config_entry
 

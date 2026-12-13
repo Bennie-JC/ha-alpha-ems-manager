@@ -71,7 +71,10 @@ EXPECTED_OPTIONS_MENU = (
     "outage",
     "outage_priorities",
     "emergency",
+    "heating",
+    "supplier",
     "economics",
+    "preferences",
     "control",
     "energy",
 )
@@ -151,55 +154,32 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     # absence from this list is what keeps the schema and both translation files
     # from drifting apart -- an orphaned label is exactly how a withdrawn setting
     # comes back looking configurable.
+    # Advanced control. Airco, boiler and weather moved to `heating`, steering
+    # to `preferences`.
     "control": [
         "control_export_margin_percent",
-        # beta.20. The commissioning tightener, and the user's half of the two
-        # consents a Live write needs. The other half is a release constant, and
-        # the form says so rather than implying this switch is sufficient.
         "grid_charge_budget_kwh",
         "control_execution_enabled",
-        # Dry run: the send site logs the command list instead of writing.
         "dry_run",
-        # AlphaESS extended dispatch allowlist (default empty = mode 2 only).
         "alphaess_extended_allowlist",
-        # Who steers (planner choice), separate from the control mode.
-        "steering",
         "horizon_extended_enabled",
         "pv_curtail_supported",
-        "airco_planning_enabled",
-        "airco_outdoor_temperature_entity",
-        "airco_indoor_temperature_entity",
-        # The inverter's own time schedule (read-only conflict report).
         "schedule_enabled",
         "schedule_charge_start",
         "schedule_charge_stop",
         "schedule_discharge_start",
         "schedule_discharge_stop",
-        "airco_power_max_kw",
-        "airco_heat_below_c",
-        "airco_cool_above_c",
-        "weather_load_enabled",
-        "airco_control_enabled",
-        "airco_device",
-        "boiler_planning_enabled",
-        "boiler_power_max_kw",
-        "boiler_volume_l",
-        "boiler_t_min_c",
-        "boiler_t_max_c",
-        "boiler_temperature_entity",
-        "weather_entity",
-        "weather_fallback_entity",
     ],
     # Phase 8. Three fields, all with defaults. The two opt-ins *are* offered,
     # unlike the execution enable, and the difference is that they change the
     # published plan: turning grid charging on moves the economic action, the
     # value forgone and the per-run diagnostics without a command being sent.
+    # EV planning and charger. Departure and energy moved to `preferences`,
+    # the boiler fields to `heating`.
     "ev": [
         "ev_power_entity",
         "ev_planning_enabled",
         "ev_charger_entity",
-        "ev_departure_time",
-        "ev_required_energy_kwh",
         "ev_power_min_w",
         "ev_power_max_w",
         "ev_control_enabled",
@@ -213,8 +193,6 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "ev_current_number_entity",
         "ev_power_number_entity",
         "ev_mode_select_entity",
-        "boiler_control_enabled",
-        "boiler_device",
     ],
     "ev_vehicle": [
         "ev_battery_kwh",
@@ -235,39 +213,49 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "ev_kwh_per_100km",
         "ev_grid_import_limit_kw",
     ],
+    # Trading and battery economics; the supplier and tariff fields are on `supplier`.
     "economics": [
         "minimum_trade_gain_eur",
-        # beta.18: an additional per-kWh requirement on marginal grid-caused
-        # charging. Listed beside the fixed per-run gain deliberately -- the two
-        # are different quantities and the form has to show both.
         "grid_charge_margin_eur_per_kwh",
-        # Optional site export limit at the meter; empty means no limit.
         "max_export_kw",
-        # CFG-004, beta.33: the throughput cost was implemented, solved on and
-        # published from beta.18 and had no field at all -- reachable only by
-        # hand-editing ``.storage``. Listed third because its basis is the third
-        # of the three, and the three must stay visibly distinct: per run, per
-        # grid-caused charged kWh, per kWh of throughput.
         "battery_throughput_cost_eur_per_kwh",
         "allow_grid_charging",
         "allow_battery_export",
-        # beta.42: what the battery cost, what came back and when it was bought.
-        # **Optional, unlike the five above**, and that is the whole of their
-        # semantics: an installation that has not entered a purchase price is not
-        # one whose battery was free, so the Battery Return sensor is unavailable
-        # with a named reason rather than reporting a recovery against zero.
-        #
-        # Listed here rather than on a page of their own because they belong to the
-        # same question the five above answer -- what this battery is worth -- and
-        # because none of them reaches a decision, which is the property that makes
-        # them safe to sit beside three genuine economic levers.
         "battery_investment_eur",
         "battery_subsidy_eur",
         "other_one_time_credit_eur",
-        # A date, and the only non-numeric field on this page. It says what period
-        # the cumulative figure covers and nothing else.
         "battery_investment_date",
-        # Tariff options (UI and stored options only).
+    ],
+    # Heating, cooling and hot water: airco, boiler and weather.
+    "heating": [
+        "airco_planning_enabled",
+        "airco_outdoor_temperature_entity",
+        "airco_indoor_temperature_entity",
+        "airco_power_max_kw",
+        "airco_heat_below_c",
+        "airco_cool_above_c",
+        "weather_load_enabled",
+        "airco_control_enabled",
+        "airco_device",
+        "boiler_planning_enabled",
+        "boiler_power_max_kw",
+        "boiler_volume_l",
+        "boiler_temperature_entity",
+        "weather_entity",
+        "weather_fallback_entity",
+        "boiler_control_enabled",
+        "boiler_device",
+    ],
+    # Same keys as the wizard preferences step (shared schema helper).
+    "preferences": [
+        "savings_vs_comfort",
+        "boiler_t_min_c",
+        "boiler_t_max_c",
+        "ev_departure_time",
+        "ev_required_energy_kwh",
+    ],
+    # Supplier, tariff and price-source fields.
+    "supplier": [
         "tariff_rules_from",
         "energy_tax_eur_kwh",
         "export_tax_refund_eur_kwh",
@@ -276,12 +264,9 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "energy_tax_table",
         "tax_reduction_eur_year",
         "tax_reduction_from",
-        # Opt-in supplier selection (empty means off).
         "supplier_id",
         "contract_id",
-        # Opt-in daily registry fetch (default off).
         "registry_remote_update",
-        # Own price source (default off, inert until wired).
         "own_price_source_enabled",
         "own_price_source_order",
         "entsoe_token",
