@@ -88,6 +88,7 @@ from .reserve import reserve_as_dict
 from .sensor import last_campaign_trade_fields
 from .solcast_source import SolcastFacts
 from .solcast_source import discover as discover_solcast
+from .steering_status import STEERING_TEXTS_KEY, status_report
 from .storage import (
     DayRecord,
     elapsed_quarters_for,
@@ -1696,6 +1697,8 @@ async def async_get_config_entry_diagnostics(
     # Outage shadow validation evidence: counts, durations, modes, safety hits.
     outage_shadow = getattr(coordinator, "outage_shadow", None)
     report["outage"] = export_summary(getattr(outage_shadow, "summary", None))
+    # Why control is not steering: the same blockers the steering_status sensor shows.
+    report["steering"] = status_report(coordinator, hass.data.get(STEERING_TEXTS_KEY))
     if ems_shadow_report is not None:
         report["ems_shadow"] = ems_shadow_report
     weather_status = getattr(getattr(coordinator, "weather", None), "status", None)

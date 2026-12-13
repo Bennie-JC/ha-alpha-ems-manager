@@ -22,6 +22,9 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.alpha_ems_manager.const import DOMAIN
+from custom_components.alpha_ems_manager.steering_status import (
+    STATE_OPTIONS as STEERING_STATE_OPTIONS,
+)
 
 from .entity_ids import EXPECTATION_ENTITIES
 from .insight_entities import INSIGHT_ENTITIES
@@ -113,6 +116,15 @@ CONTRACT: dict[str, dict[str, object]] = {
         "device_class": None,
         "state_class": "measurement",
         "icon": "mdi:transmission-tower",
+    },
+    "sensor.alpha_ems_steering_status": {
+        "unique_id_suffix": "steering_status",
+        "name": "Alpha EMS Steering status",
+        "unit": None,
+        "device_class": "enum",
+        "state_class": None,
+        "icon": "mdi:steering",
+        "entity_category": "diagnostic",
     },
     "sensor.alpha_ems_usable_battery_energy": {
         "unique_id_suffix": "battery_usable_energy",
@@ -346,14 +358,15 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
     # sensors (#1017), 49 -> 55 with six more (#1018; both in
     # ``EXPECTATION_ENTITIES``), 55 -> 53 with the two retired forecast-quality
     # sensors (#1019), 53 -> 51 with the retired throughput-today sensor and the
-    # COP trend sensor, which needs airco planning (#1179).
+    # COP trend sensor, which needs airco planning (#1179), 51 -> 52 with the
+    # steering status sensor (#1119).
     assert len(created) == (
         len(CONTRACT)
         + len(INSIGHT_ENTITIES)
         + len(TREND_ENTITIES)
         + len(EXPECTATION_ENTITIES)
     )
-    assert len(created) == 51
+    assert len(created) == 52
 
 
 def test_trend_sensors_registry_metadata(hass: HomeAssistant) -> None:
@@ -433,6 +446,8 @@ BETA_FORTY_TWO_ENTITIES = {
 }
 PHASE_EIGHT_ENTITIES = {
     "sensor.alpha_ems_economic_action",
+    # #1119: why control is not steering; diagnostic, state is a blocker code.
+    "sensor.alpha_ems_steering_status",
     *BETA_FORTY_TWO_ENTITIES,
     # beta.34, and it is one entity rather than a second attribute because the
     # two answer different questions. A single value publishing "current run or
@@ -719,6 +734,13 @@ def test_no_entity_exposes_a_large_array(hass: HomeAssistant) -> None:
         state = hass.states.get(entity_id)
         assert state is not None
         for key, value in state.attributes.items():
+            if entity_id == "sensor.alpha_ems_steering_status" and key in (
+                "blockers",
+                "options",
+            ):
+                # Bounded by the fixed blocker catalogue (#1119): short strings.
+                assert len(value) <= len(STEERING_STATE_OPTIONS)
+                continue
             if isinstance(value, (list, tuple)):
                 assert len(value) <= 8, f"{entity_id}.{key} exposes {len(value)} items"
             assert not isinstance(value, dict), f"{entity_id}.{key} exposes a mapping"

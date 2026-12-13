@@ -680,6 +680,123 @@
     },
     "entry_required": {
       "message": "Er zijn meerdere Alpha EMS Manager-items geladen; geef entry_id op."
+    },
+    "steering_status_blocker_battery_not_planned": {
+      "message": "Er is nog geen plan van de optimizer, dus er valt niets naar de batterij te sturen."
+    },
+    "steering_status_step_battery_not_planned": {
+      "message": "Wacht op de volgende planronde of controleer de diagnose op planner-problemen."
+    },
+    "steering_status_blocker_battery_execution_unavailable": {
+      "message": "Deze versie bevat geen batterijcommando's."
+    },
+    "steering_status_blocker_battery_mode_not_active": {
+      "message": "Control Mode staat niet op Live, dus er worden geen commando's verstuurd."
+    },
+    "steering_status_step_battery_mode_not_active": {
+      "message": "Zet de entiteit Control Mode op Live."
+    },
+    "steering_status_blocker_battery_execution_not_enabled": {
+      "message": "Het versturen van commando's naar de batterij staat niet aan in de opties."
+    },
+    "steering_status_step_battery_execution_not_enabled": {
+      "message": "Zet het versturen van commando's aan in de besturingsstap van de integratie-opties."
+    },
+    "steering_status_blocker_battery_dry_run": {
+      "message": "Proefdraaien staat aan: commando's worden gelogd en geteld maar niet geschreven."
+    },
+    "steering_status_step_battery_dry_run": {
+      "message": "Zet Proefdraaien uit in de integratie-opties."
+    },
+    "steering_status_blocker_battery_owner_not_automatic": {
+      "message": "De batterij is handmatig of extern aangestuurd, dus het EMS blijft eraf."
+    },
+    "steering_status_step_battery_owner_not_automatic": {
+      "message": "Geef de handmatige overname vrij of wacht tot de externe aansturing stopt."
+    },
+    "steering_status_blocker_battery_action_not_executable": {
+      "message": "De huidige planstap vraagt geen batterijcommando."
+    },
+    "steering_status_step_battery_action_not_executable": {
+      "message": "Niets te doen: commando's gaan weg zodra het plan laden, ontladen of exporteren vraagt."
+    },
+    "steering_status_blocker_ev_not_planned": {
+      "message": "Er is nog geen plan van de optimizer, dus er valt niets naar de EV-lader te sturen."
+    },
+    "steering_status_step_ev_not_planned": {
+      "message": "Wacht op de volgende planronde of controleer de diagnose op planner-problemen."
+    },
+    "steering_status_blocker_ev_execution_unavailable": {
+      "message": "Deze versie schrijft niet naar de EV-lader."
+    },
+    "steering_status_blocker_ev_mode_not_active": {
+      "message": "Control Mode staat niet op Live, dus de EV-lader wordt niet aangestuurd."
+    },
+    "steering_status_step_ev_mode_not_active": {
+      "message": "Zet de entiteit Control Mode op Live."
+    },
+    "steering_status_blocker_ev_control_disabled": {
+      "message": "EV-besturing staat uit in de opties."
+    },
+    "steering_status_step_ev_control_disabled": {
+      "message": "Zet EV-besturing aan in de integratie-opties."
+    },
+    "steering_status_blocker_ev_owner_not_automatic": {
+      "message": "De EV-lader is handmatig of extern aangestuurd."
+    },
+    "steering_status_step_ev_owner_not_automatic": {
+      "message": "Geef de handmatige overname vrij of wacht tot de externe aansturing stopt."
+    },
+    "steering_status_blocker_boiler_not_planned": {
+      "message": "Er is nog geen plan van de optimizer, dus er valt niets naar de boiler te sturen."
+    },
+    "steering_status_step_boiler_not_planned": {
+      "message": "Wacht op de volgende planronde of controleer de diagnose op planner-problemen."
+    },
+    "steering_status_blocker_boiler_execution_unavailable": {
+      "message": "Deze versie schrijft niet naar de boiler."
+    },
+    "steering_status_blocker_boiler_control_disabled": {
+      "message": "Boilerbesturing staat uit in de opties."
+    },
+    "steering_status_step_boiler_control_disabled": {
+      "message": "Zet boilerbesturing aan in de integratie-opties."
+    },
+    "steering_status_blocker_airco_not_planned": {
+      "message": "Er is nog geen plan van de optimizer, dus er valt niets naar de airco te sturen."
+    },
+    "steering_status_step_airco_not_planned": {
+      "message": "Wacht op de volgende planronde of controleer de diagnose op planner-problemen."
+    },
+    "steering_status_blocker_airco_execution_unavailable": {
+      "message": "Deze versie schrijft niet naar de airco."
+    },
+    "steering_status_blocker_airco_control_disabled": {
+      "message": "Aircobesturing staat uit in de opties."
+    },
+    "steering_status_step_airco_control_disabled": {
+      "message": "Zet aircobesturing aan in de integratie-opties."
+    },
+    "steering_status_blocker_outage_shadow_forced": {
+      "message": "De noodfunctie heeft de uitvallogica terug naar schaduw gezet."
+    },
+    "steering_status_step_outage_shadow_forced": {
+      "message": "Bekijk de uitvaldiagnose en keur de uitvalsimulatie daarna opnieuw goed."
+    },
+    "steering_status_blocker_outage_no_shadow_export": {
+      "message": "Er is nog geen schaduwexport van de stroomuitval om te valideren."
+    },
+    "steering_status_step_outage_no_shadow_export": {
+      "message": "Zet uitvaldetectie aan en laat die een tijd in schaduw draaien."
+    },
+    "steering_status_blocker_outage_simulation_not_approved": {
+      "message": "De uitvalsimulatie is nog niet goedgekeurd."
+    },
+    "steering_status_step_outage_simulation_not_approved": {
+      "message": "Keur de uitvalsimulatie goed na het bekijken van het schaduwbewijs."
+    },
+    "steering_status_step_not_available_in_release": {
+      "message": "Deze stap is niet beschikbaar in deze versie."
     }
   },
   "entity": {
@@ -905,6 +1022,33 @@
           "sources": {
             "name": "Bronnen"
           }
+        }
+      },
+      "steering_status": {
+        "name": "Besturingsstatus",
+        "state": {
+          "steering": "Aan het sturen",
+          "battery_not_planned": "Batterij: geen plan",
+          "battery_execution_unavailable": "Batterij: niet in deze versie",
+          "battery_mode_not_active": "Batterij: Control Mode niet Live",
+          "battery_execution_not_enabled": "Batterij: versturen niet aan",
+          "battery_dry_run": "Batterij: proefdraaien",
+          "battery_owner_not_automatic": "Batterij: niet automatisch",
+          "battery_action_not_executable": "Batterij: nu niets te sturen",
+          "ev_not_planned": "EV: geen plan",
+          "ev_execution_unavailable": "EV: niet in deze versie",
+          "ev_mode_not_active": "EV: Control Mode niet Live",
+          "ev_control_disabled": "EV: besturing uit",
+          "ev_owner_not_automatic": "EV: niet automatisch",
+          "boiler_not_planned": "Boiler: geen plan",
+          "boiler_execution_unavailable": "Boiler: niet in deze versie",
+          "boiler_control_disabled": "Boiler: besturing uit",
+          "airco_not_planned": "Airco: geen plan",
+          "airco_execution_unavailable": "Airco: niet in deze versie",
+          "airco_control_disabled": "Airco: besturing uit",
+          "outage_shadow_forced": "Stroomuitval: terug naar schaduw",
+          "outage_no_shadow_export": "Stroomuitval: geen schaduwdata",
+          "outage_simulation_not_approved": "Stroomuitval: simulatie niet goedgekeurd"
         }
       }
     }
