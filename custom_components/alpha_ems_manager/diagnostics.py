@@ -64,6 +64,9 @@ from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.report import insight_report
 from .ems.outage.report import export_summary
+from .ems.tariffs.from_options import config_rule_statuses, options_from_config
+from .ems.tariffs.rule_status import OVERRIDE
+from .ems.tariffs.rules import CONFIRMED
 from .ems_bridge import resolve_coordinator_efficiency
 from .ems_price_service import RefreshStatus
 from .ems_runtime.health_collect import summarize
@@ -96,6 +99,20 @@ from .storage import (
     expected_quarters_for,
 )
 from .weather_select import learned_sigma_table
+
+
+def _tariff_rules_block(config: Any, today: date) -> dict[str, Any]:
+    """Tariff rules only: the date and the per-field status, no installation data."""
+    opts = options_from_config(config)
+    fields = config_rule_statuses(config, today)
+    return {
+        "rules_from": opts.rules_from.isoformat() if opts.rules_from else None,
+        "rules_from_source": opts.rules_from_source,
+        "fields": [
+            {"name": f.name, "status": f.status, "value": f.value} for f in fields
+        ],
+        "confirmed": all(f.status in (CONFIRMED, OVERRIDE) for f in fields),
+    }
 
 
 def _sigma_source(coordinator: Any) -> str:
@@ -1691,7 +1708,7 @@ async def async_get_config_entry_diagnostics(
                 ),
             },
             "tariff_rules": {
-                "rules_from_set": bool(str(config.tariff_rules_from or "").strip()),
+                **_tariff_rules_block(config, dt_util.now().date()),
             },
             "tariff_registry": registry_health(config, dt_util.now().date()),
             "leading_source": {

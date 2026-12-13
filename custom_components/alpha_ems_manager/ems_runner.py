@@ -163,7 +163,7 @@ from .ems.tariffs.all_in import AllInPriceService
 from .ems.tariffs.assessment import TariffAssessment, assess_tariffs
 from .ems.tariffs.from_options import (
     TariffOptions,
-    energy_tax_unset,
+    config_rule_statuses,
     options_from_config,
     priced_intervals,
 )
@@ -200,23 +200,30 @@ _LOGGER = logging.getLogger(__name__)
 _airco_unreadable_logged = False
 _boiler_invalid_logged = False
 
-#: Local date of the last "energy tax unset" warning (one per day).
-_energy_tax_warned_on: date | None = None
+#: Local date of the last tariff-fields warning (one per day).
+_tariff_fields_warned_on: date | None = None
 
 
-def _warn_energy_tax_unset(cfg: Any, now: datetime, tz: tzinfo) -> None:
-    """Log one warning per local day when the statutory energy tax is missing."""
-    global _energy_tax_warned_on
+def _warn_tariff_fields(cfg: Any, now: datetime, tz: tzinfo) -> None:
+    """Log one warning per local day naming missing or announced tariff fields."""
+    global _tariff_fields_warned_on
     today = now.astimezone(tz).date()
-    if _energy_tax_warned_on == today:
+    if _tariff_fields_warned_on == today:
         return
-    if not energy_tax_unset(options_from_config(cfg), today):
+    open_fields = [
+        f"{f.name} ({f.status})"
+        for f in config_rule_statuses(cfg, today)
+        if f.status in ("missing", "announced")
+    ]
+    if not open_fields:
         return
-    _energy_tax_warned_on = today
+    _tariff_fields_warned_on = today
     _LOGGER.warning(
-        "The statutory energy tax is not yet published for %s: imports keep the "
-        "supplier-finished price and are flagged unconfirmed",
+        "Statutory tariff fields not yet confirmed on %s: %s. Imports keep the "
+        "supplier-finished price where a value is missing and are flagged "
+        "unconfirmed",
         today.isoformat(),
+        ", ".join(open_fields),
     )
 
 
@@ -1136,7 +1143,7 @@ def snapshot_from_refresh(
     ``sources``, when given, receives the chosen ``"load"`` and ``"pv"`` sources.
     """
     cfg = coordinator.config
-    _warn_energy_tax_unset(cfg, now, view.tz)
+    _warn_tariff_fields(cfg, now, view.tz)
     options = entry_options(coordinator)
     midnight = interval_start_utc(view.today, 0, view.tz)
     state = getattr(view.plan, "state", None)
