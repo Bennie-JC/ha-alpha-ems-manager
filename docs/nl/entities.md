@@ -483,7 +483,7 @@ voor batterijvermogen.
 De energiedoorvoer van de batterij van vandaag. Hij heeft **geen device class en geen state
 class**, dus is nooit een bron voor het Energiedashboard en wordt nooit langetermijnstatistiek.
 Hij reset met de accumulator in het geheugen. **Attributen:** `equivalent_cycles`,
-`usable_capacity_kwh`.
+`nominal_capacity_kwh`.
 
 ## Probleem (binaire sensor)
 
@@ -526,7 +526,7 @@ nooit `0`.
 | Net return today | `sensor.alpha_ems_net_return_today` | EUR | totaal, reset om lokale middernacht |
 | Net return this month | `sensor.alpha_ems_net_return_this_month` | EUR | totaal, reset op de eerste van de maand om lokale middernacht |
 | Start advice | `sensor.alpha_ems_start_advice` | tijdstip | het geadviseerde starttijdstip van een flexibele last; attributen `end`, `cost_eur`, `saving_eur`; niet beschikbaar zonder advies |
-| Equivalent cycles today | `sensor.alpha_ems_equivalent_cycles_today` | cycles | doorvoer gedeeld door bruikbare capaciteit; een benadering, geen maat voor batterijgezondheid |
+| Equivalent cycles today | `sensor.alpha_ems_equivalent_cycles_today` | cycles | doorvoer gedeeld door tweemaal de nominale capaciteit; een benadering, geen maat voor batterijgezondheid |
 | Forecastfouttrend (load, PV, COP) | `sensor.alpha_ems_load_forecast_error_trend`, `sensor.alpha_ems_pv_forecast_error_trend`, `sensor.alpha_ems_cop_forecast_error_trend` | kWh | 7-daagse MAE van de actieve voorspeller; attributen bevatten MAE en bias over 24 u / 7 d / 30 d, de weektrend (max 12 weken) en aantallen; onbekend bij te weinig data |
 
 De twee netto-rendementsensoren hebben de componenten als attributen: `import_saving_eur`,
