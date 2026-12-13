@@ -138,6 +138,9 @@ REASON_NO_PLAN_YET = "no_plan_yet"
 REASON_NO_PV = "no_pv"
 REASON_NO_RESERVE_PROJECTION = "no_reserve_projection"
 REASON_NO_LEARNED_EFFICIENCY = "no_learned_efficiency"
+REASON_NO_LEDGER_YET = "no_ledger_yet"
+REASON_NO_DAY_DATA = "no_day_data"
+REASON_NO_USABLE_CAPACITY = "no_usable_capacity"
 
 UNAVAILABLE_REASONS: dict[str, str] = {
     REASON_OWN_PRICE_SOURCE_OFF: (
@@ -171,10 +174,25 @@ UNAVAILABLE_REASONS: dict[str, str] = {
         "The battery round-trip efficiency has not been learned yet; only the "
         "configured value is known."
     ),
+    REASON_NO_LEDGER_YET: (
+        "The energy ledger has not produced a result yet, so there is no value to show."
+    ),
+    REASON_NO_DAY_DATA: (
+        "The ledger has no data for this period yet, so there is no value to show."
+    ),
+    REASON_NO_USABLE_CAPACITY: (
+        "The battery capacity is not known, so equivalent cycles cannot be calculated."
+    ),
 }
 
 #: Sensor keys ``unavailable_reason`` explains (the import and export price).
 PRICE_KEYS = frozenset({"import_price", "export_price"})
+
+#: Net-return sensor keys, and the battery throughput and cycles keys, that
+#: ``unavailable_reason`` explains from the insight snapshot.
+NET_RETURN_KEYS = frozenset({"ng_net_return_today", "ng_net_return_month"})
+THROUGHPUT_KEY = "battery_throughput"
+CYCLES_KEY = "ng_equivalent_cycles_today"
 
 #: Sensor key of the learned-versus-configured battery efficiency.
 EFFICIENCY_KEY = "battery_efficiency"
@@ -238,6 +256,19 @@ def unconfirmed_components(coordinator: Any) -> tuple[str, ...]:
         return ()
 
 
+def _ledger_reason(coordinator: Any, key: str) -> str:
+    """Code for a ledger-based sensor, tied to the None branch of its value."""
+    snapshot = getattr(coordinator, "insight", None)
+    if snapshot is None:
+        return REASON_NO_LEDGER_YET
+    if key in NET_RETURN_KEYS:
+        return REASON_NO_DAY_DATA
+    net = getattr(snapshot, "net_today", None)
+    if net is None or getattr(net, "throughput_dc_kwh", None) is None:
+        return REASON_NO_DAY_DATA
+    return REASON_NO_USABLE_CAPACITY
+
+
 def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
     """Explain why sensor ``key`` is unknown; None for an unexplained key.
 
@@ -248,6 +279,8 @@ def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
     if key == DYNAMIC_RESERVE_KEY:
         code = reserve_view(coordinator)["unavailable_reason"]
         return None if code is None else reason_payload(code)
+    if key in NET_RETURN_KEYS or key in (THROUGHPUT_KEY, CYCLES_KEY):
+        return reason_payload(_ledger_reason(coordinator, key))
     if key not in PRICE_KEYS:
         return None
     return reason_payload(price_unavailable_reason(coordinator) or REASON_NO_PRICE_DATA)

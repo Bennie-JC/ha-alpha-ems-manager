@@ -676,7 +676,10 @@
         "own_price_source_off": "The own price source is switched off, so there are no prices to show.",
         "supplier_unresolved": "The configured supplier and contract cannot be resolved to a price profile. Check the supplier in the supplier and prices options.",
         "no_learned_efficiency": "The battery round-trip efficiency has not been learned yet; only the configured value is known.",
-        "supplier_unconfirmed": "The supplier profile has not been confirmed yet, so there is no price profile to use. Confirm the supplier terms on the economics page of the options."
+        "supplier_unconfirmed": "The supplier profile has not been confirmed yet, so there is no price profile to use. Confirm the supplier terms on the economics page of the options.",
+        "no_ledger_yet": "The energy ledger has not produced a result yet, so there is no value to show.",
+        "no_day_data": "The ledger has no data for this period yet, so there is no value to show.",
+        "no_usable_capacity": "The battery capacity is not known, so equivalent cycles cannot be calculated."
       }
     }
   },
