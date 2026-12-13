@@ -117,5 +117,8 @@ async def test_async_run_writes_only_when_not_suspended(state, writes) -> None:
         patch(base + "registry_notice.sync_registry_issue"),
     ):
         await runner.async_run(coord, None, None)
-    for mock in mocks.values():
-        assert mock.await_count == writes
+    # The outage blocks the EV, so its (off) intent is still written to stop a
+    # running charge; boiler and airco stay silent while suspended.
+    ev_writes = 1
+    for name, mock in mocks.items():
+        assert mock.await_count == (ev_writes if name == "_write_ev" else writes)
