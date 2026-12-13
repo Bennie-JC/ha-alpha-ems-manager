@@ -26,7 +26,6 @@ FULL = InstallationProfile(
     has_heating_cooling=True,
     has_boiler=True,
     has_outage_management=True,
-    system_status_entity="sensor.synthetic_system_status",
 )
 
 
@@ -40,6 +39,11 @@ def _walk(node: Any):
     elif isinstance(node, list):
         for item in node:
             yield from _walk(item)
+
+
+def _build(profile):
+    """Build with a resolver that finds every key (as a full registry would)."""
+    return build_dashboard(profile, lambda key: f"sensor.reg_{key}")
 
 
 def validate(config: dict[str, Any]) -> list[str]:
@@ -77,7 +81,7 @@ def _first(config: dict[str, Any], ctype: str) -> dict[str, Any]:
 
 
 def test_full_profile_validates_and_covers_statistic_cards():
-    config = build_dashboard(FULL)
+    config = _build(FULL)
     assert validate(config) == []
     assert any(c["type"] == "statistic" for c in _walk(config))
 
@@ -91,11 +95,11 @@ def test_every_profile_validates():
             has_heating_cooling=bool(flags & 8),
             has_boiler=bool(flags & 16),
         )
-        assert validate(build_dashboard(profile)) == []
+        assert validate(_build(profile)) == []
 
 
 def test_statistic_without_period_fails():
-    config = copy.deepcopy(build_dashboard(FULL))
+    config = copy.deepcopy(_build(FULL))
     del _first(config, "statistic")["period"]
     assert "statistic: missing 'period'" in validate(config)
 
