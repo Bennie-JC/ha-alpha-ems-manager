@@ -322,11 +322,11 @@ from .ems.tariffs import parse_tax_table
 from .ems.tariffs.from_options import options_from_mapping
 from .ems.tariffs.registry import Profile, Registry, profile_at
 from .ems.tariffs.rule_status import OVERRIDE, tariff_rule_statuses
-from .ems.tariffs.rules import CONFIRMED, DUTCH_RULES
+from .ems.tariffs.rules import CONFIRMED
 from .ems.tariffs.terms import UserTerms, unconfirmed_kinds
 from .ems_runtime.outage_failsafe import async_clear_failsafe
 from .ems_runtime.outage_shadow import shadow_export_present
-from .ems_runtime.registry_notice import async_load_registry
+from .ems_runtime.registry_notice import async_load_registry, effective_rules
 from .ems_store import OutageApprovalStore
 from .energy_adapter import async_read_energy_prefs
 from .setup_profile import (
@@ -1372,7 +1372,7 @@ def _tariff_rules_placeholders(
         }
     reduction = str(options.get(CONF_TAX_REDUCTION_EUR_YEAR) or "").strip()
     statuses = tariff_rule_statuses(
-        DUTCH_RULES,
+        effective_rules(),
         today,
         energy_tax_override=parsed.energy_tax_override,
         tax_reduction_override=bool(reduction),

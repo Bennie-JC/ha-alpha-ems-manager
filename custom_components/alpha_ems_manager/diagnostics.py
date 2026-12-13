@@ -77,7 +77,11 @@ from .ems.tariffs.rules import CONFIRMED
 from .ems_bridge import entry_options, resolve_coordinator_efficiency
 from .ems_price_service import RefreshStatus
 from .ems_runtime.health_collect import summarize
-from .ems_runtime.registry_notice import async_load_registry, registry_health
+from .ems_runtime.registry_notice import (
+    async_load_registry,
+    effective_rules,
+    registry_health,
+)
 from .forecast import REASON_NOT_BUILT, DayForecast
 from .forecast_history import (
     LIFECYCLE_PENDING,
@@ -111,7 +115,7 @@ from .weather_select import learned_sigma_table
 def _tariff_rules_block(config: Any, today: date) -> dict[str, Any]:
     """Tariff rules only: the date and the per-field status, no installation data."""
     opts = options_from_config(config)
-    fields = config_rule_statuses(config, today)
+    fields = config_rule_statuses(config, today, effective_rules())
     return {
         "rules_from": opts.rules_from.isoformat() if opts.rules_from else None,
         "rules_from_source": opts.rules_from_source,

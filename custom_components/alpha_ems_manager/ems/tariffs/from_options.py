@@ -301,7 +301,7 @@ def _price_segments(
         local = starts[k].astimezone(tz).date()
         is_post = local >= rules_from
         # Netting ends by law on ``netting_ends``, whatever ``rules_from`` is.
-        netting = (not is_post) and netting_active_at(local, DUTCH_RULES)
+        netting = (not is_post) and netting_active_at(local, rules_set)
         return is_post, netting, tax_at(options, local, rules_set)
 
     i = 0
@@ -411,9 +411,10 @@ def priced_intervals(
     tz: tzinfo,
     fallback_import: Sequence[float | None],
     fallback_export: Sequence[float | None],
+    rules: RuleSet = DUTCH_RULES,
 ) -> tuple[list[float | None], list[float | None]]:
     """``priced_intervals_checked`` without the flags: ``(imports, exports)``."""
     result = priced_intervals_checked(
-        market, starts, options, tz, fallback_import, fallback_export
+        market, starts, options, tz, fallback_import, fallback_export, rules
     )
     return result.imports, result.exports
