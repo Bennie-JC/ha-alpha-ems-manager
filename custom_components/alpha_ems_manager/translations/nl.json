@@ -951,6 +951,66 @@
     "registry_update_available": {
       "title": "Update van het leveranciersregister beschikbaar",
       "description": "Een gevalideerde update van het leveranciersregister (versie {version}) is gedownload en bewaard. Er is nog niets toegepast. Open de opties van de integratie, ga naar de pagina economie en bevestig de leveranciersvoorwaarden."
+    },
+    "health_sensor_missing": {
+      "title": "Een sensor ontbreekt",
+      "description": "De sensor voor {role} bestaat niet. Open Alpha EMS Manager, kies Configureren en selecteer een bestaande sensor."
+    },
+    "health_sensor_unavailable": {
+      "title": "Een sensor is niet beschikbaar",
+      "description": "De sensor voor {role} geeft geen waarde. Controleer het apparaat of de integratie erachter via Instellingen > Apparaten en diensten en laad die opnieuw."
+    },
+    "health_sensor_stale": {
+      "title": "Een sensor wordt niet meer bijgewerkt",
+      "description": "De sensor voor {role} is al langer dan 15 minuten niet bijgewerkt. Controleer of het apparaat online is en de integratie draait, en laad die integratie opnieuw."
+    },
+    "health_unit_wrong": {
+      "title": "Een sensor heeft de verkeerde eenheid",
+      "description": "De sensor voor {role} meldt de eenheid {unit}, die het EMS niet kan gebruiken. Open Alpha EMS Manager, kies Configureren en selecteer een sensor in W, kW, Wh of kWh zoals nodig, of corrigeer de eenheid in de bronintegratie."
+    },
+    "health_sign_swapped": {
+      "title": "Een sensor heeft het teken omgedraaid",
+      "description": "De sensor voor {role} telt waarschijnlijk in de andere richting. Open Alpha EMS Manager, kies Configureren en wijzig de instelling voor de tekenconventie van dit vermogen."
+    },
+    "health_balance_invalid": {
+      "title": "De energiebalans kan niet worden gecontroleerd",
+      "description": "De energiestromen vormen geen bruikbare balans. Open Alpha EMS Manager, kies Configureren en controleer dat elke energiesensor een andere meter is."
+    },
+    "health_balance_open": {
+      "title": "De energiestromen kloppen niet",
+      "description": "De gemeten stromen zijn in een kwartier {residual_kwh} kWh groter dan het huishoudtotaal, dus één stroom wordt waarschijnlijk dubbel geteld. Open Alpha EMS Manager, kies Configureren en zorg dat geen meter voor twee rollen is gekozen."
+    },
+    "health_writer_conflict": {
+      "title": "Een andere automatisering stuurt hetzelfde apparaat aan",
+      "description": "De automatisering of het script dat naar {entity} schrijft, botst met het EMS. Open Instellingen > Automatiseringen en scènes en zet uit of verwijder wat die entiteit aanstuurt."
+    },
+    "health_catalogue_unusable": {
+      "title": "De tariefcatalogus is onbruikbaar",
+      "description": "De tariefcatalogus kon niet worden gelezen, dus hij wordt niet gebruikt. Open Alpha EMS Manager, kies Configureren en verwijder op de pagina Economie het eigen tariefbestand of vervang het door een geldig bestand."
+    },
+    "health_terms_unconfirmed": {
+      "title": "Leveranciersvoorwaarden zijn niet bevestigd",
+      "description": "Deze leveranciersvoorwaarden zijn nog niet bevestigd: {terms}. Open Alpha EMS Manager, kies Configureren, ga naar de pagina Economie en bevestig of corrigeer ze."
+    },
+    "health_solve_stale": {
+      "title": "De planner heeft recent niet gedraaid",
+      "description": "Het EMS heeft al meer dan 30 minuten geen plan gemaakt. Controleer of de prijs- en sensorgegevens beschikbaar zijn en laad Alpha EMS Manager opnieuw."
+    },
+    "health_solve_slow": {
+      "title": "De planner is traag",
+      "description": "Het laatste plan kostte {duration_s} seconden om te berekenen. Herstart Home Assistant en verlaag de overige belasting van het systeem als het traag blijft."
+    },
+    "health_solve_fallback": {
+      "title": "De planner gebruikte een eenvoudiger plan",
+      "description": "De planner vond geen volledig plan en gebruikte een eenvoudiger plan. Controleer of de prijs- en sensorgegevens compleet zijn en laad Alpha EMS Manager opnieuw."
+    },
+    "health_safety_missing": {
+      "title": "Een veiligheidsvoorziening ontbreekt",
+      "description": "Een veiligheidsinstelling die nodig is voor automatische besturing is niet ingesteld. Open Alpha EMS Manager, kies Configureren en rond de veiligheidspagina af."
+    },
+    "health_check_failed": {
+      "title": "Een gezondheidscontrole kon niet draaien",
+      "description": "Een van de gezondheidscontroles kon niet draaien. Laad Alpha EMS Manager opnieuw via Instellingen > Apparaten en diensten; komt het terug, werk de integratie dan bij."
     }
   },
   "services": {
