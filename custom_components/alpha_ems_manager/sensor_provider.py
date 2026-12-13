@@ -1,0 +1,124 @@
+"""Central read-only provider of the household load (no sensor is wired to it yet).
+
+One place that answers "what did the house use today?" with typed values and
+one sum invariant: ``total = base + ev + components`` (+ ``residual``, the small
+meter noise the base-load clamp absorbs). The measured **total includes the EV**:
+the house meter already contains it, so the EV is split out of the total and
+never added on top of it. The base load is the legacy ``baseline`` (total minus
+EV). Every source may be missing; a missing source gives ``None`` fields and
+never an exception.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+from homeassistant.util import dt as dt_util
+
+from .ems.energy.load_flow import DEFAULT_TOLERANCE_KWH, assert_sums, separate
+
+#: Tolerance of the sum invariant, in kWh.
+SUM_TOLERANCE_KWH = 1e-6
+
+
+@dataclass(frozen=True)
+class HouseholdLoad:
+    """Today's household load in kWh; ``None`` where the source is missing."""
+
+    #: Measured whole-house energy, EV included.
+    total_kwh: float | None = None
+    #: Measured total minus EV (the forecast baseline).
+    base_kwh: float | None = None
+    #: Measured EV (flexible load) energy.
+    ev_kwh: float | None = None
+    #: Other measured components. The day record carries none yet, so this is
+    #: empty; the invariant is ``total = base + ev + sum(components)``.
+    components_kwh: dict[str, float] = field(default_factory=dict)
+    #: ``total - base - ev - components``: clamp noise, normally 0.0.
+    residual_kwh: float | None = None
+    #: LP plan expectation for the rest of today (EV included), if a plan exists.
+    lp_remainder_kwh: float | None = None
+    #: Components of the LP remainder, by name.
+    lp_components_kwh: dict[str, float] = field(default_factory=dict)
+    #: Whether the sum invariant holds within :data:`SUM_TOLERANCE_KWH`.
+    sums_ok: bool | None = None
+
+
+def household_load_from_record(record: Any) -> HouseholdLoad:
+    """Return the measured load of one ``DayRecord`` over its valid quarters.
+
+    Only quarters with a usable total and, where an EV is expected, a usable EV
+    reading count, so total, base and EV always cover the same quarters.
+    """
+    if record is None:
+        return HouseholdLoad()
+    total: list[float | None] = []
+    ev: list[float | None] = []
+    for index in range(record.interval_count):
+        quarter = record.total_load_at(index)
+        total.append(quarter)
+        ev.append(None if quarter is None else (record.ev[index] or 0.0))
+    valid = [i for i, value in enumerate(total) if value is not None]
+    if not valid:
+        return HouseholdLoad()
+    flow = separate([total[i] for i in valid], {"ev": [ev[i] for i in valid]})
+    # A quarter whose EV exceeds the house total is not trusted (base is None).
+    kept = [i for i, base in enumerate(flow.base) if base is not None]
+    if not kept:
+        return HouseholdLoad()
+    total_kwh = sum(flow.total[i] for i in kept)  # type: ignore[misc]
+    base_kwh = sum(flow.base[i] for i in kept)  # type: ignore[misc]
+    ev_kwh = sum(flow.components["ev"][i] for i in kept)  # type: ignore[misc]
+    residual = sum(flow.residual[i] for i in kept)  # type: ignore[misc]
+    try:
+        assert_sums(flow, DEFAULT_TOLERANCE_KWH)
+        sums_ok = abs(total_kwh - base_kwh - ev_kwh - residual) <= SUM_TOLERANCE_KWH
+    except ValueError:
+        sums_ok = False
+    return HouseholdLoad(
+        total_kwh=total_kwh,
+        base_kwh=base_kwh,
+        ev_kwh=ev_kwh,
+        residual_kwh=residual,
+        sums_ok=sums_ok,
+    )
+
+
+def household_load_today(coordinator: Any) -> HouseholdLoad:
+    """Return today's household load from the coordinator; never raises."""
+    store = getattr(coordinator, "store", None)
+    days = getattr(store, "days", None)
+    record = None
+    if days is not None:
+        try:
+            record = days.get(dt_util.now().date())
+        except Exception:
+            record = None
+    load = household_load_from_record(record)
+    day = _lp_today(coordinator)
+    if day is None:
+        return load
+    return HouseholdLoad(
+        total_kwh=load.total_kwh,
+        base_kwh=load.base_kwh,
+        ev_kwh=load.ev_kwh,
+        components_kwh=load.components_kwh,
+        residual_kwh=load.residual_kwh,
+        lp_remainder_kwh=day.total_kwh,
+        lp_components_kwh=dict(day.components_kwh),
+        sums_ok=load.sums_ok,
+    )
+
+
+def _lp_today(coordinator: Any) -> Any:
+    """Return the LP expectation of today, or ``None`` without a plan."""
+    view_fn = getattr(coordinator, "lp_plan_view", None)
+    if view_fn is None:
+        return None
+    try:
+        view = view_fn()
+        expectation = None if view is None else view.expectation
+        return None if expectation is None else expectation.today
+    except Exception:
+        return None
