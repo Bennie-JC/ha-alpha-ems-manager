@@ -5136,6 +5136,25 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return rows
 
     @callback
+    def market_quarters(self) -> list[tuple[datetime, float]]:
+        """Return ``(start_utc, market)`` per stored quarter, in start order.
+
+        The bare market price of the own price store, independent of supplier
+        confirmation and tariff options. It is only for the market attribute of
+        the import price sensor; every all-in price still comes from
+        :meth:`priced_quarters`.
+        """
+        store = self.price_store
+        if store is None:
+            return []
+        return sorted(
+            quarter
+            for day in store.days()
+            if (stored := store.get_day(day)) is not None
+            for quarter in stored.prices
+        )
+
+    @callback
     def lp_plan_view(self) -> LpPlanView | None:
         """Return the LP plan view only while the LP is the active source."""
         if self.ems_live.source != SOURCE_LP:
