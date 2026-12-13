@@ -186,7 +186,6 @@ from .const import (
     DEFAULT_EMERGENCY_TARGET_NORMAL,
     DEFAULT_EMERGENCY_TARGET_STORM,
     DEFAULT_EMERGENCY_TARGET_WINTER,
-    DEFAULT_ENERGY_TAX_EUR_KWH,
     DEFAULT_ENERGY_TAX_TABLE,
     DEFAULT_EV_CONTROL_ENABLED,
     DEFAULT_EV_DEPARTURE_TIME,
@@ -1083,9 +1082,12 @@ def _economics_schema(
             # Tariff options. The rules date is not a field: the rules are
             # automatic, a stored ``tariff_rules_from`` stays an override and is
             # shown read-only in the page description.
-            vol.Required(
+            # Empty means the statutory rate for the date; a stored value stays
+            # an override. No numeric default: a cleared field vanishes from
+            # user_input and async_step_economics drops the stored key.
+            vol.Optional(
                 CONF_ENERGY_TAX_EUR_KWH,
-                default=current(CONF_ENERGY_TAX_EUR_KWH, DEFAULT_ENERGY_TAX_EUR_KWH),
+                description={"suggested_value": current(CONF_ENERGY_TAX_EUR_KWH, None)},
             ): _TARIFF_PRICE_SELECTOR,
             vol.Required(
                 CONF_EXPORT_TAX_REFUND_EUR_KWH,
@@ -3087,6 +3089,9 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                         data.pop(key, None)
                 if CONF_SUPPLIER_ID not in data:
                     data.pop(CONF_USER_TERMS, None)
+                if CONF_ENERGY_TAX_EUR_KWH not in user_input:
+                    # Cleared field: statutory rate, no stored override.
+                    data.pop(CONF_ENERGY_TAX_EUR_KWH, None)
                 if CONF_EXPORT_FLOOR_EUR_KWH not in user_input:
                     data[CONF_EXPORT_FLOOR_EUR_KWH] = DEFAULT_EXPORT_FLOOR_EUR_KWH
                 if CONF_ENTSOE_TOKEN not in user_input:
