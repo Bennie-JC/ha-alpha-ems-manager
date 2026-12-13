@@ -29,6 +29,9 @@ async def test_a_stored_zero_is_dropped_so_the_new_default_applies(hass):
     entry = _migrate(hass, {KEY: 0.0, "other": 1})
     assert KEY not in entry.options
     assert entry.options["other"] == 1
+    assert entry.options["migration_backup"]["dropped"] == [
+        {"key": KEY, "value": 0.0, "target": None}
+    ]
     assert entry.minor_version == 6
 
 

@@ -282,7 +282,11 @@ def _migrate_2_6_to_2_7(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
                 "dropped": [
                     *marker.get("dropped", []),
                     *(
-                        {"key": key, "target": RETIRED_OPTIONS_KEY}
+                        {
+                            "key": key,
+                            "value": retired[key],
+                            "target": RETIRED_OPTIONS_KEY,
+                        }
                         for key in present
                         if key not in recorded
                     ),
@@ -312,7 +316,11 @@ def _migrate_2_5_to_2_6(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
     ):
         del options[CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH]
         dropped.append(
-            {"key": CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH, "target": None}
+            {
+                "key": CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+                "value": stored,
+                "target": None,
+            }
         )
     if MIGRATION_BACKUP_KEY not in options:
         options[MIGRATION_BACKUP_KEY] = {

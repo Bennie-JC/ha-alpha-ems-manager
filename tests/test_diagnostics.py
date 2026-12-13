@@ -202,6 +202,26 @@ async def test_diagnostics_expose_no_credentials(
         assert secret not in flattened
 
 
+async def test_diagnostics_do_not_contain_the_migration_backup(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The backup may hold user-entered values and must never be exported."""
+    backup = {
+        "source_minor_version": 5,
+        "timestamp": "2026-01-01T00:00:00+00:00",
+        "dropped": [{"key": "ev_label", "value": "Marker-Car", "target": None}],
+    }
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, "migration_backup": backup},
+    )
+    assert "migration_backup" in setup_integration.options
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    flattened = repr(payload)
+    assert "migration_backup" not in flattened
+    assert "Marker-Car" not in flattened
+
+
 async def test_diagnostics_do_not_dump_the_full_history(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
