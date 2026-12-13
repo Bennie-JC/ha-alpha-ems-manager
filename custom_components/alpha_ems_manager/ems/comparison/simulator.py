@@ -174,6 +174,14 @@ def _build(
     seen: dict[str, int] = {}
     imp, exp = sums["import"], sums["export"]
     for idx, comp in enumerate(profile.components):
+        if comp.value is None:
+            # A missing price: a zero-width, unconfirmed span (never invented).
+            seen[comp.kind] = seen.get(comp.kind, 0) + 1
+            name = (
+                comp.kind if seen[comp.kind] == 1 else f"{comp.kind}#{seen[comp.kind]}"
+            )
+            out.append(ComponentResult(name, 0.0, 0.0, UNCONFIRMED, source_date))
+            continue
         amount_incl = _incl(comp.value, comp.incl_vat, vat)
         if comp.kind == "purchase_markup":
             amount = -imp * amount_incl

@@ -52,9 +52,9 @@ class Builder:
             DeviceSnap(
                 device_id,
                 name,
-                manufacturer,
-                model,
-                (entry_id,),
+                manufacturer=manufacturer,
+                model=model,
+                config_entry_ids=(entry_id,),
                 via_device_id=via,
             )
         )
@@ -77,15 +77,16 @@ class Builder:
         self.entities.append(
             EntitySnap(
                 entity_id,
-                "test_integration",
-                device_id,
-                device_class,
-                unit,
-                entity_id.split(".", 1)[1].replace("_", " "),
-                state_class,
-                entity_category,
-                translation_key,
-                disabled,
+                platform="test_integration",
+                device_id=device_id,
+                device_class=device_class,
+                unit=unit,
+                original_name=entity_id.split(".", 1)[1].replace("_", " "),
+                state_class=state_class,
+                entity_category=entity_category,
+                translation_key=translation_key,
+                disabled=disabled,
+                domain=entity_id.split(".", 1)[0],
             )
         )
         attrs = {}

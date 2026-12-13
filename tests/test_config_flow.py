@@ -113,9 +113,13 @@ def grid_step(**overrides: Any) -> dict[str, Any]:
 
 
 async def start(hass: HomeAssistant) -> dict[str, Any]:
-    """Begin the user flow."""
-    return await hass.config_entries.flow.async_init(
+    """Begin the classic user flow (welcome, then the manual identity step)."""
+    result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
+    )
+    assert result["step_id"] == "welcome"
+    return await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"classic_setup": True}
     )
 
 
@@ -152,7 +156,7 @@ async def test_a_complete_setup_creates_the_entry(
     """The full five-step flow produces a config entry with every selection."""
     result = await start(hass)
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "user"
+    assert result["step_id"] == "identity"
 
     result = await submit(hass, result["flow_id"], user_step())
     assert result["step_id"] == "battery"
@@ -328,7 +332,7 @@ async def test_pv_forecast_without_solcast_is_reported_inline(
     )
 
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "user"
+    assert result["step_id"] == "identity"
     assert result["errors"] == {CONF_USE_PV_FORECAST: "solcast_not_configured"}
 
 
