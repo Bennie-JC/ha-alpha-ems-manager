@@ -570,6 +570,17 @@ class EvShadow:
         }
 
 
+def _plan_view_with_expectation(
+    plan: Any, problem: Any, now: datetime, tz: tzinfo
+) -> LpPlanView:
+    """Plan view with its expectation; a failing expectation keeps the plan."""
+    try:
+        return build_plan_view(plan, problem, now, tz)
+    except Exception:
+        _LOGGER.debug("Energy expectation failed", exc_info=True)
+        return build_plan_view(plan, problem, now)
+
+
 @dataclass(frozen=True)
 class RefreshView:
     """What one legacy refresh already computed, handed over read-only."""
@@ -2028,8 +2039,8 @@ class ShadowRunner:
         self.last_outcome = outcome
         await self._emergency.async_finish(coordinator, inputs, outcome)
         if outcome.status == STATUS_OK and outcome.plan is not None:
-            self.last_plan_view = build_plan_view(
-                outcome.plan, result.inputs.problem, now
+            self.last_plan_view = _plan_view_with_expectation(
+                outcome.plan, result.inputs.problem, now, view.tz
             )
         if outcome.horizon_fallback:
             _LOGGER.info(
