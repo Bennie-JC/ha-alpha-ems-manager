@@ -37,7 +37,19 @@ CARD_SCHEMA: dict[str, dict] = {
     "markdown": {"required": ["content"], "enums": {}},
     "horizontal-stack": {"required": ["cards"], "enums": {}},
     "vertical-stack": {"required": ["cards"], "enums": {}},
+    # Core conditional card: ``conditions`` plus one nested ``card`` (the nested
+    # card is validated like any other because the walker recurses into it).
+    "conditional": {
+        "required": ["conditions", "card"],
+        "enums": {},
+        "allowed_keys": {"type", "conditions", "card", "visibility"},
+    },
 }
+
+#: Keys of a conditional-card condition: the legacy ``entity`` form and the
+#: newer ``condition: state`` form both carry ``state`` or ``state_not``.
+CONDITION_STATE_KEYS = {"state", "state_not"}
+CONDITION_ALLOWED_KEYS = {"condition", "entity", "state", "state_not"}
 
 #: Container node types that are not cards (layout); their ``cards`` are walked.
 LAYOUT_TYPES = {"sections", "grid"}
