@@ -4,14 +4,25 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+from collections import deque
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, tzinfo
 from typing import Any
 
 from homeassistant.util import dt as dt_util
 
 from ..battery_history import samples_from_records
-from ..const import EMS_STORE_DATA_KEY
+from ..const import (
+    CONF_EMERGENCY_CRITICAL_LOAD_KW,
+    EMS_STORE_DATA_KEY,
+    SOURCE_OVERRIDE_ALTERNATIVE,
+    SOURCE_OVERRIDE_AUTO,
+    SOURCE_OVERRIDE_PRIMARY,
+)
+from ..ems.emergency_reserve.learned import OutageProfile, suggest_reserve
+from ..ems.emergency_reserve.runtime import targets_from_options
+from ..ems.energy.source_select import Candidate, SourceChoice, select_source
 from ..ems.forecast.battery_learn import BatteryEstimate, estimate
 from ..ems.forecast.cop_learn import fit_cop, gate_cop
 from ..ems.forecast.device_roles import resolve_device_roles
@@ -37,6 +48,7 @@ from ..ems_history import (
     remember_issued,
     teach_pv_quarter_closed,
 )
+from ..energy_balance import evaluate_balance
 from ..storage_reader import all_days
 from .load_challenge import LoadScoreDay, advance_gate, record_trend
 from .quality import store_weather_quality
@@ -79,12 +91,45 @@ def apply_cop_gate(coord: Any) -> None:
     persist_learned(coord)
 
 
+OUTAGE_PROFILE_KEY = "outage_profile"
+
+
+def refresh_learned_reserve(coord: Any) -> None:
+    """Suggest the normal emergency reserve; advisory, never raises, never saves.
+
+    The outage profile (``expected_hours`` and ``sample_count``) is read from the
+    learned container's ``extra``; without one the suggestion is the default at
+    zero confidence. The result is kept on the coordinator only.
+    """
+    try:
+        raw = coord.ems_learned.extra.get(OUTAGE_PROFILE_KEY)
+        profile = None
+        if isinstance(raw, Mapping):
+            profile = OutageProfile(
+                float(raw["expected_hours"]), int(raw["sample_count"])
+            )
+        options = entry_options(coord)
+        load = options.get(CONF_EMERGENCY_CRITICAL_LOAD_KW)
+        capacity = getattr(coord.config, "battery_capacity_kwh", None) or 0.0
+        coord.learned_reserve = suggest_reserve(
+            profile,
+            float(load) if isinstance(load, (int, float)) else 0.0,
+            targets_from_options(options),
+            1.0,
+            0.0,
+            capacity_kwh=float(capacity),
+        )
+    except Exception as err:
+        _LOGGER.debug("learned reserve skipped: %s", err)
+
+
 def schedule_battery_learning(coord: Any) -> None:
     """Start the daily battery learning job when the local date changed."""
     today = dt_util.now().date()
     if coord._battery_learn_day == today:
         return
     coord._battery_learn_day = today
+    refresh_learned_reserve(coord)
     coord.hass.async_create_task(coord.async_learn_battery())
 
 
@@ -368,3 +413,119 @@ def schedule_weather_learning(coord: Any, now: datetime, tz: tzinfo) -> None:
     coord._weather_learn_day = today
     teach_weather_errors(coord, tz)
     store_weather_quality(coord, now, tz)
+
+
+#: Samples kept per candidate (a bounded in-memory window; never stored).
+SOURCE_SERIES_MAX = 240
+#: Auto mode switches to the alternative only from this selector confidence.
+SOURCE_MIN_CONFIDENCE = 0.3
+_FLOW_SOURCES = (
+    ("grid", "grid_power_entity", "grid_power_alt_entity", "grid_source_override"),
+    ("pv", "pv_power_entity", "pv_power_alt_entity", "pv_source_override"),
+)
+
+
+@dataclass
+class SourceSeries:
+    """Bounded in-memory samples of the candidates of one flow."""
+
+    stamps: dict[str, deque] = field(default_factory=dict)
+    values: dict[str, deque] = field(default_factory=dict)
+    residuals: dict[str, deque] = field(default_factory=dict)
+
+    def add(
+        self, source: str, stamp: float, value: float | None, residual: float | None
+    ) -> None:
+        for store, item in (
+            (self.stamps, stamp),
+            (self.values, value),
+            (self.residuals, residual),
+        ):
+            store.setdefault(source, deque(maxlen=SOURCE_SERIES_MAX)).append(item)
+
+    def candidates(self) -> list[Candidate]:
+        return [
+            Candidate(
+                source,
+                tuple(self.stamps[source]),
+                tuple(self.values[source]),
+                tuple(self.residuals[source]),
+            )
+            for source in self.stamps
+        ]
+
+
+@dataclass(frozen=True)
+class SourceResolution:
+    """The measurement source in use for one flow and why."""
+
+    source: str  # "primary" | "alternative"
+    entity: str
+    confidence: float
+    mode: str  # "override" | "auto" | "low_confidence"
+
+
+def resolve_source(
+    override: str,
+    choice: SourceChoice,
+    primary: str,
+    alternative: str,
+) -> SourceResolution:
+    """Override wins; auto follows the selector only above the confidence bar."""
+    if override == SOURCE_OVERRIDE_ALTERNATIVE:
+        return SourceResolution(
+            SOURCE_OVERRIDE_ALTERNATIVE, alternative, choice.confidence, "override"
+        )
+    if override == SOURCE_OVERRIDE_PRIMARY:
+        return SourceResolution(
+            SOURCE_OVERRIDE_PRIMARY, primary, choice.confidence, "override"
+        )
+    if choice.chosen == SOURCE_OVERRIDE_ALTERNATIVE:
+        if choice.confidence >= SOURCE_MIN_CONFIDENCE:
+            return SourceResolution(
+                SOURCE_OVERRIDE_ALTERNATIVE, alternative, choice.confidence, "auto"
+            )
+        return SourceResolution(
+            SOURCE_OVERRIDE_PRIMARY, primary, choice.confidence, "low_confidence"
+        )
+    return SourceResolution(SOURCE_OVERRIDE_PRIMARY, primary, choice.confidence, "auto")
+
+
+def record_source_samples(coord: Any, stamp: float) -> None:
+    """Sample both candidates of each flow that has an alternative; never raises.
+
+    The balance residual per candidate comes from evaluating the balance with
+    that candidate substituted for the flow. With no alternative configured the
+    flow keeps no series and no resolution, so nothing changes.
+    """
+    try:
+        cfg = coord.config
+        for flow, primary_key, alt_key, override_key in _FLOW_SOURCES:
+            primary = getattr(cfg, primary_key, None)
+            alt = getattr(cfg, alt_key, None)
+            if not primary or not alt or (flow == "pv" and not cfg.has_pv):
+                coord.source_series.pop(flow, None)
+                coord.source_resolution.pop(flow, None)
+                continue
+            series = coord.source_series.setdefault(flow, SourceSeries())
+            for source, entity in (("primary", primary), ("alternative", alt)):
+                sample = evaluate_balance(
+                    coord.read_flows(**{f"{flow}_entity": entity})
+                )
+                series.add(
+                    source,
+                    stamp,
+                    coord._read_power(entity),
+                    None if sample is None else sample.residual_w,
+                )
+            choice = select_source(series.candidates(), "primary")
+            coord.source_resolution[flow] = resolve_source(
+                getattr(cfg, override_key, SOURCE_OVERRIDE_AUTO),
+                choice,
+                primary,
+                alt,
+            )
+    except Exception as err:
+        _LOGGER.warning(
+            "Measurement-source sampling failed (%s: %s)", type(err).__name__, err
+        )

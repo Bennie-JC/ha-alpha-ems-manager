@@ -200,6 +200,41 @@ def unconfirmed_kinds(profile: Profile | None) -> tuple[str, ...]:
     return tuple(sorted({c.kind for c in profile.components if not c.confirmed}))
 
 
+def field_status(profile: Profile | None, terms: UserTerms) -> dict[str, Any] | None:
+    """Per-field status of ``profile``: what is confirmed, missing or unconfirmed.
+
+    One row per component with its kind, a status and where the value comes
+    from. Resolution order per field: a user override (confirmed, because the
+    user entered it) over a confirmed catalogue value; anything else stays
+    ``unconfirmed`` (a value that is not confirmed, or a bonus whose condition
+    the user did not confirm) or ``missing`` (no value in the catalogue). It
+    never carries an amount and never turns a gap into 0. ``None`` without a
+    profile.
+    """
+    if profile is None:
+        return None
+    overrides = dict(terms.overrides)
+    rows: list[dict[str, str]] = []
+    for comp in profile.components:
+        if comp.kind in overrides:
+            status, source = "confirmed", "override"
+        elif comp.value is None or comp.status == "missing":
+            status, source = "missing", "catalogue"
+        elif not comp.confirmed or (
+            comp.condition is not None
+            and comp.condition not in terms.confirmed_conditions
+        ):
+            status, source = "unconfirmed", "catalogue"
+        else:
+            status, source = "confirmed", "catalogue"
+        rows.append({"kind": comp.kind, "status": status, "source": source})
+    return {
+        "version": profile.version,
+        "profile_confirmed": terms.confirmed_profile_version == profile.version,
+        "fields": rows,
+    }
+
+
 def uncertain_terms(
     resolution: Resolution | None,
     rule_set: RuleSet = DUTCH_RULES,

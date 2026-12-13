@@ -27,7 +27,6 @@ from custom_components.alpha_ems_manager.const import (
     CONF_BATTERY_MIN_SOC_PERCENT,
     CONF_BATTERY_POWER_ENTITY,
     CONF_BATTERY_POWER_SIGN,
-    CONF_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     CONF_BATTERY_SOC_ENTITY,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_POWER_ENTITY,
@@ -499,7 +498,6 @@ async def test_a_partially_configured_battery_still_declines(
             {
                 CONF_BATTERY_CAPACITY_KWH: 10.0,
                 CONF_BATTERY_MIN_SOC_PERCENT: 20.0,
-                CONF_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT: 90.0,
             },
         )
         await hass.async_block_till_done()

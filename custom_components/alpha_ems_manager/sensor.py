@@ -131,6 +131,7 @@ from .const import (
     OWNERSHIP_OWNED,
     PRICE_SENSOR_PRECISION,
     SENSOR_ACTUAL_LOAD_SO_FAR,
+    SENSOR_BATTERY_EFFICIENCY,
     SENSOR_BATTERY_OWNER,
     SENSOR_BATTERY_PLANNED_POWER,
     SENSOR_BATTERY_POWER,
@@ -235,7 +236,13 @@ from .ems_runtime.health_collect import summarize
 from .plan import BatteryPlan
 from .realized import _basis_map
 from .reserve import RESERVE_BASIS, shortfall
-from .sensor_provider import household_load_today, unavailable_reason
+from .sensor_provider import (
+    UNAVAILABLE_REASONS,
+    battery_efficiency,
+    household_load_today,
+    reserve_view,
+    unavailable_reason,
+)
 from .steering_status import (
     STATE_OPTIONS as STEERING_STATE_OPTIONS,
 )
@@ -318,6 +325,29 @@ def _system_status_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
     if summary is None:
         return {}
     return {k: v for k, v in summary.items() if k != "status"}
+
+
+def _battery_efficiency_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Learned round-trip efficiency in percent; ``None`` until learned."""
+    return battery_efficiency(coordinator)["learned_pct"]
+
+
+def _battery_efficiency_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Configured, learned and gap in percent, plus why it is unknown."""
+    report = battery_efficiency(coordinator)
+    attrs: dict[str, Any] = {
+        "configured": report["configured_pct"],
+        "learned": report["learned_pct"],
+        "gap_pct": report["gap_pct"],
+    }
+    reason = (
+        unavailable_reason(coordinator, SENSOR_BATTERY_EFFICIENCY)
+        if report["learned_pct"] is None
+        else None
+    )
+    attrs["unavailable_reason"] = reason["code"] if reason else None
+    attrs["unavailable_reason_text"] = reason["text"] if reason else None
+    return attrs
 
 
 def _blocked_reason(coordinator: AlphaEmsCoordinator) -> str | None:
@@ -957,15 +987,7 @@ def _dynamic_reserve_value(coordinator: AlphaEmsCoordinator) -> float | None:
     no usable battery configuration. Never a fabricated zero, which would read as
     "nothing is needed" rather than "nothing is known".
     """
-    plan = _plan(coordinator)
-    if plan is None or plan.reserve_projection is None:
-        return None
-    projection = plan.reserve_projection
-    required = projection.required_now_dc_kwh
-    if required is not None:
-        # Never above the pack: the unclamped need is the raw attribute (#533).
-        required = min(required, projection.ceiling_energy_kwh)
-    return _round(required, BATTERY_KWH_PRECISION)
+    return reserve_view(coordinator, _plan(coordinator))["dynamic_reserve_kwh"]
 
 
 def _executing_view(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
@@ -1902,6 +1924,23 @@ def _economic_instant(day: Any, index: int, today_count: int, tz: Any) -> Any:
     )
 
 
+def _reserve_view_attributes(view: dict[str, Any]) -> dict[str, Any]:
+    """The flat values of :func:`reserve_view` the dynamic reserve entity shows."""
+    reason = None if view["unavailable_reason"] is None else view["unavailable_reason"]
+    return {
+        "reserve_source": view["source"],
+        "effective_floor_kwh": view["effective_floor_kwh"],
+        "effective_floor_percent": view["effective_floor_percent"],
+        "effective_floor_source": view["effective_floor_source"],
+        "emergency_floor_kwh": view["emergency_floor_kwh"],
+        "outage_backup_hours": view["outage_backup_hours"],
+        "unavailable_reason": reason,
+        "unavailable_reason_text": (
+            None if reason is None else UNAVAILABLE_REASONS[reason]
+        ),
+    }
+
+
 def _dynamic_reserve_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Return the eight flat values behind the requirement.
 
@@ -1916,8 +1955,9 @@ def _dynamic_reserve_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, A
     figure beside it is optimistic.
     """
     plan = _plan(coordinator)
+    view = reserve_view(coordinator, plan)
     if plan is None or plan.reserve_projection is None:
-        return {"basis": RESERVE_BASIS}
+        return {"basis": RESERVE_BASIS, **_reserve_view_attributes(view)}
     projection = plan.reserve_projection
     required = projection.required_now_dc_kwh
     raw_percent = projection.required_now_soc_percent
@@ -1946,6 +1986,7 @@ def _dynamic_reserve_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, A
         "lower_bound_reason": projection.lower_bound_reason,
         "intervals_evaluated": projection.intervals_evaluated,
         "basis": RESERVE_BASIS,
+        **_reserve_view_attributes(view),
     }
 
 
@@ -2361,6 +2402,18 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         attributes_fn=_with_deprecated_use(
             SENSOR_FORECAST_ERROR_YESTERDAY, _forecast_error_yesterday_attributes
         ),
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_BATTERY_EFFICIENCY,
+        name="Battery efficiency",
+        icon="mdi:battery-sync",
+        # The English name decides the entity id on every language.
+        translation_key=SENSOR_BATTERY_EFFICIENCY,
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_battery_efficiency_value,
+        attributes_fn=_battery_efficiency_attributes,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_BATTERY_OWNER,
@@ -3644,7 +3697,10 @@ class AlphaEmsSensor(CoordinatorEntity[AlphaEmsCoordinator], SensorEntity):
     @property
     def suggested_object_id(self) -> str | None:
         """Keep the id of a translated-name sensor English on every language."""
-        if self.entity_description.key == SENSOR_SYSTEM_STATUS:
+        if self.entity_description.key in (
+            SENSOR_SYSTEM_STATUS,
+            SENSOR_BATTERY_EFFICIENCY,
+        ):
             return self.entity_description.name  # type: ignore[return-value]
         return super().suggested_object_id
 

@@ -40,8 +40,9 @@ from .live_capability import assert_charge_only_capability
 
 RESERVE_ENTITY = "sensor.alpha_ems_dynamic_battery_reserve"
 
-#: Exactly the ten the contract allows (eight, plus the two raw figures #533
-#: keeps visible beside the clamped percentage), and no more. A requirement with six
+#: Exactly the eighteen the contract allows (eight, plus the two raw figures #533
+#: keeps visible beside the clamped percentage, plus the eight flat
+#: ``reserve_view`` values), and no more. A requirement with six
 #: ways of being wrong must not unpack all six into an entity.
 RESERVE_ATTRIBUTES = {
     "required_reserve_soc_percent",
@@ -54,6 +55,14 @@ RESERVE_ATTRIBUTES = {
     "lower_bound_reason",
     "intervals_evaluated",
     "basis",
+    "reserve_source",
+    "effective_floor_kwh",
+    "effective_floor_percent",
+    "effective_floor_source",
+    "emergency_floor_kwh",
+    "outage_backup_hours",
+    "unavailable_reason",
+    "unavailable_reason_text",
 }
 CORE_ATTRIBUTES = {
     "state_class",
@@ -146,7 +155,7 @@ async def test_the_reserve_entity_carries_exactly_ten_attributes(
     attributes = attributes_of(hass, RESERVE_ENTITY)
 
     assert set(attributes) - CORE_ATTRIBUTES == RESERVE_ATTRIBUTES
-    assert len(RESERVE_ATTRIBUTES) == 10
+    assert len(RESERVE_ATTRIBUTES) == 18
 
 
 async def test_the_reserve_entity_exposes_no_array_at_all(

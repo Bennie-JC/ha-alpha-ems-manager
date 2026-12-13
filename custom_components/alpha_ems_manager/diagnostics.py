@@ -23,6 +23,7 @@ from homeassistant.util import dt as dt_util
 from . import AlphaEmsConfigEntry, storage_reader
 from .const import (
     BATTERY_KW_PRECISION,
+    BATTERY_MAX_SOC_PERCENT,
     CONFIG_ENTRY_VERSION,
     ECONOMIC_MODEL_VERSION,
     ECONOMIC_UNAVAILABLE_HORIZON_EMPTY,
@@ -56,7 +57,12 @@ from .economic_snapshot import (
     ECONOMIC_DECIDES_NOTHING,
 )
 from .ems.discovery.export import redacted_profile
-from .ems.emergency_reserve.runtime import emergency_reserve_diagnostics
+from .ems.emergency_reserve.runtime import (
+    emergency_enabled,
+    emergency_reserve_diagnostics,
+    resolve_normal_reserve,
+    targets_from_options,
+)
 from .ems.forecast.challenger import read_gate
 from .ems.forecast.device_demand_resolve import resolve_device_demand
 from .ems.forecast.state import LearnedState
@@ -67,7 +73,7 @@ from .ems.outage.report import export_summary
 from .ems.tariffs.from_options import config_rule_statuses, options_from_config
 from .ems.tariffs.rule_status import OVERRIDE
 from .ems.tariffs.rules import CONFIRMED
-from .ems_bridge import resolve_coordinator_efficiency
+from .ems_bridge import entry_options, resolve_coordinator_efficiency
 from .ems_price_service import RefreshStatus
 from .ems_runtime.health_collect import summarize
 from .ems_runtime.registry_notice import async_load_registry, registry_health
@@ -901,6 +907,55 @@ def _battery_efficiency_report(coordinator: AlphaEmsCoordinator) -> dict[str, An
     return report
 
 
+def _learned_reserve_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """The normal emergency reserve as ``{value, source, confidence}`` (percent).
+
+    Read-only: the resolution the sizing uses (override, learned or the
+    configured target), clamped to the battery's floor and maximum level.
+    """
+    options = entry_options(coordinator)
+    configured = targets_from_options(options).normal
+    cfg = getattr(coordinator, "config", None)
+    min_pct = getattr(cfg, "battery_min_soc_percent", None)
+    floor = 0.0 if emergency_enabled(options) or min_pct is None else min_pct / 100.0
+    resolved = resolve_normal_reserve(
+        configured,
+        getattr(cfg, "emergency_reserve_override_percent", None),
+        getattr(coordinator, "learned_reserve", None),
+        physical_floor_frac=floor,
+        user_cap_frac=BATTERY_MAX_SOC_PERCENT / 100.0,
+    )
+    return {
+        "value": round(resolved.frac * 100.0, 1),
+        "source": resolved.source,
+        "confidence": resolved.confidence,
+    }
+
+
+def _measurement_source_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Chosen measurement source per flow as ``{value, source, confidence}``.
+
+    Read-only. ``source`` is ``primary`` unless an alternative sensor is
+    configured and resolved; ``confidence`` is the selector's (``None`` while it
+    has not judged yet). Entity ids are not exported.
+    """
+    config = getattr(coordinator, "config", None)
+    resolution = getattr(coordinator, "source_resolution", None) or {}
+    report: dict[str, Any] = {}
+    for flow in ("grid", "pv"):
+        entity = coordinator.resolved_entity(flow)
+        res = resolution.get(flow)
+        has_alt = bool(getattr(config, f"{flow}_power_alt_entity", None))
+        report[flow] = {
+            "value": coordinator.read_power_w(entity) if entity else None,
+            "source": res.source if res is not None else "primary",
+            "confidence": None if res is None else res.confidence,
+            "mode": res.mode if res is not None else None,
+            "alternative_configured": has_alt,
+        }
+    return report
+
+
 def _device_demand_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Learned daily energy per device role, with the resolved boiler and EV value.
 
@@ -1394,6 +1449,7 @@ async def async_get_config_entry_diagnostics(
             # makes the two incapable of disagreeing.
             "learned_days": learned_days,
             "device_demand": _device_demand_report(coordinator),
+            "measurement_source": _measurement_source_report(coordinator),
             "retained_days": len(days_by_date),
             # Real quarter-hours, so a fall-back day contributes 100 and a
             # spring-forward day 92.
@@ -1577,6 +1633,8 @@ async def async_get_config_entry_diagnostics(
         "battery_plan": _battery_report(coordinator, tz),
         # Configured, learned and effective round-trip efficiency (percent).
         "battery_efficiency": _battery_efficiency_report(coordinator),
+        # The normal emergency reserve: value, source and confidence.
+        "emergency_reserve_normal": _learned_reserve_report(coordinator),
         # Phase 7. How much stored energy the forecast says must remain
         # available, the two counterfactuals it is bracketed by, where the
         # projected trajectory would fall below it, and the provenance the

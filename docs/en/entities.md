@@ -2,9 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **52 sensors, one binary sensor, one select and one switch** — 55 in total, plus up to three optional expectation sensors and the COP forecast error trend sensor (airco planning only).
+**In one sentence:** Alpha EMS creates **53 sensors, one binary sensor, one select and one switch** — 56 in total, plus up to three optional expectation sensors and the COP forecast error trend sensor (airco planning only).
 
-<!-- entity-count: 55 -->
+<!-- entity-count: 56 -->
 
 ## Why this matters
 
@@ -200,7 +200,10 @@ How much energy the battery should be holding right now.
 
 **Attributes:** `required_reserve_soc_percent`, `configured_min_soc_percent`,
 `reserve_shortfall_kwh`, `reserve_reachable`, `replenishment_dependency_kwh`,
-`lower_bound_reason`, `intervals_evaluated`, `basis`.
+`lower_bound_reason`, `intervals_evaluated`, `basis`, `reserve_source`, `effective_floor_kwh`,
+`effective_floor_percent`, `effective_floor_source`, `emergency_floor_kwh`,
+`outage_backup_hours`, `unavailable_reason`, `unavailable_reason_text`. See
+[Emergency reserve](emergency-reserve.md) for how the reserves combine.
 
 **`replenishment_dependency_kwh` is the attribute to know:** it says how much of the
 reduction rests on sun that has not arrived yet. When it is large, the figure beside it
@@ -548,6 +551,7 @@ latest insight snapshot and are `unknown` until one exists; an unknown value is 
 | Solve time | `sensor.alpha_ems_solve_time` | ms | measurement |
 | Active strategy | `sensor.alpha_ems_active_strategy` | — | `lp`, `native`, `off` (`dp` is a legacy value that is being removed) |
 | System status | `sensor.alpha_ems_system_status` | — | `ok`, `warning`, `problem`: the worst installation health check result; attributes hold the counts and the failing check ids |
+| Battery efficiency | `sensor.alpha_ems_battery_efficiency` | % | The learned battery round-trip efficiency; attributes `configured`, `learned` and `gap_pct` (learned minus configured). Unknown until learned, with `unavailable_reason` saying why |
 | Fallback reason | `sensor.alpha_ems_fallback_reason` | — | `unknown` when there is no fallback |
 | Net return today | `sensor.alpha_ems_net_return_today` | EUR | total, resets at local midnight |
 | Net return this month | `sensor.alpha_ems_net_return_this_month` | EUR | total, resets on the first of the month at local midnight |

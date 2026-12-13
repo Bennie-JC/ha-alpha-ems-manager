@@ -11,6 +11,7 @@ never an exception.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -129,12 +130,14 @@ def _lp_today(coordinator: Any) -> Any:
 REASON_OWN_PRICE_SOURCE_OFF = "own_price_source_off"
 REASON_NO_SUPPLIER = "no_supplier"
 REASON_SUPPLIER_UNRESOLVED = "supplier_unresolved"
+REASON_SUPPLIER_UNCONFIRMED = "supplier_unconfirmed"
 REASON_NO_PRICE_DATA = "no_price_data"
 REASON_NO_TARIFF_RULES = "no_tariff_rules"
 REASON_PRICE_CALCULATION_FAILED = "price_calculation_failed"
 REASON_NO_PLAN_YET = "no_plan_yet"
 REASON_NO_PV = "no_pv"
 REASON_NO_RESERVE_PROJECTION = "no_reserve_projection"
+REASON_NO_LEARNED_EFFICIENCY = "no_learned_efficiency"
 
 UNAVAILABLE_REASONS: dict[str, str] = {
     REASON_OWN_PRICE_SOURCE_OFF: (
@@ -148,6 +151,11 @@ UNAVAILABLE_REASONS: dict[str, str] = {
         "The configured supplier and contract cannot be resolved to a price "
         "profile. Check the supplier in the supplier and prices options."
     ),
+    REASON_SUPPLIER_UNCONFIRMED: (
+        "The supplier profile has not been confirmed yet, so there is no price "
+        "profile to use. Confirm the supplier terms on the economics page of the "
+        "options."
+    ),
     REASON_NO_PRICE_DATA: "No day-ahead prices have been stored yet.",
     REASON_NO_TARIFF_RULES: (
         "The statutory tariff rules are not confirmed for today. Set the tariff "
@@ -159,10 +167,17 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     REASON_NO_PLAN_YET: "No plan has been made yet.",
     REASON_NO_PV: "No PV forecast is available.",
     REASON_NO_RESERVE_PROJECTION: "No reserve projection could be formed.",
+    REASON_NO_LEARNED_EFFICIENCY: (
+        "The battery round-trip efficiency has not been learned yet; only the "
+        "configured value is known."
+    ),
 }
 
 #: Sensor keys ``unavailable_reason`` explains (the import and export price).
 PRICE_KEYS = frozenset({"import_price", "export_price"})
+
+#: Sensor key of the learned-versus-configured battery efficiency.
+EFFICIENCY_KEY = "battery_efficiency"
 
 
 def reason_payload(code: str) -> dict[str, str]:
@@ -173,10 +188,10 @@ def reason_payload(code: str) -> dict[str, str]:
 def price_unavailable_reason(coordinator: Any) -> str | None:
     """Pure reason code for unknown price sensors; None when nothing explains it.
 
-    Order: own price source off, a configured supplier that cannot be resolved,
-    a failed price calculation, unconfirmed tariff rules, no supplier at all,
-    then no stored prices. Never raises; reads only attributes of the coordinator
-    and its config.
+    Order: own price source off, a configured supplier that cannot be resolved
+    or is unconfirmed, a failed price calculation, unconfirmed tariff rules, no
+    supplier at all, then no stored prices. Never raises; reads only attributes of
+    the coordinator and its config.
     """
     if getattr(coordinator, "price_store", None) is None:
         return REASON_OWN_PRICE_SOURCE_OFF
@@ -189,7 +204,11 @@ def price_unavailable_reason(coordinator: Any) -> str | None:
             resolution = resolve_supplier(cfg)
         except Exception:
             resolution = None
-        if resolution is None or resolution.profile is None:
+        if resolution is None:
+            return REASON_SUPPLIER_UNRESOLVED
+        if resolution.profile is None:
+            if resolution.needs_confirmation:
+                return REASON_SUPPLIER_UNCONFIRMED
             return REASON_SUPPLIER_UNRESOLVED
     if getattr(coordinator, "priced_quarters_error", None):
         return REASON_PRICE_CALCULATION_FAILED
@@ -205,6 +224,165 @@ def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
 
     Call it only while the state is None. Never raises.
     """
+    if key == EFFICIENCY_KEY:
+        return reason_payload(REASON_NO_LEARNED_EFFICIENCY)
+    if key == DYNAMIC_RESERVE_KEY:
+        code = reserve_view(coordinator)["unavailable_reason"]
+        return None if code is None else reason_payload(code)
     if key not in PRICE_KEYS:
         return None
     return reason_payload(price_unavailable_reason(coordinator) or REASON_NO_PRICE_DATA)
+
+
+#: Sensor key of the dynamic reserve; ``unavailable_reason`` explains it too.
+DYNAMIC_RESERVE_KEY = "dynamic_battery_reserve"
+
+#: One unit set for every reserve figure: stored DC energy in kWh, the same figure
+#: as a percent of capacity in the ``*_percent`` field, and outage time in hours.
+RESERVE_VIEW_UNITS = {"energy": "kWh", "percent": "% of capacity", "duration": "h"}
+
+RESERVE_SOURCE_LP = "lp_plan"
+RESERVE_SOURCE_LEGACY = "legacy_projection"
+RESERVE_SOURCE_NONE = "none"
+
+FLOOR_CONFIGURED = "configured_min_soc"
+FLOOR_EMERGENCY = "emergency_reserve"
+FLOOR_DYNAMIC = "dynamic_reserve"
+
+
+def _finite(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    out = float(value)
+    return out if math.isfinite(out) else None
+
+
+def _kwh_percent(kwh: float | None, capacity: float | None) -> float | None:
+    if kwh is None or capacity is None or capacity <= 0:
+        return None
+    return round(kwh / capacity * 100.0, 1)
+
+
+def reserve_view(coordinator: Any, plan: Any = None) -> dict[str, Any]:
+    """The dynamic reserve, the emergency floor and the outage hours as one set.
+
+    Unit set (see ``RESERVE_VIEW_UNITS``): energies in DC kWh with a ``*_percent``
+    twin, outage backup in hours. The reserves are **not added**: the effective
+    floor is the largest of the active floors (``max``), and ``effective_floor_source``
+    names the winner, so both reserves being active never counts a kWh twice. It is
+    capped at the capacity. Read-only; never raises.
+
+    ``dynamic_reserve_kwh`` comes from the LP plan horizon (the lowest stored
+    energy the plan keeps, start included) and has a value whenever an LP plan
+    exists. Without an LP plan the legacy backward recursion is used and
+    ``source`` says so; without either it is ``None`` with ``unavailable_reason``.
+    ``plan`` is the legacy battery plan; it defaults to this refresh's one.
+    """
+    config = getattr(coordinator, "config", None)
+    capacity = _finite(getattr(config, "battery_capacity_kwh", None))
+    if plan is None:
+        try:
+            plan = (getattr(coordinator, "data", None) or {}).get("battery_plan")
+        except Exception:
+            plan = None
+    if capacity is None or capacity <= 0:
+        limits = getattr(getattr(plan, "state", None), "limits", None)
+        capacity = _finite(getattr(limits, "capacity_kwh", None))
+    if capacity is not None and capacity <= 0:
+        capacity = None
+
+    dynamic: float | None = None
+    source = RESERVE_SOURCE_NONE
+    reason: str | None = None
+    view = None
+    try:
+        view = coordinator.lp_plan_view()
+    except Exception:
+        view = None
+    if view is not None:
+        levels = [_finite(getattr(view, "soc0_kwh", None))]
+        levels += [
+            _finite(getattr(s, "soc_kwh", None))
+            for s in getattr(getattr(view, "plan", None), "steps", ())
+        ]
+        levels = [v for v in levels if v is not None]
+        if levels:
+            dynamic = max(0.0, min(levels))
+            source = RESERVE_SOURCE_LP
+    if dynamic is None:
+        projection = getattr(plan, "reserve_projection", None)
+        required = _finite(getattr(projection, "required_now_dc_kwh", None))
+        if required is not None:
+            ceiling = _finite(getattr(projection, "ceiling_energy_kwh", None))
+            dynamic = required if ceiling is None else min(required, ceiling)
+            source = RESERVE_SOURCE_LEGACY
+        elif plan is None and view is None:
+            reason = REASON_NO_PLAN_YET
+        else:
+            reason = REASON_NO_RESERVE_PROJECTION
+
+    decision = getattr(coordinator, "emergency_reserve", None)
+    emergency_on = bool(getattr(decision, "enabled", False))
+    emergency = _finite(getattr(decision, "current_reserve_kwh", None))
+    min_soc = _finite(getattr(config, "battery_min_soc_percent", None))
+    configured = (
+        None
+        if min_soc is None or capacity is None or emergency_on
+        else min_soc / 100.0 * capacity
+    )
+
+    floors: dict[str, float] = {}
+    if configured is not None:
+        floors[FLOOR_CONFIGURED] = configured
+    if emergency_on and emergency is not None:
+        floors[FLOOR_EMERGENCY] = emergency
+    if dynamic is not None:
+        floors[FLOOR_DYNAMIC] = dynamic
+    winner = max(floors, key=floors.get) if floors else None
+    effective = None if winner is None else floors[winner]
+    if effective is not None and capacity is not None:
+        effective = min(effective, capacity)
+    backup = _finite(getattr(decision, "backup_hours", None))
+    return {
+        "units": dict(RESERVE_VIEW_UNITS),
+        "source": source,
+        "capacity_kwh": capacity,
+        "dynamic_reserve_kwh": None if dynamic is None else round(dynamic, 3),
+        "dynamic_reserve_percent": _kwh_percent(dynamic, capacity),
+        "emergency_floor_kwh": (
+            None if not emergency_on or emergency is None else round(emergency, 3)
+        ),
+        "emergency_floor_percent": (
+            None if not emergency_on else _kwh_percent(emergency, capacity)
+        ),
+        "outage_backup_hours": None if backup is None else round(backup, 2),
+        "effective_floor_kwh": None if effective is None else round(effective, 3),
+        "effective_floor_percent": _kwh_percent(effective, capacity),
+        "effective_floor_source": winner,
+        "unavailable_reason": reason,
+    }
+
+
+def battery_efficiency(coordinator: Any) -> dict[str, float | None]:
+    """Configured, learned and effective round-trip efficiency, in percent.
+
+    Same source as the diagnostics block: ``gap_pct`` is learned minus
+    configured, ``None`` while nothing is learned. Never raises.
+    """
+    from .ems.insight.efficiency import efficiency_consistency
+
+    configured = getattr(
+        getattr(coordinator, "config", None),
+        "battery_round_trip_efficiency_percent",
+        None,
+    )
+    learned = getattr(getattr(coordinator, "learned_battery", None), "round_trip", None)
+    effective = None
+    if isinstance(configured, (int, float)):
+        try:
+            from .ems_bridge import resolve_coordinator_efficiency
+
+            effective = resolve_coordinator_efficiency(coordinator).value_pct
+        except Exception:
+            effective = None
+    return efficiency_consistency(configured, learned, effective)

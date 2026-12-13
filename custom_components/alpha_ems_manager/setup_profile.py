@@ -1,12 +1,13 @@
 """Installation profile for the guided setup wizard.
 
-Workstream A (milestone EMS-B62 M1) will detect the installation. Until it
-lands, ``get_profile`` returns a synthetic stub through a module-level provider,
-so wiring the real detection is a one-line ``set_profile_provider`` swap.
+``get_profile`` returns the installation profile from a module-level provider.
+The default provider is real discovery (``discovery_profile``); a test may
+install the synthetic ``stub_profile`` explicitly through ``set_profile_provider``.
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -24,6 +25,9 @@ from .const import (
 CATEGORIES: tuple[str, ...] = ("grid", "solar", "battery", "ev", "heating", "outage")
 
 STUB_SOURCE = "stub"
+DISCOVERY_SOURCE = "discovery"
+
+_LOGGER = logging.getLogger(__name__)
 
 #: Round placeholder values the stub may use; a test pins this list.
 STUB_VALUES: tuple[Any, ...] = (1.0, 2.0, 5.0, 10.0, True, "placeholder")
@@ -76,13 +80,93 @@ def stub_profile() -> InstallationProfile:
 
 ProfileProvider = Callable[[HomeAssistant], InstallationProfile]
 
-_provider: ProfileProvider = lambda hass: stub_profile()  # noqa: E731
+#: Discovery confidence -> wizard confidence (``uncertain`` is asked again).
+_CONFIDENCE_VALUE = {"certain": 1.0, "likely": 0.7, "uncertain": 0.3}
+
+
+def _item(category: str, key: str, found: Any) -> ProfileItem:
+    """Convert one ``Discovered`` value into a wizard item."""
+    return ProfileItem(
+        category,
+        key,
+        found.value,
+        _CONFIDENCE_VALUE.get(str(found.confidence), 0.3),
+        DISCOVERY_SOURCE,
+    )
+
+
+def _present(category: str) -> ProfileItem:
+    return ProfileItem(category, "present", True, 1.0, DISCOVERY_SOURCE)
+
+
+def _sum_found(infos: Any, attr: str) -> Any:
+    """Return a ``Discovered`` total over ``infos`` (lowest confidence), or None."""
+    found = [getattr(i, attr) for i in infos if getattr(i, attr) is not None]
+    if not found:
+        return None
+    weakest = min(found, key=lambda d: d.confidence.rank)
+    return type(weakest)(
+        value=sum(d.value for d in found),
+        confidence=weakest.confidence,
+        source=weakest.source,
+    )
+
+
+def _convert(found: Any) -> InstallationProfile:
+    """Convert a discovery ``InstallationProfile`` into the wizard's type."""
+    items: list[ProfileItem] = []
+    meter = found.grid_meter
+    if meter is not None:
+        if meter.connection_limit_kw is not None:
+            items.append(_item("grid", "connection_kw", meter.connection_limit_kw))
+        if meter.power_entity is not None:
+            items.append(_item("grid", "power_entity", meter.power_entity))
+    if found.pv:
+        peak = _sum_found(found.pv, "peak_kwp")
+        if peak is not None:
+            items.append(_item("solar", "peak_kw", peak))
+        elif any(p.power_entity is not None for p in found.pv):
+            items.append(_present("solar"))
+    if found.batteries:
+        capacity = _sum_found(found.batteries, "capacity_kwh_net")
+        if capacity is not None:
+            items.append(_item("battery", "capacity_kwh", capacity))
+        else:
+            items.append(_present("battery"))
+    if found.evs or found.chargers:
+        items.append(_present("ev"))
+    if found.climate or found.boilers:
+        items.append(_present("heating"))
+    if found.ups:
+        items.append(_present("outage"))
+    return InstallationProfile(items=tuple(items))
+
+
+def discovery_profile(hass: HomeAssistant) -> InstallationProfile:
+    """Return the profile read from the Home Assistant registries.
+
+    Only categories that were actually found become items; nothing found (or
+    any error inside discovery) gives an empty profile, so a config flow never
+    raises and never shows invented detections.
+    """
+    try:
+        # Local import: discovery imports nothing from the wizard, keep it lazy.
+        from .ems.discovery.classify import run_classifiers
+        from .ems.discovery.reader import read_snapshot
+
+        return _convert(run_classifiers(read_snapshot(hass)))
+    except Exception:  # discovery must never break a flow
+        _LOGGER.warning("Installation discovery failed; assuming nothing detected")
+        return InstallationProfile()
+
+
+_provider: ProfileProvider = discovery_profile
 
 
 def set_profile_provider(provider: ProfileProvider | None) -> None:
-    """Swap the provider; ``None`` restores the stub."""
+    """Swap the provider; ``None`` restores the discovery default."""
     global _provider
-    _provider = provider or (lambda hass: stub_profile())
+    _provider = provider or discovery_profile
 
 
 def get_profile(hass: HomeAssistant) -> InstallationProfile:

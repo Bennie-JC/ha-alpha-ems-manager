@@ -15,6 +15,7 @@ from custom_components.alpha_ems_manager.ems.health.checks_inputs import (
 from custom_components.alpha_ems_manager.ems.health.types import (
     BALANCE_TOLERANCE_KWH,
     STALENESS_LIMIT_S,
+    STALENESS_POWER_LIMIT_S,
 )
 
 NOW = datetime(2026, 1, 1, 12, tzinfo=UTC)
@@ -54,6 +55,61 @@ def test_missing_unavailable_and_stale_name_the_role():
 def test_staleness_boundary_is_inclusive():
     s = _sensor(last_updated=NOW - timedelta(seconds=STALENESS_LIMIT_S))
     assert _run(SensorsAvailableCheck(), sensors=[s])[0].severity == "ok"
+
+
+def _sev(**kw):
+    return _run(SensorsAvailableCheck(), sensors=[_sensor(**kw)])[0]
+
+
+def test_power_sensor_constant_but_reported_is_not_stale():
+    r = _sev(
+        role="solar power",
+        state="0",
+        last_updated=NOW - timedelta(hours=10),
+        last_reported=NOW - timedelta(minutes=5),
+    )
+    assert r.severity == "ok"
+
+
+def test_power_sensor_falls_back_to_last_updated_for_24h():
+    ten = _sev(role="solar power", last_updated=NOW - timedelta(hours=10))
+    old = _sev(role="solar power", last_updated=NOW - timedelta(hours=25))
+    assert ten.severity == "ok"
+    assert old.fix_key == "health.sensor_stale"
+
+
+def test_power_sensor_not_reported_for_25h_is_stale():
+    for role in ("battery power", "house load", "solar power", "grid power"):
+        r = _sev(
+            role=role,
+            last_updated=NOW - timedelta(hours=25),
+            last_reported=NOW - timedelta(hours=25),
+        )
+        assert r.fix_key == "health.sensor_stale"
+    edge = _sev(
+        role="grid power",
+        last_reported=NOW - timedelta(seconds=STALENESS_POWER_LIMIT_S),
+    )
+    assert edge.severity == "ok"
+
+
+def test_power_sensor_without_any_timestamp_is_stale():
+    r = _sev(role="solar power", last_updated=None, last_reported=None)
+    assert r.fix_key == "health.sensor_stale"
+
+
+def test_unavailable_power_sensor_still_reported():
+    r = _sev(role="solar power", state="unavailable", last_reported=NOW)
+    assert r.fix_key == "health.sensor_unavailable"
+
+
+def test_battery_charge_keeps_the_short_limit():
+    r = _sev(
+        role="battery charge",
+        last_updated=NOW - timedelta(seconds=STALENESS_LIMIT_S + 1),
+        last_reported=NOW,
+    )
+    assert r.fix_key == "health.sensor_stale"
 
 
 def test_wrong_unit_detected():
