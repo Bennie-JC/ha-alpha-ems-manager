@@ -1,0 +1,119 @@
+"""Detected-installation step and missing-data step of the guided wizard."""
+
+from __future__ import annotations
+
+import pytest
+from homeassistant.config_entries import SOURCE_USER
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+
+from custom_components.alpha_ems_manager.const import (
+    CONF_BATTERY_CAPACITY_KWH,
+    DOMAIN,
+)
+from custom_components.alpha_ems_manager.setup_profile import (
+    MISSING_CONFIDENCE_THRESHOLD,
+    InstallationProfile,
+    ProfileItem,
+    confidence_label,
+    missing_items,
+    set_profile_provider,
+    stub_profile,
+)
+
+
+@pytest.fixture(autouse=True)
+def _restore_provider():
+    yield
+    set_profile_provider(None)
+
+
+def _profile(confidence: float = 0.9, *, skip: str | None = None):
+    items = tuple(
+        ProfileItem(i.category, i.key, i.value, confidence, "test")
+        for i in stub_profile().items
+        if i.key != skip
+    )
+    return InstallationProfile(items)
+
+
+async def _to_detected(hass: HomeAssistant, profile: InstallationProfile):
+    set_profile_provider(lambda _hass: profile)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    return await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"classic_setup": False}
+    )
+
+
+def test_confidence_wording_is_not_numeric() -> None:
+    assert confidence_label(0.95) == "high"
+    assert confidence_label(MISSING_CONFIDENCE_THRESHOLD) == "medium"
+    assert confidence_label(0.1) == "low"
+
+
+def test_missing_items_absent_uncertain_and_rejected() -> None:
+    assert missing_items(_profile(0.9)) == []
+    assert missing_items(_profile(0.9, skip="peak_kw")) == [("solar", "peak_kw")]
+    assert ("grid", "connection_kw") in missing_items(_profile(0.1))
+    assert missing_items(_profile(0.9), {("ev", "present")}) == [("ev", "present")]
+
+
+async def test_detected_step_lists_items_grouped_with_confidence(
+    hass: HomeAssistant,
+) -> None:
+    result = await _to_detected(hass, _profile(0.9))
+    assert result["step_id"] == "detected"
+    text = result["description_placeholders"]["detected"]
+    assert text.index("grid:") < text.index("solar:") < text.index("battery:")
+    assert "capacity_kwh: 10.0 (high)" in text
+    assert "0.9" not in text
+
+
+async def test_everything_accepted_skips_missing_and_fills_draft(
+    hass: HomeAssistant,
+) -> None:
+    result = await _to_detected(hass, _profile(0.9))
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "summary"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_BATTERY_CAPACITY_KWH] == 10.0
+
+
+async def test_rejected_item_moves_to_missing_step(hass: HomeAssistant) -> None:
+    result = await _to_detected(hass, _profile(0.9))
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"wrong_items": ["battery_capacity_kwh"]}
+    )
+    assert result["step_id"] == "missing"
+    assert list(result["data_schema"].schema) == ["battery_capacity_kwh"]
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"battery_capacity_kwh": 13.5}
+    )
+    assert result["step_id"] == "summary"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["data"][CONF_BATTERY_CAPACITY_KWH] == 13.5
+    assert result["data"]["pv_peak_kw"] == 5.0
+
+
+async def test_absent_item_is_asked_and_only_that_one(hass: HomeAssistant) -> None:
+    result = await _to_detected(hass, _profile(0.9, skip="peak_kw"))
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "missing"
+    assert list(result["data_schema"].schema) == ["solar_peak_kw"]
+
+
+async def test_rejected_value_is_not_kept_when_missing_answer_differs(
+    hass: HomeAssistant,
+) -> None:
+    result = await _to_detected(hass, _profile(0.9))
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"wrong_items": ["ev_present"]}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"ev_present": False}
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["data"]["ev_planning_enabled"] is False

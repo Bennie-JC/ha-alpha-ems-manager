@@ -29,6 +29,7 @@ class WizardState:
     profile: InstallationProfile
     draft: dict[str, Any] = field(default_factory=dict)
     remaining: list[str] = field(default_factory=list)
+    rejected: set[tuple[str, str]] = field(default_factory=set)
 
 
 def remaining_steps(needed: set[str] | frozenset[str]) -> list[str]:
