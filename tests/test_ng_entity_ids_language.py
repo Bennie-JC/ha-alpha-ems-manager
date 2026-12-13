@@ -8,6 +8,8 @@ their state translations only, so their translation blocks must carry no
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -71,8 +73,7 @@ async def test_dutch_state_translation_still_resolves(
     path = f"component.{DOMAIN}.entity.sensor.ng_next_action.state.charge"
     assert nl[path]
     assert nl[path] != en[path]
-    assert not any(
-        key.startswith(f"component.{DOMAIN}.entity.sensor.ng_")
-        and key.endswith(".name")
-        for key in nl | en
-    )
+    # Only the entity-level name is forbidden. State-attribute name
+    # translations (``...ng_plan_net_cost.state_attributes.sign.name``) are fine.
+    entity_name = re.compile(rf"^component\.{DOMAIN}\.entity\.sensor\.ng_[^.]+\.name$")
+    assert not any(entity_name.match(key) for key in nl | en)

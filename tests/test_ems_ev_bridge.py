@@ -141,3 +141,34 @@ def test_stale_soc_without_fallback_is_visible_in_the_shadow():
     assert coord.ems_shadow.ev_reason == "soc_stale"
     assert solved[0].loads == ()
     assert coord.ems_shadow.ev_shadow.diagnostics()["plan_reason"] == "soc_stale"
+
+
+def _suspended_run(monkeypatch, outage_state):
+    """Run one cycle with the LP suspended; return the EV write and boiler spies."""
+    from unittest.mock import AsyncMock
+
+    coord, _ = _ev_coordinator("on")
+    coord.data = {"outage": {"state": outage_state}}
+    coord.control_mode = "auto"
+    coord.own_contexts = MagicMock()
+    ev_write = AsyncMock()
+    boiler = AsyncMock()
+    monkeypatch.setattr(ems_runner, "lp_suspended_now", lambda c: True)
+    monkeypatch.setattr(ems_runner, "async_write_ev_limit", ev_write)
+    monkeypatch.setattr(ems_runner.ShadowRunner, "_write_boiler", boiler)
+    _run(coord)
+    return ev_write, boiler
+
+
+def test_suspended_confirmed_outage_still_stops_the_ev(monkeypatch):
+    for state in ("confirmed", "recovering"):
+        ev_write, boiler = _suspended_run(monkeypatch, state)
+        ev_write.assert_awaited_once()
+        assert ev_write.await_args.args[1].on is False
+        boiler.assert_not_awaited()
+
+
+def test_suspended_without_outage_block_makes_no_ev_write(monkeypatch):
+    for state in ("normal", None):
+        ev_write, _ = _suspended_run(monkeypatch, state)
+        ev_write.assert_not_awaited()
