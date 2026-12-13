@@ -169,7 +169,7 @@ def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
         return None
     if getattr(coordinator, "price_store", None) is None:
         return reason_payload(REASON_NO_PRICE_STORE)
-    if getattr(coordinator, "price_calculation_failed", False):
+    if getattr(coordinator, "priced_quarters_error", None):
         return reason_payload(REASON_PRICE_CALCULATION_FAILED)
     if getattr(coordinator, "tariff_rules_missing", False):
         return reason_payload(REASON_NO_TARIFF_RULES)

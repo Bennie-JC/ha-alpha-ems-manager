@@ -90,12 +90,13 @@ def test_a_value_error_from_the_price_builder_does_not_escape(monkeypatch, caplo
     state = MagicMock()
     state.price_store = make_store()
     state.config = make_config()
-    state.price_calculation_failed = False
+    state.priced_quarters_error = None
+    state._priced_quarters_cache = None
     assert AlphaEmsCoordinator.priced_quarters(state) == []
     assert AlphaEmsCoordinator.priced_quarters(state) == []
-    assert state.price_calculation_failed is True
+    assert state.priced_quarters_error == "invented tariff failure"
     # Logged once, not on every refresh.
-    assert caplog.text.count("Prices could not be calculated") == 1
+    assert caplog.text.count("pricing failed") == 1
     assert unavailable_reason(state, "import_price")["code"] == (
         "price_calculation_failed"
     )
