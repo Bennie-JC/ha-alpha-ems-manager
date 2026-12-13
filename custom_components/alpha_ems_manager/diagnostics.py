@@ -13,6 +13,7 @@ the summary a support conversation actually needs is included.
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -898,6 +899,12 @@ def _battery_efficiency_report(coordinator: AlphaEmsCoordinator) -> dict[str, An
     effective = resolution.value_pct if isinstance(configured, (int, float)) else None
     report: dict[str, Any] = dict(
         efficiency_consistency(configured, learned, effective)
+    )
+    raw = getattr(getattr(coordinator, "learned_battery", None), "round_trip_raw", None)
+    report["learned_raw"] = (
+        round(raw * 100.0, 2)
+        if isinstance(raw, (int, float)) and math.isfinite(raw)
+        else None
     )
     report["resolved"] = {
         "value": None if effective is None else round(effective, 2),

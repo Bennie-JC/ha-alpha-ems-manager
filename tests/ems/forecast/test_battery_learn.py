@@ -293,3 +293,41 @@ def test_old_stored_dict_loads_with_defaults():
     assert est.charge_eff is None and est.confidence == {}
     new = dataclasses.asdict(estimate(simulate(cap_frac=1.0), CONFIGURED))
     assert BatteryEstimate(**new).confidence == new["confidence"]
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "above"),
+    [
+        ({"rt": 0.995, "discharge_ac": 0.7}, True),
+        ({"rt": 0.60, "charge_ac": 0.8, "discharge_ac": 0.5}, False),
+    ],
+)
+def test_round_trip_at_bound_is_not_learned(kwargs, above):
+    est = estimate(simulate(**kwargs), CONFIGURED)
+    assert est.confidence["round_trip"] == 0.0
+    assert est.round_trip_raw is not None
+    if above:
+        assert est.round_trip_raw > ROUND_TRIP_RANGE[1]
+    else:
+        assert est.round_trip_raw < ROUND_TRIP_RANGE[0]
+
+
+def test_bound_without_split_zeroes_one_way_confidence():
+    est = estimate(simulate(rt=0.995, discharge_ac=0.7, cap_frac=0.8), CONFIGURED)
+    assert est.confidence["charge_eff"] == 0.0
+    assert est.confidence["discharge_eff"] == 0.0
+
+
+def test_bound_with_anchored_split_keeps_one_way_confidence():
+    est = estimate(
+        simulate(cap_frac=1.0, ec=0.995, ed=0.995, discharge_ac=0.7), CONFIGURED
+    )
+    assert est.confidence["round_trip"] == 0.0
+    assert est.confidence["charge_eff"] > 0.0
+    assert est.confidence["discharge_eff"] > 0.0
+
+
+def test_inside_range_round_trip_keeps_confidence_and_raw():
+    est = estimate(simulate(), CONFIGURED)
+    assert est.confidence["round_trip"] > 0.0
+    assert est.round_trip_raw == pytest.approx(est.round_trip)
