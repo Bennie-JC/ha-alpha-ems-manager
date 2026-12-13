@@ -31,6 +31,7 @@ from ...const import (
     CONF_EMERGENCY_TARGET_NORMAL,
     CONF_EMERGENCY_TARGET_STORM,
     CONF_EMERGENCY_TARGET_WINTER,
+    CONTROL_CUTOFF_MIN_PERCENT,
     DEFAULT_EMERGENCY_BACKUP_MAX_KW,
     DEFAULT_EMERGENCY_CRITICAL_LOAD_KW,
     DEFAULT_EMERGENCY_HAS_BACKUP,
@@ -85,12 +86,12 @@ def physical_floor_percent(
     """The physical SoC floor in percent that the LP and the inverter use.
 
     Feature off: the configured minimum, exactly as before. Feature on: the
-    configured minimum is not an absolute floor and this returns 0.0; the
-    reserve rules (the emergency floor and targets, a planning bound only) take
-    over. The discharge cutoff written to the inverter always comes from here.
+    configured minimum stays the protection floor (never below the device
+    cutoff); the reserve is an economic floor on top of it. The discharge
+    cutoff written to the inverter always comes from here.
     """
     if emergency_enabled(options):
-        return 0.0
+        return max(configured_min_soc_percent, float(CONTROL_CUTOFF_MIN_PERCENT))
     return configured_min_soc_percent
 
 
