@@ -125,6 +125,7 @@ from .ems.insight.snapshot import build_snapshot
 from .ems.insight.start_advice import StartAdvice, best_start_window
 from .ems.optimizer.hold_rounding import round_to_hold
 from .ems.optimizer.result import PlanResult, solve_plan
+from .ems.outage import const as outage_const
 from .ems.outage.const import CONF_OUTAGE_AUTOMATIC_CONTROL
 from .ems.outage.lp_suspend import lp_suspended
 from .ems.outage.state import OutageState
@@ -1933,8 +1934,14 @@ def _outage_state_of(coordinator: Any) -> str | None:
 
 
 def lp_suspended_now(coordinator: Any) -> bool:
-    """True while an outage holds the LP back; never raises, False in shadow mode."""
+    """True while an outage holds the LP back; never raises, False in shadow mode.
+
+    Also False while ``OUTAGE_EXECUTOR_WIRED`` is False: no code executes the
+    outage plan yet, so suspending the LP would leave nothing steering.
+    """
     try:
+        if not outage_const.OUTAGE_EXECUTOR_WIRED:
+            return False
         approval = getattr(coordinator, "outage_approval", None)
         stored = entry_options(coordinator).get(CONF_OUTAGE_AUTOMATIC_CONTROL)
         auto_on = effective_auto_control(

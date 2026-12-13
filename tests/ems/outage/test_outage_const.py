@@ -104,3 +104,7 @@ def test_sensor_keys_are_unique_and_pinned():
         "outage_status",
     )
     assert len(set(oc.OUTAGE_SENSOR_KEYS)) == 4
+
+
+def test_outage_executor_is_not_wired_yet():
+    assert oc.OUTAGE_EXECUTOR_WIRED is False
