@@ -10598,6 +10598,25 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Without this the run layer minted a fresh run from a target still naming a
         # torn-down campaign while the plan layer destroyed that run's plan on the
         # same refresh, once every fifteen minutes, for the rest of the session.
+        # **Reserve breach, for the minimum-buy guard.** The device snapshot carries
+        # no state of charge, so it is read from the SoC entity and converted with
+        # the plan's own limits, the same way the absorption bound does. An unknown
+        # SoC is NOT a breach; a compelled target is exempt in ``carry_forward``
+        # regardless, so an unreadable pack cannot strand a compelled buy.
+        reserve_breach_active = False
+        if self._carried is None:
+            soc_percent = self._read_soc_percent()
+            plan_state = None if self.battery_plan is None else self.battery_plan.state
+            floor_target = actionable_target(self.execution_targets, now)
+            if (
+                soc_percent is not None
+                and plan_state is not None
+                and floor_target is not None
+            ):
+                reserve_breach_active = (
+                    plan_state.limits.energy_for_soc(soc_percent)
+                    <= floor_target.reserve_floor_kwh
+                )
         outcome = carry_forward(
             self._carried,
             self.execution_targets,
@@ -10609,6 +10628,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # new horizon cannot describe it. Computed here because only this layer
             # can see the schedule; see :meth:`_opened_row_owns`.
             row_open=self._opened_row_owns(now, self._carried),
+            reserve_breach_active=reserve_breach_active,
         )
         self._carried = outcome.carried
         self._carry_refusal = outcome.refused
