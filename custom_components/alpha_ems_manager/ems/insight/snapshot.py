@@ -50,6 +50,10 @@ class InsightSnapshot:
     #: same cycle as the values (``None`` until the first totals).
     net_today_reset: datetime | None = None
     net_month_reset: datetime | None = None
+    #: First (highest) terminal slope in EUR per kWh and where it came from
+    #: (``None`` without a plan or, for the slope, without a terminal value).
+    plan_terminal_slope_eur_kwh: float | None = None
+    plan_terminal_basis: str | None = None
 
 
 def build_snapshot(
@@ -71,6 +75,8 @@ def build_snapshot(
     soc_revaluation_month_eur: float | None = None,
     net_today_reset: datetime | None = None,
     net_month_reset: datetime | None = None,
+    terminal_slope_eur_kwh: float | None = None,
+    terminal_basis: str | None = None,
 ) -> InsightSnapshot:
     """Build the snapshot; step 0 of ``result`` is the current quarter.
 
@@ -123,5 +129,7 @@ def build_snapshot(
         next_action_reason=reason,
         plan_net_cost_eur=b.import_eur + b.export_eur + b.wear_eur,
         plan_terminal_value_eur=-b.terminal_eur,
+        plan_terminal_slope_eur_kwh=terminal_slope_eur_kwh,
+        plan_terminal_basis=terminal_basis,
         **common,
     )

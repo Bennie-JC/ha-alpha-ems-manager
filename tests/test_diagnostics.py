@@ -545,6 +545,8 @@ async def test_insight_block_has_all_keys_and_none_without_data(
         "plan_horizon_h",
         "plan_net_cost_eur",
         "plan_terminal_value_eur",
+        "plan_terminal_slope_eur_kwh",
+        "plan_terminal_basis",
         "net_today_eur",
         "net_month_eur",
         "last_campaign_trade_result_eur",
