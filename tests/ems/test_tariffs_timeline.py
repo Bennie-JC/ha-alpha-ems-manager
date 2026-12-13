@@ -10,7 +10,10 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from custom_components.alpha_ems_manager.ems.tariffs.registry import load_registry
-from custom_components.alpha_ems_manager.ems.tariffs.terms import UserTerms
+from custom_components.alpha_ems_manager.ems.tariffs.terms import (
+    ProfileConfirmation,
+    UserTerms,
+)
 from custom_components.alpha_ems_manager.ems.tariffs.timeline import ProfileTimeline
 
 AMS = ZoneInfo("Europe/Amsterdam")
@@ -56,8 +59,13 @@ def _registry(*profiles):
 
 
 def _timeline(*profiles):
+    registry = _registry(*profiles)
+    confirmations = tuple(
+        ProfileConfirmation(version=p.version, valid_from=p.valid_from)
+        for p in registry.profiles
+    )
     return ProfileTimeline.build(
-        _registry(*profiles), UserTerms(confirmed_profile_version=1), "s", "c", AMS
+        registry, UserTerms(confirmations=confirmations), "s", "c", AMS
     )
 
 
