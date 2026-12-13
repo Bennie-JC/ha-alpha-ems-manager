@@ -489,6 +489,7 @@ from .ems_runner import (
     observed_outdoor_c,
 )
 from .ems_runner import _tariff_options as _runner_tariff_options
+from .sensor_provider import REASON_SUPPLIER_UNRESOLVED, price_unavailable_reason
 from .ems_runtime import (
     EmsHooks,
     feed_weekly_ledger,
@@ -4969,6 +4970,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         store = self.price_store
         options = _runner_tariff_options(self.config)
         if store is None or options is None:
+            return []
+        if getattr(self.config, "supplier_id", "") and price_unavailable_reason(
+            self
+        ) == REASON_SUPPLIER_UNRESOLVED:
+            # A configured supplier that does not resolve is never priced from
+            # the plain options: the sensors stay unknown with the reason set.
             return []
         stored_days = tuple((day, store.get_day(day)) for day in store.days())
         key = (stored_days, options)

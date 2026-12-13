@@ -450,7 +450,7 @@ The all-in price of the current quarter hour, in your Home Assistant currency pe
 `values` — one value per quarter from the current one). The import price also has
 `market_eur_kwh`. While the state is `unknown`, `unavailable_reason` holds a code and
 `unavailable_reason_text` a plain-language sentence (both `null` while the price is
-known). Price codes: `no_price_store` (own price source off), `no_price_data` (no prices
+known). Price codes: `own_price_source_off` (own price source off), `no_price_data` (no prices
 stored yet), `no_tariff_rules` (statutory tariff rules not confirmed for today) and
 `price_calculation_failed` (the tariff options could not be applied; logged once). The
 code set also reserves `no_plan_yet`, `no_pv` and `no_reserve_projection` for other

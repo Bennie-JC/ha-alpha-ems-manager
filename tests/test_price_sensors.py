@@ -185,7 +185,7 @@ def test_own_source_off_everything_is_unknown_never_zero():
     assert state_of("import_price", coord) is None
     attrs = attrs_of("export_price", coord)
     assert (attrs["known_until"], attrs["prices"]) == (None, None)
-    assert attrs["unavailable_reason"] == "no_price_store"
+    assert attrs["unavailable_reason"] == "own_price_source_off"
     assert attrs_of("import_price", coord)["market_eur_kwh"] is None
 
 

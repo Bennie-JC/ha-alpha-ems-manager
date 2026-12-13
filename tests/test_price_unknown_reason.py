@@ -47,8 +47,8 @@ def test_a_default_install_without_a_store_says_why(key):
     coord = make_coordinator(own_source=False)
     assert state_of(key, coord) is None
     attrs = attrs_of(key, coord)
-    assert attrs["unavailable_reason"] == "no_price_store"
-    assert attrs["unavailable_reason_text"] == UNAVAILABLE_REASONS["no_price_store"]
+    assert attrs["unavailable_reason"] == "own_price_source_off"
+    assert attrs["unavailable_reason_text"] == UNAVAILABLE_REASONS["own_price_source_off"]
 
 
 @pytest.mark.parametrize("key", ["import_price", "export_price"])

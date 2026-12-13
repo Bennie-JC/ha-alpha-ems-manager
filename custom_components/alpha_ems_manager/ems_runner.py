@@ -2112,11 +2112,13 @@ class ShadowRunner:
         sync_weather_issue(coordinator)
         from .ems_runtime.registry_notice import (
             async_prime_registry,
+            sync_price_supplier_issue,
             sync_registry_issue,
         )
 
         await async_prime_registry(coordinator.hass)
         sync_registry_issue(coordinator)
+        sync_price_supplier_issue(coordinator)
         source = sources.get("load")
         if source != self.load_source:
             _LOGGER.info("EMS shadow load series source: %s", source)

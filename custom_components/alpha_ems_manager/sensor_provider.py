@@ -126,7 +126,9 @@ def _lp_today(coordinator: Any) -> Any:
 
 #: Reason codes of ``unavailable_reason``. One fixed set, reused by every sensor
 #: that explains an unknown state; the plain-language text sits next to the code.
-REASON_NO_PRICE_STORE = "no_price_store"
+REASON_OWN_PRICE_SOURCE_OFF = "own_price_source_off"
+REASON_NO_SUPPLIER = "no_supplier"
+REASON_SUPPLIER_UNRESOLVED = "supplier_unresolved"
 REASON_NO_PRICE_DATA = "no_price_data"
 REASON_NO_TARIFF_RULES = "no_tariff_rules"
 REASON_PRICE_CALCULATION_FAILED = "price_calculation_failed"
@@ -135,8 +137,16 @@ REASON_NO_PV = "no_pv"
 REASON_NO_RESERVE_PROJECTION = "no_reserve_projection"
 
 UNAVAILABLE_REASONS: dict[str, str] = {
-    REASON_NO_PRICE_STORE: (
+    REASON_OWN_PRICE_SOURCE_OFF: (
         "The own price source is switched off, so there are no prices to show."
+    ),
+    REASON_NO_SUPPLIER: (
+        "No supplier is configured, so there is no supplier-based price. Choose a "
+        "supplier in the economics options."
+    ),
+    REASON_SUPPLIER_UNRESOLVED: (
+        "The configured supplier and contract cannot be resolved to a price "
+        "profile. Check the supplier in the economics options."
     ),
     REASON_NO_PRICE_DATA: "No day-ahead prices have been stored yet.",
     REASON_NO_TARIFF_RULES: (
@@ -160,6 +170,36 @@ def reason_payload(code: str) -> dict[str, str]:
     return {"code": code, "text": UNAVAILABLE_REASONS[code]}
 
 
+def price_unavailable_reason(coordinator: Any) -> str | None:
+    """Pure reason code for unknown price sensors; None when nothing explains it.
+
+    Order: own price source off, a configured supplier that cannot be resolved,
+    a failed price calculation, unconfirmed tariff rules, no supplier at all,
+    then no stored prices. Never raises; reads only attributes of the coordinator
+    and its config.
+    """
+    if getattr(coordinator, "price_store", None) is None:
+        return REASON_OWN_PRICE_SOURCE_OFF
+    cfg = getattr(coordinator, "config", None)
+    supplier = getattr(cfg, "supplier_id", "") or ""
+    if supplier:
+        from .ems_runtime.registry_notice import resolve_supplier
+
+        try:
+            resolution = resolve_supplier(cfg)
+        except Exception:  # noqa: BLE001 - an explanation must never raise
+            resolution = None
+        if resolution is None or resolution.profile is None:
+            return REASON_SUPPLIER_UNRESOLVED
+    if getattr(coordinator, "priced_quarters_error", None):
+        return REASON_PRICE_CALCULATION_FAILED
+    if getattr(coordinator, "tariff_rules_missing", False) is True:
+        return REASON_NO_TARIFF_RULES
+    if not supplier:
+        return REASON_NO_SUPPLIER
+    return REASON_NO_PRICE_DATA
+
+
 def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
     """Explain why sensor ``key`` is unknown; None for an unexplained key.
 
@@ -167,10 +207,4 @@ def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
     """
     if key not in PRICE_KEYS:
         return None
-    if getattr(coordinator, "price_store", None) is None:
-        return reason_payload(REASON_NO_PRICE_STORE)
-    if getattr(coordinator, "priced_quarters_error", None):
-        return reason_payload(REASON_PRICE_CALCULATION_FAILED)
-    if getattr(coordinator, "tariff_rules_missing", False):
-        return reason_payload(REASON_NO_TARIFF_RULES)
-    return reason_payload(REASON_NO_PRICE_DATA)
+    return reason_payload(price_unavailable_reason(coordinator) or REASON_NO_PRICE_DATA)
