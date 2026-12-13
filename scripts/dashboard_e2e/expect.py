@@ -7,9 +7,7 @@ wording change follows automatically instead of drifting from a copied literal.
 from __future__ import annotations
 
 import importlib.util
-import json
 import re
-from typing import Any
 
 from scripts.dashboard_e2e import seed
 
@@ -19,7 +17,6 @@ BLOCKED_STATE = "blocked_unconfirmed_tariffs"
 BENEFIT_PATTERN = r"-?\d+\.\d{2}\s*EUR"
 
 _TITLES_FILE = seed.INTEGRATION_SOURCE / "dashboard" / "titles.py"
-_TRANSLATIONS = seed.INTEGRATION_SOURCE / "translations"
 
 
 def _load_titles() -> dict[str, dict[str, str]]:
@@ -28,17 +25,6 @@ def _load_titles() -> dict[str, dict[str, str]]:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module.TITLES
-
-
-def _find_state_text(node: Any, key: str) -> str | None:
-    if isinstance(node, dict):
-        if isinstance(node.get(key), str):
-            return node[key]
-        for value in node.values():
-            found = _find_state_text(value, key)
-            if found is not None:
-                return found
-    return None
 
 
 def state_problems(scenario: str, states: list[dict]) -> list[str]:
@@ -54,15 +40,6 @@ def state_problems(scenario: str, states: list[dict]) -> list[str]:
     if scenario != "blocked" and held:
         return [f"unexpected state: {BLOCKED_STATE}"]
     return []
-
-
-def state_text(language: str) -> str:
-    """The translated display text of the blocked decision reason state."""
-    data = json.loads((_TRANSLATIONS / f"{language}.json").read_text())
-    text = _find_state_text(data.get("entity", {}), BLOCKED_STATE)
-    if text is None:
-        raise ValueError(f"no {BLOCKED_STATE} state text in {language}.json")
-    return text
 
 
 def normalize(text: str) -> str:

@@ -37,13 +37,18 @@ COLLECT_JS = """(pattern) => {
   return {cards, texts};
 }"""
 
-#: All visible text of the page, walking open shadow roots in one recursive pass.
+#: Visible text of the page (display:none and hidden subtrees skipped), walking
+#: open shadow roots in one recursive pass.
 TEXT_JS = """() => {
   const out = [];
   const walk = (node) => {
     if (node.nodeType === 3) {
       out.push(node.textContent);
       return;
+    }
+    if (node.nodeType === 1) {
+      const style = getComputedStyle(node);
+      if (style.display === 'none' || style.visibility === 'hidden') return;
     }
     if (node.shadowRoot) walk(node.shadowRoot);
     for (const child of node.childNodes) walk(child);

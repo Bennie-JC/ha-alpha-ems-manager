@@ -152,10 +152,6 @@ def test_blocked_state_is_asserted_per_scenario() -> None:
     assert expect.missing("blocked", "en", page, other)[-1].startswith("missing state")
 
 
-def test_state_text_comes_from_the_translations() -> None:
-    assert expect.state_text("en") != expect.state_text("nl")
-
-
 @pytest.mark.parametrize("language", ["nl", "en"])
 def test_confirmed_expectations_need_the_euro_benefit(language) -> None:
     titles = expect._load_titles()[language]
@@ -174,3 +170,22 @@ def test_expectation_texts_are_nl_and_en_distinct() -> None:
     assert nl[1] != en[1]
     with pytest.raises(ValueError, match="unknown scenario"):
         expect.expectations("nope", "en")
+
+
+def test_text_walker_skips_hidden_subtrees() -> None:
+    from scripts.dashboard_e2e import browser
+
+    assert "display === 'none'" in browser.TEXT_JS
+    assert "visibility === 'hidden'" in browser.TEXT_JS
+    assert "shadowRoot" in browser.TEXT_JS
+
+
+@pytest.mark.parametrize("language", ["nl", "en"])
+def test_blocked_state_failure_is_reported_per_language(language) -> None:
+    titles = expect._load_titles()[language]
+    page = (
+        f"{titles['card_plan_blocked']} {expect._plain(titles['plan_blocked_warning'])}"
+    )
+    assert expect.missing("blocked", language, page, [{"state": "on"}]) == [
+        f"missing state: {expect.BLOCKED_STATE}"
+    ]
