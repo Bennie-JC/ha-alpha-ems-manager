@@ -890,6 +890,14 @@
           "unknown_fallback": "Unknown fallback"
         }
       },
+      "system_status": {
+        "name": "System status",
+        "state": {
+          "ok": "OK",
+          "warning": "Warning",
+          "problem": "Problem"
+        }
+      },
       "ng_plan_net_cost": {
         "state_attributes": {
           "sign": {

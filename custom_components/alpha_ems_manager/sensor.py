@@ -2611,8 +2611,9 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         name="System status",
         icon="mdi:heart-pulse",
         device_class=SensorDeviceClass.ENUM,
-        # State translations only: a name translation would give a Dutch
-        # instance a Dutch entity id (see tests/test_ng_entity_ids_language.py).
+        # The name is translated, but the entity id stays English on every
+        # instance: ``AlphaEmsSensor.suggested_object_id`` pins it, because the
+        # dashboard refers to ``sensor.alpha_ems_system_status``.
         translation_key=SENSOR_SYSTEM_STATUS,
         options=list(SYSTEM_STATUS_OPTIONS),
         entity_category=EntityCategory.DIAGNOSTIC,
@@ -3459,6 +3460,13 @@ class AlphaEmsSensor(CoordinatorEntity[AlphaEmsCoordinator], SensorEntity):
         """Return whether the sensor has a value to show."""
         fn = self.entity_description.available_fn
         return super().available and (fn is None or fn(self.coordinator))
+
+    @property
+    def suggested_object_id(self) -> str | None:
+        """Keep the id of a translated-name sensor English on every language."""
+        if self.entity_description.key == SENSOR_SYSTEM_STATUS:
+            return self.entity_description.name  # type: ignore[return-value]
+        return super().suggested_object_id
 
     @property
     def native_value(self) -> float | int | str | datetime | None:

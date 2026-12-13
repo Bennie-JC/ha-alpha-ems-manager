@@ -143,3 +143,27 @@ async def test_diagnostics_carry_the_health_block(
     health = payload["health"]
     assert health["status"] in ("ok", "warning", "problem")
     assert set(health) == {"status", "ok", "warning", "problem", "failing"}
+
+
+async def test_the_status_sensor_has_a_translated_name_and_an_english_id(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    source_entities: None,
+) -> None:
+    from .test_translations import bundle
+
+    hass.config.language = "nl"
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    registry = er.async_get(hass)
+    unique = f"{mock_config_entry.entry_id}_system_status"
+    assert registry.async_get_entity_id("sensor", DOMAIN, unique) == STATUS_ENTITY
+    nl = await bundle(hass, "nl", "entity")
+    en = await bundle(hass, "en", "entity")
+    name = f"component.{DOMAIN}.entity.sensor.system_status.name"
+    assert nl[name] and nl[name] != en[name]
+    for state in ("ok", "warning", "problem"):
+        path = f"component.{DOMAIN}.entity.sensor.system_status.state.{state}"
+        assert nl[path] and en[path]

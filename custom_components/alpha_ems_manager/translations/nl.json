@@ -890,6 +890,14 @@
           "unknown_fallback": "Onbekende terugval"
         }
       },
+      "system_status": {
+        "name": "Systeemstatus",
+        "state": {
+          "ok": "In orde",
+          "warning": "Waarschuwing",
+          "problem": "Probleem"
+        }
+      },
       "ng_plan_net_cost": {
         "state_attributes": {
           "sign": {
