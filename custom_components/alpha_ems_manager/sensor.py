@@ -100,6 +100,7 @@ from .const import (
     CONF_BOILER_PLANNING_ENABLED,
     CONF_EMERGENCY_RESERVE_ENABLED,
     CONF_EV_CHARGER_ENTITY,
+    CONF_EV_PLANNING_ENABLED,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONTROL_MODE_ACTIVE,
     CONTROL_STATE_OPTIONS,
@@ -196,6 +197,7 @@ from .const import (
 )
 from .coordinator import AlphaEmsCoordinator, grid_purchase_blocks
 from .ems.ev.plan_view import DECISION_REASONS as EV_DECISION_REASONS
+from .ems.ev.plan_view import REASON_DISABLED
 from .ems.execution.translate import (
     ACTION_CHARGE,
     ACTION_CURTAIL,
@@ -1435,13 +1437,30 @@ def _ev_expected_soc_value(coordinator: AlphaEmsCoordinator) -> float | None:
 def _ev_decision_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Return the raw reason code behind the enum state."""
     view = _ev_view(coordinator)
-    return {} if view is None else {"detail": view.detail}
+    if view is not None:
+        return {"detail": view.detail}
+    if _ev_decision_reason_value(coordinator) is None:
+        return {
+            "unavailable_reason": "no_ev_plan",
+            "unavailable_reason_text": (
+                "EV planning is on but no EV plan is available yet."
+            ),
+        }
+    return {}
 
 
 def _ev_decision_reason_value(coordinator: AlphaEmsCoordinator) -> str | None:
-    """Return why the EV charger is on or off now, or None without planning."""
+    """Return why the EV charger is on or off now.
+
+    ``disabled`` when EV planning is configured off; ``None`` while planning is
+    on but there is no view (planner failed, blocked or not run yet).
+    """
     view = _ev_view(coordinator)
-    return None if view is None else view.reason
+    if view is not None:
+        return view.reason
+    if entry_options(coordinator).get(CONF_EV_PLANNING_ENABLED, False) is not True:
+        return REASON_DISABLED
+    return None
 
 
 def _minimum_soc_forecast_value(coordinator: AlphaEmsCoordinator) -> datetime | None:
@@ -1601,10 +1620,19 @@ def _with_reason(
     return attrs
 
 
+def _market_price_now(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Return the bare market price of the current quarter, supplier-independent."""
+    now = dt_util.utcnow().astimezone(UTC)
+    current = now - (now - _EPOCH) % _PRICE_STEP
+    for start, market in coordinator.market_quarters():
+        if start == current:
+            return _round_price(market)
+    return None
+
+
 def _import_price_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     attrs = _price_attributes(coordinator, _IMPORT_COL)
-    rows = _price_rows(coordinator)
-    attrs["market_eur_kwh"] = _round_price(rows[0][1]) if rows else None
+    attrs["market_eur_kwh"] = _market_price_now(coordinator)
     return _with_reason(coordinator, SENSOR_IMPORT_PRICE, attrs, _IMPORT_COL)
 
 
