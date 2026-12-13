@@ -336,3 +336,11 @@ async def test_unpublished_tomorrow_is_not_all_sources_down() -> None:
     assert not status.all_sources_down
     assert service.fallback_history == ()
     assert service.source_health[0].consecutive_failures == 1
+
+
+def test_safe_reason_scrubs_urls_from_failure_reasons():
+    from custom_components.alpha_ems_manager.ems_price_service import _URL_RE
+
+    text = "GET https://example.invalid/api?a=1 failed; http://host.invalid/x too"
+    assert _URL_RE.sub("<url>", text) == "GET <url> failed; <url> too"
+    assert _URL_RE.sub("<url>", "plain failure") == "plain failure"
