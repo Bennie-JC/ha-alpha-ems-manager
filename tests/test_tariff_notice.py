@@ -144,14 +144,15 @@ def test_a_component_counts_only_after_confirm_or_amount():
         unconfirmed_kinds,
     )
 
-    both = ("feed_in_fee_per_kwh", "purchase_markup")
-    assert unconfirmed_kinds(_frank(UserTerms()).profile) == both
+    # the conditional feed_in_bonus is dropped until its condition is confirmed
+    all_open = ("feed_in_markup", "purchase_markup")
+    assert unconfirmed_kinds(_frank(UserTerms()).profile) == all_open
     one = _frank(UserTerms(confirmed_components=frozenset({"purchase_markup"})))
-    assert unconfirmed_kinds(one.profile) == ("feed_in_fee_per_kwh",)
+    assert unconfirmed_kinds(one.profile) == ("feed_in_markup",)
     amount = _frank(
         UserTerms(
             confirmed_components=frozenset({"purchase_markup"}),
-            overrides=(("feed_in_fee_per_kwh", 0.01),),
+            overrides=(("feed_in_markup", 0.01),),
         )
     )
     assert unconfirmed_kinds(amount.profile) == ()
@@ -159,7 +160,7 @@ def test_a_component_counts_only_after_confirm_or_amount():
     from datetime import date
 
     ok = assess_tariffs(None, one, date(2026, 6, 1))
-    assert "unconfirmed_supplier_profile:feed_in_fee_per_kwh" in ok.reasons
+    assert "unconfirmed_supplier_profile:feed_in_markup" in ok.reasons
     assert "unconfirmed_supplier_profile:purchase_markup" not in ok.reasons
 
 
