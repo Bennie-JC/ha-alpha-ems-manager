@@ -724,3 +724,23 @@ def solcast(hass: HomeAssistant, solcast_config_entry: MockConfigEntry) -> FakeS
     fake = FakeSolcast()
     fake.register(hass)
     return fake
+
+
+@pytest.fixture
+def full_profile():
+    """Install a profile with every category so the options menu shows them all."""
+    from custom_components.alpha_ems_manager.setup_profile import (
+        InstallationProfile,
+        ProfileItem,
+        set_profile_provider,
+    )
+
+    profile = InstallationProfile(
+        items=tuple(
+            ProfileItem(category, "present", True, 1.0, "test")
+            for category in ("grid", "solar", "battery", "ev", "heating", "outage")
+        )
+    )
+    set_profile_provider(lambda _hass: profile)
+    yield profile
+    set_profile_provider(None)

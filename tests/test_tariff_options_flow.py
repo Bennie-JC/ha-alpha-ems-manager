@@ -1,4 +1,4 @@
-"""Tariff options on the economics page: defaults, validation, no side effects."""
+"""Tariff options on the supplier page: defaults, validation, no side effects."""
 
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ TARIFF_KEYS = {
 async def open_economics(hass: HomeAssistant, entry_id: str) -> dict[str, Any]:
     result = await hass.config_entries.options.async_init(entry_id)
     return await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "economics"}
+        result["flow_id"], {"next_step_id": "supplier"}
     )
 
 

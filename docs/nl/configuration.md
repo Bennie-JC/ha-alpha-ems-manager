@@ -321,6 +321,21 @@ voorspelling aan staat.
 **Instellingen → Apparaten en diensten → Alpha EMS Manager → Configureren** geeft een
 menu met vier pagina's.
 
+## Optiemenu
+
+Het optiemenu is per categorie ingedeeld: **Net en meter**, **Zon**, **Thuisaccu**,
+**Elektrische auto en lader**, **Verwarming, koeling en warm water**, **Storing en back-up**,
+**Leverancier en prijzen** (met *Handel en accu-economie*), **Voorkeuren** en **Geavanceerd**
+(besturing en energiedashboard). Een categorie verschijnt alleen als het installatieprofiel die
+apparatuur bevat; leverancier, voorkeuren en geavanceerd zijn altijd zichtbaar. Airco-, boiler-
+en weerinstellingen staan nu bij Verwarming, koeling en warm water; de sturingskeuze, de
+boilertemperaturen, de vertrektijd en de energie van de auto bij Voorkeuren (dezelfde velden als
+de stap in de installatiewizard); de tarief-, leveranciers- en prijsbronvelden bij Leverancier en
+prijzen. Elke instelling
+staat op precies één pagina. De vroegere pagina *Bronnen* is verdeeld over Net en meter, Zon,
+Thuisaccu en Elektrische auto en lader; *Accuplanning* is onderdeel van Thuisaccu. Opgeslagen
+waarden en sleutels blijven ongewijzigd.
+
 ## Bronnen (Sources)
 
 Dezelfde sensoren als bij de installatie, plus drie velden die alleen hier staan. De
@@ -599,7 +614,7 @@ blijft de oude waarde bewaard. Een andere waarde invullen werkt wel gewoon.
 
 ### Tariefregels en leverancier (optioneel)
 
-**Wat is dit?** De optionele tariefvelden op de economiepagina: "Tariefregels vanaf" (`tariff_rules_from`), de energiebelasting (`energy_tax_eur_kwh`, `energy_tax_table`), `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, je eigen heffingskorting per jaar (`tax_reduction_eur_year` met `tax_reduction_from`: gebruikt door de contractvergelijking vanaf het kalenderjaar van die datum; leeg betekent de ingebouwde waarde) en de leverancierskeuze (`supplier_id`, `contract_id`).
+**Wat is dit?** De optionele tariefvelden op de pagina Leverancier en prijzen: "Tariefregels vanaf" (`tariff_rules_from`), de energiebelasting (`energy_tax_eur_kwh`, `energy_tax_table`), `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, je eigen heffingskorting per jaar (`tax_reduction_eur_year` met `tax_reduction_from`: gebruikt door de contractvergelijking vanaf het kalenderjaar van die datum; leeg betekent de ingebouwde waarde) en de leverancierskeuze (`supplier_id`, `contract_id`).
 
 **Leeg laten?** Dan worden de leveranciersvoorwaarden niet gebruikt. De leverancierskeuze werkt ook zonder datum bij "Tariefregels vanaf" (leeg betekent automatisch); leverancier en contract kies je samen of laat je allebei leeg.
 
