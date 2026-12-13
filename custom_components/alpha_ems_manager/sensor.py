@@ -3003,7 +3003,9 @@ def _expectation_descriptions(
         found += (EXPECTATION_HEATING_COOLING_SENSOR,)
     if options.get(CONF_BOILER_PLANNING_ENABLED, False) is True:
         found += (EXPECTATION_BOILER_SENSOR,)
-    if coordinator.ev_configured or options.get(CONF_EV_CHARGER_ENTITY):
+    if getattr(coordinator, "ev_configured", False) or options.get(
+        CONF_EV_CHARGER_ENTITY
+    ):
         found += (EXPECTATION_EV_SENSOR,)
     return found
 
