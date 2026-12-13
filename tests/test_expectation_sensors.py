@@ -86,6 +86,7 @@ def _view(loads: dict[str, tuple[float, ...]] | None = None):
 def _coordinator(view, ev: bool = False):
     return SimpleNamespace(
         lp_plan_view=lambda: view,
+        display_plan_view=lambda: view,
         today_forecast=SimpleNamespace(actual_so_far_kwh=ACTUAL_SO_FAR),
         ev_configured=ev,
         data={},
@@ -310,6 +311,7 @@ def test_remaining_is_never_negative() -> None:
     coordinator = _with_pv(
         SimpleNamespace(
             lp_plan_view=lambda: SimpleNamespace(expectation=negative),
+            display_plan_view=lambda: SimpleNamespace(expectation=negative),
             today_forecast=None,
             data={},
         )

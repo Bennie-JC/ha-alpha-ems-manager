@@ -55,6 +55,9 @@ class _Surface:
         """The legacy DP steers in these fixtures: no LP plan view."""
         return None
 
+    def display_plan_view(self):
+        return None
+
     def __init__(self, outcome=None, control: dict | None = None) -> None:
         self.data = {"economic": outcome, "control": control or {}}
 

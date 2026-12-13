@@ -495,7 +495,10 @@ from .ems_price_client import PriceHttpClient
 from .ems_price_service import PriceService, next_attempt
 from .ems_price_store import PriceStore
 from .ems_runner import (
+    BLOCKED_UNCONFIRMED_TARIFFS,
     SOURCE_LP,
+    SOURCE_OWN,
+    STATUS_OK,
     FallbackNotices,
     LiveSelector,
     RefreshView,
@@ -5138,6 +5141,28 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self.ems_live.source != SOURCE_LP:
             return None
         return self.ems_shadow.last_plan_view
+
+    @callback
+    def display_plan_view(self) -> LpPlanView | None:
+        """Return the plan view for sensors that only describe forecasts.
+
+        Same as :meth:`lp_plan_view`, and in addition the latest successfully
+        solved plan while the tariff block keeps the LP from steering. The plan
+        is then not executed, so action, series and price sensors keep using
+        :meth:`lp_plan_view`. Any other fallback, or a latest solve that failed,
+        gives ``None``.
+        """
+        view = self.lp_plan_view()
+        if view is not None:
+            return view
+        live = self.ems_live
+        if (
+            live.source == SOURCE_OWN
+            and live.blocked_reason == BLOCKED_UNCONFIRMED_TARIFFS
+            and self.ems_shadow.last_solve_status == STATUS_OK
+        ):
+            return self.ems_shadow.last_plan_view
+        return None
 
     @callback
     def plan_projection(self, now: datetime | None = None) -> dict[str, Any]:

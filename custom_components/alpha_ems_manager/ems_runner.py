@@ -2028,6 +2028,9 @@ class ShadowRunner:
     last_solved_at: datetime | None = None
     #: The last good LP plan with its inputs; idle cycles keep the previous one.
     last_plan_view: LpPlanView | None = None
+    #: Status of the last real (non-idle) solve; idle cycles keep it. Tells
+    #: whether ``last_plan_view`` still belongs to the latest solve.
+    last_solve_status: str | None = None
     last_reason: str | None = None
     #: Trigger of the last replan that actually ran (closed set, see loop.py).
     last_trigger: str | None = None
@@ -2104,6 +2107,7 @@ class ShadowRunner:
             self.last_outcome = None
             self.last_solved_at = None
             self.last_plan_view = None
+            self.last_solve_status = None
             live = getattr(coordinator, "ems_live", None)
             if live is not None:
                 live.discard_plan()
@@ -2173,6 +2177,7 @@ class ShadowRunner:
         self.last_outcome = outcome
         if outcome.status != "idle":
             self.last_solved_at = dt_util.utcnow()
+            self.last_solve_status = outcome.status
         await self._emergency.async_finish(coordinator, inputs, outcome)
         if outcome.status == STATUS_OK and outcome.plan is not None:
             self.last_plan_view = _plan_view_with_expectation(
