@@ -474,13 +474,13 @@ def test_manual_min_soc_feeds_the_lp_floor_while_the_reserve_is_off():
     assert p.battery.min_soc_frac == pytest.approx(0.2)
 
 
-def test_emergency_reserve_replaces_the_manual_min_soc_as_the_lp_floor():
+def test_emergency_reserve_keeps_the_manual_min_soc_as_the_lp_floor():
     opts = {"emergency_reserve_enabled": True, "emergency_has_backup": True}
     snap = b.snapshot_from_coordinator(_coordinator_with_options(opts), NOW)
-    # The physical floor is the safety minimum (as with a manual value of 0).
-    assert snap.battery_min_soc_percent == 0.0
+    # The configured minimum stays the physical protection floor (#1433).
+    assert snap.battery_min_soc_percent == 20.0
     p = b.build_problem_inputs(snap).inputs.problem
-    assert p.battery.min_soc_frac == 0.0
+    assert p.battery.min_soc_frac == pytest.approx(0.2)
     assert p.emergency_floor_frac is None  # set per cycle by the runtime
 
 
