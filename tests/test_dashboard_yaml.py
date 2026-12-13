@@ -7,7 +7,7 @@ from pathlib import Path
 
 import yaml
 
-from tests.entity_ids import ALL_ENTITY_IDS
+from tests.entity_ids import ALL_ENTITY_IDS, OUTAGE_ENTITY_IDS
 
 DASHBOARD = (
     Path(__file__).resolve().parents[1] / "docs" / "dashboards" / "alpha-ems.yaml"
@@ -33,7 +33,7 @@ def _load(text: str | None = None) -> dict:
 
 def _unknown_ids(text: str) -> set[str]:
     """Return entity ids in ``text`` (any place, also templates) not in the list."""
-    return set(ENTITY_ID.findall(text)) - set(ALL_ENTITY_IDS)
+    return set(ENTITY_ID.findall(text)) - (set(ALL_ENTITY_IDS) | set(OUTAGE_ENTITY_IDS))
 
 
 def _cards(node):
@@ -42,10 +42,10 @@ def _cards(node):
         yield from _cards(child)
 
 
-def test_dashboard_has_six_views():
+def test_dashboard_has_seven_views():
     views = _load()["views"]
-    assert len(views) == 6
-    assert len({view["path"] for view in views}) == 6
+    assert len(views) == 7
+    assert len({view["path"] for view in views}) == 7
 
 
 def test_every_entity_id_exists():
@@ -67,10 +67,10 @@ def test_made_up_entity_id_is_caught():
     assert _unknown_ids(templated) == {"sensor.alpha_ems_plan_deviation"}
 
 
-def test_last_view_uses_core_cards_only():
-    view = _load()["views"][5]
-    types = {card["type"] for top in view["cards"] for card in _cards(top)}
-    assert types <= CORE_CARDS, types
+def test_last_views_use_core_cards_only():
+    for view in _load()["views"][5:]:
+        types = {card["type"] for top in view["cards"] for card in _cards(top)}
+        assert types <= CORE_CARDS, (view["title"], types)
 
 
 def test_future_charts_use_apexcharts():
