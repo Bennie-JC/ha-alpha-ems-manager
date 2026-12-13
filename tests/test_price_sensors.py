@@ -366,10 +366,12 @@ def test_a_store_without_the_current_quarter_stays_unknown():
 # --- #1175: reason codes and the unresolved supplier --------------------------
 
 
-def _resolver(monkeypatch, resolves: bool):
+def _resolver(monkeypatch, resolves: bool, unconfirmed: bool = False):
     from custom_components.alpha_ems_manager.ems_runtime import registry_notice
 
     profile = SimpleNamespace(profile=object()) if resolves else None
+    if unconfirmed:
+        profile = SimpleNamespace(profile=None, needs_confirmation=True)
     monkeypatch.setattr(registry_notice, "resolve_supplier", lambda cfg: profile)
 
 
@@ -379,6 +381,7 @@ def _resolver(monkeypatch, resolves: bool):
         ("source_off", "own_price_source_off"),
         ("no_supplier", "no_supplier"),
         ("unresolved", "supplier_unresolved"),
+        ("unconfirmed", "supplier_unconfirmed"),
         ("failed", "price_calculation_failed"),
         ("rules", "no_tariff_rules"),
         ("no_data", "no_price_data"),
@@ -390,7 +393,11 @@ def test_price_unavailable_reason_codes(monkeypatch, case, expected):
     )
 
     supplier = "" if case == "no_supplier" else "acme"
-    _resolver(monkeypatch, case not in ("unresolved",))
+    _resolver(
+        monkeypatch,
+        case not in ("unresolved", "unconfirmed"),
+        unconfirmed=case == "unconfirmed",
+    )
     coord = SimpleNamespace(
         price_store=None if case == "source_off" else object(),
         config=SimpleNamespace(supplier_id=supplier, contract_id="c"),
@@ -400,8 +407,12 @@ def test_price_unavailable_reason_codes(monkeypatch, case, expected):
     assert price_unavailable_reason(coord) == expected
 
 
-def test_unresolved_supplier_never_shows_market_price(monkeypatch):
-    _resolver(monkeypatch, False)
+@pytest.mark.parametrize(
+    ("unconfirmed", "code"),
+    [(False, "supplier_unresolved"), (True, "supplier_unconfirmed")],
+)
+def test_unresolved_supplier_never_shows_market_price(monkeypatch, unconfirmed, code):
+    _resolver(monkeypatch, False, unconfirmed=unconfirmed)
     config = make_config()
     config.supplier_id = "acme"
     config.contract_id = "dynamic"
@@ -409,7 +420,7 @@ def test_unresolved_supplier_never_shows_market_price(monkeypatch):
     for key in ("import_price", "export_price"):
         assert state_of(key, coord) is None
         attrs = attrs_of(key, coord)
-        assert attrs["unavailable_reason"] == "supplier_unresolved"
+        assert attrs["unavailable_reason"] == code
         assert attrs["prices"] is None
     assert attrs_of("import_price", coord)["market_eur_kwh"] is None
 

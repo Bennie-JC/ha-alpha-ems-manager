@@ -130,6 +130,7 @@ def _lp_today(coordinator: Any) -> Any:
 REASON_OWN_PRICE_SOURCE_OFF = "own_price_source_off"
 REASON_NO_SUPPLIER = "no_supplier"
 REASON_SUPPLIER_UNRESOLVED = "supplier_unresolved"
+REASON_SUPPLIER_UNCONFIRMED = "supplier_unconfirmed"
 REASON_NO_PRICE_DATA = "no_price_data"
 REASON_NO_TARIFF_RULES = "no_tariff_rules"
 REASON_PRICE_CALCULATION_FAILED = "price_calculation_failed"
@@ -149,6 +150,11 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     REASON_SUPPLIER_UNRESOLVED: (
         "The configured supplier and contract cannot be resolved to a price "
         "profile. Check the supplier in the supplier and prices options."
+    ),
+    REASON_SUPPLIER_UNCONFIRMED: (
+        "The supplier profile has not been confirmed yet, so there is no price "
+        "profile to use. Confirm the supplier terms on the economics page of the "
+        "options."
     ),
     REASON_NO_PRICE_DATA: "No day-ahead prices have been stored yet.",
     REASON_NO_TARIFF_RULES: (
@@ -182,10 +188,10 @@ def reason_payload(code: str) -> dict[str, str]:
 def price_unavailable_reason(coordinator: Any) -> str | None:
     """Pure reason code for unknown price sensors; None when nothing explains it.
 
-    Order: own price source off, a configured supplier that cannot be resolved,
-    a failed price calculation, unconfirmed tariff rules, no supplier at all,
-    then no stored prices. Never raises; reads only attributes of the coordinator
-    and its config.
+    Order: own price source off, a configured supplier that cannot be resolved
+    or is unconfirmed, a failed price calculation, unconfirmed tariff rules, no
+    supplier at all, then no stored prices. Never raises; reads only attributes of
+    the coordinator and its config.
     """
     if getattr(coordinator, "price_store", None) is None:
         return REASON_OWN_PRICE_SOURCE_OFF
@@ -198,7 +204,11 @@ def price_unavailable_reason(coordinator: Any) -> str | None:
             resolution = resolve_supplier(cfg)
         except Exception:
             resolution = None
-        if resolution is None or resolution.profile is None:
+        if resolution is None:
+            return REASON_SUPPLIER_UNRESOLVED
+        if resolution.profile is None:
+            if resolution.needs_confirmation:
+                return REASON_SUPPLIER_UNCONFIRMED
             return REASON_SUPPLIER_UNRESOLVED
     if getattr(coordinator, "priced_quarters_error", None):
         return REASON_PRICE_CALCULATION_FAILED

@@ -419,3 +419,31 @@ async def test_device_demand_block_defaults_and_override(
     assert block["resolved"]["boiler"]["value"] == 4.0
     assert block["resolved"]["ev"]["source"] == "default"  # low confidence
     assert block["share_sum"] == 0.9
+
+
+async def test_emergency_reserve_normal_block(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The normal reserve is listed with value, source and confidence."""
+    from custom_components.alpha_ems_manager.ems.emergency_reserve.learned import (
+        ReserveSuggestion,
+    )
+
+    coordinator = setup_integration.runtime_data
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "emergency_reserve_normal"
+    ]
+    assert set(block) == {"value", "source", "confidence"}
+    assert block["source"] == "default"
+    coordinator.learned_reserve = ReserveSuggestion(0.45, 4.5, "learned", 0.9)
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "emergency_reserve_normal"
+    ]
+    assert block == {"value": 45.0, "source": "learned", "confidence": 0.9}
+    coordinator.config = dataclasses.replace(
+        coordinator.config, emergency_reserve_override_percent=60.0
+    )
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "emergency_reserve_normal"
+    ]
+    assert block["source"] == "override" and block["value"] == 60.0

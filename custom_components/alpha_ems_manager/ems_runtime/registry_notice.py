@@ -19,6 +19,7 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 
 from ..const import DOMAIN
+from ..ems.tariffs.calculator import FRACTION_UNIT, markup_fraction
 from ..ems.tariffs.model import TariffRules
 from ..ems.tariffs.registry import (
     Profile,
@@ -124,6 +125,9 @@ class ProfileTerms:
     feed_in_compensation: float = 0.0
     feed_in_fee_per_kwh: float = 0.0
     feed_in_fee_fixed_month_eur: float = 0.0
+    #: Statutory export floor as a share of the market price (largest confirmed
+    #: ``fraction_of_supply_tariff`` markup); never part of the flat amount.
+    feed_in_floor_fraction: float = 0.0
     unconfirmed: tuple[str, ...] = ()
     # Kinds of the components skipped because they are unconfirmed. They add
     # nothing to the values above (no amount is invented); this makes the skip
@@ -147,12 +151,21 @@ def profile_terms_excl_vat(profile: Profile) -> ProfileTerms:
         if comp.kind == "purchase_markup":
             margin += comp.value / (1.0 + vat) if comp.incl_vat else comp.value
         elif comp.kind in ("feed_in_markup", "feed_in_bonus"):
+            if comp.unit in (FRACTION_UNIT, "fraction"):
+                continue  # a share of market, not a flat EUR/kWh amount
             compensation += comp.value
         elif comp.kind == "feed_in_fee_per_kwh":
             fee += comp.value
         elif comp.kind == "feed_in_fee_fixed_month":
             fixed += comp.value
-    return ProfileTerms(margin, compensation, fee, fixed, unconfirmed_kinds(profile))
+    return ProfileTerms(
+        margin,
+        compensation,
+        fee,
+        fixed,
+        markup_fraction(profile),
+        unconfirmed_kinds(profile),
+    )
 
 
 def _state_invalid(state: RegistryState) -> bool:
@@ -264,17 +277,24 @@ def sync_registry_issue(coord: Any) -> None:
     resolution = resolve_supplier(cfg)
     needs = resolution is not None and resolution.needs_confirmation
     reasons = "; ".join(resolution.reasons) if resolution else ""
-    last: dict[str, bool] = data.setdefault(_LAST_KEY, {})
-    if last.get(entry_id, False) == needs:
-        return
+    # Without any confirmed version to fall back on the prices stay unknown, so
+    # that state gets its own text; one issue id either way.
+    key = None
     if needs:
+        key = "supplier_profile"
+        if resolution is not None and resolution.profile is None:
+            key = "supplier_profile_unconfirmed"
+    last: dict[str, str | None] = data.setdefault(_LAST_KEY, {})
+    if last.get(entry_id) == key:
+        return
+    if key is not None:
         ir.async_create_issue(
             hass,
             DOMAIN,
             ISSUE_ID,
             is_fixable=False,
             severity=ir.IssueSeverity.WARNING,
-            translation_key="supplier_profile",
+            translation_key=key,
             translation_placeholders={
                 "supplier": f"{cfg.supplier_id} / {cfg.contract_id}",
                 "reasons": reasons,
@@ -282,7 +302,7 @@ def sync_registry_issue(coord: Any) -> None:
         )
     else:
         ir.async_delete_issue(hass, DOMAIN, ISSUE_ID)
-    last[entry_id] = needs
+    last[entry_id] = key
 
 
 PRICE_SUPPLIER_ISSUE_ID = "price_supplier_unresolved"
@@ -294,7 +314,9 @@ def sync_price_supplier_issue(coord: Any) -> None:
 
     One issue per state change, keyed per entry. Only the reason
     ``supplier_unresolved`` raises it: no supplier is a deliberate opt-out and
-    stays a sensor attribute. Created and deleted through the issue registry only.
+    stays a sensor attribute, and ``supplier_unconfirmed`` is already covered by
+    the supplier profile repair (one repair per cause). Created and deleted
+    through the issue registry only.
     """
     from ..sensor_provider import REASON_SUPPLIER_UNRESOLVED, price_unavailable_reason
 

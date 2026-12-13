@@ -751,7 +751,8 @@ MAX_EV_REQUIRED_ENERGY_KWH: Final = 200.0
 MAX_EV_POWER_W: Final = 22000.0
 
 #: Tariff options (economics page). ``tariff_rules_from`` is an ISO date; empty
-#: means automatic (the statutory netting end), a date is an override. Prices
+#: means automatic (the statutory netting end), a date is an override. It is no
+#: form field any more: an older stored date is kept and shown read-only. Prices
 #: in EUR/kWh, excl. VAT; the refund is a flat amount per
 #: exported kWh. Not stored until the user saves the page, so existing entries
 #: load unchanged and the entry version is not bumped.
@@ -5746,6 +5747,10 @@ CONF_EMERGENCY_BACKUP_MAX_KW: Final = "emergency_backup_max_kw"
 DEFAULT_EMERGENCY_BACKUP_MAX_KW: Final = None
 CONF_EMERGENCY_CRITICAL_LOAD_KW: Final = "emergency_critical_load_kw"
 DEFAULT_EMERGENCY_CRITICAL_LOAD_KW: Final = None
+#: Advanced override of the everyday (normal) emergency reserve, in percent of
+#: the battery. Empty (absent) means the learned suggestion, else the configured
+#: ``CONF_EMERGENCY_TARGET_NORMAL``.
+CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT: Final = "emergency_reserve_override_percent"
 # Latitude and longitude default to the Home Assistant home location.
 CONF_EMERGENCY_LATITUDE: Final = "emergency_latitude"
 CONF_EMERGENCY_LONGITUDE: Final = "emergency_longitude"
