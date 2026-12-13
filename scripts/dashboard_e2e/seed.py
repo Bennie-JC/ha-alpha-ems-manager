@@ -7,11 +7,14 @@ here comes from a real installation.
 from __future__ import annotations
 
 import json
+import math
 import shutil
 import sys
 import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
@@ -57,6 +60,9 @@ def configuration_yaml(port: int) -> str:
     return (
         "homeassistant:\n"
         f"  time_zone: {fixture.SEED_TIMEZONE}\n"
+        # Invented generic location (central NL), so the PV daylight window fits.
+        f"  latitude: {HOME_LATITUDE}\n"
+        f"  longitude: {HOME_LONGITUDE}\n"
         "http:\n"
         f"  server_port: {port}\n"
         "  server_host: 127.0.0.1\n"
@@ -88,12 +94,87 @@ def _entry(entry_id: str, domain: str, title: str, **fields: Any) -> dict:
     }
 
 
+#: Options both scenarios share, so the LP can make a plan: the integration's own
+#: price store leads (the seeded synthetic prices below, no network source) and
+#: the PV forecast comes from the synthetic Solcast stub.
+PLAN_OPTIONS = {"own_price_source_enabled": True, "use_pv_forecast": True}
+#: Synthetic stand-in for the Solcast integration (two read-only actions).
+SOLCAST_STUB_SOURCE = Path(__file__).resolve().parent / "stub_solcast"
+SOLCAST_DOMAIN = "solcast_solar"
+HOME_LATITUDE = 52.1
+HOME_LONGITUDE = 5.1
+#: The day-ahead market's own zone (``ems/prices/quarters.py`` ``MARKET_TZ``).
+MARKET_TZ = ZoneInfo("Europe/Amsterdam")
+#: Synthetic day-ahead price shape, EUR/kWh: cheap at night, a midday dip and an
+#: expensive evening peak, so the LP sees a spread worth trading.
+PRICE_BASE_EUR_KWH = 0.12
+PRICE_SWING_EUR_KWH = 0.10
+PRICE_SOURCE = "e2e-synthetic"
+
+
+def synthetic_price(local_hour: float) -> float:
+    """Invented EUR/kWh for a local hour of day (always within 0.0 .. 0.35)."""
+    evening = math.exp(-(((local_hour - 19.0) / 2.5) ** 2))
+    night = math.exp(-(((local_hour - 3.5) / 2.5) ** 2))
+    noon = math.exp(-(((local_hour - 13.0) / 2.0) ** 2))
+    value = PRICE_BASE_EUR_KWH + PRICE_SWING_EUR_KWH * (
+        1.8 * evening - 0.6 * night - 0.8 * noon
+    )
+    return round(value, 5)
+
+
+def market_quarters(day) -> list[datetime]:
+    """UTC quarter starts of the market day ``day`` (92, 96 or 100)."""
+    following = day + timedelta(days=1)
+    # Subtract in UTC: two datetimes with the same tzinfo subtract in wall-clock
+    # time, which would hide the DST hour (92 or 100 quarters).
+    first = datetime(day.year, day.month, day.day, tzinfo=MARKET_TZ).astimezone(UTC)
+    end = datetime(
+        following.year, following.month, following.day, tzinfo=MARKET_TZ
+    ).astimezone(UTC)
+    count = round((end - first).total_seconds() / 900)
+    return [first + timedelta(minutes=15 * i) for i in range(count)]
+
+
+def price_store_document(entry_id: str, now: datetime) -> dict[str, Any]:
+    """The own price store with complete synthetic days for today and tomorrow.
+
+    Built for the wall-clock ``now`` (the LP plans from the current quarter), in
+    the ``.storage`` format ``ems_price_store.PriceStore`` reads.
+    """
+    today = now.astimezone(MARKET_TZ).date()
+    days = {}
+    for day in (today, today + timedelta(days=1)):
+        prices = {}
+        for start in market_quarters(day):
+            local = start.astimezone(MARKET_TZ)
+            prices[start.isoformat()] = synthetic_price(local.hour + local.minute / 60)
+        days[day.isoformat()] = {
+            "source": PRICE_SOURCE,
+            "fetched_at": now.astimezone(UTC).isoformat(),
+            "complete": True,
+            "reason": None,
+            "quarter_count": len(prices),
+            "prices": prices,
+        }
+    return {
+        "version": 1,
+        "minor_version": 1,
+        "key": f"{DOMAIN}.{entry_id}.prices",
+        "data": {"days": days},
+    }
+
+
 def entry_options(scenario: str) -> dict[str, Any]:
     """Synthetic entry options: ``blocked`` (tariffs unset) or ``confirmed``."""
     if scenario == "blocked":
-        return dict(fixture.BETA58_OPTIONS_FIXTURE)
+        return {**fixture.BETA58_OPTIONS_FIXTURE, **PLAN_OPTIONS}
     if scenario == "confirmed":
-        return {**fixture.BETA58_OPTIONS_FIXTURE, **CONFIRMED_TARIFF_OPTIONS}
+        return {
+            **fixture.BETA58_OPTIONS_FIXTURE,
+            **PLAN_OPTIONS,
+            **CONFIRMED_TARIFF_OPTIONS,
+        }
     raise ValueError(f"unknown scenario {scenario!r}")
 
 
@@ -119,6 +200,11 @@ def config_entries_store(
             data=dict(fixture.FRANK_DATA),
             unique_id=fixture.FRANK_UNIQUE_ID,
         ),
+        _entry(
+            merged["solcast_entry_id"],
+            SOLCAST_DOMAIN,
+            "Solcast stub (synthetic)",
+        ),
     ]
     return {
         "version": 1,
@@ -128,16 +214,24 @@ def config_entries_store(
     }
 
 
-def copy_integration(config_dir: Path) -> Path:
-    """Copy the working-tree integration into ``config_dir/custom_components``."""
-    target = config_dir / "custom_components" / DOMAIN
+def _copy_tree(source: Path, target: Path) -> Path:
     if target.exists():
         shutil.rmtree(target)
     target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(
-        INTEGRATION_SOURCE, target, ignore=shutil.ignore_patterns("__pycache__")
-    )
+    shutil.copytree(source, target, ignore=shutil.ignore_patterns("__pycache__"))
     return target
+
+
+def copy_integration(config_dir: Path) -> Path:
+    """Copy the working-tree integration into ``config_dir/custom_components``."""
+    return _copy_tree(INTEGRATION_SOURCE, config_dir / "custom_components" / DOMAIN)
+
+
+def copy_solcast_stub(config_dir: Path) -> Path:
+    """Copy the synthetic Solcast stub next to the integration (test config only)."""
+    return _copy_tree(
+        SOLCAST_STUB_SOURCE, config_dir / "custom_components" / SOLCAST_DOMAIN
+    )
 
 
 def seed_config_dir(config_dir: Path, port: int, scenario: str = "blocked") -> str:
@@ -149,9 +243,13 @@ def seed_config_dir(config_dir: Path, port: int, scenario: str = "blocked") -> s
     documents = {
         "core.config_entries": config_entries_store(entry_id, frank_id, scenario),
         **fixture.plant_documents(entry_id),
+        f"{DOMAIN}.{entry_id}.prices": price_store_document(
+            entry_id, datetime.now(UTC)
+        ),
     }
     for key, document in documents.items():
         (storage / key).write_text(json.dumps(document))
     copy_integration(config_dir)
+    copy_solcast_stub(config_dir)
     (config_dir / "configuration.yaml").write_text(configuration_yaml(port))
     return entry_id

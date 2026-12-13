@@ -37,6 +37,12 @@ def _patch_pipeline(monkeypatch, tmp_path, results, calls):
     monkeypatch.setattr(run.lovelace, "get_config", lambda ws: {"views": [{}]})
     monkeypatch.setattr(run.browser, "check_views", lambda *a, **k: results)
     monkeypatch.setattr(run.boot, "resolve_workdir", lambda w: tmp_path)
+    monkeypatch.setattr(
+        run.drive,
+        "drive",
+        lambda b, a, s: calls.append(("drive", s)) or {"reached": True},
+    )
+    monkeypatch.setattr(run.drive, "states", lambda *a: [])
 
 
 def _token_file(tmp_path: Path) -> Path:
@@ -200,3 +206,102 @@ def test_expectations_result_name_is_no_view_path() -> None:
     cfg = {"views": [{"path": "expectations"}, {"path": "plan"}]}
     assert browser.EXPECTATIONS_VIEW not in lv.view_paths(cfg)
     assert "/" not in browser.EXPECTATIONS_VIEW
+
+
+def test_each_scenario_is_driven_before_its_views(monkeypatch, tmp_path) -> None:
+    calls: list = []
+    clean = [browser.PageResult("0", "nl")]
+    _patch_pipeline(monkeypatch, tmp_path, clean, calls)
+    monkeypatch.setattr(
+        run.browser,
+        "check_views",
+        lambda *a, **k: calls.append(("check", k["scenario"])) or clean,
+    )
+    assert run.main(_args(tmp_path)) == 0
+    order = [c for c in calls if c[0] in ("drive", "check")]
+    assert order == [
+        ("drive", "blocked"),
+        ("check", "blocked"),
+        ("drive", "confirmed"),
+        ("check", "confirmed"),
+    ]
+
+
+def test_language_switch_waits_unless_a_broken_card_was_injected(
+    monkeypatch, tmp_path
+) -> None:
+    used: list = []
+    _patch_pipeline(monkeypatch, tmp_path, [browser.PageResult("0", "nl")], [])
+    monkeypatch.setattr(
+        run.browser, "check_views", lambda *a, **k: used.append(a[5]) or []
+    )
+    run.main(_args(tmp_path))
+    assert set(used) == {run.set_language_and_wait}
+    used.clear()
+    run.main(_args(tmp_path, "--inject-broken-card"))
+    assert set(used) == {run.lovelace.set_language}
+
+
+def _plan_view(language: str) -> dict:
+    from scripts.dashboard_e2e import expect
+
+    return {"views": [{"title": expect.view_title("view_plan", language)}]}
+
+
+def test_dashboard_in_language_reads_the_plan_view_title() -> None:
+    assert run.dashboard_in_language(_plan_view("nl"), "nl")
+    assert not run.dashboard_in_language(_plan_view("en"), "nl")
+    assert run.dashboard_in_language(_plan_view("en"), "en")
+    assert not run.dashboard_in_language({"views": []}, "en")
+
+
+def _fake_language_env(monkeypatch, configs: list[dict], calls: list):
+    class _WS:
+        def close(self):
+            pass
+
+    monkeypatch.setattr(
+        run.lovelace, "set_language", lambda b, a, lang: calls.append(lang)
+    )
+    monkeypatch.setattr(run.lovelace, "connect", lambda *a: _WS())
+    monkeypatch.setattr(run.lovelace, "get_config", lambda ws: configs.pop(0))
+
+
+def test_set_language_and_wait_returns_once_regenerated(monkeypatch) -> None:
+    calls: list = []
+    configs = [_plan_view("en"), _plan_view("en"), _plan_view("nl")]
+    _fake_language_env(monkeypatch, configs, calls)
+    slept: list = []
+    run.set_language_and_wait(
+        "http://h:1", "tok", "nl", sleep=slept.append, clock=lambda: 0.0
+    )
+    assert calls == ["nl"]
+    assert slept == [1.0, 1.0]
+    assert configs == []
+
+
+def test_set_language_and_wait_times_out(monkeypatch) -> None:
+    configs = [_plan_view("en")] * 5
+    _fake_language_env(monkeypatch, list(configs), [])
+    ticks = iter([0.0, 30.0, 61.0])
+    with pytest.raises(TimeoutError, match="nl"):
+        run.set_language_and_wait(
+            "http://h:1", "tok", "nl", sleep=lambda s: None, clock=lambda: next(ticks)
+        )
+
+
+def test_set_language_updates_core_language_before_the_user(monkeypatch) -> None:
+    sent: list = []
+
+    class _WS:
+        def command(self, message):
+            sent.append(message)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(lovelace, "connect", lambda *a: _WS())
+    lovelace.set_language("http://h:1", "tok", "nl")
+    assert sent[0] == {"type": "config/core/update", "language": "nl"}
+    assert sent[1]["type"] == "frontend/set_user_data"
+    assert sent[1]["value"]["language"] == "nl"

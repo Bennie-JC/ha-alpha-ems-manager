@@ -134,8 +134,11 @@ def inject_broken_card(base_url: str, access_token: str) -> None:
 
 
 def set_language(base_url: str, access_token: str, language: str) -> None:
+    """Set Home Assistant's own language (the dashboard titles follow it) and the
+    user's frontend language (the rest of the UI)."""
     ws = connect(base_url, access_token)
     try:
+        ws.command({"type": "config/core/update", "language": language})
         ws.command(
             {
                 "type": "frontend/set_user_data",

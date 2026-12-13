@@ -42,6 +42,44 @@ def state_problems(scenario: str, states: list[dict]) -> list[str]:
     return []
 
 
+def view_title(key: str, language: str) -> str:
+    """A dashboard title from the integration's own table."""
+    return _load_titles()[language][key]
+
+
+def explanation_entity(states: list[dict]) -> dict | None:
+    """The decision explanation sensor (the one carrying ``benefit_eur``)."""
+    for item in states:
+        if str(item.get("entity_id", "")).startswith("sensor.") and (
+            "benefit_eur" in (item.get("attributes") or {})
+        ):
+            return item
+    return None
+
+
+def benefit_eur(states: list[dict]) -> float | None:
+    """The explanation's euro benefit when it is a number, else ``None``."""
+    entity = explanation_entity(states)
+    value = None if entity is None else entity["attributes"].get("benefit_eur")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def plan_reached(scenario: str, states: list[dict]) -> bool:
+    """Whether HA reached the state the scenario asserts on.
+
+    ``blocked``: a sensor holds ``blocked_unconfirmed_tariffs`` (the live selector
+    chose the LP and refused it on unconfirmed tariffs). ``confirmed``: the
+    explanation carries a numeric euro benefit.
+    """
+    if scenario == "blocked":
+        return not state_problems(scenario, states)
+    if scenario == "confirmed":
+        return benefit_eur(states) is not None and not state_problems(scenario, states)
+    raise ValueError(f"unknown scenario {scenario!r}")
+
+
 def normalize(text: str) -> str:
     """Collapse whitespace, so a rendered paragraph matches its source sentence."""
     return re.sub(r"\s+", " ", text).strip()

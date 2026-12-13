@@ -22,6 +22,7 @@ from scripts.dashboard_e2e import (
     RELEASE_CHECK_HA_VERSION,
     boot,
     browser,
+    drive,
     expect,
     lovelace,
     token,
@@ -78,6 +79,41 @@ def stop_ha(pid: int, wait_s: float = 30.0) -> None:
             time.sleep(0.5)
 
 
+#: How long the regenerated dashboard may take after a language change.
+LANGUAGE_TIMEOUT_S = 60.0
+
+
+def dashboard_in_language(config: dict, language: str) -> bool:
+    """Whether the managed dashboard carries the plan view title of ``language``."""
+    wanted = expect.view_title("view_plan", language)
+    return any(view.get("title") == wanted for view in config.get("views", []))
+
+
+def set_language_and_wait(
+    base_url: str,
+    access: str,
+    language: str,
+    *,
+    timeout_s: float = LANGUAGE_TIMEOUT_S,
+    sleep=time.sleep,
+    clock=time.monotonic,
+) -> None:
+    """Switch HA's language, then wait until the dashboard was regenerated in it."""
+    lovelace.set_language(base_url, access, language)
+    deadline = clock() + timeout_s
+    while True:
+        ws = lovelace.connect(base_url, access)
+        try:
+            config = lovelace.get_config(ws)
+        finally:
+            ws.close()
+        if dashboard_in_language(config, language):
+            return
+        if clock() >= deadline:
+            raise TimeoutError(f"dashboard not regenerated in {language!r}")
+        sleep(1.0)
+
+
 def _check_text(scenario: str, states: list, language: str, text: str) -> list[str]:
     return expect.missing(scenario, language, text, states)
 
@@ -103,10 +139,16 @@ def run(args: argparse.Namespace) -> int:
                 views = lovelace.view_paths(lovelace.get_config(ws))
             finally:
                 ws.close()
-            states = token.api_get(base_url, access, "/api/states")
+            driven = drive.drive(base_url, access, scenario)
+            print(json.dumps({"scenario": scenario, "drive": driven}), file=sys.stderr)
+            states = drive.states(base_url, access)
             results += browser.check_views(
                 base_url, access, views, artifacts, lovelace.DASHBOARD_URL_PATH,
-                lovelace.set_language, scenario=scenario,
+                # An injected broken card makes the dashboard user-edited, so it
+                # never follows the language: do not wait for it then.
+                lovelace.set_language if args.inject_broken_card
+                else set_language_and_wait,
+                scenario=scenario,
                 check_text=functools.partial(_check_text, scenario, states),
             )  # fmt: skip
         except Exception as err:  # report, never hide
