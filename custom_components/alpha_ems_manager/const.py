@@ -750,15 +750,16 @@ DEFAULT_EV_POWER_MAX_W: Final = 11000.0
 MAX_EV_REQUIRED_ENERGY_KWH: Final = 200.0
 MAX_EV_POWER_W: Final = 22000.0
 
-#: Tariff options (economics page). ``tariff_rules_from`` is an ISO date, empty
-#: means off. Prices in EUR/kWh, excl. VAT; the refund is a flat amount per
+#: Tariff options (economics page). ``tariff_rules_from`` is an ISO date; empty
+#: means automatic (the statutory netting end), a date is an override. Prices
+#: in EUR/kWh, excl. VAT; the refund is a flat amount per
 #: exported kWh. Not stored until the user saves the page, so existing entries
 #: load unchanged and the entry version is not bumped.
 CONF_TARIFF_RULES_FROM: Final = "tariff_rules_from"
 CONF_ENERGY_TAX_EUR_KWH: Final = "energy_tax_eur_kwh"
 CONF_EXPORT_TAX_REFUND_EUR_KWH: Final = "export_tax_refund_eur_kwh"
 #: Optional export price floor (EUR/kWh; empty = off) and a per-kWh feed-in fee
-#: (default 0). Both are read only when ``tariff_rules_from`` is set.
+#: (default 0). Both follow the rules switch date (automatic or override).
 CONF_EXPORT_FLOOR_EUR_KWH: Final = "export_floor_eur_kwh"
 CONF_FEED_IN_FEE_EUR_KWH: Final = "feed_in_fee_eur_kwh"
 DEFAULT_EXPORT_FLOOR_EUR_KWH: Final = ""
