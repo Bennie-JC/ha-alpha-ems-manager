@@ -33,7 +33,19 @@ BUNDLED = (
 )
 
 
-def _registry(v2: bool = False, confirmed: bool = True):
+def _markup_component() -> dict:
+    """A confirmed mandatory import margin of 0.0 (keeps expected prices)."""
+    return {
+        "kind": "purchase_markup",
+        "value": 0.0,
+        "unit": "eur_per_kwh",
+        "incl_vat": False,
+        "condition": None,
+        "confirmed": True,
+    }
+
+
+def _registry(v2: bool = False, confirmed: bool = True, with_markup: bool = True):
     doc = json.loads(BUNDLED.read_text(encoding="utf-8"))
     base = next(
         p
@@ -43,6 +55,11 @@ def _registry(v2: bool = False, confirmed: bool = True):
     first = copy.deepcopy(base)
     first["valid_from"] = "2027-01-01"
     first["valid_to"] = "2027-06-01" if v2 else None
+    if with_markup and not any(
+        c["kind"] == "purchase_markup" for c in first["components"]
+    ):
+        # The mandatory import margin; 0.0 keeps the expected prices below.
+        first["components"].append(_markup_component())
     for comp in first["components"]:
         comp["confirmed"] = confirmed
     profiles = [first]
@@ -167,7 +184,7 @@ def test_unconfirmed_components_are_not_priced():
     profile = _registry(confirmed=False).profiles[0]
     terms = profile_terms_excl_vat(profile)
     assert dataclasses.replace(terms, unconfirmed=()) == ProfileTerms(
-        0.0, 0.0, 0.0, 0.0
+        None, 0.0, 0.0, 0.0, missing=("purchase_markup",)
     )
 
 
@@ -548,8 +565,9 @@ def test_unconfirmed_components_are_listed_by_kind_without_changing_prices():
     assert terms.unconfirmed
     assert list(terms.unconfirmed) == sorted(set(terms.unconfirmed))
     # prices stay numerically the same as before: skipped means 0.0 of the sum
+    assert terms.missing == ("purchase_markup",)
     assert (
-        terms.purchase_margin,
+        terms.purchase_margin or 0.0,
         terms.feed_in_compensation,
         terms.feed_in_fee_per_kwh,
         terms.feed_in_fee_fixed_month_eur,
@@ -739,6 +757,7 @@ def test_fraction_floor_reaches_the_live_export_price(at):
     prof = _profile_with(
         ("feed_in_markup", "fraction_of_supply_tariff", 0.5),
         ("feed_in_fee_per_kwh", "eur_per_kwh", 0.15),
+        ("purchase_markup", "eur_per_kwh", 0.0),
     )
     registry = _registry()
     registry = dataclasses.replace(registry, profiles=(prof,))
@@ -872,6 +891,16 @@ def test_zonneplan_live_path_gives_compensation_and_skips_fraction_bonus(day):
 # --- #1402: the plan window is priced per quarter -----------------------------
 
 
+def _both_years_confirmed() -> dict:
+    """User terms confirming the 2026 and the 2027 profile (one per valid_from)."""
+    return {
+        "confirmations": [
+            {"version": 1, "valid_from": start, "components": [], "conditions": []}
+            for start in ("2026-01-01", "2027-01-01")
+        ]
+    }
+
+
 def _two_year_registry(with_2027: bool = True):
     doc = json.loads(BUNDLED.read_text(encoding="utf-8"))
     base = next(
@@ -880,7 +909,7 @@ def _two_year_registry(with_2027: bool = True):
         if p["supplier_id"] == "zonneplan" and p["valid_to"] is None
     )
     profiles = []
-    # Both periods share version 1, so one confirmation covers the two years.
+    # Both periods share version 1; a confirmation is bound to its valid_from.
     for start, end, markup in (
         ("2026-01-01", "2027-01-01", 0.03),
         ("2027-01-01", None, 0.05),
@@ -893,6 +922,7 @@ def _two_year_registry(with_2027: bool = True):
             c for c in prof["components"] if c["kind"] == "feed_in_markup"
         ]
         prof["components"][0].update(value=markup, incl_vat=False)
+        prof["components"].append(_markup_component())
         profiles.append(prof)
     doc["profiles"] = profiles
     return load_registry(doc)
@@ -918,7 +948,7 @@ def _price_window(cfg):
 
 def test_runner_prices_each_quarter_with_the_profile_of_its_date(at):
     at(date(2026, 12, 31), _two_year_registry())
-    cfg = _cfg(tariff_rules_from="2026-01-01")
+    cfg = _cfg(tariff_rules_from="2026-01-01", user_terms=_both_years_confirmed())
     _, exports = _price_window(cfg)
     assert exports[:2] == [pytest.approx(0.13)] * 2
     assert exports[2:] == [pytest.approx(0.15)] * 2
@@ -933,7 +963,7 @@ def test_runner_prices_each_quarter_with_the_profile_of_its_date(at):
 
 def test_runner_never_prices_missing_2027_quarters_with_2026_terms(at):
     at(date(2026, 12, 31), _two_year_registry(with_2027=False))
-    cfg = _cfg(tariff_rules_from="2026-01-01")
+    cfg = _cfg(tariff_rules_from="2026-01-01", user_terms=_both_years_confirmed())
     _, exports = _price_window(cfg)
     assert exports[:2] == [pytest.approx(0.13)] * 2
     assert exports[2:] == [pytest.approx(0.1182)] * 2  # plain path default
@@ -957,3 +987,36 @@ def test_runner_single_profile_window_is_unchanged(at):
     )
     assert imp == [pytest.approx((0.10 + 0.0 + 0.1) * 1.21)]
     assert exp == [pytest.approx(0.12)]
+
+
+def test_profile_without_purchase_markup_reports_it_missing_not_zero():
+    profile = _registry(with_markup=False).profiles[0]
+    terms = profile_terms_excl_vat(profile)
+    assert terms.missing == ("purchase_markup",)
+    assert terms.purchase_margin is None
+    assert not terms.complete
+    assert (
+        registry_notice.missing_component_reason(terms)
+        == "missing_component:purchase_markup"
+    )
+
+
+def test_unconfirmed_purchase_markup_is_missing_too():
+    profile = _registry(confirmed=False).profiles[0]
+    terms = profile_terms_excl_vat(profile)
+    assert terms.missing == ("purchase_markup",)
+    assert terms.purchase_margin is None
+
+
+def test_complete_profile_has_no_missing_kind():
+    terms = profile_terms_excl_vat(_registry().profiles[0])
+    assert terms.missing == ()
+    assert terms.purchase_margin == 0.0
+    assert terms.complete
+
+
+def test_runner_gives_no_terms_and_blocks_the_date_for_a_missing_component(at):
+    at(date(2027, 2, 1), _registry(with_markup=False))
+    opts = ems_runner._tariff_options(_cfg())
+    assert opts.profile_terms == ()
+    assert opts.unresolved_profile_dates == (date(2027, 2, 1),)

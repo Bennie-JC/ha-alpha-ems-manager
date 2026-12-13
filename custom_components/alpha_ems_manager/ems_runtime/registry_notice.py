@@ -154,8 +154,8 @@ class ProfileTerms:
     is a fixed monthly amount and is never part of a per-kWh price.
     """
 
-    purchase_margin: float = 0.0
-    feed_in_compensation: float = 0.0
+    purchase_margin: float | None = 0.0
+    feed_in_compensation: float | None = 0.0
     feed_in_fee_per_kwh: float = 0.0
     feed_in_fee_fixed_month_eur: float = 0.0
     #: Statutory export floor as a share of the market price (largest confirmed
@@ -165,6 +165,25 @@ class ProfileTerms:
     # Kinds of the components skipped because they are unconfirmed. They add
     # nothing to the values above (no amount is invented); this makes the skip
     # visible.
+    #: Mandatory kinds that are absent or unconfirmed. The matching value above
+    #: is ``None`` (unknown), never 0.0; a caller must not price with such terms.
+    missing: tuple[str, ...] = ()
+
+    @property
+    def complete(self) -> bool:
+        """True when every mandatory kind is present and confirmed."""
+        return not self.missing
+
+
+#: Kinds a profile cannot be priced without: the supplier margin on imports.
+#: Other kinds are optional (a supplier may charge no feed-in fee).
+MANDATORY_KINDS: tuple[str, ...] = ("purchase_markup",)
+
+
+def missing_mandatory_kinds(profile: Profile) -> tuple[str, ...]:
+    """Mandatory kinds of ``profile`` that are absent or unconfirmed (sorted)."""
+    confirmed = {c.kind for c in profile.components if c.confirmed}
+    return tuple(sorted(k for k in MANDATORY_KINDS if k not in confirmed))
 
 
 def profile_terms_excl_vat(profile: Profile) -> ProfileTerms:
@@ -175,6 +194,9 @@ def profile_terms_excl_vat(profile: Profile) -> ProfileTerms:
     ``incl_vat`` says. ``simulator._incl`` (comparison path) does add VAT to a
     feed-in value stored excl. VAT; that difference is known and left as is.
     Bonus gating happens in ``terms.resolve``; only confirmed components count.
+    A mandatory kind that is absent or unconfirmed is listed in ``missing`` and
+    its value is ``None``: an unknown price is never 0 (reason
+    ``missing_component:<kind>``).
     """
     vat = TariffRules(energy_tax=0.0).vat
     margin = compensation = fee = fixed = 0.0
@@ -191,14 +213,21 @@ def profile_terms_excl_vat(profile: Profile) -> ProfileTerms:
             fee += comp.value
         elif comp.kind == "feed_in_fee_fixed_month":
             fixed += comp.value
+    missing = missing_mandatory_kinds(profile)
     return ProfileTerms(
-        margin,
-        compensation,
+        None if "purchase_markup" in missing else margin,
+        None if "feed_in_markup" in missing else compensation,
         fee,
         fixed,
         markup_fraction(profile),
         unconfirmed_kinds(profile),
+        missing,
     )
+
+
+def missing_component_reason(terms: ProfileTerms) -> str | None:
+    """``missing_component:<kind>`` for the first missing kind, else ``None``."""
+    return f"missing_component:{terms.missing[0]}" if terms.missing else None
 
 
 def _state_invalid(state: RegistryState) -> bool:

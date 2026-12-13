@@ -359,6 +359,7 @@ def test_tariff_options_empty_date_applies_the_supplier_profile(monkeypatch):
         feed_in_fee_per_kwh=0.003,
         feed_in_fee_fixed_month_eur=1.5,
         feed_in_floor_fraction=0.4,
+        missing=(),
     )
     profile = SimpleNamespace(valid_from=date(2026, 1, 1))
     monkeypatch.setattr(
