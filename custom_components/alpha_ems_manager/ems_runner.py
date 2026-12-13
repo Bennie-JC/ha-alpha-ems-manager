@@ -158,7 +158,7 @@ from .ems.planner.fallback import (
 )
 from .ems.planner.loop import PlannerLoop, PlannerOutcome
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
-from .ems.tariffs.assessment import assess_tariffs
+from .ems.tariffs.assessment import TariffAssessment, assess_tariffs
 from .ems.tariffs.from_options import (
     TARIFF_RULES_WARN_FROM,
     TariffOptions,
@@ -1826,6 +1826,9 @@ class NetReturnAccumulator:
         )
 
 
+#: Decision reason of a selector refusal on unconfirmed tariffs.
+BLOCKED_UNCONFIRMED_TARIFFS = "blocked_unconfirmed_tariffs"
+
 #: Internal selector / runner reasons -> published ``NG_FALLBACK_REASON_OPTIONS``.
 _FALLBACK_REASON_MAP = {
     "steering_own": "steering_own",
@@ -2047,6 +2050,9 @@ class ShadowRunner:
     price_fill: dict[str, Any] | None = None
     #: Input ages and modelled quarters of the last run, read by ``LiveSelector``.
     input_guard: InputGuard | None = None
+    #: Tariff assessment of the last run (read from the snapshot, never
+    #: recomputed); ``None`` until a run happened, which the selector refuses.
+    tariff_assessment: TariffAssessment | None = None
     #: Where the shadow count of non-steerable quarters is read from (the live
     #: selector); ``None`` leaves it out of the diagnostics.
     non_steerable_source: Any = None
@@ -2132,6 +2138,16 @@ class ShadowRunner:
             "source": PRICE_SOURCE_LOCAL if filled else PRICE_SOURCE_SUPPLIER,
         }
         self.input_guard = input_guard(snapshot)
+        self.tariff_assessment = TariffAssessment(
+            getattr(snapshot, "tariffs_confirmed", False),
+            tuple(getattr(snapshot, "tariff_reasons", ())),
+        )
+        from .ems_runtime.tariff_notice import sync_tariff_issue
+
+        try:
+            sync_tariff_issue(coordinator, self.tariff_assessment)
+        except Exception:  # a notice must never stop the planning run
+            _LOGGER.debug("tariff notice failed", exc_info=True)
         result = build_problem_inputs(snapshot)
         self.last_reason = result.reason
         if result.reason != OK or result.inputs is None:
@@ -3109,6 +3125,10 @@ class LiveSelector:
         #: Read-only for the publish site: True while the chosen strategy is
         #: ``alphaess_own``, when no new plan or target may be admitted.
         self.own_mode_active: bool = False
+        #: Set while the last ``select`` refused on unconfirmed tariffs, with the
+        #: names (reason codes, no amounts) of the missing items.
+        self.blocked_reason: str | None = None
+        self.blocked_missing: tuple[str, ...] = ()
         #: Charge rows of the last ``select`` left out of the steered target
         #: because their quarter is priced by the local forecast.
         self.skipped_modelled_quarters: int = 0
@@ -3224,6 +3244,7 @@ class LiveSelector:
         revision: Any = None,
         allow_grid_charging: bool = True,
         guard: InputGuard | None = None,
+        tariffs: TariffAssessment | None = None,
     ) -> tuple[dict[str, Any], ...]:
         """Run ``_select`` and log one INFO line when the chosen source changed."""
         try:
@@ -3236,6 +3257,7 @@ class LiveSelector:
                 revision,
                 allow_grid_charging,
                 guard,
+                tariffs,
             )
         finally:
             self._log_source_change()
@@ -3266,12 +3288,17 @@ class LiveSelector:
         revision: Any = None,
         allow_grid_charging: bool = True,
         guard: InputGuard | None = None,
+        tariffs: TariffAssessment | None = None,
     ) -> tuple[dict[str, Any], ...]:
         """Return the targets to publish; none, in own mode, on any doubt.
 
-        When the LP cannot steer, the native AlphaESS mode runs.
+        When the LP cannot steer, the native AlphaESS mode runs. ``tariffs`` is
+        the runner's stored assessment, never recomputed here; ``None`` (no
+        assessment yet) counts as unconfirmed and refuses every target.
         """
         self.source, self.reason, self.chosen = SOURCE_OWN, None, SOURCE_OWN
+        self.blocked_reason = None
+        self.blocked_missing = ()
         self.own_mode_active = False
         self.skipped_modelled_quarters = 0
         self.commanded_battery_kw = None
@@ -3296,6 +3323,14 @@ class LiveSelector:
             stale = stale_input_reason(guard, now)
             if stale is not None:
                 self._own_mode(stale)
+                return ()
+            if tariffs is None or not tariffs.confirmed:
+                # Second, independent safeguard next to the LP block: never
+                # publish a grid-charge or export target on unconfirmed tariffs,
+                # whatever the plan holds. Checked before any row is built.
+                self.blocked_reason = BLOCKED_UNCONFIRMED_TARIFFS
+                self.blocked_missing = () if tariffs is None else tariffs.reasons
+                self._own_mode(BLOCKED_UNCONFIRMED_TARIFFS)
                 return ()
             simultaneous = simultaneous_battery_reason(outcome.plan)
             if simultaneous is not None:

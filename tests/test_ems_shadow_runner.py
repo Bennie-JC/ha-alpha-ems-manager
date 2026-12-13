@@ -26,6 +26,9 @@ from custom_components.alpha_ems_manager.price_forecast import (
 )
 from custom_components.alpha_ems_manager.pv_forecast import PvForecast
 from custom_components.alpha_ems_manager.storage import interval_start_utc
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("confirmed_tariffs")
 
 TZ = ZoneInfo("Europe/Amsterdam")
 TODAY = date(2027, 1, 5)

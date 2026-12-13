@@ -15,6 +15,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_DURATION,
     DISPATCH_ENABLE,
 )
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .forecast_helpers import NORMAL, frozen, local
 from .test_beta24_live_charge import (
@@ -24,6 +25,8 @@ from .test_beta24_live_charge import (
     owned_live_charge,
     progress_of,
 )
+
+pytestmark = pytest.mark.usefixtures("confirmed_tariffs")
 
 FAMILIES = (
     ("family_a", "input_boolean.test_family_a"),

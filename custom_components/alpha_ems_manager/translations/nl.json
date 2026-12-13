@@ -767,7 +767,8 @@
           "curtail_negative_price": "Zonnestroom begrenzen: de terugleverprijs is negatief",
           "curtail_export_limit": "Zonnestroom begrenzen: de terugleverlimiet is bereikt",
           "curtail_no_room": "Zonnestroom begrenzen: geen plek voor de energie",
-          "limited_by_soc_bound": "Beperkt door de laadgrenzen van de batterij"
+          "limited_by_soc_bound": "Beperkt door de laadgrenzen van de batterij",
+          "blocked_unconfirmed_tariffs": "Geen handel: de tarieven zijn niet bevestigd"
         }
       },
       "control_state": {
@@ -1026,6 +1027,10 @@
     "health_check_failed": {
       "title": "Een gezondheidscontrole kon niet draaien",
       "description": "Een van de gezondheidscontroles kon niet draaien. Laad Alpha EMS Manager opnieuw via Instellingen > Apparaten en diensten; komt het terug, werk de integratie dan bij."
+    },
+    "tariffs_unconfirmed": {
+      "title": "Tarieven zijn niet bevestigd: geen netshandel",
+      "description": "Alpha EMS kan deze tariefonderdelen niet bevestigen: {missing}. Tot ze bevestigd zijn blijft de batterij in eigen verbruik en wordt er niet van het net geladen of teruggeleverd, noch gepland noch uitgevoerd. Dit geldt ook kort na een herstart, tot de eerste planningsronde. Open Alpha EMS Manager, kies Configureren, ga naar de economiepagina en vul de onderdelen aan. Deze melding verdwijnt zodra de tarieven bevestigd zijn."
     }
   },
   "services": {

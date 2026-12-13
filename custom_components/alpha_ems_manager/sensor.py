@@ -286,7 +286,16 @@ def _ng_enum(
     return value
 
 
+def _blocked_reason(coordinator: AlphaEmsCoordinator) -> str | None:
+    """The selector's refusal reason of the last cycle, if it is a known key."""
+    reason = getattr(getattr(coordinator, "ems_live", None), "blocked_reason", None)
+    return reason if reason in REASON_KEYS else None
+
+
 def _ng_reason_value(coordinator: AlphaEmsCoordinator) -> str | None:
+    blocked = _blocked_reason(coordinator)
+    if blocked is not None:
+        return blocked
     snapshot = _insight(coordinator)
     reason = None if snapshot is None else snapshot.next_action_reason
     key = None if reason is None else reason.reason_key
@@ -294,6 +303,9 @@ def _ng_reason_value(coordinator: AlphaEmsCoordinator) -> str | None:
 
 
 def _ng_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    if _blocked_reason(coordinator) is not None:
+        live = coordinator.ems_live
+        return {"binding": [], "missing": list(live.blocked_missing)}
     snapshot = _insight(coordinator)
     reason = None if snapshot is None else snapshot.next_action_reason
     if reason is None:
