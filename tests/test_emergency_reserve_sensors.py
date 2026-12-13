@@ -207,6 +207,7 @@ def test_translations_cover_the_attribute_sensors() -> None:
 async def _added(options: dict) -> list:
     coordinator = SimpleNamespace(
         emergency_reserve=None,
+        ev_configured=False,
         last_update_success=True,
         entry=SimpleNamespace(entry_id="e1", title="t", data={}, options=options),
     )
@@ -222,8 +223,14 @@ def test_entities_exist_only_when_enabled() -> None:
     off = asyncio.run(_added({}))
     off_explicit = asyncio.run(_added({CONF_EMERGENCY_RESERVE_ENABLED: False}))
     on = asyncio.run(_added({CONF_EMERGENCY_RESERVE_ENABLED: True}))
-    # The setup always adds the forecast error trend sensors next to SENSORS.
-    base = len(SENSORS) + len(sensor_module.FORECAST_ERROR_TREND_SENSORS)
+    # The setup always adds the forecast error trend sensors and the always-on
+    # expectation sensors next to SENSORS (no expectation option is set here).
+    base = (
+        len(SENSORS)
+        + len(sensor_module.FORECAST_ERROR_TREND_SENSORS)
+        + len(sensor_module.EXPECTATION_SENSORS)
+        + len(sensor_module.EXPECTATION_TOTAL_SENSORS)
+    )
     assert len(off) == base == len(off_explicit)
     assert len(on) == base + 9
     assert {e.entity_description.key for e in on} - {
