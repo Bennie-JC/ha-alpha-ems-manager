@@ -10,6 +10,69 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > Note: installation figures in the entries below (battery size, floor, power, derived
 > energies) are neutral example values, recomputed where the arithmetic still applies.
 
+## [1.0.0-beta.62] - 2026-12-13
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.62.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.62.md).
+
+A guided setup wizard, automatic installation discovery, installation health checks,
+supplier and tariff confirmation, a managed dashboard and an automatic config-entry
+migration. Shadow mode stays the default and automatic emergency-power control stays off.
+
+### Setup and discovery
+
+- Discovery from the Home Assistant registries (grid meter, house load, PV, battery,
+  inverter, EV and charger, UPS, network equipment, price sources) with sign and unit
+  detection from short history and a redacted profile export in diagnostics.
+- Setup wizard with a detected-installation step, a missing-data step, a safety-critical
+  confirmation step and a supplier/contract and personal preferences step. The classic
+  setup steps and aliases are removed.
+- Managed dashboard (`auto_dashboard`, on by default, url path `alpha-ems`) generated
+  from the entity registry, with an end-to-end check for zero error cards.
+
+### Tariffs and prices
+
+- **Price fix.** Trading and steering are blocked while the tariffs or the supplier profile
+  are unconfirmed (LP-builder block plus a second check in the runner); a repair notice asks
+  you to confirm them. The statutory export floor is kept in the live price.
+- An empty tariff rules date now means automatic rules (netting until 2027-01-01, then the
+  post-netting rules); the date field is removed from the form and a stored date stays an
+  override. Rule status model (confirmed / announced / missing) and a per-field status in
+  diagnostics, including 2027.
+- Supplier catalogue with confirmed public terms, per-component confirmation or entry of an
+  amount, a price provider with per-source health and fallback history, and a repair
+  notice when all price sources are down.
+
+### Planner and battery
+
+- Battery throughput cost default changes from 0.0 to 0.005 EUR/kWh; the old value is kept
+  in the migration backup.
+- One reserve model (dynamic, emergency and outage hours without overlap), a learned
+  emergency reserve, split charge/discharge efficiency with a confidence value, and a
+  forecast-error guard that releases the battery in charge rows.
+
+### Sensors
+
+- New: `decision_explanation`, `system_status`, `battery_efficiency`, with unavailable-reason
+  codes and translated names, HA currency and display precision. The household total
+  includes EV.
+- Retired sensors are removed from the entity registry at setup (history kept).
+
+### Health
+
+- Health check engine and repair layer: sensors available, units and signs, energy
+  balance, solver and writer conflicts, mapped to repair issues with NL/EN text.
+
+### Migration
+
+- Config entry minor version 2.5 to 2.7: a `migration_backup` marker, an old-to-new key
+  mapping, and the retired options `ev_label` and `boiler_control_confirmed` moved into
+  `_retired_options`. Data, unique ids and learned stores are untouched.
+
+### Tests and CI
+
+- Install-type test matrix with per-case assertions, an end-to-end proof from discovery
+  to dashboard, and a dashboard e2e workflow behind the heavy label.
+
 ## [1.0.0-beta.61] - 2026-12-13
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.61.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.61.md).
