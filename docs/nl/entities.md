@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **48 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 51 (plus maximaal drie optionele verwachtingssensoren en de COP-prognosefoutentrend-sensor, alleen met airco-planning).
+**In één zin:** Alpha EMS maakt **49 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 52 (plus maximaal drie optionele verwachtingssensoren en de COP-prognosefoutentrend-sensor, alleen met airco-planning).
 
-<!-- entity-count: 51 -->
+<!-- entity-count: 52 -->
 
 ## Waarom dit belangrijk is
 
@@ -514,6 +514,7 @@ nooit `0`.
 | Plan net cost | `sensor.alpha_ems_plan_net_cost` | EUR | prognose over een schuivende horizon, geen state class |
 | Solve time | `sensor.alpha_ems_solve_time` | ms | meting |
 | Active strategy | `sensor.alpha_ems_active_strategy` | — | `lp`, `native`, `off` (`dp` is een verouderde waarde die verdwijnt) |
+| System status | `sensor.alpha_ems_system_status` | — | `ok`, `warning`, `problem`: het slechtste resultaat van de installatiecontroles; attributen bevatten de aantallen en de mislukte controle-id's |
 | Fallback reason | `sensor.alpha_ems_fallback_reason` | — | `unknown` als er geen terugval is |
 | Net return today | `sensor.alpha_ems_net_return_today` | EUR | totaal, reset om lokale middernacht |
 | Net return this month | `sensor.alpha_ems_net_return_this_month` | EUR | totaal, reset op de eerste van de maand om lokale middernacht |

@@ -80,6 +80,8 @@ async def test_diagnostics_report_every_documented_section(
         "ems_forecast_error_trend",
         # Outage shadow validation export (#939): counts and categories only.
         "outage",
+        # Installation health checks: status, counts and failing check ids.
+        "health",
     }
 
 

@@ -346,14 +346,15 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
     # sensors (#1017), 49 -> 55 with six more (#1018; both in
     # ``EXPECTATION_ENTITIES``), 55 -> 53 with the two retired forecast-quality
     # sensors (#1019), 53 -> 51 with the retired throughput-today sensor and the
-    # COP trend sensor, which needs airco planning (#1179).
+    # COP trend sensor, which needs airco planning (#1179), 51 -> 52 with the
+    # system status sensor (#1095).
     assert len(created) == (
         len(CONTRACT)
         + len(INSIGHT_ENTITIES)
         + len(TREND_ENTITIES)
         + len(EXPECTATION_ENTITIES)
     )
-    assert len(created) == 51
+    assert len(created) == 52
 
 
 def test_trend_sensors_registry_metadata(hass: HomeAssistant) -> None:
@@ -758,6 +759,13 @@ NG_CONTRACT: dict[str, dict[str, object]] = {
         "device_class": None,
         "state_class": "measurement",
     },
+    "system_status": {
+        "entity_id": "sensor.alpha_ems_system_status",
+        "unit": None,
+        "device_class": "enum",
+        "state_class": None,
+        "entity_category": "diagnostic",
+    },
     "ng_active_strategy": {
         "entity_id": "sensor.alpha_ems_active_strategy",
         "unit": None,
@@ -799,7 +807,7 @@ NG_CONTRACT: dict[str, dict[str, object]] = {
 
 def test_ng_contract_covers_exactly_the_insight_sensors() -> None:
     """The table below pins all eleven ``ng_*`` sensors and no other."""
-    assert len(NG_CONTRACT) == 11
+    assert len(NG_CONTRACT) == 12
     assert {row["entity_id"] for row in NG_CONTRACT.values()} == INSIGHT_ENTITIES
 
 

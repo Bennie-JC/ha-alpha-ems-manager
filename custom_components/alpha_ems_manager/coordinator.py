@@ -516,6 +516,7 @@ from .ems_runtime import (
 from .ems_runtime import (
     quality as insight_quality,
 )
+from .ems_runtime.health_collect import run_health
 from .ems_runtime.load_models import teach_load_models
 from .ems_runtime.prices import update_price_history
 from .ems_runtime.roles import (
@@ -1969,6 +1970,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             net_today_eur=None,
             net_month_eur=None,
         )
+        #: Last health-check results; ``None`` until the first run.
+        self.health_results: tuple[Any, ...] | None = None
         #: Learned EMS-NG state and its store; both are assigned at setup.
         self.ems_store: EmsLearnedStore | None = None
         self.ev_write_store: EvWriteStore | None = None
@@ -8050,6 +8053,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             observed_indoor_c(self, options),
             None if airco_w is None else airco_w / 1000,
         )
+        if dt_util.as_local(now).minute == 0:
+            run_health(self)  # hourly; never raises
         self.hass.async_create_task(self.async_request_refresh())
 
     @callback
