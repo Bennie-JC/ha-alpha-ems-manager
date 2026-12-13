@@ -178,6 +178,7 @@ def test_only_the_adapter_solcast_and_easee_call_services():
         "alphaess_adapter.py",
         "solcast_source.py",
         "easee_write.py",
+        "ev_adapter.py",
         "boiler_write.py",
         "airco_write.py",
         "outage_write.py",

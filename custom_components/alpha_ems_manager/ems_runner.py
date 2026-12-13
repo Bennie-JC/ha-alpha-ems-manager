@@ -75,7 +75,9 @@ from .ems.emergency_reserve.runtime import (
     EmergencyReserveRuntime,
     physical_floor_percent,
 )
-from .ems.ev.const import HEALTH_OK
+from .ems.ev.capabilities import choose_control
+from .ems.ev.conflict import detect_conflict
+from .ems.ev.const import CONTROL_NONE, HEALTH_OK
 from .ems.ev.health import assess_reading
 from .ems.ev.plan_view import EvPlanView, build_view, decision_reason
 from .ems.execution.airco import (
@@ -182,6 +184,7 @@ from .ems_history import (
     role_quarter_means,
 )
 from .ems_plan_view import LpPlanView, build_plan_view
+from .ev_adapter import EvAdapterState, async_write_ev, ev_capabilities
 from .storage import interval_start_utc
 from .storage_reader import learned_days
 from .weather_select import learned_sigma_table, select_inputs
@@ -549,6 +552,9 @@ class EvShadow:
     plan_reason: str | None = None
     #: Where the energy need came from (``soc``, ``manual_kwh`` ...) or ``None``.
     need_source: str | None = None
+    #: Conflict with the car's own schedule (``ems.ev.conflict``); a conflict is
+    #: reported here and blocks the write.
+    conflict: str | None = None
 
     def diagnostics(self) -> dict[str, Any]:
         return {
@@ -560,6 +566,7 @@ class EvShadow:
             "cycles": self.cycles,
             "plan_reason": self.plan_reason,
             "need_source": self.need_source,
+            "conflict": self.conflict,
         }
 
 
@@ -1942,6 +1949,7 @@ class ShadowRunner:
     ev_charger: Any = None
     #: Last-written charger limit and the result of the last write attempt.
     ev_write: EvWriteState = field(default_factory=EvWriteState)
+    ev_adapter: EvAdapterState = field(default_factory=EvAdapterState)
     ev_plan_start: datetime | None = None
     #: Last-written boiler setpoint, the yield window (memory only) and intent.
     boiler_write: BoilerWriteState = field(default_factory=BoilerWriteState)
@@ -2297,6 +2305,13 @@ class ShadowRunner:
         owner_state = getattr(
             getattr(coordinator, "battery_owner", None), "state", None
         )
+        options = ev_options(coordinator)
+        caps = ev_capabilities(options)
+        if choose_control(caps) != CONTROL_NONE:
+            await self._write_ev_generic(
+                coordinator, shadow, options, caps, owner_state
+            )
+            return
         try:
             await async_write_ev_limit(
                 coordinator.hass,
@@ -2313,6 +2328,44 @@ class ShadowRunner:
             _LOGGER.debug("EV write failed", exc_info=True)
         if before != (self.ev_write.last_written, self.ev_write.written_at):
             await self._persist_ev_write(coordinator)
+
+    async def _write_ev_generic(
+        self,
+        coordinator: Any,
+        shadow: EvShadow,
+        options: dict[str, Any],
+        caps: Any,
+        owner_state: Any,
+    ) -> None:
+        """Pass the intent to the generic entity-based adapter; never raises."""
+        now = datetime.now(UTC)
+        state = self.ev_adapter
+        try:
+            power_kw, _ = _read_entity(
+                coordinator.hass, options, "ev_power_entity", "power", now
+            )
+            conflict = detect_conflict(
+                shadow.planned_kw,
+                None,
+                power_kw,
+                state.own_last_write(),
+                now,
+            )
+            self.ev_shadow = shadow = replace(shadow, conflict=conflict)
+            await async_write_ev(
+                coordinator.hass,
+                caps,
+                shadow.intent,
+                state,
+                options=options,
+                control_mode=coordinator.control_mode,
+                now=now,
+                context_registry=coordinator.own_contexts,
+                owner_state=owner_state if isinstance(owner_state, str) else None,
+                conflict=conflict,
+            )
+        except Exception:
+            _LOGGER.debug("EV write failed", exc_info=True)
 
     def _boiler_intent_for(
         self, now: datetime, outcome: Any, inputs: Any

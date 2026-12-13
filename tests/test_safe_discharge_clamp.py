@@ -1192,6 +1192,7 @@ def test_the_service_caller_set_did_not_grow() -> None:
         "alphaess_adapter",
         "solcast_source",
         "easee_write",
+        "ev_adapter",
         "boiler_write",
         "airco_write",
         "outage_write",

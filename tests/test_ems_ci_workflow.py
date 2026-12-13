@@ -791,8 +791,15 @@ def test_stubbed_write_services_match_the_write_sites_in_the_code():
 
 
 def test_no_other_module_calls_a_service_than_the_stubbed_writes_and_the_reads():
-    write_files = {"easee_write", "airco_write", "boiler_write", "alphaess_adapter"}
-    read_files = {"weather_source", "solcast_source"}
+    write_files = {
+        "easee_write",
+        "ev_adapter",
+        "outage_write",
+        "airco_write",
+        "boiler_write",
+        "alphaess_adapter",
+    }
+    read_files = {"weather_source", "solcast_source", "calendar"}
     found = {
         path.stem
         for path in PACKAGE.rglob("*.py")
