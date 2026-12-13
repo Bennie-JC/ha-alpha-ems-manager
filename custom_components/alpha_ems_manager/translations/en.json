@@ -2,7 +2,17 @@
   "title": "Alpha EMS Manager",
   "config": {
     "step": {
-      "user": {
+      "welcome": {
+        "title": "Welcome to Alpha EMS Manager",
+        "description": "Alpha EMS Manager sets itself up from what it finds in your installation. Choose classic setup only if you want to select every entity yourself.",
+        "data": {
+          "classic_setup": "Use classic setup"
+        },
+        "data_description": {
+          "classic_setup": "Walk through the manual steps instead of the guided flow."
+        }
+      },
+      "identity": {
         "title": "Alpha EMS Manager",
         "description": "Alpha EMS Manager learns how much electricity your household actually uses. It reads entities that other integrations already provide and never contacts an external service itself.",
         "data": {
@@ -81,6 +91,10 @@
           "frank_entry_id": "Optional fallback. Selecting the integration instead of individual entities means renaming an entity later will not break anything.",
           "solcast_entry_id": "Only required because you enabled the PV forecast."
         }
+      },
+      "summary": {
+        "title": "Summary",
+        "description": "Detected categories: {detected}. Submit to create the entry."
       }
     },
     "error": {
