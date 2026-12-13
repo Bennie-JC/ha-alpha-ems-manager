@@ -266,6 +266,25 @@ niet van een afspraak afhankelijk.
 
 ---
 
+## Eén grootboek achter de financiële sensoren
+
+Met LP-sturing lezen de drie financiële sensoren hetzelfde grootboek, de afgesloten
+LP-dagen (`realized_eur`: importbesparing + exportopbrengst − slijtage, zonder
+SoC-herwaardering):
+
+| Sensor | Toont | Periode |
+|---|---|---|
+| `sensor.alpha_ems_economic_value` | Gerealiseerde nettowaarde: de som van de afgesloten dagen | Vanaf de boekhoudstart (aankoopdatum, of alle historie) |
+| `sensor.alpha_ems_battery_return` | Dezelfde som als percentage van de netto-investering | Dezelfde periode |
+| Netto rendement vandaag / deze maand (`ng_net_return_*`) | Dezelfde cijfers voor de huidige dag of maand, ook met de lopende dag | Vandaag / deze maand |
+
+`economic_value` gedeeld door de netto-investering is dus `battery_return`. Is er nog geen
+dag afgesloten, dan is `economic_value` `unknown` met `unavailable_reason`
+`no_finalised_days` (of `no_finalised_days_in_accounting_period`). Buiten LP-sturing is de
+status `unknown`: de oude planverwachting bestaat niet meer.
+
+---
+
 ## Terugverdientijd: Battery Return
 
 `sensor.alpha_ems_battery_return` beantwoordt de andere geldvraag: **hoeveel van mijn

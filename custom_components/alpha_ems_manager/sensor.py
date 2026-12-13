@@ -2037,6 +2037,8 @@ _ECONOMIC_VALUE_FLAT = (
     "horizon_intervals",
     "actionable_intervals",
     "tomorrow_prices_known",
+    "lp_sealed_days",
+    "sealed_through",
     "unavailable_reason",
 )
 
@@ -2051,7 +2053,16 @@ def _economic_value_payload(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
 
 
 def _economic_value_value(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Return the expected advantage of the plan over doing nothing, in EUR.
+    """Return the realised net value of the LP ledger, in EUR (#1135).
+
+    Under LP steering this is the sum of the sealed days' ``realized_eur`` from
+    the accounting start on -- the numerator ``battery_roi`` divides by the net
+    investment -- and ``None`` with ``unavailable_reason`` while no day is sealed.
+    The plan-based advantage described below no longer exists (no DP outcome is
+    computed), so the state is ``None`` outside LP steering.
+
+    Historical note on the old plan-based state: it was the expected advantage of
+    the plan over doing nothing, in EUR.
 
     **``None`` and ``0.00`` are different answers here.** ``None`` means no valid
     comparison could be formed -- no plan, no horizon, no actionable interval, or a
