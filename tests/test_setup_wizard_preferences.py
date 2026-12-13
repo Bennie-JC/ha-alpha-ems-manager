@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+import voluptuous as vol
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
 
@@ -68,7 +69,7 @@ def _profile(*categories: str) -> InstallationProfile:
     )
 
 
-async def _to_supplier(hass, *categories: str):
+async def _to_supplier(hass, *categories: str, ev_answer: bool | None = None):
     set_profile_provider(lambda _hass: _profile(*categories))
     set_supplier_provider(_catalogue)
     result = await hass.config_entries.flow.async_init(
@@ -83,7 +84,11 @@ async def _to_supplier(hass, *categories: str):
     if result["step_id"] == "missing":
         # Answer what the profile lacks; the EV is only present when listed.
         answers = {
-            str(k): ("ev" in categories if str(k) == "ev_present" else 5.0)
+            str(k): (
+                ("ev" in categories if ev_answer is None else ev_answer)
+                if str(k) == "ev_present"
+                else 5.0
+            )
             for k in result["data_schema"].schema
         }
         result = await hass.config_entries.flow.async_configure(
@@ -214,34 +219,100 @@ def test_slider_maps_to_steering(value, expected) -> None:
     assert steering_for_slider(value) == expected
 
 
-async def test_wizard_entry_matches_classic_economics_and_steering_keys(hass) -> None:
-    """The wizard stores the same keys and values as the options economics page."""
+async def test_ev_answered_yes_in_missing_step_gets_preferences(hass) -> None:
+    """The EV is absent from the profile but confirmed in the missing step."""
+    result = await _to_supplier(hass, "grid", ev_answer=True)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "preferences"
+    assert {str(k) for k in result["data_schema"].schema} == {
+        CONF_EV_DEPARTURE_TIME,
+        CONF_EV_REQUIRED_ENERGY_KWH,
+    }
+
+
+async def test_ev_present_false_in_profile_skips_preferences(hass) -> None:
+    """A profile that says there is no EV asks no EV preferences."""
+    profile = InstallationProfile(
+        (
+            ProfileItem("grid", "connection_kw", 10.0, 0.95, "test"),
+            ProfileItem("solar", "peak_kw", 5.0, 0.95, "test"),
+            ProfileItem("battery", "capacity_kwh", 10.0, 0.95, "test"),
+            ProfileItem("ev", "present", False, 0.95, "test"),
+        )
+    )
+    set_profile_provider(lambda _hass: profile)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"classic_setup": False}
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], SAFETY)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "preferences"
+    assert CONF_EV_DEPARTURE_TIME not in {str(k) for k in result["data_schema"].schema}
+
+
+async def test_rejected_only_category_gets_no_preferences(hass) -> None:
+    """Rejecting the only EV item in the detected step leaves no EV fields."""
+    set_profile_provider(lambda _hass: _profile("grid", "ev"))
+    set_supplier_provider(_catalogue)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"classic_setup": False}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"wrong_items": ["ev_present"]}
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], SAFETY)
+    assert result["step_id"] == "missing"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {str(k): 5.0 for k in result["data_schema"].schema if str(k) != "ev_present"}
+        | {"ev_present": False},
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "summary"
+
+
+async def test_wizard_and_options_economics_store_the_same_keys(
+    hass, setup_integration
+) -> None:
+    """Same supplier answer through the wizard and the economics options page."""
     from homeassistant.util import dt as dt_util
 
-    from custom_components.alpha_ems_manager.config_flow import (
-        _economics_schema,
-        _validate_supplier,
-    )
-    from custom_components.alpha_ems_manager.ems.tariffs.registry import profile_at
-    from custom_components.alpha_ems_manager.ems_runtime.registry_notice import (
-        async_load_registry,
+    from custom_components.alpha_ems_manager.supplier_catalogue import (
+        async_supplier_choices,
     )
 
-    registry = await async_load_registry(hass)
-    today = dt_util.now().date()
-    profile = next(
-        p
-        for p in registry.profiles
-        if profile_at(registry, p.supplier_id, p.contract_id, today)
+    from .test_config_flow import open_options
+
+    choice = (await async_supplier_choices(hass, dt_util.now().date()))[0]
+
+    result = await open_options(hass, setup_integration.entry_id, "economics")
+    defaults = {
+        str(m): m.default()
+        for m in result["data_schema"].schema
+        if m.default is not vol.UNDEFINED
+    }
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            **defaults,
+            CONF_SUPPLIER_ID: choice.supplier_id,
+            CONF_CONTRACT_ID: choice.contract_id,
+        },
     )
-    classic = {
-        CONF_SUPPLIER_ID: profile.supplier_id,
-        CONF_CONTRACT_ID: profile.contract_id,
-    }
-    assert _validate_supplier(registry, classic, today) == {}
-    assert {CONF_SUPPLIER_ID, CONF_CONTRACT_ID} <= {
-        str(k) for k in _economics_schema(lambda k, d=None: d, registry).schema
-    }
+    assert result["step_id"] == "supplier_terms"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"confirm_profile": True}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    classic = {k: result["data"][k] for k in (CONF_SUPPLIER_ID, CONF_CONTRACT_ID)}
+
     set_profile_provider(lambda _hass: _profile("grid"))
     set_supplier_provider(None)
     result = await hass.config_entries.flow.async_init(
@@ -262,9 +333,7 @@ async def test_wizard_entry_matches_classic_economics_and_steering_keys(hass) ->
             },
         )
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {"supplier_choice": f"{profile.supplier_id}/{profile.contract_id}"},
+        result["flow_id"], {"supplier_choice": choice.value}
     )
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-    for key, value in classic.items():
-        assert result["data"][key] == value
+    assert {k: result["data"][k] for k in classic} == classic

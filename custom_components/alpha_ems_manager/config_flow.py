@@ -1660,8 +1660,9 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
                 needed.add("detected")
             if missing_items(profile):
                 needed.add("missing")
-            if _preferences_schema(_categories_of(profile, set())).schema:
-                needed.add("preferences")
+            # Which preferences apply depends on the missing-step answers, so
+            # the step is decided when it is reached and skipped when empty.
+            needed.add("preferences")
             self._wizard_state = WizardState(
                 profile=profile, remaining=remaining_steps(needed)
             )
@@ -1900,6 +1901,8 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
         """Ask comfort and savings preferences, only for equipment present."""
         state = self._wizard()
         present = _present_categories(state)
+        if not _preferences_schema(present).schema:
+            return await self._async_goto("preferences")
         errors: dict[str, str] = {}
         if user_input is not None:
             errors = _validate_preferences(present, user_input)
