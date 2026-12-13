@@ -222,8 +222,10 @@ def test_entities_exist_only_when_enabled() -> None:
     off = asyncio.run(_added({}))
     off_explicit = asyncio.run(_added({CONF_EMERGENCY_RESERVE_ENABLED: False}))
     on = asyncio.run(_added({CONF_EMERGENCY_RESERVE_ENABLED: True}))
-    assert len(off) == len(SENSORS) == len(off_explicit)
-    assert len(on) == len(SENSORS) + 9
+    # The setup always adds the forecast error trend sensors next to SENSORS.
+    base = len(SENSORS) + len(sensor_module.FORECAST_ERROR_TREND_SENSORS)
+    assert len(off) == base == len(off_explicit)
+    assert len(on) == base + 9
     assert {e.entity_description.key for e in on} - {
         e.entity_description.key for e in off
     } == set(BY_KEY)
