@@ -275,7 +275,9 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         "sensor.alpha_ems_expected_energy_cost": f"{entry_id}_expected_energy_cost",
         "sensor.alpha_ems_expected_net_export": f"{entry_id}_expected_net_export",
         "sensor.alpha_ems_expected_net_import": f"{entry_id}_expected_net_import",
-        "sensor.alpha_ems_expected_remaining_load": f"{entry_id}_expected_remaining_load",
+        "sensor.alpha_ems_expected_remaining_load": (
+            f"{entry_id}_expected_remaining_load"
+        ),
         "sensor.alpha_ems_forecast_reliability": f"{entry_id}_forecast_reliability",
         # The insight sensors (EMS next generation) are additive.
         "sensor.alpha_ems_next_action": f"{entry_id}_ng_next_action",
