@@ -1,0 +1,149 @@
+"""Collect the health-check inputs, run the checks and publish the result.
+
+The collector only reads state the coordinator already holds (the entity
+registry-free ``hass.states`` of the selected source sensors and the tariff
+registry state). It makes no ``read_snapshot`` call, writes nothing to the
+device and starts no timer: the callers are the setup hook and the hourly
+quarter-boundary tick.
+
+Checks whose input is not collected here (balance, writer conflicts, solver,
+safety provisions) see no value for their key and report nothing.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections import Counter
+from collections.abc import Iterable
+from typing import Any
+
+from homeassistant.util import dt as dt_util
+
+from ..const import (
+    CONF_BATTERY_POWER_ENTITY,
+    CONF_BATTERY_SOC_ENTITY,
+    CONF_GRID_POWER_ENTITY,
+    CONF_HOUSE_LOAD_ENTITY,
+    CONF_PV_POWER_ENTITY,
+)
+from ..ems.health import (
+    SEVERITY_OK,
+    SEVERITY_PROBLEM,
+    SEVERITY_WARNING,
+    CheckResult,
+    HealthInputs,
+    Registry,
+    register,
+    run_checks,
+)
+from ..ems.health.checks_inputs import (
+    SENSORS_KEY,
+    SensorsAvailableCheck,
+    SensorSnapshot,
+)
+from ..ems.health.checks_system import (
+    REGISTRY_REASON_KEY,
+    UNCERTAIN_TERMS_KEY,
+    TariffCatalogueCheck,
+)
+from .health_notices import sync_health_issues
+from .registry_notice import registry_health, registry_state
+
+_LOGGER = logging.getLogger(__name__)
+
+#: Selected source sensors and the plain words that name them in a repair issue.
+SOURCE_ROLES: tuple[tuple[str, str], ...] = (
+    (CONF_BATTERY_SOC_ENTITY, "battery charge"),
+    (CONF_BATTERY_POWER_ENTITY, "battery power"),
+    (CONF_HOUSE_LOAD_ENTITY, "house load"),
+    (CONF_PV_POWER_ENTITY, "solar power"),
+    (CONF_GRID_POWER_ENTITY, "grid power"),
+)
+
+#: Status shown by the system status sensor, worst first.
+STATUS_ORDER = (SEVERITY_PROBLEM, SEVERITY_WARNING, SEVERITY_OK)
+
+
+def build_registry() -> Registry:
+    """The checks this layer can feed."""
+    registry: dict[str, list] = {}
+    register(registry, SensorsAvailableCheck())
+    register(registry, TariffCatalogueCheck())
+    return registry
+
+
+def _options(coordinator: Any) -> dict[str, Any]:
+    entry = getattr(coordinator, "entry", None)
+    try:
+        return {**(entry.data or {}), **(entry.options or {})}
+    except Exception:
+        return {}
+
+
+def _sensor_snapshots(coordinator: Any) -> tuple[SensorSnapshot, ...]:
+    options = _options(coordinator)
+    out: list[SensorSnapshot] = []
+    for conf, role in SOURCE_ROLES:
+        entity_id = options.get(conf)
+        if not isinstance(entity_id, str) or not entity_id:
+            continue
+        state = coordinator.hass.states.get(entity_id)
+        out.append(
+            SensorSnapshot(
+                role=role,
+                state=None if state is None else state.state,
+                last_updated=None if state is None else state.last_updated,
+            )
+        )
+    return tuple(out)
+
+
+def collect_inputs(coordinator: Any) -> HealthInputs:
+    """Plain check inputs from coordinator state."""
+    now = dt_util.utcnow()
+    values: dict[str, object] = {SENSORS_KEY: _sensor_snapshots(coordinator)}
+    try:
+        report = registry_health(coordinator.config, dt_util.as_local(now).date())
+        values[UNCERTAIN_TERMS_KEY] = tuple(report["uncertain"])
+        values[REGISTRY_REASON_KEY] = registry_state().reason
+    except Exception:  # an unreadable registry must not stop the other checks
+        _LOGGER.debug("Health: tariff inputs unavailable", exc_info=True)
+    return HealthInputs(now=now, values=values)
+
+
+def worst_severity(results: Iterable[CheckResult]) -> str:
+    """The worst severity of ``results``; ``ok`` when there is none."""
+    found = {r.severity for r in results}
+    return next((s for s in STATUS_ORDER if s in found), SEVERITY_OK)
+
+
+def summarize(results: Iterable[CheckResult] | None) -> dict[str, Any] | None:
+    """Status, counts and failing check ids; ``None`` before the first run."""
+    if results is None:
+        return None
+    listed = list(results)
+    counts = Counter(r.severity for r in listed)
+    failing = sorted(
+        {(r.group, r.check_id, r.severity) for r in listed if r.severity != SEVERITY_OK}
+    )
+    return {
+        "status": worst_severity(listed),
+        "ok": counts.get(SEVERITY_OK, 0),
+        "warning": counts.get(SEVERITY_WARNING, 0),
+        "problem": counts.get(SEVERITY_PROBLEM, 0),
+        "failing": [{"group": g, "check": c, "severity": s} for g, c, s in failing],
+    }
+
+
+def run_health(coordinator: Any) -> None:
+    """Run the checks, raise or clear the repair issues and update the sensor.
+
+    Never raises: a failure here must not break setup or the quarter tick.
+    """
+    try:
+        results = tuple(run_checks(collect_inputs(coordinator), build_registry()))
+        coordinator.health_results = results
+        sync_health_issues(coordinator.hass, coordinator.entry.entry_id, results)
+        coordinator.async_update_listeners()
+    except Exception:
+        _LOGGER.warning("Health check run failed", exc_info=True)

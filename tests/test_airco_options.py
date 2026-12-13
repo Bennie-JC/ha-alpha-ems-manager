@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 import voluptuous as vol
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -18,11 +19,6 @@ from custom_components.alpha_ems_manager.const import (
     CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY,
     CONF_AIRCO_PLANNING_ENABLED,
     CONF_AIRCO_POWER_MAX_KW,
-    CONF_CONTROL_EXECUTION_ENABLED,
-    CONF_CONTROL_EXPORT_MARGIN_PERCENT,
-    CONF_GRID_CHARGE_BUDGET_KWH,
-    CONF_PV_CURTAIL_SUPPORTED,
-    CONF_STEERING,
     DEFAULT_AIRCO_CONTROL_ENABLED,
 )
 
@@ -30,18 +26,12 @@ from custom_components.alpha_ems_manager.const import (
 async def _control(hass: HomeAssistant, entry_id: str) -> dict[str, Any]:
     result = await hass.config_entries.options.async_init(entry_id)
     return await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "control"}
+        result["flow_id"], {"next_step_id": "heating"}
     )
 
 
 def _base() -> dict[str, Any]:
-    return {
-        CONF_CONTROL_EXPORT_MARGIN_PERCENT: 10,
-        CONF_GRID_CHARGE_BUDGET_KWH: 0,
-        CONF_CONTROL_EXECUTION_ENABLED: False,
-        CONF_STEERING: "ems_lp",
-        CONF_PV_CURTAIL_SUPPORTED: False,
-    }
+    return {}
 
 
 async def test_defaults_are_documented_values(
@@ -124,3 +114,6 @@ async def test_control_options_default_off_and_survive_saving(
     assert after[CONF_AIRCO_CONTROL_ENABLED] is False
     assert not after.get(CONF_AIRCO_DEVICE)
     assert all(after[k] == v for k, v in before.items() if k in after)
+
+
+pytestmark = pytest.mark.usefixtures("full_profile")

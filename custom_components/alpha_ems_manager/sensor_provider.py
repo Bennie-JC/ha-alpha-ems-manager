@@ -142,16 +142,16 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     ),
     REASON_NO_SUPPLIER: (
         "No supplier is configured, so there is no supplier-based price. Choose a "
-        "supplier in the economics options."
+        "supplier in the supplier and prices options."
     ),
     REASON_SUPPLIER_UNRESOLVED: (
         "The configured supplier and contract cannot be resolved to a price "
-        "profile. Check the supplier in the economics options."
+        "profile. Check the supplier in the supplier and prices options."
     ),
     REASON_NO_PRICE_DATA: "No day-ahead prices have been stored yet.",
     REASON_NO_TARIFF_RULES: (
         "The statutory tariff rules are not confirmed for today. Set the tariff "
-        "rules date in the economics options."
+        "rules date in the supplier and prices options."
     ),
     REASON_PRICE_CALCULATION_FAILED: (
         "The all-in price could not be calculated from the tariff options."

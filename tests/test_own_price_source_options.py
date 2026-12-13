@@ -24,7 +24,7 @@ FAKE_TOKEN = "invented-token-0000"
 async def submit(hass: HomeAssistant, entry_id: str, **fields: Any) -> dict[str, Any]:
     result = await hass.config_entries.options.async_init(entry_id)
     form = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "economics"}
+        result["flow_id"], {"next_step_id": "supplier"}
     )
     return await hass.config_entries.options.async_configure(form["flow_id"], fields)
 
@@ -34,7 +34,7 @@ async def test_form_defaults(
 ) -> None:
     result = await hass.config_entries.options.async_init(setup_integration.entry_id)
     form = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "economics"}
+        result["flow_id"], {"next_step_id": "supplier"}
     )
     schema = form["data_schema"].schema
     defaults = {str(k): k.default() for k in schema if k.default is not vol.UNDEFINED}
