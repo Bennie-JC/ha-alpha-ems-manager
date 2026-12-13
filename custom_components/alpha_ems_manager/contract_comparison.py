@@ -81,7 +81,13 @@ def build_comparison(
     if not supplier or not contract:
         return empty_report(local_date, "no_supplier_selected")
     try:
-        terms = UserTerms.from_dict(config.user_terms or {})
+        terms = UserTerms.from_dict(
+            config.user_terms or {},
+            registry=registry,
+            supplier_id=supplier,
+            contract_id=contract,
+            today=local_date,
+        )
     except ValueError:
         return empty_report(local_date, "terms_invalid")
     resolution = resolve(registry, terms, supplier, contract, local_date)
@@ -111,7 +117,7 @@ def build_comparison(
         market=inputs["market"],
         years=inputs["years"],
         quarter_dates=inputs["dates"],
-        confirmed_conditions=terms.confirmed_conditions,
+        confirmed_conditions=terms.conditions_for(resolution.profile),
         rule_set=with_user_tax_reduction(
             rules_from_registry(registry, DUTCH_RULES),
             getattr(config, "tax_reduction_eur_year", ""),

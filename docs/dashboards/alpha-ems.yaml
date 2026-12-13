@@ -130,7 +130,11 @@ views:
     - type: entities
       title: Expected today and tomorrow
       entities:
+      - sensor.alpha_ems_expected_base_load_today_without_ev
+      - sensor.alpha_ems_expected_ev_charging_today
       - sensor.alpha_ems_expected_house_load_today
+      - sensor.alpha_ems_expected_base_load_tomorrow_without_ev
+      - sensor.alpha_ems_expected_ev_charging_tomorrow
       - sensor.alpha_ems_expected_house_load_tomorrow
       - sensor.alpha_ems_expected_base_load
       - sensor.alpha_ems_expected_net_import

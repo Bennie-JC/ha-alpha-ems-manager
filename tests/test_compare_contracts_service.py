@@ -219,3 +219,47 @@ async def test_tax_reduction_options_change_only_a_set_comparison(
     )
     changed = (await _report(hass, setup_integration))["contracts"]
     assert changed != baseline
+
+
+def _bonus_registry() -> Registry:
+    """Both contracts carry a feed-in bonus that only counts once confirmed."""
+    comps = (
+        Component("purchase_markup", 0.02, "eur_per_kwh", True, None, True, None),
+        Component("feed_in_bonus", 0.05, "eur_per_kwh", True, "slim", True, None),
+    )
+    src = Source("https://example.invalid", date(2027, 1, 5), date(2027, 1, 2))
+    profiles = tuple(
+        Profile("demo", cid, date(2000, 1, 1), None, 1, src, "quarter", "no", comps)
+        for cid in ("own", "other")
+    )
+    return Registry(1, 1, None, profiles)  # type: ignore[arg-type]
+
+
+async def test_comparison_counts_only_conditions_confirmed_for_the_own_profile(
+    hass: HomeAssistant, setup_integration
+) -> None:
+    """Call site: the own profile's confirmed conditions reach the report."""
+    coordinator = setup_integration.runtime_data
+    _seed(coordinator)
+    _select(coordinator)
+    plain = await _report(hass, setup_integration, _bonus_registry())
+    confirmation = {
+        "version": 1,
+        "valid_from": "2000-01-01",
+        "components": [],
+        "conditions": ["slim"],
+    }
+    _configure(
+        coordinator,
+        user_terms={"confirmations": [confirmation]},
+    )
+    confirmed = await _report(hass, setup_integration, _bonus_registry())
+    assert (
+        confirmed["contracts"][1]["annual_cost_eur"]
+        != plain["contracts"][1]["annual_cost_eur"]
+    )
+    # a confirmation of another profile (valid_from) confirms nothing here
+    other = {**confirmation, "valid_from": "2027-01-01"}
+    _configure(coordinator, user_terms={"confirmations": [other]})
+    unrelated = await _report(hass, setup_integration, _bonus_registry())
+    assert unrelated["contracts"] == []

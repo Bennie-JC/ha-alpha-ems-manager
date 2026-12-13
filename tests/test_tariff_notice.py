@@ -113,7 +113,7 @@ def test_translations_exist_with_the_placeholder(lang):
 # --- confirming single components (#1299) ----------------------------------
 
 
-def _frank(terms):
+def _frank(terms, components=()):
     from datetime import date
 
     from custom_components.alpha_ems_manager.ems.tariffs.registry import (
@@ -124,11 +124,18 @@ def _frank(terms):
 
     reg = load_bundled()
     ver = profile_at(reg, "frank-energie", "dynamic", date(2026, 6, 1)).version
-    from dataclasses import replace
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import (
+        ProfileConfirmation,
+    )
 
+    profile = profile_at(reg, "frank-energie", "dynamic", date(2026, 6, 1))
+    terms = terms.with_confirmation(
+        profile,
+        ProfileConfirmation(ver, profile.valid_from, frozenset(components)),
+    )
     return resolve(
         reg,
-        replace(terms, confirmed_profile_version=ver),
+        terms,
         "frank-energie",
         "dynamic",
         date(2026, 6, 1),
@@ -147,13 +154,11 @@ def test_a_component_counts_only_after_confirm_or_amount():
     # the conditional feed_in_bonus is dropped until its condition is confirmed
     all_open = ("feed_in_markup", "purchase_markup")
     assert unconfirmed_kinds(_frank(UserTerms()).profile) == all_open
-    one = _frank(UserTerms(confirmed_components=frozenset({"purchase_markup"})))
+    one = _frank(UserTerms(), components={"purchase_markup"})
     assert unconfirmed_kinds(one.profile) == ("feed_in_markup",)
     amount = _frank(
-        UserTerms(
-            confirmed_components=frozenset({"purchase_markup"}),
-            overrides=(("feed_in_markup", 0.01),),
-        )
+        UserTerms(overrides=(("feed_in_markup", 0.01),)),
+        components={"purchase_markup"},
     )
     assert unconfirmed_kinds(amount.profile) == ()
     # the trading guard stays: any open component keeps the tariffs unconfirmed
@@ -165,11 +170,18 @@ def test_a_component_counts_only_after_confirm_or_amount():
 
 
 def test_confirmed_components_round_trip_and_reject_bad_input():
-    from custom_components.alpha_ems_manager.ems.tariffs.terms import UserTerms
+    from datetime import date
 
-    terms = UserTerms(confirmed_components=frozenset({"purchase_markup"}))
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import (
+        ProfileConfirmation,
+        UserTerms,
+    )
+
+    conf = ProfileConfirmation(1, date(2026, 1, 1), frozenset({"purchase_markup"}))
+    terms = UserTerms(confirmations=(conf,))
     assert UserTerms.from_dict(terms.to_dict()) == terms
-    assert UserTerms.from_dict({}).confirmed_components == frozenset()
+    assert UserTerms.from_dict({}).confirmations == ()
     for bad in ("purchase_markup", [1], ["no_such_kind"]):
-        with pytest.raises(ValueError, match="confirmed_components"):
-            UserTerms.from_dict({"confirmed_components": bad})
+        raw = {"version": 1, "valid_from": "2026-01-01", "components": bad}
+        with pytest.raises(ValueError, match="components"):
+            UserTerms.from_dict({"confirmations": [raw]})

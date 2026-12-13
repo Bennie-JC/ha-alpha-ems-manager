@@ -479,6 +479,54 @@ async def test_outage_cutoff_written_to_the_device_is_the_physical_floor(
     # Never the emergency floor: the reserved energy stays usable in an outage.
     assert written[0] < decision.current_reserve_frac * 100.0
 
+    # The confirmed-outage path of the written floor yields that same value.
+    reserve_percent = decision.current_reserve_frac * 100.0
+    confirmed = rt.effective_discharge_floor_percent(
+        physical, reserve_percent, outage_confirmed=True
+    )
+    assert confirmed == physical
+    outage_steps = plan_commands(build_command(_intent(confirmed)))
+    outage_written = [s.value for s in outage_steps if s.entity_id == cutoff_key]
+    assert outage_written == written
+
+
+def _floor(protection, reserve, confirmed):
+    return rt.effective_discharge_floor_percent(
+        protection, reserve, outage_confirmed=confirmed
+    )
+
+
+def test_confirmed_outage_drops_the_floor_to_protection():
+    assert _floor(20.0, 60.0, False) == 60.0
+    assert _floor(20.0, 60.0, True) == 20.0
+
+
+def test_grid_restored_applies_the_reserve_floor_again():
+    assert _floor(20.0, 60.0, True) == 20.0
+    assert _floor(20.0, 60.0, False) == 60.0
+
+
+def test_suspected_or_unknown_outage_keeps_the_reserve_floor():
+    for state in ("suspected", "normal", "recovering", None):
+        outage = None if state is None else {"state": state}
+        confirmed = (outage or {}).get("state") == "confirmed"
+        assert _floor(20.0, 60.0, confirmed) == 60.0
+
+
+def test_floor_never_below_protection_across_outage_transitions():
+    protection = 20.0
+    sequence = [
+        (60.0, False),
+        (60.0, True),
+        (None, True),
+        (10.0, True),
+        (10.0, False),
+        (60.0, False),
+    ]
+    floors = [_floor(protection, r, c) for r, c in sequence]
+    assert all(f >= protection for f in floors)
+    assert floors == [60.0, 20.0, 20.0, 20.0, 20.0, 60.0]
+
 
 # --- feature off -------------------------------------------------------------
 
