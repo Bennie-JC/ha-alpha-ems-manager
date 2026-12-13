@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > Note: installation figures in the entries below (battery size, floor, power, derived
 > energies) are neutral example values, recomputed where the arithmetic still applies.
 
+## [Unreleased] — 1.0.0-beta.63 (program in progress)
+
+- Program branch for 1.0.0-beta.63: financial tariff handling fixes and a fixed financial validation before release.
+
 ## [1.0.0-beta.62] - 2026-12-13
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.62.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.62.md).
