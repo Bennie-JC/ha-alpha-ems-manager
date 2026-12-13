@@ -8,6 +8,7 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.util import dt as dt_util
 
@@ -18,15 +19,40 @@ from .const import (
     BATTERY_OWNER_MIN_TAKEOVER_SECONDS,
     DOMAIN,
     SERVICE_COMPARE_CONTRACTS,
+    SERVICE_OUTAGE_PRIORITY_OVERRIDE,
     SERVICE_RELEASE,
     SERVICE_TAKE_OVER,
 )
 from .contract_comparison import build_comparison
+from .ems.outage.const import CONF_OUTAGE_PROTECTED_EXTRA, OUTAGE_PRIORITIES
+from .ems.outage.override import (
+    OVERRIDE_MAX_SECONDS,
+    OVERRIDE_MIN_SECONDS,
+    PriorityOverrides,
+)
+from .ems.outage.policy_schema import KIND_AREA, KIND_DEVICE
+from .ems.outage.protected import (
+    DeviceRef,
+    ProtectedCategory,
+    is_protected,
+)
+from .ems.outage.resolver import resolve_device
+from .ems.outage.store import OutageConfigStore
 from .ems_runtime.registry_notice import async_load_registry
 
 TAKE_OVER_SCHEMA = vol.Schema(
     {
         vol.Required(ATTR_DURATION): vol.All(vol.Coerce(float)),
+        vol.Optional(ATTR_ENTRY_ID): str,
+    }
+)
+ATTR_DEVICE_ID = "device_id"
+ATTR_PRIORITY = "priority"
+OVERRIDE_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_DEVICE_ID): vol.All(str, vol.Length(min=1)),
+        vol.Required(ATTR_PRIORITY): vol.In(OUTAGE_PRIORITIES),
+        vol.Required(ATTR_DURATION): vol.Coerce(float),
         vol.Optional(ATTR_ENTRY_ID): str,
     }
 )
@@ -95,6 +121,62 @@ async def _async_compare_contracts(call: ServiceCall) -> dict[str, Any]:
     return build_comparison(coordinator, registry, dt_util.now().date())
 
 
+async def _async_outage_priority_override(call: ServiceCall) -> None:
+    """Temporarily change one device's outage priority (memory only).
+
+    Refuses an unselected or protected device and a bad duration. Makes no
+    actuator call: the planner reads the override and only the gate acts.
+    """
+    hass = call.hass
+    device_id = call.data[ATTR_DEVICE_ID]
+    duration = call.data[ATTR_DURATION]
+    if not (
+        isinstance(duration, float)
+        and OVERRIDE_MIN_SECONDS <= duration <= OVERRIDE_MAX_SECONDS
+    ):
+        raise _error(
+            "override_duration_out_of_range",
+            {
+                "min": str(int(OVERRIDE_MIN_SECONDS)),
+                "max": str(int(OVERRIDE_MAX_SECONDS)),
+            },
+        )
+    coordinator = _resolve_coordinator(hass, call.data.get(ATTR_ENTRY_ID))
+    entry = coordinator.config_entry
+    policy = await OutageConfigStore(hass, entry.entry_id).async_load()
+    device = dr.async_get(hass).async_get(device_id)
+    resolved = resolve_device(
+        policy,
+        device_id,
+        device.area_id if device is not None else None,
+        [t.target_id for t in policy.targets if t.kind == KIND_AREA],
+        [t.target_id for t in policy.targets if t.kind == KIND_DEVICE],
+    )
+    if resolved is None:
+        raise _error("override_device_not_selected")
+    target = next(
+        (
+            t
+            for t in policy.targets
+            if t.kind == KIND_DEVICE and t.target_id == device_id
+        ),
+        None,
+    )
+    categories = (
+        {ProtectedCategory.ESSENTIAL_CONTROL.value}
+        if target is not None and target.essential_control
+        else set()
+    )
+    extra = entry.options.get(CONF_OUTAGE_PROTECTED_EXTRA) or ()
+    if is_protected(DeviceRef(frozenset(categories)), extra):
+        raise _error("override_device_protected")
+    overrides = getattr(coordinator, "outage_priority_overrides", None)
+    if not isinstance(overrides, PriorityOverrides):
+        overrides = coordinator.outage_priority_overrides = PriorityOverrides()
+    overrides.set(device_id, call.data[ATTR_PRIORITY], hass.loop.time(), duration)
+    coordinator.async_update_listeners()
+
+
 def async_register_services(hass: HomeAssistant) -> None:
     """Register both admin-only services."""
     async_register_admin_service(
@@ -111,6 +193,13 @@ def async_register_services(hass: HomeAssistant) -> None:
         COMPARE_SCHEMA,
         supports_response=SupportsResponse.ONLY,
     )
+    async_register_admin_service(
+        hass,
+        DOMAIN,
+        SERVICE_OUTAGE_PRIORITY_OVERRIDE,
+        _async_outage_priority_override,
+        OVERRIDE_SCHEMA,
+    )
 
 
 def async_unregister_services(hass: HomeAssistant) -> None:
@@ -118,3 +207,4 @@ def async_unregister_services(hass: HomeAssistant) -> None:
     hass.services.async_remove(DOMAIN, SERVICE_TAKE_OVER)
     hass.services.async_remove(DOMAIN, SERVICE_RELEASE)
     hass.services.async_remove(DOMAIN, SERVICE_COMPARE_CONTRACTS)
+    hass.services.async_remove(DOMAIN, SERVICE_OUTAGE_PRIORITY_OVERRIDE)

@@ -5629,6 +5629,7 @@ OWNER_RETURN_MAX_ATTEMPTS: Final = 5
 SERVICE_TAKE_OVER: Final = "take_over"
 SERVICE_RELEASE: Final = "release"
 SERVICE_COMPARE_CONTRACTS: Final = "compare_contracts"
+SERVICE_OUTAGE_PRIORITY_OVERRIDE: Final = "outage_priority_override"
 ATTR_DURATION: Final = "duration"
 ATTR_ENTRY_ID: Final = "entry_id"
 

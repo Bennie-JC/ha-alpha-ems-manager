@@ -610,6 +610,15 @@
     "takeover_duration_out_of_range": {
       "message": "De duur van de overname moet tussen {min} en {max} seconden liggen."
     },
+    "override_duration_out_of_range": {
+      "message": "De duur van de overschrijving moet tussen {min} en {max} seconden liggen."
+    },
+    "override_device_not_selected": {
+      "message": "Dit apparaat is niet geselecteerd voor uitvalbeheer."
+    },
+    "override_device_protected": {
+      "message": "Dit apparaat is beschermd; de uitvalprioriteit kan niet worden overschreven."
+    },
     "entry_not_found": {
       "message": "Er bestaat geen Alpha EMS Manager-item met dit entry_id."
     },

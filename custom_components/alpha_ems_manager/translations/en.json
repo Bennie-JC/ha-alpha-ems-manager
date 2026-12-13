@@ -610,6 +610,15 @@
     "takeover_duration_out_of_range": {
       "message": "The take-over duration must be between {min} and {max} seconds."
     },
+    "override_duration_out_of_range": {
+      "message": "The override duration must be between {min} and {max} seconds."
+    },
+    "override_device_not_selected": {
+      "message": "This device is not selected for outage management."
+    },
+    "override_device_protected": {
+      "message": "This device is protected and its outage priority cannot be overridden."
+    },
     "entry_not_found": {
       "message": "No Alpha EMS Manager entry exists with this entry_id."
     },
