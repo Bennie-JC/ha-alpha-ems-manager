@@ -18,6 +18,10 @@ from custom_components.alpha_ems_manager.ems.tariffs.calculator import (
 )
 from custom_components.alpha_ems_manager.ems.tariffs.registry import (
     BUNDLED_PATH,
+    COMPONENT_KINDS,
+    KIND_DIRECTION,
+    direction_of,
+    feed_in_sign,
     load_bundled,
     load_effective,
     load_registry,
@@ -62,6 +66,16 @@ def _mut(fn):
         (
             lambda d: d["profiles"][0]["components"][0].update(value=float("inf")),
             "value",
+        ),
+        (
+            lambda d: d["profiles"][0]["components"][0].update(value=-0.01),
+            r"components\[0\]\.value",
+        ),
+        (
+            lambda d: d["profiles"][0]["components"].append(
+                dict(d["profiles"][0]["components"][0])
+            ),
+            r"components\[\d+\] repeats kind",
         ),
         (lambda d: d["profiles"][0].update(valid_from="2026-13-01"), "valid_from"),
         (lambda d: d["profiles"][0].update(valid_to="2025-01-01"), "valid_to"),
@@ -570,3 +584,34 @@ def test_missing_component_is_not_read_as_zero_by_the_calculator():
     ).profiles[0]
     assert calculator._sum(profile, "purchase_markup", confirmed_only=False) == 0.0
     assert calculator._sum(profile, "purchase_markup") == 0.0
+
+
+def test_every_component_kind_has_a_direction():
+    assert set(KIND_DIRECTION) == COMPONENT_KINDS
+    assert {direction_of(k) for k in COMPONENT_KINDS} <= {
+        "compensation",
+        "cost",
+        "conditional_bonus",
+        "supplier_cost",
+        "fixed_cost",
+    }
+
+
+def test_direction_and_feed_in_sign_of_the_feed_in_kinds():
+    assert direction_of("feed_in_markup") == "compensation"
+    assert direction_of("feed_in_fee_per_kwh") == "cost"
+    assert direction_of("feed_in_bonus") == "conditional_bonus"
+    assert feed_in_sign("feed_in_markup") == 1
+    assert feed_in_sign("feed_in_bonus") == 1
+    assert feed_in_sign("feed_in_fee_per_kwh") == -1
+    assert feed_in_sign("purchase_markup") == 0
+    assert feed_in_sign("fixed_monthly") == 0
+
+
+def test_same_kind_with_different_conditions_is_allowed():
+    def add(d):
+        comp = dict(d["profiles"][0]["components"][0])
+        comp["condition"] = "other"
+        d["profiles"][0]["components"].append(comp)
+
+    load_registry(_mut(add))

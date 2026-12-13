@@ -25,6 +25,7 @@ from ..ems.tariffs.registry import (
     Profile,
     Registry,
     RegistryState,
+    direction_of,
     load_effective,
     profile_at,
 )
@@ -168,11 +169,11 @@ def profile_terms_excl_vat(profile: Profile) -> ProfileTerms:
             continue  # also skips status "missing" (value None)
         if comp.kind == "purchase_markup":
             margin += comp.value / (1.0 + vat) if comp.incl_vat else comp.value
-        elif comp.kind in ("feed_in_markup", "feed_in_bonus"):
+        elif direction_of(comp.kind) in ("compensation", "conditional_bonus"):
             if comp.unit in (FRACTION_UNIT, "fraction"):
                 continue  # a share of market, not a flat EUR/kWh amount
             compensation += comp.value
-        elif comp.kind == "feed_in_fee_per_kwh":
+        elif direction_of(comp.kind) == "cost":
             fee += comp.value
         elif comp.kind == "feed_in_fee_fixed_month":
             fixed += comp.value

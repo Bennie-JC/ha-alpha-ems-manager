@@ -49,6 +49,20 @@ in ``rules.py``.
 kinds: purchase_markup, feed_in_markup, feed_in_fee_per_kwh,
 feed_in_fee_fixed_month, feed_in_bonus, fixed_monthly. Every error raised by
 the loader is a ``ValueError`` that names the offending field.
+
+Every kind has one direction, defined in ``KIND_DIRECTION`` (read it with
+``direction_of``; consumers must not repeat kind string checks for the sign):
+
+- ``compensation``: money the supplier pays per exported kWh (adds to feed-in).
+- ``cost``: money the supplier charges per exported kWh (subtracts from feed-in).
+- ``conditional_bonus``: compensation that only applies when its ``condition``
+  is confirmed (adds to feed-in).
+- ``supplier_cost``: margin charged per imported kWh (adds to the import price).
+- ``fixed_cost``: a fixed EUR/month charge.
+
+Component values are stored as positive magnitudes; the direction carries the
+sign. The loader rejects a negative value and the same (kind, condition) pair
+twice in one profile.
 """
 
 from __future__ import annotations
@@ -75,6 +89,30 @@ COMPONENT_KINDS = frozenset(
         "fixed_monthly",
     }
 )
+KIND_DIRECTION: dict[str, str] = {
+    "purchase_markup": "supplier_cost",
+    "feed_in_markup": "compensation",
+    "feed_in_fee_per_kwh": "cost",
+    "feed_in_fee_fixed_month": "fixed_cost",
+    "feed_in_bonus": "conditional_bonus",
+    "fixed_monthly": "fixed_cost",
+}
+_FEED_IN_SIGN = {"compensation": 1, "conditional_bonus": 1, "cost": -1}
+_FEED_IN_KINDS = {k for k, d in KIND_DIRECTION.items() if d in _FEED_IN_SIGN}
+
+FEED_IN_PER_KWH_KINDS = frozenset(k for k in KIND_DIRECTION if k in _FEED_IN_KINDS)
+
+
+def direction_of(kind: str) -> str:
+    """The direction of a component kind (see ``KIND_DIRECTION``)."""
+    return KIND_DIRECTION[kind]
+
+
+def feed_in_sign(kind: str) -> int:
+    """+1 when a per-kWh feed-in kind adds to feed-in, -1 when it subtracts, else 0."""
+    return _FEED_IN_SIGN.get(KIND_DIRECTION[kind], 0)
+
+
 CONTRACT_TYPES = frozenset({"dynamic", "fixed"})
 COMPONENT_STATUSES = frozenset({"confirmed", "missing", "assumed"})
 RESOLUTIONS = frozenset({"hour", "quarter"})
@@ -228,6 +266,11 @@ def _component(raw: Any, field: str) -> Component:
         if status == "missing" and value_raw is None
         else _number(value_raw, f"{field}.value")
     )
+    if value is not None and value < 0:
+        raise ValueError(
+            f"{field}.value must not be negative, got {value!r}"
+            " (the kind carries the sign)"
+        )
     return Component(
         kind=_choice(data.get("kind"), f"{field}.kind", COMPONENT_KINDS),
         value=value,
@@ -257,6 +300,18 @@ def _profile(raw: Any, field: str) -> Profile:
     if not isinstance(comps_raw, Sequence) or isinstance(comps_raw, str | bytes):
         raise ValueError(f"{field}.components must be a list, got {comps_raw!r}")
     contract_type_raw = data.get("contract_type")
+    components = tuple(
+        _component(c, f"{field}.components[{i}]") for i, c in enumerate(comps_raw)
+    )
+    seen: dict[tuple[str, str | None], int] = {}
+    for i, comp in enumerate(components):
+        key = (comp.kind, comp.condition)
+        if key in seen:
+            raise ValueError(
+                f"{field}.components[{i}] repeats kind {comp.kind!r} with condition"
+                f" {comp.condition!r} of components[{seen[key]}]"
+            )
+        seen[key] = i
     return Profile(
         contract_type=(
             "dynamic"
@@ -276,9 +331,7 @@ def _profile(raw: Any, field: str) -> Profile:
             f"{field}.battery_double_tax",
             DOUBLE_TAX_VALUES,
         ),
-        components=tuple(
-            _component(c, f"{field}.components[{i}]") for i, c in enumerate(comps_raw)
-        ),
+        components=components,
     )
 
 
