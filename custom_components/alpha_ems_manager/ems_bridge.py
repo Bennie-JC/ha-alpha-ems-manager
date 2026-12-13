@@ -47,9 +47,9 @@ from .ems.forecast.battery_learn import (
     CAPACITY_FRAC_RANGE,
     STANDBY_W_RANGE,
 )
+from .ems.forecast.efficiency_resolve import EfficiencyResolution, resolve_efficiency
 from .ems.forecast.thermal import CopParams
 from .ems.forecast.types import ForecastSeries
-from .ems.insight.efficiency import EfficiencyResolution, resolve_efficiency
 from .ems.optimizer.margins import effective_hurdle, wear_dc_from_ac_option
 from .ems.optimizer.model import Problem, clamp_exports
 from .ems.optimizer.scenarios import expected_load_surplus, generate_scenarios

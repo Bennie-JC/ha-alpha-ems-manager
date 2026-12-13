@@ -868,6 +868,16 @@ CONF_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT: Final = (
 #: Advanced override of the round-trip efficiency the LP uses, in percent. Empty
 #: (absent) means no override. When set it wins over the learned value.
 CONF_BATTERY_EFFICIENCY_OVERRIDE: Final = "battery_efficiency_override"
+#: Advanced overrides of the learned daily energy of the boiler and the EV, in
+#: kWh/day. Empty (absent) means the learned value, or the default while the
+#: learned one is not reliable.
+CONF_BOILER_KWH_DAY_OVERRIDE: Final = "boiler_kwh_day_override"
+CONF_EV_KWH_DAY_OVERRIDE: Final = "ev_kwh_day_override"
+#: Safe defaults (kWh/day) and the accepted range of a device demand override.
+DEFAULT_DEVICE_DEMAND_KWH_DAY: Final = {"boiler": 3.0, "ev": 5.0}
+MAX_DEVICE_DEMAND_KWH_DAY: Final = {"boiler": 50.0, "ev": 200.0}
+#: A learned device demand counts only from this confidence on (0..1).
+MIN_LEARNED_DEMAND_CONFIDENCE: Final = 0.5
 
 # --- Sign conventions ---------------------------------------------------------
 
