@@ -1387,16 +1387,31 @@ def _battery_planning_schema(
                     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
                 ),
             ): _EFFICIENCY_SELECTOR,
-            # Advanced override of the LP efficiency; empty = none. Kept
-            # self-contained so the Advanced menu can absorb it later.
+        }
+    )
+
+
+_LEARNED_OVERRIDE_KEYS: tuple[str, ...] = (
+    CONF_BATTERY_EFFICIENCY_OVERRIDE,
+    CONF_BOILER_KWH_DAY_OVERRIDE,
+    CONF_EV_KWH_DAY_OVERRIDE,
+)
+
+
+def _learned_override_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
+    """Return the Advanced overrides of learned values; every field is optional.
+
+    Empty means "use the learned value, else the default", so the page never
+    asks for anything the EMS works out itself.
+    """
+    return vol.Schema(
+        {
             vol.Optional(
                 CONF_BATTERY_EFFICIENCY_OVERRIDE,
                 description={
                     "suggested_value": current(CONF_BATTERY_EFFICIENCY_OVERRIDE, None)
                 },
             ): _EFFICIENCY_SELECTOR,
-            # Advanced overrides of the learned device demand; empty = learned
-            # or default. Self-contained so the Advanced menu can absorb them.
             vol.Optional(
                 CONF_BOILER_KWH_DAY_OVERRIDE,
                 description={
@@ -2552,7 +2567,7 @@ OPTIONS_CATEGORIES: tuple[tuple[str, str | None, tuple[str, ...]], ...] = (
     ("outage", "outage", ("outage", "outage_priorities", "emergency")),
     ("supplier", None, ("supplier", "economics")),
     ("preferences", None, ("preferences",)),
-    ("advanced", None, ("control", "energy")),
+    ("advanced", None, ("control", "energy", "advanced")),
 )
 
 
@@ -2619,6 +2634,53 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             step_id="control",
             data_schema=self.add_suggested_values_to_schema(schema, user_input),
         )
+
+    async def async_step_advanced(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show what the EMS learned (read-only) and the overrides of it.
+
+        The learned figures reach the form as description placeholders, never as
+        fields. An emptied override is stored as an explicit ``None`` so it
+        shadows the original entry data (cleared-optional rule).
+        """
+        entry = self.config_entry
+
+        def current(key: str, default: Any = None) -> Any:
+            return entry.options.get(key, entry.data.get(key, default))
+
+        schema = _learned_override_schema(current)
+        if user_input is not None:
+            merged = {**entry.options, **user_input}
+            for key in _LEARNED_OVERRIDE_KEYS:
+                if key not in user_input:
+                    merged[key] = None
+            return self.async_create_entry(title="", data=merged)
+        return self.async_show_form(
+            step_id="advanced",
+            data_schema=self.add_suggested_values_to_schema(schema, user_input),
+            description_placeholders=self._learned_placeholders(),
+        )
+
+    def _learned_placeholders(self) -> dict[str, str]:
+        """Return the learned battery efficiency as display text (never input)."""
+        coordinator = getattr(self.config_entry, "runtime_data", None)
+        learned = getattr(coordinator, "learned_battery", None)
+        round_trip = getattr(learned, "round_trip", None)
+        if (
+            not isinstance(round_trip, (int, float))
+            or isinstance(round_trip, bool)
+            or not math.isfinite(round_trip)
+        ):
+            return {"learned_efficiency": "not learned yet"}
+        text = f"{round_trip * 100:.1f} %"
+        confidence = getattr(learned, "confidence", None)
+        score = (
+            confidence.get("round_trip") if isinstance(confidence, Mapping) else None
+        )
+        if isinstance(score, (int, float)) and not isinstance(score, bool):
+            text += f" (confidence {score:.0%})"
+        return {"learned_efficiency": text}
 
     async def async_step_heating(
         self, user_input: dict[str, Any] | None = None
@@ -3274,12 +3336,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             user_input,
             extra_schema=_battery_planning_schema,
             extra_validate=_validate_battery,
-            extra_cleared=(
-                *BATTERY_HARDWARE_KEYS,
-                CONF_BATTERY_EFFICIENCY_OVERRIDE,
-                CONF_BOILER_KWH_DAY_OVERRIDE,
-                CONF_EV_KWH_DAY_OVERRIDE,
-            ),
+            extra_cleared=BATTERY_HARDWARE_KEYS,
         )
 
     async def async_step_grid(
