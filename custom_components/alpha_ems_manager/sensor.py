@@ -71,6 +71,7 @@ from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.translation import async_get_translations
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
@@ -232,6 +233,18 @@ from .plan import BatteryPlan
 from .realized import _basis_map
 from .reserve import RESERVE_BASIS, shortfall
 from .sensor_provider import household_load_today, unavailable_reason
+from .steering_status import (
+    STATE_OPTIONS as STEERING_STATE_OPTIONS,
+)
+from .steering_status import (
+    STEERING_TEXTS_KEY,
+)
+from .steering_status import (
+    TEXT_PREFIX as STEERING_TEXT_PREFIX,
+)
+from .steering_status import (
+    status_report as steering_report,
+)
 from .storage import interval_start_utc
 
 _LOGGER = logging.getLogger(__name__)
@@ -3337,6 +3350,8 @@ async def async_setup_entry(
         )
         else SENSORS
     )
+    descriptions = descriptions + STEERING_SENSORS
+    await async_load_steering_texts(hass)
     descriptions = descriptions + _trend_descriptions(options)
     descriptions = descriptions + _expectation_descriptions(options, coordinator)
     if outage_detection_configured(options):
@@ -3449,6 +3464,57 @@ def _outage_savings_value(coordinator: AlphaEmsCoordinator) -> float | None:
         return None
     return float(sheddable) if math.isfinite(sheddable) and sheddable >= 0 else None
 
+
+SENSOR_STEERING_STATUS = "steering_status"
+
+
+async def async_load_steering_texts(hass: HomeAssistant) -> None:
+    """Load the reason and step texts in the user's language (en as fallback).
+
+    Read once at setup, so a language change shows after a reload, like the other
+    texts the integration builds itself.
+    """
+    texts: dict[str, str] = {}
+    for language in ("en", hass.config.language):
+        loaded = await async_get_translations(hass, language, "exceptions", [DOMAIN])
+        head = f"component.{DOMAIN}.exceptions."
+        for key, value in loaded.items():
+            if key.startswith(head + STEERING_TEXT_PREFIX) and key.endswith(".message"):
+                texts[key[len(head) : -len(".message")]] = value
+    hass.data[STEERING_TEXTS_KEY] = texts
+
+
+def _steering_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    hass = getattr(coordinator, "hass", None)
+    data = getattr(hass, "data", None)
+    texts = data.get(STEERING_TEXTS_KEY) if isinstance(data, dict) else None
+    return steering_report(coordinator, texts)
+
+
+def _steering_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    blockers = _steering_report(coordinator)["blockers"]
+    first = blockers[0] if blockers else None
+    return {
+        "reason": None if first is None else first["reason"],
+        "next_step": None if first is None else first["step"],
+        "blocker_count": len(blockers),
+        "blockers": blockers,
+    }
+
+
+STEERING_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
+    AlphaEmsSensorDescription(
+        key=SENSOR_STEERING_STATUS,
+        translation_key=SENSOR_STEERING_STATUS,
+        name="Steering status",
+        icon="mdi:steering",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        device_class=SensorDeviceClass.ENUM,
+        options=list(STEERING_STATE_OPTIONS),
+        value_fn=lambda c: _steering_report(c)["state"].replace(".", "_"),
+        attributes_fn=_steering_attributes,
+    ),
+)
 
 SENSOR_OUTAGE_STATE = "outage_state"
 SENSOR_OUTAGE_SHADOW_DECISION = "outage_shadow_decision"
