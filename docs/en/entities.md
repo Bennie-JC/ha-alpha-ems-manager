@@ -87,6 +87,8 @@ and *Throughput today* still exist. See the [migration table](#migration-and-rep
 
 ### Expected House Load Today
 
+_Shown as "Expected House Load Today (incl. EV)"; the entity id is unchanged._
+
 `sensor.alpha_ems_expected_house_load_today` — **kWh**
 
 Your expected total house consumption for the whole day, **EV charging included**:
@@ -110,6 +112,8 @@ an invented number.
 the Energy dashboard.
 
 ### Expected House Load Tomorrow
+
+_Shown as "Expected House Load Tomorrow (incl. EV)"; total = base + EV, `includes` lists `base` and `ev`._
 
 `sensor.alpha_ems_expected_house_load_tomorrow` — **kWh**
 
