@@ -50,6 +50,11 @@ class StepPlan:
     stored_energy_value_eur_kwh: float
     binding: tuple[str, ...] = ()
 
+    @property
+    def grid_charge_kwh(self) -> float:
+        """AC energy charged from the grid: charge not covered by PV."""
+        return max(0.0, self.charge_ac_kwh - self.pv_used_kwh)
+
 
 @dataclass(frozen=True)
 class PlanResult:
