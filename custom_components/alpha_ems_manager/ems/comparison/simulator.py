@@ -122,15 +122,33 @@ def _floor_amounts(
     market: Sequence[float],
     export_kwh: Sequence[float],
     base_terms: float,
+    confirmed_conditions: Collection[str],
 ) -> dict[int, float]:
-    """Export-weighted floor top-up (EUR) per floor component, by list index."""
-    out: dict[int, float] = {}
-    for i, comp in enumerate(profile.components):
-        if _is_floor(comp):
-            out[i] = sum(
-                e * (floor_feed_in(m + base_terms, m, comp.value) - (m + base_terms))
-                for e, m in zip(export_kwh, market, strict=True)
-            )
+    """Export-weighted floor top-up (EUR) per floor component, by list index.
+
+    Only the largest confirmed floor applies, as in the calculator, so the
+    whole confirmed top-up goes to that component (the first one on a tie) and
+    the other confirmed floors get 0. An unconfirmed floor gets the extra
+    top-up it would add on top of the confirmed floor, so it spans 0 to that.
+    """
+    floors = [(i, c) for i, c in enumerate(profile.components) if _is_floor(c)]
+    confirmed = [(i, c) for i, c in floors if _is_confirmed(c, confirmed_conditions)]
+    frac = max((c.value for _, c in confirmed), default=0.0)
+
+    def _top_up(fraction: float) -> float:
+        return sum(
+            e * (floor_feed_in(m + base_terms, m, fraction) - (m + base_terms))
+            for e, m in zip(export_kwh, market, strict=True)
+        )
+
+    confirmed_top_up = _top_up(frac)
+    out = {i: 0.0 for i, _ in floors}
+    if confirmed:
+        largest = max(confirmed, key=lambda ic: ic[1].value)[0]
+        out[largest] = confirmed_top_up
+    for i, c in floors:
+        if not _is_confirmed(c, confirmed_conditions):
+            out[i] = _top_up(max(frac, c.value)) - confirmed_top_up
     return out
 
 
@@ -298,7 +316,9 @@ def simulate_annual_cost(
     base_terms = _feed_base(profile, confirmed_conditions, vat)
     kwargs = {
         "vat": vat,
-        "floor_amounts": _floor_amounts(profile, market, export_kwh, base_terms),
+        "floor_amounts": _floor_amounts(
+            profile, market, export_kwh, base_terms, confirmed_conditions
+        ),
         "sums": sums,
         "market_export": market_export,
         "confirmed_conditions": confirmed_conditions,

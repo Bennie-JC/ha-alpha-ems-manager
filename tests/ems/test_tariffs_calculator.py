@@ -169,6 +169,25 @@ def test_fraction_floor_combines_with_eur_markup_and_export_floor():
     assert t.net_feed_in == pytest.approx(0.07)
 
 
+def test_two_fraction_floors_use_only_the_largest():
+    fee = comp("feed_in_fee_per_kwh", 0.08)
+    market = [0.10, 0.30, 0.0, -0.05]
+    expected = [
+        pytest.approx(0.05),  # 0.02 lifted to 0.5 * 0.10, not to 0.04
+        pytest.approx(0.22),  # above both floors
+        pytest.approx(-0.08),  # no floor at m = 0
+        pytest.approx(-0.13),  # no floor at m < 0
+    ]
+    assert _net([_floor(0.4), _floor(0.5), fee], market) == expected
+    assert _net([_floor(0.5), _floor(0.4), fee], market) == expected
+
+
+def test_unconfirmed_floor_is_ignored_next_to_a_confirmed_one():
+    unconfirmed = {**_floor(0.5), "confirmed": False}
+    net = _net([_floor(0.4), unconfirmed, comp("feed_in_fee_per_kwh", 0.08)], [0.10])
+    assert net == [pytest.approx(0.04)]
+
+
 def test_unconfirmed_fraction_components_contribute_nothing():
     starts = day_starts(date(2026, 6, 1))[:1]
     reg = registry(
