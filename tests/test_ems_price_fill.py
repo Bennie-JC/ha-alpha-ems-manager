@@ -225,3 +225,17 @@ def test_only_the_remaining_supplier_day_gives_95_prices_and_a_plan():
     result = build_problem_inputs(snap)
     assert result.reason == OK and result.inputs is not None
     assert result.inputs.problem.steps == 95
+
+
+def test_snapshot_blocks_trading_for_a_supplier_without_a_profile():
+    view = _view()
+    code = "unconfirmed_supplier_profile"
+    base = _snap(view)
+    assert code not in base.tariff_reasons
+    unresolved = _snap(view, supplier_id="no_such_supplier", contract_id="no_contract")
+    assert unresolved.tariffs_confirmed is False
+    assert code in unresolved.tariff_reasons
+    # a supplier without a contract is not "configured": assessment unchanged
+    half = _snap(view, supplier_id="no_such_supplier")
+    assert half.tariff_reasons == base.tariff_reasons
+    assert half.tariffs_confirmed == base.tariffs_confirmed
