@@ -14,22 +14,67 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.61.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.61.md).
 
+Outage management, an automatic emergency reserve, universal EV optimisation and one
+central energy expectation. Automatic emergency-power and EV control are off by
+default and shadow mode is the default. Storage is unchanged; normally an upgrade needs
+no action.
+
+### Outage (emergency power) management
+
+- Confirmed-outage state machine, energy budget, priorities, per-device actions,
+  shedding of non-essential equipment, actuation gate, recovery register, shadow mode
+  and export, simulation and validation tests, sensors, dashboard cards and handbook.
+  Auto-control sits behind a validation gate and falls back to shadow mode on failure.
+
+### Emergency reserve in the LP
+
+- A time-dependent emergency SoC floor per LP step from weather-warning, Liander outage
+  and calendar sources, with a risk model, options flow, optional sensors and the
+  financial impact of the reserve.
+
+### EV
+
+- Universal EV optimisation: charge need from SoC, kWh or km with weekday departures, a
+  soft target SoC in the LP, a generic charger adapter behind the existing write gates, a
+  charge-now switch, options flow, dashboard sensors and docs. EV charging is allowed
+  only in outage state NORMAL.
+
 ### Sensors
 
 - **One central expectation.** The expectation sensors read a single source (the LP plan
-  and the learned models). Added: `expected_base_load`, `expected_pv`,
-  `expected_heating_cooling`, `expected_boiler`, `expected_ev_need` (remaining plan of
-  today, `tomorrow_kwh` attribute), `actual_load_so_far`, `expected_remaining_load`,
-  `expected_net_import`, `expected_net_export`, `expected_energy_cost` and
-  `forecast_reliability`. `expected_house_load_today` = `actual_load_so_far` +
-  `expected_remaining_load`.
-- **Retired:** `learning_confidence` (use `load_forecast_error_trend`) and
-  `forecast_error_7_days` (use `forecast_reliability`), with repair notices.
+  and the learned models), including a day-type model for day +2/+3. Added:
+  `expected_base_load`, `expected_pv`, `expected_heating_cooling`, `expected_boiler`,
+  `expected_ev_need` (remaining plan of today, `tomorrow_kwh` attribute),
+  `actual_load_so_far`, `expected_remaining_load`, `expected_net_import`,
+  `expected_net_export`, `expected_energy_cost` and `forecast_reliability`.
+  `expected_house_load_today` = `actual_load_so_far` + `expected_remaining_load`.
+- **Retired:** `learning_confidence` (use `forecast_error_trend_load`) and
+  `forecast_error_7d` (use `forecast_reliability`); `forecast_error_yesterday` now points
+  to `forecast_reliability`. Repair notices name the replacements.
+- Forecast error trend per forecaster and the backtest tool
+  `scripts/backtest_energy_expectation.py`.
 
-### Documentation
+### LP, economics and tariffs
 
-- The dashboard example and the NL/EN sensor, dashboard and how-it-works pages follow the
-  central expectation.
+- Optional grid import limit, charge from PV only, PV curtail, minimum dwell, minimum
+  charge-campaign size, per-campaign trade result.
+- Tariffs 2027: confirmed profiles for five suppliers, local registry override, source URL
+  and status per rule value, statutory feed-in floor, configurable tax reduction.
+
+### Other
+
+- Flexible loads: boiler and airco write call sites in shadow, gates closed; a default-off
+  AlphaESS firmware allowlist gate.
+- Storage readers moved to the new stores (activation with backup and rollback).
+- Diagnostics, tests and CI repairs.
+
+### Known limitations
+
+- The validation gate needs a shadow export plus owner approval, not 30 shadow days.
+- Boiler and airco execution gates are closed.
+- The 2027 energy tax and some supplier tariffs are unconfirmed.
+- The component expectation sensors cover the remaining plan only.
+- The backtest needs your own statistics.
 
 ## [1.0.0-beta.60] - 2026-12-12
 
