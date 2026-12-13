@@ -18,6 +18,10 @@ class InverterInfo:
     ref: str
     max_power_kw: D[float] | None = None
     is_hybrid: D[bool] | None = None
+    model: D[str] | None = None
+    sw_version: D[str] | None = None
+    # Generic control capability names, e.g. ``set_charge_power_limit``.
+    control_capabilities: D[tuple[str, ...]] | None = None
 
 
 @dataclass(frozen=True)
@@ -28,6 +32,12 @@ class BatteryInfo:
     max_discharge_kw: D[float] | None = None
     sign_convention: D[str] | None = None
     soc_entity: D[str] | None = None
+    power_entity: D[str] | None = None
+    # ``reported`` when the capacity is stated as net/usable, else ``assumed``.
+    net_basis: D[str] | None = None
+    # Round-trip efficiency hint as a fraction (0..1); never safety-critical.
+    round_trip_efficiency: D[float] | None = None
+    inverter_ref: str | None = None
 
 
 @dataclass(frozen=True)
