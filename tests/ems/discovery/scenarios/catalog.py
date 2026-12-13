@@ -12,6 +12,9 @@ counts, the ground truth for classifier tests). Names are synthetic only.
 * ``scenario_boiler_only`` - grid meter plus an electric boiler
 * ``scenario_heat_pump``   - grid meter plus a heat pump
 * ``scenario_ups_only``    - grid meter plus a UPS
+* ``scenario_device_batteries`` - a real home battery plus phone, tablet and
+  watch battery levels (only the home battery counts)
+* ``scenario_car_climate`` - a real air conditioner plus a car climate
 * ``scenario_noisy``       - duplicate sensors, unknown units, a unit with a
   differing case (``KW``/``wh``) and a disabled entity
 """
@@ -96,6 +99,43 @@ def scenario_ups_only() -> Scenario:
     return b.build("ups_only")
 
 
+def scenario_device_batteries() -> Scenario:
+    """A home battery next to personal-device battery levels."""
+    b = Builder()
+    inv = add_inverter(b)
+    add_battery(b, inv)
+    for key in ("phone", "tablet", "watch"):
+        dev = b.device(key, f"Test {key}", model="Model P")
+        b.entity(
+            f"sensor.test_{key}_battery_level",
+            device_id=dev,
+            category=None,
+            device_class="battery",
+            unit="%",
+            state_class="measurement",
+            state="80",
+        )
+    return b.build("device_batteries")
+
+
+def scenario_car_climate() -> Scenario:
+    """A genuine air conditioner next to a car climate entity."""
+    b = Builder()
+    ac = b.device("ac", "Test air conditioner")
+    b.entity("climate.test_ac", device_id=ac, category="climate", state="cool")
+    b.entity(
+        "sensor.test_ac_power",
+        device_id=ac,
+        category=None,
+        device_class="power",
+        unit="W",
+        state_class="measurement",
+    )
+    car = b.device("car", "Test car")
+    b.entity("climate.test_car_climate", device_id=car, category=None, state="off")
+    return b.build("car_climate")
+
+
 def scenario_noisy() -> Scenario:
     """Ambiguous input: duplicates, unknown units, differing unit case."""
     b = Builder()
@@ -160,6 +200,8 @@ ALL_SCENARIOS: dict[str, Callable[[], Scenario]] = {
         scenario_boiler_only,
         scenario_heat_pump,
         scenario_ups_only,
+        scenario_device_batteries,
+        scenario_car_climate,
         scenario_noisy,
     )
 }

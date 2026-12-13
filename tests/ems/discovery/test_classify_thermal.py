@@ -51,7 +51,7 @@ def test_scenarios_with_thermal_give_expected_items():
 def test_scenarios_without_thermal_give_none():
     # Includes the inverter's diagnostic temperature sensor.
     for name, make in ALL_SCENARIOS.items():
-        if name in ("full", "heat_pump", "boiler_only"):
+        if name in ("full", "heat_pump", "boiler_only", "car_climate"):
             continue
         out = classify_thermal(make().snapshot)
         assert out == {"climate": (), "boilers": (), "temperatures": ()}, name
@@ -175,3 +175,10 @@ def test_disabled_entities_ignored():
     b = Builder()
     _temp(b, "sensor.t_off", disabled=True)
     assert classify_thermal(b.build("x").snapshot)["temperatures"] == ()
+
+
+def test_car_climate_is_not_an_air_conditioner_but_real_one_is():
+    snap = ALL_SCENARIOS["car_climate"]().snapshot
+    items = classify_thermal(snap)["climate"]
+    assert [c.climate_entity.value for c in items] == ["climate.test_ac"]
+    assert items[0].kind.value == "air_conditioner"
