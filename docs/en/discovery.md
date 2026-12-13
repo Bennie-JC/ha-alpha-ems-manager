@@ -62,7 +62,7 @@ discharge power, the grid connection limit and both sign conventions. Detected
 values are only suggested; a limit the profile does not give has no default, and
 nothing is stored until the user submits the step. Out-of-range values and
 unknown sign conventions give a field error. The confirmed values are stored as
-the same flat keys the classic setup writes, and the later missing-data step
+the same flat keys the options pages edit, and the later missing-data step
 does not ask for them again.
 
 ## History evidence (sign conventions and units)

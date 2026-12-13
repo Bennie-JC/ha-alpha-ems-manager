@@ -207,9 +207,7 @@ async def run_wizard(hass: HomeAssistant, case: Case) -> dict[str, Any]:
     try:
         flows = hass.config_entries.flow
         result = await flows.async_init(DOMAIN, context={"source": SOURCE_USER})
-        result = await flows.async_configure(
-            result["flow_id"], {"classic_setup": False}
-        )
+        result = await flows.async_configure(result["flow_id"], {})
         while result["type"] is FlowResultType.FORM:
             step = result["step_id"]
             if step == "safety":

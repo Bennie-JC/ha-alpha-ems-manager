@@ -57,9 +57,7 @@ async def _to_safety(hass: HomeAssistant, profile: InstallationProfile | None = 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"classic_setup": False}
-    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     if result["step_id"] == "detected":
         result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     return result

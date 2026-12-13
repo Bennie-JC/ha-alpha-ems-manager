@@ -95,9 +95,7 @@ async def test_guided_flow_creates_an_entry_from_stub_data(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "welcome"
 
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"classic_setup": False}
-    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "detected"
 
