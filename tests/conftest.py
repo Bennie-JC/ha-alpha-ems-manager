@@ -726,6 +726,24 @@ def solcast(hass: HomeAssistant, solcast_config_entry: MockConfigEntry) -> FakeS
     return fake
 
 
+@pytest.fixture(autouse=True)
+def _explicit_profile_provider():
+    """Install a fixed synthetic wizard profile; reset to discovery afterwards.
+
+    The default provider is real discovery; tests that want the old synthetic
+    categories (grid, solar, battery, ev) get them from here, explicitly.
+    """
+    from custom_components.alpha_ems_manager.setup_profile import (
+        set_profile_provider,
+        stub_profile,
+    )
+
+    profile = stub_profile()
+    set_profile_provider(lambda _hass: profile)
+    yield
+    set_profile_provider(None)
+
+
 @pytest.fixture
 def full_profile():
     """Install a profile with every category so the options menu shows them all."""
