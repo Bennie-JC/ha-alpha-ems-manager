@@ -130,6 +130,7 @@ from .const import (
     NG_STRATEGY_OPTIONS,
     OWNERSHIP_OWNED,
     PRICE_SENSOR_PRECISION,
+    SENSOR_ACTUAL_LOAD_SO_FAR,
     SENSOR_BATTERY_OWNER,
     SENSOR_BATTERY_PLANNED_POWER,
     SENSOR_BATTERY_POWER,
@@ -156,14 +157,19 @@ from .const import (
     SENSOR_EV_EXPECTED_SOC_AT_DEPARTURE,
     SENSOR_EXPECTED_BASE,
     SENSOR_EXPECTED_BOILER,
+    SENSOR_EXPECTED_ENERGY_COST,
     SENSOR_EXPECTED_EV,
     SENSOR_EXPECTED_HEATING_COOLING,
     SENSOR_EXPECTED_LOAD_TODAY,
     SENSOR_EXPECTED_LOAD_TOMORROW,
+    SENSOR_EXPECTED_NET_EXPORT,
+    SENSOR_EXPECTED_NET_IMPORT,
     SENSOR_EXPECTED_PV,
+    SENSOR_EXPECTED_REMAINING_LOAD,
     SENSOR_EXPORT_PRICE,
     SENSOR_FORECAST_ERROR_WINDOW,
     SENSOR_FORECAST_ERROR_YESTERDAY,
+    SENSOR_FORECAST_RELIABILITY,
     SENSOR_GRID_POWER,
     SENSOR_HOUSE_LOAD_POWER,
     SENSOR_IMPORT_PRICE,
@@ -2831,6 +2837,143 @@ EXPECTATION_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     ),
     _expectation_sensor(SENSOR_EXPECTED_PV, "Expected PV", "mdi:solar-power", "pv_kwh"),
 )
+
+
+def _plan_remaining_kwh(coordinator: AlphaEmsCoordinator) -> float | None:
+    """The plan's remaining total for today (never negative), None without a plan.
+
+    ``plan_view.expectation`` is built with no measured energy, so ``total_kwh``
+    already is the remaining plan; ``expectation.remaining_kwh`` is not used.
+    """
+    day = _expectation_day(coordinator, 0)
+    return None if day is None else _round(max(0.0, day.total_kwh))
+
+
+def _actual_load_so_far(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Energy measured so far today, None while there is no plan."""
+    if _expectation_day(coordinator, 0) is None:
+        return None
+    return _round(_actual_so_far(coordinator))
+
+
+def _has_pv(coordinator: AlphaEmsCoordinator) -> bool:
+    config = getattr(coordinator, "config", None)
+    return bool(getattr(config, "has_pv", False))
+
+
+def _net_import(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Net import of the plan today; unknown without PV (no import claim)."""
+    day = _expectation_day(coordinator, 0)
+    if day is None or not _has_pv(coordinator):
+        return None
+    return _round(max(0.0, day.net_import_kwh))
+
+
+def _net_export(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Net export of the plan today; unknown without PV (no export claim)."""
+    day = _expectation_day(coordinator, 0)
+    if day is None or not _has_pv(coordinator):
+        return None
+    return _round(max(0.0, -day.net_import_kwh))
+
+
+def _energy_cost(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Expected cost of the plan today (EUR), None without prices."""
+    day = _expectation_day(coordinator, 0)
+    if day is None or day.cost_eur is None:
+        return None
+    return _round(day.cost_eur)
+
+
+def _forecast_reliability(coordinator: AlphaEmsCoordinator) -> float | None:
+    """100 minus the absolute 7-day bias % of the active load forecaster, 0-100.
+
+    Read from the existing ``ErrorTrend`` values; None with too little data.
+    """
+    active, per = _trend_quantity(coordinator, "load")
+    window = (per.get(active) or {}).get("7d")
+    bias = None if not window else window.get("bias_pct")
+    if bias is None:
+        return None
+    return round(max(0.0, min(100.0, 100.0 - abs(bias))), 1)
+
+
+def _plain_expectation_sensor(
+    key: str,
+    name: str,
+    icon: str,
+    value_fn: Callable[[AlphaEmsCoordinator], float | None],
+    unit: str,
+    device_class: SensorDeviceClass | None,
+) -> AlphaEmsSensorDescription:
+    return AlphaEmsSensorDescription(
+        key=key,
+        name=name,
+        icon=icon,
+        translation_key=key,
+        device_class=device_class,
+        native_unit_of_measurement=unit,
+        value_fn=value_fn,
+        unrecorded=True,
+    )
+
+
+#: Always registered; each reads ``plan_view.expectation`` (or the error trend).
+EXPECTATION_TOTAL_SENSORS: tuple[AlphaEmsSensorDescription, ...] = tuple(
+    _plain_expectation_sensor(key, name, icon, fn, unit, dc)
+    for key, name, icon, fn, unit, dc in (
+        (
+            SENSOR_ACTUAL_LOAD_SO_FAR,
+            "Actual load so far",
+            "mdi:home-lightning-bolt",
+            _actual_load_so_far,
+            UnitOfEnergy.KILO_WATT_HOUR,
+            SensorDeviceClass.ENERGY,
+        ),
+        (
+            SENSOR_EXPECTED_REMAINING_LOAD,
+            "Expected remaining load",
+            "mdi:home-lightning-bolt-outline",
+            _plan_remaining_kwh,
+            UnitOfEnergy.KILO_WATT_HOUR,
+            SensorDeviceClass.ENERGY,
+        ),
+        (
+            SENSOR_EXPECTED_NET_IMPORT,
+            "Expected net import",
+            "mdi:transmission-tower-import",
+            _net_import,
+            UnitOfEnergy.KILO_WATT_HOUR,
+            SensorDeviceClass.ENERGY,
+        ),
+        (
+            SENSOR_EXPECTED_NET_EXPORT,
+            "Expected net export",
+            "mdi:transmission-tower-export",
+            _net_export,
+            UnitOfEnergy.KILO_WATT_HOUR,
+            SensorDeviceClass.ENERGY,
+        ),
+        (
+            SENSOR_EXPECTED_ENERGY_COST,
+            "Expected energy cost",
+            "mdi:currency-eur",
+            _energy_cost,
+            "EUR",
+            SensorDeviceClass.MONETARY,
+        ),
+        (
+            SENSOR_FORECAST_RELIABILITY,
+            "Forecast reliability",
+            "mdi:target",
+            _forecast_reliability,
+            PERCENTAGE,
+            None,
+        ),
+    )
+)
+
+
 #: Registered only when the equipment exists (see ``_expectation_descriptions``).
 EXPECTATION_HEATING_COOLING_SENSOR = _expectation_sensor(
     SENSOR_EXPECTED_HEATING_COOLING,
@@ -2855,7 +2998,7 @@ def _expectation_descriptions(
     options: dict[str, Any], coordinator: AlphaEmsCoordinator
 ) -> tuple[AlphaEmsSensorDescription, ...]:
     """The expectation sensors for the equipment this installation has."""
-    found = EXPECTATION_SENSORS
+    found = EXPECTATION_SENSORS + EXPECTATION_TOTAL_SENSORS
     if options.get(CONF_AIRCO_PLANNING_ENABLED, False) is True:
         found += (EXPECTATION_HEATING_COOLING_SENSOR,)
     if options.get(CONF_BOILER_PLANNING_ENABLED, False) is True:

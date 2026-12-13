@@ -28,5 +28,6 @@ INSIGHT_ENTITIES = frozenset(
 # 27 -> 28 with the campaign starts counter (#780).
 # 28 -> 31 with the three forecast error trend sensors (#910).
 # 31 -> 34 with the three EV dashboard sensors (#1007).
-# 34 -> 36 with the two always-on expectation sensors (#1017).
-LEGACY_ENTITY_COUNT = 36
+# 34 -> 36 with the two always-on expectation sensors (#1017), 36 -> 42 with the
+# six totals/import/export/cost/reliability sensors (#1018).
+LEGACY_ENTITY_COUNT = 42

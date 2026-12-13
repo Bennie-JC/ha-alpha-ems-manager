@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **46 sensoren, één binaire sensor en één keuze-entiteit** aan — samen 48 (plus maximaal drie optionele verwachtingssensoren).
+**In één zin:** Alpha EMS maakt **52 sensoren, één binaire sensor en één keuze-entiteit** aan — samen 54 (plus maximaal drie optionele verwachtingssensoren).
 
-<!-- entity-count: 48 -->
+<!-- entity-count: 54 -->
 
 ## Waarom dit belangrijk is
 
@@ -413,6 +413,31 @@ De PV-energie die het plan verwacht te gebruiken.
 `sensor.alpha_ems_expected_ev_need` — kWh
 
 Alleen aangemaakt als airco-/warmtepompplanning, boilerplanning of een EV-lader is ingesteld.
+
+`sensor.alpha_ems_actual_load_so_far` — kWh
+
+Het verbruik dat vandaag tot nu toe is gemeten.
+
+`sensor.alpha_ems_expected_remaining_load` — kWh
+
+Wat het plan van nu tot middernacht nog aan verbruik verwacht; nooit negatief.
+`sensor.alpha_ems_expected_house_load_today` is gelijk aan `actual_load_so_far` plus
+`expected_remaining_load`.
+
+`sensor.alpha_ems_expected_net_import` en `sensor.alpha_ems_expected_net_export` — kWh
+
+Het netto-import- of netto-exportoverschot van het plan voor de rest van vandaag (nooit
+negatief). Zonder PV staan ze op onbekend: er wordt dan geen import of export beweerd.
+
+`sensor.alpha_ems_expected_energy_cost` — EUR
+
+De verwachte kosten van het plan voor de rest van vandaag (import maal prijs min export maal
+prijs). Onbekend zonder prijzen.
+
+`sensor.alpha_ems_forecast_reliability` — %
+
+100 min de absolute 7-daagse afwijking (bias, %) van de actieve verbruiksverwachting, uit
+`forecast_error_trend_load`. Onbekend bij te weinig data.
 
 ### Plansensoren en plan_source
 
