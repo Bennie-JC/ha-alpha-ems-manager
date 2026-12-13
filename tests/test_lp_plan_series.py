@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -135,7 +135,9 @@ def test_without_an_lp_view_the_state_is_unknown_and_quarters_empty():
     assert description().attributes_fn(coord)["quarters"] == []
 
 
-async def test_setup_creates_the_series_sensor_as_the_unrecorded_class():
+async def test_setup_creates_the_series_sensor_as_the_unrecorded_class(monkeypatch):
+    # The steering texts need a real hass for the translation cache (#1248).
+    monkeypatch.setattr(sensor_module, "async_load_steering_texts", AsyncMock())
     coord = MagicMock(entry=SimpleNamespace(entry_id="e", title="t"))
     added: list = []
     await sensor_module.async_setup_entry(
