@@ -325,6 +325,7 @@ def test_the_pip_install_jobs_are_the_expected_ones():
         "ems-ng-ci.yml:guard-checks",
         "ems-ng-ci.yml:heavy",
         "ems-ng-ci.yml:install",
+        "dashboard-e2e.yml:dashboard-e2e",
     }
 
 
