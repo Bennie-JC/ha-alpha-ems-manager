@@ -202,7 +202,7 @@ def translate(
         energy_ac_kwh=energy,
         average_power_kw=energy / INTERVAL_HOURS,
         interval_hours=INTERVAL_HOURS,
-        floor_soc_percent=plan.reserve.configured_min_soc_percent,
+        floor_soc_percent=plan.reserve.write_floor_percent,
         # The pack's own maximum. Phase 4 only ever discharges, so this is unused
         # on this path -- it is carried so the field has one definition rather
         # than two, and so a charge built elsewhere cannot forget it.

@@ -464,7 +464,10 @@ from .economic_snapshot import (
 )
 from .ems.discovery.profile import InstallationProfile
 from .ems.emergency_reserve.learned import ReserveSuggestion
-from .ems.emergency_reserve.runtime import physical_floor_percent
+from .ems.emergency_reserve.runtime import (
+    effective_discharge_floor_percent,
+    physical_floor_percent,
+)
 from .ems.emergency_reserve.types import ReserveDecision
 from .ems.execution.external_writes import ExternalWriteTracker
 from .ems.forecast.battery_learn import BatteryEstimate
@@ -4229,7 +4232,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         min_soc = None
         if plan is not None and plan.state is not None:
             max_discharge_kw = plan.state.limits.max_discharge_kw
-            min_soc = plan.reserve.configured_min_soc_percent
+            min_soc = plan.reserve.write_floor_percent
             headroom_kwh = max(
                 0.0,
                 plan.state.energy_kwh - plan.state.limits.energy_for_soc(min_soc),
@@ -7591,7 +7594,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # the conversion to a rate happens once, in :mod:`.dispatch`, against
             # the quarter's own remaining time.
             floor_kwh = plan.state.limits.energy_for_soc(
-                plan.reserve.configured_min_soc_percent
+                plan.reserve.write_floor_percent
             )
             reserve_headroom_kwh = max(0.0, plan.state.energy_kwh - floor_kwh)
         return {
@@ -9653,7 +9656,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # signed value is rebuilt at the Dispatch boundary.
                 battery_power_kw=0.0 if holds else rate_kw,
                 holds_at_zero=holds,
-                floor_soc_percent=plan.reserve.configured_min_soc_percent,
+                floor_soc_percent=plan.reserve.write_floor_percent,
                 # **The pack's own maximum, and the only ceiling there is.** Passed
                 # for a charge and ignored for an export, because a charge cutoff is
                 # an upper state of charge and a discharge cutoff is a lower one.
@@ -9665,7 +9668,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         return control_intent_for(
             decision,
-            floor_soc_percent=plan.reserve.configured_min_soc_percent,
+            floor_soc_percent=plan.reserve.write_floor_percent,
             # The pack's own maximum, and the only ceiling there is. If it cannot
             # be read the device layer refuses the charge rather than substituting
             # the discharge floor or a constant.
@@ -16429,6 +16432,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         del self._control_events[MAX_CONTROL_EVENTS_REPORTED:]
 
+    def _reserve_percent_now(self) -> float | None:
+        """The current emergency reserve in percent, or None without one."""
+        decision = self.emergency_reserve
+        if decision is None or not decision.enabled:
+            return None
+        return decision.current_reserve_frac * 100.0
+
     def _build_battery_plan(
         self,
         *,
@@ -16479,6 +16489,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 today_pv=() if pv_today is None else pv_today.intervals,
                 tomorrow_pv=() if pv_tomorrow is None else pv_tomorrow.intervals,
                 absorb_surplus=absorb_surplus,
+                discharge_floor_percent=effective_discharge_floor_percent(
+                    physical_floor_percent(
+                        self.config.battery_min_soc_percent, entry_options(self)
+                    ),
+                    self._reserve_percent_now(),
+                ),
             )
         except Exception:
             self._log.warning(

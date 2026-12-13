@@ -45,12 +45,13 @@ release rather than leaving it untested until Phase 10.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any
 
 from .api import LoadForecast
 from .battery import (
+    BATTERY_MAX_SOC_PERCENT,
     BatteryInputs,
     BatteryLimits,
     BatteryRequest,
@@ -306,6 +307,7 @@ def build_plan(
     today_pv: Sequence[float | None] = (),
     tomorrow_pv: Sequence[float | None] = (),
     absorb_surplus: bool = False,
+    discharge_floor_percent: float | None = None,
 ) -> BatteryPlan:
     """Build one refresh's plan. Pure, total, and it never raises.
 
@@ -315,6 +317,14 @@ def build_plan(
     """
     chosen: BatteryPolicy = policy or DEFAULT_POLICY()
     reserve = static_reserve(configured_min_soc_percent)
+    if discharge_floor_percent is not None:
+        reserve = replace(
+            reserve,
+            discharge_floor_percent=max(
+                0.0,
+                min(BATTERY_MAX_SOC_PERCENT, discharge_floor_percent),
+            ),
+        )
     inputs = BatteryInputs(
         soc_percent=soc_percent,
         capacity_kwh=capacity_kwh if isinstance(capacity_kwh, (int, float)) else None,
@@ -598,6 +608,7 @@ def plan_as_dict(plan: BatteryPlan, tz: Any = None) -> dict[str, Any]:
         "reserve": {
             "configured_min_soc_percent": plan.reserve.configured_min_soc_percent,
             "effective_min_soc_percent": plan.reserve.effective_min_soc_percent,
+            "discharge_floor_percent": plan.reserve.write_floor_percent,
             "source": plan.reserve.source,
             "raised_above_configured": plan.reserve.raised_above_configured,
             "rule": (
