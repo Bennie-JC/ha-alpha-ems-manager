@@ -83,12 +83,10 @@ def physical_floor_percent(
 ) -> float:
     """The physical SoC floor in percent that the LP and the inverter use.
 
-    Feature off: the manual minimum, exactly as before. Feature on: the manual
-    minimum no longer feeds the floor; the floor is the safety minimum that
-    applies today when the manual value is 0 (the device's own cutoff and
-    hardware minimum), never lower. The emergency floor is a planning bound
-    only and never reaches this function, so the discharge cutoff written to
-    the inverter always comes from here.
+    Feature off: the configured minimum, exactly as before. Feature on: the
+    configured minimum is not an absolute floor and this returns 0.0; the
+    reserve rules (the emergency floor and targets, a planning bound only) take
+    over. The discharge cutoff written to the inverter always comes from here.
     """
     if emergency_enabled(options):
         return 0.0

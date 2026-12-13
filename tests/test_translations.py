@@ -205,7 +205,6 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "ev_soc_entity",
         "ev_state_entity",
         "ev_energy_added_entity",
-        "ev_label",
         "ev_charge_switch_entity",
         "ev_current_number_entity",
         "ev_power_number_entity",
@@ -708,3 +707,18 @@ def test_every_sensor_translation_key_exists_in_every_language(lang: str) -> Non
     control = blocks["control_state"]
     assert "name" not in control
     assert control["state"]
+
+
+def test_price_supplier_issue_text_exists_in_en_and_nl():
+    for lang in ("en", "nl"):
+        data = json.loads(
+            (
+                Path(__file__).parent.parent
+                / "custom_components/alpha_ems_manager/translations"
+                / f"{lang}.json"
+            ).read_text("utf-8")
+        )
+        issue = data["issues"]["price_supplier_unresolved"]
+        assert issue["title"] and "{supplier}" in issue["description"]
+        options = data["selector"]["unavailable_reason"]["options"]
+        assert options["no_supplier"] and options["supplier_unresolved"]
