@@ -36,4 +36,5 @@ INSIGHT_ENTITIES = frozenset(
 # sensors (#1019), 41 -> 40 with the COP trend sensor (airco planning only, #1179).
 # 40 -> 41 with the measured load so far sensor (#1176), 41 -> 42 with the
 # steering status sensor (#1119).
-LEGACY_ENTITY_COUNT = 42
+# 42 -> 44 with the two plan-independent base load sensors (#1364).
+LEGACY_ENTITY_COUNT = 44

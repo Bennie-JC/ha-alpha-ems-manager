@@ -1182,6 +1182,12 @@
       "expected_base_load": {
         "name": "Verwacht basisverbruik"
       },
+      "expected_base_load_today": {
+        "name": "Verwacht basisverbruik vandaag zonder EV"
+      },
+      "expected_base_load_tomorrow": {
+        "name": "Verwacht basisverbruik morgen zonder EV"
+      },
       "expected_pv": {
         "name": "Verwachte zonne-opbrengst"
       },

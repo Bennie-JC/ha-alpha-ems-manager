@@ -158,6 +158,8 @@ from .const import (
     SENSOR_EV_DECISION_REASON,
     SENSOR_EV_EXPECTED_SOC_AT_DEPARTURE,
     SENSOR_EXPECTED_BASE,
+    SENSOR_EXPECTED_BASE_TODAY,
+    SENSOR_EXPECTED_BASE_TOMORROW,
     SENSOR_EXPECTED_BOILER,
     SENSOR_EXPECTED_ENERGY_COST,
     SENSOR_EXPECTED_EV,
@@ -3148,6 +3150,67 @@ def _expectation_sensor(
     )
 
 
+def _base_today_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Baseline load of today without EV: measured so far plus the remainder.
+
+    Plan independent: read from the learned forecast only. The baseline
+    already excludes the EV sessions, and is ``None`` while not publishable.
+    """
+    forecast = coordinator.today_forecast
+    if forecast is None or forecast.forecast_total_kwh is None:
+        return None
+    return _round(forecast.forecast_total_kwh)
+
+
+def _base_tomorrow_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Baseline load forecast of tomorrow without EV, plan independent."""
+    forecast = coordinator.tomorrow_forecast
+    if forecast is None or not forecast.available:
+        return None
+    return _round(forecast.total_kwh)
+
+
+def _base_attributes(
+    value_fn: Callable[[AlphaEmsCoordinator], float | None], tomorrow: bool
+) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
+    def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+        value = value_fn(coordinator)
+        if value is None:
+            return {}
+        forecast = (
+            coordinator.tomorrow_forecast
+            if tomorrow
+            else (coordinator.data or {}).get("today_baseline")
+        )
+        return {
+            "base_kwh": value,
+            "source": "learned_baseline",
+            "model_days": None if forecast is None else forecast.source_days,
+            "includes": ["base"],
+        }
+
+    return attributes
+
+
+def _base_sensor(
+    key: str,
+    name: str,
+    icon: str,
+    value_fn: Callable[[AlphaEmsCoordinator], float | None],
+    tomorrow: bool,
+) -> AlphaEmsSensorDescription:
+    return AlphaEmsSensorDescription(
+        key=key,
+        name=name,
+        icon=icon,
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        value_fn=value_fn,
+        attributes_fn=_base_attributes(value_fn, tomorrow),
+        unrecorded=True,
+    )
+
+
 #: Always registered: the base load and the PV the plan expects to use.
 EXPECTATION_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     _expectation_sensor(
@@ -3157,6 +3220,20 @@ EXPECTATION_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         "base_kwh",
     ),
     _expectation_sensor(SENSOR_EXPECTED_PV, "Expected PV", "mdi:solar-power", "pv_kwh"),
+    _base_sensor(
+        SENSOR_EXPECTED_BASE_TODAY,
+        "Expected base load today without EV",
+        "mdi:home-lightning-bolt-outline",
+        _base_today_value,
+        False,
+    ),
+    _base_sensor(
+        SENSOR_EXPECTED_BASE_TOMORROW,
+        "Expected base load tomorrow without EV",
+        "mdi:home-clock-outline",
+        _base_tomorrow_value,
+        True,
+    ),
 )
 
 

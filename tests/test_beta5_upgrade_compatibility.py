@@ -269,6 +269,12 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         ),
         "sensor.alpha_ems_ev_decision_reason": f"{entry_id}_ev_decision_reason",
         "sensor.alpha_ems_expected_base_load": f"{entry_id}_expected_base_load",
+        "sensor.alpha_ems_expected_base_load_today_without_ev": (
+            f"{entry_id}_expected_base_load_today"
+        ),
+        "sensor.alpha_ems_expected_base_load_tomorrow_without_ev": (
+            f"{entry_id}_expected_base_load_tomorrow"
+        ),
         "sensor.alpha_ems_expected_pv": f"{entry_id}_expected_pv",
         # Renamed to "Base load so far" (#1176): the unique id is unchanged.
         "sensor.alpha_ems_base_load_so_far": f"{entry_id}_actual_load_so_far",
