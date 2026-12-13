@@ -101,11 +101,36 @@ def test_new_path_equals_production_day_type_profile():
     assert bt.NEW_SOURCE == "day_type"
 
 
-def test_new_path_dst_target_uses_wall_clock_slots():
-    days = bt.parse_series(_export(date(2026, 2, 20), 50), SID, TZ)
-    decision = date(2026, 3, 28)  # D+1 is the 92-quarter day
+def _hourly_shape_export(first, days):
+    """Hourly mean that depends on the LOCAL hour of day (non-flat profile)."""
+    rows = []
+    t = datetime(first.year, first.month, first.day, tzinfo=TZ).astimezone(UTC)
+    end = first + timedelta(days=days)
+    end = datetime(end.year, end.month, end.day, tzinfo=TZ).astimezone(UTC)
+    while t < end:
+        rows.append({"start": t.isoformat(), "mean": 1.0 + t.astimezone(TZ).hour / 10})
+        t += timedelta(hours=1)
+    return {SID: rows}
+
+
+@pytest.mark.parametrize(
+    ("dst_day", "skipped_hour", "repeated_hour"),
+    [(date(2026, 3, 29), 2, None), (date(2026, 10, 25), None, 2)],
+)
+def test_new_path_dst_target_uses_local_wall_clock_slots(
+    dst_day, skipped_hour, repeated_hour
+):
+    days = bt.parse_series(
+        _hourly_shape_export(dst_day - timedelta(days=45), 50), SID, TZ
+    )
+    decision = dst_day - timedelta(days=1)
     totals = bt.new_forecast(days, decision, TZ)
-    assert totals[1] == pytest.approx(23.0 * 3.0)  # Sunday level 3.0, 23 hours
+    hours = [h for h in range(24) if h != skipped_hour]
+    if repeated_hour is not None:
+        hours.append(repeated_hour)  # 02:00-02:59 occurs twice
+    expected = sum(1.0 + h / 10 for h in hours)  # kWh/h == kWh per hour slot
+    assert len(bt._local_day_quarters(dst_day, TZ)) == 4 * len(hours)
+    assert totals[1] == pytest.approx(expected)
 
 
 def test_causality_garbage_on_or_after_decision():

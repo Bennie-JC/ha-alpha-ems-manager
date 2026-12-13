@@ -212,9 +212,8 @@ def new_forecast(
     out: list[float | None] = []
     for day in window_days(decision):
         profile = day_type_load_profile(past, decision, day)
-        values = [
-            profile[q.hour * 4 + q.minute // 15] for q in _local_day_quarters(day, tz)
-        ]
+        local = [q.astimezone(tz) for q in _local_day_quarters(day, tz)]
+        values = [profile[lq.hour * 4 + lq.minute // 15] for lq in local]
         if any(v is None or not math.isfinite(v) or v < 0 for v in values):
             out.append(None)
         else:
