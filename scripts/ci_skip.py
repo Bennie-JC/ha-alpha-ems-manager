@@ -8,6 +8,7 @@ Both decisions are conservative: any doubt, missing data or API error means "run
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import sys
@@ -39,7 +40,9 @@ def decide_push(tree, success_runs, failed_trees) -> bool:
     return False
 
 
-def decide_nightly(head_sha, commits_since, last_real_full_run, now) -> bool:
+def decide_nightly(
+    head_sha, commits_since, last_real_full_run, now, max_age=MAX_AGE
+) -> bool:
     """True when the nightly must run the full suite.
 
     ``last_real_full_run``: None or a dict with ``completed_at`` (aware datetime).
@@ -51,7 +54,7 @@ def decide_nightly(head_sha, commits_since, last_real_full_run, now) -> bool:
     completed = last_real_full_run.get("completed_at")
     if completed is None or commits_since is None or commits_since > 0:
         return True
-    return now - completed > MAX_AGE
+    return now - completed > max_age
 
 
 def _parse_time(value):
@@ -131,7 +134,7 @@ def _is_real_full_run(api, repo, run_id) -> bool:
     )
 
 
-def nightly_decision(api, repo, head_sha, now) -> bool:
+def nightly_decision(api, repo, head_sha, now, max_age=MAX_AGE) -> bool:
     file = NIGHTLY_PATH.rsplit("/", 1)[1]
     last = None
     for run in _runs(api, repo, file, "success"):
@@ -150,6 +153,7 @@ def nightly_decision(api, repo, head_sha, now) -> bool:
         commits_since,
         {"completed_at": _parse_time(last["updated_at"])},
         now,
+        max_age,
     )
 
 
@@ -159,16 +163,37 @@ def _emit(name, value):
     print(f"{name}={'true' if value else 'false'}")
 
 
+def _min_one(value):
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be an integer of at least 1")
+    return number
+
+
+def _parse_nightly_args(argv):
+    parser = argparse.ArgumentParser(prog="ci_skip.py nightly")
+    parser.add_argument(
+        "--max-age-days",
+        type=_min_one,
+        default=MAX_AGE.days,
+        help="run the full suite when the last real full run is older (default 7)",
+    )
+    return parser.parse_args(argv)
+
+
 def main(argv=None, api=None, env=None, now=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     env = os.environ if env is None else env
     mode = argv[0] if argv else "push"
     name = "run" if mode == "nightly" else "already_passed"
+    max_age = MAX_AGE
+    if mode == "nightly":
+        max_age = timedelta(days=_parse_nightly_args(argv[1:]).max_age_days)
     try:
         api = api or _make_api()
         repo, sha = env["REPO"], env["SHA"]
         if mode == "nightly":
-            value = nightly_decision(api, repo, sha, now or datetime.now(UTC))
+            value = nightly_decision(api, repo, sha, now or datetime.now(UTC), max_age)
         else:
             ref_type, event = env.get("REF_TYPE"), env.get("EVENT_NAME")
             if not (event == "push" and ref_type in ("branch", "tag")):
