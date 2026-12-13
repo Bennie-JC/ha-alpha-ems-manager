@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
@@ -43,6 +43,7 @@ from ..ems.outage.inputs import read_inputs
 from ..ems.outage.modes import select_mode
 from ..ems.outage.plan import Plan, build_plan
 from ..ems.outage.policy_schema import OutagePolicy
+from ..ems.outage.report import ShadowSummary
 from ..ems.outage.resolver import resolve_devices
 from ..ems.outage.state import OutageState, OutageStateMachine
 
@@ -81,6 +82,7 @@ class OutageShadow:
     mode_since: datetime | None = None
     started_at: datetime | None = None
     decision: ShadowDecision | None = None
+    summary: ShadowSummary = field(default_factory=ShadowSummary)
 
 
 def _options(coord: Any) -> Mapping[str, Any]:
@@ -209,6 +211,7 @@ def run_outage_shadow(coord: Any, view: Any = None) -> None:
         from homeassistant.util import dt as dt_util
 
         shadow.decision = evaluate(coord, dt_util.utcnow(), shadow)
+        shadow.summary.observe(shadow.decision)
     except Exception:
         _LOGGER.debug("outage shadow run failed", exc_info=True)
 

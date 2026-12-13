@@ -76,6 +76,8 @@ async def test_diagnostics_report_every_documented_section(
         "emergency_reserve",
         # Forecast error trend summary (#910): sample counts and MAE only.
         "ems_forecast_error_trend",
+        # Outage shadow validation export (#939): counts and categories only.
+        "outage",
     }
 
 

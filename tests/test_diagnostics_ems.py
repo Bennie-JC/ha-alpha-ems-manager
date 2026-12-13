@@ -326,3 +326,42 @@ async def test_diagnostics_forecast_error_trend_has_no_raw_series(
     assert entry["7d"] == {"mae_kwh": 2.0, "samples": 24}
     assert entry["weeks"] >= 1
     assert "days" not in entry and "weekly" not in entry
+
+
+OUTAGE_KEYS = {
+    "cycles",
+    "modes_visited",
+    "mode_cycles",
+    "mode_seconds",
+    "safety_hits",
+    "safety_hit_total",
+}
+
+
+async def test_outage_block_has_only_the_documented_keys_and_no_ids(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.ems.outage.plan import (
+        Plan,
+        PlannedAction,
+    )
+    from custom_components.alpha_ems_manager.ems.outage.report import ShadowSummary
+
+    coordinator = setup_integration.runtime_data
+    empty = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert set(empty["outage"]) == OUTAGE_KEYS
+    assert empty["outage"]["cycles"] == 0
+
+    summary = ShadowSummary()
+    plan = Plan(
+        "saving",
+        (PlannedAction("switch.secret_boiler", "on", "safety: frost risk, x"),),
+    )
+    summary.observe(SimpleNamespace(mode="saving", plan=plan))
+    coordinator.outage_shadow = SimpleNamespace(summary=summary)
+    after = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert set(after["outage"]) == OUTAGE_KEYS
+    assert after["outage"]["safety_hits"] == {"frost_protection": 1}
+    assert "secret_boiler" not in str(after["outage"])

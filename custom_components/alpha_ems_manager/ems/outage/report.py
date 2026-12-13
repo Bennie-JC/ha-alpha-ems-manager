@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from datetime import datetime
 from typing import Any
 
 #: Longest reason code kept; longer or odd text collapses to ``REASON_OTHER``.
@@ -60,4 +61,95 @@ def build_report(decision: Any) -> dict[str, Any]:
             "state": reason_code(getattr(decision, "state_reason", None)),
             "mode": reason_code(getattr(decision, "mode_reason", None)),
         },
+    }
+
+
+#: Longest gap (s) between two observations counted as time spent in a mode.
+MAX_STEP_S = 3600.0
+#: Most distinct modes kept in the summary (the vocabulary is far smaller).
+MAX_MODES = 16
+#: Closed categories of safety-rule hits; the wording of a rule reason is
+#: reduced to one of these so no free text or device label can leak.
+HIT_PHASE = "phase_limit"
+HIT_FROST = "frost_protection"
+HIT_MAX_OFF = "max_off_time"
+HIT_OTHER = "other"
+_SAFETY_PREFIX = "safety:"
+
+
+def safety_hit_category(reason: Any) -> str | None:
+    """Return the safety-hit category of an action reason, else ``None``."""
+    if not isinstance(reason, str):
+        return None
+    text = reason.strip().lower()
+    if not text.startswith(_SAFETY_PREFIX):
+        return None
+    if "phase" in text:
+        return HIT_PHASE
+    if "frost" in text:
+        return HIT_FROST
+    if "maximum" in text:
+        return HIT_MAX_OFF
+    return HIT_OTHER
+
+
+class ShadowSummary:
+    """Running totals of the shadow decisions, for the validation gate.
+
+    In memory only; nothing is stored or written. Holds counts, durations,
+    modes and safety-rule hit categories, never entity names or ids.
+    """
+
+    def __init__(self) -> None:
+        self.cycles = 0
+        self.mode_seconds: dict[str, float] = {}
+        self.mode_cycles: Counter[str] = Counter()
+        self.safety_hits: Counter[str] = Counter()
+        self._last_at: datetime | None = None
+        self._last_mode: str | None = None
+
+    def observe(self, decision: Any) -> None:
+        """Fold one shadow decision into the totals."""
+        mode = reason_code(getattr(decision, "mode", None))
+        at = getattr(decision, "at", None)
+        if (
+            isinstance(at, datetime)
+            and isinstance(self._last_at, datetime)
+            and self._last_mode is not None
+        ):
+            step = (at - self._last_at).total_seconds()
+            if 0 < step <= MAX_STEP_S:
+                self.mode_seconds[self._last_mode] = (
+                    self.mode_seconds.get(self._last_mode, 0.0) + step
+                )
+        self._last_at = at if isinstance(at, datetime) else None
+        self._last_mode = mode
+        self.cycles += 1
+        self.mode_cycles[mode] += 1
+        plan = getattr(decision, "plan", None)
+        for planned in getattr(plan, "actions", None) or ():
+            category = safety_hit_category(getattr(planned, "reason", None))
+            if category is not None:
+                self.safety_hits[category] += 1
+
+
+def export_summary(summary: ShadowSummary | None) -> dict[str, Any]:
+    """Return the bounded, anonymous export of ``summary`` (counts only)."""
+    if summary is None or summary.cycles == 0:
+        return {
+            "cycles": 0,
+            "modes_visited": [],
+            "mode_cycles": {},
+            "mode_seconds": {},
+            "safety_hits": {},
+            "safety_hit_total": 0,
+        }
+    modes = sorted(summary.mode_cycles)[:MAX_MODES]
+    return {
+        "cycles": summary.cycles,
+        "modes_visited": modes,
+        "mode_cycles": {m: summary.mode_cycles[m] for m in modes},
+        "mode_seconds": {m: round(summary.mode_seconds.get(m, 0.0)) for m in modes},
+        "safety_hits": dict(sorted(summary.safety_hits.items())),
+        "safety_hit_total": sum(summary.safety_hits.values()),
     }

@@ -67,3 +67,68 @@ def test_report_is_bounded_and_survives_missing_plan():
     assert len(json.dumps(out)) < 600
     bare = mod.build_report(_decision(plan=None))
     assert bare["action_counts"] == {} and bare["action_total"] == 0
+
+
+def _step(minute, mode, actions=()):
+    from datetime import UTC, datetime
+
+    return _decision(
+        actions, mode=mode, at=datetime(2026, 1, 1, 12, minute, tzinfo=UTC)
+    )
+
+
+def test_export_summary_counts_durations_modes_and_safety_hits():
+    s = mod.ShadowSummary()
+    s.observe(_step(0, "normal"))
+    s.observe(
+        _step(
+            5,
+            "saving",
+            [
+                PlannedAction(_IDS[0], "on", "safety: frost risk, heating kept alive"),
+                PlannedAction(_IDS[1], "on", "safety: phase L1 above 3 kW, x"),
+                PlannedAction(_IDS[2], "off", "saving mode: ordinary"),
+            ],
+        )
+    )
+    s.observe(_step(15, "saving"))
+    out = mod.export_summary(s)
+    assert out["cycles"] == 3
+    assert out["modes_visited"] == ["normal", "saving"]
+    assert out["mode_cycles"] == {"normal": 1, "saving": 2}
+    assert out["mode_seconds"] == {"normal": 300, "saving": 600}
+    assert out["safety_hits"] == {"frost_protection": 1, "phase_limit": 1}
+    assert out["safety_hit_total"] == 2
+    assert set(out) == {
+        "cycles",
+        "modes_visited",
+        "mode_cycles",
+        "mode_seconds",
+        "safety_hits",
+        "safety_hit_total",
+    }
+    text = json.dumps(out)
+    for ident in _IDS:
+        assert ident not in text
+
+
+def test_export_summary_empty_has_the_same_keys():
+    empty = mod.export_summary(None)
+    assert empty == mod.export_summary(mod.ShadowSummary())
+    assert empty["cycles"] == 0 and empty["safety_hit_total"] == 0
+    assert set(empty) == set(mod.export_summary(_filled()))
+
+
+def _filled():
+    s = mod.ShadowSummary()
+    s.observe(_step(0, "normal"))
+    return s
+
+
+def test_long_gap_is_not_counted_as_mode_time():
+    s = mod.ShadowSummary()
+    s.observe(_step(0, "normal"))
+    from datetime import UTC, datetime
+
+    s.observe(_decision(mode="saving", at=datetime(2026, 1, 1, 20, 0, tzinfo=UTC)))
+    assert mod.export_summary(s)["mode_seconds"]["normal"] == 0
