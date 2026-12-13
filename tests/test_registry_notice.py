@@ -617,3 +617,20 @@ def test_unload_clears_the_price_issue_and_state(at, spies):
     assert delete.call_args.args[2] == "price_supplier_unresolved_e1"
     registry_notice.sync_price_supplier_issue(coord)
     assert create.call_count == 2
+
+
+def test_health_flags_configured_supplier_without_resolvable_profile(at):
+    at(date(2027, 7, 1), _registry())
+    with (
+        _with_state("bundled", None),
+        patch.object(registry_notice, "_BUNDLED", _registry()),
+    ):
+        health = registry_notice.registry_health(
+            _cfg(contract_id="no_such_contract"), date(2027, 7, 1)
+        )
+        none_set = registry_notice.registry_health(
+            _cfg(supplier_id="", contract_id=""), date(2027, 7, 1)
+        )
+    assert health["any_uncertain"] is True
+    assert "unconfirmed_supplier_profile" in health["uncertain"]
+    assert "unconfirmed_supplier_profile" not in none_set["uncertain"]

@@ -137,3 +137,24 @@ def test_reasons_are_sorted_deduplicated_and_deterministic() -> None:
 def test_reasons_carry_no_amounts(reason: str) -> None:
     res = _resolution(_comp("purchase_markup", False))
     assert all(reason not in r for r in assess_tariffs(OPTS, res, D27).reasons)
+
+
+def test_configured_supplier_without_profile_is_unconfirmed() -> None:
+    unresolved = Resolution(None, False, ("no profile valid on this date",))
+    for res in (None, unresolved):
+        out = assess_tariffs(OPTS, res, D26, supplier_configured=True)
+        assert out.confirmed is False
+        assert out.reasons == ("unconfirmed_supplier_profile",)
+
+
+def test_no_supplier_configured_leaves_the_assessment_unchanged() -> None:
+    unresolved = Resolution(None, False, ())
+    assert assess_tariffs(OPTS, unresolved, D26, supplier_configured=False).confirmed
+    assert assess_tariffs(OPTS, None, D26).reasons == ()
+
+
+def test_configured_supplier_with_confirmed_profile_stays_confirmed() -> None:
+    res = _resolution(_comp("purchase_markup", True))
+    out = assess_tariffs(OPTS, res, D26, supplier_configured=True)
+    assert out.confirmed is True
+    assert out.reasons == ()
