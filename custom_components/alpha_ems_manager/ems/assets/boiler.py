@@ -3,7 +3,7 @@
 ``BoilerForecastLoad`` reuses the fixed-demand code of ``HouseLoad``: a per-step
 electrical kW series enters the energy balance and adds no LP columns. Nothing
 here, or anywhere else in ``ems/``, writes to the boiler: the control path is
-not confirmed. ``boiler_control_confirmed`` is a reserved option with no effect.
+not confirmed.
 """
 
 from __future__ import annotations

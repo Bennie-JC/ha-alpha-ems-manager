@@ -15,10 +15,13 @@ from custom_components.alpha_ems_manager.ems.insight.snapshot import build_snaps
 from custom_components.alpha_ems_manager.ems.planner.loop import PlannerLoop
 from custom_components.alpha_ems_manager.ems_runtime.shadow import live_targets
 from custom_components.alpha_ems_manager.normalization import PowerFlows
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .test_ems_shadow_runner import NOW, TZ, _coordinator, _view
 
 LEGACY = ({"plan_id": "legacy", "rows": []},)
+
+pytestmark = pytest.mark.usefixtures("confirmed_tariffs")
 
 
 def _live_coordinator(steering: str, *, solver_available: bool = True):
