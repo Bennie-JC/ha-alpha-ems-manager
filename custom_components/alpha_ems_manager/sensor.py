@@ -242,6 +242,7 @@ from .sensor_provider import (
     household_load_today,
     reserve_view,
     unavailable_reason,
+    unconfirmed_components,
 )
 from .steering_status import (
     STATE_OPTIONS as STEERING_STATE_OPTIONS,
@@ -282,6 +283,63 @@ class AlphaEmsSensorDescription(SensorEntityDescription):
     #: When true the entity is an ``AlphaEmsUnrecordedSensor``: the names in
     #: ``UNRECORDED_ATTRIBUTES`` stay out of the recorder (#530).
     unrecorded: bool = False
+
+    def __post_init__(self) -> None:
+        """Default the translation key to the sensor key and fill the precision.
+
+        Every sensor is named through ``translation_key`` (en and nl), so a
+        description never has to repeat it. ``suggested_display_precision`` is
+        taken from ``_DISPLAY_PRECISION`` when the description sets none: it is
+        display only, the state keeps the value the value function returns.
+        """
+        if self.translation_key is None:
+            object.__setattr__(self, "translation_key", self.key)
+        if self.suggested_display_precision is None and self.key in _DISPLAY_PRECISION:
+            object.__setattr__(
+                self, "suggested_display_precision", _DISPLAY_PRECISION[self.key]
+            )
+
+
+#: Decimals the value function rounds to, per sensor key, for the display.
+_DISPLAY_PRECISION: dict[str, int] = {
+    **dict.fromkeys(
+        (
+            "expected_house_load_today",
+            "expected_house_load_tomorrow",
+            "forecast_error_yesterday",
+            "expected_base_load",
+            "expected_pv",
+            "measured_load_so_far",
+            "actual_load_so_far",
+            "expected_remaining_load",
+            "expected_net_import",
+            "expected_net_export",
+            "expected_energy_cost",
+            "expected_heating_cooling",
+            "expected_boiler",
+            "expected_ev_need",
+            "battery_usable_energy",
+            "dynamic_battery_reserve",
+        ),
+        2,
+    ),
+    **dict.fromkeys(
+        (
+            "battery_planned_power",
+            "house_load_power",
+            "solar_power",
+            "grid_power",
+            "battery_power",
+            "battery_throughput",
+            "ng_equivalent_cycles_today",
+        ),
+        3,
+    ),
+    "battery_soc": 1,
+    "economic_value": 4,
+    "import_price": 6,
+    "export_price": 6,
+}
 
 
 def _insight(coordinator: AlphaEmsCoordinator) -> Any:
@@ -440,7 +498,19 @@ def last_campaign_trade_fields(coordinator: Any) -> dict[str, Any]:
 def _ng_net_return_attributes(
     field: str,
 ) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
+    key = (
+        SENSOR_NG_NET_RETURN_MONTH
+        if field == "net_month"
+        else SENSOR_NG_NET_RETURN_TODAY
+    )
+    value_fn = _ng_field(f"{field}_eur")
+
     def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+        return _with_value_reason(
+            coordinator, key, _net_return_base(coordinator), value_fn
+        )
+
+    def _net_return_base(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         # Campaign money is a monthly-scale figure: shown on the month sensor only.
         extra = last_campaign_trade_fields(coordinator) if field == "net_month" else {}
         snapshot = _insight(coordinator)
@@ -521,12 +591,25 @@ def _ng_cycles_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     return {"nominal_capacity_kwh": _ng_nominal_kwh(coordinator)}
 
 
+def _ng_cycles_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """The divisor plus the reason attributes of the cycles sensor."""
+    return _with_value_reason(
+        coordinator,
+        SENSOR_NG_EQUIVALENT_CYCLES_TODAY,
+        _ng_cycles_attributes(coordinator),
+        _ng_equivalent_cycles_today,
+    )
+
+
 def _battery_throughput_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Cycles and the divisor behind them, as a proxy and not a health measure."""
-    return {
+    attrs = {
         "equivalent_cycles": _ng_equivalent_cycles_today(coordinator),
         **_ng_cycles_attributes(coordinator),
     }
+    return _with_value_reason(
+        coordinator, SENSOR_BATTERY_THROUGHPUT, attrs, _ng_throughput_today
+    )
 
 
 def _ng_last_reset(monthly: bool) -> Callable[[AlphaEmsCoordinator], datetime | None]:
@@ -1441,6 +1524,26 @@ def _export_price_value(coordinator: AlphaEmsCoordinator) -> float | None:
     return _price_value(coordinator, _EXPORT_COL)
 
 
+def _write_reason(attrs: dict[str, Any], reason: dict[str, str] | None) -> None:
+    """Write the two flat reason attributes; both ``None`` without a reason."""
+    attrs["unavailable_reason"] = reason["code"] if reason else None
+    attrs["unavailable_reason_text"] = reason["text"] if reason else None
+
+
+def _with_value_reason(
+    coordinator: AlphaEmsCoordinator,
+    key: str,
+    attrs: dict[str, Any],
+    value_fn: Callable[[AlphaEmsCoordinator], Any],
+) -> dict[str, Any]:
+    """Add the reason attributes while ``value_fn`` gives ``None``."""
+    reason = None
+    if value_fn(coordinator) is None:
+        reason = unavailable_reason(coordinator, key)
+    _write_reason(attrs, reason)
+    return attrs
+
+
 def _with_reason(
     coordinator: AlphaEmsCoordinator, key: str, attrs: dict[str, Any], column: int
 ) -> dict[str, Any]:
@@ -1451,8 +1554,10 @@ def _with_reason(
     reason = None
     if _price_value(coordinator, column) is None:
         reason = unavailable_reason(coordinator, key)
-    attrs["unavailable_reason"] = reason["code"] if reason else None
-    attrs["unavailable_reason_text"] = reason["text"] if reason else None
+    _write_reason(attrs, reason)
+    open_kinds = unconfirmed_components(coordinator)
+    attrs["uncertain"] = bool(open_kinds)
+    attrs["uncertain_components"] = list(open_kinds)
     return attrs
 
 
@@ -2802,7 +2907,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         state_class=SensorStateClass.TOTAL,
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=_ng_equivalent_cycles_today,
-        attributes_fn=_ng_cycles_attributes,
+        attributes_fn=_ng_cycles_reason_attributes,
         last_reset_fn=_ng_last_reset(False),
     ),
 )
@@ -3645,7 +3750,11 @@ OUTAGE_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         key=SENSOR_OUTAGE_SAVINGS,
         translation_key=SENSOR_OUTAGE_SAVINGS,
         icon="mdi:flash-off",
+        # The value is the sheddable load in W (a power, an upper bound of the
+        # saving), so W is right; the device class states it.
+        device_class=SensorDeviceClass.POWER,
         native_unit_of_measurement=UnitOfPower.WATT,
+        suggested_display_precision=0,
         value_fn=_outage_savings_value,
     ),
     AlphaEmsSensorDescription(
@@ -3696,12 +3805,16 @@ class AlphaEmsSensor(CoordinatorEntity[AlphaEmsCoordinator], SensorEntity):
 
     @property
     def suggested_object_id(self) -> str | None:
-        """Keep the id of a translated-name sensor English on every language."""
-        if self.entity_description.key in (
-            SENSOR_SYSTEM_STATUS,
-            SENSOR_BATTERY_EFFICIENCY,
-        ):
-            return self.entity_description.name  # type: ignore[return-value]
+        """Keep the id of every sensor English, whatever the instance language.
+
+        Home Assistant would derive a new install's id from the translated
+        name, so a Dutch instance would get ``sensor.alpha_ems_verwachte_...``.
+        The English description name pins the id instead; sensors that carry
+        no description name keep Home Assistant's default.
+        """
+        name = self.entity_description.name
+        if isinstance(name, str):
+            return name
         return super().suggested_object_id
 
     @property
@@ -3714,7 +3827,11 @@ class AlphaEmsSensor(CoordinatorEntity[AlphaEmsCoordinator], SensorEntity):
         """Return the unit; the price sensors use the HA currency per kWh (#551)."""
         if self.entity_description.key in (SENSOR_IMPORT_PRICE, SENSOR_EXPORT_PRICE):
             return f"{self.hass.config.currency}/kWh"
-        return super().native_unit_of_measurement
+        unit = super().native_unit_of_measurement
+        if unit == CURRENCY_EURO:
+            # One currency rule for every money sensor: the HA currency.
+            return self.hass.config.currency
+        return unit
 
     @property
     def last_reset(self) -> datetime | None:

@@ -77,7 +77,5 @@ async def test_empty_discovery_skips_detected_step(hass: HomeAssistant) -> None:
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"classic_setup": False}
-    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["step_id"] != "detected"

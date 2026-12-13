@@ -42,9 +42,7 @@ async def _to_detected(hass: HomeAssistant, profile: InstallationProfile):
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
-    return await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"classic_setup": False}
-    )
+    return await hass.config_entries.flow.async_configure(result["flow_id"], {})
 
 
 SAFETY = {

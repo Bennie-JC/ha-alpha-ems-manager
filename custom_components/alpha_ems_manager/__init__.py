@@ -256,6 +256,19 @@ def _migrate_2_4_to_2_5(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
     hass.config_entries.async_update_entry(entry, minor_version=5)
 
 
+def sweep_fallback_issues(hass: HomeAssistant) -> None:
+    """Delete every stored ``ems_fallback_*`` repair issue.
+
+    Raised reasons are free strings and older versions stored reasons that no
+    longer exist, so the enum loop alone leaves orphans. The first refresh
+    raises again what still holds.
+    """
+    stored = ir.async_get(hass).issues
+    for domain, issue_id in list(stored):
+        if domain == DOMAIN and issue_id.startswith("ems_fallback_"):
+            ir.async_delete_issue(hass, DOMAIN, issue_id)
+
+
 #: Options nothing reads any more; their stored values are kept, not dropped.
 RETIRED_OPTIONS_KEY = "_retired_options"
 _RETIRED_OPTION_KEYS = ("ev_label", "boiler_control_confirmed")
@@ -428,6 +441,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     from .ems_runtime.registry_notice import async_prime_registry
 
     await async_prime_registry(hass)
+    sweep_fallback_issues(hass)
     await coordinator.async_config_entry_first_refresh()
     # Also covers an options change: the update listener reloads the entry.
     run_health(coordinator)

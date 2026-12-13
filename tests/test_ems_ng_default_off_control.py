@@ -36,6 +36,12 @@ from custom_components.alpha_ems_manager.const import (
     WEATHER_DOMAIN,
     WEATHER_SERVICE_GET_FORECASTS,
 )
+from custom_components.alpha_ems_manager.setup_profile import (
+    InstallationProfile,
+    ProfileItem,
+    set_profile_provider,
+    stub_profile,
+)
 
 from .conftest import TEST_TIMEZONE, set_sensor
 from .fixtures.beta58_seed import (
@@ -44,7 +50,6 @@ from .fixtures.beta58_seed import (
     SOURCE_STATES,
     plant_documents,
 )
-from .test_config_flow import battery_step, grid_step, start, submit, user_step
 
 COMPONENT_DIR = Path("custom_components/alpha_ems_manager")
 
@@ -174,6 +179,39 @@ async def test_migrated_beta58_entry_has_every_control_path_off(
     _assert_no_write(calls)
 
 
+async def _guided_flow_to_summary(hass: HomeAssistant) -> dict:
+    """Walk the guided setup up to its summary step."""
+    # Equipment the guided flow enables on detection (an EV) is left out: this
+    # test is about a plain battery installation starting with everything off.
+    profile = InstallationProfile(
+        tuple(
+            ProfileItem(i.category, i.key, i.value, 0.9, "test")
+            for i in stub_profile().items
+            if i.category != "ev"
+        )
+    )
+    set_profile_provider(lambda _hass: profile)
+    flow = hass.config_entries.flow
+    result = await flow.async_init(const.DOMAIN, context={"source": "user"})
+    result = await flow.async_configure(result["flow_id"], {})
+    while result["step_id"] != "summary":
+        payload: dict = {}
+        if result["step_id"] == "missing":
+            payload = {"ev_present": False}
+        if result["step_id"] == "safety":
+            payload = {
+                const.CONF_BATTERY_CAPACITY_KWH: 10.0,
+                const.CONF_BATTERY_MAX_CHARGE_KW: 5.0,
+                const.CONF_BATTERY_MAX_DISCHARGE_KW: 5.0,
+                "grid_connection_kw": 10.0,
+                const.CONF_BATTERY_MIN_SOC_PERCENT: 20.0,
+                const.CONF_BATTERY_POWER_SIGN: "negative_is_charge",
+                const.CONF_GRID_POWER_SIGN: "positive_is_import",
+            }
+        result = await flow.async_configure(result["flow_id"], payload)
+    return result
+
+
 async def test_fresh_config_flow_entry_has_every_control_path_off(
     hass: HomeAssistant,
     hass_storage: dict,
@@ -184,21 +222,25 @@ async def test_fresh_config_flow_entry_has_every_control_path_off(
 ) -> None:
     await hass.config.async_set_time_zone(TEST_TIMEZONE)
     _seed_sources(hass)
-    result = await start(hass)
-    result = await submit(hass, result["flow_id"], user_step())
-    result = await submit(hass, result["flow_id"], battery_step())
-    result = await submit(
-        hass, result["flow_id"], {const.CONF_PV_POWER_ENTITY: "sensor.test_pv_power"}
-    )
-    result = await submit(hass, result["flow_id"], grid_step())
+    result = await _guided_flow_to_summary(hass)
     calls = _record_calls(hass, monkeypatch)
-    result = await submit(
-        hass,
-        result["flow_id"],
-        {const.CONF_FRANK_ENTRY_ID: frank_config_entry.entry_id},
-    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] == "create_entry"
     entry = result["result"]
+    # The guided flow stores no entity ids; give the entry its sources and
+    # reload it so the cycles below run on a loaded installation.
+    hass.config_entries.async_update_entry(
+        entry,
+        data={
+            **entry.data,
+            const.CONF_HOUSE_LOAD_ENTITY: "sensor.test_house_load",
+            const.CONF_BATTERY_SOC_ENTITY: "sensor.test_battery_soc",
+            const.CONF_BATTERY_POWER_ENTITY: "sensor.test_battery_power",
+            const.CONF_PV_POWER_ENTITY: "sensor.test_pv_power",
+            const.CONF_GRID_POWER_ENTITY: "sensor.test_grid_power",
+        },
+    )
+    await hass.config_entries.async_reload(entry.entry_id)
     hass_storage.update(copy.deepcopy(plant_documents(entry.entry_id)))
     await hass.async_block_till_done()
 

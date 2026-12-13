@@ -75,9 +75,7 @@ async def _to_supplier(hass, *categories: str, ev_answer: bool | None = None):
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"classic_setup": False}
-    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     if result["step_id"] == "detected":
         result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     result = await hass.config_entries.flow.async_configure(result["flow_id"], SAFETY)
@@ -244,9 +242,7 @@ async def test_ev_present_false_in_profile_skips_preferences(hass) -> None:
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"classic_setup": False}
-    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     result = await hass.config_entries.flow.async_configure(result["flow_id"], SAFETY)
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
@@ -261,9 +257,7 @@ async def test_rejected_only_category_gets_no_preferences(hass) -> None:
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"classic_setup": False}
-    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"wrong_items": ["ev_present"]}
     )
@@ -318,9 +312,7 @@ async def test_wizard_and_options_economics_store_the_same_keys(
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"classic_setup": False}
-    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     if result["step_id"] == "detected":
         result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     result = await hass.config_entries.flow.async_configure(result["flow_id"], SAFETY)
