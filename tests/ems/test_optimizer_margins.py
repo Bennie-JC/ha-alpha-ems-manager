@@ -16,6 +16,9 @@ from custom_components.alpha_ems_manager.ems.optimizer import (
     effective_hurdle,
     explain,
 )
+from custom_components.alpha_ems_manager.ems.optimizer.margins import (
+    wear_dc_from_ac_option,
+)
 
 
 def _bat(wear: float = 0.0) -> BatterySpec:
@@ -50,6 +53,69 @@ def test_explain_names_the_binding_margin() -> None:
 
 @pytest.mark.parametrize("bad", [(-1, 10, 0, 0, 1), (0, 0, 0, 0, 1), (0, 10, 0, 0, 0)])
 def test_invalid_inputs_raise(bad) -> None:
+    with pytest.raises(ValueError, match="must"):
+        effective_hurdle(*bad)
+
+
+def test_wear_conversion_worked_example() -> None:
+    # Legacy wear 0.02 EUR per AC kWh, both efficiencies 0.95:
+    #   1 / 0.95 = 1.0526316 (AC kWh drawn per DC kWh stored)
+    #   0.95 + 1.0526316 = 2.0026316
+    #   0.02 * 2.0026316 = 0.0400526 EUR per DC kWh discharged.
+    got = wear_dc_from_ac_option(0.02, 0.95, 0.95)
+    assert got == pytest.approx(0.02 * (0.95 + 1 / 0.95))
+    assert got == pytest.approx(0.0400526, abs=1e-7)
+
+
+def test_wear_conversion_edges() -> None:
+    # eta = 1: 1/1 + 1 = 2, so exactly twice the option (charge and discharge leg).
+    assert wear_dc_from_ac_option(0.03, 1.0, 1.0) == pytest.approx(0.06)
+    # A negative option clamps to zero wear.
+    assert wear_dc_from_ac_option(-0.05, 0.9, 0.9) == 0.0
+    for bad in ((0.0, 0.9), (1.1, 0.9), (0.9, 0.0), (0.9, 1.1), (-0.5, 0.9)):
+        with pytest.raises(ValueError, match="efficiencies"):
+            wear_dc_from_ac_option(0.02, *bad)
+
+
+def test_hurdle_positive_when_margin_exceeds_wear_and_zero_otherwise() -> None:
+    # margin = max(1.0 / 10 = 0.10, 0.04) = 0.10; wear * eta = 0.02 * 0.9 = 0.018
+    # hurdle = 0.10 - 0.018 = 0.082
+    pos = effective_hurdle(1.0, 10.0, 0.04, 0.02, 0.9)
+    assert pos == pytest.approx(0.082)
+    assert pos + 0.02 * 0.9 == pytest.approx(max(0.10, 0.02 * 0.9))
+    # margin = max(0, 0.03) = 0.03; wear * eta = 0.05 * 0.8 = 0.04 >= margin
+    # so the LP's own wear already covers it and the extra hurdle is 0.
+    zero = effective_hurdle(0.0, 10.0, 0.03, 0.05, 0.8)
+    assert zero == 0.0
+    # Never a sum: hurdle + wear * eta is the larger of margin and wear, not both.
+    assert zero + 0.05 * 0.8 == pytest.approx(max(0.03, 0.05 * 0.8))
+    # Boundary wear * eta == margin: 0.05 * 1.0 == 0.05 gives exactly 0.
+    assert effective_hurdle(0.0, 10.0, 0.05, 0.05, 1.0) == 0.0
+
+
+def test_trade_gain_is_spread_over_the_cycle_once() -> None:
+    # 2.0 EUR per run over a 10 kWh cycle = 0.2 EUR per kWh, counted once.
+    assert effective_hurdle(2.0, 10.0, 0.0, 0.0, 1.0) == pytest.approx(0.2)
+    # Trade 0.2 and grid 0.05: the larger wins, they are not added (not 0.25).
+    assert effective_hurdle(2.0, 10.0, 0.05, 0.0, 1.0) == pytest.approx(0.2)
+    # Grid margin larger than the per-kWh trade share wins the other way.
+    assert effective_hurdle(0.2, 10.0, 0.05, 0.0, 1.0) == pytest.approx(0.05)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        (-0.1, 10, 0.0, 0.0, 1.0),  # negative gain
+        (0.0, 10, -0.01, 0.0, 1.0),  # negative grid margin
+        (0.0, 10, 0.0, -0.01, 1.0),  # negative wear
+        (1.0, 0, 0.0, 0.0, 1.0),  # cycle_kwh == 0
+        (1.0, -5, 0.0, 0.0, 1.0),  # cycle_kwh < 0
+        (0.0, 10, 0.0, 0.0, 0.0),  # eta_charge == 0
+        (0.0, 10, 0.0, 0.0, 1.01),  # eta_charge > 1
+        (0.0, 10, 0.0, 0.0, -0.5),  # eta_charge < 0
+    ],
+)
+def test_effective_hurdle_argument_errors(bad) -> None:
     with pytest.raises(ValueError, match="must"):
         effective_hurdle(*bad)
 
