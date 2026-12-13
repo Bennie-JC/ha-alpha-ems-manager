@@ -155,13 +155,16 @@ async def test_the_ev_stays_off_without_entities_or_service_calls(
     assert DEFAULT_EV_PLANNING_ENABLED is False
     assert CONF_EV_PLANNING_ENABLED not in stored.options
     # The three EV dashboard sensors (#1007) always exist; with planning off they
-    # are unknown. The charge-now switch (#1009) exists and is off. Nothing else
+    # are unknown, except the decision reason, which reports ``disabled`` (#1343).
+    # The charge-now switch (#1009) exists and is off. Nothing else
     # EV-related is created.
     ev_ids = {u for u in _ours(hass, stored).values() if _is_ev(u)}
     assert {u.split("_", 1)[1] for u in ev_ids} == DASHBOARD_EV_SUFFIXES
     for entity_id, unique_id in _ours(hass, stored).items():
         if _is_ev(unique_id):
             expected = "off" if entity_id.startswith("switch.") else "unknown"
+            if unique_id.endswith("ev_decision_reason"):
+                expected = "disabled"
             assert hass.states.get(entity_id).state == expected
     assert not [c for c in calls if _is_ev(c)]
     assert stored.state.name == "LOADED"

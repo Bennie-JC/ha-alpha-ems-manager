@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["version", "ems_write_targets", "automations"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {"const": 1},
+    "ems_write_targets": {"type": "array", "items": {"type": "string"}},
+    "automations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "targets"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string"},
+          "kind": {"enum": ["automation", "user"]},
+          "targets": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    },
+    "entities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["entity_id"],
+        "properties": {"entity_id": {"type": "string"}, "platform": {"type": "string"}}
+      }
+    },
+    "states": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["entity_id"],
+        "properties": {"entity_id": {"type": "string"}, "state": {"type": "string"}}
+      }
+    }
+  }
+}

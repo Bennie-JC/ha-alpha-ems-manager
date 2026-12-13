@@ -121,7 +121,13 @@ def test_physical_floor_follows_the_manual_value_only_when_off():
     assert (
         rt.physical_floor_percent(20.0, {CONF_EMERGENCY_RESERVE_ENABLED: False}) == 20.0
     )
-    assert rt.physical_floor_percent(20.0, ON) == 0.0
+    assert rt.physical_floor_percent(20.0, ON) == 20.0
+
+
+def test_physical_floor_with_reserve_on_keeps_the_protection_floor():
+    assert rt.physical_floor_percent(20.0, ON) == 20.0
+    assert rt.physical_floor_percent(0.0, ON) == 4.0
+    assert rt.physical_floor_percent(2.0, ON) == 4.0
 
 
 async def test_feature_off_leaves_inputs_and_decision_untouched():

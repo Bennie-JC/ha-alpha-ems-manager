@@ -146,6 +146,8 @@ def test_parts_add_up_to_the_total_sensor() -> None:
 def test_sensors_are_unknown_without_a_plan() -> None:
     coordinator = _coordinator(None)
     for key in BY_KEY:
+        if key.startswith("expected_base_load_"):
+            continue  # plan independent (#1364), see the blocked-state tests
         assert _value(coordinator, key) is None
         assert BY_KEY[key].attributes_fn(coordinator) == {}
 
@@ -541,3 +543,38 @@ def test_legacy_today_is_measured_plus_remaining_and_tomorrow_the_baseline(
     assert tomorrow["ev_kwh"] == 0.0
     assert tomorrow["components"] == {}
     assert tomorrow["measured_so_far_kwh"] == 0.0
+
+
+def test_base_load_baseline_excludes_an_ev_session() -> None:
+    """The learned baseline behind the without-EV sensors never holds the EV (#1364)."""
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.storage import DayRecord
+
+    n = 96
+    record = DayRecord(
+        day=date(2026, 6, 9),
+        tz_key="Europe/Amsterdam",
+        interval_count=n,
+        measured=[0.2 + (1.0 if 40 <= i < 48 else 0.0) for i in range(n)],
+        ev=[1.0 if 40 <= i < 48 else 0.0 for i in range(n)],
+        ev_expected=[True] * n,
+    )
+    total = sum(record.baseline_at(i) for i in range(n))
+    assert total == pytest.approx(0.2 * n)
+    assert record.baseline_at(44) == pytest.approx(0.2)
+
+
+def test_base_load_sensors_register_on_every_installation() -> None:
+    keys = {d.key for d in sensor_module.EXPECTATION_SENSORS}
+    assert {"expected_base_load_today", "expected_base_load_tomorrow"} <= keys
+    for key in ("expected_base_load_today", "expected_base_load_tomorrow"):
+        assert BY_KEY[key].name.endswith("without EV")
+    # No plan view at all: the values still come from the learned forecast.
+    coordinator = _coordinator(None)
+    coordinator.today_forecast = SimpleNamespace(forecast_total_kwh=7.5)
+    coordinator.tomorrow_forecast = SimpleNamespace(
+        available=True, total_kwh=9.0, source_days=4
+    )
+    assert _value(coordinator, "expected_base_load_today") == pytest.approx(7.5)
+    assert _value(coordinator, "expected_base_load_tomorrow") == pytest.approx(9.0)

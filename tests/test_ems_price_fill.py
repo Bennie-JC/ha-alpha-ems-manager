@@ -239,3 +239,64 @@ def test_snapshot_blocks_trading_for_a_supplier_without_a_profile():
     half = _snap(view, supplier_id="no_such_supplier")
     assert half.tariff_reasons == base.tariff_reasons
     assert half.tariffs_confirmed == base.tariffs_confirmed
+
+
+def _equal_prices(monkeypatch):
+    """Make the runner's tariff pricing return equal import and export series."""
+    monkeypatch.setattr(
+        ems_runner,
+        "_tariff_prices",
+        lambda cfg, view, first, by_start, imports, exports: (imports, imports),
+    )
+
+
+def _shifted(view, days: int):
+    """The same view ``days`` later (negative: earlier), keyed by the new dates."""
+    delta = timedelta(days=days)
+    forecasts = {}
+    for day, forecast in view.price_forecasts.items():
+        ivs = tuple(
+            dataclasses.replace(
+                iv,
+                start_utc=iv.start_utc + delta,
+                end_utc=iv.end_utc + delta,
+                source_day=iv.source_day + delta,
+            )
+            for iv in forecast.intervals
+        )
+        forecasts[day + delta] = dataclasses.replace(forecast, intervals=ivs)
+    return dataclasses.replace(
+        view, today=view.today + delta, price_forecasts=forecasts
+    )
+
+
+def test_snapshot_flags_equal_prices_after_netting(monkeypatch):
+    _equal_prices(monkeypatch)
+    snap = _snap(_view_with_supplier(8, history={}))
+    assert "import_equals_export" in snap.tariff_reasons
+    assert snap.tariffs_confirmed is False
+
+
+def test_snapshot_accepts_equal_prices_during_netting(monkeypatch):
+    _equal_prices(monkeypatch)
+    view = _shifted(_view_with_supplier(8, history={}), -10)
+    cfg = SimpleNamespace(**{**CONFIG_FIELDS, **TARIFF})
+    snap = ems_runner.snapshot_from_refresh(
+        SimpleNamespace(config=cfg), NOW - timedelta(days=10), view
+    )
+    assert len(snap.import_prices) >= 8
+    assert "import_equals_export" not in snap.tariff_reasons
+
+
+def test_snapshot_flags_equal_prices_once_the_window_crosses_netting_end(
+    monkeypatch,
+):
+    # Starts 2026-12-31 10:07 local; the window runs past midnight into 2027.
+    _equal_prices(monkeypatch)
+    view = _shifted(_view_with_supplier(96, history={}), -5)
+    cfg = SimpleNamespace(**{**CONFIG_FIELDS, **TARIFF})
+    snap = ems_runner.snapshot_from_refresh(
+        SimpleNamespace(config=cfg), NOW - timedelta(days=5), view
+    )
+    assert len(snap.import_prices) == 96
+    assert "import_equals_export" in snap.tariff_reasons
