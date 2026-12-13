@@ -362,6 +362,7 @@ def _roi_coord(steering: str, sealed, *, view=None, dp_total: float = 99.0):
     }
     coord._roi_provenance = lambda lifetime, today: {"dp_provenance": True}
     coord._seal_pass_report = lambda: {}
+    coord._lp_ledger_days = AlphaEmsCoordinator._lp_ledger_days.__get__(coord)
     coord._battery_return_lp = AlphaEmsCoordinator._battery_return_lp.__get__(coord)
     return coord
 
@@ -874,6 +875,7 @@ def _row_step(i: int, **kw):
         "charge_ac_kwh": 0.0,
         "discharge_ac_kwh": 0.0,
         "curtailed_kwh": 0.0,
+        "grid_charge_kwh": kw.get("charge_ac_kwh", 0.0),
         "soc_kwh": 3.0,
     }
     return SimpleNamespace(**{**base, **kw})
@@ -1100,3 +1102,69 @@ def test_legacy_state_never_drops_below_measured_total(local_clock, monkeypatch)
     _with_measured(monkeypatch, total=2.0, ev=0.0)
     assert sensor_module._today_value(coord) == 12.3
     assert sensor_module._today_attributes(coord)["source"] == "legacy_forecast"
+
+
+# --- economic_value state under ems_lp (#1135); invented data only -----------
+
+
+def _ev(coord):
+    return AlphaEmsCoordinator.economic_value(
+        coord, datetime(2030, 1, 10, 12, 0, tzinfo=UTC)
+    )
+
+
+def _ev_coord(steering: str, sealed, since=None):
+    coord = _roi_coord(steering, sealed)
+    coord._accounting_start = lambda today: since
+    return coord
+
+
+def test_economic_value_state_is_the_realised_net_of_the_lp_ledger():
+    out = _ev(_ev_coord("ems_lp", _three_days(soc=50.0)))
+    assert out["available"] is True
+    assert out["state"] == 6.0  # SoC revaluation stays out, as in battery_roi
+    assert out["unavailable_reason"] is None
+    assert out["lp_sealed_days"] == 3
+
+
+def test_economic_value_and_battery_return_read_the_same_ledger():
+    coord = _ev_coord("ems_lp", _three_days(), since=ROI_TODAY - timedelta(days=2))
+    state = _ev(coord)["state"]
+    roi = _roi(coord)
+    assert state == roi["cumulative_realised_benefit_eur"] == 5.0
+    assert roi["recovered_percent"] == round(100.0 * state / 600.0, 2)
+
+
+def test_economic_value_without_sealed_days_is_unknown_with_a_reason():
+    out = _ev(_ev_coord("ems_lp", []))
+    assert out["available"] is False and out["state"] is None
+    assert out["unavailable_reason"] == "no_finalised_days"
+    out = _ev(_ev_coord("ems_lp", _three_days(), since=ROI_TODAY))
+    assert out["state"] is None
+    assert out["unavailable_reason"] == "no_finalised_days_in_accounting_period"
+
+
+def test_economic_value_outside_lp_steering_stays_unknown():
+    out = _ev(_ev_coord("alphaess_own", _three_days()))
+    assert out["state"] is None and out["unavailable_reason"]
+
+
+def test_economic_value_sensor_state_follows_the_payload():
+    coord = SimpleNamespace(
+        economic_value=lambda: {"available": True, "state": 6.0},
+    )
+    assert sensor_module._economic_value_value(coord) == 6.0
+    coord = SimpleNamespace(
+        economic_value=lambda: {
+            "available": False,
+            "state": None,
+            "unavailable_reason": "no_finalised_days",
+        },
+        lp_plan_view=lambda: make_view(),
+        insight=None,
+    )
+    assert sensor_module._economic_value_value(coord) is None
+    assert (
+        sensor_module._economic_value_attributes(coord)["unavailable_reason"]
+        == "no_finalised_days"
+    )

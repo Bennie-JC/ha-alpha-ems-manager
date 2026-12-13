@@ -47,7 +47,6 @@ def test_thermal_series_becomes_electrical_kw() -> None:
 
 def test_control_flag_defaults_off_and_forecast_flag_defaults_off() -> None:
     assert const.DEFAULT_BOILER_FORECAST_ENABLED is False
-    assert const.DEFAULT_BOILER_CONTROL_CONFIRMED is False
 
 
 def _py_files() -> list[pathlib.Path]:
@@ -69,12 +68,12 @@ def test_no_service_call_in_ems_mentions_a_boiler() -> None:
     assert not offenders
 
 
-def test_control_confirmed_has_no_reader_outside_const() -> None:
+def test_retired_control_confirmed_is_only_named_by_the_migration() -> None:
     root = pathlib.Path(const.__file__).parent
     names = {"CONF_BOILER_CONTROL_CONFIRMED", "boiler_control_confirmed"}
     for path in root.rglob("*.py"):
-        if path.name == "const.py":
-            continue
+        if path.name == "__init__.py" and path.parent == root:
+            continue  # the 2.5 -> 2.6 migration names it as a plain string
         tree = ast.parse(path.read_text())
         for node in ast.walk(tree):
             if isinstance(node, ast.Name) and node.id in names:

@@ -20,7 +20,7 @@ def test_economics_doc_floor_wording() -> None:
         "## Further reading",
     )
     assert "50%" in en
-    assert "follow the switch date" in en
+    assert "follow the rules date" in en
     assert "prices do not change" not in en
     assert "legally required" not in en
     nl = _section(
@@ -29,7 +29,7 @@ def test_economics_doc_floor_wording() -> None:
         "## Verder lezen",
     )
     assert "50%" in nl
-    assert "volgen de wisseldatum" in nl
+    assert "volgen de regeldatum" in nl
     assert "veranderen de prijzen niet" not in nl
     assert "wettelijk verplicht" not in nl
 

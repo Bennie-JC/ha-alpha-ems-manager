@@ -205,7 +205,6 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "ev_soc_entity",
         "ev_state_entity",
         "ev_energy_added_entity",
-        "ev_label",
         "ev_charge_switch_entity",
         "ev_current_number_entity",
         "ev_power_number_entity",
