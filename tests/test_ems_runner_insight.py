@@ -102,6 +102,11 @@ def test_successful_lp_run_gives_lp_and_matches_build_snapshot():
     assert insight.plan_net_cost_eur == expected.plan_net_cost_eur
     assert insight.plan_terminal_value_eur == expected.plan_terminal_value_eur
     assert insight.plan_horizon_end == expected.plan_horizon_end
+    # Both terminal fields reach coordinator.insight from the problem.
+    assert insight.plan_terminal_basis is not None
+    assert (insight.plan_terminal_slope_eur_kwh is None) == (
+        insight.plan_terminal_basis.startswith("none")
+    )
     assert insight.solve_time_ms == out.solve_ms
 
 

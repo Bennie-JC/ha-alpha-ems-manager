@@ -21,6 +21,10 @@ from custom_components.alpha_ems_manager.ems.optimizer import (
     build_and_solve,
     solve_plan,
 )
+from custom_components.alpha_ems_manager.ems.optimizer.terminal import (
+    conservative_import_price,
+    terminal_from_outlook,
+)
 
 from .lp_scenario_helpers import (
     DT,
@@ -224,6 +228,33 @@ def test_terminal_value_below_break_even_does_not_charge():
     p = make_problem([0.20] * n, [0.10] * n, [0.1] * n, [0.0] * n, bat, 0.0, terminal)
     sol = build_and_solve(p)
     assert sol.charge_ac_kwh.sum() == pytest.approx(0.0, abs=TOL)
+
+
+def test_capped_terminal_does_not_cycle_for_an_uncapped_peak_reward():
+    n = 16
+    bat = battery()
+    later = [0.20] * 36 + [0.90] * 12  # a rare evening peak after the horizon
+    exports = [0.10] * 48
+    imports = [0.20] * n
+
+    def solve(cap):
+        terminal = terminal_from_outlook(
+            later, exports, 3.0, 0.0, bat, max_high_import_eur_kwh=cap
+        )
+        p = make_problem(imports, [0.10] * n, [0.1] * n, [0.0] * n, bat, 0.0, terminal)
+        return terminal, build_and_solve(p)
+
+    _, free_sol = solve(None)
+    cap = conservative_import_price(later, imports)
+    capped_t, capped_sol = solve(cap)
+    # The uncapped peak reward makes the LP buy energy only to hold it.
+    assert free_sol.charge_ac_kwh.sum() > TOL
+    # The capped basis stays below the cost of charging: no grid cycle, and the
+    # reward per kWh never exceeds the capped price.
+    eta_d = bat.nominal_efficiencies()[1]
+    assert capped_t.slopes_eur_kwh[0] <= cap * eta_d - bat.wear_eur_per_dc_kwh + 1e-12
+    assert capped_sol.charge_ac_kwh.sum() == pytest.approx(0.0, abs=TOL)
+    assert capped_sol.end_soc_kwh == pytest.approx(0.0, abs=TOL)
 
 
 # --- curtailment -------------------------------------------------------------
