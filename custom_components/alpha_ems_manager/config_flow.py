@@ -243,6 +243,8 @@ from .const import (
     MIN_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     MIN_MINIMUM_TRADE_GAIN_EUR,
     PRICE_SOURCES,
+    STEERING_ALPHAESS_OWN,
+    STEERING_EMS_LP,
     STEERING_OPTIONS,
 )
 from .ems.ev.const import (
@@ -254,7 +256,6 @@ from .ems.ev.const import (
     CONF_EV_ENERGY_ADDED_ENTITY,
     CONF_EV_GRID_IMPORT_LIMIT_KW,
     CONF_EV_KWH_PER_100KM,
-    CONF_EV_LABEL,
     CONF_EV_MANUAL_KM,
     CONF_EV_MANUAL_KWH,
     CONF_EV_MIN_SOC,
@@ -328,6 +329,7 @@ from .setup_profile import (
 from .setup_wizard import WizardState, next_step, remaining_steps
 from .solcast_source import discover as discover_solcast
 from .solcast_source import read_facts
+from .supplier_catalogue import async_supplier_choices
 from .validation import (
     is_power_sensor,
     validate_energy_entity,
@@ -923,15 +925,6 @@ def _ev_schema(
                     _ev_entity_field(CONF_EV_STATE_ENTITY, current, hints, "sensor"),
                     _ev_entity_field(
                         CONF_EV_ENERGY_ADDED_ENTITY, current, hints, "sensor"
-                    ),
-                    (
-                        vol.Optional(
-                            CONF_EV_LABEL,
-                            description={
-                                "suggested_value": current(CONF_EV_LABEL, None)
-                            },
-                        ),
-                        selector.TextSelector(),
                     ),
                     _ev_entity_field(
                         CONF_EV_CHARGE_SWITCH_ENTITY, current, hints, "switch"
@@ -1545,6 +1538,92 @@ def _valid_default(
 CONF_WRONG_ITEMS = "wrong_items"
 
 
+_SUPPLIER_CHOICE = "supplier_choice"
+_SAVINGS_COMFORT = "savings_vs_comfort"
+#: At or above this slider value the optimiser steers; below it the inverter does.
+_SAVINGS_STEERING_THRESHOLD = 50
+
+
+def _categories_of(profile: Any, rejected: set[tuple[str, str]]) -> set[str]:
+    """Return the categories with a non-rejected item; ``present: False`` is absent."""
+    return {
+        i.category
+        for i in profile.items
+        if (i.category, i.key) not in rejected
+        and not (i.key == "present" and i.value is False)
+    }
+
+
+def _present_categories(state: WizardState) -> set[str]:
+    """Categories present after the profile and the answers of the missing step."""
+    present = _categories_of(state.profile, state.rejected)
+    answer = state.draft.get(spec_for("ev", "present").storage_key)
+    if answer is True:
+        present.add("ev")
+    elif answer is False:
+        present.discard("ev")
+    return present
+
+
+def steering_for_slider(value: float) -> str:
+    """Map the savings-versus-comfort slider (0..100) to the steering option."""
+    if value >= _SAVINGS_STEERING_THRESHOLD:
+        return STEERING_EMS_LP
+    return STEERING_ALPHAESS_OWN
+
+
+def _preferences_schema(present: set[str]) -> vol.Schema:
+    """Return the preference fields for the categories that are present."""
+    fields: dict[Any, Any] = {}
+    if "battery" in present:
+        fields[vol.Required(_SAVINGS_COMFORT, default=100)] = _number_selector(
+            minimum=0, maximum=100, step=1, unit="%"
+        )
+    if "heating" in present:
+        for key, default in (
+            (CONF_BOILER_T_MIN_C, DEFAULT_BOILER_T_MIN_C),
+            (CONF_BOILER_T_MAX_C, DEFAULT_BOILER_T_MAX_C),
+        ):
+            fields[vol.Required(key, default=default)] = _number_selector(
+                minimum=MIN_BOILER_TEMP_C, maximum=MAX_BOILER_TEMP_C, step=1, unit="°C"
+            )
+    if "ev" in present:
+        fields[
+            vol.Required(CONF_EV_DEPARTURE_TIME, default=DEFAULT_EV_DEPARTURE_TIME)
+        ] = selector.TimeSelector()
+        fields[
+            vol.Required(
+                CONF_EV_REQUIRED_ENERGY_KWH, default=DEFAULT_EV_REQUIRED_ENERGY_KWH
+            )
+        ] = _number_selector(
+            minimum=0.0, maximum=MAX_EV_REQUIRED_ENERGY_KWH, step=0.5, unit="kWh"
+        )
+    return vol.Schema(fields)
+
+
+def _validate_preferences(
+    present: set[str], user_input: dict[str, Any]
+) -> dict[str, str]:
+    if (
+        "heating" in present
+        and user_input[CONF_BOILER_T_MIN_C] > user_input[CONF_BOILER_T_MAX_C]
+    ):
+        return {"base": "boiler_t_min_above_t_max"}
+    return {}
+
+
+def _preference_data(present: set[str], user_input: dict[str, Any]) -> dict[str, Any]:
+    """Map the answers to the existing config keys; fields not shown are ignored."""
+    data: dict[str, Any] = {}
+    for key in _preferences_schema(present).schema:
+        name = str(key)
+        if name == _SAVINGS_COMFORT:
+            data[CONF_STEERING] = steering_for_slider(float(user_input[name]))
+        else:
+            data[name] = user_input[name]
+    return data
+
+
 class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
     """Guided setup for one Alpha EMS Manager instance."""
 
@@ -1566,11 +1645,14 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
         if self._wizard_state is None:
             profile = get_profile(self.hass)
             # The safety step is never skipped, whatever the profile holds.
-            needed = {"safety"}
+            needed = {"safety", "supplier"}
             if profile.items:
                 needed.add("detected")
             if missing_items(profile):
                 needed.add("missing")
+            # Which preferences apply depends on the missing-step answers, so
+            # the step is decided when it is reached and skipped when empty.
+            needed.add("preferences")
             self._wizard_state = WizardState(
                 profile=profile, remaining=remaining_steps(needed)
             )
@@ -1768,14 +1850,62 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_supplier(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Placeholder for the supplier step."""
-        return await self._async_goto("supplier")
+        """Choose the supplier contract; leaving it empty stores nothing.
+
+        Stores the same two keys as the economics options page.
+        """
+        state = self._wizard()
+        choices = await async_supplier_choices(self.hass, dt_util.now().date())
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            picked = user_input.get(_SUPPLIER_CHOICE) or ""
+            by_value = {c.value: c for c in choices}
+            if picked and picked not in by_value:
+                errors["base"] = "supplier_unknown"
+            else:
+                for key in (CONF_SUPPLIER_ID, CONF_CONTRACT_ID):
+                    state.draft.pop(key, None)
+                if picked:
+                    state.draft[CONF_SUPPLIER_ID] = by_value[picked].supplier_id
+                    state.draft[CONF_CONTRACT_ID] = by_value[picked].contract_id
+                return await self._async_goto("supplier")
+        schema = vol.Schema(
+            {
+                vol.Optional(_SUPPLIER_CHOICE): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[c.value for c in choices],
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                )
+            }
+        )
+        return self.async_show_form(
+            step_id="supplier",
+            data_schema=self.add_suggested_values_to_schema(schema, user_input),
+            errors=errors,
+        )
 
     async def async_step_preferences(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Placeholder for the preferences step."""
-        return await self._async_goto("preferences")
+        """Ask comfort and savings preferences, only for equipment present."""
+        state = self._wizard()
+        present = _present_categories(state)
+        if not _preferences_schema(present).schema:
+            return await self._async_goto("preferences")
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            errors = _validate_preferences(present, user_input)
+            if not errors:
+                state.draft.update(_preference_data(present, user_input))
+                return await self._async_goto("preferences")
+        return self.async_show_form(
+            step_id="preferences",
+            data_schema=self.add_suggested_values_to_schema(
+                _preferences_schema(present), user_input
+            ),
+            errors=errors,
+        )
 
     async def async_step_summary(
         self, user_input: dict[str, Any] | None = None

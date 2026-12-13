@@ -2,12 +2,14 @@
 
 from .assessment import TariffAssessment, assess_tariffs
 from .from_options import (
+    PricedIntervals,
     TariffOptions,
     energy_tax_unset,
     options_from_config,
     options_from_mapping,
     parse_tax_table,
     priced_intervals,
+    priced_intervals_checked,
     prices_for_quarters,
 )
 from .model import TariffRules, breakeven_later_price, quarter_prices
@@ -24,6 +26,7 @@ from .rule_status import FieldStatus, tariff_rule_statuses, tariff_rules_confirm
 __all__ = [
     "Component",
     "FieldStatus",
+    "PricedIntervals",
     "Profile",
     "Registry",
     "Source",
@@ -38,6 +41,7 @@ __all__ = [
     "options_from_mapping",
     "parse_tax_table",
     "priced_intervals",
+    "priced_intervals_checked",
     "prices_for_quarters",
     "profile_at",
     "quarter_prices",

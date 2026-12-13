@@ -48,6 +48,7 @@ NOT_SUPPORTED = "lp_action_not_supported"
 BELOW_MINIMUM = "below_minimum_delivery"
 NO_CHARGE = "lp_no_charge"
 GRID_CHARGING_DISABLED = "grid_charging_disabled"
+PV_CHARGE_NOT_STEERABLE = "pv_charge_not_steerable"
 SELF_CONSUME = "lp_self_consume"
 PV_EXPORT = "lp_pv_export"
 OTHER_INTENT = "lp_other_intent"
@@ -142,7 +143,12 @@ def simultaneous_battery_reason(plan: PlanResult) -> str | None:
     return None
 
 
-def _row(step: StepPlan, start: datetime, allow_grid_charging: bool = True) -> RowSpec:
+def _row(
+    step: StepPlan,
+    start: datetime,
+    allow_grid_charging: bool = True,
+    pv_charge_executable: bool = False,
+) -> RowSpec:
     charge = max(0.0, step.charge_ac_kwh)
     imp = max(0.0, step.import_kwh)
     exp = max(0.0, step.export_kwh)
@@ -159,6 +165,9 @@ def _row(step: StepPlan, start: datetime, allow_grid_charging: bool = True) -> R
         reason = BELOW_MINIMUM if charge < MIN_DELIVERY_KWH else None
         if not allow_grid_charging and imp > _TOL:
             reason = GRID_CHARGING_DISABLED
+        if reason is None and step.grid_charge_kwh <= _TOL and not pv_charge_executable:
+            # PV-sourced charge cannot be steered: the import only serves the house.
+            reason = PV_CHARGE_NOT_STEERABLE
     elif exp > _TOL:
         action, battery, reason = ACTION_HOLD, 0.0, PV_EXPORT
     elif step.curtailed_kwh > _TOL:
@@ -173,7 +182,9 @@ def _row(step: StepPlan, start: datetime, allow_grid_charging: bool = True) -> R
         end=start + STEP,
         action=action,
         battery_kwh=battery,
-        grid_authorised_kwh=imp if action == ACTION_CHARGE else 0.0,
+        grid_authorised_kwh=(
+            min(imp, step.grid_charge_kwh) if action == ACTION_CHARGE else 0.0
+        ),
         grid_export_target_kwh=target,
         grid_export_caused_kwh=exp,
         desired_grid_kw=desired_kw,
@@ -271,11 +282,15 @@ def plan_to_quarter_rows(
     now: datetime,
     allow_grid_charging: bool = True,
     smooth_battery_states: bool = True,
+    pv_charge_executable: bool = False,
 ) -> tuple[RowSpec, ...]:
     """Return one row per plan step, step 0 starting on the quarter of ``now``.
 
     With ``allow_grid_charging`` False a charge row that imports energy is
     refused (``grid_charging_disabled``); the other rows are untouched.
+
+    A charge row the LP sources from PV (no grid-charged part) is
+    ``pv_charge_not_steerable`` unless ``pv_charge_executable`` is True.
 
     A move that breaks the battery dwell or transition table is smoothed to a
     hold row marked ``battery_dwell_smoothed``, so it is never silent.
@@ -284,7 +299,8 @@ def plan_to_quarter_rows(
     first = _floor_quarter(now)
     simultaneous = set(plan.simultaneous_steps)
     rows = tuple(
-        _row(s, first + s.step * STEP, allow_grid_charging) for s in plan.steps
+        _row(s, first + s.step * STEP, allow_grid_charging, pv_charge_executable)
+        for s in plan.steps
     )
     rows = tuple(
         replace(r, not_executable=SIMULTANEOUS_BATTERY)
