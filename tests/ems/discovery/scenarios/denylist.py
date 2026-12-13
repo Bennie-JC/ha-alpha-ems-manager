@@ -32,7 +32,7 @@ DENYLIST_TOKENS: tuple[str, ...] = (
     "frank energie",
     "nibe",
     "vaillant",
-    "apc",
+    r"\bapc\b",
     "eaton",
     "p1meter",
     r"\.local\b",
