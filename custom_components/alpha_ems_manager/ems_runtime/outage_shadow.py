@@ -14,6 +14,7 @@ It does nothing, and creates no state, when outage management is not enabled.
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -41,6 +42,7 @@ from ..ems.outage.detection import (
 from ..ems.outage.duration_model import remaining_duration
 from ..ems.outage.inputs import read_inputs
 from ..ems.outage.modes import select_mode
+from ..ems.outage.override import PriorityOverrides
 from ..ems.outage.plan import Plan, build_plan
 from ..ems.outage.policy_schema import OutagePolicy
 from ..ems.outage.report import ShadowSummary
@@ -183,6 +185,9 @@ def evaluate(coord: Any, now: datetime, shadow: OutageShadow) -> ShadowDecision:
             if isinstance(policy, OutagePolicy)
             else {}
         )
+        overrides = getattr(coord, "outage_priority_overrides", None)
+        if isinstance(overrides, PriorityOverrides):
+            targets = overrides.apply(dict(targets), time.monotonic())
         plan = build_plan(decision.mode, targets, True, decision)
     return ShadowDecision(
         at=now,
