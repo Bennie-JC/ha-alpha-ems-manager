@@ -498,7 +498,13 @@ def last_campaign_trade_fields(coordinator: Any) -> dict[str, Any]:
 def _ng_net_return_attributes(
     field: str,
 ) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
+    key = SENSOR_NG_NET_RETURN_MONTH if field == "net_month" else SENSOR_NG_NET_RETURN_TODAY
+    value_fn = _ng_field(f"{field}_eur")
+
     def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+        return _with_value_reason(coordinator, key, _net_return_base(coordinator), value_fn)
+
+    def _net_return_base(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         # Campaign money is a monthly-scale figure: shown on the month sensor only.
         extra = last_campaign_trade_fields(coordinator) if field == "net_month" else {}
         snapshot = _insight(coordinator)
@@ -579,12 +585,25 @@ def _ng_cycles_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     return {"nominal_capacity_kwh": _ng_nominal_kwh(coordinator)}
 
 
+def _ng_cycles_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """The divisor plus the reason attributes of the cycles sensor."""
+    return _with_value_reason(
+        coordinator,
+        SENSOR_NG_EQUIVALENT_CYCLES_TODAY,
+        _ng_cycles_attributes(coordinator),
+        _ng_equivalent_cycles_today,
+    )
+
+
 def _battery_throughput_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Cycles and the divisor behind them, as a proxy and not a health measure."""
-    return {
+    attrs = {
         "equivalent_cycles": _ng_equivalent_cycles_today(coordinator),
         **_ng_cycles_attributes(coordinator),
     }
+    return _with_value_reason(
+        coordinator, SENSOR_BATTERY_THROUGHPUT, attrs, _ng_throughput_today
+    )
 
 
 def _ng_last_reset(monthly: bool) -> Callable[[AlphaEmsCoordinator], datetime | None]:
@@ -1499,6 +1518,26 @@ def _export_price_value(coordinator: AlphaEmsCoordinator) -> float | None:
     return _price_value(coordinator, _EXPORT_COL)
 
 
+def _write_reason(attrs: dict[str, Any], reason: dict[str, str] | None) -> None:
+    """Write the two flat reason attributes; both ``None`` without a reason."""
+    attrs["unavailable_reason"] = reason["code"] if reason else None
+    attrs["unavailable_reason_text"] = reason["text"] if reason else None
+
+
+def _with_value_reason(
+    coordinator: AlphaEmsCoordinator,
+    key: str,
+    attrs: dict[str, Any],
+    value_fn: Callable[[AlphaEmsCoordinator], Any],
+) -> dict[str, Any]:
+    """Add the reason attributes while ``value_fn`` gives ``None``."""
+    reason = None
+    if value_fn(coordinator) is None:
+        reason = unavailable_reason(coordinator, key)
+    _write_reason(attrs, reason)
+    return attrs
+
+
 def _with_reason(
     coordinator: AlphaEmsCoordinator, key: str, attrs: dict[str, Any], column: int
 ) -> dict[str, Any]:
@@ -1509,8 +1548,7 @@ def _with_reason(
     reason = None
     if _price_value(coordinator, column) is None:
         reason = unavailable_reason(coordinator, key)
-    attrs["unavailable_reason"] = reason["code"] if reason else None
-    attrs["unavailable_reason_text"] = reason["text"] if reason else None
+    _write_reason(attrs, reason)
     open_kinds = unconfirmed_components(coordinator)
     attrs["uncertain"] = bool(open_kinds)
     attrs["uncertain_components"] = list(open_kinds)
@@ -2863,7 +2901,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         state_class=SensorStateClass.TOTAL,
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=_ng_equivalent_cycles_today,
-        attributes_fn=_ng_cycles_attributes,
+        attributes_fn=_ng_cycles_reason_attributes,
         last_reset_fn=_ng_last_reset(False),
     ),
 )
