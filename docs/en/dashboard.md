@@ -114,3 +114,38 @@ generator output and that every entity id in it exists in the integration.
   works without any custom card.
 - The dashboard has not been tested in a running Home Assistant by hand; the managed
   dashboard is the supported route.
+
+## How the managed dashboard is created and updated
+
+- **Creation.** When `auto_dashboard` is on and no Alpha EMS dashboard exists, the
+  integration builds one from your entity registry, so it only shows the equipment you
+  have set up, and stores it.
+- **Update.** After a change in your equipment or in the integration, the integration
+  regenerates the dashboard and replaces the stored one.
+- **Protection from overwrite (hash ownership).** Every time the integration writes the
+  dashboard it stores a hash of that configuration. Before it replaces the dashboard it
+  hashes the live configuration. Only when both hashes are equal is the dashboard still
+  the integration's own and is it updated. If you edited it, the hashes differ and the
+  integration leaves your version alone. A dashboard that has content but no stored hash
+  is never replaced.
+
+## Regenerating the YAML export
+
+[`docs/dashboards/alpha-ems.yaml`](../dashboards/alpha-ems.yaml) is generated and must
+never be edited by hand. Change the generator, then run `python scripts/export_dashboard.py`
+to rewrite the file (`--check` only reports whether it is up to date). A test fails when the
+committed file differs from the generator output.
+
+## Release check
+
+Before a release, check the managed dashboard against a real Home Assistant:
+
+- `python -m scripts.dashboard_e2e.run` boots a Home Assistant, opens the dashboard in a
+  browser and reports every card that shows an error. It exits 0 only for a clean
+  dashboard.
+- `python scripts/dashboard_registry_check.py --export <export.json> --dashboard <dashboard>`
+  compares the dashboard with a registry and state export. It reports every dashboard
+  entity that is missing or unavailable, and it never writes.
+
+The export for the second tool comes from a real installation and is private: keep it
+outside the repository and never commit it.
