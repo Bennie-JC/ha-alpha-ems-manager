@@ -237,14 +237,19 @@ async def test_diagnostics_do_not_dump_the_full_history(
     assert isinstance(payload["learning"]["learned_days"], int)
     assert isinstance(payload["learning"]["measured_valid_intervals"], int)
 
-    def walk(value: object) -> None:
+    from custom_components.alpha_ems_manager.steering_status import ALL_CODES
+
+    def walk(value: object, path: str = "") -> None:
         if isinstance(value, dict):
-            for item in value.values():
-                walk(item)
+            for key, item in value.items():
+                walk(item, f"{path}.{key}")
         elif isinstance(value, (list, tuple)):
-            assert len(value) <= 24, f"a {len(value)}-item list is too large"
-            for item in value:
-                walk(item)
+            # The steering status lists every blocker of its fixed catalogue (#1248),
+            # so that list is bounded by the catalogue, not by the generic cap.
+            limit = len(ALL_CODES) if path == ".steering.blockers" else 24
+            assert len(value) <= limit, f"{path}: a {len(value)}-item list is too large"
+            for index, item in enumerate(value):
+                walk(item, f"{path}[{index}]")
 
     walk(payload)
 
