@@ -87,13 +87,13 @@
       "battery_double_tax": "unknown",
       "components": [
         {
-          "kind": "feed_in_fee_per_kwh",
+          "kind": "feed_in_markup",
           "value": 0.02,
           "unit": "eur_per_kwh",
           "incl_vat": true,
           "condition": null,
           "confirmed": true,
-          "note": "Feed-in fee (inkoopvergoeding) of 0.02 EUR/kWh incl. VAT; not an import markup."
+          "note": "Purchase compensation (inkoopvergoeding) of 0.02 EUR/kWh incl. VAT, paid to the customer on top of the market price; not a fee."
         },
         {
           "kind": "feed_in_bonus",
@@ -121,13 +121,13 @@
       "battery_double_tax": "unknown",
       "components": [
         {
-          "kind": "feed_in_fee_per_kwh",
+          "kind": "feed_in_markup",
           "value": 0.02,
           "unit": "eur_per_kwh",
           "incl_vat": true,
           "condition": null,
           "confirmed": true,
-          "note": "Source quote: 'de inkoopvergoeding van €0,02 per kWh (incl. btw)'. Feed-in fee, not an import markup. Retrieved 2026-12-12."
+          "note": "Source quote: 'de inkoopvergoeding van €0,02 per kWh (incl. btw)'. Compensation paid to the customer, not a fee and not an import markup. Retrieved 2026-12-12."
         },
         {
           "kind": "feed_in_bonus",

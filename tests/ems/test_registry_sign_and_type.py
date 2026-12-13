@@ -55,8 +55,6 @@ COMPENSATION_WORDS = ("vergoeding",)
 Key = tuple[str, str, str]  # supplier_id, valid_from, kind
 WORDING_ALLOW_LIST: dict[Key, tuple[str, str]] = {
     ("frank-energie", "2026-01-01", "feed_in_fee_per_kwh"): ("open", ""),
-    ("zonneplan", "2026-01-01", "feed_in_fee_per_kwh"): ("settled", "Feed-in fee"),
-    ("zonneplan", "2027-01-01", "feed_in_fee_per_kwh"): ("settled", "Feed-in fee"),
     ("tibber", "2026-09-01", "feed_in_fee_per_kwh"): ("settled", "minus"),
 }
 
@@ -66,9 +64,9 @@ WORDING_ALLOW_LIST: dict[Key, tuple[str, str]] = {
 FEED_IN_VAT_FLAG: dict[Key, bool] = {
     ("frank-energie", "2026-01-01", "feed_in_fee_per_kwh"): False,
     ("frank-energie", "2027-01-01", "feed_in_markup"): False,
-    ("zonneplan", "2026-01-01", "feed_in_fee_per_kwh"): True,
+    ("zonneplan", "2026-01-01", "feed_in_markup"): True,
     ("zonneplan", "2026-01-01", "feed_in_bonus"): False,
-    ("zonneplan", "2027-01-01", "feed_in_fee_per_kwh"): True,
+    ("zonneplan", "2027-01-01", "feed_in_markup"): True,
     ("zonneplan", "2027-01-01", "feed_in_bonus"): False,
     ("tibber", "2026-09-01", "feed_in_fee_per_kwh"): True,
     ("tibber", "2027-01-01", "feed_in_fee_per_kwh"): True,

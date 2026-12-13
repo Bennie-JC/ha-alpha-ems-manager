@@ -223,7 +223,8 @@ def test_bundled_zonneplan_values_are_feed_in_only():
     reg = load_bundled()
     profile = profile_at(reg, "zonneplan", "dynamic", date(2026, 12, 12))
     kinds = {c.kind: c for c in profile.components}
-    assert kinds["feed_in_fee_per_kwh"].value == 0.02
+    assert kinds["feed_in_markup"].value == 0.02
+    assert "feed_in_fee_per_kwh" not in kinds
     assert "purchase_markup" not in kinds
     assert kinds["feed_in_bonus"].condition == "daytime_positive_price"
 
@@ -393,7 +394,7 @@ def test_bundled_2027_confirmed_components_only_carry_known_values():
         # Unconfirmed components are left out, never stored as an amount.
         assert all(c.confirmed for c in profile.components), supplier
     assert got["frank-energie"] == {"feed_in_markup": 0.5}
-    assert got["zonneplan"] == {"feed_in_fee_per_kwh": 0.02, "feed_in_bonus": 0.1}
+    assert got["zonneplan"] == {"feed_in_markup": 0.02, "feed_in_bonus": 0.1}
     assert got["tibber"] == {
         "purchase_markup": 0.018,
         "fixed_monthly": 6.99,

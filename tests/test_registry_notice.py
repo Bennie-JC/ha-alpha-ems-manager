@@ -115,9 +115,9 @@ def test_resolved_profile_sets_margin_and_adjustment(at):
     opts = ems_runner._tariff_options(_cfg())
     assert opts.purchase_margin_eur_kwh == 0.0
     # The 0.1 bonus is a fraction, not a flat amount: nothing added; the 0.02
-    # per-kWh fee stays separate; the energy tax stays the user's.
-    assert opts.export_adjustment_eur_kwh == 0.0
-    assert opts.feed_in_fee_profile_eur_kwh == pytest.approx(0.02)
+    # purchase compensation is paid out; the energy tax stays the user's.
+    assert opts.export_adjustment_eur_kwh == pytest.approx(0.02)
+    assert opts.feed_in_fee_profile_eur_kwh == pytest.approx(0.0)
     assert opts.feed_in_fee_fixed_month_eur == 0.0
     assert opts.energy_tax_eur_kwh == 0.1
 
@@ -126,8 +126,8 @@ def test_a_bonus_without_a_confirmed_condition_never_counts(at):
     at(date(2027, 2, 1), _registry())
     cfg = _cfg(user_terms={"confirmed_profile_version": 1})
     opts = ems_runner._tariff_options(cfg)
-    assert opts.export_adjustment_eur_kwh == pytest.approx(0.0)
-    assert opts.feed_in_fee_profile_eur_kwh == pytest.approx(0.02)
+    assert opts.export_adjustment_eur_kwh == pytest.approx(0.02)
+    assert opts.feed_in_fee_profile_eur_kwh == pytest.approx(0.0)
 
 
 def test_tax_and_vat_applied_once(at):
@@ -142,7 +142,7 @@ def test_tax_and_vat_applied_once(at):
     start = datetime(2027, 2, 1, 12, tzinfo=ZoneInfo("UTC"))
     imp, exp = prices_for_quarters([0.10], [start], opts, ZoneInfo("Europe/Amsterdam"))
     assert imp == [pytest.approx((0.10 + 0.0 + 0.1) * 1.21)]
-    assert exp == [pytest.approx(0.10 - 0.02)]
+    assert exp == [pytest.approx(0.10 + 0.02)]
 
 
 def test_unresolved_profile_keeps_the_plain_path(at):
@@ -173,8 +173,8 @@ def test_fixed_monthly_fee_is_separate_and_never_per_kwh(at):
     prof = replace(prof, components=(*prof.components, fixed))
     terms = profile_terms_excl_vat(prof)
     assert terms.feed_in_fee_fixed_month_eur == pytest.approx(1.5)
-    assert terms.feed_in_fee_per_kwh == pytest.approx(0.02)
-    assert terms.feed_in_compensation == pytest.approx(0.0)
+    assert terms.feed_in_fee_per_kwh == pytest.approx(0.0)
+    assert terms.feed_in_compensation == pytest.approx(0.02)
     start = datetime(2027, 2, 1, 12, tzinfo=ZoneInfo("UTC"))
     tz = ZoneInfo("Europe/Amsterdam")
     base = ems_runner.options_from_config(_cfg())
@@ -234,7 +234,7 @@ def test_changed_version_keeps_old_profile_and_raises_one_issue(at, spies):
     cfg = _cfg()
     res = resolve_supplier(cfg)
     assert res.needs_confirmation and res.profile.version == 1
-    assert ems_runner._tariff_options(cfg).export_adjustment_eur_kwh == 0.0
+    assert ems_runner._tariff_options(cfg).export_adjustment_eur_kwh == 0.02
     coord = _coord(cfg)
     sync_registry_issue(coord)
     sync_registry_issue(coord)
@@ -791,3 +791,63 @@ def test_unresolvable_contract_stays_unresolved_with_its_own_repair(at, spies):
     assert [c.kwargs["translation_key"] for c in create.call_args_list] == [
         "price_supplier_unresolved"
     ]
+
+
+def _zonneplan_profile_on(day: date, confirmed_conditions=frozenset()):
+    from custom_components.alpha_ems_manager.ems.tariffs import terms as terms_mod
+
+    reg = load_registry(json.loads(BUNDLED.read_text(encoding="utf-8")))
+    user = terms_mod.UserTerms(
+        confirmed_conditions=frozenset(confirmed_conditions),
+        confirmed_profile_version=1,
+    )
+    res = terms_mod.resolve(reg, user, "zonneplan", "dynamic", day)
+    assert res.profile is not None
+    return reg, res.profile
+
+
+@pytest.mark.parametrize("day", [date(2026, 6, 1), date(2027, 6, 1)])
+def test_zonneplan_purchase_compensation_is_paid_not_deducted(day):
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.ems.tariffs.calculator import (
+        supplier_quarter_tariffs,
+    )
+
+    reg, profile = _zonneplan_profile_on(day)
+    reg = dataclasses.replace(reg, profiles=(profile,))
+    start = datetime(day.year, day.month, day.day, 10, tzinfo=ZoneInfo("UTC"))
+    [t] = supplier_quarter_tariffs(
+        [0.10],
+        [start],
+        reg,
+        "zonneplan",
+        "dynamic",
+        ZoneInfo("Europe/Amsterdam"),
+        energy_tax_excl=0.1,
+        vat=0.21,
+    )
+    assert t is not None
+    assert t.net_feed_in == pytest.approx(0.12)
+
+
+@pytest.mark.parametrize("day", [date(2026, 6, 1), date(2027, 6, 1)])
+def test_zonneplan_live_path_gives_compensation_and_skips_fraction_bonus(day):
+    from custom_components.alpha_ems_manager.ems.tariffs.model import (
+        TariffRules,
+        quarter_prices,
+    )
+
+    _, profile = _zonneplan_profile_on(day, {"daytime_positive_price"})
+    assert any(c.kind == "feed_in_bonus" for c in profile.components)
+    terms = profile_terms_excl_vat(profile)
+    assert terms.feed_in_fee_per_kwh == pytest.approx(0.0)
+    assert terms.feed_in_compensation == pytest.approx(0.02)
+    rules = TariffRules(
+        energy_tax=0.1,
+        export_adjustment=terms.feed_in_compensation,
+        feed_in_fee=terms.feed_in_fee_per_kwh,
+    )
+    _, exports = quarter_prices([0.10], rules)
+    # The 10% fraction bonus is not a flat amount in the live path: pinned.
+    assert exports[0] == pytest.approx(0.12)
