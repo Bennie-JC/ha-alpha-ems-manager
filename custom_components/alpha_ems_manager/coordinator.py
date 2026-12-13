@@ -583,6 +583,7 @@ from .execution import (
     CarriedRun,
     ForwardAuthorisation,
     OwnershipEvidence,
+    ReserveBreach,
     action_for_intent,
     actionable_target,
     affirms,
@@ -2531,6 +2532,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._admission_refusal: str | None = None
         #: Why no run is carried, when a publication was declined. Diagnostics.
         self._carry_refusal: str | None = None
+        self._reserve_breach: str = "no"
         #: Why an armed dispatch is commanding nothing this refresh, if it is.
         self._hold_reason: str | None = None
         #: Whether this refresh took up a persisted claim. Diagnostics only.
@@ -10705,22 +10707,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # **Reserve breach, for the minimum-buy guard.** The device snapshot carries
         # no state of charge, so it is read from the SoC entity and converted with
         # the plan's own limits, the same way the absorption bound does. An unknown
-        # SoC is NOT a breach; a compelled target is exempt in ``carry_forward``
-        # regardless, so an unreadable pack cannot strand a compelled buy.
-        reserve_breach_active = False
+        # SoC is ``unknown``, never a breach; a compelled target is exempt in
+        # ``carry_forward`` regardless, so an unreadable pack cannot strand a compelled
+        # buy.
+        reserve_breach = ReserveBreach.NO
         if self._carried is None:
             soc_percent = self._read_soc_percent()
             plan_state = None if self.battery_plan is None else self.battery_plan.state
             floor_target = actionable_target(self.execution_targets, now)
-            if (
-                soc_percent is not None
-                and plan_state is not None
-                and floor_target is not None
-            ):
-                reserve_breach_active = (
+            if floor_target is not None:
+                if soc_percent is None or plan_state is None:
+                    reserve_breach = ReserveBreach.UNKNOWN
+                elif (
                     plan_state.limits.energy_for_soc(soc_percent)
                     <= floor_target.reserve_floor_kwh
-                )
+                ):
+                    reserve_breach = ReserveBreach.YES
+        self._reserve_breach = str(reserve_breach)
         outcome = carry_forward(
             self._carried,
             self.execution_targets,
@@ -10732,7 +10735,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # new horizon cannot describe it. Computed here because only this layer
             # can see the schedule; see :meth:`_opened_row_owns`.
             row_open=self._opened_row_owns(now, self._carried),
-            reserve_breach_active=reserve_breach_active,
+            reserve_breach=reserve_breach,
         )
         self._carried = outcome.carried
         self._carry_refusal = outcome.refused

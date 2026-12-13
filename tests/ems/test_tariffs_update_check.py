@@ -137,11 +137,17 @@ def test_schema_error():
     assert _run(doc).reason == uc.REASON_SCHEMA
 
 
-@pytest.mark.parametrize("value", [0.11, -0.01])
-def test_markup_out_of_range(value):
+def test_markup_out_of_range():
     doc = _doc()
-    doc["profiles"][0]["components"][0]["value"] = value
+    doc["profiles"][0]["components"][0]["value"] = 0.11
     assert _run(doc).reason == uc.REASON_OUT_OF_RANGE
+
+
+def test_negative_markup_is_a_schema_error():
+    # The loader refuses a negative value before the range check runs.
+    doc = _doc()
+    doc["profiles"][0]["components"][0]["value"] = -0.01
+    assert _run(doc).reason == uc.REASON_SCHEMA
 
 
 def test_jump_over_fifty_percent():

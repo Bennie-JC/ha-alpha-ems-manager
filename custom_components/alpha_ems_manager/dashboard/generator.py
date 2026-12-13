@@ -332,8 +332,15 @@ def build_dashboard(
     views.append(("flows", t("view_flows"), "mdi:transmission-tower", cards))
 
     # Expectations today and tomorrow.
-    expected = [
-        const.SENSOR_EXPECTED_LOAD_TODAY,
+    # Per day: house (without EV), EV (only with an EV) and the total.
+    expected = [const.SENSOR_EXPECTED_BASE_TODAY]
+    if profile.has_ev:
+        expected.append(const.SENSOR_EXPECTED_EV_TODAY)
+    expected.append(const.SENSOR_EXPECTED_LOAD_TODAY)
+    expected.append(const.SENSOR_EXPECTED_BASE_TOMORROW)
+    if profile.has_ev:
+        expected.append(const.SENSOR_EXPECTED_EV_TOMORROW)
+    expected += [
         const.SENSOR_EXPECTED_LOAD_TOMORROW,
         const.SENSOR_EXPECTED_BASE,
         const.SENSOR_EXPECTED_NET_IMPORT,

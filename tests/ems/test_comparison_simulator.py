@@ -459,13 +459,18 @@ def test_other_units_keep_eur_per_kwh_behaviour() -> None:
 
 
 def _agreement_registry(components):
+    # A profile may not repeat (kind, condition), so the n-th component of a
+    # kind beyond the first gets its own condition (confirmed in _sim_income).
+    seen: dict[str, int] = {}
+
     def comp_dict(kind, value, unit):
+        seen[kind] = seen.get(kind, 0) + 1
         return {
             "kind": kind,
             "value": value,
             "unit": unit,
             "incl_vat": True,
-            "condition": None,
+            "condition": None if seen[kind] == 1 else f"extra{seen[kind]}",
             "confirmed": True,
             "note": None,
         }
@@ -523,6 +528,7 @@ def _sim_income(reg, market, export):
         export_kwh=export,
         years=[2030] * len(market),
         rule_set=_rules(),
+        confirmed_conditions={"extra2"},
     )
     feed_kinds = ("market_export", "feed_in_markup", "feed_in_fee_per_kwh")
     return sum(c.low for c in res.components if c.name.split("#")[0] in feed_kinds)
