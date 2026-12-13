@@ -938,3 +938,58 @@ def test_economic_action_under_dp_is_gated_and_tagged_dp(monkeypatch):
     attrs = sensor_module._economic_action_attributes(coord)
     assert attrs["plan_source"] == "dp"
     assert "execution_blocked_reason" in attrs
+
+
+# ---- State from the central expectation, legacy fallback (#1015) ----
+
+
+def _expectation_view(anchor, *, with_components=True):
+    from dataclasses import replace
+
+    def day(total, base, comps):
+        return SimpleNamespace(total_kwh=total, base_kwh=base, components_kwh=comps)
+
+    comps = {"ev": 4.0, "boiler": 1.5} if with_components else {}
+    expectation = SimpleNamespace(
+        today=day(20.0 if with_components else 8.0, 8.0, comps),
+        tomorrow=day(30.0 if with_components else 9.0, 9.0, comps),
+    )
+    return replace(_load_view(anchor, 148, None), expectation=expectation)
+
+
+def test_state_is_the_expectation_total_with_source_lp(local_clock):
+    _tz, now = local_clock
+    coord = _load_coord(_expectation_view(now.astimezone(UTC)))
+    assert sensor_module._today_value(coord) == 20.0
+    assert sensor_module._tomorrow_value(coord) == 30.0
+    today = sensor_module._today_attributes(coord)
+    tomorrow = sensor_module._tomorrow_attributes(coord)
+    assert today["source"] == tomorrow["source"] == "lp"
+    assert today["includes"] == ["base", "boiler", "ev"]
+    assert today["components_kwh"] == {"ev": 4.0, "boiler": 1.5}
+    # The lp_ attributes stay for one release.
+    assert "lp_house_load_kw" in today
+
+
+def test_expectation_state_works_without_flexible_loads(local_clock):
+    _tz, now = local_clock
+    view = _expectation_view(now.astimezone(UTC), with_components=False)
+    coord = _load_coord(view)
+    assert sensor_module._today_value(coord) == 8.0
+    attrs = sensor_module._tomorrow_attributes(coord)
+    assert attrs["includes"] == ["base"]
+    assert attrs["components_kwh"] == {}
+
+
+def test_state_falls_back_to_legacy_while_no_plan_exists(local_clock):
+    coord = _load_coord(None, source="dp")
+    assert sensor_module._today_value(coord) == 12.3
+    assert sensor_module._tomorrow_value(coord) == 14.5
+    assert sensor_module._today_attributes(coord)["source"] == "legacy"
+    assert sensor_module._tomorrow_attributes(coord)["source"] == "legacy"
+
+
+def test_state_falls_back_when_the_view_has_no_expectation(local_clock):
+    _tz, now = local_clock
+    coord = _load_coord(_load_view(now.astimezone(UTC), 148, _tz))
+    assert sensor_module._today_attributes(coord)["source"] == "legacy"

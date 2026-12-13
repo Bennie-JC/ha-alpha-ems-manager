@@ -422,7 +422,14 @@ def _round(value: float | None, digits: int = 2) -> float | None:
 
 
 def _today_value(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Return today's expected total household consumption."""
+    """Return today's expected total household consumption.
+
+    The LP expectation is the source once a plan exists; the legacy forecast only
+    answers while there is none.
+    """
+    day = _expectation_day(coordinator, 0)
+    if day is not None:
+        return _round(day.total_kwh)
     forecast = coordinator.today_forecast
     baseline = (coordinator.data or {}).get("today_baseline")
     if forecast is None or baseline is None or not baseline.available:
@@ -430,14 +437,39 @@ def _today_value(coordinator: AlphaEmsCoordinator) -> float | None:
     return _round(forecast.forecast_total_kwh)
 
 
+def _expectation_day(coordinator: AlphaEmsCoordinator, day_offset: int) -> Any:
+    """Return the central expectation of today (0) or tomorrow (1), else None."""
+    view = coordinator.lp_plan_view()
+    expectation = None if view is None else view.expectation
+    if expectation is None:
+        return None
+    return expectation.today if day_offset == 0 else expectation.tomorrow
+
+
+def _source_attributes(
+    coordinator: AlphaEmsCoordinator, day_offset: int
+) -> dict[str, Any]:
+    """Say where the state comes from and which loads it includes."""
+    day = _expectation_day(coordinator, day_offset)
+    if day is None:
+        return {"source": "legacy"}
+    return {
+        "source": "lp",
+        "includes": ["base", *sorted(day.components_kwh)],
+        "base_load_kwh": _round(day.base_kwh),
+        "components_kwh": {k: _round(v) for k, v in day.components_kwh.items()},
+    }
+
+
 def _lp_load_attributes(
     coordinator: AlphaEmsCoordinator, day_offset: int
 ) -> dict[str, Any]:
     """Return the LP house-load series of one local day, empty without an LP view.
 
-    The sensor state stays the legacy forecast total; these ``lp_`` attributes are
-    the load the LP planned on (#542). The day is a local date, so a DST day
-    yields 92 or 100 quarters, and today starts at the plan anchor.
+    The state comes from the central expectation (``_today_value``); these ``lp_``
+    attributes are kept for one release and carry the load the LP planned on
+    (#542). The day is a local date, so a DST day yields 92 or 100 quarters, and
+    today starts at the plan anchor.
     """
     view = coordinator.lp_plan_view()
     if view is None:
@@ -461,8 +493,9 @@ def _today_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     forecast = coordinator.today_forecast
     baseline = (coordinator.data or {}).get("today_baseline")
     confidence = coordinator.confidence
+    source = _source_attributes(coordinator, 0)
     if forecast is None or baseline is None:
-        return {}
+        return source if source["source"] == "lp" else {}
     data = coordinator.data or {}
     # The same gate the state uses. Without it an unavailable forecast still
     # published `forecast_total_kwh: 0.0`, so a template reading the attribute
@@ -492,12 +525,16 @@ def _today_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         "adaptation_ratio": round(forecast.adaptation_ratio, 3),
         "day_type": baseline.day_type,
         "intervals_today": baseline.interval_count,
+        **source,
         **_lp_load_attributes(coordinator, 0),
     }
 
 
 def _tomorrow_value(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Return tomorrow's expected total household consumption."""
+    """Return tomorrow's expected total household consumption (LP first)."""
+    day = _expectation_day(coordinator, 1)
+    if day is not None:
+        return _round(day.total_kwh)
     forecast = coordinator.tomorrow_forecast
     if forecast is None or not forecast.available:
         return None
@@ -508,8 +545,9 @@ def _tomorrow_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Return the small attribute set for tomorrow's forecast."""
     forecast = coordinator.tomorrow_forecast
     confidence = coordinator.confidence
+    source = _source_attributes(coordinator, 1)
     if forecast is None:
-        return {}
+        return source if source["source"] == "lp" else {}
     # The same gate today's attributes use. Without it a withheld forecast still
     # published the five look-back windows and a day-type decision, so a
     # template reading the attributes saw a fully described model behind a
@@ -527,6 +565,7 @@ def _tomorrow_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         "confidence_percent": (
             None if confidence is None else round(confidence.percent, 1)
         ),
+        **source,
         **_lp_load_attributes(coordinator, 1),
     }
 
