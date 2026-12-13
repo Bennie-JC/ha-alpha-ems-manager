@@ -124,7 +124,7 @@ class DayStatus:
 
 #: Maximum number of fallback events kept.
 FALLBACK_HISTORY_MAX = 20
-_URL_RE = re.compile(r"https?://\S+")
+_URL_RE = re.compile(r"https?:/{2}\S+")
 _REASON_MAX = 160
 
 EVENT_FALLBACK = "fallback"
