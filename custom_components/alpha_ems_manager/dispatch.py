@@ -43,6 +43,7 @@ from .alphaess_device import (
     DISPATCH_MODE_SOC_CONTROL,
 )
 from .const import (
+    CHARGE_LOAD_ABOVE_FORECAST_KW,
     ACTION_CHARGE,
     CONTROL_EXECUTABLE_DISPATCH_MODES,
     CONTROL_EXECUTABLE_DISPATCH_SIGNS,
@@ -56,6 +57,7 @@ from .const import (
     DISPATCH_LIMIT_GRID_LIMIT,
     DISPATCH_LIMIT_HEADROOM,
     DISPATCH_LIMIT_INVERTER_POWER,
+    DISPATCH_LIMIT_LOAD_ABOVE_FORECAST,
     DISPATCH_LIMIT_MAX_DISCHARGE,
     DISPATCH_LIMIT_MIN_SOC,
     DISPATCH_LIMIT_NONE,
@@ -558,6 +560,9 @@ class QuarterProgress:
     #: economic charge and every export, and that default is what makes this term
     #: inert wherever it does not apply.
     compelled_remaining_kwh: float = 0.0
+    #: Planned net grid power of the row (kW, import positive), the reference of the
+    #: forecast-error guard in :func:`decide_charge`. ``None`` is inert: no guard.
+    planned_grid_kw: float | None = None
 
     @property
     def hours(self) -> float:
@@ -843,6 +848,29 @@ def decide_charge(
     tick_cap_kw = tick_energy_cap_kw(spendable_kwh)
     if tick_cap_kw < applied_kw - 1e-9:
         applied_kw, reason = tick_cap_kw, DISPATCH_LIMIT_TICK_HORIZON
+
+    # **Forecast-error guard, after every clamp.** The energy budget above counts
+    # charge energy only, so it cannot see house load rising above the forecast. When
+    # the projected grid power exceeds the plan by more than the threshold the charge
+    # is dropped for the rest of the row; the caller releases the battery.
+    if progress.planned_grid_kw is not None:
+        projected_kw = house_load_kw - pv_kw + applied_kw
+        planned_kw = max(0.0, progress.planned_grid_kw)
+        if projected_kw > planned_kw + CHARGE_LOAD_ABOVE_FORECAST_KW:
+            return DispatchDecision(
+                desired_grid_kw=house_load_kw - pv_kw,
+                house_load_kw=house_load_kw,
+                pv_kw=pv_kw,
+                required_kw=-required_battery_kw,
+                calculated_kw=-required_battery_kw,
+                applied_kw=0.0,
+                achievable_grid_kw=achievable_grid_kw(
+                    house_load_kw=house_load_kw, pv_kw=pv_kw, applied_kw=0.0
+                ),
+                limited_by=DISPATCH_LIMIT_LOAD_ABOVE_FORECAST,
+                update_needed=True,
+                update_reason=TICK_APPLIED,
+            )
 
     return _finish(
         desired_grid_kw=house_load_kw - pv_kw + applied_kw,
