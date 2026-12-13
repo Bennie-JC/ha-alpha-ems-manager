@@ -67,6 +67,7 @@ from .ems_runtime.dashboard_sync import (
     clear_dashboard_issue,
     dashboard_store,
 )
+from .ems_runtime.health_collect import run_health
 from .ems_runtime.health_notices import clear_health_issues
 from .ems_store import (
     AircoWriteStore,
@@ -390,6 +391,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
 
     await async_prime_registry(hass)
     await coordinator.async_config_entry_first_refresh()
+    # Also covers an options change: the update listener reloads the entry.
+    run_health(coordinator)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     remove_retired_sensor_entries(hass, entry.entry_id)

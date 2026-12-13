@@ -190,6 +190,8 @@ from .const import (
     SENSOR_NG_SOLVE_TIME,
     SENSOR_NG_START_ADVICE_TIME,
     SENSOR_SOLAR_POWER,
+    SENSOR_SYSTEM_STATUS,
+    SYSTEM_STATUS_OPTIONS,
 )
 from .coordinator import AlphaEmsCoordinator, grid_purchase_blocks
 from .ems.ev.plan_view import DECISION_REASONS as EV_DECISION_REASONS
@@ -229,6 +231,7 @@ from .ems_plan_view import (
     lp_series_rows,
 )
 from .ems_runtime.deprecation_notices import deprecated_use
+from .ems_runtime.health_collect import summarize
 from .plan import BatteryPlan
 from .realized import _basis_map
 from .reserve import RESERVE_BASIS, shortfall
@@ -301,6 +304,20 @@ def _ng_enum(
         return raw if raw in options else None
 
     return value
+
+
+def _system_status(coordinator: AlphaEmsCoordinator) -> str | None:
+    """Worst health result; ``None`` until the first run."""
+    summary = summarize(getattr(coordinator, "health_results", None))
+    return None if summary is None else summary["status"]
+
+
+def _system_status_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Counts per severity and the failing check ids; plain values only."""
+    summary = summarize(getattr(coordinator, "health_results", None))
+    if summary is None:
+        return {}
+    return {k: v for k, v in summary.items() if k != "status"}
 
 
 def _blocked_reason(coordinator: AlphaEmsCoordinator) -> str | None:
@@ -2675,6 +2692,20 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         value_fn=_ng_enum("fallback_reason", NG_FALLBACK_REASON_OPTIONS),
     ),
     AlphaEmsSensorDescription(
+        key=SENSOR_SYSTEM_STATUS,
+        name="System status",
+        icon="mdi:heart-pulse",
+        device_class=SensorDeviceClass.ENUM,
+        # The name is translated, but the entity id stays English on every
+        # instance: ``AlphaEmsSensor.suggested_object_id`` pins it, because the
+        # dashboard refers to ``sensor.alpha_ems_system_status``.
+        translation_key=SENSOR_SYSTEM_STATUS,
+        options=list(SYSTEM_STATUS_OPTIONS),
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_system_status,
+        attributes_fn=_system_status_attributes,
+    ),
+    AlphaEmsSensorDescription(
         key=SENSOR_NG_NET_RETURN_TODAY,
         name="Net return today",
         icon="mdi:cash-plus",
@@ -3605,6 +3636,13 @@ class AlphaEmsSensor(CoordinatorEntity[AlphaEmsCoordinator], SensorEntity):
         """Return whether the sensor has a value to show."""
         fn = self.entity_description.available_fn
         return super().available and (fn is None or fn(self.coordinator))
+
+    @property
+    def suggested_object_id(self) -> str | None:
+        """Keep the id of a translated-name sensor English on every language."""
+        if self.entity_description.key == SENSOR_SYSTEM_STATUS:
+            return self.entity_description.name  # type: ignore[return-value]
+        return super().suggested_object_id
 
     @property
     def native_value(self) -> float | int | str | datetime | None:

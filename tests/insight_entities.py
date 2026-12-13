@@ -14,6 +14,7 @@ INSIGHT_ENTITIES = frozenset(
         "sensor.alpha_ems_solve_time",
         "sensor.alpha_ems_active_strategy",
         "sensor.alpha_ems_fallback_reason",
+        "sensor.alpha_ems_system_status",
         "sensor.alpha_ems_net_return_today",
         "sensor.alpha_ems_net_return_this_month",
         "sensor.alpha_ems_start_advice",

@@ -2,9 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **51 sensors, one binary sensor, one select and one switch** — 54 in total, plus up to three optional expectation sensors and the COP forecast error trend sensor (airco planning only).
+**In one sentence:** Alpha EMS creates **52 sensors, one binary sensor, one select and one switch** — 55 in total, plus up to three optional expectation sensors and the COP forecast error trend sensor (airco planning only).
 
-<!-- entity-count: 54 -->
+<!-- entity-count: 55 -->
 
 ## Why this matters
 
@@ -547,6 +547,7 @@ latest insight snapshot and are `unknown` until one exists; an unknown value is 
 | Plan net cost | `sensor.alpha_ems_plan_net_cost` | EUR | forecast over a moving horizon, no state class |
 | Solve time | `sensor.alpha_ems_solve_time` | ms | measurement |
 | Active strategy | `sensor.alpha_ems_active_strategy` | — | `lp`, `native`, `off` (`dp` is a legacy value that is being removed) |
+| System status | `sensor.alpha_ems_system_status` | — | `ok`, `warning`, `problem`: the worst installation health check result; attributes hold the counts and the failing check ids |
 | Fallback reason | `sensor.alpha_ems_fallback_reason` | — | `unknown` when there is no fallback |
 | Net return today | `sensor.alpha_ems_net_return_today` | EUR | total, resets at local midnight |
 | Net return this month | `sensor.alpha_ems_net_return_this_month` | EUR | total, resets on the first of the month at local midnight |
