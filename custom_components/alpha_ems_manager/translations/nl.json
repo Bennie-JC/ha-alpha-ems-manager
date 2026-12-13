@@ -242,14 +242,16 @@
           "battery_min_soc_percent": "Minimale laadtoestand",
           "battery_max_charge_kw": "Maximaal laadvermogen (AC)",
           "battery_max_discharge_kw": "Maximaal ontlaadvermogen (AC)",
-          "battery_round_trip_efficiency_percent": "Rendement heen en terug"
+          "battery_round_trip_efficiency_percent": "Rendement heen en terug",
+          "battery_efficiency_override": "Rendement-override (geavanceerd)"
         },
         "data_description": {
           "battery_capacity_kwh": "De bruikbare energie van de accu zelf, aan de DC-zijde, in kWh. Neem de bruikbare waarde uit het datablad van je accu en niet de uitkomst van een laad- of ontlaadtest: die is aan de AC-zijde gemeten en een paar procent lager. Dit is nergens uit een percentagesensor af te leiden en heeft daarom geen standaardwaarde. Laat het leeg en de accuplanning blijft onbeschikbaar in plaats van te gaan gokken.",
           "battery_min_soc_percent": "De laagste laadtoestand die de planning ooit gebruikt. Het is een harde ondergrens: geen enkel advies en geen enkele simulatie gaat eronder. 0 % is toegestaan en betekent geen eigen reserve; dan geldt alleen de ondergrens van je omvormer zelf.",
           "battery_max_charge_kw": "Het maximale laadvermogen van de accu, gemeten aan de AC-zijde, in kW. Meestal het vermogen van de omvormer. Geen standaardwaarde, om dezelfde reden als bij de capaciteit.",
           "battery_max_discharge_kw": "Het maximale ontlaadvermogen van de accu, gemeten aan de AC-zijde, in kW. Meestal het vermogen van de omvormer.",
-          "battery_round_trip_efficiency_percent": "Hoeveel van de ingestopte energie er weer uit komt, AC naar AC, in procenten. Rond 90 % is gebruikelijk voor een thuisaccu. Vul 90 in, niet 0,9."
+          "battery_round_trip_efficiency_percent": "Hoeveel van de ingestopte energie er weer uit komt, AC naar AC, in procenten. Rond 90 % is gebruikelijk voor een thuisaccu. Vul 90 in, niet 0,9.",
+          "battery_efficiency_override": "Optioneel. Forceert het rendement heen en terug dat de planner gebruikt, in procenten (50 tot 100), in plaats van de geleerde of ingestelde waarde. Leeg laten om de geleerde waarde te gebruiken zodra die betrouwbaar is, anders de waarde hierboven."
         }
       },
       "control": {

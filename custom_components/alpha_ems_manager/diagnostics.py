@@ -64,7 +64,7 @@ from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.report import insight_report
 from .ems.outage.report import export_summary
 from .ems.tariffs.from_options import TARIFF_RULES_WARN_FROM, tariff_rules_missing
-from .ems_bridge import effective_round_trip_percent
+from .ems_bridge import resolve_coordinator_efficiency
 from .ems_price_service import RefreshStatus
 from .ems_runtime.registry_notice import async_load_registry, registry_health
 from .forecast import REASON_NOT_BUILT, DayForecast
@@ -860,17 +860,26 @@ MAX_PV_SITES_REPORTED = 12
 
 
 def _battery_efficiency_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-    """Configured, learned and effective round-trip efficiency (percent)."""
+    """Configured, learned and effective round-trip efficiency (percent).
+
+    ``resolved`` nests the value the LP uses, where it came from
+    (``override|learned|default``) and the learned value's confidence.
+    """
     configured = getattr(
         coordinator.config, "battery_round_trip_efficiency_percent", None
     )
     learned = getattr(getattr(coordinator, "learned_battery", None), "round_trip", None)
-    effective = (
-        effective_round_trip_percent(configured, learned)
-        if isinstance(configured, (int, float))
-        else None
+    resolution = resolve_coordinator_efficiency(coordinator)
+    effective = resolution.value_pct if isinstance(configured, (int, float)) else None
+    report: dict[str, Any] = dict(
+        efficiency_consistency(configured, learned, effective)
     )
-    return efficiency_consistency(configured, learned, effective)
+    report["resolved"] = {
+        "value": None if effective is None else round(effective, 2),
+        "source": resolution.source,
+        "confidence": resolution.confidence,
+    }
+    return report
 
 
 def _pv_site_report(

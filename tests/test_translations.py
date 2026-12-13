@@ -139,6 +139,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "battery_max_charge_kw",
         "battery_max_discharge_kw",
         "battery_round_trip_efficiency_percent",
+        "battery_efficiency_override",
     ],
     # Phase 4. Two fields, both with defaults. The execution-enable key is
     # deliberately absent: while the release barrier makes it unable to change

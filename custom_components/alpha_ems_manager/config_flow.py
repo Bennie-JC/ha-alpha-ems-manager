@@ -52,6 +52,7 @@ from .const import (
     CONF_ALLOW_GRID_CHARGING,
     CONF_ALPHAESS_EXTENDED_ALLOWLIST,
     CONF_BATTERY_CAPACITY_KWH,
+    CONF_BATTERY_EFFICIENCY_OVERRIDE,
     CONF_BATTERY_INVESTMENT_DATE,
     CONF_BATTERY_INVESTMENT_EUR,
     CONF_BATTERY_MAX_CHARGE_KW,
@@ -1376,6 +1377,14 @@ def _battery_planning_schema(
                     CONF_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
                     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
                 ),
+            ): _EFFICIENCY_SELECTOR,
+            # Advanced override of the LP efficiency; empty = none. Kept
+            # self-contained so the Advanced menu can absorb it later.
+            vol.Optional(
+                CONF_BATTERY_EFFICIENCY_OVERRIDE,
+                description={
+                    "suggested_value": current(CONF_BATTERY_EFFICIENCY_OVERRIDE, None)
+                },
             ): _EFFICIENCY_SELECTOR,
         }
     )
@@ -2894,6 +2903,8 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 for optional in BATTERY_HARDWARE_KEYS:
                     if optional not in user_input:
                         merged[optional] = None
+                if CONF_BATTERY_EFFICIENCY_OVERRIDE not in user_input:
+                    merged[CONF_BATTERY_EFFICIENCY_OVERRIDE] = None
                 return self.async_create_entry(title="", data=merged)
 
         return self.async_show_form(
