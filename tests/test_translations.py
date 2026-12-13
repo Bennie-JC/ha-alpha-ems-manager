@@ -47,7 +47,6 @@ EXPECTED_CONFIG_FIELDS: dict[str, list[str]] = {
         "battery_min_soc_percent",
         "battery_max_charge_kw",
         "battery_max_discharge_kw",
-        "battery_round_trip_efficiency_percent",
     ],
     "solar": ["pv_power_entity"],
     # beta.48 added the optional cumulative export counter here: the one energy
@@ -86,6 +85,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     "advanced": [
         "battery_efficiency_override",
         "boiler_kwh_day_override",
+        "emergency_reserve_override_percent",
         "ev_kwh_day_override",
         "grid_power_alt_entity",
         "grid_source_override",
@@ -154,7 +154,6 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "battery_min_soc_percent",
         "battery_max_charge_kw",
         "battery_max_discharge_kw",
-        "battery_round_trip_efficiency_percent",
     ],
     # Phase 4. Two fields, both with defaults. The execution-enable key is
     # deliberately absent: while the release barrier makes it unable to change
@@ -268,7 +267,6 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     ],
     # Supplier, tariff and price-source fields.
     "supplier": [
-        "tariff_rules_from",
         "energy_tax_eur_kwh",
         "export_tax_refund_eur_kwh",
         "export_floor_eur_kwh",
@@ -722,6 +720,12 @@ def test_price_supplier_issue_text_exists_in_en_and_nl():
         assert issue["title"] and "{supplier}" in issue["description"]
         options = data["selector"]["unavailable_reason"]["options"]
         assert options["no_supplier"] and options["supplier_unresolved"]
+        assert options["supplier_unconfirmed"]
+        unconfirmed = data["issues"]["supplier_profile_unconfirmed"]
+        assert unconfirmed["title"] and "{supplier}" in unconfirmed["description"]
+        # No text may promise a last confirmed profile when none exists.
+        assert "last confirmed" not in unconfirmed["description"].lower()
+        assert "laatst bevestigd" not in unconfirmed["description"].lower()
 
 
 pytestmark = pytest.mark.usefixtures("full_profile")
@@ -739,3 +743,19 @@ def test_outage_shadow_progress_placeholders_are_in_every_language(lang: str) ->
     status = data["exceptions"]["steering_status_blocker_outage_shadow_period"]
     assert "{days}" in status["message"]
     assert "{required}" in status["message"]
+
+
+def test_all_prices_unavailable_issue_exists_in_both_languages() -> None:
+    import json
+    from pathlib import Path
+
+    for lang in ("en", "nl"):
+        data = json.loads(
+            (
+                Path(__file__).resolve().parent.parent
+                / "custom_components/alpha_ems_manager/translations"
+                / f"{lang}.json"
+            ).read_text()
+        )
+        issue = data["issues"]["all_prices_unavailable"]
+        assert issue["title"] and issue["description"]

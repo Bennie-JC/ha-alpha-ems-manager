@@ -242,3 +242,124 @@ def test_the_payload_keeps_every_key_the_old_one_had() -> None:
     assert payload["plan_id"] == "abc123"
     assert payload["kind"] == "planned"
     assert payload["outcome"] is None
+
+
+# ===========================================================================
+# 5. a tracking campaign keeps one plan id while its window end slides
+# ===========================================================================
+
+
+def _sliding_refreshes(*, tracking: bool, slides: int = 4, **run_overrides):
+    """Return the lines of ``slides`` refreshes whose window end advances 15 min."""
+    from datetime import UTC, datetime, timedelta
+
+    from custom_components.alpha_ems_manager.activity import (
+        ActivityState,
+        ExecutionView,
+        PlannedRun,
+        RunContent,
+        RunIdentity,
+        next_activity,
+    )
+    from custom_components.alpha_ems_manager.const import (
+        ACTIVITY_CATEGORY_ECONOMIC_BUY,
+        ECONOMIC_DIRECTION_CHARGE,
+        EXECUTION_INTENT_GRID_CHARGE,
+    )
+
+    first = datetime(2026, 8, 22, 12, 0, tzinfo=UTC)
+    state: ActivityState | None = None
+    entries = []
+    for step in range(slides):
+        now = first + timedelta(minutes=15 * step)
+        end = first + timedelta(minutes=60 + 15 * step)
+        overrides = {
+            "category": ACTIVITY_CATEGORY_ECONOMIC_BUY,
+            "energy_kwh": 2.22,
+            **run_overrides,
+        }
+        run = PlannedRun(
+            identity=RunIdentity(direction=ECONOMIC_DIRECTION_CHARGE, start_utc=now),
+            content=RunContent(
+                end_utc=end,
+                window=f"{now:%H:%M}-{end:%H:%M}",
+                executable=True,
+                **overrides,
+            ),
+        )
+        execution = None
+        if tracking and step:
+            execution = ExecutionView(
+                identity=RunIdentity(
+                    direction=ECONOMIC_DIRECTION_CHARGE, start_utc=first
+                ),
+                end_utc=end,
+                running=True,
+                executed=True,
+                objective_target_kwh=2.22,
+                intent=EXECUTION_INTENT_GRID_CHARGE,
+                run_id="run-1",
+                campaign_id="campaign-1",
+                campaign_open=True,
+                activation_confirmed=True,
+            )
+        entry = next_activity(previous=state, runs=(run,), now=now, execution=execution)
+        if entry is not None:
+            state = entry.state
+            entries.append(entry)
+    return entries
+
+
+def test_a_tracking_campaign_keeps_its_plan_id_while_the_end_slides() -> None:
+    """Four refreshes, end +15 min each: one Planned, one Started, one id."""
+    entries = _sliding_refreshes(tracking=True)
+    kinds = [entry.kind for entry in entries]
+    assert kinds.count("planned") == 1, kinds
+    assert "cancelled" not in kinds, kinds
+    assert len({entry.plan_id for entry in entries}) == 1
+
+
+def test_a_future_plan_that_is_not_executing_keeps_one_interval_tolerance() -> None:
+    """Without an open campaign, drift past one interval is a new plan."""
+    entries = _sliding_refreshes(tracking=False)
+    kinds = [entry.kind for entry in entries]
+    assert len({entry.plan_id for entry in entries}) > 1, kinds
+
+
+def test_a_category_change_during_a_campaign_is_a_new_lifecycle() -> None:
+    """The tolerance is lifted for the same category only."""
+    from datetime import UTC, datetime, timedelta
+
+    from custom_components.alpha_ems_manager.activity import (
+        PlannedRun,
+        RunContent,
+        RunIdentity,
+        next_activity,
+    )
+    from custom_components.alpha_ems_manager.const import (
+        ACTIVITY_CATEGORY_ECONOMIC_SELL,
+        ECONOMIC_DIRECTION_DISCHARGE,
+    )
+
+    entries = _sliding_refreshes(tracking=True, slides=3)
+    state = entries[-1].state
+    now = datetime(2026, 8, 22, 12, 30, tzinfo=UTC)
+    end = now + timedelta(minutes=60)
+    sell = PlannedRun(
+        identity=RunIdentity(direction=ECONOMIC_DIRECTION_DISCHARGE, start_utc=now),
+        content=RunContent(
+            category=ACTIVITY_CATEGORY_ECONOMIC_SELL,
+            energy_kwh=2.22,
+            end_utc=end,
+            window="x",
+            executable=True,
+        ),
+    )
+    kinds = []
+    for _ in range(2):
+        entry = next_activity(previous=state, runs=(sell,), now=now)
+        assert entry is not None
+        kinds.append(entry.kind)
+        state = entry.state
+    assert kinds == ["cancelled", "planned"]
+    assert entry.plan_id != entries[0].plan_id

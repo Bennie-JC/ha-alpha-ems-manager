@@ -345,6 +345,7 @@ async def test_price_block_reports_tariff_rules(
         "reason",
         "uncertain",
         "any_uncertain",
+        "profile_fields",
     }
     assert isinstance(reg["uncertain"], list)
     assert reg["any_uncertain"] is bool(reg["uncertain"])

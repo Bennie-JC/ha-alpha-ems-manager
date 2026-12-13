@@ -270,7 +270,8 @@ async def test_moved_fields_live_on_their_new_page(
         "heating"
     ]
     assert {"boiler_t_min_c", "ev_departure_time"} <= pages["preferences"]
-    assert {"supplier_id", "tariff_rules_from"} <= pages["supplier"]
+    assert "supplier_id" in pages["supplier"]
+    assert "tariff_rules_from" not in pages["supplier"]
     assert "max_export_kw" in pages["economics"]
     assert not {"airco_heat_below_c", "boiler_t_min_c", "steering"} & pages["control"]
     assert not {"supplier_id", "entsoe_token"} & pages["economics"]
@@ -452,7 +453,7 @@ async def test_supplier_page_validates_and_leaves_trading_keys_alone(
     full_profile: InstallationProfile,
 ) -> None:
     bad = await _submit(
-        hass, setup_integration.entry_id, "supplier", {"tariff_rules_from": "nope"}
+        hass, setup_integration.entry_id, "supplier", {"tax_reduction_from": "nope"}
     )
     assert bad["type"] is FlowResultType.FORM
     assert bad["errors"] == {"base": "invalid_date"}

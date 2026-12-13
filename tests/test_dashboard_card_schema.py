@@ -14,6 +14,8 @@ from custom_components.alpha_ems_manager.dashboard import (
 from scripts.dashboard_e2e import RELEASE_CHECK_HA_VERSION
 from tests.fixtures.dashboard_card_schema import (
     CARD_SCHEMA,
+    CONDITION_ALLOWED_KEYS,
+    CONDITION_STATE_KEYS,
     FRONTEND_VERSION,
     LAYOUT_TYPES,
     PERIOD_CALENDAR_VALUES,
@@ -46,6 +48,28 @@ def _build(profile):
     return build_dashboard(profile, lambda key: f"sensor.reg_{key}")
 
 
+def _validate_conditions(conditions: Any) -> list[str]:
+    if conditions is None:
+        return []  # a missing key is reported by the required-keys check
+    if not isinstance(conditions, list) or not conditions:
+        return ["conditional: conditions must be a non-empty list"]
+    errors: list[str] = []
+    for cond in conditions:
+        if not isinstance(cond, dict):
+            errors.append(f"conditional: invalid condition {cond!r}")
+            continue
+        if cond.get("condition", "state") != "state":
+            errors.append(f"conditional: unsupported condition {cond!r}")
+        if "entity" not in cond:
+            errors.append("conditional: condition missing 'entity'")
+        if not CONDITION_STATE_KEYS & cond.keys():
+            errors.append("conditional: condition needs 'state' or 'state_not'")
+        for key in cond:
+            if key not in CONDITION_ALLOWED_KEYS:
+                errors.append(f"conditional: unknown condition key {key!r}")
+    return errors
+
+
 def validate(config: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     for card in _walk(config):
@@ -64,6 +88,13 @@ def validate(config: dict[str, Any]) -> list[str]:
             for value in values if isinstance(values, list) else [values]:
                 if key in card and value not in allowed:
                     errors.append(f"{ctype}: {key}={value!r} not in {sorted(allowed)}")
+        allowed_keys = schema.get("allowed_keys")
+        if allowed_keys is not None:
+            for key in card:
+                if key not in allowed_keys:
+                    errors.append(f"{ctype}: unknown key {key!r}")
+        if ctype == "conditional":
+            errors.extend(_validate_conditions(card.get("conditions")))
         period = card.get("period")
         if ctype in ("statistic", "statistics-graph") and "period" in card:
             ok = (
@@ -144,6 +175,54 @@ def test_bad_enum_and_nested_stack_card_fail():
         ],
     }
     assert any("stat_type" in e for e in validate(config))
+
+
+_COND = {"condition": "state", "entity": "sensor.x", "state": "on"}
+_INNER = {"type": "markdown", "content": "hi"}
+
+
+def test_valid_conditional_passes():
+    assert (
+        validate({"type": "conditional", "conditions": [_COND], "card": _INNER}) == []
+    )
+    legacy = {"entity": "sensor.x", "state_not": "off"}
+    assert (
+        validate({"type": "conditional", "conditions": [legacy], "card": _INNER}) == []
+    )
+
+
+def test_conditional_without_card_fails():
+    config = {"type": "conditional", "conditions": [_COND]}
+    assert validate(config) == ["conditional: missing 'card'"]
+
+
+def test_conditional_without_conditions_fails():
+    config = {"type": "conditional", "card": _INNER}
+    assert validate(config) == ["conditional: missing 'conditions'"]
+
+
+def test_conditional_unknown_key_and_bad_condition_fail():
+    config = {"type": "conditional", "conditions": [_COND], "card": _INNER, "x": 1}
+    assert "conditional: unknown key 'x'" in validate(config)
+    bad = {
+        "type": "conditional",
+        "conditions": [{"entity": "sensor.x"}],
+        "card": _INNER,
+    }
+    assert any("state" in e for e in validate(bad))
+
+
+def test_conditional_nested_card_is_validated():
+    config = {
+        "type": "conditional",
+        "conditions": [_COND],
+        "card": {"type": "markdown"},
+    }
+    assert validate(config) == ["markdown: missing 'content'"]
+
+
+def test_condition_key_sets_are_consistent():
+    assert CONDITION_STATE_KEYS <= CONDITION_ALLOWED_KEYS
 
 
 def test_release_check_version_matches_installed_homeassistant():

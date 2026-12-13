@@ -45,6 +45,7 @@ async def test_diagnostics_report_every_documented_section(
         "forecast_history",
         "battery_plan",
         "battery_efficiency",
+        "emergency_reserve_normal",
         # Phase 7. How much stored energy the forecast says must remain
         # available, and the counterfactuals it is bracketed by. Nothing
         # enforces it, and the calculation reads none of the provenance beside
