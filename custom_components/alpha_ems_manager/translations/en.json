@@ -883,6 +883,28 @@
           "description": "Config entry to act on; optional when only one entry is loaded."
         }
       }
+    },
+    "outage_priority_override": {
+      "name": "Outage priority override",
+      "description": "Temporarily set the outage priority of one device for a limited time. The override expires on its own and P0 devices can never be switched off.",
+      "fields": {
+        "device_id": {
+          "name": "Device",
+          "description": "The device whose outage priority is overridden."
+        },
+        "priority": {
+          "name": "Priority",
+          "description": "New priority: P0 is the most critical, P4 the first to be reduced."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "Override length in seconds (60 to 86400)."
+        },
+        "entry_id": {
+          "name": "Entry ID",
+          "description": "Config entry to act on; optional when only one entry is loaded."
+        }
+      }
     }
   }
 }

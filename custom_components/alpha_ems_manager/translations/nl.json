@@ -883,6 +883,28 @@
           "description": "Config entry om op uit te voeren; optioneel als er maar één entry geladen is."
         }
       }
+    },
+    "outage_priority_override": {
+      "name": "Storingsprioriteit overschrijven",
+      "description": "Stel de storingsprioriteit van één apparaat tijdelijk anders in. De overschrijving verloopt vanzelf en P0-apparaten kunnen nooit worden uitgeschakeld.",
+      "fields": {
+        "device_id": {
+          "name": "Apparaat",
+          "description": "Het apparaat waarvan de storingsprioriteit wordt overschreven."
+        },
+        "priority": {
+          "name": "Prioriteit",
+          "description": "Nieuwe prioriteit: P0 is het meest kritiek, P4 wordt als eerste verminderd."
+        },
+        "duration": {
+          "name": "Duur",
+          "description": "Lengte van de overschrijving in seconden (60 tot 86400)."
+        },
+        "entry_id": {
+          "name": "Entry-ID",
+          "description": "Config entry waarop de actie van toepassing is; optioneel als slechts één entry geladen is."
+        }
+      }
     }
   }
 }
