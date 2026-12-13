@@ -214,60 +214,64 @@
         "title": "Alpha EMS Manager settings",
         "description": "Choose what to change. Learned history and forecast evidence are kept either way.",
         "menu_options": {
-          "sources": "Sources",
-          "battery": "Battery planning",
-          "control": "Control",
-          "economics": "Economics",
-          "ev": "EV charging",
+          "grid": "Grid and meter",
+          "solar": "Solar",
+          "battery": "Home battery",
+          "ev": "EV and charger",
           "ev_vehicle": "EV vehicle and charging",
-          "energy": "Energy dashboard",
+          "outage": "Outage and backup",
+          "outage_priorities": "Outage priorities and assumptions",
           "emergency": "Emergency reserve",
-          "outage": "Outage management",
-          "outage_priorities": "Outage priorities and assumptions"
+          "economics": "Supplier and prices",
+          "control": "Preferences",
+          "energy": "Advanced: energy dashboard"
         }
       },
-      "sources": {
-        "title": "Sources",
-        "description": "Changing a source reloads the integration. Learned history is kept.",
+      "grid": {
+        "title": "Grid and meter",
+        "description": "The grid connection and the house-load meter. Changing a source reloads the integration. Learned history is kept.",
         "data": {
           "house_load_entity": "House load power",
           "daily_house_load_entity": "Daily house load (validation, optional)",
-          "battery_soc_entity": "Battery state of charge",
-          "battery_power_entity": "Battery power",
-          "battery_power_sign": "Battery power sign convention",
-          "has_pv": "This system has solar panels",
-          "pv_power_entity": "PV production power",
           "grid_power_entity": "Grid power",
           "grid_power_sign": "Grid power sign convention",
-          "frank_entry_id": "Frank Quarter Prices instance",
-          "use_pv_forecast": "Use a PV forecast source",
-          "solcast_entry_id": "Solcast PV Forecast instance",
-          "ev_power_entity": "EV charger power (optional)",
-          "selected_solcast_site_ids": "Solcast sites that belong to this system",
-          "grid_export_energy_entity": "Cumulative grid export counter (optional)"
+          "grid_export_energy_entity": "Cumulative grid export counter (optional)",
+          "frank_entry_id": "Frank Quarter Prices instance"
         },
         "data_description": {
           "house_load_entity": "Instantaneous household consumption in W or kW, independent of solar, battery and grid flows.",
           "daily_house_load_entity": "Optional cumulative daily total in kWh, used only as an end-of-day cross-check.",
-          "battery_soc_entity": "A percentage sensor, for example AlphaESS SoC Battery.",
-          "battery_power_entity": "Instantaneous battery power in W or kW.",
-          "battery_power_sign": "AlphaESS reports a negative value while charging.",
-          "has_pv": "Turn this on to record solar production, use it in the energy-balance check, and compare it against the PV forecast.",
-          "pv_power_entity": "Required when this system has solar panels. Recorded per quarter-hour as evidence and compared against the forecast; it never changes the learned household load.",
           "grid_power_entity": "Instantaneous grid exchange in W or kW.",
           "grid_power_sign": "Most Dutch meters report a positive value while importing.",
-          "frank_entry_id": "Optional. Frank Quarter Prices is only a fallback price source; leave this empty to use the built-in price engine alone.",
+          "grid_export_energy_entity": "A total exported energy counter from the meter itself, in kWh. Optional, and used only to audit reported export against what physically crossed the meter. It never influences planning, trading or control.",
+          "frank_entry_id": "Optional. Frank Quarter Prices is only a fallback price source; leave this empty to use the built-in price engine alone."
+        }
+      },
+      "solar": {
+        "title": "Solar",
+        "description": "The solar production sensor and the PV forecast source. Changing a source reloads the integration. Learned history is kept.",
+        "data": {
+          "has_pv": "This system has solar panels",
+          "pv_power_entity": "PV production power",
+          "use_pv_forecast": "Use a PV forecast source",
+          "solcast_entry_id": "Solcast PV Forecast instance",
+          "selected_solcast_site_ids": "Solcast sites that belong to this system"
+        },
+        "data_description": {
+          "has_pv": "Turn this on to record solar production, use it in the energy-balance check, and compare it against the PV forecast.",
+          "pv_power_entity": "Required when this system has solar panels. Recorded per quarter-hour as evidence and compared against the forecast; it never changes the learned household load.",
           "use_pv_forecast": "Requires a configured Solcast PV Forecast integration. When on, expected production is netted against predicted load, so the battery is not asked to supply energy the sun is already supplying.",
           "solcast_entry_id": "Required when the PV forecast is enabled.",
-          "ev_power_entity": "Optional flexible load. Learned demand excludes EV charging when this is set.",
-          "selected_solcast_site_ids": "Select every rooftop site in your Solcast account that feeds this AlphaESS system. Others -- a second property, someone else's array -- are left out of the plan. You are not asked which site connects to which inverter.",
-          "grid_export_energy_entity": "A total exported energy counter from the meter itself, in kWh. Optional, and used only to audit reported export against what physically crossed the meter. It never influences planning, trading or control."
+          "selected_solcast_site_ids": "Select every rooftop site in your Solcast account that feeds this AlphaESS system. Others -- a second property, someone else's array -- are left out of the plan. You are not asked which site connects to which inverter."
         }
       },
       "battery": {
-        "title": "Battery planning",
-        "description": "The battery's own limits, used to work out what it could do. Alpha EMS never sends a command to the battery. Leaving the capacity or a power limit empty keeps the battery planning unavailable rather than guessing; learned history and forecast evidence are untouched either way.",
+        "title": "Home battery",
+        "description": "The battery sources and the battery's own limits, used to work out what it could do. Alpha EMS never sends a command to the battery. Leaving the capacity or a power limit empty keeps the battery planning unavailable rather than guessing; learned history and forecast evidence are untouched either way.",
         "data": {
+          "battery_soc_entity": "Battery state of charge",
+          "battery_power_entity": "Battery power",
+          "battery_power_sign": "Battery power sign convention",
           "battery_capacity_kwh": "Usable battery capacity (DC)",
           "battery_min_soc_percent": "Minimum state of charge",
           "battery_max_charge_kw": "Maximum charge power (AC)",
@@ -275,6 +279,9 @@
           "battery_round_trip_efficiency_percent": "Round-trip efficiency"
         },
         "data_description": {
+          "battery_soc_entity": "A percentage sensor, for example AlphaESS SoC Battery.",
+          "battery_power_entity": "Instantaneous battery power in W or kW.",
+          "battery_power_sign": "AlphaESS reports a negative value while charging.",
           "battery_capacity_kwh": "The usable energy of the pack itself, on the DC side, in kWh. Take the usable figure from your battery's data sheet rather than a charge or discharge test result, which is measured on the AC side and is a few per cent smaller. Nothing can work this out from a percentage sensor, so it has no default: leave it empty and the battery planning stays unavailable rather than guessing.",
           "battery_min_soc_percent": "The lowest state of charge the planning will ever use. It is a hard floor: no recommendation and no simulation crosses it. 0 % is allowed and means no reserve of its own, in which case only your inverter's own floor applies.",
           "battery_max_charge_kw": "The most the battery can be charged at, measured on the AC side, in kW. Usually the inverter's rating. No default, for the same reason as capacity.",
@@ -430,6 +437,7 @@
         "title": "EV charging",
         "description": "Optional planning for charging an electric vehicle. Planning is off by default; nothing is stored until you save this page.",
         "data": {
+          "ev_power_entity": "EV charger power (optional)",
           "ev_planning_enabled": "Plan EV charging",
           "ev_charger_entity": "Charger entity",
           "ev_departure_time": "Default departure time (used on weekdays without its own time)",
@@ -451,6 +459,7 @@
           "boiler_device": "Boiler device"
         },
         "data_description": {
+          "ev_power_entity": "Optional flexible load. Learned demand excludes EV charging when this is set.",
           "ev_planning_enabled": "Off by default. When on, EV charging is included in planning.",
           "ev_charger_entity": "The entity that controls or represents your EV charger. Optional.",
           "ev_departure_time": "The time of day by which the vehicle should be charged.",

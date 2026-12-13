@@ -20,7 +20,7 @@ Two selection styles are used deliberately:
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date
 from itertools import pairwise
 from typing import Any
@@ -2398,6 +2398,54 @@ def _emergency_schema(
     return vol.Schema(fields)
 
 
+#: Source selections of each options page. Every flat key lives on one page only.
+_GRID_SOURCE_KEYS: tuple[str, ...] = (
+    CONF_HOUSE_LOAD_ENTITY,
+    CONF_DAILY_HOUSE_LOAD_ENTITY,
+    CONF_GRID_POWER_ENTITY,
+    CONF_GRID_POWER_SIGN,
+    CONF_GRID_EXPORT_ENERGY_ENTITY,
+    CONF_FRANK_ENTRY_ID,
+)
+_SOLAR_SOURCE_KEYS: tuple[str, ...] = (
+    CONF_HAS_PV,
+    CONF_PV_POWER_ENTITY,
+    CONF_USE_PV_FORECAST,
+    CONF_SOLCAST_ENTRY_ID,
+    CONF_SELECTED_SOLCAST_SITE_IDS,
+)
+_BATTERY_SOURCE_KEYS: tuple[str, ...] = (
+    CONF_BATTERY_SOC_ENTITY,
+    CONF_BATTERY_POWER_ENTITY,
+    CONF_BATTERY_POWER_SIGN,
+)
+
+#: Options menu registry: (category, profile category or None, step ids).
+#: ``None`` means the category is always offered. The retired ``sources`` step id
+#: stays callable as an alias but is not a menu entry.
+OPTIONS_CATEGORIES: tuple[tuple[str, str | None, tuple[str, ...]], ...] = (
+    ("grid", "grid", ("grid",)),
+    ("solar", "solar", ("solar",)),
+    ("battery", "battery", ("battery",)),
+    ("ev", "ev", ("ev", "ev_vehicle")),
+    ("outage", "outage", ("outage", "outage_priorities", "emergency")),
+    ("supplier", None, ("economics",)),
+    ("preferences", None, ("control",)),
+    ("advanced", None, ("energy",)),
+)
+
+
+def options_menu_steps(profile_categories: Iterable[str]) -> list[str]:
+    """Return the menu step ids of the categories present in the profile."""
+    present = set(profile_categories)
+    return [
+        step
+        for _category, profile_category, steps in OPTIONS_CATEGORIES
+        if profile_category is None or profile_category in present
+        for step in steps
+    ]
+
+
 class AlphaEmsOptionsFlow(OptionsFlow):
     """Lets every selection be changed without re-adding the entry.
 
@@ -2417,21 +2465,12 @@ class AlphaEmsOptionsFlow(OptionsFlow):
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Offer the three groups of options."""
+        """Offer the categories that exist in the installation profile."""
         return self.async_show_menu(
             step_id="init",
-            menu_options=[
-                "sources",
-                "battery",
-                "control",
-                "economics",
-                "ev",
-                "ev_vehicle",
-                "energy",
-                "emergency",
-                "outage",
-                "outage_priorities",
-            ],
+            menu_options=options_menu_steps(
+                _categories_of(get_profile(self.hass), set())
+            ),
         )
 
     async def async_step_control(
@@ -2824,17 +2863,29 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         if user_input is not None:
             if user_input[CONF_EV_POWER_MIN_W] > user_input[CONF_EV_POWER_MAX_W]:
                 errors[CONF_EV_POWER_MIN_W] = "ev_power_min_above_max"
-            else:
-                return self.async_create_entry(
-                    title="", data={**entry.options, **user_input}
-                )
+            errors.update(self._validate(user_input, (CONF_EV_POWER_ENTITY,), current))
+            if not errors:
+                merged = {**entry.options, **user_input}
+                # A cleared optional field vanishes from user_input; record it
+                # as an explicit None so it shadows the original entry data.
+                if CONF_EV_POWER_ENTITY not in user_input:
+                    merged[CONF_EV_POWER_ENTITY] = None
+                return self.async_create_entry(title="", data=merged)
 
+        schema = vol.Schema(
+            {
+                vol.Optional(
+                    CONF_EV_POWER_ENTITY,
+                    description={"suggested_value": current(CONF_EV_POWER_ENTITY)},
+                ): _POWER_SELECTOR,
+                **_ev_schema(
+                    current, suggest_ev_entities(self.hass.states.async_all())
+                ).schema,
+            }
+        )
         return self.async_show_form(
             step_id="ev",
-            data_schema=self.add_suggested_values_to_schema(
-                _ev_schema(current, suggest_ev_entities(self.hass.states.async_all())),
-                user_input,
-            ),
+            data_schema=self.add_suggested_values_to_schema(schema, user_input),
             errors=errors,
         )
 
@@ -3010,7 +3061,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
     async def async_step_battery(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Show and validate the battery-planning figures.
+        """Show the battery sources and the battery-planning figures.
 
         Saving here must never disturb anything else. The merge starts from the
         existing options for that reason, and the three hardware fields are
@@ -3018,33 +3069,44 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         key would not clear them, because the effective configuration falls back
         to the original entry data.
         """
-        entry = self.config_entry
-        errors: dict[str, str] = {}
-
-        def current(key: str, default: Any = None) -> Any:
-            return entry.options.get(key, entry.data.get(key, default))
-
-        if user_input is not None:
-            errors = _validate_battery(user_input)
-            if not errors:
-                merged = {**entry.options, **user_input}
-                for optional in BATTERY_HARDWARE_KEYS:
-                    if optional not in user_input:
-                        merged[optional] = None
-                return self.async_create_entry(title="", data=merged)
-
-        return self.async_show_form(
-            step_id="battery",
-            data_schema=self.add_suggested_values_to_schema(
-                _battery_planning_schema(current), user_input
-            ),
-            errors=errors,
+        return await self._sources_page(
+            "battery",
+            _BATTERY_SOURCE_KEYS,
+            user_input,
+            extra_schema=_battery_planning_schema,
+            extra_validate=_validate_battery,
+            extra_cleared=BATTERY_HARDWARE_KEYS,
         )
+
+    async def async_step_grid(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show and validate the grid and meter selections."""
+        return await self._sources_page("grid", _GRID_SOURCE_KEYS, user_input)
+
+    async def async_step_solar(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show and validate the solar selections and the PV forecast."""
+        return await self._sources_page("solar", _SOLAR_SOURCE_KEYS, user_input)
 
     async def async_step_sources(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Show and validate the full set of changeable source selections."""
+        """Alias of the retired sources page; its fields moved to the categories."""
+        return await self.async_step_grid(user_input)
+
+    async def _sources_page(
+        self,
+        step_id: str,
+        keys: tuple[str, ...],
+        user_input: dict[str, Any] | None,
+        *,
+        extra_schema: Callable[[Callable[[str, Any], Any]], vol.Schema] | None = None,
+        extra_validate: Callable[[dict[str, Any]], dict[str, str]] | None = None,
+        extra_cleared: tuple[str, ...] = (),
+    ) -> ConfigFlowResult:
+        """Show one category page made of the source selections in ``keys``."""
         entry = self.config_entry
         errors: dict[str, str] = {}
 
@@ -3054,7 +3116,9 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         frank_options = _entry_options(self.hass, DOMAIN_FRANK)
 
         if user_input is not None:
-            errors = self._validate(user_input)
+            errors = self._validate(user_input, keys, current)
+            if extra_validate is not None:
+                errors = {**errors, **extra_validate(user_input)}
             if not errors:
                 # Start from the existing options so a key that is not part of
                 # this form -- now or after a future release adds one -- is
@@ -3067,17 +3131,21 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 # state is recorded as an explicit None that shadows it.
                 for optional in (
                     CONF_DAILY_HOUSE_LOAD_ENTITY,
-                    CONF_EV_POWER_ENTITY,
                     CONF_GRID_EXPORT_ENERGY_ENTITY,
                     CONF_PV_POWER_ENTITY,
                     CONF_SOLCAST_ENTRY_ID,
+                    *extra_cleared,
                 ):
-                    if optional not in user_input:
+                    if optional in keys + extra_cleared and optional not in user_input:
                         merged[optional] = None
                 # Clearing the Frank field switches the fallback off, but only
                 # when the field was offered; a stale id with no Frank entry
                 # installed is left as stored.
-                if frank_options and CONF_FRANK_ENTRY_ID not in user_input:
+                if (
+                    CONF_FRANK_ENTRY_ID in keys
+                    and frank_options
+                    and CONF_FRANK_ENTRY_ID not in user_input
+                ):
                     merged[CONF_FRANK_ENTRY_ID] = None
                 return self.async_create_entry(title="", data=merged)
 
@@ -3188,6 +3256,16 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             }
         )
 
+        schema = vol.Schema(
+            {
+                marker: validator
+                for marker, validator in schema.schema.items()
+                if str(marker) in keys
+            }
+        )
+        if extra_schema is not None:
+            schema = schema.extend(extra_schema(current).schema)
+
         # Which rooftop sites belong to this installation. Offered only when the
         # boundary is usable and sites could actually be read, so the form never
         # presents an empty multi-select -- submitting one would wipe a valid
@@ -3200,13 +3278,17 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         # would be worse than the declared unknown Phase 5 stores instead.
         stored_sites = _stored_site_ids(current(CONF_SELECTED_SOLCAST_SITE_IDS))
         site_options = None
-        if current(CONF_USE_PV_FORECAST, False) and current(CONF_SOLCAST_ENTRY_ID):
+        if (
+            CONF_SELECTED_SOLCAST_SITE_IDS in keys
+            and current(CONF_USE_PV_FORECAST, False)
+            and current(CONF_SOLCAST_ENTRY_ID)
+        ):
             site_options = await _site_options(
                 self.hass,
                 entry_id=current(CONF_SOLCAST_ENTRY_ID),
                 stored=stored_sites,
             )
-        if site_options is not None:
+        if site_options is not None and CONF_SELECTED_SOLCAST_SITE_IDS in keys:
             offered = {option["value"] for option in site_options}
             schema = schema.extend(
                 {
@@ -3235,13 +3317,18 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             )
 
         return self.async_show_form(
-            step_id="sources",
+            step_id=step_id,
             data_schema=self.add_suggested_values_to_schema(schema, user_input),
             errors=errors,
         )
 
-    def _validate(self, user_input: dict[str, Any]) -> dict[str, str]:
-        """Return per-field error keys for an options submission."""
+    def _validate(
+        self,
+        user_input: dict[str, Any],
+        keys: tuple[str, ...],
+        current: Callable[[str, Any], Any],
+    ) -> dict[str, str]:
+        """Return per-field error keys for the fields of one page."""
         errors: dict[str, str] = {}
 
         checks = (
@@ -3254,6 +3341,8 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             (CONF_PV_POWER_ENTITY, validate_power_entity, False),
         )
         for key, validator, required in checks:
+            if key not in keys:
+                continue
             value = user_input.get(key)
             if not value:
                 if required:
@@ -3264,22 +3353,41 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 errors[key] = error
 
         # A system declared to have PV must say where its production is read.
-        if user_input.get(CONF_HAS_PV) and not user_input.get(CONF_PV_POWER_ENTITY):
+        if (
+            CONF_HAS_PV in keys
+            and user_input.get(CONF_HAS_PV)
+            and not user_input.get(CONF_PV_POWER_ENTITY)
+        ):
             errors[CONF_PV_POWER_ENTITY] = "pv_entity_required"
 
         # The flexible load is subtracted from measured house load, so pointing
         # both at one entity makes ``baseline = max(m - m, 0)`` -- exactly zero
         # for every interval of every day. Nothing downstream can detect that:
         # the intervals are valid, the days are complete, they count as learned,
-        # and the forecast is a confident 0 kWh. It has to be refused here.
-        if user_input.get(CONF_EV_POWER_ENTITY) and user_input.get(
-            CONF_EV_POWER_ENTITY
-        ) == user_input.get(CONF_HOUSE_LOAD_ENTITY):
-            errors[CONF_EV_POWER_ENTITY] = "ev_entity_same_as_house_load"
+        # and the forecast is a confident 0 kWh. It has to be refused here. The
+        # house-load entity lives on the grid page, so the stored value is read
+        # when only one of the two is on this page.
+        if CONF_EV_POWER_ENTITY in keys or CONF_HOUSE_LOAD_ENTITY in keys:
+            ev_entity = user_input.get(CONF_EV_POWER_ENTITY) or (
+                None if CONF_EV_POWER_ENTITY in keys else current(CONF_EV_POWER_ENTITY)
+            )
+            house = user_input.get(CONF_HOUSE_LOAD_ENTITY) or (
+                None
+                if CONF_HOUSE_LOAD_ENTITY in keys
+                else current(CONF_HOUSE_LOAD_ENTITY)
+            )
+            if ev_entity and ev_entity == house:
+                errors[
+                    CONF_EV_POWER_ENTITY
+                    if CONF_EV_POWER_ENTITY in keys
+                    else CONF_HOUSE_LOAD_ENTITY
+                ] = "ev_entity_same_as_house_load"
 
         # Likewise, forecasting without a Solcast entry cannot work.
-        if user_input.get(CONF_USE_PV_FORECAST) and not user_input.get(
-            CONF_SOLCAST_ENTRY_ID
+        if (
+            CONF_USE_PV_FORECAST in keys
+            and user_input.get(CONF_USE_PV_FORECAST)
+            and not user_input.get(CONF_SOLCAST_ENTRY_ID)
         ):
             errors[CONF_SOLCAST_ENTRY_ID] = "solcast_entry_required"
 

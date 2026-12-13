@@ -392,10 +392,10 @@ async def test_the_options_flow_continues_when_the_price_source_is_gone(
     await hass.config_entries.async_remove(frank_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    result = await open_options(hass, setup_integration.entry_id, "sources")
+    result = await open_options(hass, setup_integration.entry_id, "grid")
 
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "sources"
+    assert result["step_id"] == "grid"
 
     battery = await open_options(hass, setup_integration.entry_id, "battery")
     assert battery["type"] is FlowResultType.FORM
@@ -411,19 +411,20 @@ async def test_the_options_flow_still_opens_normally(
     menu = await hass.config_entries.options.async_init(setup_integration.entry_id)
     assert menu["type"] is FlowResultType.MENU
     assert set(menu["menu_options"]) == {
-        "sources",
+        "grid",
+        "solar",
         "battery",
-        "control",
-        "economics",
         "ev",
         "ev_vehicle",
-        "energy",  # added by #242 (energy dashboard options page)
-        "emergency",
         "outage",
         "outage_priorities",
+        "emergency",
+        "economics",
+        "control",
+        "energy",
     }
 
-    for page in ("sources", "battery", "control"):
+    for page in ("grid", "battery", "control"):
         result = await open_options(hass, setup_integration.entry_id, page)
         assert result["type"] is FlowResultType.FORM, page
         assert result["step_id"] == page
@@ -453,3 +454,6 @@ async def test_removing_the_entry_deletes_its_learning_history(
     await hass.async_block_till_done()
 
     assert store_key not in hass_storage
+
+
+pytestmark = pytest.mark.usefixtures("full_profile")

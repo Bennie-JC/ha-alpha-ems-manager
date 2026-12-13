@@ -63,16 +63,17 @@ EXPECTED_CONFIG_FIELDS: dict[str, list[str]] = {
 
 #: The options flow is a menu of three pages. All are checked, in order.
 EXPECTED_OPTIONS_MENU = (
-    "sources",
+    "grid",
+    "solar",
     "battery",
-    "control",
-    "economics",
     "ev",
     "ev_vehicle",
-    "energy",
-    "emergency",
     "outage",
     "outage_priorities",
+    "emergency",
+    "economics",
+    "control",
+    "energy",
 )
 
 EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
@@ -113,23 +114,24 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "outage_min_dwell_minutes",
         "outage_protected_extra",
     ],
-    "sources": [
+    "grid": [
         "house_load_entity",
         "daily_house_load_entity",
-        "ev_power_entity",
-        "battery_soc_entity",
-        "battery_power_entity",
-        "battery_power_sign",
-        "has_pv",
-        "pv_power_entity",
         "grid_power_entity",
         "grid_power_sign",
         "grid_export_energy_entity",
         "frank_entry_id",
+    ],
+    "solar": [
+        "has_pv",
+        "pv_power_entity",
         "use_pv_forecast",
         "solcast_entry_id",
     ],
     "battery": [
+        "battery_soc_entity",
+        "battery_power_entity",
+        "battery_power_sign",
         # Optional here, unlike in the config flow: an installation upgrading
         # from an earlier release has none of the three hardware figures, and
         # forcing all three before a minimum state of charge could be changed
@@ -193,6 +195,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     # published plan: turning grid charging on moves the economic action, the
     # value forgone and the per-run diagnostics without a command being sent.
     "ev": [
+        "ev_power_entity",
         "ev_planning_enabled",
         "ev_charger_entity",
         "ev_departure_time",
@@ -685,3 +688,6 @@ def test_every_service_has_texts_in_every_language(lang: str) -> None:
             text = block.get("fields", {}).get(field, {})
             assert text.get("name", "").strip(), (lang, name, field)
             assert text.get("description", "").strip(), (lang, name, field)
+
+
+pytestmark = pytest.mark.usefixtures("full_profile")

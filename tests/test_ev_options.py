@@ -19,6 +19,7 @@ from custom_components.alpha_ems_manager.const import (
     CONF_EV_DEPARTURE_TIME,
     CONF_EV_MAX_CURRENT_A,
     CONF_EV_PLANNING_ENABLED,
+    CONF_EV_POWER_ENTITY,
     CONF_EV_POWER_MAX_W,
     CONF_EV_POWER_MIN_W,
     CONF_EV_REQUIRED_ENERGY_KWH,
@@ -49,6 +50,7 @@ NEW_ENTITY_KEYS = {
 }
 
 EV_KEYS = {
+    CONF_EV_POWER_ENTITY,
     CONF_EV_PLANNING_ENABLED,
     CONF_BOILER_CONTROL_ENABLED,
     CONF_BOILER_DEVICE,
@@ -315,3 +317,6 @@ async def test_vehicle_step_rejects_invalid_combinations(
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {field: error}
     assert "ev_min_soc" not in setup_integration.options
+
+
+pytestmark = pytest.mark.usefixtures("full_profile")

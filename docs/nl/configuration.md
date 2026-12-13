@@ -321,6 +321,16 @@ voorspelling aan staat.
 **Instellingen → Apparaten en diensten → Alpha EMS Manager → Configureren** geeft een
 menu met vier pagina's.
 
+## Optiemenu
+
+Het optiemenu is per categorie ingedeeld: **Net en meter**, **Zon**, **Thuisaccu**,
+**Elektrische auto en lader**, **Storing en back-up**, **Leverancier en prijzen**,
+**Voorkeuren** en **Geavanceerd**. Een categorie verschijnt alleen als het installatieprofiel die
+apparatuur bevat; leverancier, voorkeuren en geavanceerd zijn altijd zichtbaar. Elke instelling
+staat op precies één pagina. De vroegere pagina *Bronnen* is verdeeld over Net en meter, Zon,
+Thuisaccu en Elektrische auto en lader; *Accuplanning* is onderdeel van Thuisaccu. Opgeslagen
+waarden en sleutels blijven ongewijzigd.
+
 ## Bronnen (Sources)
 
 Dezelfde sensoren als bij de installatie, plus drie velden die alleen hier staan. De

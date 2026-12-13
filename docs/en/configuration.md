@@ -316,6 +316,16 @@ forecast is on.
 **Settings → Devices & Services → Alpha EMS Manager → Configure** gives a menu of four
 pages.
 
+## Options menu
+
+The options menu is organised by category: **Grid and meter**, **Solar**, **Home battery**,
+**EV and charger**, **Outage and backup**, **Supplier and prices**, **Preferences** and
+**Advanced**. A category is shown only when the installation profile contains that
+equipment; the supplier, preferences and advanced entries are always shown. Every setting is on
+exactly one page. The former *Sources* page is split over Grid and meter, Solar, Home battery
+and EV and charger, and the *Battery planning* page is part of Home battery. Stored values and
+their keys are unchanged.
+
 ## Sources
 
 The same sensors as at setup, plus three fields that only appear here. The on-screen

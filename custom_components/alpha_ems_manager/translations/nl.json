@@ -214,60 +214,64 @@
         "title": "Instellingen Alpha EMS Manager",
         "description": "Kies wat je wilt wijzigen. De geleerde geschiedenis en het prognosebewijs blijven in beide gevallen bewaard.",
         "menu_options": {
-          "sources": "Bronnen",
-          "battery": "Accuplanning",
-          "control": "Regeling",
-          "economics": "Economie",
-          "ev": "EV-laden",
-          "ev_vehicle": "EV-voertuig en laden",
-          "energy": "Energiedashboard",
+          "grid": "Net en meter",
+          "solar": "Zon",
+          "battery": "Thuisaccu",
+          "ev": "Elektrische auto en lader",
+          "ev_vehicle": "Elektrische auto en laden",
+          "outage": "Storing en back-up",
+          "outage_priorities": "Storingsprioriteiten en aannames",
           "emergency": "Noodreserve",
-          "outage": "Stroomuitval",
-          "outage_priorities": "Uitvalprioriteiten en aannames"
+          "economics": "Leverancier en prijzen",
+          "control": "Voorkeuren",
+          "energy": "Geavanceerd: energiedashboard"
         }
       },
-      "sources": {
-        "title": "Bronnen",
-        "description": "Het wijzigen van een bron herlaadt de integratie. De geleerde geschiedenis blijft bewaard.",
+      "grid": {
+        "title": "Net en meter",
+        "description": "De netaansluiting en de huisverbruiksmeter. Het wijzigen van een bron herlaadt de integratie. De geleerde geschiedenis blijft bewaard.",
         "data": {
           "house_load_entity": "Huisverbruik vermogen",
           "daily_house_load_entity": "Dagelijks huisverbruik (validatie, optioneel)",
-          "battery_soc_entity": "Laadtoestand accu",
-          "battery_power_entity": "Accuvermogen",
-          "battery_power_sign": "Tekenconventie accuvermogen",
-          "has_pv": "Dit systeem heeft zonnepanelen",
-          "pv_power_entity": "PV-productievermogen",
           "grid_power_entity": "Netvermogen",
           "grid_power_sign": "Tekenconventie netvermogen",
-          "frank_entry_id": "Frank Quarter Prices-instantie",
-          "use_pv_forecast": "Gebruik een PV-voorspellingsbron",
-          "solcast_entry_id": "Solcast PV Forecast-instantie",
-          "ev_power_entity": "Laadvermogen elektrische auto (optioneel)",
-          "selected_solcast_site_ids": "Solcast-locaties die bij dit systeem horen",
-          "grid_export_energy_entity": "Cumulatieve teruglevermeter (optioneel)"
+          "grid_export_energy_entity": "Cumulatieve teruglevermeter (optioneel)",
+          "frank_entry_id": "Frank Quarter Prices-instantie"
         },
         "data_description": {
           "house_load_entity": "Momentaan huishoudelijk verbruik in W of kW, los van zon, accu en net.",
           "daily_house_load_entity": "Optioneel cumulatief dagtotaal in kWh, alleen als controle aan het eind van de dag.",
-          "battery_soc_entity": "Een percentagesensor, bijvoorbeeld AlphaESS SoC Battery.",
-          "battery_power_entity": "Momentaan accuvermogen in W of kW.",
-          "battery_power_sign": "AlphaESS rapporteert tijdens laden een negatieve waarde.",
-          "has_pv": "Zet dit aan om zonneproductie vast te leggen, te gebruiken in de energiebalanscontrole en te vergelijken met de PV-voorspelling.",
-          "pv_power_entity": "Vereist wanneer dit systeem zonnepanelen heeft. Wordt per kwartier vastgelegd als bewijs en vergeleken met de voorspelling; het verandert nooit de geleerde huisbelasting.",
           "grid_power_entity": "Momentane netuitwisseling in W of kW.",
           "grid_power_sign": "De meeste Nederlandse meters rapporteren tijdens afname een positieve waarde.",
-          "frank_entry_id": "Optioneel. Frank Quarter Prices is alleen een terugvalbron voor prijzen; laat dit leeg om alleen de ingebouwde prijsmotor te gebruiken.",
+          "grid_export_energy_entity": "Een totaalteller voor teruggeleverde energie van de meter zelf, in kWh. Optioneel, en wordt alleen gebruikt om de gerapporteerde teruglevering te toetsen aan wat er fysiek over de meter ging. Heeft geen invloed op planning, handel of aansturing.",
+          "frank_entry_id": "Optioneel. Frank Quarter Prices is alleen een terugvalbron voor prijzen; laat dit leeg om alleen de ingebouwde prijsmotor te gebruiken."
+        }
+      },
+      "solar": {
+        "title": "Zon",
+        "description": "De zonneproductiesensor en de PV-voorspellingsbron. Het wijzigen van een bron herlaadt de integratie. De geleerde geschiedenis blijft bewaard.",
+        "data": {
+          "has_pv": "Dit systeem heeft zonnepanelen",
+          "pv_power_entity": "PV-productievermogen",
+          "use_pv_forecast": "Gebruik een PV-voorspellingsbron",
+          "solcast_entry_id": "Solcast PV Forecast-instantie",
+          "selected_solcast_site_ids": "Solcast-locaties die bij dit systeem horen"
+        },
+        "data_description": {
+          "has_pv": "Zet dit aan om zonneproductie vast te leggen, te gebruiken in de energiebalanscontrole en te vergelijken met de PV-voorspelling.",
+          "pv_power_entity": "Vereist wanneer dit systeem zonnepanelen heeft. Wordt per kwartier vastgelegd als bewijs en vergeleken met de voorspelling; het verandert nooit de geleerde huisbelasting.",
           "use_pv_forecast": "Vereist een geconfigureerde Solcast PV Forecast-integratie. Wanneer dit aan staat wordt de verwachte productie van de voorspelde belasting afgetrokken, zodat de batterij geen energie hoeft te leveren die de zon al levert.",
           "solcast_entry_id": "Vereist wanneer de PV-voorspelling is ingeschakeld.",
-          "ev_power_entity": "Optionele flexibele belasting. Het geleerde verbruik sluit het laden van de auto uit wanneer dit is ingesteld.",
-          "selected_solcast_site_ids": "Selecteer elke locatie in uw Solcast-account die op dit AlphaESS-systeem is aangesloten. Andere locaties -- een tweede woning, iemand anders zijn panelen -- blijven buiten de planning. U hoeft niet aan te geven welke locatie op welke omvormer is aangesloten.",
-          "grid_export_energy_entity": "Een totaalteller voor teruggeleverde energie van de meter zelf, in kWh. Optioneel, en wordt alleen gebruikt om de gerapporteerde teruglevering te toetsen aan wat er fysiek over de meter ging. Heeft geen invloed op planning, handel of aansturing."
+          "selected_solcast_site_ids": "Selecteer elke locatie in uw Solcast-account die op dit AlphaESS-systeem is aangesloten. Andere locaties -- een tweede woning, iemand anders zijn panelen -- blijven buiten de planning. U hoeft niet aan te geven welke locatie op welke omvormer is aangesloten."
         }
       },
       "battery": {
-        "title": "Accuplanning",
-        "description": "De grenzen van de accu zelf, gebruikt om te berekenen wat hij zou kunnen doen. Alpha EMS stuurt de accu nooit aan. Laat je de capaciteit of een vermogensgrens leeg, dan blijft de accuplanning onbeschikbaar in plaats van te gaan gokken; de geleerde geschiedenis en het prognosebewijs blijven onaangetast.",
+        "title": "Thuisaccu",
+        "description": "De accubronnen en de grenzen van de accu zelf, gebruikt om te berekenen wat hij zou kunnen doen. Alpha EMS stuurt de accu nooit aan. Laat je de capaciteit of een vermogensgrens leeg, dan blijft de accuplanning onbeschikbaar in plaats van te gaan gokken; de geleerde geschiedenis en het prognosebewijs blijven onaangetast.",
         "data": {
+          "battery_soc_entity": "Laadtoestand accu",
+          "battery_power_entity": "Accuvermogen",
+          "battery_power_sign": "Tekenconventie accuvermogen",
           "battery_capacity_kwh": "Bruikbare accucapaciteit (DC)",
           "battery_min_soc_percent": "Minimale laadtoestand",
           "battery_max_charge_kw": "Maximaal laadvermogen (AC)",
@@ -275,6 +279,9 @@
           "battery_round_trip_efficiency_percent": "Rendement heen en terug"
         },
         "data_description": {
+          "battery_soc_entity": "Een percentagesensor, bijvoorbeeld AlphaESS SoC Battery.",
+          "battery_power_entity": "Momentaan accuvermogen in W of kW.",
+          "battery_power_sign": "AlphaESS rapporteert tijdens laden een negatieve waarde.",
           "battery_capacity_kwh": "De bruikbare energie van de accu zelf, aan de DC-zijde, in kWh. Neem de bruikbare waarde uit het datablad van je accu en niet de uitkomst van een laad- of ontlaadtest: die is aan de AC-zijde gemeten en een paar procent lager. Dit is nergens uit een percentagesensor af te leiden en heeft daarom geen standaardwaarde. Laat het leeg en de accuplanning blijft onbeschikbaar in plaats van te gaan gokken.",
           "battery_min_soc_percent": "De laagste laadtoestand die de planning ooit gebruikt. Het is een harde ondergrens: geen enkel advies en geen enkele simulatie gaat eronder. 0 % is toegestaan en betekent geen eigen reserve; dan geldt alleen de ondergrens van je omvormer zelf.",
           "battery_max_charge_kw": "Het maximale laadvermogen van de accu, gemeten aan de AC-zijde, in kW. Meestal het vermogen van de omvormer. Geen standaardwaarde, om dezelfde reden als bij de capaciteit.",
@@ -430,6 +437,7 @@
         "title": "EV-laden",
         "description": "Optionele planning voor het laden van een elektrische auto. Planning staat standaard uit; er wordt niets opgeslagen tot je deze pagina bewaart.",
         "data": {
+          "ev_power_entity": "Laadvermogen elektrische auto (optioneel)",
           "ev_planning_enabled": "EV-laden plannen",
           "ev_charger_entity": "Laderentiteit",
           "ev_departure_time": "Standaard vertrektijd (gebruikt op weekdagen zonder eigen tijd)",
@@ -451,6 +459,7 @@
           "boiler_device": "Boilerapparaat"
         },
         "data_description": {
+          "ev_power_entity": "Optionele flexibele belasting. Het geleerde verbruik sluit het laden van de auto uit wanneer dit is ingesteld.",
           "ev_planning_enabled": "Standaard uit. Indien aan wordt EV-laden meegenomen in de planning.",
           "ev_charger_entity": "De entiteit die je EV-lader bestuurt of weergeeft. Optioneel.",
           "ev_departure_time": "Het tijdstip waarop de auto geladen moet zijn.",
