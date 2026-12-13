@@ -960,7 +960,8 @@ def _expectation_view(anchor, *, with_components=True):
 def test_state_is_the_expectation_total_with_source_lp(local_clock):
     _tz, now = local_clock
     coord = _load_coord(_expectation_view(now.astimezone(UTC)))
-    assert sensor_module._today_value(coord) == 20.0
+    # Measured so far today (1.0 in the fake) plus the remaining plan total.
+    assert sensor_module._today_value(coord) == 21.0
     assert sensor_module._tomorrow_value(coord) == 30.0
     today = sensor_module._today_attributes(coord)
     tomorrow = sensor_module._tomorrow_attributes(coord)
@@ -975,7 +976,7 @@ def test_expectation_state_works_without_flexible_loads(local_clock):
     _tz, now = local_clock
     view = _expectation_view(now.astimezone(UTC), with_components=False)
     coord = _load_coord(view)
-    assert sensor_module._today_value(coord) == 8.0
+    assert sensor_module._today_value(coord) == 9.0
     attrs = sensor_module._tomorrow_attributes(coord)
     assert attrs["includes"] == ["base"]
     assert attrs["components_kwh"] == {}
@@ -993,3 +994,40 @@ def test_state_falls_back_when_the_view_has_no_expectation(local_clock):
     _tz, now = local_clock
     coord = _load_coord(_load_view(now.astimezone(UTC), 148, _tz))
     assert sensor_module._today_attributes(coord)["source"] == "legacy"
+
+
+def test_today_state_is_measured_plus_remaining_plan(local_clock):
+    _tz, now = local_clock
+    coord = _load_coord(_expectation_view(now.astimezone(UTC)))
+    coord.today_forecast.actual_so_far_kwh = 7.25
+    assert sensor_module._today_value(coord) == 27.25
+    attrs = sensor_module._today_attributes(coord)
+    assert attrs["plan_remaining_kwh"] == 20.0
+    assert attrs["state_actual_so_far_kwh"] == 7.25
+    assert "plan_remaining_kwh" not in sensor_module._tomorrow_attributes(coord)
+
+
+def test_today_state_does_not_drop_between_cycles(local_clock):
+    from dataclasses import replace
+
+    _tz, now = local_clock
+    coord = _load_coord(_expectation_view(now.astimezone(UTC)))
+    coord.today_forecast.actual_so_far_kwh = 7.0
+    first = sensor_module._today_value(coord)
+    # One cycle later 2.5 kWh were consumed as planned: measured +2.5, plan -2.5.
+    view = coord.lp_plan_view()
+    later = replace(
+        view,
+        expectation=SimpleNamespace(
+            today=SimpleNamespace(
+                total_kwh=17.5, base_kwh=8.0, components_kwh={"ev": 4.0}
+            ),
+            tomorrow=view.expectation.tomorrow,
+        ),
+    )
+    coord.lp_plan_view.side_effect = lambda: later
+    coord.today_forecast.actual_so_far_kwh = 9.5
+    assert sensor_module._today_value(coord) == first
+    # Without a forecast the measured part is zero, never an error.
+    coord.today_forecast = None
+    assert sensor_module._today_value(coord) == 17.5
