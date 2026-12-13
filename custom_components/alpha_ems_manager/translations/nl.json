@@ -546,7 +546,7 @@
           "price_retention_days": "Prijsgeschiedenis bewaren (dagen)"
         },
         "data_description": {
-          "energy_tax_eur_kwh": "Energiebelasting per kWh, excl. btw. Standaard nul.",
+          "energy_tax_eur_kwh": "Optioneel. Energiebelasting per kWh, excl. btw. Laat leeg voor het wettelijke tarief op de datum. Een waarde boven 0 overschrijft dat; 0 is gelijk aan leeg.",
           "export_tax_refund_eur_kwh": "Vast bedrag teruggave per teruggeleverde kWh, vanaf de regeldatum die in de paginabeschrijving staat. Standaard nul.",
           "export_floor_eur_kwh": "Optioneel. De laagste terugleverprijs die je verwacht te ontvangen, na de terugleverkosten. Leeg laten voor geen ondergrens. Geldt vanaf de regeldatum die in de paginabeschrijving staat.",
           "feed_in_fee_eur_kwh": "Vergoeding aan de leverancier per teruggeleverde kWh. Standaard nul. Geldt vanaf de regeldatum die in de paginabeschrijving staat.",
