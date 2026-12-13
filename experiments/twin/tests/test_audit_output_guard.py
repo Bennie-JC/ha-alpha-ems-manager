@@ -1,20 +1,20 @@
 """Audit CLI: --out refusals happen before any read or write (SYNTHETIC)."""
 
 import json
-import shutil
 from pathlib import Path
 
 import pytest
+from fixtures.audit.generate import main as generate_fixture
 from twin import audit_private_run as apr
 
-FIX = Path(__file__).parent / "fixtures" / "audit"
 REPO = Path(__file__).resolve().parents[3]
 
 
 @pytest.fixture
 def data(tmp_path):
     d = tmp_path / "data"
-    shutil.copytree(FIX, d, ignore=shutil.ignore_patterns("*.py", "__pycache__"))
+    d.mkdir()
+    generate_fixture(d)
     return d
 
 

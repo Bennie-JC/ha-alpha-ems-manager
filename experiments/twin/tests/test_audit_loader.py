@@ -3,21 +3,21 @@
 import ast
 import hashlib
 import json
-import shutil
 from pathlib import Path
 
 import pandas as pd
 import pytest
+from fixtures.audit.generate import main as generate_fixture
 from twin import audit_loader as al
 
-FIX = Path(__file__).parent / "fixtures" / "audit"
 TWIN = Path(__file__).resolve().parents[1] / "twin"
 
 
 @pytest.fixture
 def snap(tmp_path):
     d = tmp_path / "snap"
-    shutil.copytree(FIX, d, ignore=shutil.ignore_patterns("*.py", "__pycache__"))
+    d.mkdir()
+    generate_fixture(d)
     return d
 
 
