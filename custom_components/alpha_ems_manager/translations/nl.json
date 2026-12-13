@@ -201,7 +201,7 @@
       "boiler_t_min_above_t_max": "De minimale boilertemperatuur mag niet hoger zijn dan de maximale.",
       "invalid_postcode": "Vul precies vier cijfers in (PC4), of laat het leeg.",
       "invalid_emergency_targets": "Doelen moeten tussen 0 en 100 % liggen en mogen niet dalen van normaal naar winter, verhoogd, storm en aangekondigde onderbreking.",
-      "auto_control_gate_closed": "Automatische regeling vraagt eerst een shadow-export en jouw goedkeuring van de privésimulatie. Hij blijft uit.",
+      "auto_control_gate_closed": "Automatische regeling vraagt eerst een shadow-export, jouw goedkeuring van de privésimulatie en de vereiste schaduwdagen (dag {shadow_days} van {required_days} vastgelegd). Hij blijft uit.",
       "invalid_outage_selection": "De selectie kon niet worden opgeslagen.",
       "invalid_outage_policy": "De prioriteit of acties zijn niet geldig. P0 kan nooit worden uitgeschakeld.",
       "invalid_outage_assumption": "Vul een waarde binnen het toegestane bereik in. P90 mag niet korter zijn dan P50.",
@@ -225,6 +225,7 @@
           "economics": "Handel en accu-economie",
           "control": "Geavanceerd: besturing",
           "energy": "Geavanceerd: energiedashboard",
+          "advanced": "Geavanceerd: geleerde waarden en overrides",
           "heating": "Verwarming, koeling en warm water",
           "supplier": "Leverancier en prijzen",
           "preferences": "Voorkeuren"
@@ -279,10 +280,7 @@
           "battery_min_soc_percent": "Minimale laadtoestand",
           "battery_max_charge_kw": "Maximaal laadvermogen (AC)",
           "battery_max_discharge_kw": "Maximaal ontlaadvermogen (AC)",
-          "battery_round_trip_efficiency_percent": "Rendement heen en terug",
-          "battery_efficiency_override": "Rendement-override (geavanceerd)",
-          "boiler_kwh_day_override": "Boilerenergie overschrijven (geavanceerd)",
-          "ev_kwh_day_override": "EV-energie overschrijven (geavanceerd)"
+          "battery_round_trip_efficiency_percent": "Rendement heen en terug"
         },
         "data_description": {
           "battery_soc_entity": "Een percentagesensor, bijvoorbeeld AlphaESS SoC Battery.",
@@ -292,10 +290,7 @@
           "battery_min_soc_percent": "De laagste laadtoestand die de planning gebruikt. Zonder noodreserve is het een harde ondergrens. Met de noodreserve aan gelden de reserveregels en is deze waarde geen absolute ondergrens. 0 % is toegestaan en betekent geen eigen reserve; dan geldt alleen de ondergrens van je omvormer zelf.",
           "battery_max_charge_kw": "Het maximale laadvermogen van de accu, gemeten aan de AC-zijde, in kW. Meestal het vermogen van de omvormer. Geen standaardwaarde, om dezelfde reden als bij de capaciteit.",
           "battery_max_discharge_kw": "Het maximale ontlaadvermogen van de accu, gemeten aan de AC-zijde, in kW. Meestal het vermogen van de omvormer.",
-          "battery_round_trip_efficiency_percent": "Hoeveel van de ingestopte energie er weer uit komt, AC naar AC, in procenten. Rond 90 % is gebruikelijk voor een thuisaccu. Vul 90 in, niet 0,9.",
-          "battery_efficiency_override": "Optioneel. Forceert het rendement heen en terug dat de planner gebruikt, in procenten (50 tot 100), in plaats van de geleerde of ingestelde waarde. Leeg laten om de geleerde waarde te gebruiken zodra die betrouwbaar is, anders de waarde hierboven.",
-          "boiler_kwh_day_override": "Optioneel. Forceert de dagelijkse boilerenergie die de planner gebruikt, in kWh per dag, in plaats van de geleerde waarde. Laat leeg om de geleerde waarde te gebruiken zodra die betrouwbaar is, anders een veilige standaardwaarde.",
-          "ev_kwh_day_override": "Optioneel. Forceert de dagelijkse laadenergie van de EV die de planner gebruikt, in kWh per dag, in plaats van de geleerde waarde. Laat leeg om de geleerde waarde te gebruiken zodra die betrouwbaar is, anders een veilige standaardwaarde."
+          "battery_round_trip_efficiency_percent": "Hoeveel van de ingestopte energie er weer uit komt, AC naar AC, in procenten. Rond 90 % is gebruikelijk voor een thuisaccu. Vul 90 in, niet 0,9."
         }
       },
       "control": {
@@ -467,7 +462,7 @@
       },
       "outage": {
         "title": "Stroomuitval",
-        "description": "Kies de ruimtes, apparaten en entiteiten die meedoen aan het beheer bij stroomuitval. Standaard is niets gekozen, en wat niet gekozen is, wordt nooit aangestuurd.",
+        "description": "Kies de ruimtes, apparaten en entiteiten die meedoen aan het beheer bij stroomuitval. Standaard is niets gekozen, en wat niet gekozen is, wordt nooit aangestuurd. Schaduwperiode: dag {shadow_days} van {required_days} vastgelegd. Automatische regeling blijft onbeschikbaar tot het vereiste aantal dagen is bereikt.",
         "data": {
           "outage_areas": "Ruimtes",
           "outage_devices": "Apparaten",
@@ -651,6 +646,20 @@
           "own_price_source_order": "De bronnen die geprobeerd worden, in volgorde. Elke bron mag één keer gekozen worden. Standaard: Nord Pool, daarna Energy-Charts.",
           "entsoe_token": "Optioneel. Alleen nodig voor ENTSO-E: je moet zelf een gratis ENTSO-E API-token aanvragen; deze integratie vraagt er geen voor je aan. Het token wordt in je opties bewaard en nooit gelogd.",
           "price_retention_days": "Hoeveel dagen prijsgeschiedenis bewaard blijven. 0 bewaart alles. Standaard 400."
+        }
+      },
+      "advanced": {
+        "title": "Geavanceerd: geleerde waarden",
+        "description": "De EMS leert deze waarden zelf, dus niets hier is verplicht. Geleerd accurendement heen en terug: {learned_efficiency}. Vul alleen een override in om een waarde te forceren; maak het veld leeg om terug te keren naar de geleerde waarde.",
+        "data": {
+          "battery_efficiency_override": "Rendement-override (geavanceerd)",
+          "boiler_kwh_day_override": "Boilerenergie overschrijven (geavanceerd)",
+          "ev_kwh_day_override": "EV-energie overschrijven (geavanceerd)"
+        },
+        "data_description": {
+          "battery_efficiency_override": "Optioneel. Forceert het rendement heen en terug dat de planner gebruikt, in procenten (50 tot 100), in plaats van de geleerde of ingestelde waarde. Leeg laten om de geleerde waarde te gebruiken zodra die betrouwbaar is, anders de waarde hierboven.",
+          "boiler_kwh_day_override": "Optioneel. Forceert de dagelijkse boilerenergie die de planner gebruikt, in kWh per dag, in plaats van de geleerde waarde. Laat leeg om de geleerde waarde te gebruiken zodra die betrouwbaar is, anders een veilige standaardwaarde.",
+          "ev_kwh_day_override": "Optioneel. Forceert de dagelijkse laadenergie van de EV die de planner gebruikt, in kWh per dag, in plaats van de geleerde waarde. Laat leeg om de geleerde waarde te gebruiken zodra die betrouwbaar is, anders een veilige standaardwaarde."
         }
       }
     }
@@ -884,6 +893,12 @@
     "steering_status_step_outage_simulation_not_approved": {
       "message": "Keur de uitvalsimulatie goed na het bekijken van het schaduwbewijs."
     },
+    "steering_status_blocker_outage_shadow_period": {
+      "message": "Schaduwperiode stroomuitval: dag {days} van {required}."
+    },
+    "steering_status_step_outage_shadow_period": {
+      "message": "Laat uitvaldetectie in schaduw draaien tot het vereiste aantal dagen is vastgelegd."
+    },
     "steering_status_step_not_available_in_release": {
       "message": "Deze stap is niet beschikbaar in deze versie."
     }
@@ -1112,7 +1127,8 @@
           "airco_control_disabled": "Airco: besturing uit",
           "outage_shadow_forced": "Stroomuitval: terug naar schaduw",
           "outage_no_shadow_export": "Stroomuitval: geen schaduwdata",
-          "outage_simulation_not_approved": "Stroomuitval: simulatie niet goedgekeurd"
+          "outage_simulation_not_approved": "Stroomuitval: simulatie niet goedgekeurd",
+          "outage_shadow_period": "Stroomuitval: schaduwperiode loopt"
         }
       }
     }

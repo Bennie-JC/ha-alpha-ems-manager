@@ -41,6 +41,8 @@ def test_values_are_passed_through() -> None:
         plan_horizon_h=24.0,
         plan_net_cost_eur=1.5,
         plan_terminal_value_eur=0.4,
+        plan_terminal_slope_eur_kwh=0.21,
+        plan_terminal_basis="scenario_tail",
         net_today_eur=0.2,
         net_month_eur=3.0,
     )
@@ -51,6 +53,8 @@ def test_values_are_passed_through() -> None:
     m = SimpleNamespace(lost_eur=0.7, bound_label="upper-bound")
     out = insight_report(snap, cmp, q, m)
     assert out["active_strategy"] == "lp"
+    assert out["plan_terminal_slope_eur_kwh"] == 0.21
+    assert out["plan_terminal_basis"] == "scenario_tail"
     assert out["comparison"]["soc_adjusted_delta_eur"] == 0.5
     assert abs(out["comparison"]["delta_eur"] - 0.4) < 1e-9
     assert out["comparison"]["dp_end_soc_kwh"] == 5.0
@@ -72,6 +76,8 @@ def test_strings_outside_the_closed_enums_are_dropped() -> None:
     out = insight_report(snap, None, None, m)
     assert out["active_strategy"] is None
     assert out["fallback_reason"] is None
+    assert out["plan_terminal_basis"] is None
+    assert out["plan_terminal_slope_eur_kwh"] is None
     assert out["missed"] == {"lost_eur": None, "bound_label": None}
     assert not any(_ENTITY_ID.match(s) for s in _strings(out))
 

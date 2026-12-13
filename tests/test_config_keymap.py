@@ -1,0 +1,43 @@
+"""The config key table covers every CONF_* key and migrates safely."""
+
+from __future__ import annotations
+
+from custom_components.alpha_ems_manager import const, migration
+from custom_components.alpha_ems_manager.config_keymap import (
+    RENAMED_KEYS,
+    UNCHANGED_KEYS,
+)
+
+CONF_VALUES = {
+    v for k, v in vars(const).items() if k.startswith("CONF_") and isinstance(v, str)
+}
+
+
+def test_every_conf_key_is_mapped_or_unchanged() -> None:
+    known = set(UNCHANGED_KEYS) | set(RENAMED_KEYS.values()) - {None}
+    assert CONF_VALUES - known == set()
+
+
+def test_no_stale_unchanged_entries() -> None:
+    assert set(UNCHANGED_KEYS) - CONF_VALUES == set()
+
+
+def test_renamed_sources_are_not_also_unchanged() -> None:
+    assert set(RENAMED_KEYS) & set(UNCHANGED_KEYS) == set()
+    for target in RENAMED_KEYS.values():
+        assert target is None or target in CONF_VALUES
+
+
+def test_migration_uses_the_table_and_keeps_unknown_keys() -> None:
+    assert migration.KEY_MAPPING == RENAMED_KEYS
+    options = {"control_horizon_minutes": 45, "some_unknown": [1]}
+    new, dropped = migration.apply_mapping(options)
+    assert new == options and dropped == []
+
+
+def test_mapping_keeps_all_values_and_is_idempotent() -> None:
+    table = {"old": "new", "gone": None}
+    first, _ = migration.apply_mapping({"old": 1, "gone": 2, "x": 3}, table)
+    assert first == {"new": 1, "x": 3}
+    second, dropped = migration.apply_mapping(first, table)
+    assert second == first and dropped == []

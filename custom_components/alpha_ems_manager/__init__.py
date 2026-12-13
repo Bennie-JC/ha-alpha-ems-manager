@@ -296,8 +296,8 @@ def _migrate_2_5_to_2_6(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
     """Back up what changes, apply the key mapping, then the throughput default.
 
     The ``migration_backup`` marker is written first and only if absent, so a
-    rerun keeps the first one. ``KEY_MAPPING`` is applied next (empty until the
-    wizard table of #1089 lands). Then the new non-zero throughput-cost default
+    rerun keeps the first one. ``KEY_MAPPING`` is applied next (built from
+    ``config_keymap.RENAMED_KEYS``). Then the new non-zero throughput-cost default
     reaches old installs: the old default was 0.0 and the options form stores
     what it shows, so an untouched install holds exactly 0.0. That value is
     dropped and the default applies; any other stored value is a deliberate

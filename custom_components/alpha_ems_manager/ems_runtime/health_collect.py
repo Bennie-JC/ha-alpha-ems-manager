@@ -6,14 +6,22 @@ registry state). It makes no ``read_snapshot`` call, writes nothing to the
 device and starts no timer: the callers are the setup hook and the hourly
 quarter-boundary tick.
 
-Checks whose input is not collected here (balance, writer conflicts, solver,
-safety provisions) see no value for their key and report nothing.
+Sensors carry their observed unit and the units expected for their role. Solar
+power and house load also carry an expected sign (+1: both are magnitudes) and
+a window of recent samples in W, so a swapped sign shows up. Battery power and
+grid power depend on the installation's sign convention and get no expected
+sign. The window gets one sample per ``collect_inputs`` call, i.e. one per
+hourly health run, so the sign check can fire after about 5 hours of data.
+
+Checks whose input is not collected here (balance,
+writer conflicts, solver, safety provisions) see no value for their key and
+report nothing.
 """
 
 from __future__ import annotations
 
 import logging
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Iterable
 from typing import Any
 
@@ -38,14 +46,17 @@ from ..ems.health import (
 )
 from ..ems.health.checks_inputs import (
     SENSORS_KEY,
+    UNAVAILABLE_STATES,
     SensorsAvailableCheck,
     SensorSnapshot,
+    UnitsAndSignsCheck,
 )
 from ..ems.health.checks_system import (
     REGISTRY_REASON_KEY,
     UNCERTAIN_TERMS_KEY,
     TariffCatalogueCheck,
 )
+from ..normalization import normalize_power_w, power_units_for
 from .health_notices import sync_health_issues
 from .registry_notice import registry_health, registry_state
 
@@ -60,6 +71,14 @@ SOURCE_ROLES: tuple[tuple[str, str], ...] = (
     (CONF_GRID_POWER_ENTITY, "grid power"),
 )
 
+#: Roles that are magnitudes (positive) whatever the sign convention.
+POSITIVE_ROLES = frozenset({CONF_HOUSE_LOAD_ENTITY, CONF_PV_POWER_ENTITY})
+
+#: Maximum number of samples kept per role.
+SAMPLE_WINDOW = 12
+
+_SAMPLES_ATTR = "_health_power_samples"
+
 #: Status shown by the system status sensor, worst first.
 STATUS_ORDER = (SEVERITY_PROBLEM, SEVERITY_WARNING, SEVERITY_OK)
 
@@ -68,6 +87,7 @@ def build_registry() -> Registry:
     """The checks this layer can feed."""
     registry: dict[str, list] = {}
     register(registry, SensorsAvailableCheck())
+    register(registry, UnitsAndSignsCheck())
     register(registry, TariffCatalogueCheck())
     return registry
 
@@ -80,17 +100,46 @@ def _options(coordinator: Any) -> dict[str, Any]:
         return {}
 
 
+def _sample_window(coordinator: Any) -> dict[str, deque[float]]:
+    """The per-role sample buffers, created lazily on the coordinator."""
+    windows = getattr(coordinator, _SAMPLES_ATTR, None)
+    if not isinstance(windows, dict):
+        windows = {}
+        try:
+            setattr(coordinator, _SAMPLES_ATTR, windows)
+        except Exception:  # a coordinator that refuses new attributes: no window
+            _LOGGER.debug("Health: no sample window", exc_info=True)
+    return windows
+
+
 def _sensor_snapshots(coordinator: Any) -> tuple[SensorSnapshot, ...]:
     options = _options(coordinator)
+    windows = _sample_window(coordinator)
     out: list[SensorSnapshot] = []
     for conf, role in SOURCE_ROLES:
         entity_id = options.get(conf)
         if not isinstance(entity_id, str) or not entity_id:
             continue
         state = coordinator.hass.states.get(entity_id)
+        unit = None if state is None else state.attributes.get("unit_of_measurement")
+        if not isinstance(unit, str):
+            unit = None
+        expected = ("%",) if conf == CONF_BATTERY_SOC_ENTITY else power_units_for(unit)
+        samples: tuple[float, ...] = ()
+        if conf in POSITIVE_ROLES:
+            buffer = windows.setdefault(conf, deque(maxlen=SAMPLE_WINDOW))
+            if state is not None and state.state not in UNAVAILABLE_STATES:
+                value = normalize_power_w(state.state, unit)
+                if value is not None:
+                    buffer.append(value)
+            samples = tuple(buffer)
         out.append(
             SensorSnapshot(
                 role=role,
+                unit=unit,
+                expected_units=expected,
+                expected_sign=1 if conf in POSITIVE_ROLES else None,
+                samples=samples,
                 state=None if state is None else state.state,
                 last_updated=None if state is None else state.last_updated,
             )
@@ -99,7 +148,12 @@ def _sensor_snapshots(coordinator: Any) -> tuple[SensorSnapshot, ...]:
 
 
 def collect_inputs(coordinator: Any) -> HealthInputs:
-    """Plain check inputs from coordinator state."""
+    """Plain check inputs from coordinator state.
+
+    Each call appends one sample per solar power and house load sensor to the
+    coordinator's window. ``run_health`` is the only caller, so this is one
+    sample per health run; do not call this from anywhere else.
+    """
     now = dt_util.utcnow()
     values: dict[str, object] = {SENSORS_KEY: _sensor_snapshots(coordinator)}
     try:

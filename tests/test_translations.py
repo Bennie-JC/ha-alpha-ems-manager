@@ -77,10 +77,17 @@ EXPECTED_OPTIONS_MENU = (
     "preferences",
     "control",
     "energy",
+    "advanced",
 )
 
 EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     "energy": ["energy_prefill_sources"],
+    # Overrides of learned values; the learned figure itself is a placeholder.
+    "advanced": [
+        "battery_efficiency_override",
+        "boiler_kwh_day_override",
+        "ev_kwh_day_override",
+    ],
     "emergency": [
         "emergency_reserve_enabled",
         "emergency_has_backup",
@@ -144,9 +151,6 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "battery_max_charge_kw",
         "battery_max_discharge_kw",
         "battery_round_trip_efficiency_percent",
-        "battery_efficiency_override",
-        "boiler_kwh_day_override",
-        "ev_kwh_day_override",
     ],
     # Phase 4. Two fields, both with defaults. The execution-enable key is
     # deliberately absent: while the release barrier makes it unable to change
@@ -718,3 +722,17 @@ def test_price_supplier_issue_text_exists_in_en_and_nl():
 
 
 pytestmark = pytest.mark.usefixtures("full_profile")
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_outage_shadow_progress_placeholders_are_in_every_language(lang: str) -> None:
+    """The outage step and its gate error carry the day counters, or the form breaks."""
+    data = _translations(lang)
+    step = data["options"]["step"]["outage"]["description"]
+    error = data["options"]["error"]["auto_control_gate_closed"]
+    for text in (step, error):
+        assert "{shadow_days}" in text
+        assert "{required_days}" in text
+    status = data["exceptions"]["steering_status_blocker_outage_shadow_period"]
+    assert "{days}" in status["message"]
+    assert "{required}" in status["message"]

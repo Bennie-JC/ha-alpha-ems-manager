@@ -78,6 +78,10 @@ def test_fully_open_returns_nothing(released):
         ({"outage_shadow_forced": True}, "outage.shadow_forced"),
         ({"outage_shadow_export_present": False}, "outage.no_shadow_export"),
         ({"outage_simulation_approved": False}, "outage.simulation_not_approved"),
+        (
+            {"outage_shadow_days": 3, "outage_required_days": 7},
+            "outage.shadow_period",
+        ),
     ],
 )
 def test_each_code_alone(released, change, code):
@@ -150,6 +154,18 @@ def test_ev_order_and_outage_order(released):
         "outage.no_shadow_export",
         "outage.simulation_not_approved",
     ]
+
+
+def test_shadow_period_blocker_carries_the_progress():
+    facts = replace(OPEN, outage_shadow_days=3, outage_required_days=7)
+    found = [b for b in steering_blockers(facts) if b.code == "outage.shadow_period"]
+    assert [b.params for b in found] == [(("days", 3), ("required", 7))]
+
+
+@pytest.mark.parametrize(("days", "required"), [(7, 7), (9, 7), (0, 0)])
+def test_shadow_period_blocker_absent_when_complete_or_unknown(days, required):
+    facts = replace(OPEN, outage_shadow_days=days, outage_required_days=required)
+    assert "outage.shadow_period" not in codes(facts)
 
 
 def test_components_are_grouped_in_fixed_order():

@@ -39,12 +39,13 @@ from custom_components.alpha_ems_manager.const import (
     TICK_SKIPPED_OWNERSHIP,
     TICK_STOPPED_ORPHAN_DISPATCH,
 )
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .forecast_helpers import NORMAL, local
 from .test_beta24_live_charge import LiveSurface, owned_live_charge, step_once
 from .test_beta27_quarter_execution import install, quarter_at
 
-pytestmark = pytest.mark.usefixtures("control_surface")
+pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
 
 
 @pytest.fixture
