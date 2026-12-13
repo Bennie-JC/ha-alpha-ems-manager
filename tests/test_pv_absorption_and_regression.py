@@ -437,6 +437,9 @@ async def test_the_entity_set_is_unchanged(
         "sensor.alpha_ems_economic_action",
         "sensor.alpha_ems_economic_value",
         "sensor.alpha_ems_equivalent_cycles_today",  # #247
+        "sensor.alpha_ems_ev_charge_plan",  # #1007
+        "sensor.alpha_ems_ev_decision_reason",  # #1007
+        "sensor.alpha_ems_ev_expected_soc_at_departure",  # #1007
         "sensor.alpha_ems_expected_house_load_today",
         "sensor.alpha_ems_expected_house_load_tomorrow",
         "sensor.alpha_ems_export_price",  # #551

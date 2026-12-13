@@ -77,6 +77,7 @@ from .ems.emergency_reserve.runtime import (
 )
 from .ems.ev.const import HEALTH_OK
 from .ems.ev.health import assess_reading
+from .ems.ev.plan_view import EvPlanView, build_view, decision_reason
 from .ems.execution.airco import (
     BASE_SETPOINT_MAX_C,
     BASE_SETPOINT_MIN_C,
@@ -131,7 +132,12 @@ from .ems.planner.compare import (
     summary_from_plan,
     window_summary,
 )
-from .ems.planner.ev_inputs import EvState, ev_spec_from_state, import_limit_kw
+from .ems.planner.ev_inputs import (
+    EvState,
+    _soc_fraction,
+    ev_spec_from_state,
+    import_limit_kw,
+)
 from .ems.planner.fallback import (
     RECOVERY_CYCLES,
     FallbackChain,
@@ -1856,6 +1862,8 @@ class ShadowRunner:
     ev_source: str | None = None
     #: Shadow record of the last cycle with EV planning on; ``None`` otherwise.
     ev_shadow: EvShadow | None = None
+    #: What the EV sensors show (charge plan, expected SoC, reason); ``None`` off.
+    ev_view: EvPlanView | None = None
     #: Committed-step samples (dp, lp, baseline) of the last 3 days; in memory.
     committed_samples: list[SequencedSample] = field(default_factory=list)
     #: ``"learned"`` or ``"legacy"``: where the last LP load series came from.
@@ -1881,6 +1889,8 @@ class ShadowRunner:
     )
     _sequence: int = field(default=0, init=False)
     _ev_spec: Any = None
+    #: SoC fraction (0..1) of the last cycle's healthy reading, else ``None``.
+    _ev_soc: float | None = None
     _ev_cycles: int = 0
     _ev_intent: EvIntent | None = None
     #: (plan time, planned EV kW per step) of the last plan that had the EV.
@@ -1937,6 +1947,7 @@ class ShadowRunner:
             self.ev_reason = None
             self.ev_source = None
             self.ev_shadow = None
+            self.ev_view = None
             return None
         inputs = self._with_ev(coordinator, now, result.inputs)
         inputs = await self._emergency.async_prepare(
@@ -2180,12 +2191,41 @@ class ShadowRunner:
                 self.ev_shadow = None
                 self._ev_intent = None
                 self._ev_plan = None
+                self.ev_view = None
                 return
             self._ev_cycles += 1
             self.ev_shadow = self._ev_shadow(now, outcome)
+            self.ev_view = self._ev_plan_view(coordinator, now)
         except Exception:
             _LOGGER.debug("EV shadow failed", exc_info=True)
             self.ev_shadow = None
+            self.ev_view = None
+
+    def _ev_plan_view(self, coordinator: Any, now: datetime) -> EvPlanView | None:
+        """The sensor view of this cycle's EV plan; never raises."""
+        shadow = self.ev_shadow
+        if shadow is None:
+            return None
+        reason, detail = decision_reason(
+            shadow.intent.on, shadow.reason_off, shadow.plan_reason
+        )
+        spec = self._ev_spec
+        if spec is None or self._ev_plan is None:
+            return EvPlanView(None, None, 0.0, None, reason, detail)
+        at, kw = self._ev_plan
+        index = max(0, int((now - at) / _STEP))
+        battery = ev_options(coordinator).get("ev_battery_kwh")
+        return build_view(
+            kw[index:],
+            at + _STEP * index,
+            spec.step_hours,
+            spec.departure_step,
+            spec.efficiency,
+            battery,
+            self._ev_soc,
+            reason,
+            detail,
+        )
 
     async def _write_ev(self, coordinator: Any) -> None:
         """Pass the cycle's EV intent to the gated write path; never raises."""
@@ -2451,6 +2491,7 @@ class ShadowRunner:
         self.ev_reason = ev.reason
         self.ev_source = ev.source
         self._ev_spec = ev.spec
+        self._ev_soc = _soc_fraction(options, state)[0] if state is not None else None
         if ev.spec is None:
             return inputs
         limit = import_limit_kw(options)

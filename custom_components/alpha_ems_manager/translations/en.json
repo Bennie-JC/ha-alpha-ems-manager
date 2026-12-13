@@ -691,6 +691,18 @@
           "returning": "Returning"
         }
       },
+      "ev_decision_reason": {
+        "state": {
+          "charging": "Charging",
+          "waiting": "Waiting for a cheaper slot",
+          "after_departure": "After departure",
+          "not_connected": "Not connected",
+          "disabled": "EV planning off",
+          "at_target": "Already at target",
+          "capped": "Capped (charger or import limit)",
+          "input_problem": "Missing or invalid input"
+        }
+      },
       "economic_action": {
         "name": "Economic Action",
         "state": {
