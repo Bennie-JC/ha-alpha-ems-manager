@@ -900,3 +900,24 @@ def test_ongoing_block_far_below_the_minimum_is_still_held_on_the_next_solve():
     assert _held_reasons(selector, _charge_outcome(0.5, 0.6), NOW) == {}
     later = NOW + timedelta(minutes=15)
     assert set(_held_reasons(selector, _charge_outcome(0.2, 0.2), later)) == {0, 1}
+
+
+def test_selection_gets_the_write_floor_not_the_raw_minimum():
+    # Capacity 10 kWh, manual minimum 10 %, reserve write floor 40 %.
+    coord = _coord(STEERING_EMS_LP, CHARGING)
+    coord.data = {}
+    coord.data["battery_plan"] = SimpleNamespace(
+        state=SimpleNamespace(
+            limits=SimpleNamespace(energy_for_soc=lambda pct: 10.0 * pct / 100.0)
+        ),
+        reserve=SimpleNamespace(write_floor_percent=40.0),
+    )
+    out = asyncio.run(coord._async_live_targets(NOW, MagicMock()))
+    assert out[0]["reserve_floor_kwh"] == pytest.approx(4.0)
+
+
+def test_selection_falls_back_to_the_manual_minimum_without_a_plan():
+    coord = _coord(STEERING_EMS_LP, CHARGING)
+    coord.data = {}
+    out = asyncio.run(coord._async_live_targets(NOW, MagicMock()))
+    assert out[0]["reserve_floor_kwh"] == pytest.approx(1.0)

@@ -20,7 +20,6 @@ from homeassistant.util import dt as dt_util
 
 from ..const import DOMAIN
 from ..ems.tariffs.calculator import FRACTION_UNIT, markup_fraction
-from ..ems.tariffs.model import TariffRules
 from ..ems.tariffs.registry import (
     Profile,
     Registry,
@@ -29,6 +28,7 @@ from ..ems.tariffs.registry import (
     load_effective,
     profile_at,
 )
+from ..ems.tariffs.rules import DUTCH_RULES
 from ..ems.tariffs.terms import (
     Resolution,
     UserTerms,
@@ -108,10 +108,23 @@ def resolve_supplier(cfg: Any) -> Resolution | None:
     if not supplier or not contract:
         return None
     try:
-        terms = UserTerms.from_dict(getattr(cfg, "user_terms", None) or {})
-        return resolve(_registry(), terms, supplier, contract, dt_util.now().date())
+        registry = _registry()
+        today = dt_util.now().date()
+        terms = _load_terms(cfg, registry, today)
+        return resolve(registry, terms, supplier, contract, today)
     except (ValueError, OSError):
         return None
+
+
+def _load_terms(cfg: Any, registry: Registry | None, today: date) -> UserTerms:
+    """Stored user terms of ``cfg``; legacy confirmations migrate onto ``today``."""
+    return UserTerms.from_dict(
+        getattr(cfg, "user_terms", None) or {},
+        registry=registry,
+        supplier_id=getattr(cfg, "supplier_id", "") or "",
+        contract_id=getattr(cfg, "contract_id", "") or "",
+        today=today,
+    )
 
 
 def resolve_timeline(cfg: Any, tz: tzinfo) -> ProfileTimeline:
@@ -125,8 +138,9 @@ def resolve_timeline(cfg: Any, tz: tzinfo) -> ProfileTimeline:
     if not supplier or not contract:
         return ProfileTimeline.empty(tz)
     try:
-        terms = UserTerms.from_dict(getattr(cfg, "user_terms", None) or {})
-        return ProfileTimeline.build(_registry(), terms, supplier, contract, tz)
+        registry = _registry()
+        terms = _load_terms(cfg, registry, dt_util.now().date())
+        return ProfileTimeline.build(registry, terms, supplier, contract, tz)
     except (ValueError, OSError):
         return ProfileTimeline.empty(tz)
 
@@ -162,7 +176,7 @@ def profile_terms_excl_vat(profile: Profile) -> ProfileTerms:
     feed-in value stored excl. VAT; that difference is known and left as is.
     Bonus gating happens in ``terms.resolve``; only confirmed components count.
     """
-    vat = TariffRules(energy_tax=0.0).vat
+    vat = float(DUTCH_RULES.vat.value or 0.0)
     margin = compensation = fee = fixed = 0.0
     for comp in profile.components:
         if not comp.confirmed:
@@ -207,7 +221,7 @@ def _profile_fields(
     if not (supplier and contract and _BUNDLED is not None):
         return out
     try:
-        terms = UserTerms.from_dict(getattr(cfg, "user_terms", None) or {})
+        terms = _load_terms(cfg, _BUNDLED, today)
     except ValueError:
         return out
     out["current"] = field_status(
@@ -230,7 +244,7 @@ def registry_health(cfg: Any, today: date) -> dict[str, Any]:
         try:
             resolution = resolve(
                 _BUNDLED,
-                UserTerms.from_dict(getattr(cfg, "user_terms", None) or {}),
+                _load_terms(cfg, _BUNDLED, today),
                 supplier,
                 contract,
                 today,
