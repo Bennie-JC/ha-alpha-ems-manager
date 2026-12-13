@@ -659,6 +659,7 @@ from .safety import (
     evaluate,
     safe_discharge_power_kw,
 )
+from .sensor_provider import REASON_SUPPLIER_UNRESOLVED, price_unavailable_reason
 from .soc_coherence import SocCoherenceMonitor
 from .solcast_source import SolcastCapability, SolcastFacts, read_facts, read_forecast
 from .solcast_source import discover as discover_solcast
@@ -4949,9 +4950,35 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         No economic (DP) outcome is computed any more, so the plan-based figures
         (state, stored value, ``today_accounting``) are unavailable by
-        construction. The realised figures come from the LP ledger in the sensor.
+        construction. Under LP steering the state is the realised net value of the
+        LP ledger (#1135): the same sealed-day ``realized_eur`` sum that
+        ``battery_return`` uses as its numerator, over the same accounting period,
+        so the two never disagree. Without a sealed day it is unknown, with a
+        ``ROI_UNAVAILABLE_*`` reason code.
         """
-        return economic_value_summary(None)
+        payload = economic_value_summary(None)
+        if self.entry.options.get(CONF_STEERING, DEFAULT_STEERING) != STEERING_EMS_LP:
+            return payload
+        today = (now or dt_util.now()).date()
+        since = self._accounting_start(today)
+        days = self._lp_ledger_days(today, since)
+        if not days:
+            before = since is not None and bool(self._lp_ledger_days(today, None))
+            return {
+                **payload,
+                "unavailable_reason": (
+                    ROI_UNAVAILABLE_BEFORE_INVESTMENT
+                    if before
+                    else ROI_UNAVAILABLE_NO_HISTORY
+                ),
+            }
+        return {
+            "available": True,
+            "state": round(sum(sealed.realized_eur for _, sealed in days), 2),
+            "unavailable_reason": None,
+            "lp_sealed_days": len(days),
+            "sealed_through": max(day for day, _ in days).isoformat(),
+        }
 
     @callback
     def priced_quarters(
@@ -4974,6 +5001,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         store = self.price_store
         options = _runner_tariff_options(self.config)
         if store is None or options is None:
+            return []
+        if (
+            getattr(self.config, "supplier_id", "")
+            and price_unavailable_reason(self) == REASON_SUPPLIER_UNRESOLVED
+        ):
+            # A configured supplier that does not resolve is never priced from
+            # the plain options: the sensors stay unknown with the reason set.
             return []
         stored_days = tuple((day, store.get_day(day)) for day in store.days())
         key = (stored_days, options)
@@ -12694,6 +12728,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "benefit_basis_version": lifetime["basis_version"],
         }
 
+    def _lp_ledger_days(
+        self, today: date, since: date | None
+    ) -> list[tuple[date, Any]]:
+        """Return the LP sealed days before ``today`` from ``since`` on.
+
+        The one ledger read shared by ``economic_value`` and ``battery_return``.
+        """
+        days = []
+        for sealed in self.ems_shadow.net_return.sealed_days():
+            try:
+                day = date.fromisoformat(sealed.date)
+            except ValueError:
+                continue
+            if day < today and (since is None or day >= since):
+                days.append((day, sealed))
+        return days
+
     @callback
     def _battery_return_lp(
         self,
@@ -12711,14 +12762,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         accounting start on, so it matches ``economic_value``'s realised figure.
         Unsealed and completeness facts come from the LP days themselves.
         """
-        days = []
-        for sealed in self.ems_shadow.net_return.sealed_days():
-            try:
-                day = date.fromisoformat(sealed.date)
-            except ValueError:
-                continue
-            if day < today and (since is None or day >= since):
-                days.append((day, sealed))
+        days = self._lp_ledger_days(today, since)
         known = {day for day, _ in days}
         incomplete = sum(1 for _, sealed in days if sealed.incomplete_minutes > 0)
         base: dict[str, Any] = {

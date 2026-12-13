@@ -234,7 +234,7 @@ async def _assert_intact(
     expected: dict,
 ) -> None:
     assert entry.state is ConfigEntryState.LOADED
-    assert (entry.version, entry.minor_version) == (2, 6)
+    assert (entry.version, entry.minor_version) == (2, 7)
 
     # Every original key and value survived; the 2.2 options were added.
     stored = {**entry.data, **entry.options}

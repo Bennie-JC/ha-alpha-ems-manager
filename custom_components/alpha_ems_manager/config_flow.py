@@ -258,7 +258,6 @@ from .ems.ev.const import (
     CONF_EV_ENERGY_ADDED_ENTITY,
     CONF_EV_GRID_IMPORT_LIMIT_KW,
     CONF_EV_KWH_PER_100KM,
-    CONF_EV_LABEL,
     CONF_EV_MANUAL_KM,
     CONF_EV_MANUAL_KWH,
     CONF_EV_MIN_SOC,
@@ -932,15 +931,6 @@ def _ev_schema(
                     _ev_entity_field(CONF_EV_STATE_ENTITY, current, hints, "sensor"),
                     _ev_entity_field(
                         CONF_EV_ENERGY_ADDED_ENTITY, current, hints, "sensor"
-                    ),
-                    (
-                        vol.Optional(
-                            CONF_EV_LABEL,
-                            description={
-                                "suggested_value": current(CONF_EV_LABEL, None)
-                            },
-                        ),
-                        selector.TextSelector(),
                     ),
                     _ev_entity_field(
                         CONF_EV_CHARGE_SWITCH_ENTITY, current, hints, "switch"

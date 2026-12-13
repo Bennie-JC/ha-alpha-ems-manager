@@ -312,7 +312,6 @@ async def test_price_block_manual_tariff_date_is_never_missing(
     rules = (await download(hass, setup_integration))["tariff_rules"]
 
     assert rules["rules_from_set"] is True
-    assert rules["missing"] is False
 
 
 async def test_price_block_reports_tariff_rules(
@@ -325,9 +324,7 @@ async def test_price_block_reports_tariff_rules(
     price = await download(hass, setup_integration)
 
     rules = price["tariff_rules"]
-    assert set(rules) == {"rules_from_set", "missing", "warn_from"}
-    assert rules["warn_from"] == "2026-12-01"
-    assert isinstance(rules["missing"], bool)
+    assert set(rules) == {"rules_from_set"}
     assert rules["rules_from_set"] is False
     reg = price["tariff_registry"]
     assert set(reg) == {
