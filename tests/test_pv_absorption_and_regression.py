@@ -424,6 +424,7 @@ async def test_the_entity_set_is_unchanged(
     assert ours == [
         "select.alpha_ems_control_mode",
         "sensor.alpha_ems_active_strategy",
+        "sensor.alpha_ems_actual_load_so_far",  # #1018
         "sensor.alpha_ems_battery_owner",
         "sensor.alpha_ems_battery_power",  # #553
         "sensor.alpha_ems_battery_return",
@@ -441,13 +442,18 @@ async def test_the_entity_set_is_unchanged(
         "sensor.alpha_ems_ev_decision_reason",  # #1007
         "sensor.alpha_ems_ev_expected_soc_at_departure",  # #1007
         "sensor.alpha_ems_expected_base_load",  # #1017
+        "sensor.alpha_ems_expected_energy_cost",  # #1018
         "sensor.alpha_ems_expected_house_load_today",
         "sensor.alpha_ems_expected_house_load_tomorrow",
+        "sensor.alpha_ems_expected_net_export",  # #1018
+        "sensor.alpha_ems_expected_net_import",  # #1018
         "sensor.alpha_ems_expected_pv",  # #1017
+        "sensor.alpha_ems_expected_remaining_load",  # #1018
         "sensor.alpha_ems_export_price",  # #551
         "sensor.alpha_ems_fallback_reason",
         "sensor.alpha_ems_forecast_error_7_days",
         "sensor.alpha_ems_forecast_error_yesterday",
+        "sensor.alpha_ems_forecast_reliability",  # #1018
         "sensor.alpha_ems_grid_power",  # #553
         "sensor.alpha_ems_house_load_power",  # #553
         "sensor.alpha_ems_import_price",  # #551

@@ -359,14 +359,15 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
     # sensors (#910; named in ``TREND_ENTITIES``, outside the phase tables),
     # 43 -> 46 with the three EV dashboard sensors (#1007), 46 -> 47 with the
     # EV charge-now switch (#1009), 47 -> 49 with the two always-on expectation
-    # sensors (#1017; ``EXPECTATION_ENTITIES``).
+    # sensors (#1017), 49 -> 55 with six more (#1018; both in
+    # ``EXPECTATION_ENTITIES``).
     assert len(created) == (
         len(CONTRACT)
         + len(INSIGHT_ENTITIES)
         + len(TREND_ENTITIES)
         + len(EXPECTATION_ENTITIES)
     )
-    assert len(created) == 49
+    assert len(created) == 55
 
 
 def test_trend_sensors_registry_metadata(hass: HomeAssistant) -> None:

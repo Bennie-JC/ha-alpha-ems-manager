@@ -651,6 +651,24 @@
       }
     },
     "sensor": {
+      "actual_load_so_far": {
+        "name": "Werkelijk verbruik tot nu toe"
+      },
+      "expected_remaining_load": {
+        "name": "Verwacht resterend verbruik"
+      },
+      "expected_net_import": {
+        "name": "Verwachte netto import"
+      },
+      "expected_net_export": {
+        "name": "Verwachte netto export"
+      },
+      "expected_energy_cost": {
+        "name": "Verwachte energiekosten"
+      },
+      "forecast_reliability": {
+        "name": "Betrouwbaarheid verwachting"
+      },
       "expected_base_load": {
         "name": "Verwachte basislast"
       },

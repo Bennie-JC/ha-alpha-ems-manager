@@ -2,9 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **46 sensors, one binary sensor, one select and one switch** — 49 in total, plus up to three optional expectation sensors.
+**In one sentence:** Alpha EMS creates **52 sensors, one binary sensor, one select and one switch** — 55 in total, plus up to three optional expectation sensors.
 
-<!-- entity-count: 49 -->
+<!-- entity-count: 55 -->
 
 ## Why this matters
 
@@ -407,6 +407,31 @@ The PV energy the plan expects to use.
 `sensor.alpha_ems_expected_ev_need` — kWh
 
 Only created when airco/heat pump planning, boiler planning or an EV charger is set up.
+
+`sensor.alpha_ems_actual_load_so_far` — kWh
+
+The consumption measured so far today.
+
+`sensor.alpha_ems_expected_remaining_load` — kWh
+
+What the plan still expects from now to midnight; never negative.
+`sensor.alpha_ems_expected_house_load_today` equals `actual_load_so_far` plus
+`expected_remaining_load`.
+
+`sensor.alpha_ems_expected_net_import` and `sensor.alpha_ems_expected_net_export` — kWh
+
+The plan's net import or net export for the rest of today (never negative). Without PV they
+are unknown: no import or export is claimed.
+
+`sensor.alpha_ems_expected_energy_cost` — EUR
+
+The plan's expected cost for the rest of today (import times price minus export times
+price). Unknown without prices.
+
+`sensor.alpha_ems_forecast_reliability` — %
+
+100 minus the absolute 7-day bias (%) of the active load forecaster, from
+`forecast_error_trend_load`. Unknown with too little data.
 
 ### Plan sensors and plan_source
 

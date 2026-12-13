@@ -651,6 +651,24 @@
       }
     },
     "sensor": {
+      "actual_load_so_far": {
+        "name": "Actual load so far"
+      },
+      "expected_remaining_load": {
+        "name": "Expected remaining load"
+      },
+      "expected_net_import": {
+        "name": "Expected net import"
+      },
+      "expected_net_export": {
+        "name": "Expected net export"
+      },
+      "expected_energy_cost": {
+        "name": "Expected energy cost"
+      },
+      "forecast_reliability": {
+        "name": "Forecast reliability"
+      },
       "expected_base_load": {
         "name": "Expected base load"
       },

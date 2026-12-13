@@ -12,6 +12,12 @@ EXPECTATION_ENTITIES = frozenset(
     {
         "sensor.alpha_ems_expected_base_load",
         "sensor.alpha_ems_expected_pv",
+        "sensor.alpha_ems_actual_load_so_far",
+        "sensor.alpha_ems_expected_energy_cost",
+        "sensor.alpha_ems_expected_net_export",
+        "sensor.alpha_ems_expected_net_import",
+        "sensor.alpha_ems_expected_remaining_load",
+        "sensor.alpha_ems_forecast_reliability",
     }
 )
 EXPECTATION_OPTIONAL_ENTITIES = frozenset(

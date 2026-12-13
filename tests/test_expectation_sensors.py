@@ -174,7 +174,13 @@ def test_optional_sensors_follow_the_equipment(options, ev, expected) -> None:
             options, _coordinator(None, ev)
         )
     }
-    always = {d.key for d in sensor_module.EXPECTATION_SENSORS}
+    always = {
+        d.key
+        for d in (
+            *sensor_module.EXPECTATION_SENSORS,
+            *sensor_module.EXPECTATION_TOTAL_SENSORS,
+        )
+    }
     assert found == always | expected
 
 
@@ -188,3 +194,205 @@ async def test_a_bare_installation_registers_only_the_always_on_pair(
     }
     assert registered >= EXPECTATION_ENTITIES
     assert not registered & EXPECTATION_OPTIONAL_ENTITIES
+
+
+# --- totals, import/export, cost and reliability (#1018) -------------------------
+
+TOTAL_KEYS = (
+    "actual_load_so_far",
+    "expected_remaining_load",
+    "expected_net_import",
+    "expected_net_export",
+    "expected_energy_cost",
+    "forecast_reliability",
+)
+TOTAL_BY_KEY = {d.key: d for d in sensor_module.EXPECTATION_TOTAL_SENSORS}
+
+
+def _total(coordinator, key: str):
+    return TOTAL_BY_KEY[key].value_fn(coordinator)
+
+
+def _with_pv(coordinator, has_pv: bool = True, trend=None):
+    coordinator.config = SimpleNamespace(has_pv=has_pv)
+    coordinator.forecast_error_trend = trend
+    return coordinator
+
+
+def _view_with_flows(import_kwh: float, export_kwh: float, pv: float = 0.0):
+    steps = tuple(
+        StepPlan(i, import_kwh, export_kwh, 0, 0, 0.2, 0, 0, 0, pv) for i in range(N)
+    )
+    plan = PlanResult(
+        "optimal",
+        0.0,
+        ObjectiveBreakdown(0, 0, 0, 0, 0, 0),
+        steps,
+        0.0,
+        0.0,
+        0.0,
+        loads={},
+    )
+    problem = SimpleNamespace(
+        step_h=0.25,
+        import_price=[0.3] * N,
+        export_price=[0.05] * N,
+        load_kwh=[0.1] * N,
+        pv_kwh=[0.0] * N,
+        soc0_kwh=1.0,
+    )
+    return build_plan_view(plan, problem, NOW, TZ)
+
+
+def test_the_total_sensors_are_the_six_expected_keys() -> None:
+    assert tuple(TOTAL_BY_KEY) == TOTAL_KEYS
+    assert {f"sensor.alpha_ems_{k}" for k in TOTAL_KEYS} <= EXPECTATION_ENTITIES
+
+
+def test_remaining_and_actual_equal_their_sources() -> None:
+    view = _view(FULL_LOADS)
+    coordinator = _with_pv(_coordinator(view))
+    assert _total(coordinator, "expected_remaining_load") == pytest.approx(
+        view.expectation.today.total_kwh, abs=0.005
+    )
+    assert _total(coordinator, "actual_load_so_far") == ACTUAL_SO_FAR
+
+
+def test_today_total_is_actual_plus_remaining() -> None:
+    view = _view(FULL_LOADS)
+    coordinator = _with_pv(_coordinator(view))
+    assert sensor_module._today_value(coordinator) == pytest.approx(
+        _total(coordinator, "actual_load_so_far")
+        + _total(coordinator, "expected_remaining_load"),
+        abs=0.01,
+    )
+    # The expectation's own ``remaining_kwh`` would subtract the actual twice.
+    assert _total(coordinator, "expected_remaining_load") == pytest.approx(
+        view.expectation.today.total_kwh, abs=0.005
+    )
+
+
+@pytest.mark.parametrize("actual", [None, -3.0, 0.0, 7.25])
+def test_invariant_holds_for_odd_actuals(actual) -> None:
+    coordinator = _with_pv(_coordinator(_view(FULL_LOADS)))
+    coordinator.today_forecast = SimpleNamespace(actual_so_far_kwh=actual)
+    assert _total(coordinator, "actual_load_so_far") >= 0.0
+    assert sensor_module._today_value(coordinator) == pytest.approx(
+        _total(coordinator, "actual_load_so_far")
+        + _total(coordinator, "expected_remaining_load"),
+        abs=0.01,
+    )
+
+
+def test_remaining_is_never_negative() -> None:
+    view = _view(FULL_LOADS)
+    negative = SimpleNamespace(
+        today=SimpleNamespace(total_kwh=-0.4),
+        tomorrow=None,
+    )
+    coordinator = _with_pv(
+        SimpleNamespace(
+            lp_plan_view=lambda: SimpleNamespace(expectation=negative),
+            today_forecast=None,
+            data={},
+        )
+    )
+    assert view is not None
+    assert _total(coordinator, "expected_remaining_load") == 0.0
+    assert _total(coordinator, "actual_load_so_far") == 0.0
+
+
+def test_net_import_export_cost_equal_the_expectation_fields() -> None:
+    importing = _view_with_flows(0.4, 0.1, pv=0.2)
+    day = importing.expectation.today
+    coordinator = _with_pv(_coordinator(importing))
+    assert day.net_import_kwh > 0
+    assert _total(coordinator, "expected_net_import") == pytest.approx(
+        day.net_import_kwh, abs=0.005
+    )
+    assert _total(coordinator, "expected_net_export") == 0.0
+    assert _total(coordinator, "expected_energy_cost") == pytest.approx(
+        day.cost_eur, abs=0.005
+    )
+    exporting = _view_with_flows(0.0, 0.5, pv=0.5)
+    day = exporting.expectation.today
+    coordinator = _with_pv(_coordinator(exporting))
+    assert day.net_import_kwh < 0
+    assert _total(coordinator, "expected_net_import") == 0.0
+    assert _total(coordinator, "expected_net_export") == pytest.approx(
+        -day.net_import_kwh, abs=0.005
+    )
+    assert _total(coordinator, "expected_energy_cost") == pytest.approx(
+        day.cost_eur, abs=0.005
+    )
+
+
+def test_without_pv_no_import_or_export_is_claimed() -> None:
+    view = _view_with_flows(0.4, 0.1)
+    for has_pv in (False, None):
+        coordinator = _with_pv(_coordinator(view), has_pv=has_pv)
+        assert _total(coordinator, "expected_net_import") is None
+        assert _total(coordinator, "expected_net_export") is None
+    bare = _coordinator(view)  # no config at all
+    assert _total(bare, "expected_net_import") is None
+    assert _total(bare, "expected_net_export") is None
+    assert _total(_with_pv(_coordinator(view)), "expected_net_import") is not None
+
+
+def test_total_sensors_are_unknown_without_a_plan() -> None:
+    coordinator = _with_pv(_coordinator(None))
+    for key in TOTAL_KEYS:
+        if key != "forecast_reliability":
+            assert _total(coordinator, key) is None
+
+
+class _Trend:
+    def __init__(self, summary):
+        self._summary = summary
+
+    def summary(self, now):
+        return self._summary
+
+
+def _trend(bias):
+    window = None if bias is False else {"mae": 0.2, "bias_pct": bias, "n": 5}
+    return _Trend(
+        {
+            "active": {"load": "load_champion"},
+            "quantities": {"load": {"load_champion": {"7d": window}}},
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("bias", "expected"),
+    [
+        (-12.5, 87.5),
+        (4.0, 96.0),
+        (0.0, 100.0),
+        (250.0, 0.0),
+        (None, None),
+        (False, None),
+    ],
+)
+def test_reliability_derives_from_the_error_trend(bias, expected) -> None:
+    coordinator = _with_pv(_coordinator(None), trend=_trend(bias))
+    assert _total(coordinator, "forecast_reliability") == expected
+
+
+def test_reliability_is_unknown_without_a_trend_or_with_a_broken_one() -> None:
+    assert _total(_with_pv(_coordinator(None)), "forecast_reliability") is None
+
+    class Broken:
+        def summary(self, now):
+            raise RuntimeError
+
+    coordinator = _with_pv(_coordinator(None), trend=Broken())
+    assert _total(coordinator, "forecast_reliability") is None
+
+
+def test_total_sensors_are_registered_on_a_bare_installation_set() -> None:
+    found = {
+        d.key for d in sensor_module._expectation_descriptions({}, _coordinator(None))
+    }
+    assert set(TOTAL_KEYS) <= found
