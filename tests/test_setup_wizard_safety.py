@@ -129,6 +129,8 @@ async def test_form_error_keeps_user_on_step_and_stores_nothing(hass) -> None:
 async def test_confirmed_values_create_entry_with_flat_keys(hass) -> None:
     result = await _to_safety(hass)
     result = await hass.config_entries.flow.async_configure(result["flow_id"], GOOD)
+    while result["step_id"] in ("supplier", "preferences"):
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["step_id"] == "summary"
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -144,4 +146,6 @@ async def test_missing_step_does_not_ask_confirmed_safety_items(hass) -> None:
     assert _suggested(result, CONF_BATTERY_CAPACITY_KWH) is None
     result = await hass.config_entries.flow.async_configure(result["flow_id"], GOOD)
     # Capacity was entered in the safety step, so missing has nothing left.
+    while result["step_id"] in ("supplier", "preferences"):
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["step_id"] == "summary"
