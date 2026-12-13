@@ -758,7 +758,8 @@
         "price_calculation_failed": "De all-in prijs kon niet worden berekend uit de tariefopties.",
         "no_supplier": "Er is geen leverancier ingesteld, dus er is geen leveranciersprijs. Kies een leverancier in de opties voor leverancier en prijzen.",
         "own_price_source_off": "De eigen prijsbron staat uit, dus er zijn geen prijzen om te tonen.",
-        "supplier_unresolved": "De ingestelde leverancier en het contract kunnen niet worden omgezet naar een prijsprofiel. Controleer de leverancier in de opties voor leverancier en prijzen."
+        "supplier_unresolved": "De ingestelde leverancier en het contract kunnen niet worden omgezet naar een prijsprofiel. Controleer de leverancier in de opties voor leverancier en prijzen.",
+        "supplier_unconfirmed": "Het leveranciersprofiel is nog niet bevestigd, dus er is geen prijsprofiel om te gebruiken. Bevestig de leveranciersvoorwaarden op de economiepagina van de opties."
       }
     }
   },
@@ -1180,6 +1181,10 @@
     "supplier_profile": {
       "title": "Leveranciersprofiel moet worden bevestigd",
       "description": "Het tariefprofiel van {supplier} is gewijzigd of heeft een onbevestigde component ({reasons}). De prijzen blijven het laatst bevestigde profiel gebruiken. Open de opties van de integratie, ga naar de pagina economie en bevestig de leveranciersvoorwaarden om het nieuwe profiel toe te passen."
+    },
+    "supplier_profile_unconfirmed": {
+      "title": "Leveranciersprofiel moet worden bevestigd",
+      "description": "Het tariefprofiel van {supplier} is nog niet bevestigd ({reasons}) en er is geen eerder bevestigde versie, dus de import- en exportprijssensoren blijven onbekend (reden: supplier_unconfirmed) en handelen is geblokkeerd. Open de opties van de integratie, ga naar de pagina economie en bevestig de leveranciersvoorwaarden. Deze melding verdwijnt zodra het profiel is bevestigd."
     },
     "tariff_registry_invalid": {
       "title": "Leveranciersregister is niet het bedoelde register",

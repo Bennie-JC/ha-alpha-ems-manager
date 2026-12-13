@@ -46,6 +46,7 @@ from custom_components.alpha_ems_manager.const import (
 from custom_components.alpha_ems_manager.ems.outage.store import OUTAGE_STORAGE_KEY
 from custom_components.alpha_ems_manager.ems_runtime import registry_notice
 from custom_components.alpha_ems_manager.sensor_provider import (
+    REASON_SUPPLIER_UNCONFIRMED,
     REASON_SUPPLIER_UNRESOLVED,
     price_unavailable_reason,
 )
@@ -220,7 +221,8 @@ async def test_unconfirmed_supplier_is_explained_after_upgrade(
     """A supplier without ``confirmed_profile_version`` is never silently unknown.
 
     After the upgrade the entry must either resolve to a working profile or the
-    user must get the ``supplier_unresolved`` reason and a repair notice.
+    user must get the ``supplier_unconfirmed`` (or ``supplier_unresolved``) reason
+    and exactly one repair notice.
     """
     entry = _entry(hass, options={**fx.OPTIONS, **fx.SUPPLIER_OPTIONS})
     assert await async_migrate_entry(hass, entry) is True
@@ -241,14 +243,21 @@ async def test_unconfirmed_supplier_is_explained_after_upgrade(
         reason = price_unavailable_reason(coordinator)
         registry_notice.sync_price_supplier_issue(coordinator)
     working = resolution is not None and resolution.profile is not None
-    issue = ir.async_get(hass).async_get_issue(
+    registry_notice.sync_registry_issue(coordinator)
+    registry = ir.async_get(hass)
+    price_issue = registry.async_get_issue(
         DOMAIN, f"price_supplier_unresolved_{entry.entry_id}"
     )
+    profile_issue = registry.async_get_issue(DOMAIN, registry_notice.ISSUE_ID)
     if working:
-        assert reason != REASON_SUPPLIER_UNRESOLVED
+        assert reason not in (REASON_SUPPLIER_UNRESOLVED, REASON_SUPPLIER_UNCONFIRMED)
+    elif resolution is not None and resolution.needs_confirmation:
+        assert reason == REASON_SUPPLIER_UNCONFIRMED
+        assert profile_issue is not None
+        assert price_issue is None  # one repair for one cause
     else:
         assert reason == REASON_SUPPLIER_UNRESOLVED
-        assert issue is not None
+        assert price_issue is not None
 
 
 class _Now:

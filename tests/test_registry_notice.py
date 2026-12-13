@@ -680,3 +680,54 @@ def test_fraction_floor_reaches_the_live_export_price(at):
     pre = datetime(2026, 12, 1, 12, tzinfo=ZoneInfo("UTC"))
     imp, exp = prices_for_quarters([0.20], [pre], opts, tz)
     assert exp == imp
+
+
+# --- #1298: unconfirmed supplier profile -----------------------------------------
+
+
+def test_unconfirmed_profile_reason_and_exactly_one_repair(at, spies):
+    from custom_components.alpha_ems_manager.sensor_provider import (
+        REASON_SUPPLIER_UNCONFIRMED,
+        price_unavailable_reason,
+    )
+
+    create, _ = spies
+    at(date(2027, 7, 1), _registry(v2=True))
+    coord = _price_coord(_cfg(user_terms={}))
+    assert resolve_supplier(coord.config).profile is None
+    assert price_unavailable_reason(coord) == REASON_SUPPLIER_UNCONFIRMED
+    sync_registry_issue(coord)
+    registry_notice.sync_price_supplier_issue(coord)
+    registry_notice.sync_price_supplier_issue(coord)
+    sync_registry_issue(coord)
+    assert create.call_count == 1
+    assert create.call_args.args[2] == ISSUE_ID
+    assert create.call_args.kwargs["translation_key"] == "supplier_profile_unconfirmed"
+
+
+def test_unconfirmed_repair_switches_text_when_a_confirmed_version_exists(at, spies):
+    create, _ = spies
+    at(date(2027, 7, 1), _registry(v2=True))
+    coord = _price_coord(_cfg(user_terms={}))
+    sync_registry_issue(coord)
+    coord.config = _cfg()  # version 1 confirmed, version 2 pending
+    sync_registry_issue(coord)
+    keys = [c.kwargs["translation_key"] for c in create.call_args_list]
+    assert keys == ["supplier_profile_unconfirmed", "supplier_profile"]
+
+
+def test_unresolvable_contract_stays_unresolved_with_its_own_repair(at, spies):
+    from custom_components.alpha_ems_manager.sensor_provider import (
+        REASON_SUPPLIER_UNRESOLVED,
+        price_unavailable_reason,
+    )
+
+    create, _ = spies
+    at(date(2027, 2, 1), _registry())
+    coord = _price_coord(_cfg(contract_id="no-such-contract"))
+    assert price_unavailable_reason(coord) == REASON_SUPPLIER_UNRESOLVED
+    sync_registry_issue(coord)
+    registry_notice.sync_price_supplier_issue(coord)
+    assert [c.kwargs["translation_key"] for c in create.call_args_list] == [
+        "price_supplier_unresolved"
+    ]
