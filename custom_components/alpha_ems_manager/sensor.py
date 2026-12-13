@@ -163,6 +163,8 @@ from .const import (
     SENSOR_EXPECTED_BOILER,
     SENSOR_EXPECTED_ENERGY_COST,
     SENSOR_EXPECTED_EV,
+    SENSOR_EXPECTED_EV_TODAY,
+    SENSOR_EXPECTED_EV_TOMORROW,
     SENSOR_EXPECTED_HEATING_COOLING,
     SENSOR_EXPECTED_LOAD_TODAY,
     SENSOR_EXPECTED_LOAD_TOMORROW,
@@ -198,6 +200,7 @@ from .const import (
     SYSTEM_STATUS_OPTIONS,
 )
 from .coordinator import AlphaEmsCoordinator, grid_purchase_blocks
+from .ems.ev.expectation import expected_ev_kwh
 from .ems.ev.plan_view import DECISION_REASONS as EV_DECISION_REASONS
 from .ems.ev.plan_view import REASON_DISABLED
 from .ems.execution.translate import (
@@ -3446,6 +3449,76 @@ EXPECTATION_EV_SENSOR = _expectation_sensor(
 )
 
 
+def _ev_expectation(coordinator: AlphaEmsCoordinator, day_offset: int) -> Any:
+    """EV expectation of today (0) or tomorrow (1) from the P-702 function.
+
+    Read only: the plan series of the runner and the EV history of the store.
+    """
+    now = dt_util.now()
+    today = now.date()
+    plan = getattr(getattr(coordinator, "ems_shadow", None), "_ev_plan", None)
+    days = getattr(getattr(coordinator, "store", None), "days", None)
+    history: dict[Any, float] = {}
+    try:
+        for day, record in (days or {}).items():
+            history[day] = record.ev_total_kwh
+    except Exception:
+        history = {}
+    return expected_ev_kwh(
+        day=today + timedelta(days=day_offset),
+        today=today,
+        tz=now.tzinfo or dt_util.DEFAULT_TIME_ZONE,
+        plan_start=None if plan is None else plan[0],
+        plan_kw=None if plan is None else plan[1],
+        history=history,
+    )
+
+
+def _ev_expected_value(day_offset: int) -> Callable[[AlphaEmsCoordinator], float]:
+    def value(coordinator: AlphaEmsCoordinator) -> float:
+        return _round(_ev_expectation(coordinator, day_offset).kwh) or 0.0
+
+    return value
+
+
+def _ev_expected_attributes(
+    day_offset: int,
+) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
+    def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+        result = _ev_expectation(coordinator, day_offset)
+        return {
+            "source": result.source,
+            "reliability_percent": result.reliability_percent,
+            "reason": result.reason,
+        }
+
+    return attributes
+
+
+def _ev_expected_sensor(
+    key: str, name: str, day_offset: int
+) -> AlphaEmsSensorDescription:
+    return AlphaEmsSensorDescription(
+        key=key,
+        name=name,
+        icon="mdi:ev-station",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        value_fn=_ev_expected_value(day_offset),
+        attributes_fn=_ev_expected_attributes(day_offset),
+        unrecorded=True,
+    )
+
+
+#: Registered only with an EV, next to ``EXPECTATION_EV_SENSOR``.
+EXPECTATION_EV_DAY_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
+    _ev_expected_sensor(SENSOR_EXPECTED_EV_TODAY, "Expected EV charging today", 0),
+    _ev_expected_sensor(
+        SENSOR_EXPECTED_EV_TOMORROW, "Expected EV charging tomorrow", 1
+    ),
+)
+
+
 def _expectation_descriptions(
     options: dict[str, Any], coordinator: AlphaEmsCoordinator
 ) -> tuple[AlphaEmsSensorDescription, ...]:
@@ -3458,7 +3531,7 @@ def _expectation_descriptions(
     if getattr(coordinator, "ev_configured", False) or options.get(
         CONF_EV_CHARGER_ENTITY
     ):
-        found += (EXPECTATION_EV_SENSOR,)
+        found += (EXPECTATION_EV_SENSOR, *EXPECTATION_EV_DAY_SENSORS)
     return found
 
 

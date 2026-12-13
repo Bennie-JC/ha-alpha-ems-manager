@@ -28,6 +28,8 @@ EXPECTATION_OPTIONAL_ENTITIES = frozenset(
         "sensor.alpha_ems_expected_heating_cooling",
         "sensor.alpha_ems_expected_boiler",
         "sensor.alpha_ems_expected_ev_need",
+        "sensor.alpha_ems_expected_ev_charging_today",
+        "sensor.alpha_ems_expected_ev_charging_tomorrow",
     }
 )
 
