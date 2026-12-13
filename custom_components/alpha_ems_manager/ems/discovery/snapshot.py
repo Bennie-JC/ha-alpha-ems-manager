@@ -31,6 +31,7 @@ class EntitySnap:
     device_class: str | None = None
     unit: str | None = None
     original_name: str | None = None
+    state_class: str | None = None
     disabled: bool = False
     domain: str = ""
     original_device_class: str | None = None

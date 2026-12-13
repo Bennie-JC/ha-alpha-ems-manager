@@ -7,9 +7,11 @@ consume the `InstallationProfile`. `PROFILE_SCHEMA_VERSION` is `1`.
 ## Input snapshot
 
 `RegistrySnapshot` holds tuples of frozen `ConfigEntrySnap` (entry_id, domain,
-title), `DeviceSnap` (device_id, name, manufacturer, model, config_entry_ids),
-`EntitySnap` (entity_id, platform, device_id, device_class, unit,
-original_name, disabled) and `StateSnap` (entity_id, state, attributes).
+title), `DeviceSnap` (device_id, name, manufacturer, model, config_entry_ids,
+sw_version, via_device_id), `EntitySnap` (entity_id, platform, device_id,
+device_class, unit, original_name, state_class, disabled, domain,
+original_device_class, entity_category, translation_key, hidden, capabilities)
+and `StateSnap` (entity_id, state, attributes).
 
 ## Discovered values
 
