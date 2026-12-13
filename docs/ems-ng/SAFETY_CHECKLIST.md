@@ -109,7 +109,10 @@ only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`,
   behind a validation gate (`ems/outage/validation_gate.py`): it can only be on when
   a shadow export exists and the owner approved the private simulation in the
   options form (`OutageApprovalStore`). No code or service sets that approval; a
-  stored True with a closed gate is treated as off at runtime.
+  stored True with a closed gate is treated as off at runtime. Even with the gate
+  open, the LP is not suspended during a confirmed outage while
+  `OUTAGE_EXECUTOR_WIRED` (`ems/outage/const.py`, shipped False) is False, because
+  no runtime code executes the outage plan yet; the executor wiring change flips it.
 - The extended AlphaESS dispatch features (mode 1, PV switch, curtail) are behind
   a gate in `alphaess_adapter.py::extended_dispatch_gate`: the release constant
   `ALPHAESS_EXTENDED_DISPATCH_AVAILABLE` (shipped false), the option

@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 import pytest
 
+from custom_components.alpha_ems_manager.ems.outage import const as outage_const
 from custom_components.alpha_ems_manager.ems.outage.actuators import (
     ActionResult,
     ApprovedAction,
@@ -169,6 +170,12 @@ async def lp_cycle(world: World, now: datetime) -> tuple[dict, ...]:
         world.log.entries.append(("lp", BATTERY, target["plan_id"]))
         world.plan_ids.append(target["plan_id"])
     return targets
+
+
+@pytest.fixture(autouse=True)
+def _executor_wired(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Suspension assertions assume an outage executor is wired."""
+    monkeypatch.setattr(outage_const, "OUTAGE_EXECUTOR_WIRED", True)
 
 
 def outage_manager_cycle(world: World) -> None:

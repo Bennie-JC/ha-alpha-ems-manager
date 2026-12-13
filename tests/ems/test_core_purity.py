@@ -28,6 +28,7 @@ PURE_SUBPACKAGES = (
     "outage",
     "ev",
     "energy",
+    "health",
 )
 SUBPACKAGES = (
     "tariffs",
@@ -41,6 +42,7 @@ SUBPACKAGES = (
     "outage",
     "ev",
     "energy",
+    "health",
 )
 
 
