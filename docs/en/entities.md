@@ -2,9 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **50 sensors, one binary sensor, one select and one switch** — 53 in total, plus up to three optional expectation sensors.
+**In one sentence:** Alpha EMS creates **48 sensors, one binary sensor, one select and one switch** — 51 in total, plus up to three optional expectation sensors and the COP forecast error trend sensor (airco planning only).
 
-<!-- entity-count: 53 -->
+<!-- entity-count: 51 -->
 
 ## Why this matters
 
@@ -511,7 +511,6 @@ latest insight snapshot and are `unknown` until one exists; an unknown value is 
 | Net return today | `sensor.alpha_ems_net_return_today` | EUR | total, resets at local midnight |
 | Net return this month | `sensor.alpha_ems_net_return_this_month` | EUR | total, resets on the first of the month at local midnight |
 | Start advice | `sensor.alpha_ems_start_advice` | timestamp | the advised start of a flexible load; attributes `end`, `cost_eur`, `saving_eur`; unavailable without advice |
-| Throughput today | `sensor.alpha_ems_throughput_today` | kWh | **deprecated**, see [Battery Throughput](#battery-throughput) |
 | Equivalent cycles today | `sensor.alpha_ems_equivalent_cycles_today` | cycles | throughput divided by usable capacity; a proxy, not a battery-health measure |
 | Forecast error trend (load, PV, COP) | `sensor.alpha_ems_load_forecast_error_trend`, `sensor.alpha_ems_pv_forecast_error_trend`, `sensor.alpha_ems_cop_forecast_error_trend` | kWh | 7-day MAE of the active forecaster; attributes hold 24 h / 7 d / 30 d MAE and bias, the weekly trend (max 12 weeks) and sample counts; unknown with too little data |
 
@@ -628,7 +627,7 @@ get a repair notice and a `deprecated_use` attribute, and are removed in a later
 |---|---|---|
 | `sensor.alpha_ems_learning_days` | `sensor.alpha_ems_load_forecast_error_trend` | Same `unique_id`: history is kept until removal |
 | `sensor.alpha_ems_forecast_error_yesterday` | `sensor.alpha_ems_forecast_reliability` | Same `unique_id`: history is kept until removal |
-| `sensor.alpha_ems_throughput_today` (ng_throughput_today) | `sensor.alpha_ems_battery_throughput` (not an energy sensor) | Same `unique_id`: history is kept until removal. The old sensor must not be used as an energy source |
+| `sensor.alpha_ems_throughput_today` (ng_throughput_today, retired) | `sensor.alpha_ems_battery_throughput` (not an energy sensor) | **Removed.** The entity is no longer created and has no separate quantity: Battery Throughput is the same value. Its registry entry is removed at setup; the recorder history stays. A repair notice names the replacement while the entry exists |
 | `sensor.alpha_ems_learning_confidence` (retired) | `sensor.alpha_ems_load_forecast_error_trend` | **Removed.** The entity is no longer created. Its registry entry and history stay; a repair notice names the replacement while the entry exists |
 | `sensor.alpha_ems_forecast_error_7_days` (retired) | `sensor.alpha_ems_forecast_reliability` | **Removed.** The entity is no longer created. Its registry entry and history stay; a repair notice names the replacement while the entry exists |
 | Frank Quarter Prices price sensors | `sensor.alpha_ems_import_price` / `sensor.alpha_ems_export_price` | See [Migrating from Frank Quarter Prices](migration-frank-quarter-prices.md) |

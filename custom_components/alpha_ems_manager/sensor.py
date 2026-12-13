@@ -186,7 +186,6 @@ from .const import (
     SENSOR_NG_PLAN_NET_COST,
     SENSOR_NG_SOLVE_TIME,
     SENSOR_NG_START_ADVICE_TIME,
-    SENSOR_NG_THROUGHPUT_TODAY,
     SENSOR_SOLAR_POWER,
 )
 from .coordinator import AlphaEmsCoordinator, grid_purchase_blocks
@@ -2570,18 +2569,6 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         available_fn=_ng_start_advice_available,
     ),
     AlphaEmsSensorDescription(
-        key=SENSOR_NG_THROUGHPUT_TODAY,
-        name="Throughput today",
-        icon="mdi:battery-sync",
-        device_class=SensorDeviceClass.ENERGY,
-        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
-        state_class=SensorStateClass.TOTAL,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=_ng_throughput_today,
-        attributes_fn=_with_deprecated_use(SENSOR_NG_THROUGHPUT_TODAY, lambda _c: {}),
-        last_reset_fn=_ng_last_reset(False),
-    ),
-    AlphaEmsSensorDescription(
         key=SENSOR_NG_EQUIVALENT_CYCLES_TODAY,
         name="Equivalent cycles today",
         icon="mdi:battery-sync-outline",
@@ -2688,6 +2675,20 @@ FORECAST_ERROR_TREND_SENSORS: tuple[AlphaEmsSensorDescription, ...] = tuple(
     _trend_sensor(q, f"{label} forecast error trend")
     for q, label in zip(TREND_QUANTITIES, ("Load", "PV", "COP"), strict=True)
 )
+
+
+def _trend_descriptions(
+    options: dict[str, Any],
+) -> tuple[AlphaEmsSensorDescription, ...]:
+    """The trend sensors to register: COP only with airco planning enabled.
+
+    COP samples come only from the airco role, so without airco planning the
+    COP trend sensor would never have data. Load and PV always register.
+    """
+    airco = options.get(CONF_AIRCO_PLANNING_ENABLED, False) is True
+    return tuple(
+        d for d in FORECAST_ERROR_TREND_SENSORS if airco or not d.key.endswith("_cop")
+    )
 
 
 def _expectation_field(
@@ -3158,7 +3159,7 @@ async def async_setup_entry(
         )
         else SENSORS
     )
-    descriptions = descriptions + FORECAST_ERROR_TREND_SENSORS
+    descriptions = descriptions + _trend_descriptions(options)
     descriptions = descriptions + _expectation_descriptions(options, coordinator)
     if outage_detection_configured(options):
         descriptions = descriptions + OUTAGE_SENSORS

@@ -184,6 +184,7 @@ def run_contract_lp(
     load_energy: dict[str, float] = {}
     for lo in range(0, n, window_steps):
         hi = min(lo + window_steps, n)
+        # block_arbitrage stays False: historical comparison, never dispatched.
         problem = Problem(
             steps=hi - lo,
             step_h=step_h,

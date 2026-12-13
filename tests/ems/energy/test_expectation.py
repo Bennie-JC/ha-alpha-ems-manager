@@ -100,12 +100,13 @@ def test_remaining_never_negative_and_net_and_cost():
         import_price=[0.2] * 96,
         export_price=[0.1] * 96,
     )
-    assert e.remaining_kwh == pytest.approx(9.6 - 5.0)
+    assert e.actual_so_far_kwh == 5.0
+    assert e.remaining_kwh == pytest.approx(e.today.total_kwh)
     assert e.today.net_import_kwh == pytest.approx(96 * 0.2)
     assert e.today.pv_kwh == pytest.approx(9.6)
     assert e.today.cost_eur == pytest.approx(96 * (0.3 * 0.2 - 0.1 * 0.1))
     big = build_expectation(plan, [0.1] * 96, 50.0, start, TZ)
-    assert big.remaining_kwh == 0.0
+    assert big.remaining_kwh == pytest.approx(big.today.total_kwh)
     assert big.today.cost_eur is None
 
 

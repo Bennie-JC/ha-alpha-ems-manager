@@ -14,6 +14,7 @@ from homeassistant.const import CURRENCY_EURO, EntityCategory
 from homeassistant.util import dt as dt_util
 
 from custom_components.alpha_ems_manager.const import (
+    CONF_AIRCO_PLANNING_ENABLED,
     ECONOMIC_ACTION_OPTIONS,
     NG_ACTION_OPTIONS,
 )
@@ -80,8 +81,8 @@ def test_plan_horizon_attribute_follows_the_extended_option(extended, maximum) -
     assert sensor.extra_state_attributes["max_horizon_h"] == maximum
 
 
-def test_twelve_unique_sensors() -> None:
-    assert len(NG) == 12
+def test_eleven_unique_sensors() -> None:
+    assert len(NG) == 11
     ids = {_sensor(k, None).unique_id for k in NG}
     assert ids == {f"e1_{k}" for k in NG}
 
@@ -164,7 +165,7 @@ def test_action_options_are_the_four_actions_and_economic_is_untouched() -> None
 
 
 def test_existing_sensors_have_no_last_reset() -> None:
-    with_reset = ("ng_net_return", "ng_throughput_today", "ng_equivalent_cycles")
+    with_reset = ("ng_net_return", "ng_equivalent_cycles")
     for d in SENSORS:
         if not d.key.startswith(with_reset):
             assert d.last_reset_fn is None
@@ -284,7 +285,7 @@ def _wear_snapshot(throughput):
 def test_throughput_and_cycles_from_usable_capacity() -> None:
     snap = _wear_snapshot(20.0)
     plan = SimpleNamespace(usable_energy_kwh=5.0)
-    assert _sensor("ng_throughput_today", snap, plan).native_value == 20.0
+    assert _battery_throughput(snap, plan).native_value == 20.0
     cycles = _sensor("ng_equivalent_cycles_today", snap, plan)
     assert cycles.native_value == 2.0
     assert cycles.extra_state_attributes == {"usable_capacity_kwh": 5.0}
@@ -292,7 +293,7 @@ def test_throughput_and_cycles_from_usable_capacity() -> None:
 
 def test_cycles_unknown_without_plan_but_throughput_stays() -> None:
     snap = _wear_snapshot(20.0)
-    assert _sensor("ng_throughput_today", snap, None).native_value == 20.0
+    assert _battery_throughput(snap, None).native_value == 20.0
     assert _sensor("ng_equivalent_cycles_today", snap, None).native_value is None
     for usable in (None, 0.0, -1.0):
         plan = SimpleNamespace(usable_energy_kwh=usable)
@@ -301,10 +302,15 @@ def test_cycles_unknown_without_plan_but_throughput_stays() -> None:
 
 def test_wear_sensors_unavailable_without_throughput_or_snapshot() -> None:
     plan = SimpleNamespace(usable_energy_kwh=5.0)
-    for key in ("ng_throughput_today", "ng_equivalent_cycles_today"):
-        assert _sensor(key, None, plan).native_value is None
-        assert _sensor(key, _wear_snapshot(None), plan).native_value is None
-        assert _sensor(key, _snapshot(net_today=None), plan).native_value is None
+    for key in ("ng_equivalent_cycles_today", "battery_throughput"):
+        make = (
+            _battery_throughput
+            if key == "battery_throughput"
+            else lambda snap, plan, key=key: _sensor(key, snap, plan)
+        )
+        assert make(None, plan).native_value is None
+        assert make(_wear_snapshot(None), plan).native_value is None
+        assert make(_snapshot(net_today=None), plan).native_value is None
 
 
 @pytest.mark.parametrize(
@@ -336,7 +342,6 @@ def test_daily_financial_sensors_pin_total_units_and_reset(
     pinned = {
         "ng_net_return_today": (SensorStateClass.TOTAL, CURRENCY_EURO, day),
         "ng_net_return_month": (SensorStateClass.TOTAL, CURRENCY_EURO, month),
-        "ng_throughput_today": (SensorStateClass.TOTAL, "kWh", day),
         "ng_equivalent_cycles_today": (SensorStateClass.TOTAL, "cycles", day),
     }
     snap = _snapshot_at(now_utc, net_today=NetReturn(0, 0, 0, 0, 0, 1.0))
@@ -351,14 +356,12 @@ def test_daily_financial_sensors_pin_total_units_and_reset(
 def test_wear_sensors_rounding_category_and_class() -> None:
     plan = SimpleNamespace(usable_energy_kwh=3.0)
     snap = _wear_snapshot(1.23456)
-    assert _sensor("ng_throughput_today", snap, plan).native_value == 1.235
+    assert _battery_throughput(snap, plan).native_value == 1.235
     assert _sensor("ng_equivalent_cycles_today", snap, plan).native_value == 0.206
-    for key in ("ng_throughput_today", "ng_equivalent_cycles_today"):
-        assert NG[key].entity_category == EntityCategory.DIAGNOSTIC
-        assert NG[key].state_class == SensorStateClass.TOTAL
-        assert NG[key].last_reset_fn is not None
-    assert NG["ng_throughput_today"].device_class == SensorDeviceClass.ENERGY
-    assert NG["ng_throughput_today"].native_unit_of_measurement == "kWh"
+    key = "ng_equivalent_cycles_today"
+    assert NG[key].entity_category == EntityCategory.DIAGNOSTIC
+    assert NG[key].state_class == SensorStateClass.TOTAL
+    assert NG[key].last_reset_fn is not None
     assert NG["ng_equivalent_cycles_today"].native_unit_of_measurement == "cycles"
 
 
@@ -380,11 +383,10 @@ def test_battery_throughput_has_no_energy_class_and_no_state_class() -> None:
     assert desc.native_unit_of_measurement == "kWh"
 
 
-def test_battery_throughput_equals_the_old_sensor_and_carries_cycles() -> None:
+def test_battery_throughput_carries_cycles() -> None:
     snap = _wear_snapshot(20.0)
     plan = SimpleNamespace(usable_energy_kwh=5.0)
     new = _battery_throughput(snap, plan)
-    assert new.native_value == _sensor("ng_throughput_today", snap, plan).native_value
     assert new.native_value == 20.0
     assert new.extra_state_attributes == {
         "equivalent_cycles": 2.0,
@@ -393,16 +395,16 @@ def test_battery_throughput_equals_the_old_sensor_and_carries_cycles() -> None:
     assert _battery_throughput(None, None).native_value is None
 
 
-def test_old_throughput_sensor_keeps_its_unit_and_classes_and_is_deprecated() -> None:
-    old = NG["ng_throughput_today"]
-    assert old.device_class == "energy"
-    assert old.state_class == "total"
-    assert old.native_unit_of_measurement == "kWh"
-    snap = _wear_snapshot(20.0)
-    sensor = _sensor(
-        "ng_throughput_today", snap, SimpleNamespace(usable_energy_kwh=5.0)
+def test_duplicate_throughput_today_sensor_is_retired() -> None:
+    from custom_components.alpha_ems_manager.ems_runtime.deprecation_notices import (
+        RETIRED_SENSORS,
     )
-    assert sensor.extra_state_attributes == {"deprecated_use": "battery_throughput"}
+
+    assert "ng_throughput_today" in RETIRED_SENSORS
+    assert "ng_throughput_today" not in NG
+    assert [
+        d.key for d in SENSORS if d.value_fn.__name__ == "_ng_throughput_today"
+    ] == ["battery_throughput"]
 
 
 def test_net_return_sensors_expose_incomplete_minutes() -> None:
@@ -501,6 +503,23 @@ def test_trend_sensors_exist_for_load_pv_and_cop() -> None:
         "forecast_error_trend_pv",
         "forecast_error_trend_cop",
     ]
+
+
+@pytest.mark.parametrize(
+    ("options", "cop"),
+    [
+        ({}, False),
+        ({CONF_AIRCO_PLANNING_ENABLED: False}, False),
+        ({CONF_AIRCO_PLANNING_ENABLED: "yes"}, False),
+        ({CONF_AIRCO_PLANNING_ENABLED: True}, True),
+    ],
+)
+def test_cop_trend_sensor_registers_only_with_airco_planning(options, cop) -> None:
+    from custom_components.alpha_ems_manager.sensor import _trend_descriptions
+
+    keys = [d.key for d in _trend_descriptions(options)]
+    assert keys[:2] == ["forecast_error_trend_load", "forecast_error_trend_pv"]
+    assert ("forecast_error_trend_cop" in keys) is cop
 
 
 def test_trend_sensors_are_unknown_with_too_little_data() -> None:

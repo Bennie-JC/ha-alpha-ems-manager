@@ -50,6 +50,14 @@ def test_synthetic_snapshot_gives_inputs():
     assert len(p.import_price) == len(p.load_kwh) == len(p.pv_kwh) == p.steps
 
 
+def test_unconfirmed_tariffs_block_arbitrage_in_the_problem():
+    ok = b.build_problem_inputs(_snap())
+    assert ok.inputs is not None and ok.inputs.problem.block_arbitrage is False
+    snap = _snap(tariffs_confirmed=False, tariff_reasons=("no_tariff_options",))
+    r = b.build_problem_inputs(snap)
+    assert r.inputs is not None and r.inputs.problem.block_arbitrage is True
+
+
 def test_short_horizon_is_cut_to_available_data():
     r = b.build_problem_inputs(_snap(market_prices=(0.1,) * (40 + 100)))
     assert r.inputs is not None and r.inputs.problem.steps == 100
