@@ -12,6 +12,7 @@ from typing import Any
 from ..profile import InstallationProfile
 from ..snapshot import RegistrySnapshot
 from .battery_inverter import classify_battery_inverter
+from .ev_charger import classify_ev_charger
 from .grid_pv import classify_grid_pv
 
 Classifier = Callable[[RegistrySnapshot], dict[str, Any]]
@@ -20,6 +21,7 @@ Classifier = Callable[[RegistrySnapshot], dict[str, Any]]
 CLASSIFIERS: tuple[Classifier, ...] = (
     classify_grid_pv,
     classify_battery_inverter,
+    classify_ev_charger,
 )
 
 
