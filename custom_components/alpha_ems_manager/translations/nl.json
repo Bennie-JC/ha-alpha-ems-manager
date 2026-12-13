@@ -635,6 +635,11 @@
     }
   },
   "entity": {
+    "switch": {
+      "ev_charge_now": {
+        "name": "EV nu laden"
+      }
+    },
     "select": {
       "control_mode": {
         "name": "Regelmodus",

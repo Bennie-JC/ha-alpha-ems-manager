@@ -77,7 +77,7 @@ from .ems.emergency_reserve.runtime import (
 )
 from .ems.ev.capabilities import choose_control
 from .ems.ev.conflict import detect_conflict
-from .ems.ev.const import CONTROL_NONE, HEALTH_OK
+from .ems.ev.const import CONTROL_NONE, HEALTH_OK, REASON_ALREADY_AT_TARGET
 from .ems.ev.health import assess_reading
 from .ems.ev.outage_rule import REASON_OUTAGE, ev_allowed_by_outage
 from .ems.ev.plan_view import EvPlanView, build_view, decision_reason
@@ -2674,10 +2674,22 @@ class ShadowRunner:
                 if options.get("ev_planning_enabled")
                 else None
             )
+            if state is not None:
+                if state.connected is False:
+                    coordinator.ev_charge_now = False
+                state = replace(
+                    state, charge_now=bool(getattr(coordinator, "ev_charge_now", False))
+                )
             problem = inputs.problem
             ev = ev_spec_from_state(
                 options, state, now, steps=problem.steps, step_hours=problem.step_h
             )
+            if state is not None and (
+                ev.reason == REASON_ALREADY_AT_TARGET
+                or (ev.spec is not None and ev.spec.required_kwh <= 1e-6)
+            ):
+                # Target reached: nothing left to charge now.
+                coordinator.ev_charge_now = False
         except Exception:
             _LOGGER.debug("EV inputs failed", exc_info=True)
             self.ev_reason = "state_unknown"
