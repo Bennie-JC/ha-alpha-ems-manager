@@ -19,6 +19,14 @@ entity ids are printed; nothing about entities that are in the export but not
 in the dashboard ever reaches the report. The tool holds no data, performs no
 network access and never writes. Exit code 1 when anything is reported, 2 on
 unreadable input, 0 when clean.
+
+Optional explanations: ``--explain <file>`` takes a JSON object mapping an
+entity id to a reason category (optionally ``"category: free note"``). The
+allowed categories are ``REASON_CATEGORIES``; any other category makes the
+tool exit 2. Explained entries are listed with their reason. ``--strict``
+exits 1 while any dashboard entity is missing, malformed or invalid, or any
+unknown/unavailable entity has no explanation, and 0 otherwise. Without
+``--strict`` the exit code is unchanged.
 """
 
 from __future__ import annotations
@@ -41,6 +49,13 @@ WALKED_KEYS = (ENTITY_KEY, ENTITIES_KEY, CARDS_KEY)
 CONTAINER_KEYS = ("sections", "views", "badges", "card", "statistic")
 
 BAD_STATES = ("unavailable", "unknown")
+# Reason categories an explain file may use for unknown/unavailable entities.
+REASON_CATEGORIES = (
+    "disabled_by_default",
+    "optional_integration",
+    "not_yet_published",
+)
+EXPLAINABLE = BAD_STATES
 _ENTITY_ID_RE = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 
 
@@ -115,13 +130,59 @@ def check(dashboard: Any, export: dict[str, Any]) -> dict[str, list[str]]:
     return report
 
 
-def format_report(report: dict[str, list[str]], total: int) -> str:
+def load_explanations(path: Path) -> dict[str, str]:
+    """Read an explain file; raise ValueError on a bad shape or category."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("explain file must be a JSON object")
+    explanations: dict[str, str] = {}
+    for entity, reason in data.items():
+        if not isinstance(reason, str):
+            raise ValueError("explain reason must be a string")
+        if reason.split(":", 1)[0].strip() not in REASON_CATEGORIES:
+            raise ValueError("unknown reason category")
+        explanations[entity] = reason.strip()
+    return explanations
+
+
+def classify(
+    report: dict[str, list[str]], explanations: dict[str, str]
+) -> tuple[dict[str, dict[str, str]], dict[str, list[str]]]:
+    """Split reported entries into explained (with reason) and unexplained."""
+    explained: dict[str, dict[str, str]] = {}
+    unexplained: dict[str, list[str]] = {}
+    for problem, ids in report.items():
+        for entity in ids:
+            if entity in explanations:
+                explained.setdefault(problem, {})[entity] = explanations[entity]
+            else:
+                unexplained.setdefault(problem, []).append(entity)
+    return explained, unexplained
+
+
+def strict_failed(
+    report: dict[str, list[str]], unexplained: dict[str, list[str]]
+) -> bool:
+    """Strict fails on anything not explainable, or an unexplained unknown."""
+    if any(ids for problem, ids in report.items() if problem not in EXPLAINABLE):
+        return True
+    return any(unexplained.get(problem) for problem in EXPLAINABLE)
+
+
+def format_report(
+    report: dict[str, list[str]],
+    total: int,
+    explained: dict[str, dict[str, str]] | None = None,
+) -> str:
     failing = {e for ids in report.values() for e in ids}
     lines = [f"dashboard entities checked: {total}", f"failing: {len(failing)}"]
     for problem, ids in report.items():
         if ids:
             lines.append(f"{problem} ({len(ids)}):")
-            lines.extend(f"  {e}" for e in ids)
+            reasons = (explained or {}).get(problem, {})
+            lines.extend(
+                f"  {e} [{reasons[e]}]" if e in reasons else f"  {e}" for e in ids
+            )
     return "\n".join(lines)
 
 
@@ -129,17 +190,23 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--export", required=True, type=Path)
     parser.add_argument("--dashboard", required=True, type=Path)
+    parser.add_argument("--explain", type=Path, default=None)
+    parser.add_argument("--strict", action="store_true")
     args = parser.parse_args(argv)
     try:
         export = json.loads(args.export.read_text(encoding="utf-8"))
         dashboard = load_dashboard(args.dashboard)
         if not isinstance(export, dict):
             raise ValueError("export must be a JSON object")
+        explanations = load_explanations(args.explain) if args.explain else {}
     except Exception as err:
         print(f"cannot read input: {type(err).__name__}", file=sys.stderr)
         return 2
     report = check(dashboard, export)
-    print(format_report(report, len(collect_entities(dashboard))))
+    explained, unexplained = classify(report, explanations)
+    print(format_report(report, len(collect_entities(dashboard)), explained))
+    if args.strict:
+        return 1 if strict_failed(report, unexplained) else 0
     return 1 if any(report.values()) else 0
 
 
