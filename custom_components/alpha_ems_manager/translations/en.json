@@ -121,6 +121,7 @@
       "boiler_t_min_above_t_max": "The minimum boiler temperature cannot be higher than the maximum.",
       "invalid_postcode": "Enter exactly four digits (PC4), or leave it empty.",
       "invalid_emergency_targets": "Targets must be between 0 and 100 % and may not decrease from normal to winter, elevated, storm and announced interruption.",
+      "auto_control_gate_closed": "Automatic control needs a shadow export and your approval of the private simulation first. It stays off.",
       "invalid_outage_selection": "The selection could not be saved.",
       "invalid_outage_policy": "The priority or actions are not valid. P0 can never be switched off.",
       "invalid_outage_assumption": "Enter a value inside the allowed range. P90 may not be shorter than P50.",
@@ -446,12 +447,16 @@
         "data": {
           "outage_areas": "Areas",
           "outage_devices": "Devices",
-          "outage_entities": "Entities"
+          "outage_entities": "Entities",
+          "outage_automatic_control": "Automatic control",
+          "outage_private_simulation_approved": "Private simulation approved"
         },
         "data_description": {
           "outage_areas": "Areas whose devices may be considered. Selecting an area never selects its devices.",
           "outage_devices": "Devices that take part in outage management.",
-          "outage_entities": "Individual entities that take part in outage management."
+          "outage_entities": "Individual entities that take part in outage management.",
+          "outage_automatic_control": "Switching this on only works after a shadow export exists and you approved the private simulation. Off by default.",
+          "outage_private_simulation_approved": "Your consent that the shadow simulation was checked. Only you can set it; it is required before automatic control can be switched on."
         }
       },
       "outage_priorities": {

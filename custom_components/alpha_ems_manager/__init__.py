@@ -65,6 +65,7 @@ from .ems_store import (
     BoilerWriteStore,
     EmsLearnedStore,
     EvWriteStore,
+    OutageApprovalStore,
 )
 from .history_store import ForecastHistoryStore
 from .services import async_register_services, async_unregister_services
@@ -290,6 +291,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
 
     # The last written EV charger limit is restored (never written) so an off
     # intent can still clear a limit written before the restart.
+    # The owner's outage simulation approval (loaded only; just the options
+    # form saves it). It feeds the validation gate of automatic control.
+    coordinator.outage_approval = await OutageApprovalStore(
+        hass, entry.entry_id
+    ).async_load()
+
     ev_write_store = EvWriteStore(hass, entry.entry_id)
     coordinator.ev_write_store = ev_write_store
     coordinator.ems_shadow.ev_write.restore(
@@ -410,6 +417,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     await LearningStore(hass, entry.entry_id).async_remove()
     await EmsLearnedStore(hass, entry.entry_id).async_remove()
     await EvWriteStore(hass, entry.entry_id).async_remove()
+    await OutageApprovalStore(hass, entry.entry_id).async_remove()
     await BoilerWriteStore(hass, entry.entry_id).async_remove()
     await AircoWriteStore(hass, entry.entry_id).async_remove()
     # A fresh instance: unload already popped the live one from ``hass.data``.

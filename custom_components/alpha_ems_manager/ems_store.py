@@ -24,6 +24,7 @@ from .const import (
     EMS_STORAGE_KEY,
     EMS_STORE_SAVE_DELAY,
     EV_WRITE_STORAGE_KEY,
+    OUTAGE_APPROVAL_STORAGE_KEY,
     STORAGE_VERSION_EMS,
 )
 from .ems.forecast.state import LearnedState
@@ -117,6 +118,49 @@ class EvWriteStore:
 
     async def async_save(self, data: dict[str, Any]) -> None:
         """Write ``data`` (the entry of ``EvWriteState.snapshot``) now."""
+        await self._store.async_save(data)
+
+    async def async_remove(self) -> None:
+        """Delete the stored file."""
+        await self._store.async_remove()
+
+
+class OutageApprovalStore:
+    """The owner's "private simulation approved" flag for outage auto control.
+
+    Its own ``.storage`` file. Only the options form saves it. A failed or
+    malformed load reads as not approved.
+    """
+
+    def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
+        self._store: Store[dict[str, Any]] = Store(
+            hass,
+            STORAGE_VERSION_EMS,
+            OUTAGE_APPROVAL_STORAGE_KEY.format(entry_id=entry_id),
+        )
+
+    async def async_load(self) -> dict[str, Any]:
+        """Return ``{"simulation_approved", "approved_at"}``; not approved on error."""
+        empty: dict[str, Any] = {"simulation_approved": False, "approved_at": None}
+        try:
+            raw = await self._store.async_load()
+        except Exception as err:
+            _LOGGER.warning(
+                "Outage approval store could not be read (%s); not approved",
+                type(err).__name__,
+            )
+            return empty
+        if not isinstance(raw, dict):
+            return empty
+        approved = raw.get("simulation_approved") is True
+        at = raw.get("approved_at")
+        return {
+            "simulation_approved": approved,
+            "approved_at": at if approved and isinstance(at, str) else None,
+        }
+
+    async def async_save(self, data: dict[str, Any]) -> None:
+        """Write the approval flag now."""
         await self._store.async_save(data)
 
     async def async_remove(self) -> None:

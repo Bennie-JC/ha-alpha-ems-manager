@@ -1030,9 +1030,12 @@ async def test_outage_step_renders_with_no_default_selection(
         "outage_areas",
         "outage_devices",
         "outage_entities",
+        "outage_automatic_control",
+        "outage_private_simulation_approved",
     ]
-    assert all(m.default is vol.UNDEFINED for m in markers)
-    assert all(not (m.description or {}).get("suggested_value") for m in markers)
+    selection = markers[:3]
+    assert all(m.default is vol.UNDEFINED for m in selection)
+    assert all(not (m.description or {}).get("suggested_value") for m in selection)
 
 
 async def test_outage_step_empty_submit_stores_empty_configuration(
@@ -1079,6 +1082,7 @@ async def test_outage_selection_round_trips_through_the_store(
     suggested = {
         str(m): (m.description or {}).get("suggested_value")
         for m in result["data_schema"].schema
+        if str(m) in selection
     }
     assert suggested == selection
 
@@ -1241,3 +1245,119 @@ async def test_outage_protected_categories_can_grow_but_never_shrink(
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert setup_integration.options["outage_protected_extra"] == ["water", "pets"]
+
+
+def _schema_defaults(result: dict[str, Any]) -> dict[str, Any]:
+    return {
+        str(m): m.default()
+        for m in result["data_schema"].schema
+        if m.default is not vol.UNDEFINED
+    }
+
+
+async def _outage_submit(
+    hass: HomeAssistant, entry_id: str, data: dict[str, Any]
+) -> dict[str, Any]:
+    result = await _outage_form(hass, entry_id)
+    return await hass.config_entries.options.async_configure(result["flow_id"], data)
+
+
+def _with_shadow_export(entry: MockConfigEntry) -> None:
+    from custom_components.alpha_ems_manager.ems.outage.state import (
+        OutageStateMachine,
+    )
+    from custom_components.alpha_ems_manager.ems_runtime.outage_shadow import (
+        OutageShadow,
+    )
+
+    shadow = OutageShadow(OutageStateMachine())
+    shadow.summary.cycles = 1
+    entry.runtime_data.outage_shadow = shadow
+
+
+async def test_auto_control_defaults_to_off_and_unapproved(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await _outage_form(hass, setup_integration.entry_id)
+    defaults = _schema_defaults(result)
+    assert defaults["outage_automatic_control"] is False
+    assert defaults["outage_private_simulation_approved"] is False
+    assert not setup_integration.options.get("outage_automatic_control", False)
+
+
+@pytest.mark.parametrize(
+    ("export", "approved"), [(False, False), (True, False), (False, True)]
+)
+async def test_auto_control_is_rejected_while_the_gate_is_closed(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    export: bool,
+    approved: bool,
+) -> None:
+    if export:
+        _with_shadow_export(setup_integration)
+    result = await _outage_submit(
+        hass,
+        setup_integration.entry_id,
+        {
+            "outage_automatic_control": True,
+            "outage_private_simulation_approved": approved,
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"outage_automatic_control": "auto_control_gate_closed"}
+    assert not setup_integration.options.get("outage_automatic_control", False)
+
+
+async def test_auto_control_can_be_enabled_with_evidence_and_approval(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from custom_components.alpha_ems_manager.ems_store import OutageApprovalStore
+
+    _with_shadow_export(setup_integration)
+    result = await _outage_submit(
+        hass,
+        setup_integration.entry_id,
+        {
+            "outage_automatic_control": True,
+            "outage_private_simulation_approved": True,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["outage_automatic_control"] is True
+    stored = await OutageApprovalStore(hass, setup_integration.entry_id).async_load()
+    assert stored["simulation_approved"] is True
+    assert isinstance(stored["approved_at"], str)
+
+
+async def test_approval_flag_persists_and_can_be_cleared(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from custom_components.alpha_ems_manager.ems_store import OutageApprovalStore
+
+    store = OutageApprovalStore(hass, setup_integration.entry_id)
+    result = await _outage_submit(
+        hass, setup_integration.entry_id, {"outage_private_simulation_approved": True}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert (await store.async_load())["simulation_approved"] is True
+    form = await _outage_form(hass, setup_integration.entry_id)
+    defaults = _schema_defaults(form)
+    assert defaults["outage_private_simulation_approved"] is True
+    hass.config_entries.options.async_abort(form["flow_id"])
+    result = await _outage_submit(hass, setup_integration.entry_id, {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert (await store.async_load()) == {
+        "simulation_approved": False,
+        "approved_at": None,
+    }
+
+
+async def test_a_corrupt_approval_file_reads_as_not_approved(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from custom_components.alpha_ems_manager.ems_store import OutageApprovalStore
+
+    store = OutageApprovalStore(hass, setup_integration.entry_id)
+    await store.async_save({"simulation_approved": "yes"})
+    assert (await store.async_load())["simulation_approved"] is False

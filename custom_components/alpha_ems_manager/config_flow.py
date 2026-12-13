@@ -274,6 +274,7 @@ from .ems.ev.const import (
 from .ems.ev.detect import suggest_ev_entities
 from .ems.outage.const import (
     CONF_OUTAGE_AREAS,
+    CONF_OUTAGE_AUTOMATIC_CONTROL,
     CONF_OUTAGE_BALANCE_PROFILE,
     CONF_OUTAGE_DEVICES,
     CONF_OUTAGE_DURATION_P50_HOURS,
@@ -302,11 +303,14 @@ from .ems.outage.policy_schema import (
     validate_policy,
 )
 from .ems.outage.store import OutageConfigStore
+from .ems.outage.validation_gate import can_enable_auto_control
 from .ems.tariffs import parse_tax_table
 from .ems.tariffs.from_options import options_from_mapping
 from .ems.tariffs.registry import Profile, Registry, profile_at
 from .ems.tariffs.terms import UserTerms
+from .ems_runtime.outage_shadow import shadow_export_present
 from .ems_runtime.registry_notice import async_load_registry
+from .ems_store import OutageApprovalStore
 from .energy_adapter import async_read_energy_prefs
 from .solcast_source import discover as discover_solcast
 from .solcast_source import read_facts
@@ -1741,7 +1745,14 @@ _EMERGENCY_OPTIONAL_KEYS = (
 )
 
 
-def _outage_schema(selected: Mapping[str, list[str]]) -> vol.Schema:
+CONF_OUTAGE_PRIVATE_SIMULATION_APPROVED = "outage_private_simulation_approved"
+
+
+def _outage_schema(
+    selected: Mapping[str, list[str]],
+    auto_control: bool = False,
+    approved: bool = False,
+) -> vol.Schema:
     """Return the outage selection form; nothing is selected by default.
 
     The stored selection is only suggested, never a default, so an empty
@@ -1764,6 +1775,12 @@ def _outage_schema(selected: Mapping[str, list[str]]) -> vol.Schema:
             optional(CONF_OUTAGE_ENTITIES): selector.EntitySelector(
                 selector.EntitySelectorConfig(multiple=True)
             ),
+            vol.Optional(
+                CONF_OUTAGE_AUTOMATIC_CONTROL, default=auto_control
+            ): selector.BooleanSelector(),
+            vol.Optional(
+                CONF_OUTAGE_PRIVATE_SIMULATION_APPROVED, default=approved
+            ): selector.BooleanSelector(),
         }
     )
 
@@ -2082,6 +2099,9 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         """
         store = OutageConfigStore(self.hass, self.config_entry.entry_id)
         policy = await store.async_load()
+        approval_store = OutageApprovalStore(self.hass, self.config_entry.entry_id)
+        approval = await approval_store.async_load()
+        approved = approval.get("simulation_approved") is True
         selected: dict[str, list[str]] = {key: [] for key, _ in _OUTAGE_KINDS}
         for target in policy.targets:
             for key, kind in _OUTAGE_KINDS:
@@ -2098,22 +2118,62 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                         existing.get((kind, target_id))
                         or TargetPolicy(target_id, kind, PRIORITY_P2)
                     )
+            want_approved = bool(
+                user_input.get(CONF_OUTAGE_PRIVATE_SIMULATION_APPROVED, False)
+            )
+            want_auto = bool(user_input.get(CONF_OUTAGE_AUTOMATIC_CONTROL, False))
+            if want_auto and not can_enable_auto_control(
+                shadow_export_present=shadow_export_present(
+                    getattr(
+                        getattr(self.config_entry, "runtime_data", None),
+                        "outage_shadow",
+                        None,
+                    )
+                ),
+                simulation_approved=want_approved,
+            ):
+                errors[CONF_OUTAGE_AUTOMATIC_CONTROL] = "auto_control_gate_closed"
             try:
                 new_policy = validate_policy(
                     to_dict(OutagePolicy(tuple(targets), policy.balance_profile))
                 )
             except PolicyError:
                 errors["base"] = "invalid_outage_selection"
-            else:
+            if not errors:
                 await store.async_save(new_policy)
-                return self.async_create_entry(
-                    title="", data=dict(self.config_entry.options)
-                )
+                if want_approved != approved:
+                    await approval_store.async_save(
+                        {
+                            "simulation_approved": want_approved,
+                            "approved_at": (
+                                dt_util.utcnow().isoformat() if want_approved else None
+                            ),
+                        }
+                    )
+                runtime = getattr(self.config_entry, "runtime_data", None)
+                if runtime is not None and hasattr(runtime, "outage_approval"):
+                    runtime.outage_approval = {
+                        "simulation_approved": want_approved,
+                        "approved_at": None,
+                    }
+                data = dict(self.config_entry.options)
+                if want_auto or CONF_OUTAGE_AUTOMATIC_CONTROL in data:
+                    data[CONF_OUTAGE_AUTOMATIC_CONTROL] = want_auto
+                return self.async_create_entry(title="", data=data)
 
         return self.async_show_form(
             step_id="outage",
             data_schema=self.add_suggested_values_to_schema(
-                _outage_schema(selected), user_input
+                _outage_schema(
+                    selected,
+                    bool(
+                        self.config_entry.options.get(
+                            CONF_OUTAGE_AUTOMATIC_CONTROL, False
+                        )
+                    ),
+                    approved,
+                ),
+                user_input,
             ),
             errors=errors,
         )
