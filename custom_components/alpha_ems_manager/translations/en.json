@@ -635,6 +635,11 @@
     }
   },
   "entity": {
+    "switch": {
+      "ev_charge_now": {
+        "name": "EV charge now"
+      }
+    },
     "select": {
       "control_mode": {
         "name": "Control Mode",

@@ -40,6 +40,7 @@ entities:
   - entity: sensor.<device>_ev_charge_plan
   - entity: sensor.<device>_ev_expected_soc_at_departure
   - entity: sensor.<device>_ev_decision_reason
+  - entity: switch.<device>_ev_charge_now
 ```
 
 ## Net return

@@ -5,9 +5,9 @@ missing or unknown input: an unknown charger state means "no EV load", which is
 not the same as a zero reading, and is reported through ``reason``.
 
 ``reason`` is one of ``disabled``, ``state_unknown``, ``not_connected``,
-``capped``, ``capped_by_import_limit``, ``soc_stale``, ``soc_implausible``,
-``soc_unavailable``, a need reason of ``ems.ev.need`` or ``None``. The capped
-reasons and ``soc_*`` with a manual fallback still return a spec.
+``capped``, ``capped_by_import_limit``, ``charge_now_partial``, ``soc_stale``,
+``soc_implausible``, ``soc_unavailable``, a need reason of ``ems.ev.need`` or
+``None``. The capped reasons and ``soc_*`` with a manual fallback still return a spec.
 
 With a SoC entity or a manual need (``ev_manual_kwh`` / ``ev_manual_km``) the
 need follows ``ems.ev.need``: a hard minimum (min SoC) and a soft target (target
@@ -31,6 +31,11 @@ REASON_DISABLED = "disabled"
 REASON_STATE_UNKNOWN = "state_unknown"
 REASON_NOT_CONNECTED = "not_connected"
 REASON_CAPPED = "capped"
+REASON_CHARGE_NOW_PARTIAL = "charge_now_partial"
+
+#: Shortest charge-now horizon in steps; the target is planned as early as it fits.
+CHARGE_NOW_MIN_HORIZON_STEPS = 1
+_TOL_KWH = 1e-6
 
 # Option keys (same strings as ``const.CONF_EV_*``; tests pin the equality).
 KEY_ENABLED = "ev_planning_enabled"
@@ -56,6 +61,8 @@ class EvState:
     power_health: str | None = None
     energy_kwh: float | None = None
     energy_health: str | None = None
+    #: Manual "charge now": reach the target as soon as possible (see below).
+    charge_now: bool = False
 
 
 @dataclass(frozen=True)
@@ -219,6 +226,19 @@ def ev_spec_from_state(
             return EvInputs(None, REASON_STATE_UNKNOWN)
     eff_model = eff if soft_mode else 1.0
     kw_max = p_max / 1000.0
+    charge_now = bool(state.charge_now)
+    partial = False
+    if charge_now:
+        # Departure becomes the earliest feasible step and the hard minimum the
+        # target capped at what is deliverable, so the plan stays feasible.
+        full = max_deliverable_kwh(kw_max, steps, step_hours, eff_model, limit)
+        partial = required > full + _TOL_KWH
+        required = min(required, full)
+        per_step = max_deliverable_kwh(kw_max, 1, step_hours, eff_model, limit)
+        needed = math.ceil(required / per_step - 1e-9) if per_step > 0 else steps
+        dep_steps = max(CHARGE_NOW_MIN_HORIZON_STEPS, min(steps, needed))
+        # Legacy hard row: ``required`` is deliverable, so no soft shortfall.
+        min_kwh = 0.0
     deliverable = max_deliverable_kwh(kw_max, dep_steps, step_hours, eff_model, limit)
     by_limit = (
         required
@@ -239,14 +259,18 @@ def ev_spec_from_state(
             efficiency=eff_model,
             step_hours=step_hours,
             min_kwh=min_kwh,
-            soft_target_kwh=required if soft_mode else None,
+            soft_target_kwh=required if soft_mode and not charge_now else None,
             shortfall_cost_eur_per_kwh=(
-                ev_c.DEFAULT_EV_SHORTFALL_EUR_PER_KWH if soft_mode else 0.0
+                ev_c.DEFAULT_EV_SHORTFALL_EUR_PER_KWH
+                if soft_mode and not charge_now
+                else 0.0
             ),
         )
     except ValueError:
         return EvInputs(None, REASON_STATE_UNKNOWN, source)
-    if by_limit:
+    if partial:
+        reason = REASON_CHARGE_NOW_PARTIAL
+    elif by_limit:
         reason = ev_c.REASON_CAPPED_BY_IMPORT_LIMIT
     elif soc_reason is not None:
         reason = soc_reason
