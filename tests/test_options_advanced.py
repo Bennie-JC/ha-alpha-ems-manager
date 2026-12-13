@@ -41,7 +41,11 @@ async def test_advanced_page_has_only_optional_override_fields(
     result = await open_options(hass, setup_integration.entry_id, "advanced")
     assert result["type"] is FlowResultType.FORM
     schema = result["data_schema"].schema
-    assert {str(k) for k in schema} == set(_LEARNED_OVERRIDE_KEYS)
+    assert {str(k) for k in schema} == {
+        *_LEARNED_OVERRIDE_KEYS,
+        "grid_source_override",
+        "pv_source_override",
+    }
     assert all(type(marker).__name__ == "Optional" for marker in schema)
 
 

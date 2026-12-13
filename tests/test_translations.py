@@ -87,6 +87,10 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "battery_efficiency_override",
         "boiler_kwh_day_override",
         "ev_kwh_day_override",
+        "grid_power_alt_entity",
+        "grid_source_override",
+        "pv_power_alt_entity",
+        "pv_source_override",
     ],
     "emergency": [
         "emergency_reserve_enabled",

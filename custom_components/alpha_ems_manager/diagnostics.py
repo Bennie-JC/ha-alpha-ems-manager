@@ -901,6 +901,30 @@ def _battery_efficiency_report(coordinator: AlphaEmsCoordinator) -> dict[str, An
     return report
 
 
+def _measurement_source_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Chosen measurement source per flow as ``{value, source, confidence}``.
+
+    Read-only. ``source`` is ``primary`` unless an alternative sensor is
+    configured and resolved; ``confidence`` is the selector's (``None`` while it
+    has not judged yet). Entity ids are not exported.
+    """
+    config = getattr(coordinator, "config", None)
+    resolution = getattr(coordinator, "source_resolution", None) or {}
+    report: dict[str, Any] = {}
+    for flow in ("grid", "pv"):
+        entity = coordinator.resolved_entity(flow)
+        res = resolution.get(flow)
+        has_alt = bool(getattr(config, f"{flow}_power_alt_entity", None))
+        report[flow] = {
+            "value": coordinator.read_power_w(entity) if entity else None,
+            "source": res.source if res is not None else "primary",
+            "confidence": None if res is None else res.confidence,
+            "mode": res.mode if res is not None else None,
+            "alternative_configured": has_alt,
+        }
+    return report
+
+
 def _device_demand_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Learned daily energy per device role, with the resolved boiler and EV value.
 
@@ -1394,6 +1418,7 @@ async def async_get_config_entry_diagnostics(
             # makes the two incapable of disagreeing.
             "learned_days": learned_days,
             "device_demand": _device_demand_report(coordinator),
+            "measurement_source": _measurement_source_report(coordinator),
             "retained_days": len(days_by_date),
             # Real quarter-hours, so a fall-back day contributes 100 and a
             # spring-forward day 92.
