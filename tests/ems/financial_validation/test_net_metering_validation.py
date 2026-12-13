@@ -82,12 +82,18 @@ def _fc(n: int, v: float) -> ForecastSeries:
     return ForecastSeries(T0, T0, 15, p, p, p)
 
 
-def _market() -> tuple[float, ...]:
-    # Cheap block then expensive block, repeated: a profitable-looking cycle.
+def _spread_market() -> tuple[float, ...]:
+    # Cheap block then expensive block, repeated: a real price spread.
     return tuple(0.05 if (i // 16) % 2 == 0 else 0.40 for i in range(400))
 
 
-def _problem(netting: bool):
+def _flat_market() -> tuple[float, ...]:
+    # One price all day: under net metering import equals export except for
+    # the haircut, so a grid-to-battery-to-grid cycle can only lose money.
+    return (0.20,) * 400
+
+
+def _problem(netting: bool, market: tuple[float, ...]):
     snap = b.BridgeSnapshot(
         now=NOW,
         soc_kwh=5.0,
@@ -96,7 +102,7 @@ def _problem(netting: bool):
         battery_max_charge_kw=5.0,
         battery_max_discharge_kw=5.0,
         battery_round_trip_efficiency_percent=90.0,
-        market_prices=_market(),
+        market_prices=market,
         prices_start=T0,
         load_forecast=_fc(400, 0.2),
         pv_forecast=_fc(400, 0.0),
@@ -113,7 +119,7 @@ def _problem(netting: bool):
 
 
 def test_netting_lp_plans_no_grid_export_arbitrage() -> None:
-    p = _problem(netting=True)
+    p = _problem(netting=True, market=_flat_market())
     for i, e in zip(p.import_price, p.export_price, strict=True):
         assert e == pytest.approx(i - b.NETTING_EXPORT_HAIRCUT_EUR_KWH)
     s = build_and_solve(p)
@@ -124,11 +130,9 @@ def test_netting_lp_plans_no_grid_export_arbitrage() -> None:
 
 
 def test_control_without_netting_plans_the_grid_charge_export_cycle() -> None:
-    p = _problem(netting=False)
-    assert any(
-        e - i != -b.NETTING_EXPORT_HAIRCUT_EUR_KWH
-        for i, e in zip(p.import_price, p.export_price, strict=True)
-    )
+    p = _problem(netting=False, market=_spread_market())
+    # No haircut here: the export prices are not tied to the import prices.
+    assert any(e != i for i, e in zip(p.import_price, p.export_price, strict=True))
     s = build_and_solve(p)
     assert s.status == "Optimal"
     assert float(sum(s.charge_ac_kwh)) > 1.0
