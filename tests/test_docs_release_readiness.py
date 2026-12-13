@@ -57,10 +57,10 @@ def test_a_renamed_key_is_detected():
     assert _missing(mutated) == ["weekly_ledger_renamed"]
 
 
-def test_the_document_states_the_rules_and_six_gates():
+def test_the_document_states_the_rules_and_ten_gates():
     text = DOC.read_text(encoding="utf-8")
-    assert len(re.findall(r"^### [1-6]\. ", text, re.M)) == 6
-    assert text.count("- Result: pass / fail") == 6
+    assert len(re.findall(r"^### (?:[1-9]|10)\. ", text, re.M)) == 10
+    assert text.count("- Result: pass / fail") == 10
     assert "default stays the legacy DP" in text
     assert "director's" in text
     assert "No live timings, ledger figures or installation" in text

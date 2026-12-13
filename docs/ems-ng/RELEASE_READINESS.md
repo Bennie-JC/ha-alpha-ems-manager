@@ -74,6 +74,43 @@ The 7-day shadow soak test is green.
 - Result: pass / fail
 - Sign-off (name, date):
 
+### 7. Financial validation
+
+The financial release validation in
+[`FINANCIAL_RELEASE_VALIDATION.md`](FINANCIAL_RELEASE_VALIDATION.md) is done and
+its result is green. Evidence: that document.
+
+- Result: pass / fail
+- Sign-off (name, date):
+
+### 8. Reserve protection
+
+The emergency reserve is protected: the planner never discharges below it and
+the reserve tests are green. Evidence: `tests/ems/test_emergency_reserve_*.py`.
+
+- Result: pass / fail
+- Sign-off (name, date):
+
+### 9. Sensor values
+
+The sensors show correct values, not only that they exist. Evidence: the
+dashboard e2e value checks (`value_problems` in
+`scripts/dashboard_e2e/expect.py`) and `tests/test_expectation_sensors.py`.
+
+- Result: pass / fail
+- Sign-off (name, date):
+
+### 10. Practice-based regression tests
+
+The regression tests built from real-life situations are green. Evidence:
+`tests/test_release_regressions.py`.
+
+- Result: pass / fail
+- Sign-off (name, date):
+
+The release workflow refuses to run when the release notes of the version lack,
+for each of gates 7 to 10, a line `Gate N: pass` or `Gate N: evidence <reference>`.
+
 ## Diagnostics keys the gates read
 
 Every key below must occur as a string literal in `diagnostics.py`,
