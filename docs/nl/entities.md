@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **48 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 51 (plus maximaal drie optionele verwachtingssensoren en de COP-prognosefoutentrend-sensor, alleen met airco-planning).
+**In één zin:** Alpha EMS maakt **49 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 52 (plus maximaal drie optionele verwachtingssensoren en de COP-prognosefoutentrend-sensor, alleen met airco-planning).
 
-<!-- entity-count: 51 -->
+<!-- entity-count: 52 -->
 
 ## Waarom dit belangrijk is
 
@@ -375,8 +375,8 @@ verwarmen/koelen + boiler + EV is `expected_remaining_load`, niet
 **Eén bron.** Elke verwachtingssensor leest één centrale verwachting, opgebouwd uit het
 LP-plan en de geleerde modellen. Geen sensor of dashboardkaart rekent die opnieuw uit.
 
-**Stroominvariant.** `expected_house_load_today` (hele dag) = `actual_load_so_far`
-(gemeten) + `expected_remaining_load` (plan van nu tot middernacht).
+**Stroominvariant.** `expected_house_load_today` (hele dag) = `measured_load_so_far`
+(gemeten, inclusief EV) + `expected_remaining_load` (plan van nu tot middernacht).
 
 `sensor.alpha_ems_expected_base_load` — kWh
 
@@ -391,14 +391,22 @@ De PV-energie die het plan verwacht te gebruiken.
 
 Alleen aangemaakt als airco-/warmtepompplanning, boilerplanning of een EV-lader is ingesteld.
 
-`sensor.alpha_ems_actual_load_so_far` — kWh
+`sensor.alpha_ems_measured_load_so_far` — kWh
 
-Het verbruik dat vandaag tot nu toe is gemeten.
+Het verbruik van het hele huis dat vandaag tot nu toe is gemeten, **inclusief EV** (attribuut
+`includes_ev: true`; `base_kwh` en `ev_kwh` geven de verdeling). De EV zit al in de
+huismeter en wordt nooit opgeteld.
+
+`sensor.alpha_ems_actual_load_so_far` ("Basisverbruik tot nu toe") — kWh
+
+Het basisverbruik van vandaag tot nu toe, zonder EV en flexibele rollen (attribuut
+`excludes`). Sleutel en unieke id zijn ongewijzigd; alleen de naam is anders, dus een nieuwe
+installatie krijgt de entiteit-id `sensor.alpha_ems_base_load_so_far`.
 
 `sensor.alpha_ems_expected_remaining_load` — kWh
 
 Wat het plan van nu tot middernacht nog aan verbruik verwacht; nooit negatief.
-`sensor.alpha_ems_expected_house_load_today` is gelijk aan `actual_load_so_far` plus
+`sensor.alpha_ems_expected_house_load_today` is gelijk aan `measured_load_so_far` plus
 `expected_remaining_load`.
 
 `sensor.alpha_ems_expected_net_import` en `sensor.alpha_ems_expected_net_export` — kWh

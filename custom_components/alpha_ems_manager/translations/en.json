@@ -701,8 +701,11 @@
       }
     },
     "sensor": {
+      "measured_load_so_far": {
+        "name": "Measured load so far"
+      },
       "actual_load_so_far": {
-        "name": "Actual load so far"
+        "name": "Base load so far"
       },
       "expected_remaining_load": {
         "name": "Expected remaining load"

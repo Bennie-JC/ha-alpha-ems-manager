@@ -173,6 +173,7 @@ from .const import (
     SENSOR_IMPORT_PRICE,
     SENSOR_LEARNING_DAYS,
     SENSOR_LP_PLAN_SERIES,
+    SENSOR_MEASURED_LOAD_SO_FAR,
     SENSOR_MINIMUM_SOC_FORECAST,
     SENSOR_NEXT_PLANNED_ACTION,
     SENSOR_NG_ACTIVE_STRATEGY,
@@ -216,6 +217,7 @@ from .ems.outage.const import (
 from .ems.outage.publisher import outage_detection_configured
 from .ems.outage.report import build_report, build_status
 from .ems_bridge import MAX_STEPS, MAX_STEPS_EXTENDED, STEP_H, entry_options
+from .ems_history import FLEX_ROLES
 from .ems_plan_view import (
     PLAN_BASIS_LP,
     PLAN_SOURCE_LP,
@@ -2807,13 +2809,16 @@ def _plan_remaining_kwh(coordinator: AlphaEmsCoordinator) -> float | None:
     return None if day is None else _round(max(0.0, day.total_kwh))
 
 
-def _actual_load_so_far(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Whole-house energy measured so far today, EV included; None without a plan."""
+def _measured_so_far(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Whole-house energy measured so far today, EV included; None without a plan.
+
+    The house meter already contains the EV, so it is never added on top.
+    """
     split = _today_split(coordinator)
     return None if split is None else _round(split["measured"])
 
 
-def _actual_load_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+def _measured_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """State that the measured total includes the EV and how it splits."""
     split = _today_split(coordinator)
     if split is None:
@@ -2824,6 +2829,31 @@ def _actual_load_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         "base_kwh": _round(measured.base_kwh),
         "ev_kwh": _round(measured.ev_kwh),
     }
+
+
+def _base_load_so_far(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Baseline energy of today so far: EV and flexible roles excluded.
+
+    Read from today's day record (the input of the forecast adaptation);
+    None without a plan or a record.
+    """
+    if _expectation_day(coordinator, 0) is None:
+        return None
+    days = getattr(getattr(coordinator, "store", None), "days", None)
+    try:
+        record = None if days is None else days.get(dt_util.now().date())
+    except Exception:
+        record = None
+    if record is None:
+        return None
+    return _round(max(0.0, record.baseline_total_kwh))
+
+
+def _base_load_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Name what the base load leaves out."""
+    if _base_load_so_far(coordinator) is None:
+        return {}
+    return {"excludes": ["ev", *FLEX_ROLES]}
 
 
 def _has_pv(coordinator: AlphaEmsCoordinator) -> bool:
@@ -2868,6 +2898,12 @@ def _forecast_reliability(coordinator: AlphaEmsCoordinator) -> float | None:
     return round(max(0.0, min(100.0, 100.0 - abs(bias))), 1)
 
 
+_PLAIN_ATTRIBUTES: dict[str, Callable[[AlphaEmsCoordinator], dict[str, Any]]] = {
+    SENSOR_ACTUAL_LOAD_SO_FAR: _base_load_attributes,
+    SENSOR_MEASURED_LOAD_SO_FAR: _measured_attributes,
+}
+
+
 def _plain_expectation_sensor(
     key: str,
     name: str,
@@ -2884,9 +2920,7 @@ def _plain_expectation_sensor(
         device_class=device_class,
         native_unit_of_measurement=unit,
         value_fn=value_fn,
-        attributes_fn=_actual_load_attributes
-        if key == SENSOR_ACTUAL_LOAD_SO_FAR
-        else None,
+        attributes_fn=_PLAIN_ATTRIBUTES.get(key),
         unrecorded=True,
     )
 
@@ -2896,10 +2930,18 @@ EXPECTATION_TOTAL_SENSORS: tuple[AlphaEmsSensorDescription, ...] = tuple(
     _plain_expectation_sensor(key, name, icon, fn, unit, dc)
     for key, name, icon, fn, unit, dc in (
         (
-            SENSOR_ACTUAL_LOAD_SO_FAR,
-            "Actual load so far",
+            SENSOR_MEASURED_LOAD_SO_FAR,
+            "Measured load so far",
             "mdi:home-lightning-bolt",
-            _actual_load_so_far,
+            _measured_so_far,
+            UnitOfEnergy.KILO_WATT_HOUR,
+            SensorDeviceClass.ENERGY,
+        ),
+        (
+            SENSOR_ACTUAL_LOAD_SO_FAR,
+            "Base load so far",
+            "mdi:home-lightning-bolt",
+            _base_load_so_far,
             UnitOfEnergy.KILO_WATT_HOUR,
             SensorDeviceClass.ENERGY,
         ),

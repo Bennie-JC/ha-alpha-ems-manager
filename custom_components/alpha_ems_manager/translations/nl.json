@@ -701,8 +701,11 @@
       }
     },
     "sensor": {
+      "measured_load_so_far": {
+        "name": "Gemeten verbruik tot nu toe"
+      },
       "actual_load_so_far": {
-        "name": "Werkelijk verbruik tot nu toe"
+        "name": "Basisverbruik tot nu toe"
       },
       "expected_remaining_load": {
         "name": "Verwacht resterend verbruik"

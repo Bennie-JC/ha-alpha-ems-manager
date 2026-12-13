@@ -31,4 +31,5 @@ INSIGHT_ENTITIES = frozenset(
 # expectation sensors (#1017), 37 -> 43 with the six totals/import/export/cost/
 # reliability sensors (#1018), 43 -> 41 with the two retired forecast-quality
 # sensors (#1019), 41 -> 40 with the COP trend sensor (airco planning only, #1179).
-LEGACY_ENTITY_COUNT = 40
+# 40 -> 41 with the measured load so far sensor (#1176).
+LEGACY_ENTITY_COUNT = 41
