@@ -2,7 +2,7 @@
 
 ``KEY_MAPPING`` is the single extension point for renamed or retired option
 keys: ``old_key -> new_key`` writes the value to the new key, ``old_key -> None``
-drops the key. It is empty on purpose; the wizard key table (#1089) fills it.
+drops the key. It is filled from ``config_keymap.RENAMED_KEYS`` (#1089).
 The mapping is pure: it never touches Home Assistant, ``data`` or any store.
 """
 
@@ -11,11 +11,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from .config_keymap import RENAMED_KEYS
+
 #: Option key written by the 2.5 -> 2.6 step before it changes anything.
 MIGRATION_BACKUP_KEY = "migration_backup"
 
 #: ``old_key -> new_key`` (value moved) or ``old_key -> None`` (value dropped).
-KEY_MAPPING: dict[str, str | None] = {}
+KEY_MAPPING: dict[str, str | None] = dict(RENAMED_KEYS)
 
 
 def apply_mapping(

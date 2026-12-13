@@ -201,7 +201,7 @@
       "boiler_t_min_above_t_max": "The minimum boiler temperature cannot be higher than the maximum.",
       "invalid_postcode": "Enter exactly four digits (PC4), or leave it empty.",
       "invalid_emergency_targets": "Targets must be between 0 and 100 % and may not decrease from normal to winter, elevated, storm and announced interruption.",
-      "auto_control_gate_closed": "Automatic control needs a shadow export and your approval of the private simulation first. It stays off.",
+      "auto_control_gate_closed": "Automatic control needs a shadow export, your approval of the private simulation and the required shadow days first (day {shadow_days} of {required_days} recorded). It stays off.",
       "invalid_outage_selection": "The selection could not be saved.",
       "invalid_outage_policy": "The priority or actions are not valid. P0 can never be switched off.",
       "invalid_outage_assumption": "Enter a value inside the allowed range. P90 may not be shorter than P50.",
@@ -462,7 +462,7 @@
       },
       "outage": {
         "title": "Outage management",
-        "description": "Choose the areas, devices and entities that take part in outage management. Nothing is selected by default, and anything not selected is never controlled.",
+        "description": "Choose the areas, devices and entities that take part in outage management. Nothing is selected by default, and anything not selected is never controlled. Shadow period: day {shadow_days} of {required_days} recorded. Automatic control stays unavailable until the required number of days is reached.",
         "data": {
           "outage_areas": "Areas",
           "outage_devices": "Devices",
@@ -893,6 +893,12 @@
     "steering_status_step_outage_simulation_not_approved": {
       "message": "Approve the outage simulation after reviewing the shadow evidence."
     },
+    "steering_status_blocker_outage_shadow_period": {
+      "message": "Outage shadow period: day {days} of {required}."
+    },
+    "steering_status_step_outage_shadow_period": {
+      "message": "Keep outage detection running in shadow until the required number of days is recorded."
+    },
     "steering_status_step_not_available_in_release": {
       "message": "This step is not available in this release."
     }
@@ -1121,7 +1127,8 @@
           "airco_control_disabled": "Air conditioner: control off",
           "outage_shadow_forced": "Outage: forced to shadow",
           "outage_no_shadow_export": "Outage: no shadow data",
-          "outage_simulation_not_approved": "Outage: simulation not approved"
+          "outage_simulation_not_approved": "Outage: simulation not approved",
+          "outage_shadow_period": "Outage: shadow period running"
         }
       }
     }

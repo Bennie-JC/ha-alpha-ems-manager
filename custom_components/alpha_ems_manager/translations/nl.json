@@ -201,7 +201,7 @@
       "boiler_t_min_above_t_max": "De minimale boilertemperatuur mag niet hoger zijn dan de maximale.",
       "invalid_postcode": "Vul precies vier cijfers in (PC4), of laat het leeg.",
       "invalid_emergency_targets": "Doelen moeten tussen 0 en 100 % liggen en mogen niet dalen van normaal naar winter, verhoogd, storm en aangekondigde onderbreking.",
-      "auto_control_gate_closed": "Automatische regeling vraagt eerst een shadow-export en jouw goedkeuring van de privésimulatie. Hij blijft uit.",
+      "auto_control_gate_closed": "Automatische regeling vraagt eerst een shadow-export, jouw goedkeuring van de privésimulatie en de vereiste schaduwdagen (dag {shadow_days} van {required_days} vastgelegd). Hij blijft uit.",
       "invalid_outage_selection": "De selectie kon niet worden opgeslagen.",
       "invalid_outage_policy": "De prioriteit of acties zijn niet geldig. P0 kan nooit worden uitgeschakeld.",
       "invalid_outage_assumption": "Vul een waarde binnen het toegestane bereik in. P90 mag niet korter zijn dan P50.",
@@ -462,7 +462,7 @@
       },
       "outage": {
         "title": "Stroomuitval",
-        "description": "Kies de ruimtes, apparaten en entiteiten die meedoen aan het beheer bij stroomuitval. Standaard is niets gekozen, en wat niet gekozen is, wordt nooit aangestuurd.",
+        "description": "Kies de ruimtes, apparaten en entiteiten die meedoen aan het beheer bij stroomuitval. Standaard is niets gekozen, en wat niet gekozen is, wordt nooit aangestuurd. Schaduwperiode: dag {shadow_days} van {required_days} vastgelegd. Automatische regeling blijft onbeschikbaar tot het vereiste aantal dagen is bereikt.",
         "data": {
           "outage_areas": "Ruimtes",
           "outage_devices": "Apparaten",
@@ -893,6 +893,12 @@
     "steering_status_step_outage_simulation_not_approved": {
       "message": "Keur de uitvalsimulatie goed na het bekijken van het schaduwbewijs."
     },
+    "steering_status_blocker_outage_shadow_period": {
+      "message": "Schaduwperiode stroomuitval: dag {days} van {required}."
+    },
+    "steering_status_step_outage_shadow_period": {
+      "message": "Laat uitvaldetectie in schaduw draaien tot het vereiste aantal dagen is vastgelegd."
+    },
     "steering_status_step_not_available_in_release": {
       "message": "Deze stap is niet beschikbaar in deze versie."
     }
@@ -1121,7 +1127,8 @@
           "airco_control_disabled": "Airco: besturing uit",
           "outage_shadow_forced": "Stroomuitval: terug naar schaduw",
           "outage_no_shadow_export": "Stroomuitval: geen schaduwdata",
-          "outage_simulation_not_approved": "Stroomuitval: simulatie niet goedgekeurd"
+          "outage_simulation_not_approved": "Stroomuitval: simulatie niet goedgekeurd",
+          "outage_shadow_period": "Stroomuitval: schaduwperiode loopt"
         }
       }
     }

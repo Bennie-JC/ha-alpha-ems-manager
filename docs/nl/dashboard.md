@@ -117,3 +117,39 @@ generator en dat elk entiteit-id erin in de integratie bestaat.
   history-graph, gauge) en werkt dus zonder custom kaart.
 - Het dashboard is niet met de hand getest in een draaiende Home Assistant; het beheerde
   dashboard is de ondersteunde route.
+
+## Hoe het beheerde dashboard wordt gemaakt en bijgewerkt
+
+- **Aanmaken.** Als `auto_dashboard` aan staat en er nog geen Alpha EMS-dashboard is,
+  bouwt de integratie er een uit je entiteitenregister, zodat het alleen de apparatuur
+  toont die je hebt ingesteld, en slaat het op.
+- **Bijwerken.** Na een wijziging in je apparatuur of in de integratie genereert de
+  integratie het dashboard opnieuw en vervangt het opgeslagen dashboard.
+- **Bescherming tegen overschrijven (eigenaarschap via hash).** Elke keer dat de integratie
+  het dashboard schrijft, slaat ze een hash van die configuratie op. Voor het vervangen
+  berekent ze de hash van de actuele configuratie. Alleen als beide hashes gelijk zijn, is
+  het dashboard nog van de integratie en wordt het bijgewerkt. Heb je het aangepast, dan
+  verschillen de hashes en laat de integratie jouw versie ongemoeid. Een dashboard met
+  inhoud maar zonder opgeslagen hash wordt nooit vervangen.
+
+## De YAML-export opnieuw genereren
+
+[`docs/dashboards/alpha-ems.yaml`](../dashboards/alpha-ems.yaml) wordt gegenereerd en mag
+nooit met de hand worden aangepast. Pas de generator aan en draai daarna
+`python scripts/export_dashboard.py` om het bestand te herschrijven (`--check` meldt alleen
+of het actueel is). Een test faalt als het vastgelegde bestand afwijkt van de uitvoer van
+de generator.
+
+## Releasecontrole
+
+Controleer het beheerde dashboard voor een release tegen een echte Home Assistant:
+
+- `python -m scripts.dashboard_e2e.run` start een Home Assistant, opent het dashboard in
+  een browser en meldt elke kaart die een fout toont. Het stopt alleen met 0 bij een schoon
+  dashboard.
+- `python scripts/dashboard_registry_check.py --export <export.json> --dashboard <dashboard>`
+  vergelijkt het dashboard met een export van register en statussen. Het meldt elke
+  dashboard-entiteit die ontbreekt of niet beschikbaar is en schrijft nooit iets weg.
+
+De export voor het tweede hulpmiddel komt uit een echte installatie en is privé: bewaar
+hem buiten de repository en leg hem nooit vast.

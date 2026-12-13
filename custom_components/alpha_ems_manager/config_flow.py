@@ -2834,6 +2834,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if target.kind == kind:
                     selected[key].append(target.target_id)
 
+        # Shown in the step description and the gate error: how far the shadow
+        # period is and how long it has to be.
+        days_recorded = shadow_day_count(approval)
+        days_required = required_shadow_days(self.config_entry.options)
         errors: dict[str, str] = {}
         if user_input is not None:
             existing = {(t.kind, t.target_id): t for t in policy.targets}
@@ -2857,8 +2861,8 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     )
                 ),
                 simulation_approved=want_approved,
-                shadow_days=shadow_day_count(approval),
-                required_days=required_shadow_days(self.config_entry.options),
+                shadow_days=days_recorded,
+                required_days=days_required,
             ):
                 errors[CONF_OUTAGE_AUTOMATIC_CONTROL] = "auto_control_gate_closed"
             try:
@@ -2911,6 +2915,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 user_input,
             ),
             errors=errors,
+            description_placeholders={
+                "shadow_days": str(days_recorded),
+                "required_days": str(days_required),
+            },
         )
 
     async def async_step_outage_priorities(
