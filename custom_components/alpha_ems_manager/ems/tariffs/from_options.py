@@ -80,6 +80,17 @@ class TariffOptions:
     feed_in_fee_profile_eur_kwh: float | None = None
     feed_in_fee_fixed_month_eur: float | None = None
     export_floor_fraction_profile: float | None = None
+    #: Per-profile terms for a window that spans profile changes (excl. VAT):
+    #: ``(valid_from, margin, compensation, fee, fixed_month, floor_fraction)``,
+    #: ascending by ``valid_from``. A quarter whose local date is not in
+    #: ``unresolved_profile_dates`` takes the row with the latest ``valid_from``
+    #: on or before that date. Empty keeps the plain path (the scalar profile
+    #: fields above).
+    profile_terms: tuple[tuple[date, float, float, float, float, float], ...] = ()
+    #: Local dates of window quarters with no resolved profile. They are priced
+    #: on the plain option path (never with another period's profile) and are
+    #: listed here so a caller can gate trading on them.
+    unresolved_profile_dates: tuple[date, ...] = ()
     #: True when the user left the date empty: the statutory table drives it.
     automatic_rules: bool = False
     #: ``"auto"`` (statutory netting end, no date entered) or ``"override"`` (a
@@ -297,12 +308,25 @@ def _price_segments(
     exports: list[float | None] = []
     unconfirmed: list[bool] = []
 
-    def segment(k: int) -> tuple[bool, bool, float | None]:
+    unresolved = frozenset(options.unresolved_profile_dates)
+
+    def profile_row(local: date) -> int | None:
+        if local in unresolved:
+            return None
+        row: int | None = None
+        for idx, term in enumerate(options.profile_terms):
+            if term[0] <= local:
+                row = idx
+            else:
+                break
+        return row
+
+    def segment(k: int) -> tuple[bool, bool, float | None, int | None]:
         local = starts[k].astimezone(tz).date()
         is_post = local >= rules_from
         # Netting ends by law on ``netting_ends``, whatever ``rules_from`` is.
         netting = (not is_post) and netting_active_at(local, DUTCH_RULES)
-        return is_post, netting, tax_at(options, local, rules_set)
+        return is_post, netting, tax_at(options, local, rules_set), profile_row(local)
 
     i = 0
     n = len(market)
@@ -311,27 +335,34 @@ def _price_segments(
         j = i + 1
         while j < n and segment(j) == key:
             j += 1
-        is_post, netting, tax = key
+        is_post, netting, tax, row = key
         if tax is None:
             imports.extend([None] * (j - i))
             exports.extend([None] * (j - i))
             unconfirmed.extend([True] * (j - i))
             i = j
             continue
+        margin = options.purchase_margin_eur_kwh
+        adjustment = options.export_adjustment_eur_kwh
+        profile_fee = options.feed_in_fee_profile_eur_kwh
+        floor_fraction = options.export_floor_fraction_profile
+        if row is not None:
+            _, margin, adjustment, profile_fee, _, floor_fraction = (
+                options.profile_terms[row]
+            )
         extra: dict[str, float] = {}
-        if options.purchase_margin_eur_kwh is not None:
-            extra["purchase_margin"] = options.purchase_margin_eur_kwh
+        if margin is not None:
+            extra["purchase_margin"] = margin
         if is_post:
-            if options.export_adjustment_eur_kwh is not None:
-                extra["export_adjustment"] = options.export_adjustment_eur_kwh
+            if adjustment is not None:
+                extra["export_adjustment"] = adjustment
             rules = TariffRules(
                 energy_tax=tax,
                 netting=False,
                 export_tax_refund=options.export_tax_refund_eur_kwh,
                 export_floor=options.export_floor_eur_kwh,
-                feed_in_fee=options.feed_in_fee_eur_kwh
-                + (options.feed_in_fee_profile_eur_kwh or 0.0),
-                export_floor_fraction=options.export_floor_fraction_profile or 0.0,
+                feed_in_fee=options.feed_in_fee_eur_kwh + (profile_fee or 0.0),
+                export_floor_fraction=floor_fraction or 0.0,
                 **extra,
             )
         else:

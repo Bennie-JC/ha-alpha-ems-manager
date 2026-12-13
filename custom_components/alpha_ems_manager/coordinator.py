@@ -5108,8 +5108,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         a store write or an options change makes the next call recompute.
         """
         store = self.price_store
-        options = _runner_tariff_options(self.config)
-        if store is None or options is None:
+        if store is None:
+            return []
+        stored_days = tuple((day, store.get_day(day)) for day in store.days())
+        options = _runner_tariff_options(
+            self.config,
+            dt_util.get_default_time_zone(),
+            [
+                start
+                for _, stored in stored_days
+                if stored is not None
+                for start, _ in stored.prices
+            ],
+        )
+        if options is None:
             return []
         if getattr(self.config, "supplier_id", "") and price_unavailable_reason(
             self
@@ -5118,7 +5130,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # profile) is never priced from
             # the plain options: the sensors stay unknown with the reason set.
             return []
-        stored_days = tuple((day, store.get_day(day)) for day in store.days())
         key = (stored_days, options)
         cached = getattr(self, "_priced_quarters_cache", None)
         if cached is not None and cached[0] == key:
@@ -14574,11 +14585,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         applied twice. Without tariff options, or when pricing fails, the
         forecast is returned unchanged (the runner then decides as before).
         """
-        options = _runner_tariff_options(self.config)
-        if options is None:
-            return forecast
         usable = [i for i in forecast.intervals if i.market_price_eur_kwh is not None]
         if not usable:
+            return forecast
+        options = _runner_tariff_options(self.config, tz, [i.start_utc for i in usable])
+        if options is None:
             return forecast
         try:
             rows = AllInPriceService.quarters(

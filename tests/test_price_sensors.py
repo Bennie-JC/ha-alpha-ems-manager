@@ -276,7 +276,7 @@ def test_no_tariff_options_means_unknown_not_a_market_price(monkeypatch):
 
     # The config path now falls back to the automatic rules, so options are
     # only absent when the runner helper says so.
-    monkeypatch.setattr(module, "_runner_tariff_options", lambda cfg: None)
+    monkeypatch.setattr(module, "_runner_tariff_options", lambda cfg, *a, **k: None)
     coord = make_coordinator()
     assert state_of("import_price", coord) is None
     assert state_of("export_price", coord) is None
@@ -441,7 +441,9 @@ def test_a_valued_price_has_no_reason(monkeypatch):
     )
 
     _resolver(monkeypatch, True)
-    monkeypatch.setattr(module, "_runner_tariff_options", options_from_config)
+    monkeypatch.setattr(
+        module, "_runner_tariff_options", lambda cfg, *a, **k: options_from_config(cfg)
+    )
     config = make_config()
     config.supplier_id = "acme"
     config.contract_id = "dynamic"
