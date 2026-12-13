@@ -261,6 +261,25 @@ def test_field_status_confirmed_condition_confirms_the_bonus():
     assert rows["feed_in_bonus"] == ("confirmed", "catalogue")
 
 
+def test_field_status_user_confirmed_component_is_confirmed():
+    rows = _rows(UserTerms(confirmed_components=frozenset({"fixed_monthly"})))
+    assert rows["fixed_monthly"] == ("confirmed", "catalogue")
+    # only the confirmed kind changes; the others keep their status
+    assert rows["feed_in_markup"] == ("missing", "catalogue")
+    assert rows["feed_in_bonus"] == ("unconfirmed", "catalogue")
+    assert rows["purchase_markup"] == ("confirmed", "catalogue")
+
+
+def test_field_status_unconfirmed_component_stays_unconfirmed_without_it():
+    rows = _rows(UserTerms(confirmed_components=frozenset({"purchase_markup"})))
+    assert rows["fixed_monthly"] == ("unconfirmed", "catalogue")
+
+
+def test_field_status_confirmed_component_still_needs_its_bonus_condition():
+    rows = _rows(UserTerms(confirmed_components=frozenset({"feed_in_bonus"})))
+    assert rows["feed_in_bonus"] == ("unconfirmed", "catalogue")
+
+
 def test_field_status_without_profile_is_none():
     assert field_status(None, UserTerms()) is None
 
