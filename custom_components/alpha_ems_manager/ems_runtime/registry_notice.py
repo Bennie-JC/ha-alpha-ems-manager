@@ -26,10 +26,12 @@ from ..ems.tariffs.registry import (
     Registry,
     RegistryState,
     load_effective,
+    profile_at,
 )
 from ..ems.tariffs.terms import (
     Resolution,
     UserTerms,
+    field_status,
     resolve,
     uncertain_terms,
     unconfirmed_kinds,
@@ -178,6 +180,26 @@ def _state_invalid(state: RegistryState) -> bool:
     return state.reason in _INVALID_OVERRIDE_REASONS
 
 
+def _profile_fields(
+    supplier: str, contract: str, cfg: Any, today: date
+) -> dict[str, Any]:
+    """Per-field status of the active profile and of the one valid on 2027-01-01."""
+    out: dict[str, Any] = {"current": None, "year_2027": None}
+    if not (supplier and contract and _BUNDLED is not None):
+        return out
+    try:
+        terms = UserTerms.from_dict(getattr(cfg, "user_terms", None) or {})
+    except ValueError:
+        return out
+    out["current"] = field_status(
+        profile_at(_BUNDLED, supplier, contract, today), terms
+    )
+    out["year_2027"] = field_status(
+        profile_at(_BUNDLED, supplier, contract, max(today, date(2027, 1, 1))), terms
+    )
+    return out
+
+
 def registry_health(cfg: Any, today: date) -> dict[str, Any]:
     """Diagnostics block: source, valid, expired and a reason code (no contents)."""
     state = _STATE
@@ -212,6 +234,7 @@ def registry_health(cfg: Any, today: date) -> dict[str, Any]:
         "reason": state.reason,
         "uncertain": list(uncertain),
         "any_uncertain": bool(uncertain),
+        "profile_fields": _profile_fields(supplier, contract, cfg, today),
     }
 
 

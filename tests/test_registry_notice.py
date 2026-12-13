@@ -470,6 +470,7 @@ def test_bad_override_raises_one_invalid_issue(spies):
         "reason": "override_invalid",
         "uncertain": ["energy_tax_eur_kwh", "tax_reduction_eur_year"],
         "any_uncertain": True,
+        "profile_fields": {"current": None, "year_2027": None},
     }
 
 
@@ -509,6 +510,7 @@ def test_health_reports_expired_profile_without_contents(at):
         "reason",
         "uncertain",
         "any_uncertain",
+        "profile_fields",
     }
     assert health["expired"] is True and health["valid"] is True
 
@@ -632,6 +634,49 @@ def test_health_flags_configured_supplier_without_resolvable_profile(at):
     assert health["any_uncertain"] is True
     assert "unconfirmed_supplier_profile" in health["uncertain"]
     assert "unconfirmed_supplier_profile" not in none_set["uncertain"]
+
+
+def test_health_lists_field_status_for_current_and_2027_profile(at):
+    registry = _registry(confirmed=False)
+    at(date(2026, 12, 1), registry)
+    with (
+        _with_state("bundled", None),
+        patch.object(registry_notice, "_BUNDLED", registry),
+    ):
+        health = registry_notice.registry_health(_cfg(), date(2027, 1, 5))
+        before = registry_notice.registry_health(_cfg(), date(2026, 12, 1))
+        none = registry_notice.registry_health(
+            _cfg(supplier_id="", contract_id=""), date(2027, 1, 5)
+        )
+    fields = health["profile_fields"]
+    assert fields["current"]["version"] == 1
+    assert fields["current"]["profile_confirmed"] is True
+    assert {r["status"] for r in fields["current"]["fields"]} == {"unconfirmed"}
+    assert fields["year_2027"] == fields["current"]
+    # before 2027 there is no profile today, but the 2027 one is still reported
+    assert before["profile_fields"]["current"] is None
+    assert before["profile_fields"]["year_2027"] == fields["current"]
+    assert none["profile_fields"] == {"current": None, "year_2027": None}
+
+
+def test_health_override_confirms_only_that_field(at):
+    registry = _registry(confirmed=False)
+    at(date(2027, 1, 5), registry)
+    cfg = _cfg(user_terms={"overrides": {"feed_in_bonus": 0.01}})
+    with (
+        _with_state("bundled", None),
+        patch.object(registry_notice, "_BUNDLED", registry),
+    ):
+        rows = registry_notice.registry_health(cfg, date(2027, 1, 5))["profile_fields"][
+            "current"
+        ]["fields"]
+    by = {r["kind"]: r for r in rows}
+    assert by["feed_in_bonus"] == {
+        "kind": "feed_in_bonus",
+        "status": "confirmed",
+        "source": "override",
+    }
+    assert any(r["status"] == "unconfirmed" for r in rows)
 
 
 def _profile_with(*specs):
