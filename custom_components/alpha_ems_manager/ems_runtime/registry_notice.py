@@ -19,6 +19,7 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 
 from ..const import DOMAIN
+from ..ems.tariffs.calculator import FRACTION_UNIT, markup_fraction
 from ..ems.tariffs.model import TariffRules
 from ..ems.tariffs.registry import (
     Profile,
@@ -124,6 +125,9 @@ class ProfileTerms:
     feed_in_compensation: float = 0.0
     feed_in_fee_per_kwh: float = 0.0
     feed_in_fee_fixed_month_eur: float = 0.0
+    #: Statutory export floor as a share of the market price (largest confirmed
+    #: ``fraction_of_supply_tariff`` markup); never part of the flat amount.
+    feed_in_floor_fraction: float = 0.0
     unconfirmed: tuple[str, ...] = ()
     # Kinds of the components skipped because they are unconfirmed. They add
     # nothing to the values above (no amount is invented); this makes the skip
@@ -147,12 +151,21 @@ def profile_terms_excl_vat(profile: Profile) -> ProfileTerms:
         if comp.kind == "purchase_markup":
             margin += comp.value / (1.0 + vat) if comp.incl_vat else comp.value
         elif comp.kind in ("feed_in_markup", "feed_in_bonus"):
+            if comp.unit in (FRACTION_UNIT, "fraction"):
+                continue  # a share of market, not a flat EUR/kWh amount
             compensation += comp.value
         elif comp.kind == "feed_in_fee_per_kwh":
             fee += comp.value
         elif comp.kind == "feed_in_fee_fixed_month":
             fixed += comp.value
-    return ProfileTerms(margin, compensation, fee, fixed, unconfirmed_kinds(profile))
+    return ProfileTerms(
+        margin,
+        compensation,
+        fee,
+        fixed,
+        markup_fraction(profile),
+        unconfirmed_kinds(profile),
+    )
 
 
 def _state_invalid(state: RegistryState) -> bool:
