@@ -53,3 +53,14 @@ optional `Discovered` values defaulting to `None`.
 | `network` | `role` |
 | `price_sources` | `kind` |
 | `history` (single, no `ref`) | `recorder_available`, `days_available` |
+
+## Wizard safety step
+
+The guided setup wizard always shows a safety step, also when every item was
+detected with high confidence. It asks for battery capacity, maximum charge and
+discharge power, the grid connection limit and both sign conventions. Detected
+values are only suggested; a limit the profile does not give has no default, and
+nothing is stored until the user submits the step. Out-of-range values and
+unknown sign conventions give a field error. The confirmed values are stored as
+the same flat keys the classic setup writes, and the later missing-data step
+does not ask for them again.

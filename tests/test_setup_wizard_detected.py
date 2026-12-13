@@ -47,6 +47,24 @@ async def _to_detected(hass: HomeAssistant, profile: InstallationProfile):
     )
 
 
+SAFETY = {
+    "battery_capacity_kwh": 10.0,
+    "battery_max_charge_kw": 5.0,
+    "battery_max_discharge_kw": 5.0,
+    "grid_connection_kw": 10.0,
+    "battery_min_soc_percent": 20.0,
+    "battery_power_sign": "negative_is_charge",
+    "grid_power_sign": "positive_is_import",
+}
+
+
+async def _confirm_safety(hass: HomeAssistant, result, **override):
+    assert result["step_id"] == "safety"
+    return await hass.config_entries.flow.async_configure(
+        result["flow_id"], {**SAFETY, **override}
+    )
+
+
 def test_confidence_wording_is_not_numeric() -> None:
     assert confidence_label(0.95) == "high"
     assert confidence_label(MISSING_CONFIDENCE_THRESHOLD) == "medium"
@@ -76,6 +94,7 @@ async def test_everything_accepted_skips_missing_and_fills_draft(
 ) -> None:
     result = await _to_detected(hass, _profile(0.9))
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await _confirm_safety(hass, result)
     assert result["step_id"] == "summary"
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -85,12 +104,14 @@ async def test_everything_accepted_skips_missing_and_fills_draft(
 async def test_rejected_item_moves_to_missing_step(hass: HomeAssistant) -> None:
     result = await _to_detected(hass, _profile(0.9))
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"wrong_items": ["battery_capacity_kwh"]}
+        result["flow_id"], {"wrong_items": ["battery_capacity_kwh", "ev_present"]}
     )
+    # Battery capacity is a safety item: it is re-asked there, not in missing.
+    result = await _confirm_safety(hass, result, battery_capacity_kwh=13.5)
     assert result["step_id"] == "missing"
-    assert list(result["data_schema"].schema) == ["battery_capacity_kwh"]
+    assert list(result["data_schema"].schema) == ["ev_present"]
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"battery_capacity_kwh": 13.5}
+        result["flow_id"], {"ev_present": True}
     )
     assert result["step_id"] == "summary"
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
@@ -101,6 +122,7 @@ async def test_rejected_item_moves_to_missing_step(hass: HomeAssistant) -> None:
 async def test_absent_item_is_asked_and_only_that_one(hass: HomeAssistant) -> None:
     result = await _to_detected(hass, _profile(0.9, skip="peak_kw"))
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await _confirm_safety(hass, result)
     assert result["step_id"] == "missing"
     assert list(result["data_schema"].schema) == ["solar_peak_kw"]
 
@@ -112,6 +134,7 @@ async def test_rejected_value_is_not_kept_when_missing_answer_differs(
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"wrong_items": ["ev_present"]}
     )
+    result = await _confirm_safety(hass, result)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"ev_present": False}
     )
