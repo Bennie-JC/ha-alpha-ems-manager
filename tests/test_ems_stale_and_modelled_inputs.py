@@ -7,6 +7,8 @@ from datetime import UTC, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from custom_components.alpha_ems_manager import const, ems_runner
 from custom_components.alpha_ems_manager.const import (
     EMS_MAX_PRICE_AGE_MINUTES,
@@ -20,7 +22,10 @@ from custom_components.alpha_ems_manager.ems_bridge import (
     BridgeSnapshot,
     snapshot_from_coordinator,
 )
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 from tests.test_ems_live_steering import CHARGING, NOW, _outcome, _step
+
+pytestmark = pytest.mark.usefixtures("confirmed_tariffs")
 
 FIRST = ems_runner._quarter_floor(NOW.astimezone(UTC))
 NEW_REASONS = ("stale_prices", "stale_pv_forecast", "modelled_prices_only")

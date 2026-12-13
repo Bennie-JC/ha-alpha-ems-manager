@@ -97,6 +97,7 @@ from custom_components.alpha_ems_manager.execution import (
     parse_target,
     target_as_published,
 )
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .live_capability import assert_charge_only_capability
 from .lp_targets import inject_targets
@@ -109,7 +110,7 @@ from .test_beta23_lifecycle_reporting import (
 from .test_control_pipeline import make_intent
 from .test_stage_b_controller import progress_of
 
-pytestmark = pytest.mark.usefixtures("control_surface")
+pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
 
 
 def charge_target():

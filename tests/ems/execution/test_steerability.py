@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from unittest.mock import patch
 
+import pytest
+
 from custom_components.alpha_ems_manager import ems_runner
 from custom_components.alpha_ems_manager.ems.execution import steerability as sm
 from custom_components.alpha_ems_manager.ems.execution.executability import (
@@ -20,6 +22,9 @@ from custom_components.alpha_ems_manager.ems.optimizer.result import (
     StepPlan,
 )
 from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("confirmed_tariffs")
 
 NOW = datetime(2026, 12, 9, 10, 7, tzinfo=UTC)
 LIMITS = PlanLimits(

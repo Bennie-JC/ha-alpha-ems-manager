@@ -272,14 +272,16 @@
           "battery_min_soc_percent": "Minimum state of charge",
           "battery_max_charge_kw": "Maximum charge power (AC)",
           "battery_max_discharge_kw": "Maximum discharge power (AC)",
-          "battery_round_trip_efficiency_percent": "Round-trip efficiency"
+          "battery_round_trip_efficiency_percent": "Round-trip efficiency",
+          "battery_efficiency_override": "Efficiency override (advanced)"
         },
         "data_description": {
           "battery_capacity_kwh": "The usable energy of the pack itself, on the DC side, in kWh. Take the usable figure from your battery's data sheet rather than a charge or discharge test result, which is measured on the AC side and is a few per cent smaller. Nothing can work this out from a percentage sensor, so it has no default: leave it empty and the battery planning stays unavailable rather than guessing.",
           "battery_min_soc_percent": "The lowest state of charge the planning uses. Without the emergency reserve it is a hard floor. With the emergency reserve on, the reserve rules apply and this value is not an absolute floor. 0 % is allowed and means no reserve of its own, in which case only your inverter's own floor applies.",
           "battery_max_charge_kw": "The most the battery can be charged at, measured on the AC side, in kW. Usually the inverter's rating. No default, for the same reason as capacity.",
           "battery_max_discharge_kw": "The most the battery can be discharged at, measured on the AC side, in kW. Usually the inverter's rating.",
-          "battery_round_trip_efficiency_percent": "How much of the energy put in comes back out again, AC to AC, as a percentage. Around 90 % is typical for a home battery. Enter 90, not 0.9."
+          "battery_round_trip_efficiency_percent": "How much of the energy put in comes back out again, AC to AC, as a percentage. Around 90 % is typical for a home battery. Enter 90, not 0.9.",
+          "battery_efficiency_override": "Optional. Forces the round-trip efficiency the planner uses, in percent (50 to 100), instead of the learned or configured value. Leave empty to use the learned value once it is reliable, otherwise the figure above."
         }
       },
       "control": {
@@ -799,7 +801,8 @@
           "curtail_negative_price": "Curtailing solar: the export price is negative",
           "curtail_export_limit": "Curtailing solar: the export limit is reached",
           "curtail_no_room": "Curtailing solar: nowhere to put the energy",
-          "limited_by_soc_bound": "Limited by the battery charge limits"
+          "limited_by_soc_bound": "Limited by the battery charge limits",
+          "blocked_unconfirmed_tariffs": "Not trading: the tariffs are not confirmed"
         }
       },
       "control_state": {
@@ -1066,6 +1069,10 @@
     "health_check_failed": {
       "title": "A health check could not run",
       "description": "One of the health checks could not run. Reload Alpha EMS Manager from Settings > Devices & services; if it returns, update the integration."
+    },
+    "tariffs_unconfirmed": {
+      "title": "Tariffs are not confirmed: no grid trading",
+      "description": "Alpha EMS cannot confirm these tariff items: {missing}. Until they are confirmed, the battery stays in self-consumption mode and no grid charging or export is planned or executed. This also applies briefly after a restart, until the first planning run. Open Alpha EMS Manager, choose Configure, go to the economics page and complete the items. This notice clears once the tariffs are confirmed."
     }
   },
   "services": {

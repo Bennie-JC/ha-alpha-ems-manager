@@ -865,6 +865,9 @@ CONF_BATTERY_MAX_DISCHARGE_KW: Final = "battery_max_discharge_kw"
 CONF_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT: Final = (
     "battery_round_trip_efficiency_percent"
 )
+#: Advanced override of the round-trip efficiency the LP uses, in percent. Empty
+#: (absent) means no override. When set it wins over the learned value.
+CONF_BATTERY_EFFICIENCY_OVERRIDE: Final = "battery_efficiency_override"
 
 # --- Sign conventions ---------------------------------------------------------
 
@@ -945,6 +948,9 @@ MAX_BATTERY_POWER_KW: Final = 50.0
 #: would otherwise model a plausible-looking 90 %-loss battery.
 MIN_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT: Final = 50.0
 MAX_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT: Final = 100.0
+#: A learned round-trip efficiency feeds the LP only from this confidence on
+#: (0..1, the learner's own scale); below it the configured value is used.
+MIN_LEARNED_EFFICIENCY_CONFIDENCE: Final = 0.5
 
 #: How far outside 0..100 a state-of-charge reading may sit and still be clamped
 #: back rather than refused. Sensor noise around either end is real; anything
@@ -2823,6 +2829,7 @@ SENSOR_BATTERY_ROI: Final = "battery_roi"
 #: Insight sensors (EMS next generation). They read ``coordinator.insight``.
 SENSOR_NG_NEXT_ACTION: Final = "ng_next_action"
 SENSOR_NG_DECISION_REASON: Final = "ng_decision_reason"
+SENSOR_NG_DECISION_EXPLANATION: Final = "ng_decision_explanation"
 SENSOR_NG_PLAN_HORIZON: Final = "ng_plan_horizon"
 SENSOR_NG_PLAN_NET_COST: Final = "ng_plan_net_cost"
 SENSOR_NG_SOLVE_TIME: Final = "ng_solve_time"

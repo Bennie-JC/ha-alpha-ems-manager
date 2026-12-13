@@ -272,14 +272,16 @@
           "battery_min_soc_percent": "Minimale laadtoestand",
           "battery_max_charge_kw": "Maximaal laadvermogen (AC)",
           "battery_max_discharge_kw": "Maximaal ontlaadvermogen (AC)",
-          "battery_round_trip_efficiency_percent": "Rendement heen en terug"
+          "battery_round_trip_efficiency_percent": "Rendement heen en terug",
+          "battery_efficiency_override": "Rendement-override (geavanceerd)"
         },
         "data_description": {
           "battery_capacity_kwh": "De bruikbare energie van de accu zelf, aan de DC-zijde, in kWh. Neem de bruikbare waarde uit het datablad van je accu en niet de uitkomst van een laad- of ontlaadtest: die is aan de AC-zijde gemeten en een paar procent lager. Dit is nergens uit een percentagesensor af te leiden en heeft daarom geen standaardwaarde. Laat het leeg en de accuplanning blijft onbeschikbaar in plaats van te gaan gokken.",
           "battery_min_soc_percent": "De laagste laadtoestand die de planning gebruikt. Zonder noodreserve is het een harde ondergrens. Met de noodreserve aan gelden de reserveregels en is deze waarde geen absolute ondergrens. 0 % is toegestaan en betekent geen eigen reserve; dan geldt alleen de ondergrens van je omvormer zelf.",
           "battery_max_charge_kw": "Het maximale laadvermogen van de accu, gemeten aan de AC-zijde, in kW. Meestal het vermogen van de omvormer. Geen standaardwaarde, om dezelfde reden als bij de capaciteit.",
           "battery_max_discharge_kw": "Het maximale ontlaadvermogen van de accu, gemeten aan de AC-zijde, in kW. Meestal het vermogen van de omvormer.",
-          "battery_round_trip_efficiency_percent": "Hoeveel van de ingestopte energie er weer uit komt, AC naar AC, in procenten. Rond 90 % is gebruikelijk voor een thuisaccu. Vul 90 in, niet 0,9."
+          "battery_round_trip_efficiency_percent": "Hoeveel van de ingestopte energie er weer uit komt, AC naar AC, in procenten. Rond 90 % is gebruikelijk voor een thuisaccu. Vul 90 in, niet 0,9.",
+          "battery_efficiency_override": "Optioneel. Forceert het rendement heen en terug dat de planner gebruikt, in procenten (50 tot 100), in plaats van de geleerde of ingestelde waarde. Leeg laten om de geleerde waarde te gebruiken zodra die betrouwbaar is, anders de waarde hierboven."
         }
       },
       "control": {
@@ -799,7 +801,8 @@
           "curtail_negative_price": "Zonnestroom begrenzen: de terugleverprijs is negatief",
           "curtail_export_limit": "Zonnestroom begrenzen: de terugleverlimiet is bereikt",
           "curtail_no_room": "Zonnestroom begrenzen: geen plek voor de energie",
-          "limited_by_soc_bound": "Beperkt door de laadgrenzen van de batterij"
+          "limited_by_soc_bound": "Beperkt door de laadgrenzen van de batterij",
+          "blocked_unconfirmed_tariffs": "Geen handel: de tarieven zijn niet bevestigd"
         }
       },
       "control_state": {
@@ -1066,6 +1069,10 @@
     "health_check_failed": {
       "title": "Een gezondheidscontrole kon niet draaien",
       "description": "Een van de gezondheidscontroles kon niet draaien. Laad Alpha EMS Manager opnieuw via Instellingen > Apparaten en diensten; komt het terug, werk de integratie dan bij."
+    },
+    "tariffs_unconfirmed": {
+      "title": "Tarieven zijn niet bevestigd: geen netshandel",
+      "description": "Alpha EMS kan deze tariefonderdelen niet bevestigen: {missing}. Tot ze bevestigd zijn blijft de batterij in eigen verbruik en wordt er niet van het net geladen of teruggeleverd, noch gepland noch uitgevoerd. Dit geldt ook kort na een herstart, tot de eerste planningsronde. Open Alpha EMS Manager, kies Configureren, ga naar de economiepagina en vul de onderdelen aan. Deze melding verdwijnt zodra de tarieven bevestigd zijn."
     }
   },
   "services": {

@@ -127,6 +127,7 @@ from .const import (
     CONF_ALPHAESS_EXTENDED_ALLOWLIST,
     CONF_AUTO_DASHBOARD,
     CONF_BATTERY_CAPACITY_KWH,
+    CONF_BATTERY_EFFICIENCY_OVERRIDE,
     CONF_BATTERY_INVESTMENT_DATE,
     CONF_BATTERY_INVESTMENT_EUR,
     CONF_BATTERY_MAX_CHARGE_KW,
@@ -467,7 +468,7 @@ from .ems.prices.blocks import price_day_to_blocks
 from .ems.prices.quarters import market_day_quarters
 from .ems.tariffs import options_from_config, priced_intervals, prices_for_quarters
 from .ems.tariffs.from_options import tariff_rules_missing
-from .ems_bridge import entry_options
+from .ems_bridge import entry_options, resolve_coordinator_efficiency
 from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
 from .ems_insight_inputs import capture_day_prices
 from .ems_ledger_store import LedgerStore
@@ -1017,6 +1018,9 @@ class SourceConfig:
     user_terms: dict[str, Any] | None = None
     #: Site export limit in kW at the meter; ``None`` means no limit.
     max_export_kw: float | None = None
+    #: Advanced override of the LP round-trip efficiency in percent; ``None`` =
+    #: none (the learned value or the configured one is used).
+    battery_efficiency_override_percent: float | None = None
     #: Own price source (default off; read-only plumbing, no consumer yet).
     own_price_source_enabled: bool = DEFAULT_OWN_PRICE_SOURCE_ENABLED
     own_price_source_order: tuple[str, ...] = DEFAULT_OWN_PRICE_SOURCE_ORDER
@@ -1081,6 +1085,9 @@ class SourceConfig:
             battery_round_trip_efficiency_percent=_number(
                 value(CONF_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT),
                 DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
+            ),
+            battery_efficiency_override_percent=_optional_number(
+                value(CONF_BATTERY_EFFICIENCY_OVERRIDE)
             ),
             control_export_margin_percent=_number(
                 value(CONF_CONTROL_EXPORT_MARGIN_PERCENT),
@@ -13700,7 +13707,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 max_charge_kw=self.config.battery_max_charge_kw,
                 max_discharge_kw=self.config.battery_max_discharge_kw,
                 round_trip_efficiency_percent=(
-                    self.config.battery_round_trip_efficiency_percent
+                    resolve_coordinator_efficiency(self).value_pct
                 ),
                 max_soc_percent=BATTERY_MAX_SOC_PERCENT,
             ),
@@ -16223,7 +16230,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 max_charge_kw=self.config.battery_max_charge_kw,
                 max_discharge_kw=self.config.battery_max_discharge_kw,
                 round_trip_efficiency_percent=(
-                    self.config.battery_round_trip_efficiency_percent
+                    resolve_coordinator_efficiency(self).value_pct
                 ),
                 # The physical floor: with the emergency reserve on, the manual
                 # minimum no longer feeds it, and the inverter cutoff derives from it.

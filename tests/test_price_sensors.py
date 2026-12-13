@@ -250,6 +250,15 @@ def test_one_fee_change_moves_sensor_and_optimizer_by_the_same_amount():
         assert more_imp[i] == pytest.approx(base_imp[i])
 
 
+def test_empty_rules_date_gives_all_in_prices_not_the_market_price():
+    coord = make_coordinator(config=SimpleNamespace(tariff_rules_from=""))
+    imp = state_of("import_price", coord)
+    exp = state_of("export_price", coord)
+    assert imp is not None and exp is not None
+    assert imp != pytest.approx(MARKET[0])
+    assert imp != pytest.approx(exp)
+
+
 def test_default_install_uses_the_automatic_rules_not_the_market_price():
     """An empty ``tariff_rules_from`` means automatic rules (#1155): all-in prices."""
     coord = make_coordinator(config=SimpleNamespace(tariff_rules_from=""))

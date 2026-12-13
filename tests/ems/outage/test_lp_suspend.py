@@ -17,6 +17,9 @@ from custom_components.alpha_ems_manager.ems_runner import (
     lp_suspended_now,
 )
 from custom_components.alpha_ems_manager.ems_runtime.shadow import live_targets
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("confirmed_tariffs")
 
 
 @pytest.fixture(autouse=True)
