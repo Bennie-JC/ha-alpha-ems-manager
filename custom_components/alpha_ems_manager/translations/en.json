@@ -4,91 +4,7 @@
     "step": {
       "welcome": {
         "title": "Welcome to Alpha EMS Manager",
-        "description": "Alpha EMS Manager sets itself up from what it finds in your installation. Choose classic setup only if you want to select every entity yourself.",
-        "data": {
-          "classic_setup": "Use classic setup"
-        },
-        "data_description": {
-          "classic_setup": "Walk through the manual steps instead of the guided flow."
-        }
-      },
-      "identity": {
-        "title": "Alpha EMS Manager",
-        "description": "Alpha EMS Manager learns how much electricity your household actually uses. It reads entities that other integrations already provide and never contacts an external service itself.",
-        "data": {
-          "name": "Instance name",
-          "house_load_entity": "House load power",
-          "daily_house_load_entity": "Daily house load (validation, optional)",
-          "has_pv": "This system has solar panels",
-          "use_pv_forecast": "Use a PV forecast source",
-          "ev_power_entity": "EV charger power (optional)"
-        },
-        "data_description": {
-          "name": "Used for the device name and the entity ids. Leave it as Alpha EMS unless you run more than one instance.",
-          "house_load_entity": "Instantaneous household consumption in W or kW, independent of solar, battery and grid flows. On AlphaESS this is Current House Load.",
-          "daily_house_load_entity": "Optional cumulative daily total in kWh, used only as an end-of-day cross-check. It is never used as the learning source.",
-          "has_pv": "Enables the solar production source on the next screens.",
-          "use_pv_forecast": "Requires a configured Solcast PV Forecast integration. When on, expected production is netted against predicted load and recorded as evidence against what the panels actually produced.",
-          "ev_power_entity": "Optional. If your EV charges behind the house-load meter, select its power sensor here and Alpha EMS will learn household demand with EV charging removed. Any W or kW sensor works; no particular charger brand is assumed."
-        }
-      },
-      "battery": {
-        "title": "Battery",
-        "description": "Select the battery sensors, confirm how your system reports charging, and enter the battery's own limits. The limits are used only to work out what the battery could do; Alpha EMS never sends a command to it.",
-        "data": {
-          "battery_soc_entity": "Battery state of charge",
-          "battery_power_entity": "Battery power",
-          "battery_power_sign": "Battery power sign convention",
-          "battery_capacity_kwh": "Usable battery capacity (DC)",
-          "battery_min_soc_percent": "Minimum state of charge",
-          "battery_max_charge_kw": "Maximum charge power (AC)",
-          "battery_max_discharge_kw": "Maximum discharge power (AC)"
-        },
-        "data_description": {
-          "battery_soc_entity": "A percentage sensor, for example AlphaESS SoC Battery.",
-          "battery_power_entity": "Instantaneous battery power in W or kW.",
-          "battery_power_sign": "Check a moment when the battery is charging. AlphaESS reports a negative value while charging, which is the default here.",
-          "battery_capacity_kwh": "The usable energy of the pack itself, on the DC side, in kWh. Take the usable figure from your battery's data sheet rather than a charge or discharge test result, which is measured on the AC side and is a few per cent smaller. Nothing can work this out from a percentage sensor, so it has no default: leave it empty and the battery planning stays unavailable rather than guessing.",
-          "battery_min_soc_percent": "The lowest state of charge the planning uses. Without the emergency reserve it is a hard floor. With the emergency reserve on, the reserve rules apply and this value is not an absolute floor. 0 % is allowed and means no reserve of its own, in which case only your inverter's own floor applies.",
-          "battery_max_charge_kw": "The most the battery can be charged at, measured on the AC side, in kW. Usually the inverter's rating. No default, for the same reason as capacity.",
-          "battery_max_discharge_kw": "The most the battery can be discharged at, measured on the AC side, in kW. Usually the inverter's rating."
-        }
-      },
-      "solar": {
-        "title": "Solar production",
-        "description": "Select the sensor that reports how much your panels are generating right now.",
-        "data": {
-          "pv_power_entity": "PV production power"
-        },
-        "data_description": {
-          "pv_power_entity": "Instantaneous solar generation in W or kW. Recorded per quarter-hour for the energy-balance check and as evidence against the forecast; it never changes the learned household load."
-        }
-      },
-      "grid": {
-        "title": "Grid meter",
-        "description": "Any meter integration works here, such as HomeWizard P1, DSMR or SlimmeLezer.",
-        "data": {
-          "grid_power_entity": "Grid power",
-          "grid_power_sign": "Grid power sign convention",
-          "grid_export_energy_entity": "Cumulative grid export counter (optional)"
-        },
-        "data_description": {
-          "grid_power_entity": "Instantaneous grid exchange in W or kW.",
-          "grid_power_sign": "Check a moment when you are drawing from the grid. Most Dutch meters report a positive value while importing, which is the default here.",
-          "grid_export_energy_entity": "A total exported energy counter from the meter itself, in kWh. Optional, and used only to audit reported export against what physically crossed the meter. It never influences planning, trading or control."
-        }
-      },
-      "sources": {
-        "title": "Prices and forecast",
-        "description": "Alpha EMS Manager reads these integrations through Home Assistant. It never calls their APIs and never duplicates their entities.",
-        "data": {
-          "frank_entry_id": "Frank Quarter Prices instance",
-          "solcast_entry_id": "Solcast PV Forecast instance"
-        },
-        "data_description": {
-          "frank_entry_id": "Optional fallback. Selecting the integration instead of individual entities means renaming an entity later will not break anything.",
-          "solcast_entry_id": "Only required because you enabled the PV forecast."
-        }
+        "description": "Alpha EMS Manager sets itself up from what it finds in your installation."
       },
       "summary": {
         "title": "Summary",
@@ -160,19 +76,11 @@
     "error": {
       "entity_not_found": "That entity does not exist. Pick one that is currently available.",
       "invalid_power_entity": "This must be a power sensor measured in W or kW.",
-      "invalid_energy_entity": "This must be an energy sensor measured in Wh or kWh.",
-      "invalid_percentage_entity": "This must be a percentage sensor measured in %.",
       "entity_not_numeric": "That entity does not report a number, so it cannot be used as a measurement.",
-      "solcast_not_configured": "You enabled the PV forecast, but Solcast PV Forecast is not set up. Add that integration first, or turn the PV forecast off.",
-      "ev_entity_same_as_house_load": "The flexible-load sensor must be a different entity from the house-load sensor. Baseline load is measured load minus flexible load, so selecting the same entity twice would make it zero for every interval.",
-      "min_soc_not_below_max": "The minimum state of charge must leave some usable energy, so it has to be below 100 %.",
       "out_of_range": "Out of range: enter a value within the allowed limits.",
       "invalid_sign": "Choose one of the listed sign conventions.",
       "boiler_t_min_above_t_max": "The minimum boiler temperature cannot be higher than the maximum.",
       "supplier_unknown": "No bundled tariff profile exists for this supplier and contract today."
-    },
-    "abort": {
-      "solcast_not_configured": "You enabled the PV forecast, but Solcast PV Forecast is not set up. Add that integration first, or go back and turn the PV forecast off."
     }
   },
   "options": {
@@ -951,6 +859,7 @@
         "name": "Outage status"
       },
       "ng_decision_reason": {
+        "name": "Decision reason",
         "state": {
           "charge_cheap_vs_future": "Charging: the price is low compared to the expected future value",
           "charge_pv_surplus": "Charging from surplus solar power",
@@ -965,6 +874,7 @@
         }
       },
       "control_state": {
+        "name": "Control State",
         "state": {
           "off": "Off",
           "inhibited": "Inhibited",
@@ -976,6 +886,7 @@
         }
       },
       "battery_owner": {
+        "name": "Battery Owner",
         "state": {
           "automatic": "Automatic",
           "manual": "Manual",
@@ -984,6 +895,7 @@
         }
       },
       "ev_decision_reason": {
+        "name": "EV Decision Reason",
         "state": {
           "charging": "Charging",
           "waiting": "Waiting for a cheaper slot",
@@ -1020,6 +932,7 @@
         }
       },
       "ng_next_action": {
+        "name": "Next action",
         "state": {
           "charge": "Charge",
           "discharge": "Discharge",
@@ -1028,6 +941,7 @@
         }
       },
       "ng_active_strategy": {
+        "name": "Active strategy",
         "state": {
           "lp": "LP optimizer",
           "dp": "Dynamic-programming optimizer (removed)",
@@ -1036,6 +950,7 @@
         }
       },
       "ng_fallback_reason": {
+        "name": "Fallback reason",
         "state": {
           "solver_failed": "Solver failed",
           "solver_timeout": "Solver timed out",
@@ -1065,6 +980,7 @@
         }
       },
       "ng_plan_net_cost": {
+        "name": "Plan net cost",
         "state_attributes": {
           "sign": {
             "name": "Sign",
@@ -1081,6 +997,7 @@
         }
       },
       "emergency_reserve_reason": {
+        "name": "Emergency reserve reason",
         "state_attributes": {
           "level": {
             "name": "Risk level"
@@ -1097,6 +1014,7 @@
         }
       },
       "emergency_weather_warnings": {
+        "name": "Emergency weather warnings",
         "state_attributes": {
           "warnings": {
             "name": "Warnings"
@@ -1104,6 +1022,7 @@
         }
       },
       "emergency_interruptions": {
+        "name": "Emergency grid interruptions",
         "state_attributes": {
           "interruptions": {
             "name": "Interruptions"
@@ -1111,6 +1030,7 @@
         }
       },
       "emergency_next_change": {
+        "name": "Emergency reserve next change",
         "state_attributes": {
           "next_percent": {
             "name": "Next reserve"
@@ -1118,6 +1038,7 @@
         }
       },
       "emergency_sources": {
+        "name": "Emergency sources healthy",
         "state_attributes": {
           "sources": {
             "name": "Sources"
@@ -1151,6 +1072,156 @@
           "outage_simulation_not_approved": "Outage: simulation not approved",
           "outage_shadow_period": "Outage: shadow period running"
         }
+      },
+      "expected_house_load_today": {
+        "name": "Expected House Load Today"
+      },
+      "expected_house_load_tomorrow": {
+        "name": "Expected House Load Tomorrow"
+      },
+      "learning_days": {
+        "name": "Learning Days"
+      },
+      "forecast_error_yesterday": {
+        "name": "Forecast Error Yesterday"
+      },
+      "campaign_starts_today": {
+        "name": "Campaign Starts Today"
+      },
+      "battery_planned_power": {
+        "name": "Planned Battery Power"
+      },
+      "battery_usable_energy": {
+        "name": "Usable Battery Energy"
+      },
+      "dynamic_battery_reserve": {
+        "name": "Dynamic Battery Reserve"
+      },
+      "minimum_soc_forecast": {
+        "name": "Minimum SoC Forecast"
+      },
+      "ev_charge_plan": {
+        "name": "EV Charge Plan"
+      },
+      "ev_expected_soc_at_departure": {
+        "name": "EV Expected SoC at Departure"
+      },
+      "lp_plan_series": {
+        "name": "LP Plan Series"
+      },
+      "import_price": {
+        "name": "Import Price"
+      },
+      "export_price": {
+        "name": "Export Price"
+      },
+      "house_load_power": {
+        "name": "House Load Power"
+      },
+      "solar_power": {
+        "name": "Solar Power"
+      },
+      "grid_power": {
+        "name": "Grid Power"
+      },
+      "battery_power": {
+        "name": "Battery Power"
+      },
+      "battery_soc": {
+        "name": "Battery SoC"
+      },
+      "battery_throughput": {
+        "name": "Battery Throughput"
+      },
+      "economic_value": {
+        "name": "Economic Value"
+      },
+      "battery_roi": {
+        "name": "Battery Return"
+      },
+      "ng_decision_explanation": {
+        "name": "Decision explanation"
+      },
+      "ng_plan_horizon": {
+        "name": "Plan horizon"
+      },
+      "ng_solve_time": {
+        "name": "Solve time"
+      },
+      "ng_net_return_today": {
+        "name": "Net return today"
+      },
+      "ng_net_return_month": {
+        "name": "Net return this month"
+      },
+      "ng_start_advice_time": {
+        "name": "Start advice"
+      },
+      "ng_equivalent_cycles_today": {
+        "name": "Equivalent cycles today"
+      },
+      "forecast_error_trend_load": {
+        "name": "Load forecast error trend"
+      },
+      "forecast_error_trend_pv": {
+        "name": "PV forecast error trend"
+      },
+      "forecast_error_trend_cop": {
+        "name": "COP forecast error trend"
+      },
+      "expected_base_load": {
+        "name": "Expected base load"
+      },
+      "expected_pv": {
+        "name": "Expected PV"
+      },
+      "measured_load_so_far": {
+        "name": "Measured load so far"
+      },
+      "actual_load_so_far": {
+        "name": "Base load so far"
+      },
+      "expected_remaining_load": {
+        "name": "Expected remaining load"
+      },
+      "expected_net_import": {
+        "name": "Expected net import"
+      },
+      "expected_net_export": {
+        "name": "Expected net export"
+      },
+      "expected_energy_cost": {
+        "name": "Expected energy cost"
+      },
+      "forecast_reliability": {
+        "name": "Forecast reliability"
+      },
+      "expected_heating_cooling": {
+        "name": "Expected heating cooling"
+      },
+      "expected_boiler": {
+        "name": "Expected boiler"
+      },
+      "expected_ev_need": {
+        "name": "Expected EV need"
+      },
+      "emergency_reserve_percent": {
+        "name": "Emergency reserve"
+      },
+      "emergency_reserve_kwh": {
+        "name": "Emergency reserve energy"
+      },
+      "emergency_backup_hours": {
+        "name": "Emergency backup duration"
+      },
+      "emergency_reserve_cost": {
+        "name": "Emergency reserve cost"
+      },
+      "outage_state": {
+        "name": "Outage state"
+      },
+      "outage_shadow_decision": {
+        "name": "Outage shadow decision"
       }
     }
   },

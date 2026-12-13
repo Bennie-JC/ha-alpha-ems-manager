@@ -349,9 +349,6 @@ from .validation import (
     validate_power_entity,
 )
 
-#: Welcome-step toggle that opens the classic manual setup.
-CONF_CLASSIC_SETUP = "classic_setup"
-
 # Filtered by domain only, deliberately *not* by ``device_class``.
 #
 # Validation accepts an entity on its ``unit_of_measurement`` (see validation.py),
@@ -1902,19 +1899,10 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_welcome(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Welcome screen; the classic toggle keeps the manual steps reachable."""
+        """Welcome screen; it only forwards to the guided steps."""
         if user_input is not None:
-            if user_input.get(CONF_CLASSIC_SETUP):
-                return await self.async_step_identity()
             return await self._async_goto("welcome")
-        schema = vol.Schema(
-            {
-                vol.Required(
-                    CONF_CLASSIC_SETUP, default=False
-                ): selector.BooleanSelector()
-            }
-        )
-        return self.async_show_form(step_id="welcome", data_schema=schema)
+        return self.async_show_form(step_id="welcome", data_schema=vol.Schema({}))
 
     # Placeholders: routed to, then forward until their own issues land.
     def _detected_text(self) -> str:
@@ -2152,236 +2140,6 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="summary",
             data_schema=vol.Schema({}),
             description_placeholders={"detected": summary},
-        )
-
-    # -- classic step 1: identity and shape -------------------------------
-
-    async def async_step_identity(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Collect the instance name, learning source and system shape."""
-        errors: dict[str, str] = {}
-
-        if user_input is not None:
-            error = validate_power_entity(self.hass, user_input[CONF_HOUSE_LOAD_ENTITY])
-            if error:
-                errors[CONF_HOUSE_LOAD_ENTITY] = error
-
-            daily = user_input.get(CONF_DAILY_HOUSE_LOAD_ENTITY)
-            if daily:
-                error = validate_energy_entity(self.hass, daily)
-                if error:
-                    errors[CONF_DAILY_HOUSE_LOAD_ENTITY] = error
-
-            ev = user_input.get(CONF_EV_POWER_ENTITY)
-            if ev:
-                error = validate_power_entity(self.hass, ev)
-                if error:
-                    errors[CONF_EV_POWER_ENTITY] = error
-                elif ev == user_input.get(CONF_HOUSE_LOAD_ENTITY):
-                    # baseline = max(measured - flexible, 0), so one entity in
-                    # both roles makes the baseline exactly zero for every
-                    # interval -- valid, complete, learned, and a confident
-                    # 0 kWh forecast. Nothing downstream can tell that apart
-                    # from a house that used no energy.
-                    errors[CONF_EV_POWER_ENTITY] = "ev_entity_same_as_house_load"
-
-            # Reported inline rather than as an abort: turning the forecast off
-            # is a perfectly good way forward, and an abort would throw away
-            # everything already typed.
-            if user_input.get(CONF_USE_PV_FORECAST) and not _entry_options(
-                self.hass, DOMAIN_SOLCAST
-            ):
-                errors[CONF_USE_PV_FORECAST] = "solcast_not_configured"
-
-            if not errors:
-                self._data.update(user_input)
-                return await self.async_step_battery()
-
-        schema = vol.Schema(
-            {
-                vol.Required(
-                    CONF_NAME, default=DEFAULT_INSTANCE_NAME
-                ): selector.TextSelector(),
-                vol.Required(CONF_HOUSE_LOAD_ENTITY): _POWER_SELECTOR,
-                vol.Optional(CONF_DAILY_HOUSE_LOAD_ENTITY): _ENERGY_SELECTOR,
-                vol.Optional(CONF_EV_POWER_ENTITY): _POWER_SELECTOR,
-                vol.Required(CONF_HAS_PV, default=True): selector.BooleanSelector(),
-                vol.Required(
-                    CONF_USE_PV_FORECAST, default=False
-                ): selector.BooleanSelector(),
-            }
-        )
-        return self.async_show_form(
-            step_id="identity",
-            data_schema=self.add_suggested_values_to_schema(schema, user_input),
-            errors=errors,
-        )
-
-    # -- step 2: battery --------------------------------------------------
-
-    async def async_step_battery(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Collect the battery sources, sign convention and planning limits.
-
-        The planning figures live here rather than in a step of their own so a
-        new installation reaches the end of the flow with a battery that can
-        actually be planned with. They are required for that reason -- and
-        because the integration already insists on a state-of-charge and a power
-        sensor, so it already assumes a battery exists.
-        """
-        errors: dict[str, str] = {}
-
-        if user_input is not None:
-            error = validate_percentage_entity(
-                self.hass, user_input[CONF_BATTERY_SOC_ENTITY]
-            )
-            if error:
-                errors[CONF_BATTERY_SOC_ENTITY] = error
-            error = validate_power_entity(
-                self.hass, user_input[CONF_BATTERY_POWER_ENTITY]
-            )
-            if error:
-                errors[CONF_BATTERY_POWER_ENTITY] = error
-
-            errors.update(_validate_battery(user_input))
-
-            if not errors:
-                self._data.update(user_input)
-                if self._data.get(CONF_HAS_PV):
-                    return await self.async_step_solar()
-                return await self.async_step_grid()
-
-        schema = vol.Schema(
-            {
-                vol.Required(CONF_BATTERY_SOC_ENTITY): _BATTERY_SELECTOR,
-                vol.Required(CONF_BATTERY_POWER_ENTITY): _POWER_SELECTOR,
-                vol.Required(
-                    CONF_BATTERY_POWER_SIGN, default=DEFAULT_BATTERY_POWER_SIGN
-                ): _sign_selector(BATTERY_SIGN_OPTIONS, "battery_power_sign"),
-                **_battery_planning_schema().schema,
-            }
-        )
-        return self.async_show_form(
-            step_id="battery",
-            data_schema=self.add_suggested_values_to_schema(schema, user_input),
-            errors=errors,
-        )
-
-    # -- step 3: solar (conditional) --------------------------------------
-
-    async def async_step_solar(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Collect the PV production source. Only reached when PV is present."""
-        errors: dict[str, str] = {}
-
-        if user_input is not None:
-            error = validate_power_entity(self.hass, user_input[CONF_PV_POWER_ENTITY])
-            if error:
-                errors[CONF_PV_POWER_ENTITY] = error
-            if not errors:
-                self._data.update(user_input)
-                return await self.async_step_grid()
-
-        schema = vol.Schema({vol.Required(CONF_PV_POWER_ENTITY): _POWER_SELECTOR})
-        return self.async_show_form(
-            step_id="solar",
-            data_schema=self.add_suggested_values_to_schema(schema, user_input),
-            errors=errors,
-        )
-
-    # -- step 4: grid -----------------------------------------------------
-
-    async def async_step_grid(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Collect the grid meter source and its sign convention."""
-        errors: dict[str, str] = {}
-
-        if user_input is not None:
-            error = validate_power_entity(self.hass, user_input[CONF_GRID_POWER_ENTITY])
-            if error:
-                errors[CONF_GRID_POWER_ENTITY] = error
-            counter = user_input.get(CONF_GRID_EXPORT_ENERGY_ENTITY)
-            if counter:
-                counter_error = validate_energy_entity(self.hass, counter)
-                if counter_error:
-                    errors[CONF_GRID_EXPORT_ENERGY_ENTITY] = counter_error
-            if not errors:
-                self._data.update(user_input)
-                return await self.async_step_sources()
-
-        schema = vol.Schema(
-            {
-                vol.Required(CONF_GRID_POWER_ENTITY): _POWER_SELECTOR,
-                vol.Required(
-                    CONF_GRID_POWER_SIGN, default=DEFAULT_GRID_POWER_SIGN
-                ): _sign_selector(GRID_SIGN_OPTIONS, "grid_power_sign"),
-                # **Optional, and read only by the beta.48 audit.** A cumulative
-                # counter the meter maintains is the one energy figure this
-                # integration can reach that does not come from the power sensor
-                # above -- so it is the only one that could ever contradict it, and
-                # it reaches no planner, economic, Stage B or safety path.
-                vol.Optional(CONF_GRID_EXPORT_ENERGY_ENTITY): _ENERGY_SELECTOR,
-            }
-        )
-        return self.async_show_form(
-            step_id="grid",
-            data_schema=self.add_suggested_values_to_schema(schema, user_input),
-            errors=errors,
-        )
-
-    # -- step 5: consumed integrations ------------------------------------
-
-    async def async_step_sources(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Select the Frank Quarter Prices and Solcast config entries."""
-        frank_options = _entry_options(self.hass, DOMAIN_FRANK)
-
-        wants_forecast = bool(self._data.get(CONF_USE_PV_FORECAST))
-        solcast_options = _entry_options(self.hass, DOMAIN_SOLCAST)
-        if wants_forecast and not solcast_options:
-            return self.async_abort(reason="solcast_not_configured")
-
-        if user_input is not None:
-            self._data.update(user_input)
-            return self.async_create_entry(
-                title=self._data.get(CONF_NAME) or DEFAULT_INSTANCE_NAME,
-                data=self._data,
-            )
-
-        fields: dict[Any, Any] = {}
-        if frank_options:
-            fields[vol.Optional(CONF_FRANK_ENTRY_ID)] = selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=frank_options,
-                    mode=selector.SelectSelectorMode.DROPDOWN,
-                )
-            )
-        if wants_forecast:
-            fields[vol.Required(CONF_SOLCAST_ENTRY_ID)] = selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=solcast_options,
-                    mode=selector.SelectSelectorMode.DROPDOWN,
-                )
-            )
-
-        if not fields:
-            # Neither Frank Quarter Prices nor a PV forecast to choose: an empty
-            # form would only be a dead click, so create the entry directly.
-            return self.async_create_entry(
-                title=self._data.get(CONF_NAME) or DEFAULT_INSTANCE_NAME,
-                data=self._data,
-            )
-
-        return self.async_show_form(
-            step_id="sources",
-            data_schema=self.add_suggested_values_to_schema(
-                vol.Schema(fields), user_input
-            ),
         )
 
     @staticmethod
@@ -2644,8 +2402,7 @@ _BATTERY_SOURCE_KEYS: tuple[str, ...] = (
 )
 
 #: Options menu registry: (category, profile category or None, step ids).
-#: ``None`` means the category is always offered. The retired ``sources`` step id
-#: stays callable as an alias but is not a menu entry.
+#: ``None`` means the category is always offered.
 OPTIONS_CATEGORIES: tuple[tuple[str, str | None, tuple[str, ...]], ...] = (
     ("grid", "grid", ("grid",)),
     ("solar", "solar", ("solar",)),
@@ -3456,12 +3213,6 @@ class AlphaEmsOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Show and validate the solar selections and the PV forecast."""
         return await self._sources_page("solar", _SOLAR_SOURCE_KEYS, user_input)
-
-    async def async_step_sources(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Alias of the retired sources page; its fields moved to the categories."""
-        return await self.async_step_grid(user_input)
 
     async def _sources_page(
         self,

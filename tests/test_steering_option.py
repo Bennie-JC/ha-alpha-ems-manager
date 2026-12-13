@@ -76,6 +76,7 @@ async def test_menu_lists_the_category_pages(
         "preferences",
         "control",
         "energy",
+        "advanced",
     ]
 
 

@@ -425,6 +425,7 @@ async def test_the_options_flow_still_opens_normally(
         "preferences",
         "control",
         "energy",
+        "advanced",
     }
 
     for page in ("grid", "battery", "control"):
