@@ -10,7 +10,6 @@ Synthetic data only.
 from __future__ import annotations
 
 import pytest
-from homeassistant.const import CURRENCY_EURO
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -92,7 +91,7 @@ EXPECTED: dict[str, dict[str, dict[str, tuple]]] = {
             "ev_decision_reason": (None, "enum", None),
             "ev_expected_soc_at_departure": ("%", None, None),
             "expected_base_load": ("kWh", "energy", None),
-            "expected_energy_cost": (CURRENCY_EURO, "monetary", None),
+            "expected_energy_cost": ("€", "monetary", None),
             "expected_house_load_today": ("kWh", "energy", None),
             "expected_house_load_tomorrow": ("kWh", "energy", None),
             "expected_net_export": ("kWh", "energy", None),
@@ -149,7 +148,7 @@ EXPECTED: dict[str, dict[str, dict[str, tuple]]] = {
             "ev_decision_reason": (None, "enum", None),
             "ev_expected_soc_at_departure": ("%", None, None),
             "expected_base_load": ("kWh", "energy", None),
-            "expected_energy_cost": (CURRENCY_EURO, "monetary", None),
+            "expected_energy_cost": ("€", "monetary", None),
             "expected_house_load_today": ("kWh", "energy", None),
             "expected_house_load_tomorrow": ("kWh", "energy", None),
             "expected_net_export": ("kWh", "energy", None),
@@ -216,7 +215,7 @@ EXPECTED: dict[str, dict[str, dict[str, tuple]]] = {
             "ev_expected_soc_at_departure": ("%", None, None),
             "expected_base_load": ("kWh", "energy", None),
             "expected_boiler": ("kWh", "energy", None),
-            "expected_energy_cost": (CURRENCY_EURO, "monetary", None),
+            "expected_energy_cost": ("€", "monetary", None),
             "expected_ev_need": ("kWh", "energy", None),
             "expected_heating_cooling": ("kWh", "energy", None),
             "expected_house_load_today": ("kWh", "energy", None),

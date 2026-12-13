@@ -42,6 +42,7 @@ def _step(i: int) -> SimpleNamespace:
         charge_ac_kwh=charge,
         discharge_ac_kwh=discharge,
         pv_used_kwh=0.0,
+        grid_charge_kwh=charge,
         curtailed_kwh=0.0,
         spill_kwh=0.0,
         soc_kwh=2.0 + (i % 7) * 0.5,
