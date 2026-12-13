@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -16,6 +17,9 @@ BAD_TEXT = re.compile(r"entity not available|entity not found", re.I)
 #: Console messages from the Lovelace config (card or view schema errors).
 LOVELACE_ERROR = re.compile(r"lovelace|hui-|card", re.I)
 SETTLE_TIMEOUT_MS = 30_000
+#: View name of the per-language scenario result; never a Lovelace view path (the
+#: managed dashboard has a real ``expectations`` view).
+EXPECTATIONS_VIEW = "@scenario-texts"
 
 #: Walks the DOM including open shadow roots; returns error cards and bad texts.
 COLLECT_JS = """(pattern) => {
@@ -36,28 +40,57 @@ COLLECT_JS = """(pattern) => {
   return {cards, texts};
 }"""
 
+#: Visible text of the page (display:none and hidden subtrees skipped), walking
+#: open shadow roots in one recursive pass.
+TEXT_JS = """() => {
+  const out = [];
+  const walk = (node) => {
+    if (node.nodeType === 3) {
+      out.push(node.textContent);
+      return;
+    }
+    if (node.nodeType === 1) {
+      const style = getComputedStyle(node);
+      if (style.display === 'none' || style.visibility === 'hidden') return;
+    }
+    if (node.shadowRoot) walk(node.shadowRoot);
+    for (const child of node.childNodes) walk(child);
+  };
+  walk(document);
+  return out.join('\\n');
+}"""
+
 
 @dataclass
 class PageResult:
     view: str
     language: str
+    scenario: str = ""
     error_cards: list[str] = field(default_factory=list)
     bad_texts: list[str] = field(default_factory=list)
+    missing_texts: list[str] = field(default_factory=list)
     console_errors: list[str] = field(default_factory=list)
     screenshot: str = ""
 
     @property
     def failed(self) -> bool:
-        return bool(self.error_cards or self.bad_texts or self.console_errors)
+        return bool(
+            self.error_cards
+            or self.bad_texts
+            or self.missing_texts
+            or self.console_errors
+        )
 
 
 def build_report(results: list[PageResult]) -> dict:
     failing = [
         {
+            "scenario": r.scenario,
             "view": r.view,
             "language": r.language,
             "error_cards": r.error_cards,
             "bad_texts": r.bad_texts,
+            "missing_texts": r.missing_texts,
             "console_errors": r.console_errors,
         }
         for r in results
@@ -67,6 +100,15 @@ def build_report(results: list[PageResult]) -> dict:
         "ok": bool(results) and not failing,
         "pages_checked": len(results),
         "failing": failing,
+        "results": [
+            {
+                "scenario": r.scenario,
+                "view": r.view,
+                "language": r.language,
+                "ok": not r.failed,
+            }
+            for r in results
+        ],
         "screenshots": [r.screenshot for r in results if r.screenshot],
     }
 
@@ -108,8 +150,15 @@ def check_views(
     artifacts: Path,
     dashboard: str,
     set_language,
+    scenario: str = "",
+    check_text: Callable[[str, str], list[str]] | None = None,
 ) -> list[PageResult]:
-    """Open every view in every language; screenshot each. Needs playwright."""
+    """Open every view in every language; screenshot each. Needs playwright.
+
+    ``check_text(language, page_text)`` returns the failed expectations about the
+    text of all views together; they land in one extra ``EXPECTATIONS_VIEW`` result per
+    language, so a missing text fails the run.
+    """
     from playwright.sync_api import sync_playwright
 
     results: list[PageResult] = []
@@ -120,9 +169,10 @@ def check_views(
                 set_language(base_url, access_token, language)
                 context = browser.new_context(viewport={"width": 1400, "height": 1000})
                 context.add_init_script(seed_login(base_url, access_token, language))
+                texts: list[str] = []
                 for view in views:
                     page = context.new_page()
-                    result = PageResult(view=view, language=language)
+                    result = PageResult(view=view, language=language, scenario=scenario)
                     page.on(
                         "console",
                         lambda msg, r=result: (
@@ -140,11 +190,24 @@ def check_views(
                     found = page.evaluate(COLLECT_JS, BAD_TEXT.pattern)
                     result.error_cards = found["cards"]
                     result.bad_texts = found["texts"]
-                    shot = artifacts / f"{dashboard}-{view}-{language}.png"
+                    texts.append(page.evaluate(TEXT_JS))
+                    shot = (
+                        artifacts
+                        / f"{scenario or 'run'}-{dashboard}-{view}-{language}.png"
+                    )
                     page.screenshot(path=str(shot), full_page=True)
                     result.screenshot = str(shot)
                     results.append(result)
                     page.close()
+                if check_text is not None:
+                    results.append(
+                        PageResult(
+                            view=EXPECTATIONS_VIEW,
+                            language=language,
+                            scenario=scenario,
+                            missing_texts=check_text(language, "\n".join(texts)),
+                        )
+                    )
                 context.close()
         finally:
             browser.close()

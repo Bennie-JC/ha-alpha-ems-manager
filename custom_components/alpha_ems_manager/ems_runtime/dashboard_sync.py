@@ -1,11 +1,12 @@
 """Install and update the managed "Alpha EMS" dashboard.
 
 The dashboard is created once in Home Assistant's own Lovelace dashboards
-(storage mode, url path ``alpha-ems``). The hash and integration version of the
-config we last wrote are kept in a Store. A later version regenerates the
-dashboard only while the live config still hashes to the stored value; an edited
-dashboard is never overwritten and raises the ``dashboard_modified`` repair
-issue instead. No other dashboard is ever read or written.
+(storage mode, url path ``alpha-ems``). The hash, integration version and title
+language of the config we last wrote are kept in a Store. A later version, or a
+change of Home Assistant's language, regenerates the dashboard only while the
+live config still hashes to the stored value; an edited dashboard is never
+overwritten and raises the ``dashboard_modified`` repair issue instead. No other
+dashboard is ever read or written.
 
 Lovelace internals are not a stable API, so everything that touches them sits
 behind :class:`DashboardBackend`; when it is unavailable the sync logs and skips.
@@ -19,6 +20,7 @@ import logging
 from collections.abc import Callable
 from typing import Any, Protocol
 
+from homeassistant.const import EVENT_CORE_CONFIG_UPDATE
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.storage import Store
@@ -32,6 +34,7 @@ from ..dashboard import (
     decide_dashboard_action,
     registry_resolver,
 )
+from ..dashboard.titles import DEFAULT_LANGUAGE, normalize_language
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -182,11 +185,16 @@ async def async_sync_dashboard(
     version: str,
     backend: DashboardBackend | None = None,
     resolve: Resolver | None = None,
+    language: str | None = DEFAULT_LANGUAGE,
 ) -> DashboardAction | None:
     """Install or update the dashboard; ``None`` when nothing was decided.
 
-    Never raises for an unreachable Lovelace: it logs and skips.
+    ``language`` is Home Assistant's configured language; the titles follow it
+    (``nl`` or ``en``, anything else English). A record without a language was
+    written in English. Never raises for an unreachable Lovelace: it logs and
+    skips.
     """
+    language = normalize_language(language)
     if not enabled:
         clear_dashboard_issue(hass, entry_id)
         return None
@@ -196,13 +204,20 @@ async def async_sync_dashboard(
     try:
         live = await backend.async_load()
         live_hash = config_hash(live) if live else None
-        generated = build_dashboard(profile, resolve)
+        generated = build_dashboard(profile, resolve, language)
         action = decide_dashboard_action(
             stored_hash=stored.get("hash"),
             stored_version=stored.get("version"),
             live_hash=live_hash,
             current_version=version,
         )
+        if (
+            action is DashboardAction.UNCHANGED
+            and stored.get("language", DEFAULT_LANGUAGE) != language
+        ):
+            # Still our own output (live hash matches the record): follow the
+            # new language. An edited dashboard never gets here.
+            action = DashboardAction.UPDATE
         if (
             action is DashboardAction.OWNER_MODIFIED
             and stored.get("hash") is None
@@ -212,7 +227,13 @@ async def async_sync_dashboard(
             action = DashboardAction.UPDATE
         if action in (DashboardAction.INSTALL, DashboardAction.UPDATE):
             await backend.async_save(generated)
-            await store.async_save({"hash": config_hash(generated), "version": version})
+            await store.async_save(
+                {
+                    "hash": config_hash(generated),
+                    "version": version,
+                    "language": language,
+                }
+            )
     except DashboardUnavailable as err:
         _LOGGER.info("Alpha EMS dashboard not managed: %s", err)
         return None
@@ -250,6 +271,21 @@ async def async_run_dashboard_sync(hass: Any, entry: Any) -> None:
             profile=profile_from_config(config),
             version=str(integration.version),
             resolve=resolver,
+            language=getattr(hass.config, "language", None) or DEFAULT_LANGUAGE,
         )
     except Exception as err:
         _LOGGER.warning("Alpha EMS dashboard sync failed: %s", err)
+
+
+def async_track_language_change(hass: Any, entry: Any) -> Callable[[], None]:
+    """Re-sync the dashboard when Home Assistant's language changes.
+
+    Returns the unsubscribe callback. The sync itself decides whether the
+    dashboard may follow (only while it is still our own output).
+    """
+
+    async def _on_core_config_update(event: Any) -> None:
+        if "language" in (event.data or {}):
+            await async_run_dashboard_sync(hass, entry)
+
+    return hass.bus.async_listen(EVENT_CORE_CONFIG_UPDATE, _on_core_config_update)

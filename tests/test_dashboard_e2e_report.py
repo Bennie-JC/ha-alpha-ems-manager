@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def _patch_pipeline(monkeypatch, tmp_path, results, calls):
     monkeypatch.setattr(
-        run, "start_boot", lambda a, w: ({"base_url": "http://x:1"}, 4242)
+        run, "start_boot", lambda a, w, s="blocked": ({"base_url": "http://x:1"}, 4242)
     )
     monkeypatch.setattr(run, "stop_ha", lambda pid: calls.append(("stop", pid)))
     monkeypatch.setattr(
@@ -32,10 +32,17 @@ def _patch_pipeline(monkeypatch, tmp_path, results, calls):
         def close(self):
             pass
 
+    monkeypatch.setattr(run.token, "api_get", lambda *a: [])
     monkeypatch.setattr(run.lovelace, "connect", lambda *a: _WS())
     monkeypatch.setattr(run.lovelace, "get_config", lambda ws: {"views": [{}]})
     monkeypatch.setattr(run.browser, "check_views", lambda *a, **k: results)
     monkeypatch.setattr(run.boot, "resolve_workdir", lambda w: tmp_path)
+    monkeypatch.setattr(
+        run.drive,
+        "drive",
+        lambda b, a, s: calls.append(("drive", s)) or {"reached": True},
+    )
+    monkeypatch.setattr(run.drive, "states", lambda *a: [])
 
 
 def _token_file(tmp_path: Path) -> Path:
@@ -63,15 +70,17 @@ def test_error_card_exits_nonzero_and_is_listed(monkeypatch, tmp_path, capsys) -
     assert run.main(_args(tmp_path)) == 1
     report = json.loads(capsys.readouterr().out)
     assert report["ok"] is False
-    assert report["failing"] == [
-        {
-            "view": "overview",
-            "language": "nl",
-            "error_cards": ["Custom element missing"],
-            "bad_texts": [],
-            "console_errors": [],
-        }
-    ]
+    # The same canned results come back for each of the two scenarios.
+    assert len(report["failing"]) == 2
+    assert report["failing"][0] == {
+        "scenario": "",
+        "missing_texts": [],
+        "view": "overview",
+        "language": "nl",
+        "error_cards": ["Custom element missing"],
+        "bad_texts": [],
+        "console_errors": [],
+    }
 
 
 def test_bad_text_and_console_error_fail() -> None:
@@ -141,3 +150,158 @@ def test_collect_js_finds_nested_texts_and_cards_once() -> None:
     found = json.loads(out.stdout)
     assert found["cards"] == ["Custom element missing"]
     assert found["texts"] == ["Entity not available", "Entity not FOUND: x"]
+
+
+def test_missing_text_fails_and_is_listed() -> None:
+    gap = browser.PageResult(
+        browser.EXPECTATIONS_VIEW, "nl", scenario="blocked", missing_texts=["x"]
+    )
+    report = browser.build_report([browser.PageResult("0", "nl"), gap])
+    assert browser.exit_code(report) == 1
+    assert report["failing"][0]["missing_texts"] == ["x"]
+    assert [r["ok"] for r in report["results"]] == [True, False]
+    assert report["results"][1]["scenario"] == "blocked"
+
+
+def test_every_scenario_is_booted_and_checked(monkeypatch, tmp_path, capsys) -> None:
+    seen: list = []
+    clean = [browser.PageResult("0", "nl"), browser.PageResult("0", "en")]
+    _patch_pipeline(monkeypatch, tmp_path, clean, [])
+    monkeypatch.setattr(
+        run,
+        "start_boot",
+        lambda a, w, s="blocked": (seen.append(("boot", s)), ({"base_url": "u"}, 1))[1],
+    )
+    monkeypatch.setattr(
+        run.browser,
+        "check_views",
+        lambda *a, **k: (seen.append(("check", k["scenario"])), clean)[1],
+    )
+    assert run.main(_args(tmp_path)) == 0
+    assert seen == [
+        ("boot", "blocked"),
+        ("check", "blocked"),
+        ("boot", "confirmed"),
+        ("check", "confirmed"),
+    ]
+    assert json.loads(capsys.readouterr().out)["pages_checked"] == 4
+
+
+def test_scenario_check_text_is_wired_to_expectations(monkeypatch, tmp_path) -> None:
+    got: dict = {}
+    _patch_pipeline(monkeypatch, tmp_path, [browser.PageResult("0", "nl")], [])
+    monkeypatch.setattr(
+        run.browser,
+        "check_views",
+        lambda *a, **k: got.setdefault(k["scenario"], k["check_text"]) and [],
+    )
+    run.main(_args(tmp_path))
+    assert got["blocked"]("en", "nothing here")
+    assert got["confirmed"]("nl", "nothing here")
+
+
+def test_expectations_result_name_is_no_view_path() -> None:
+    from scripts.dashboard_e2e import lovelace as lv
+
+    cfg = {"views": [{"path": "expectations"}, {"path": "plan"}]}
+    assert browser.EXPECTATIONS_VIEW not in lv.view_paths(cfg)
+    assert "/" not in browser.EXPECTATIONS_VIEW
+
+
+def test_each_scenario_is_driven_before_its_views(monkeypatch, tmp_path) -> None:
+    calls: list = []
+    clean = [browser.PageResult("0", "nl")]
+    _patch_pipeline(monkeypatch, tmp_path, clean, calls)
+    monkeypatch.setattr(
+        run.browser,
+        "check_views",
+        lambda *a, **k: calls.append(("check", k["scenario"])) or clean,
+    )
+    assert run.main(_args(tmp_path)) == 0
+    order = [c for c in calls if c[0] in ("drive", "check")]
+    assert order == [
+        ("drive", "blocked"),
+        ("check", "blocked"),
+        ("drive", "confirmed"),
+        ("check", "confirmed"),
+    ]
+
+
+def test_language_switch_waits_unless_a_broken_card_was_injected(
+    monkeypatch, tmp_path
+) -> None:
+    used: list = []
+    _patch_pipeline(monkeypatch, tmp_path, [browser.PageResult("0", "nl")], [])
+    monkeypatch.setattr(
+        run.browser, "check_views", lambda *a, **k: used.append(a[5]) or []
+    )
+    run.main(_args(tmp_path))
+    assert set(used) == {run.set_language_and_wait}
+    used.clear()
+    run.main(_args(tmp_path, "--inject-broken-card"))
+    assert set(used) == {run.lovelace.set_language}
+
+
+def _plan_view(language: str) -> dict:
+    from scripts.dashboard_e2e import expect
+
+    return {"views": [{"title": expect.view_title("view_plan", language)}]}
+
+
+def test_dashboard_in_language_reads_the_plan_view_title() -> None:
+    assert run.dashboard_in_language(_plan_view("nl"), "nl")
+    assert not run.dashboard_in_language(_plan_view("en"), "nl")
+    assert run.dashboard_in_language(_plan_view("en"), "en")
+    assert not run.dashboard_in_language({"views": []}, "en")
+
+
+def _fake_language_env(monkeypatch, configs: list[dict], calls: list):
+    class _WS:
+        def close(self):
+            pass
+
+    monkeypatch.setattr(
+        run.lovelace, "set_language", lambda b, a, lang: calls.append(lang)
+    )
+    monkeypatch.setattr(run.lovelace, "connect", lambda *a: _WS())
+    monkeypatch.setattr(run.lovelace, "get_config", lambda ws: configs.pop(0))
+
+
+def test_set_language_and_wait_returns_once_regenerated(monkeypatch) -> None:
+    calls: list = []
+    configs = [_plan_view("en"), _plan_view("en"), _plan_view("nl")]
+    _fake_language_env(monkeypatch, configs, calls)
+    slept: list = []
+    run.set_language_and_wait(
+        "http://h:1", "tok", "nl", sleep=slept.append, clock=lambda: 0.0
+    )
+    assert calls == ["nl"]
+    assert slept == [1.0, 1.0]
+    assert configs == []
+
+
+def test_set_language_and_wait_times_out(monkeypatch) -> None:
+    configs = [_plan_view("en")] * 5
+    _fake_language_env(monkeypatch, list(configs), [])
+    ticks = iter([0.0, 30.0, 61.0])
+    with pytest.raises(TimeoutError, match="nl"):
+        run.set_language_and_wait(
+            "http://h:1", "tok", "nl", sleep=lambda s: None, clock=lambda: next(ticks)
+        )
+
+
+def test_set_language_updates_core_language_before_the_user(monkeypatch) -> None:
+    sent: list = []
+
+    class _WS:
+        def command(self, message):
+            sent.append(message)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(lovelace, "connect", lambda *a: _WS())
+    lovelace.set_language("http://h:1", "tok", "nl")
+    assert sent[0] == {"type": "config/core/update", "language": "nl"}
+    assert sent[1]["type"] == "frontend/set_user_data"
+    assert sent[1]["value"]["language"] == "nl"
