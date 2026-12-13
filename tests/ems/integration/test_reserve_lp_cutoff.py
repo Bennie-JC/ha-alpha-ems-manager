@@ -30,10 +30,12 @@ from custom_components.alpha_ems_manager.ems.emergency_reserve.cost import (
     reserve_cost,
 )
 from custom_components.alpha_ems_manager.ems.emergency_reserve.runtime import (
+    EmergencyReserveRuntime,
     physical_floor_percent,
 )
 from custom_components.alpha_ems_manager.ems.optimizer import Problem, build_and_solve
 
+from ..test_emergency_reserve_runtime import NOW, ON, _coord, _inputs
 from .conftest import requires_solver
 
 pytestmark = requires_solver
@@ -155,3 +157,35 @@ def test_no_emergency_floor_costs_nothing() -> None:
         budget_s=60.0,
     )
     assert cost == ReserveCost(0.0, "no emergency floor")
+
+
+async def test_failed_reserve_calculation_keeps_the_protection_floor(monkeypatch):
+    from custom_components.alpha_ems_manager.ems.emergency_reserve import runtime as rt
+
+    def boom(*args, **kwargs):
+        raise ValueError("sizing failed")
+
+    monkeypatch.setattr(rt, "size_reserve", boom)
+    percent = physical_floor_percent(20.0, ON)
+    inputs = _inputs(min_soc=percent)
+    out = await EmergencyReserveRuntime().async_prepare(_coord(ON), ON, NOW, inputs)
+    assert out is inputs
+    assert out.problem.emergency_floor_frac is None
+
+    # The (floorless) problem still solves and never plans below the floor.
+    sol = build_and_solve(
+        _problem(
+            emergency_floor_frac=out.problem.emergency_floor_frac,
+            load_kwh=[0.0, 0.0, 0.0, 3.0, 3.0, 3.0],
+            battery=BatterySpec(
+                capacity_kwh=CAP,
+                min_soc_frac=percent / 100.0,
+                max_soc_frac=0.9,
+                bands=(EfficiencyBand(5.0, 0.95, 0.95),),
+            ),
+        )
+    )
+    assert np.all(sol.soc_kwh >= 0.2 * CAP - 1e-6)
+
+    command = build_command(_intent(percent))
+    assert command.cutoff_soc_percent >= device_cutoff_percent(20.0)
