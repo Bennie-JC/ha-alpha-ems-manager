@@ -137,6 +137,8 @@ def test_every_row_is_dispatched_or_refused_with_a_named_reason(solve, name):
         decision, choice, steps = _steps_for(row)
         if row.not_executable is not None:
             assert row.not_executable  # refused by name, never silently dropped
+            if row.not_executable == t.PV_CHARGE_NOT_STEERABLE:
+                refused += 1
             continue
         if row.action == t.ACTION_CHARGE:
             assert choice.mode is not None and steps
@@ -237,10 +239,12 @@ def test_no_pair_c_grid_charge_when_grid_charging_disabled(solve):
 
 def test_no_pair_c_charge_without_grid_import_stays_executable(solve):
     # PV-only charging is unaffected by the flag: the refusal is for imports.
+    # It is refused by its own reason, never as grid-charging-disabled.
     rows = _rows(solve("pv_day"), allow_grid_charging=False)
     charge = [r for r in rows if r.action == t.ACTION_CHARGE]
     assert charge and all(r.grid_authorised_kwh <= 1e-6 for r in charge)
-    assert any(r.not_executable is None for r in charge)
+    assert t.GRID_CHARGING_DISABLED not in {r.not_executable for r in charge}
+    assert any(r.not_executable == t.PV_CHARGE_NOT_STEERABLE for r in charge)
 
 
 def test_no_pair_d_charge_sign_on_an_uncommandable_action(solve):
