@@ -317,7 +317,7 @@ Two optional assumptions on the export side, both off by default:
 
 The order is: `raw = market + export adjustment + export tax refund`, `net = raw - feed-in fee`, and with a floor `export = max(net, floor)`. The floor applies to the final price after the fee. Example (invented values): market 0.05, adjustment 0.0182 and fee 0.01 give 0.0582; a floor of 0.07 raises it to 0.07.
 
-**Both options need a date.** They are only read when "Tariff rules from" is set. With an empty date they are ignored and prices do not change. Before that date (netting) the export price equals the import price and neither the floor nor the fee applies.
+**Both options follow the switch date.** An empty "Tariff rules from" means automatic: the switch date is the statutory end of netting (2027-01-01). A date you enter is an override and wins. Before the switch date (netting) the export price equals the import price and neither the floor nor the fee applies.
 
 Whether you need a floor depends on your contract. The law sets a minimum of not less than 50% of the agreed price for supplied electricity; how it applies to your contract is for you to verify. The integration does not assume it.
 
@@ -342,7 +342,7 @@ Open **Settings → Devices & services → Alpha EMS Manager → Configure → E
 
 Alpha EMS Manager ships a small registry of supplier tariff profiles and a rule set for the Dutch 2026 and 2027 tariff rules. Both are optional. An empty "Tariff rules from" date means automatic: the rule set selects the rules by date, and you never enter statutory values yourself.
 
-**When it applies.** The supplier path only runs when "Tariff rules from" (`tariff_rules_from`) is set **and** a supplier and contract are chosen (`supplier_id`, `contract_id`). With an empty date or no supplier, prices do not change at all.
+**When it applies.** The supplier path runs when a supplier and contract are chosen (`supplier_id`, `contract_id`). "Tariff rules from" (`tariff_rules_from`) may stay empty: empty means automatic (the statutory end of netting), and a date you enter is an override. Without a supplier the statutory rules still apply with the default terms.
 
 **What the registry holds.** Per supplier and contract: dated components such as a purchase markup, a feed-in markup, a per-kWh fee, a bonus or a fixed monthly fee, each with a source and a version. The registry holds no personal data. It is bundled with the integration. No remote update is switched on: the integration does not download registry data by itself, and a downloaded file would only be accepted after strict checks and never applied without your confirmation.
 
@@ -387,7 +387,7 @@ Tariffs change. This section says how to update them yourself, and what the inte
 
 1. the override file, when it passes validation;
 2. the registry bundled with the integration;
-3. none: when even the bundled file cannot be read, the supplier path is switched off and prices do not change.
+3. none: when even the bundled file cannot be read, the supplier path is switched off and the statutory rules apply with the default terms.
 
 A missing override file is normal and is not an error.
 

@@ -326,7 +326,7 @@ Twee optionele aannames aan de terugleverkant, beide standaard uit:
 
 De volgorde is: `ruw = marktprijs + aanpassing teruglevering + teruggave belasting`, `netto = ruw - terugleverkosten`, en met een ondergrens `teruglevering = max(netto, ondergrens)`. De ondergrens geldt voor de eindprijs na de kosten. Voorbeeld (verzonnen waarden): markt 0,05, aanpassing 0,0182 en kosten 0,01 geven 0,0582; een ondergrens van 0,07 verhoogt dat naar 0,07.
 
-**Beide opties hebben een datum nodig.** Ze worden alleen gelezen als "Tariefregels vanaf" is ingevuld. Zonder datum worden ze genegeerd en veranderen de prijzen niet. Vóór die datum (salderen) is de terugleverprijs gelijk aan de inkoopprijs en gelden ondergrens en kosten niet.
+**Beide opties volgen de wisseldatum.** Een lege datum bij "Tariefregels vanaf" betekent automatisch: de wisseldatum is het wettelijke einde van salderen (2027-01-01). Een datum die je invult is een override en gaat voor. Vóór de wisseldatum (salderen) is de terugleverprijs gelijk aan de inkoopprijs en gelden ondergrens en kosten niet.
 
 Of je een ondergrens nodig hebt hangt af van je contract. De wet stelt een minimum van niet minder dan 50% van de afgesproken prijs voor geleverde elektriciteit; hoe dat voor jouw contract uitpakt, moet je zelf nagaan. De integratie gaat daar niet van uit.
 
@@ -351,7 +351,7 @@ Open **Instellingen → Apparaten en diensten → Alpha EMS Manager → Configur
 
 Alpha EMS Manager bevat een klein register met tariefprofielen van leveranciers en een regelset voor de Nederlandse tariefregels van 2026 en 2027. Beide zijn optioneel. Een lege datum bij "Tariefregels vanaf" betekent automatisch: de regelset kiest de regels op datum en je voert zelf nooit wettelijke waarden in.
 
-**Wanneer het geldt.** Het leveranciersspoor draait alleen als "Tariefregels vanaf" (`tariff_rules_from`) is ingevuld **en** een leverancier en contract zijn gekozen (`supplier_id`, `contract_id`). Met een lege datum of zonder leverancier veranderen de prijzen helemaal niet.
+**Wanneer het geldt.** Het leveranciersspoor draait als een leverancier en contract zijn gekozen (`supplier_id`, `contract_id`). "Tariefregels vanaf" (`tariff_rules_from`) mag leeg blijven: leeg betekent automatisch (het wettelijke einde van salderen), en een datum die je invult is een override. Zonder leverancier gelden de wettelijke regels nog steeds, met de standaardvoorwaarden.
 
 **Wat het register bevat.** Per leverancier en contract: gedateerde componenten zoals een inkoopopslag, een terugleveropslag, een vergoeding per kWh, een bonus of een vast maandbedrag, elk met een bron en een versie. Het register bevat geen persoonsgegevens. Het wordt met de integratie meegeleverd. Er staat geen remote update aan: de integratie haalt zelf geen registergegevens op, en een gedownload bestand wordt pas na strenge controles geaccepteerd en nooit toegepast zonder jouw bevestiging.
 
@@ -396,7 +396,7 @@ Tarieven veranderen. Dit hoofdstuk beschrijft hoe je ze zelf bijwerkt en wat de 
 
 1. het overschrijfbestand, als het de validatie doorstaat;
 2. het register dat met de integratie wordt meegeleverd;
-3. niets: kan zelfs het meegeleverde bestand niet worden gelezen, dan staat het leveranciersspoor uit en veranderen de prijzen niet.
+3. niets: kan zelfs het meegeleverde bestand niet worden gelezen, dan staat het leveranciersspoor uit en gelden de wettelijke regels met de standaardvoorwaarden.
 
 Een ontbrekend overschrijfbestand is normaal en geen fout.
 
