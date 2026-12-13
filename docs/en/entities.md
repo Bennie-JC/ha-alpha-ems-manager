@@ -21,11 +21,16 @@ name, and Home Assistant derives the IDs from it. With the default `Alpha EMS` y
 `sensor.alpha_ems_economic_action`. If you named it `Home`, it is
 `sensor.home_economic_action`. Every ID on this page assumes the default name.
 
-**2. Enum sensors show raw values.** You will see `charge`, `mixed_buy`, `eligible`
-and `not_executed` — not a polished description. That is deliberate: the names are not
-translated, because Home Assistant derives the entity ID from the translated name and you
-would otherwise get different IDs in every language. If you want friendly labels on a
-dashboard, add them in the card.
+**2. Names are translated, entity IDs are not.** Every sensor has an English and a
+Dutch display name. The entity ID always comes from the English name, also on a Dutch
+instance, so `sensor.alpha_ems_economic_action` is the same everywhere and existing
+installs never get renamed IDs. The enum sensors still show raw values for their states
+in some places (`charge`, `mixed_buy`, `eligible`); the state translations are used
+where Home Assistant renders a state. You can rename any entity in the UI.
+
+**Money sensors use your Home Assistant currency.** Wherever this page says `EUR`, the
+unit is your Home Assistant currency (the same rule as the price sensors). The values
+are not converted.
 
 **3. Everything is a primary entity.** There are no diagnostic entities. And with no data
 they read `unknown`, not `unavailable` — you only see `unavailable` when the integration

@@ -941,6 +941,7 @@
         "name": "Outage status"
       },
       "ng_decision_reason": {
+        "name": "Decision reason",
         "state": {
           "charge_cheap_vs_future": "Charging: the price is low compared to the expected future value",
           "charge_pv_surplus": "Charging from surplus solar power",
@@ -955,6 +956,7 @@
         }
       },
       "control_state": {
+        "name": "Control State",
         "state": {
           "off": "Off",
           "inhibited": "Inhibited",
@@ -966,6 +968,7 @@
         }
       },
       "battery_owner": {
+        "name": "Battery Owner",
         "state": {
           "automatic": "Automatic",
           "manual": "Manual",
@@ -974,6 +977,7 @@
         }
       },
       "ev_decision_reason": {
+        "name": "EV Decision Reason",
         "state": {
           "charging": "Charging",
           "waiting": "Waiting for a cheaper slot",
@@ -1010,6 +1014,7 @@
         }
       },
       "ng_next_action": {
+        "name": "Next action",
         "state": {
           "charge": "Charge",
           "discharge": "Discharge",
@@ -1018,6 +1023,7 @@
         }
       },
       "ng_active_strategy": {
+        "name": "Active strategy",
         "state": {
           "lp": "LP optimizer",
           "dp": "Dynamic-programming optimizer (removed)",
@@ -1026,6 +1032,7 @@
         }
       },
       "ng_fallback_reason": {
+        "name": "Fallback reason",
         "state": {
           "solver_failed": "Solver failed",
           "solver_timeout": "Solver timed out",
@@ -1055,6 +1062,7 @@
         }
       },
       "ng_plan_net_cost": {
+        "name": "Plan net cost",
         "state_attributes": {
           "sign": {
             "name": "Sign",
@@ -1071,6 +1079,7 @@
         }
       },
       "emergency_reserve_reason": {
+        "name": "Emergency reserve reason",
         "state_attributes": {
           "level": {
             "name": "Risk level"
@@ -1087,6 +1096,7 @@
         }
       },
       "emergency_weather_warnings": {
+        "name": "Emergency weather warnings",
         "state_attributes": {
           "warnings": {
             "name": "Warnings"
@@ -1094,6 +1104,7 @@
         }
       },
       "emergency_interruptions": {
+        "name": "Emergency grid interruptions",
         "state_attributes": {
           "interruptions": {
             "name": "Interruptions"
@@ -1101,6 +1112,7 @@
         }
       },
       "emergency_next_change": {
+        "name": "Emergency reserve next change",
         "state_attributes": {
           "next_percent": {
             "name": "Next reserve"
@@ -1108,6 +1120,7 @@
         }
       },
       "emergency_sources": {
+        "name": "Emergency sources healthy",
         "state_attributes": {
           "sources": {
             "name": "Sources"
@@ -1141,6 +1154,156 @@
           "outage_simulation_not_approved": "Outage: simulation not approved",
           "outage_shadow_period": "Outage: shadow period running"
         }
+      },
+      "expected_house_load_today": {
+        "name": "Expected House Load Today"
+      },
+      "expected_house_load_tomorrow": {
+        "name": "Expected House Load Tomorrow"
+      },
+      "learning_days": {
+        "name": "Learning Days"
+      },
+      "forecast_error_yesterday": {
+        "name": "Forecast Error Yesterday"
+      },
+      "campaign_starts_today": {
+        "name": "Campaign Starts Today"
+      },
+      "battery_planned_power": {
+        "name": "Planned Battery Power"
+      },
+      "battery_usable_energy": {
+        "name": "Usable Battery Energy"
+      },
+      "dynamic_battery_reserve": {
+        "name": "Dynamic Battery Reserve"
+      },
+      "minimum_soc_forecast": {
+        "name": "Minimum SoC Forecast"
+      },
+      "ev_charge_plan": {
+        "name": "EV Charge Plan"
+      },
+      "ev_expected_soc_at_departure": {
+        "name": "EV Expected SoC at Departure"
+      },
+      "lp_plan_series": {
+        "name": "LP Plan Series"
+      },
+      "import_price": {
+        "name": "Import Price"
+      },
+      "export_price": {
+        "name": "Export Price"
+      },
+      "house_load_power": {
+        "name": "House Load Power"
+      },
+      "solar_power": {
+        "name": "Solar Power"
+      },
+      "grid_power": {
+        "name": "Grid Power"
+      },
+      "battery_power": {
+        "name": "Battery Power"
+      },
+      "battery_soc": {
+        "name": "Battery SoC"
+      },
+      "battery_throughput": {
+        "name": "Battery Throughput"
+      },
+      "economic_value": {
+        "name": "Economic Value"
+      },
+      "battery_roi": {
+        "name": "Battery Return"
+      },
+      "ng_decision_explanation": {
+        "name": "Decision explanation"
+      },
+      "ng_plan_horizon": {
+        "name": "Plan horizon"
+      },
+      "ng_solve_time": {
+        "name": "Solve time"
+      },
+      "ng_net_return_today": {
+        "name": "Net return today"
+      },
+      "ng_net_return_month": {
+        "name": "Net return this month"
+      },
+      "ng_start_advice_time": {
+        "name": "Start advice"
+      },
+      "ng_equivalent_cycles_today": {
+        "name": "Equivalent cycles today"
+      },
+      "forecast_error_trend_load": {
+        "name": "Load forecast error trend"
+      },
+      "forecast_error_trend_pv": {
+        "name": "PV forecast error trend"
+      },
+      "forecast_error_trend_cop": {
+        "name": "COP forecast error trend"
+      },
+      "expected_base_load": {
+        "name": "Expected base load"
+      },
+      "expected_pv": {
+        "name": "Expected PV"
+      },
+      "measured_load_so_far": {
+        "name": "Measured load so far"
+      },
+      "actual_load_so_far": {
+        "name": "Base load so far"
+      },
+      "expected_remaining_load": {
+        "name": "Expected remaining load"
+      },
+      "expected_net_import": {
+        "name": "Expected net import"
+      },
+      "expected_net_export": {
+        "name": "Expected net export"
+      },
+      "expected_energy_cost": {
+        "name": "Expected energy cost"
+      },
+      "forecast_reliability": {
+        "name": "Forecast reliability"
+      },
+      "expected_heating_cooling": {
+        "name": "Expected heating cooling"
+      },
+      "expected_boiler": {
+        "name": "Expected boiler"
+      },
+      "expected_ev_need": {
+        "name": "Expected EV need"
+      },
+      "emergency_reserve_percent": {
+        "name": "Emergency reserve"
+      },
+      "emergency_reserve_kwh": {
+        "name": "Emergency reserve energy"
+      },
+      "emergency_backup_hours": {
+        "name": "Emergency backup duration"
+      },
+      "emergency_reserve_cost": {
+        "name": "Emergency reserve cost"
+      },
+      "outage_state": {
+        "name": "Outage state"
+      },
+      "outage_shadow_decision": {
+        "name": "Outage shadow decision"
       }
     }
   },

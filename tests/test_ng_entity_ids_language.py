@@ -1,14 +1,12 @@
-"""The EMS-NG enum sensors get English entity ids on a Dutch instance.
+"""Every sensor gets an English entity id on a Dutch instance.
 
-Home Assistant derives the object id from the translated entity name when the
-entity has a name translation. Four enum sensors keep a ``translation_key`` for
-their state translations only, so their translation blocks must carry no
-``name``; otherwise a Dutch instance gets Dutch ids for these four sensors.
+Home Assistant derives the object id of a new entity from its translated name.
+Every sensor now has a translated name (en and nl), so
+``AlphaEmsSensor.suggested_object_id`` pins the id to the English description
+name. A registry entry is never renamed, so existing installs keep their ids.
 """
 
 from __future__ import annotations
-
-import re
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -17,6 +15,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.const import DOMAIN
 
+from .entity_ids import ALL_ENTITY_IDS
 from .test_translations import bundle
 
 ENUM_SENSORS = {
@@ -46,34 +45,44 @@ async def dutch_instance(
 async def test_enum_sensor_ids_stay_english_on_dutch_instance(
     hass: HomeAssistant, dutch_instance: MockConfigEntry, key: str
 ) -> None:
-    """The registry id is English and the registry name is not a Dutch string."""
+    """The registry id is English while the display name is Dutch."""
     entity_id, english_name = ENUM_SENSORS[key]
     registry = er.async_get(hass)
     entry = registry.async_get_entity_id(
         "sensor", DOMAIN, f"{dutch_instance.entry_id}_{key}"
     )
     assert entry == entity_id
-    reg_entry = registry.async_get(entity_id)
-    assert reg_entry is not None
     nl = await bundle(hass, "nl", "entity")
-    for translation_key, value in nl.items():
-        if translation_key.endswith(f".entity.sensor.{key}.name"):
-            pytest.fail(f"nl.json carries a name for {key}: {value}")
+    assert nl[f"component.{DOMAIN}.entity.sensor.{key}.name"] != english_name
     state = hass.states.get(entity_id)
     assert state is not None
-    assert str(state.attributes["friendly_name"]).endswith(english_name)
+    assert str(state.attributes["friendly_name"]).endswith(
+        nl[f"component.{DOMAIN}.entity.sensor.{key}.name"]
+    )
+
+
+async def test_every_sensor_id_on_a_dutch_instance_is_a_known_english_id(
+    hass: HomeAssistant, dutch_instance: MockConfigEntry
+) -> None:
+    """A new Dutch install registers exactly the English ids of the fixture."""
+    registry = er.async_get(hass)
+    ids = {
+        entry.entity_id
+        for entry in er.async_entries_for_config_entry(
+            registry, dutch_instance.entry_id
+        )
+        if entry.domain == "sensor"
+    }
+    assert ids
+    assert ids <= set(ALL_ENTITY_IDS)
 
 
 async def test_dutch_state_translation_still_resolves(
     hass: HomeAssistant, dutch_instance: MockConfigEntry
 ) -> None:
-    """Dropping the name keeps the translated state values."""
+    """Adding the names keeps the translated state values."""
     nl = await bundle(hass, "nl", "entity")
     en = await bundle(hass, "en", "entity")
     path = f"component.{DOMAIN}.entity.sensor.ng_next_action.state.charge"
     assert nl[path]
     assert nl[path] != en[path]
-    # Only the entity-level name is forbidden. State-attribute name
-    # translations (``...ng_plan_net_cost.state_attributes.sign.name``) are fine.
-    entity_name = re.compile(rf"^component\.{DOMAIN}\.entity\.sensor\.ng_[^.]+\.name$")
-    assert not any(entity_name.match(key) for key in nl | en)

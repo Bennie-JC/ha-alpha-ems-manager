@@ -484,7 +484,7 @@ def test_base_load_is_unknown_without_a_plan_or_record() -> None:
 
 
 def test_expectation_descriptions_have_stable_english_ids() -> None:
-    """No translation_key, so the literal English name decides the entity id."""
+    """The literal English name decides the entity id, not the translated name."""
     from homeassistant.util import slugify
 
     options = {
@@ -495,4 +495,4 @@ def test_expectation_descriptions_have_stable_english_ids() -> None:
     expected = EXPECTATION_ENTITIES | EXPECTATION_OPTIONAL_ENTITIES
     assert {f"sensor.alpha_ems_{slugify(d.name)}" for d in found} == expected
     for description in found:
-        assert description.translation_key is None, description.key
+        assert description.translation_key == description.key, description.key
