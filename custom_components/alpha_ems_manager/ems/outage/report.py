@@ -103,8 +103,8 @@ def safety_hit_category(reason: Any) -> str | None:
 class ShadowSummary:
     """Running totals of the shadow decisions, for the validation gate.
 
-    In memory only; nothing is stored or written. Holds counts, durations,
-    modes and safety-rule hit categories, never entity names or ids.
+    In memory only (the per-day evidence is kept separately in the approval
+    store). Holds counts, durations, modes and safety-rule hit categories, never entity names or ids.
     """
 
     def __init__(self) -> None:

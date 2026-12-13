@@ -4,7 +4,8 @@ One refresh listener (see ``ems_runtime.hooks``). On every coordinator cycle it
 evaluates the outage detection, the energy budget, the mode choice and the
 per-device plan from data that is already available, and keeps the result as a
 :class:`ShadowDecision` on ``coord.outage_shadow``. It makes no service call
-and writes nothing to a device or a store: the plan is data only. Shadow mode
+and writes nothing to a device: the plan is data only. The only store write is
+the per-day shadow evidence (dates and counts) in the approval store. Shadow mode
 is the default, and this module acts as shadow even when automatic control is
 switched on, because no actuator is wired here.
 
