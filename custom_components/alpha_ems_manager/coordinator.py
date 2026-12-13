@@ -465,6 +465,7 @@ from .ems.outage.publisher import OutagePublisher, outage_detection_configured
 from .ems.prices.blocks import price_day_to_blocks
 from .ems.prices.quarters import market_day_quarters
 from .ems.tariffs import options_from_config, priced_intervals, prices_for_quarters
+from .ems.tariffs.from_options import tariff_rules_missing
 from .ems_bridge import entry_options, resolve_coordinator_efficiency
 from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
 from .ems_insight_inputs import capture_day_prices
@@ -508,6 +509,7 @@ from .ems_runtime import (
     schedule_weather_learning,
     sync_fallback_issues,
     sync_owner_issue,
+    sync_tariff_rules_issue,
     teach_load,
     teach_pv,
 )
@@ -1935,6 +1937,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.config = SourceConfig.from_entry(entry)
         #: Own price source; stay ``None`` unless the option is on.
         self.price_store: PriceStore | None = None
+        #: True while the statutory tariff table has no confirmed rule for today.
+        self.tariff_rules_missing = False
         #: Why the last ``priced_quarters`` pricing failed, else ``None``.
         self.priced_quarters_error: str | None = None
         self._priced_quarters_cache: tuple[Any, Any] | None = None
@@ -9096,6 +9100,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.warning("Outage detection failed (%s: %s)", type(err).__name__, err)
             return None
 
+    def _sync_tariff_rules_issue(self, today: date) -> None:
+        """Track unconfirmed tariff rules; raise or clear the repair issue."""
+        self.tariff_rules_missing = tariff_rules_missing(
+            getattr(self.config, "tariff_rules_from", ""), today
+        )
+        sync_tariff_rules_issue(self.hass, self.tariff_rules_missing)
+
     async def _async_update_data(self) -> dict[str, Any]:
         """Recompute forecasts and confidence from the learned history."""
         now = dt_util.now()
@@ -9106,6 +9117,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         tz = dt_util.get_default_time_zone()
         today = now.date()
         tomorrow = today + timedelta(days=1)
+        self._sync_tariff_rules_issue(today)
         records = list(self.store.days.values())
 
         # Prepared once and shared. The bucketing depends only on the records
