@@ -159,13 +159,13 @@ from .ems.planner.fallback import (
 )
 from .ems.planner.loop import PlannerLoop, PlannerOutcome
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
+from .ems.tariffs.all_in import AllInPriceService
 from .ems.tariffs.assessment import TariffAssessment, assess_tariffs
 from .ems.tariffs.from_options import (
     TariffOptions,
     energy_tax_unset,
     options_from_config,
     priced_intervals,
-    prices_for_quarters,
 )
 from .ems_bridge import (
     MAX_STEPS,
@@ -705,7 +705,7 @@ def _extend_prices(
         starts = [first + _STEP * i for i in range(n, horizon_steps)]
         offset = (first - series.start) // _STEP
         market = [series.p50[offset + i] for i in range(n, horizon_steps)]
-        return prices_for_quarters(market, starts, opts, view.tz)
+        return AllInPriceService.prices(market, starts, opts, view.tz)
     except Exception as err:
         _LOGGER.warning(
             "EMS price extension failed, keeping supplier prices (%s: %s)",

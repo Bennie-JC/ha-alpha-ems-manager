@@ -17,6 +17,7 @@ from typing import Any
 
 from .. import const
 from .profile_stub import InstallationProfile
+from .titles import TitleLookup, title_lookup
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -126,7 +127,10 @@ def _section(cards: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def build_dashboard(
-    profile: InstallationProfile, resolve: Resolver | None = None
+    profile: InstallationProfile,
+    resolve: Resolver | None = None,
+    language: str | None = "en",
+    titles: TitleLookup | None = None,
 ) -> dict[str, Any]:
     """Return the Lovelace config for ``profile`` (absent equipment: no view).
 
@@ -134,7 +138,11 @@ def build_dashboard(
     that does not resolve is skipped, a card left without entities is dropped,
     and a view left without cards is dropped. Without a resolver nothing
     resolves, so the result has no views.
+
+    Every title comes from :data:`~.titles.TITLES` for ``language`` (``nl`` or
+    ``en``; anything else is English). ``titles`` replaces the lookup (tests).
     """
+    t: TitleLookup = titles or title_lookup(language)
     resolver: Resolver = resolve or (lambda _key: None)
 
     def e(key: str) -> str | None:
@@ -154,10 +162,10 @@ def build_dashboard(
         flows.append(const.SENSOR_SOLAR_POWER)
     if profile.has_battery:
         flows.append(const.SENSOR_BATTERY_POWER)
-    cards = [_history(keys(*flows), "Power flows")]
+    cards = [_history(keys(*flows), t("card_power_flows"))]
     if profile.has_battery:
-        cards.append(_gauge(e(const.SENSOR_BATTERY_SOC), "Battery", 100))
-    views.append(("flows", "Energy flows", "mdi:transmission-tower", cards))
+        cards.append(_gauge(e(const.SENSOR_BATTERY_SOC), t("card_battery"), 100))
+    views.append(("flows", t("view_flows"), "mdi:transmission-tower", cards))
 
     # Expectations today and tomorrow.
     expected = [
@@ -173,9 +181,9 @@ def build_dashboard(
     views.append(
         (
             "expectations",
-            "Expectations",
+            t("view_expectations"),
             "mdi:calendar-today",
-            [_entities(keys(*expected), "Expected today and tomorrow")],
+            [_entities(keys(*expected), t("card_expected_today_tomorrow"))],
         )
     )
 
@@ -183,12 +191,12 @@ def build_dashboard(
         views.append(
             (
                 "solar",
-                "Solar",
+                t("view_solar"),
                 "mdi:solar-power",
                 [
                     _history(
                         keys(const.SENSOR_SOLAR_POWER, const.SENSOR_EXPECTED_PV),
-                        "Solar production",
+                        t("card_solar_production"),
                     )
                 ],
             )
@@ -198,7 +206,7 @@ def build_dashboard(
         views.append(
             (
                 "battery",
-                "Battery plan",
+                t("view_battery"),
                 "mdi:battery-charging",
                 [
                     _entities(
@@ -209,14 +217,14 @@ def build_dashboard(
                             const.SENSOR_BATTERY_USABLE_ENERGY,
                             const.SENSOR_MINIMUM_SOC_FORECAST,
                         ),
-                        "Battery plan",
+                        t("card_battery_plan"),
                     ),
                     _history(
                         keys(
                             const.SENSOR_BATTERY_SOC,
                             const.SENSOR_BATTERY_PLANNED_POWER,
                         ),
-                        "Battery state and plan",
+                        t("card_battery_state_plan"),
                     ),
                 ],
             )
@@ -226,7 +234,7 @@ def build_dashboard(
         views.append(
             (
                 "ev",
-                "EVs and charge plan",
+                t("view_ev"),
                 "mdi:ev-station",
                 [
                     _entities(
@@ -236,7 +244,7 @@ def build_dashboard(
                             const.SENSOR_EV_DECISION_REASON,
                             const.SENSOR_EXPECTED_EV,
                         ),
-                        "EV charge plan",
+                        t("card_ev_charge_plan"),
                     )
                 ],
             )
@@ -251,16 +259,16 @@ def build_dashboard(
         views.append(
             (
                 "thermal",
-                "Heating, cooling and hot water",
+                t("view_thermal"),
                 "mdi:thermometer",
-                [_entities(keys(*thermal), "Expected demand")],
+                [_entities(keys(*thermal), t("card_expected_demand"))],
             )
         )
 
     views.append(
         (
             "prices",
-            "Buy and sell moments",
+            t("view_prices"),
             "mdi:currency-eur",
             [
                 _entities(
@@ -269,11 +277,11 @@ def build_dashboard(
                         const.SENSOR_EXPORT_PRICE,
                         const.SENSOR_NG_START_ADVICE_TIME,
                     ),
-                    "Prices and start advice",
+                    t("card_prices_start_advice"),
                 ),
                 _history(
                     keys(const.SENSOR_IMPORT_PRICE, const.SENSOR_EXPORT_PRICE),
-                    "Prices",
+                    t("card_prices"),
                 ),
             ],
         )
@@ -281,11 +289,14 @@ def build_dashboard(
 
     financial = [
         _statistic(
-            e(const.SENSOR_NG_NET_RETURN_TODAY), "Net return today", "day", "change"
+            e(const.SENSOR_NG_NET_RETURN_TODAY),
+            t("card_net_return_today"),
+            "day",
+            "change",
         ),
         _statistic(
             e(const.SENSOR_NG_NET_RETURN_MONTH),
-            "Net return this month",
+            t("card_net_return_month"),
             "month",
             "change",
         ),
@@ -298,30 +309,30 @@ def build_dashboard(
                     const.SENSOR_BATTERY_THROUGHPUT,
                     const.SENSOR_NG_EQUIVALENT_CYCLES_TODAY,
                 ),
-                "Battery return and wear",
+                t("card_battery_return_wear"),
             )
         )
-    views.append(("financial", "Financial result", "mdi:cash", financial))
+    views.append(("financial", t("view_financial"), "mdi:cash", financial))
 
     safety = []
     if profile.has_battery:
         safety.append(
-            _entities(keys(const.SENSOR_DYNAMIC_RESERVE), "Emergency reserve")
+            _entities(keys(const.SENSOR_DYNAMIC_RESERVE), t("card_emergency_reserve"))
         )
     if profile.has_outage_management:
-        safety.append(_entities(keys(*_OUTAGE_KEYS), "Outage management"))
+        safety.append(_entities(keys(*_OUTAGE_KEYS), t("card_outage_management")))
     if safety:
-        views.append(("reserve", "Reserve and outages", "mdi:shield-home", safety))
+        views.append(("reserve", t("view_reserve"), "mdi:shield-home", safety))
 
     views.append(
         (
             "learning",
-            "Learning and forecast quality",
+            t("view_learning"),
             "mdi:school",
             [
                 _entities(
                     keys(const.SENSOR_FORECAST_RELIABILITY),
-                    "Learning",
+                    t("card_learning"),
                 )
             ],
         )
@@ -331,9 +342,9 @@ def build_dashboard(
     views.append(
         (
             "status",
-            "System status",
+            t("view_status"),
             "mdi:heart-pulse",
-            [_entities(status, "System status and problems")],
+            [_entities(status, t("card_system_status"))],
         )
     )
 
@@ -352,7 +363,7 @@ def build_dashboard(
                 "sections": [_section([card]) for card in cards],
             }
         )
-    return {"title": "Alpha EMS", "views": built}
+    return {"title": t("dashboard"), "views": built}
 
 
 def config_hash(config: dict[str, Any]) -> str:

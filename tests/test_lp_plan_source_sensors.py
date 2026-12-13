@@ -1081,8 +1081,8 @@ def test_today_total_includes_measured_ev_and_shares_sum(local_clock, monkeypatc
     assert attrs["base_kwh"] + attrs["ev_kwh"] + sum(
         attrs["components"].values()
     ) == pytest.approx(state)
-    assert sensor_module._actual_load_so_far(coord) == 10.0
-    actual = sensor_module._actual_load_attributes(coord)
+    assert sensor_module._measured_so_far(coord) == 10.0
+    actual = sensor_module._measured_attributes(coord)
     assert actual["includes_ev"] is True and actual["ev_kwh"] == 3.0
     assert actual["base_kwh"] == 7.0
 

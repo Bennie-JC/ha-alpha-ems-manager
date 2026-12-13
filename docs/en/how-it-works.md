@@ -35,7 +35,7 @@ moves toward it.
 
 The sensors and the dashboard read a single central expectation, built from the LP plan and
 the learned models. The whole-day house load is the measured part so far plus the plan's
-remaining part: `expected_house_load_today` = `actual_load_so_far` +
+remaining part: `expected_house_load_today` = `measured_load_so_far` +
 `expected_remaining_load`. The component sensors (base, heating/cooling, boiler, EV) cover
 only that remaining plan. See [Sensors and entities](entities.md#expectation-sensors).
 

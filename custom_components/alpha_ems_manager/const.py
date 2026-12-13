@@ -1307,6 +1307,11 @@ CONF_CONTROL_EXECUTION_ENABLED: Final = "control_execution_enabled"
 CONF_DRY_RUN: Final = "dry_run"
 DEFAULT_DRY_RUN: Final = False
 
+# Managed "Alpha EMS" dashboard: install and update it (default on). Off leaves an
+# existing dashboard exactly as it is.
+CONF_AUTO_DASHBOARD: Final = "auto_dashboard"
+DEFAULT_AUTO_DASHBOARD: Final = True
+
 #: Release flag for the extended AlphaESS dispatch features (mode 1, PV switch,
 #: curtail). Shipped false: the gate in ``alphaess_adapter`` stays closed until a
 #: release flips this after a model and firmware was verified on real hardware.
@@ -1674,6 +1679,7 @@ SENSOR_EXPECTED_BOILER: Final = "expected_boiler"
 SENSOR_EXPECTED_EV: Final = "expected_ev_need"
 SENSOR_EXPECTED_PV: Final = "expected_pv"
 SENSOR_ACTUAL_LOAD_SO_FAR: Final = "actual_load_so_far"
+SENSOR_MEASURED_LOAD_SO_FAR: Final = "measured_load_so_far"
 SENSOR_EXPECTED_REMAINING_LOAD: Final = "expected_remaining_load"
 SENSOR_EXPECTED_NET_IMPORT: Final = "expected_net_import"
 SENSOR_EXPECTED_NET_EXPORT: Final = "expected_net_export"
