@@ -745,6 +745,33 @@ _LP_CLASSIFICATION_BY_INTENT: dict[str, str] = {
 }
 
 
+#: What a stop may write, by ownership. ``full``: stop then cleanup. ``stop_only``:
+#: enable-off and nothing else (the narrow emergency authority). ``none``: no
+#: dispatch write at all.
+DISPATCH_WRITE_FULL = "full"
+DISPATCH_WRITE_STOP_ONLY = "stop_only"
+DISPATCH_WRITE_NONE = "none"
+
+_DISPATCH_WRITE_REFUSED_STATES = frozenset(
+    {OWNERSHIP_FOREIGN, OWNERSHIP_UNPROVEN, OWNERSHIP_RELEASING}
+)
+
+
+def _dispatch_write_authority(ownership: str) -> str:
+    """Return how much of a dispatch stop an ownership state may write.
+
+    Only a proven own dispatch is tidied up. A degraded one (marker lost, our
+    causal record survives) gets the enable-off the emergency authority grants.
+    A foreign, unproven or releasing dispatch is never touched. No active dispatch
+    (a stale own marker) keeps the full release.
+    """
+    if ownership in _DISPATCH_WRITE_REFUSED_STATES:
+        return DISPATCH_WRITE_NONE
+    if ownership == OWNERSHIP_DEGRADED:
+        return DISPATCH_WRITE_STOP_ONLY
+    return DISPATCH_WRITE_FULL
+
+
 def _price_text(value: float | None) -> str:
     """Return a price formatted for the fingerprint, ``none`` when absent."""
     return "none" if value is None else f"{value:.6f}"
@@ -2621,6 +2648,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._forward: ForwardAuthorisation | None = None
         #: Narrow emergency-stop attempts made against the current dispatch.
         self._emergency_attempts = 0
+        #: Episode key of the last refused stop write, so it logs once.
+        self._foreign_stop_logged_key: tuple[str | None, str] | None = None
         #: The bounded ring of recent physical decisions.
         self._physical_decisions: deque[dict[str, Any]] = deque(
             maxlen=MAX_PHYSICAL_DECISIONS_REPORTED
@@ -3406,6 +3435,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # dead-man twenty minutes after the arm. Neither is cleanup; both are a
         # timeout being used as one.
         if not snapshot.dispatch_active:
+            self._foreign_stop_logged_key = None
             self._note_tick(now, TICK_SKIPPED_DISPATCH_INACTIVE)
             return
         owned_now = self._ownership_now(snapshot, now) == OWNERSHIP_OWNED
@@ -8034,9 +8064,31 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         if scope not in STOP_SCOPES:  # pragma: no cover - programming error
             raise ValueError(f"unknown stop scope: {scope}")
-        landed = await self._async_send_locked(
-            plan_dispatch_stop(), now=now, verify=EXECUTION_VERIFY_DISPATCH_INACTIVE
-        )
+        # **Ownership before any write.** Every stop and release reaches here, so
+        # this is the one place that keeps a dispatch somebody else armed (or one we
+        # cannot prove is ours) untouched. The in-memory teardown below still runs.
+        ownership = self._ownership_now(snapshot, now)
+        authority = _dispatch_write_authority(ownership)
+        if authority == DISPATCH_WRITE_FULL:
+            self._foreign_stop_logged_key = None
+        elif authority == DISPATCH_WRITE_NONE:
+            key = (self._authority_run_id(), ownership)
+            if getattr(self, "_foreign_stop_logged_key", None) != key:
+                self._foreign_stop_logged_key = key
+                _LOGGER.warning(
+                    "Dispatch stop for %s skipped: the active dispatch is %s, so "
+                    "nothing is written to it",
+                    reason,
+                    ownership,
+                )
+        if authority != DISPATCH_WRITE_NONE:
+            landed = await self._async_send_locked(
+                plan_dispatch_stop(),
+                now=now,
+                verify=EXECUTION_VERIFY_DISPATCH_INACTIVE,
+            )
+        else:
+            landed = True
         if not landed:
             # Every piece of evidence is kept, so the next refresh reads the same
             # state and tries again. Clearing it would drop to ``unproven``, and an
@@ -8053,9 +8105,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # made the distinction -- it withholds the cleanup on an unverified stop
         # precisely because the two are not the same thing -- and then published
         # one word for both. ``cleanup_complete`` was a constant with no writer.
-        self._note_lifecycle(LIFECYCLE_STOPPED, now)
-        await self._async_send_locked(plan_dispatch_cleanup(), now=now, verify=None)
-        self._note_lifecycle(LIFECYCLE_CLEANUP_COMPLETE, now)
+        if authority != DISPATCH_WRITE_NONE:
+            self._note_lifecycle(LIFECYCLE_STOPPED, now)
+        if authority == DISPATCH_WRITE_FULL:
+            await self._async_send_locked(plan_dispatch_cleanup(), now=now, verify=None)
+            self._note_lifecycle(LIFECYCLE_CLEANUP_COMPLETE, now)
 
         if scope == STOP_SCOPE_ABORT:
             # One teardown, and this is the whole of it.
@@ -8065,7 +8119,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # stopped, so everything that was evidence *of that dispatch* goes.** The
             # frozen schedule is not evidence of a dispatch; it is Stage A's decision,
             # and it outlives any one arm of it.
-            self._note_release_receipt(snapshot, now)
+            if authority != DISPATCH_WRITE_NONE:
+                # No receipt when nothing was stopped: it would excuse the
+                # still-running dispatch as the tail of a release that never was.
+                self._note_release_receipt(snapshot, now)
             self._clear_execution_record()
             self._sustained_deadline = None
             self._sustained_run_id = None
