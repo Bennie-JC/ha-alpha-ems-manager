@@ -142,7 +142,8 @@ def check_table(registry: Registry) -> list[str]:
             value, direction, incl_vat, confirmed = expected[key]
             if direction_of(c.kind) != direction:
                 problems.append(
-                    f"{_name(row, key)}: direction {direction_of(c.kind)}, want {direction}"
+                    f"{_name(row, key)}: direction "
+                    f"{direction_of(c.kind)} not {direction}"
                 )
             if c.value != value:
                 problems.append(f"{_name(row, key)}: value {c.value} != {value}")
