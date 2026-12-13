@@ -126,6 +126,7 @@ from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metri
 from .ems.insight.plan_execution import PlanExecutionTrace
 from .ems.insight.snapshot import build_snapshot
 from .ems.insight.start_advice import StartAdvice, best_start_window
+from .ems.insight.trading_gain import trading_gain_vs_self_consumption_eur
 from .ems.optimizer.hold_rounding import round_to_hold
 from .ems.optimizer.result import PlanResult, solve_plan
 from .ems.outage import const as outage_const
@@ -2194,6 +2195,7 @@ class ShadowRunner:
                 "EMS extended horizon timed out, planned the 48 h fallback instead"
             )
         self._set_insight(coordinator, now, result.inputs, outcome, view)
+        self._set_trading_gain(coordinator, inputs, outcome)
         if outcome.trigger is not None:
             self.last_trigger = outcome.trigger
         if outcome.status != "idle":
@@ -2262,6 +2264,32 @@ class ShadowRunner:
         if self.ev_charger is None or self.ev_plan_start is None or not self.ev_steps:
             return None
         return weekly_ev_metrics(self.ev_steps, self.ev_charger, self.ev_plan_start)
+
+    def _set_trading_gain(self, coordinator: Any, inputs: Any, outcome: Any) -> None:
+        """Store the trading gain of the plan just solved; never raises.
+
+        Idle cycles keep the previous figure; a solve without a usable plan (or
+        on the fallback horizon, whose problem is not ``inputs.problem``)
+        removes it, so the report shows ``None`` instead of a stale number.
+        """
+        try:
+            if outcome.status == "idle":
+                return
+            reports = coordinator.insight_reports
+            raw = getattr(outcome.plan, "raw", None)
+            gain = None
+            if (
+                outcome.status == STATUS_OK
+                and raw is not None
+                and not outcome.horizon_fallback
+            ):
+                gain = trading_gain_vs_self_consumption_eur(inputs.problem, raw)
+            if gain is None:
+                reports.pop("trading_gain", None)
+            else:
+                reports["trading_gain"] = gain
+        except Exception:
+            _LOGGER.debug("Trading gain failed", exc_info=True)
 
     def _set_insight(
         self,

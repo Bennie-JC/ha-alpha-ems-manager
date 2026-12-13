@@ -18,6 +18,17 @@ from .explain import Action
 #: Home Assistant states are limited to 255 characters.
 MAX_STATE_CHARS = 255
 
+#: Explanation of the diagnostics figure ``trading_gain_vs_self_consumption_eur``.
+TRADING_GAIN_TEXT_EN = (
+    "EUR gain of the plan over plain self-consumption (no grid charging, no "
+    "export arbitrage), net of battery wear and conversion losses (estimate)."
+)
+TRADING_GAIN_TEXT_NL = (
+    "Winst in EUR van de planning ten opzichte van gewoon zelfverbruik (geen "
+    "laden van het net, geen export-arbitrage), na aftrek van batterijslijtage "
+    "en omzettingsverliezen (schatting)."
+)
+
 HOLD_ALTERNATIVE = "hold"
 _EPS_KWH = 1e-3
 
