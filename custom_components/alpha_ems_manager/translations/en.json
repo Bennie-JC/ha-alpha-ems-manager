@@ -1084,10 +1084,10 @@
         }
       },
       "expected_house_load_today": {
-        "name": "Expected House Load Today"
+        "name": "Expected House Load Today (incl. EV)"
       },
       "expected_house_load_tomorrow": {
-        "name": "Expected House Load Tomorrow"
+        "name": "Expected House Load Tomorrow (incl. EV)"
       },
       "learning_days": {
         "name": "Learning Days"

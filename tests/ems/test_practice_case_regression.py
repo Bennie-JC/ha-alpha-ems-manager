@@ -74,7 +74,9 @@ def _snap(**kw) -> b.BridgeSnapshot:
         "prices_start": T0,
         "load_forecast": _fc(400, 0.25),
         "pv_forecast": _fc(400, 0.0),
-        "tariff": TariffRules(energy_tax=0.1, purchase_margin=0.02, vat=0.2),
+        "tariff": TariffRules(
+            energy_tax=0.1, purchase_margin=0.02, export_adjustment=0.0182, vat=0.2
+        ),
     }
     base.update(kw)
     return b.BridgeSnapshot(**base)

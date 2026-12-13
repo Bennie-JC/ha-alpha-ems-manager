@@ -53,6 +53,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
+from enum import StrEnum
 from typing import Any, Final
 
 from .battery import INTERVAL_HOURS
@@ -2346,6 +2347,18 @@ class CarryOutcome:
     refused: str | None = None
 
 
+class ReserveBreach(StrEnum):
+    """Whether the pack is at or below the reserve floor, as far as is known.
+
+    Only ``YES`` grants the tiny-buy exemption; ``UNKNOWN`` (an unreadable SoC
+    with a target waiting) is refused like ``NO``, but is reported as unknown.
+    """
+
+    NO = "no"
+    YES = "yes"
+    UNKNOWN = "unknown"
+
+
 def carry_forward(
     carried: CarriedRun | None,
     targets: tuple[dict[str, Any], ...] | list[dict[str, Any]],
@@ -2355,7 +2368,7 @@ def carry_forward(
     abandoned_admissions: frozenset[str] = frozenset(),
     final_campaigns: frozenset[str] = frozenset(),
     row_open: bool = False,
-    reserve_breach_active: bool = False,
+    reserve_breach: ReserveBreach = ReserveBreach.NO,
 ) -> CarryOutcome:
     """Return the carried run after this refresh's publication.
 
@@ -2409,7 +2422,7 @@ def carry_forward(
             candidate.intent == EXECUTION_INTENT_GRID_CHARGE
             and candidate.battery_target_kwh < MIN_SAFETY_BUY_KWH
             and (candidate.compelled_kwh or 0.0) <= 0.0
-            and not reserve_breach_active
+            and reserve_breach is not ReserveBreach.YES
         ):
             # A tiny *new* buy is below the planner's resolution. Exempt when the
             # reserve is breached or the target is compelled, so no reserve
