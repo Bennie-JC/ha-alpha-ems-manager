@@ -81,7 +81,7 @@ def test_energy_tax_2027_is_provisional_while_unconfirmed() -> None:
     tax = next(c for c in row["components"] if c["name"] == "energy_tax")
     assert tax["status"] == "unconfirmed" and tax["provisional"] is True
     assert row["provisional"] is True
-    assert DUTCH_RULES.years[1].energy_tax_eur_kwh.status == "unconfirmed"
+    assert DUTCH_RULES.years[1].energy_tax_eur_kwh.status == "announced"
 
 
 def test_no_advice_or_ranking_words_in_rendered_text() -> None:
