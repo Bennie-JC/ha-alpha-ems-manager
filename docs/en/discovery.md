@@ -44,8 +44,8 @@ optional `Discovered` values defaulting to `None`.
 | `house_load` (single, no `ref`) | `power_entity` |
 | `pv` | `power_entity`, `peak_kwp` |
 | `pv_forecast` | `provider` |
-| `evs` | `soc_entity`, `capacity_kwh` |
-| `chargers` | `max_power_kw`, `phases` |
+| `evs` | `soc_entity`, `capacity_kwh`, `plug_entity`, `charger_ref` (plain string) |
+| `chargers` | `max_power_kw`, `phases`, `power_entity`, `switch_entity`, `current_entity`, `current_min_a`, `current_max_a`, `steerable` |
 | `climate` (air-conditioning, heat pumps) | `kind`, `power_entity` |
 | `boilers` | `power_kw`, `capacity_l` |
 | `temperatures` | `role` |
@@ -160,3 +160,14 @@ and `batteries`. It is brand-free and reads no entity ids.
   (manufacturer, model). It is stdlib-only and empty by default; only generic,
   documented rows may be added. A row gives `certain` only with `verified=True`.
 - **Round-trip efficiency** is a hint (`uncertain`, needs confirmation).
+
+## EV and charger classifier
+
+`classify/ev_charger.py` separates vehicle devices (battery `%` sensor with
+vehicle tokens, plug state, optional `kWh` capacity sensor) from charger
+devices (power sensor, switch, current `number` in `A` with min/max). A vehicle
+without a plug state and without a charger link is `uncertain` (it may be a
+PHEV or e-bike battery). A capacity from a sensor is `likely`; otherwise it is
+left unset and the user must enter it. A charger without a current control gets
+`steerable = False`. Its matching rules overlap with `ems/ev/detect.py`, which
+stays unchanged and keeps feeding form defaults.

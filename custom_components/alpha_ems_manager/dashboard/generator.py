@@ -1,22 +1,24 @@
 """Build a Lovelace config (sections layout) from an installation profile.
 
-Pure code: no Home Assistant imports, no I/O. Entity ids are derived from the
-sensor keys in ``const.py`` through :func:`entity_id`; nothing here spells an
-entity id. Only Home Assistant core card types are emitted, and every
-``statistic`` card carries a ``period`` (a card without one fails in the
-frontend with "Period must be specified").
+Pure code: no Home Assistant imports, no I/O. Entity ids come only from the entity
+registry through :func:`resolve_entity_id` (unique id ``<entry_id>_<key>``);
+nothing here spells or derives an entity id. Only Home Assistant core card
+types are emitted, and every ``statistic`` card carries a ``period`` (a card
+without one fails in the frontend with "Period must be specified").
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-import re
-from collections.abc import Callable
+import logging
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from .. import const
 from .profile_stub import InstallationProfile
+
+_LOGGER = logging.getLogger(__name__)
 
 #: Card types the generator may emit (same vocabulary as tests/test_dashboard_yaml.py).
 CORE_CARD_TYPES: frozenset[str] = frozenset(
@@ -32,49 +34,6 @@ CORE_CARD_TYPES: frozenset[str] = frozenset(
     }
 )
 
-#: Sensor key -> (domain, English entity name). The entity id of an integration
-#: entity is ``<domain>.<device>_<slug of the English name>``.
-_SENSORS: dict[str, tuple[str, str]] = {
-    const.SENSOR_HOUSE_LOAD_POWER: ("sensor", "House Load Power"),
-    const.SENSOR_SOLAR_POWER: ("sensor", "Solar Power"),
-    const.SENSOR_GRID_POWER: ("sensor", "Grid Power"),
-    const.SENSOR_BATTERY_POWER: ("sensor", "Battery Power"),
-    const.SENSOR_BATTERY_SOC: ("sensor", "Battery SoC"),
-    const.SENSOR_EXPECTED_LOAD_TODAY: ("sensor", "Expected House Load Today"),
-    const.SENSOR_EXPECTED_LOAD_TOMORROW: ("sensor", "Expected House Load Tomorrow"),
-    const.SENSOR_EXPECTED_BASE: ("sensor", "Expected Base Load"),
-    const.SENSOR_EXPECTED_PV: ("sensor", "Expected PV"),
-    const.SENSOR_EXPECTED_NET_IMPORT: ("sensor", "Expected Net Import"),
-    const.SENSOR_EXPECTED_NET_EXPORT: ("sensor", "Expected Net Export"),
-    const.SENSOR_EXPECTED_ENERGY_COST: ("sensor", "Expected Energy Cost"),
-    const.SENSOR_EXPECTED_HEATING_COOLING: ("sensor", "Expected Heating Cooling"),
-    const.SENSOR_EXPECTED_BOILER: ("sensor", "Expected Boiler"),
-    const.SENSOR_EXPECTED_EV: ("sensor", "Expected EV Need"),
-    const.SENSOR_BATTERY_PLANNED_POWER: ("sensor", "Planned Battery Power"),
-    const.SENSOR_BATTERY_USABLE_ENERGY: ("sensor", "Usable Battery Energy"),
-    const.SENSOR_MINIMUM_SOC_FORECAST: ("sensor", "Minimum SoC Forecast"),
-    const.SENSOR_NEXT_PLANNED_ACTION: ("sensor", "Next Planned Action"),
-    const.SENSOR_ECONOMIC_ACTION: ("sensor", "Economic Action"),
-    const.SENSOR_EV_CHARGE_PLAN: ("sensor", "EV Charge Plan"),
-    const.SENSOR_EV_EXPECTED_SOC_AT_DEPARTURE: (
-        "sensor",
-        "EV Expected SoC at Departure",
-    ),
-    const.SENSOR_EV_DECISION_REASON: ("sensor", "EV Decision Reason"),
-    const.SENSOR_IMPORT_PRICE: ("sensor", "Import Price"),
-    const.SENSOR_EXPORT_PRICE: ("sensor", "Export Price"),
-    const.SENSOR_NG_START_ADVICE_TIME: ("sensor", "Start advice"),
-    const.SENSOR_NG_NET_RETURN_TODAY: ("sensor", "Net return today"),
-    const.SENSOR_NG_NET_RETURN_MONTH: ("sensor", "Net return this month"),
-    const.SENSOR_BATTERY_ROI: ("sensor", "Battery Return"),
-    const.SENSOR_BATTERY_THROUGHPUT: ("sensor", "Battery Throughput"),
-    const.SENSOR_NG_EQUIVALENT_CYCLES_TODAY: ("sensor", "Equivalent cycles today"),
-    const.SENSOR_DYNAMIC_RESERVE: ("sensor", "Dynamic Battery Reserve"),
-    const.SENSOR_LEARNING_DAYS: ("sensor", "Learning Days"),
-    const.SENSOR_FORECAST_ERROR_YESTERDAY: ("sensor", "Forecast Error Yesterday"),
-    const.SENSOR_FORECAST_RELIABILITY: ("sensor", "Forecast Reliability"),
-}
-
 #: Outage sensors (registered only when outage detection is configured) and the
 #: problem binary sensor have no ``SENSOR_*`` constant in ``const.py``; their
 #: sensor keys are named here once.
@@ -86,28 +45,47 @@ _OUTAGE_KEYS: tuple[str, ...] = (
     "outage_status",
 )
 _PROBLEM_KEY = "problem"
-_SENSORS.update({key: ("sensor", key.replace("_", " ")) for key in _OUTAGE_KEYS})
-_SENSORS[_PROBLEM_KEY] = ("binary_sensor", "Problem")
+#: Key of the system status sensor (#1095); resolved like every other key, so the
+#: view omits it on an installation whose registry does not hold it.
+_SYSTEM_STATUS_KEY = "system_status"
 
-#: Optional replacement for :func:`entity_id` (registry-only resolution, #1145).
-Resolver = Callable[[InstallationProfile, str], str]
-
-
-def _slug(name: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+#: Maps a sensor key to the registry entity id, or ``None`` when absent.
+Resolver = Callable[[str], str | None]
 
 
-def entity_id(profile: InstallationProfile, key: str) -> str:
-    """Derive the entity id of a sensor key for this installation."""
-    domain, name = _SENSORS[key]
-    return f"{domain}.{profile.device_prefix}_{_slug(name)}"
+def resolve_entity_id(
+    registry_entries: Iterable[Any], entry_id: str, key: str
+) -> str | None:
+    """Return the registry entity id for ``key`` of config entry ``entry_id``.
+
+    ``registry_entries`` are the entity registry entries of the entry (from
+    ``er.async_entries_for_config_entry``). The unique id of an integration
+    entity is ``<entry_id>_<key>``; nothing is derived from names.
+    """
+    unique_id = f"{entry_id}_{key}"
+    for entry in registry_entries:
+        if entry.unique_id == unique_id:
+            return entry.entity_id
+    return None
 
 
-def _entities(ids: list[str], title: str) -> dict[str, Any]:
-    return {"type": "entities", "title": title, "entities": ids}
+def registry_resolver(registry_entries: Iterable[Any], entry_id: str) -> Resolver:
+    """Return a :data:`Resolver` over a fixed snapshot of registry entries."""
+    by_unique_id = {entry.unique_id: entry.entity_id for entry in registry_entries}
+
+    def resolve(key: str) -> str | None:
+        return by_unique_id.get(f"{entry_id}_{key}")
+
+    return resolve
 
 
-def _gauge(entity: str, name: str, maximum: int) -> dict[str, Any]:
+def _entities(ids: list[str], title: str) -> dict[str, Any] | None:
+    return {"type": "entities", "title": title, "entities": ids} if ids else None
+
+
+def _gauge(entity: str | None, name: str, maximum: int) -> dict[str, Any] | None:
+    if entity is None:
+        return None
     return {
         "type": "gauge",
         "entity": entity,
@@ -117,7 +95,11 @@ def _gauge(entity: str, name: str, maximum: int) -> dict[str, Any]:
     }
 
 
-def _statistic(entity: str, name: str, period: str, stat_type: str) -> dict[str, Any]:
+def _statistic(
+    entity: str | None, name: str, period: str, stat_type: str
+) -> dict[str, Any] | None:
+    if entity is None:
+        return None
     # ``period`` is mandatory for the frontend; never emit the card without it.
     return {
         "type": "statistic",
@@ -128,7 +110,9 @@ def _statistic(entity: str, name: str, period: str, stat_type: str) -> dict[str,
     }
 
 
-def _history(ids: list[str], title: str, hours: int = 24) -> dict[str, Any]:
+def _history(ids: list[str], title: str, hours: int = 24) -> dict[str, Any] | None:
+    if not ids:
+        return None
     return {
         "type": "history-graph",
         "title": title,
@@ -144,16 +128,25 @@ def _section(cards: list[dict[str, Any]]) -> dict[str, Any]:
 def build_dashboard(
     profile: InstallationProfile, resolve: Resolver | None = None
 ) -> dict[str, Any]:
-    """Return the Lovelace config for ``profile`` (absent equipment: no view)."""
-    resolver = resolve or entity_id
+    """Return the Lovelace config for ``profile`` (absent equipment: no view).
 
-    def e(key: str) -> str:
-        return resolver(profile, key)
+    Every entity id comes from ``resolve`` (see :func:`registry_resolver`). A key
+    that does not resolve is skipped, a card left without entities is dropped,
+    and a view left without cards is dropped. Without a resolver nothing
+    resolves, so the result has no views.
+    """
+    resolver: Resolver = resolve or (lambda _key: None)
+
+    def e(key: str) -> str | None:
+        found = resolver(key)
+        if found is None:
+            _LOGGER.debug("Dashboard: no registry entity for key %s, skipped", key)
+        return found
 
     def keys(*names: str) -> list[str]:
-        return [e(name) for name in names]
+        return [found for found in map(e, names) if found is not None]
 
-    views: list[tuple[str, str, str, list[dict[str, Any]]]] = []
+    views: list[tuple[str, str, str, list[dict[str, Any] | None]]] = []
 
     # Energy flows.
     flows = [const.SENSOR_HOUSE_LOAD_POWER, const.SENSOR_GRID_POWER]
@@ -327,20 +320,14 @@ def build_dashboard(
             "mdi:school",
             [
                 _entities(
-                    keys(
-                        const.SENSOR_LEARNING_DAYS,
-                        const.SENSOR_FORECAST_ERROR_YESTERDAY,
-                        const.SENSOR_FORECAST_RELIABILITY,
-                    ),
+                    keys(const.SENSOR_FORECAST_RELIABILITY),
                     "Learning",
                 )
             ],
         )
     )
 
-    status = [e(_PROBLEM_KEY)]
-    if profile.system_status_entity:
-        status.insert(0, profile.system_status_entity)
+    status = keys(_SYSTEM_STATUS_KEY, _PROBLEM_KEY)
     views.append(
         (
             "status",
@@ -350,9 +337,13 @@ def build_dashboard(
         )
     )
 
-    return {
-        "title": "Alpha EMS",
-        "views": [
+    built = []
+    for path, title, icon, maybe_cards in views:
+        cards = [card for card in maybe_cards if card is not None]
+        if not cards:
+            _LOGGER.debug("Dashboard: view %s has no resolvable card, dropped", path)
+            continue
+        built.append(
             {
                 "type": "sections",
                 "title": title,
@@ -360,9 +351,8 @@ def build_dashboard(
                 "icon": icon,
                 "sections": [_section([card]) for card in cards],
             }
-            for path, title, icon, cards in views
-        ],
-    }
+        )
+    return {"title": "Alpha EMS", "views": built}
 
 
 def config_hash(config: dict[str, Any]) -> str:
