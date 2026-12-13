@@ -26,13 +26,17 @@ DOMAIN = "alpha_ems_manager"
 #: The working-tree integration that gets copied into the temp config dir.
 INTEGRATION_SOURCE = ROOT / "custom_components" / DOMAIN
 ENTRY_TITLE = "Test EMS"
-#: Tariff options that make the tariffs confirmed (the user's own energy tax and
-#: a rules date in the past, so import and export differ). The blocked scenario
-#: leaves every tariff option unset. Invented values.
+#: Tariff options that make the tariffs confirmed: the user's own energy tax, a
+#: rules date in the past (so import and export differ) and no supplier chosen
+#: (``""`` is "off"; without the key the 2.3 -> 2.4 migration maps the seeded
+#: Frank entry onto the bundled supplier profile, whose terms stay unconfirmed
+#: until a user confirms them). The blocked scenario leaves every tariff option
+#: unset. Invented values.
 CONFIRMED_TARIFF_OPTIONS = {
     "tariff_rules_from": "2020-01-01",
     "energy_tax_eur_kwh": 0.1,
     "export_tax_refund_eur_kwh": 0.0,
+    "supplier_id": "",
 }
 
 #: Synthetic ids only: a pin test asserts every id starts with ``sensor.test_``.

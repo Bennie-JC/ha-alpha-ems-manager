@@ -496,3 +496,10 @@ def test_solcast_stub_answers_like_the_real_actions() -> None:
     night = [r["pv_estimate"] for r in rows if r["period_start"].hour < 7]
     assert min(noon) > 0 and max(night) == 0
     assert max(r["pv_estimate"] for r in rows) <= stub.PEAK_KW
+
+
+def test_confirmed_seed_chooses_no_supplier_and_blocked_leaves_it_to_migration() -> (
+    None
+):
+    assert seed.entry_options("confirmed")["supplier_id"] == ""
+    assert "supplier_id" not in seed.entry_options("blocked")

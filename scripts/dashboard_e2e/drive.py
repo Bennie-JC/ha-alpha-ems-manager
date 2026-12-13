@@ -12,6 +12,7 @@ debounce. Only the harness's own synthetic ``sensor.test_*`` state is touched.
 from __future__ import annotations
 
 import json
+import sys
 import time
 from collections.abc import Callable
 from typing import Any
@@ -26,7 +27,7 @@ SOC_ENTITY = "sensor.test_battery_soc"
 SOC_VALUES = ("70", "55")
 #: The planner debounces non-quarter triggers to one per 60 s.
 NUDGE_INTERVAL_S = 65.0
-DRIVE_TIMEOUT_S = 900.0
+DRIVE_TIMEOUT_S = 600.0
 
 
 def _post(base_url: str, access: str, path: str, body: dict) -> Any:
@@ -101,6 +102,11 @@ def drive(
             return {"reached": True, "nudges": nudges, "seconds": clock() - start}
         if clock() - start >= timeout_s:
             return {"reached": False, "nudges": nudges, "seconds": clock() - start}
+        print(
+            json.dumps({"step": "drive", "scenario": scenario, "nudge": nudges + 1}),
+            file=sys.stderr,
+            flush=True,
+        )
         sleep(NUDGE_INTERVAL_S)
         nudge(
             base_url,
