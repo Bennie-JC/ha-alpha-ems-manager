@@ -247,3 +247,27 @@ def test_hint_lifts_uncertain_but_not_beyond_likely():
 def test_classifier_source_is_brand_free():
     text = Path(misc.__file__).read_text(encoding="utf-8")
     assert find_denied(text) == []
+
+
+def test_unreadable_runtime_state_keeps_entity_but_no_seconds():
+    for bad in ("unavailable", "unknown", "", "-5"):
+        b = Builder()
+        _ups(b)
+        b.states = [
+            StateSnap(s.entity_id, bad, s.attributes)
+            if s.entity_id == "sensor.ups_runtime"
+            else s
+            for s in b.states
+        ]
+        (ups,) = classify_misc(b.build("x").snapshot)["ups"]
+        assert ups.runtime_entity.value == "sensor.ups_runtime", bad
+        assert ups.runtime_s is None, bad
+
+
+def test_zero_recorded_days_is_kept_and_empty_snapshot_is_empty():
+    b = Builder()
+    _price(b, "a")
+    prices = classify_misc(b.build("x").snapshot, HistoryAvailability({"sensor.a": 0}))
+    assert prices["price_sources"][0].history_days.value == 0
+    empty = classify_misc(Builder().build("x").snapshot, HistoryAvailability())
+    assert empty == {"ups": (), "network": (), "price_sources": ()}
