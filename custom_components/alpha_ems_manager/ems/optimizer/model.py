@@ -125,6 +125,10 @@ class Problem:
     # One flag per step: True charges from PV only in that step (grid_charge
     # fixed at 0, so charge_ac <= pv_used). None means no step is restricted.
     pv_only_charge: Sequence[bool] | None = None
+    # True (unconfirmed tariffs): no plan may rest on guessed prices. Grid
+    # charging is fixed at 0 and export is capped at pv_used per step, so the
+    # battery charges from PV only and only PV surplus is exported.
+    block_arbitrage: bool = False
 
 
 @dataclass(frozen=True)
@@ -230,7 +234,11 @@ def _applied_floors(
         return None, False
     b = problem.battery
     lo, hi = b.capacity_kwh * b.min_soc_frac, b.capacity_kwh * b.max_soc_frac
-    grid_charging = problem.allow_grid_charging and problem.grid_charge_write_path
+    grid_charging = (
+        problem.allow_grid_charging
+        and problem.grid_charge_write_path
+        and not problem.block_arbitrage
+    )
     pv_only = problem.pv_only_charge
     reach = float(problem.soc0_kwh)
     out: list[float] = []
@@ -393,7 +401,11 @@ def build_and_solve(
         ub[idx["export"]] = problem.max_export_kw * dt
     if problem.max_import_kw is not None:
         ub[idx["import"]] = problem.max_import_kw * dt
-    grid_charging = problem.allow_grid_charging and problem.grid_charge_write_path
+    grid_charging = (
+        problem.allow_grid_charging
+        and problem.grid_charge_write_path
+        and not problem.block_arbitrage
+    )
     if not grid_charging:
         ub[idx["grid_charge"]] = 0.0
     pv_only = problem.pv_only_charge
@@ -462,6 +474,15 @@ def build_and_solve(
             # grid_charge >= charge_ac - pv_used (the part PV does not cover)
             cols = [int(idx["grid_charge"][t]), int(idx["pv_used"][t]), *ccols]
             h.addRow(0.0, inf, len(cols), cols, [1.0, 1.0] + [-1.0] * len(ccols))
+        if problem.block_arbitrage:
+            # export <= pv_used: only PV surplus leaves the house
+            h.addRow(
+                -inf,
+                0.0,
+                2,
+                [int(idx["export"][t]), int(idx["pv_used"][t])],
+                [1.0, -1.0],
+            )
         # pv_used + curtail = pv
         pair = [int(idx["pv_used"][t]), int(idx["curtail"][t])]
         h.addRow(pv[t], pv[t], 2, pair, [1.0, 1.0])
