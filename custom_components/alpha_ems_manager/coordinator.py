@@ -5388,6 +5388,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if quarter.intent == EXECUTION_INTENT_GRID_CHARGE
                 else None
             ),
+            planned_charge_kw=(
+                quarter.battery_target_kwh
+                / max(
+                    1e-6,
+                    (quarter.quarter_end - quarter.quarter_start).total_seconds()
+                    / 3600.0,
+                )
+                if quarter.intent == EXECUTION_INTENT_GRID_CHARGE
+                else None
+            ),
             # **Stage A's frozen verdict, beta.40.** Whether the tariff prefers
             # keeping free production to selling it.
             retention_authorised=quarter.absorption_authorised(),

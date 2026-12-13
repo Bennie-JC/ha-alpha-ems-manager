@@ -563,6 +563,11 @@ class QuarterProgress:
     #: Planned net grid power of the row (kW, import positive), the reference of the
     #: forecast-error guard in :func:`decide_charge`. ``None`` is inert: no guard.
     planned_grid_kw: float | None = None
+    #: Planned battery charge rate of the row (AC kW), the part of ``planned_grid_kw``
+    #: that is the charge itself. The guard projects the grid with at most this much
+    #: charge, so a catch-up rate above plan is not mistaken for load above forecast.
+    #: ``None`` projects with the commanded rate.
+    planned_charge_kw: float | None = None
 
     @property
     def hours(self) -> float:
@@ -851,10 +856,14 @@ def decide_charge(
 
     # **Forecast-error guard, after every clamp.** The energy budget above counts
     # charge energy only, so it cannot see house load rising above the forecast. When
-    # the projected grid power exceeds the plan by more than the threshold the charge
+    # the projected grid power (with at most the planned charge, so catch-up above
+    # plan is not read as load) exceeds the plan by more than the threshold the charge
     # is dropped for the rest of the row; the caller releases the battery.
     if progress.planned_grid_kw is not None:
-        projected_kw = house_load_kw - pv_kw + applied_kw
+        charge_kw = applied_kw
+        if progress.planned_charge_kw is not None:
+            charge_kw = min(applied_kw, max(0.0, progress.planned_charge_kw))
+        projected_kw = house_load_kw - pv_kw + charge_kw
         planned_kw = max(0.0, progress.planned_grid_kw)
         if projected_kw > planned_kw + CHARGE_LOAD_ABOVE_FORECAST_KW:
             return DispatchDecision(
