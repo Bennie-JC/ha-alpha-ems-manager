@@ -361,3 +361,57 @@ def test_lp_optimum_benefit_versus_restricted_alternative_is_non_negative(
     assert r.benefit_eur is not None
     assert r.benefit_eur >= 0.0
     assert r.alternative == "idle"
+
+
+def test_netting_haircut_plans_no_grid_charge_then_export_cycle() -> None:
+    n = 32
+    imp = [0.2] * n
+    p = Problem(
+        steps=n,
+        step_h=syn.STEP_H,
+        import_price=imp,
+        export_price=[i - 0.0001 for i in imp],
+        load_kwh=[0.2] * n,
+        pv_kwh=[0.0] * n,
+        battery=BatterySpec(wear_eur_per_dc_kwh=0.0),
+        inverter=INV,
+        soc0_kwh=5.0,
+    )
+    s = build_and_solve(p)
+    assert s.status == "Optimal"
+    assert float(np.sum(s.export_kwh)) < 1e-6
+
+
+def _netting_pv_problem(haircut: float) -> Problem:
+    # PV surplus early at a low price, load later at a high price, zero wear.
+    n = 32
+    imp = [0.2] * 16 + [0.4] * 16
+    return Problem(
+        steps=n,
+        step_h=syn.STEP_H,
+        import_price=imp,
+        export_price=[i - haircut for i in imp],
+        load_kwh=[0.1] * 16 + [0.5] * 16,
+        pv_kwh=[0.6] * 8 + [0.0] * 24,
+        battery=BatterySpec(wear_eur_per_dc_kwh=0.0),
+        inverter=INV,
+        soc0_kwh=1.0,
+    )
+
+
+def test_netting_haircut_keeps_pv_self_consumption_via_the_battery() -> None:
+    s = build_and_solve(_netting_pv_problem(0.0001))
+    ref = build_and_solve(_netting_pv_problem(0.0))
+    assert s.status == "Optimal"
+    # The PV surplus is stored and discharged against the later load ...
+    assert float(np.sum(s.charge_ac_kwh[:8])) > 1.0
+    assert float(np.sum(s.discharge_ac_kwh[16:])) > 1.0
+    # ... so the late import falls below the bare load of 8 kWh.
+    assert float(np.sum(s.import_kwh[16:])) < 8.0 - 1.0
+    # The haircut leaves the plan unchanged within tolerance.
+    assert float(np.sum(s.import_kwh)) == pytest.approx(
+        float(np.sum(ref.import_kwh)), abs=1e-3
+    )
+    assert float(np.sum(s.discharge_ac_kwh)) == pytest.approx(
+        float(np.sum(ref.discharge_ac_kwh)), abs=1e-3
+    )

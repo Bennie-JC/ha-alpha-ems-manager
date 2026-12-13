@@ -80,6 +80,9 @@ STEP_H = 0.25
 # Joint P10/P50/P90 scenarios behind the terminal value on the extended horizon.
 TERMINAL_SCENARIOS = 12
 TERMINAL_SEED = 0
+# Under net metering export == import price, so a grid-charged export cycle has
+# zero price gain. This tie-break keeps the LP from planning it (EUR/kWh).
+NETTING_EXPORT_HAIRCUT_EUR_KWH = 0.0001
 
 
 @dataclass(frozen=True)
@@ -507,6 +510,8 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
     exports, clamped = clamp_exports(imports, exports)
     if clamped:
         _LOGGER.info("Export price above import price at %d step(s); clamped", clamped)
+    if not final and snap.tariff is not None and snap.tariff.netting:
+        exports = [e - NETTING_EXPORT_HAIRCUT_EUR_KWH for e in exports]
     ac = snap.inverter_max_ac_kw
     if ac is None:
         ac = battery.max_charge_kw + battery.max_discharge_kw
