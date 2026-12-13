@@ -168,14 +168,17 @@ async def test_failed_reserve_calculation_keeps_the_protection_floor(monkeypatch
     monkeypatch.setattr(rt, "size_reserve", boom)
     percent = physical_floor_percent(20.0, ON)
     inputs = _inputs(min_soc=percent)
-    out = await EmergencyReserveRuntime().async_prepare(_coord(ON), ON, NOW, inputs)
-    assert out is inputs
-    assert out.problem.emergency_floor_frac is None
+    runtime = EmergencyReserveRuntime()
+    out = await runtime.async_prepare(_coord(ON), ON, NOW, inputs)
+    # With a backup the failed calculation gets the flat fallback floors.
+    assert runtime.reserve_source == "fallback"
+    floors = out.problem.emergency_floor_frac
+    assert floors is not None and min(floors) >= percent / 100.0
 
-    # The (floorless) problem still solves and never plans below the floor.
+    # The problem still solves and never plans below the floor.
     sol = build_and_solve(
         _problem(
-            emergency_floor_frac=out.problem.emergency_floor_frac,
+            emergency_floor_frac=None,
             load_kwh=[0.0, 0.0, 0.0, 3.0, 3.0, 3.0],
             battery=BatterySpec(
                 capacity_kwh=CAP,
