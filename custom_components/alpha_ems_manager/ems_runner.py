@@ -1226,6 +1226,9 @@ def snapshot_from_refresh(
         local_date=now.astimezone(view.tz).date(),
         import_prices=imports,
         export_prices=exports,
+        supplier_configured=bool(
+            getattr(cfg, "supplier_id", "") and getattr(cfg, "contract_id", "")
+        ),
     )
     learned = getattr(coordinator, "learned_battery", None)
     learned_confidence = getattr(learned, "confidence", None)
