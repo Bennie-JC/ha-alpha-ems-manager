@@ -10,6 +10,7 @@ Belastingdienst tables once the Eerste Kamer has voted; until then they stay
 from __future__ import annotations
 
 import math
+from itertools import pairwise
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import Literal
@@ -32,11 +33,20 @@ class RuleValue:
 
 @dataclass(frozen=True)
 class YearRules:
-    """Rule values valid for one calendar year; money in EUR, excl. VAT."""
+    """One rule period (named after its calendar year); money in EUR, excl. VAT.
+
+    The period applies from ``valid_from`` until the next period starts.
+    ``valid_from`` defaults to 1 January of ``year``.
+    """
 
     year: int
     energy_tax_eur_kwh: RuleValue
     tax_reduction_eur_year: RuleValue
+    valid_from: date | None = None
+
+    def __post_init__(self) -> None:
+        if self.valid_from is None:
+            object.__setattr__(self, "valid_from", date(self.year, 1, 1))
 
 
 @dataclass(frozen=True)
@@ -50,6 +60,7 @@ class RuleSet:
 
 RULES_2026 = YearRules(
     year=2026,
+    valid_from=date(2026, 1, 1),
     energy_tax_eur_kwh=RuleValue(
         0.09161,
         CONFIRMED,
@@ -71,6 +82,7 @@ RULES_2026 = YearRules(
 
 RULES_2027 = YearRules(
     year=2027,
+    valid_from=date(2027, 1, 1),
     energy_tax_eur_kwh=RuleValue(
         0.0880,
         UNCONFIRMED,
@@ -123,14 +135,28 @@ def describe(rules: RuleSet = DUTCH_RULES) -> list[dict[str, object]]:
     return rows
 
 
+def rules_at(local_date: date, rules: RuleSet = DUTCH_RULES) -> YearRules:
+    """Rule period in force on ``local_date``.
+
+    The last period whose ``valid_from`` is <= ``local_date``; dates before the
+    first period use the first one.
+    """
+    chosen = rules.years[0]
+    for period in rules.years:
+        if period.valid_from is not None and period.valid_from <= local_date:
+            chosen = period
+    return chosen
+
+
 def rules_for(local_date: date, rules: RuleSet = DUTCH_RULES) -> YearRules:
-    """Rules of the year of ``local_date``; the nearest year outside the set."""
-    first, last = rules.years[0], rules.years[-1]
-    if local_date.year <= first.year:
-        return first
-    if local_date.year >= last.year:
-        return last
-    return next(y for y in rules.years if y.year == local_date.year)
+    """Alias of :func:`rules_at`, kept for existing callers."""
+    return rules_at(local_date, rules)
+
+
+def valid_from_ascending(rules: RuleSet = DUTCH_RULES) -> bool:
+    """True when the periods' ``valid_from`` dates are strictly ascending."""
+    dates = [y.valid_from for y in rules.years]
+    return all(a < b for a, b in pairwise(dates))
 
 
 def energy_tax_at(
@@ -140,7 +166,7 @@ def energy_tax_at(
 
     Switches from the 2026 to the 2027 value on 2027-01-01.
     """
-    tax = rules_for(local_date, rules).energy_tax_eur_kwh
+    tax = rules_at(local_date, rules).energy_tax_eur_kwh
     return tax.value, tax.status
 
 
