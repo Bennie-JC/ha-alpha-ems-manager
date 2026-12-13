@@ -26,7 +26,9 @@ from .grid_pv import _POWER_UNITS, _dev_class, _entity_tokens, _tokens, _unit
 SOURCE_KIND = "classifier.ev_charger"
 
 _VEHICLE = frozenset({"ev", "vehicle", "car"})
-_CHARGER = frozenset({"charger", "wallbox", "evse"})
+_CHARGER = frozenset(
+    {"charger", "wallbox", "evse", "laadpaal", "laadstation", "laadpunt"}
+)
 _NOT_CAR = frozenset({"bike", "ebike", "scooter", "ups", "mower"})
 _PLUG = frozenset({"plug", "plugged", "cable", "connected"})
 _CAPACITY = frozenset({"capacity"})
