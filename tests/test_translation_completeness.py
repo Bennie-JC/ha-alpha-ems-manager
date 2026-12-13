@@ -60,7 +60,7 @@ def test_all_steps_are_complete_in_both_languages() -> None:
 
 def test_new_wizard_steps_exist() -> None:
     steps = _load("en")["config"]["step"]
-    assert {"welcome", "summary", "identity"} <= set(steps)
+    assert {"welcome", "detected", "missing", "summary", "identity"} <= set(steps)
 
 
 @pytest.mark.parametrize("mutation", ["missing_step", "empty_text", "missing_key"])
