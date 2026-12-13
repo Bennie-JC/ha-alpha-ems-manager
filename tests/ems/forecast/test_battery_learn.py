@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import dataclasses
 import math
 import random
 from dataclasses import replace
@@ -34,18 +35,22 @@ def simulate(
     discharge_ac: float = 0.62,
     noise: float = 0.0005,
     seed: int = 1,
+    ec: float | None = None,
+    ed: float | None = None,
 ) -> list[QuarterSample]:
     """Daily pattern: 30 idle, 10 charge, 30 idle, 10 discharge, 16 idle."""
     rng = random.Random(seed)
     cap = cap_frac * CONFIGURED
     s = math.sqrt(rt)
+    ec = s if ec is None else ec
+    ed = s if ed is None else ed
     soc = 0.5 * cap
     out = []
     for q in range(days * 96):
         k = q % 96
         ch = charge_ac if 30 <= k < 40 else 0.0
         dis = discharge_ac if 70 <= k < 80 else 0.0
-        soc += ch * s - dis / s - standby_w / 1000 * 0.25
+        soc += ch * ec - dis / ed - standby_w / 1000 * 0.25
         soc = min(max(soc, 0.0), cap)
         reported = soc / cap * CONFIGURED + rng.gauss(0.0, noise)
         out.append(
@@ -230,3 +235,61 @@ def test_module_imports_nothing_from_homeassistant():
             names.append(("." * node.level) + (node.module or ""))
     assert names
     assert not [n for n in names if n.split(".")[0] == "homeassistant"]
+
+
+def test_split_efficiencies_recovered_within_one_percent():
+    est = estimate(simulate(cap_frac=1.0, ec=0.95, ed=0.88 / 0.95), CONFIGURED)
+    assert est.charge_eff == pytest.approx(0.95, abs=0.01)
+    assert est.discharge_eff == pytest.approx(0.88 / 0.95, abs=0.01)
+    assert est.round_trip == pytest.approx(0.88, abs=0.01)
+    for key in ("standby_w", "round_trip", "capacity_kwh", "charge_eff"):
+        assert 0.0 < est.confidence[key] <= 1.0
+
+
+def test_unidentifiable_split_falls_back_to_sqrt_with_lower_confidence():
+    split = estimate(simulate(cap_frac=1.0), CONFIGURED)
+    off = estimate(simulate(cap_frac=0.8), CONFIGURED)  # scale not anchored
+    assert off.charge_eff == pytest.approx(math.sqrt(off.round_trip))
+    assert off.discharge_eff == pytest.approx(math.sqrt(off.round_trip))
+    assert off.confidence["charge_eff"] == pytest.approx(
+        0.5 * off.confidence["round_trip"]
+    )
+    assert split.confidence["charge_eff"] == split.confidence["round_trip"]
+
+
+def test_new_fields_none_below_evidence_minimum():
+    samples = simulate(cap_frac=1.0, ec=0.95, ed=0.92)
+    below = estimate(_active_prefix(samples, bl.MIN_ACTIVE_QUARTERS - 1), CONFIGURED)
+    assert below.charge_eff is None and below.discharge_eff is None
+    assert "round_trip" not in below.confidence
+    assert "charge_eff" not in below.confidence
+    idle_only = [
+        replace(s, charge_ac_kwh=0.0, discharge_ac_kwh=0.0, idle=True) for s in samples
+    ]
+    est = estimate(idle_only, CONFIGURED)
+    assert est.charge_eff is None and est.discharge_eff is None
+    assert estimate([], CONFIGURED).confidence == {}
+
+
+def test_outputs_within_bounds_and_confidence_in_unit_range():
+    est = estimate(simulate(cap_frac=1.0, ec=0.999, ed=0.80), CONFIGURED)
+    assert bl.CHARGE_EFF_RANGE[0] <= est.charge_eff <= bl.CHARGE_EFF_RANGE[1]
+    assert bl.DISCHARGE_EFF_RANGE[0] <= est.discharge_eff <= bl.DISCHARGE_EFF_RANGE[1]
+    assert all(0.0 <= v <= 1.0 for v in est.confidence.values())
+
+
+def test_nan_inf_input_gives_none_new_fields():
+    samples = [
+        replace(s, soc_kwh=float("nan"), charge_ac_kwh=float("inf"))
+        for s in simulate(cap_frac=1.0)
+    ]
+    est = estimate(samples, CONFIGURED)
+    assert est == BatteryEstimate(None, None, None)
+
+
+def test_old_stored_dict_loads_with_defaults():
+    old = {"standby_w": 40.0, "round_trip": 0.88, "capacity_kwh": 9.0}
+    est = BatteryEstimate(**old)
+    assert est.charge_eff is None and est.confidence == {}
+    new = dataclasses.asdict(estimate(simulate(cap_frac=1.0), CONFIGURED))
+    assert BatteryEstimate(**new).confidence == new["confidence"]
