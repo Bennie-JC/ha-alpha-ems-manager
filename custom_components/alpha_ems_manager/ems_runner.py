@@ -169,7 +169,9 @@ from .ems.tariffs.from_options import (
     config_rule_statuses,
     options_from_config,
     priced_intervals,
+    priced_intervals_checked,
 )
+from .ems.tariffs.rules import DUTCH_RULES, netting_active_at
 from .ems_bridge import (
     MAX_STEPS,
     MAX_STEPS_EXTENDED,
@@ -782,6 +784,64 @@ def _tariff_prices(
     return priced_intervals(market, starts, opts, view.tz, imports, exports)
 
 
+def _netting_context(
+    cfg: Any,
+    view: RefreshView,
+    first: datetime,
+    by_start: dict[datetime, Any],
+    steps: int,
+) -> tuple[tuple[bool, ...], tuple[float | None, ...]]:
+    """Per supplier quarter: is it priced under net metering, and its feed-in price.
+
+    The feed-in price is the export price the same quarter would have outside
+    net metering (the options with the rules switch moved before every quarter).
+    It is ``None`` for a quarter that is not netted or whose price is unknown;
+    nothing netted at all gives two empty tuples.
+    """
+    starts = [first + _STEP * i for i in range(steps)]
+    opts = _tariff_options(cfg, view.tz, starts)
+    if opts is None or opts.rules_from is None:
+        return (), ()
+    switch = opts.rules_from
+    flags = tuple(
+        (local := at.astimezone(view.tz).date()) < switch
+        and netting_active_at(local, DUTCH_RULES)
+        for at in starts
+    )
+    if not any(flags):
+        return (), ()
+    market = [by_start[at].market_price_eur_kwh for at in starts]
+    outside = priced_intervals_checked(
+        market,
+        starts,
+        replace(opts, rules_from=date.min),
+        view.tz,
+        [None] * steps,
+        [None] * steps,
+    )
+    feed_in = tuple(
+        price if flag and not bad else None
+        for price, flag, bad in zip(
+            outside.exports, flags, outside.unconfirmed, strict=True
+        )
+    )
+    return flags, feed_in
+
+
+def _slot_netting(snapshot: Any, slot_start: datetime) -> tuple[bool, float | None]:
+    """Net-metering flag and feed-in price of one quarter of the snapshot."""
+    start = getattr(snapshot, "prices_start", None)
+    flags = getattr(snapshot, "netting_quarters", ())
+    if start is None or not flags:
+        return False, None
+    index = round((slot_start - start) / _STEP)
+    if not 0 <= index < len(flags) or not flags[index]:
+        return False, None
+    feed_in = getattr(snapshot, "feed_in_prices", ())
+    price = feed_in[index] if index < len(feed_in) else None
+    return True, price if _finite(price) else None
+
+
 def _quarter_floor(now: datetime) -> datetime:
     """The UTC start of the quarter hour that contains ``now``."""
     now_utc = now.astimezone(UTC)
@@ -1250,6 +1310,9 @@ def snapshot_from_refresh(
     if imports:
         imports, exports = _tariff_prices(cfg, view, first, by_start, imports, exports)
     supplier_steps = len(imports)
+    netting_quarters, feed_in_prices = _netting_context(
+        cfg, view, first, by_start, supplier_steps
+    )
     add_imp, add_exp = _extend_prices(
         cfg, view, now, first, by_start, imports, exports, horizon_steps
     )
@@ -1300,6 +1363,8 @@ def snapshot_from_refresh(
         pv_forecast=pv,
         import_prices=tuple(imports),
         export_prices=tuple(exports),
+        netting_quarters=netting_quarters,
+        feed_in_prices=feed_in_prices,
         pv_curtail_supported=options.get(CONF_PV_CURTAIL_SUPPORTED, False) is True,
         steering=str(parse_steering(options.get(CONF_STEERING))),
         airco=airco_from_options(
@@ -2243,7 +2308,7 @@ class ShadowRunner:
             self.timings.record(outcome.solve_ms, status)
         if outcome.status == STATUS_OK and outcome.plan is not None:
             try:
-                self._record_committed(inputs, outcome.plan, now, view)
+                self._record_committed(inputs, outcome.plan, now, view, snapshot)
             except Exception:
                 _LOGGER.debug("Committed-step samples failed", exc_info=True)
         if outcome.status == STATUS_OK and outcome.plan is not None:
@@ -2469,7 +2534,12 @@ class ShadowRunner:
             return None, None
 
     def _record_committed(
-        self, inputs: Any, lp_plan: Any, now: datetime, view: RefreshView
+        self,
+        inputs: Any,
+        lp_plan: Any,
+        now: datetime,
+        view: RefreshView,
+        snapshot: Any = None,
     ) -> None:
         """Keep the committed-step samples of this run; never writes.
 
@@ -2480,8 +2550,10 @@ class ShadowRunner:
         k = 1
         b = problem.battery
         band = b.bands[0]
+        slot_start = _quarter_floor(now) + k * timedelta(hours=problem.step_h)
+        netting, feed_in = _slot_netting(snapshot, slot_start)
         committed = CommittedInputs(
-            slot_start=_quarter_floor(now) + k * timedelta(hours=problem.step_h),
+            slot_start=slot_start,
             dt_h=problem.step_h,
             load_kwh=problem.load_kwh[k],
             pv_kwh=problem.pv_kwh[k],
@@ -2497,6 +2569,8 @@ class ShadowRunner:
             eta_discharge=band.eta_discharge,
             soc_start_kwh=problem.soc0_kwh if k == 0 else lp_plan.steps[k - 1].soc_kwh,
             soc_value_eur_per_kwh=lp_plan.steps[k].stored_energy_value_eur_kwh,
+            netting=netting,
+            feed_in_price_eur_kwh=feed_in,
         )
         new = committed_steps(
             committed,
