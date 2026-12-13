@@ -91,3 +91,10 @@ async def test_downgrade_2_7_entry_untouched(hass: HomeAssistant) -> None:
     assert await async_migrate_entry(hass, entry) is True
     assert entry.minor_version == 7
     assert dict(entry.options) == {"ev_label": "Car"}
+
+
+async def test_newer_minor_version_is_left_untouched(hass: HomeAssistant) -> None:
+    entry = _entry(hass, minor=99, options={"a": 1})
+    assert await async_migrate_entry(hass, entry) is True
+    assert entry.minor_version == 99
+    assert dict(entry.options) == {"a": 1}
