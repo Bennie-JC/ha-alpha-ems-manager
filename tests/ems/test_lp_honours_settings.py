@@ -188,7 +188,9 @@ def _snap(**kw) -> bridge.BridgeSnapshot:
         "prices_start": t0,
         "load_forecast": fc,
         "pv_forecast": fc,
-        "tariff": TariffRules(energy_tax=0.1),
+        "tariff": TariffRules(
+            energy_tax=0.1, purchase_margin=0.015, export_adjustment=0.0182
+        ),
     }
     base.update(kw)
     return bridge.BridgeSnapshot(**base)
@@ -276,7 +278,9 @@ def test_solver_respects_max_export_kw() -> None:
             market_prices=(0.30,) * 400,
             load_forecast=load,
             pv_forecast=pv,
-            tariff=TariffRules(energy_tax=0.0),
+            tariff=TariffRules(
+                energy_tax=0.0, purchase_margin=0.015, export_adjustment=0.0182
+            ),
             **kw,
         )
         return solve_plan(bridge.build_problem_inputs(snap).inputs.problem)
