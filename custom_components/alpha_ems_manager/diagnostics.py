@@ -64,7 +64,6 @@ from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.report import insight_report
 from .ems.outage.report import export_summary
-from .ems.tariffs.from_options import TARIFF_RULES_WARN_FROM, tariff_rules_missing
 from .ems_bridge import resolve_coordinator_efficiency
 from .ems_price_service import RefreshStatus
 from .ems_runtime.registry_notice import async_load_registry, registry_health
