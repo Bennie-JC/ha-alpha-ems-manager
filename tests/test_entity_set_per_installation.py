@@ -74,6 +74,7 @@ EXPECTED: dict[str, dict[str, dict[str, tuple]]] = {
         "select": {"control_mode": (None, None, None)},
         "sensor": {
             "actual_load_so_far": ("kWh", "energy", None),
+            "measured_load_so_far": ("kWh", "energy", None),
             "battery_owner": (None, "enum", None),
             "battery_planned_power": ("kW", None, "measurement"),
             "battery_power": ("kW", "power", "measurement"),
@@ -130,6 +131,7 @@ EXPECTED: dict[str, dict[str, dict[str, tuple]]] = {
         "select": {"control_mode": (None, None, None)},
         "sensor": {
             "actual_load_so_far": ("kWh", "energy", None),
+            "measured_load_so_far": ("kWh", "energy", None),
             "battery_owner": (None, "enum", None),
             "battery_planned_power": ("kW", None, "measurement"),
             "battery_power": ("kW", "power", "measurement"),
@@ -186,6 +188,7 @@ EXPECTED: dict[str, dict[str, dict[str, tuple]]] = {
         "select": {"control_mode": (None, None, None)},
         "sensor": {
             "actual_load_so_far": ("kWh", "energy", None),
+            "measured_load_so_far": ("kWh", "energy", None),
             "battery_owner": (None, "enum", None),
             "battery_planned_power": ("kW", None, "measurement"),
             "battery_power": ("kW", "power", "measurement"),

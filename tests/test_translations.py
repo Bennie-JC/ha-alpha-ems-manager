@@ -689,6 +689,29 @@ def test_every_service_has_texts_in_every_language(lang: str) -> None:
             assert text.get("description", "").strip(), (lang, name, field)
 
 
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_every_sensor_translation_key_exists_in_every_language(lang: str) -> None:
+    """Each remaining sensor translation_key has a block, and none carry a name
+    for the sensors whose English name decides the id (enum and expectation)."""
+    from custom_components.alpha_ems_manager import sensor as sensor_module
+
+    descriptions = [
+        d
+        for value in vars(sensor_module).values()
+        if isinstance(value, tuple)
+        for d in value
+        if isinstance(d, sensor_module.AlphaEmsSensorDescription)
+    ]
+    assert descriptions
+    blocks = _translations(lang)["entity"]["sensor"]
+    for description in descriptions:
+        if description.translation_key is not None:
+            assert description.translation_key in blocks, (lang, description.key)
+    control = blocks["control_state"]
+    assert "name" not in control
+    assert control["state"]
+
+
 def test_price_supplier_issue_text_exists_in_en_and_nl():
     for lang in ("en", "nl"):
         data = json.loads(
