@@ -6,6 +6,93 @@
 title: Alpha EMS
 views:
 - type: sections
+  title: Plan and decisions
+  path: plan
+  icon: mdi:calendar-clock
+  sections:
+  - type: grid
+    cards:
+    - type: markdown
+      title: Current decision
+      content: '{{ states(''sensor.alpha_ems_decision_explanation'') }}
+
+
+        **Action:** {{ state_attr(''sensor.alpha_ems_decision_explanation'', ''action'')
+        }}
+
+
+        **Best alternative:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
+        ''alternative'') }}
+
+
+        {% set b = state_attr(''sensor.alpha_ems_decision_explanation'', ''benefit_eur'')
+        -%}
+
+        {% if b is number %}**Benefit (estimate):** {{ ''%.2f'' | format(b) }} EUR{%
+        endif %}'
+  - type: grid
+    cards:
+    - type: markdown
+      title: Upcoming actions
+      content: '{% set h = (state_attr(''sensor.alpha_ems_lp_plan_series'', ''step_minutes'')
+        | float(15)) / 60 %}
+
+        {% set ns = namespace(n=0) %}
+
+        {% for r in state_attr(''sensor.alpha_ems_lp_plan_series'', ''quarters'')
+        | default([], true) %}
+
+        {% if ns.n < 8 and as_timestamp(r[''start'']) >= as_timestamp(now()) - h *
+        3600 %}
+
+        {% set kwh = (r[''battery_kw''] | abs) * h %}
+
+        {% if r[''action''] == ''charge'' and r[''import_kw''] > 0 %}{% set ns.n =
+        ns.n + 1 %}- {{ as_timestamp(r[''start'']) | timestamp_custom(''%H:%M'') }}
+        Charge from grid, {{ ''%.2f'' | format(kwh) }} kWh, {{ ''%.3f'' | format(r[''import_price''])
+        }} EUR/kWh
+
+        {% elif r[''action''] == ''charge'' %}{% set ns.n = ns.n + 1 %}- {{ as_timestamp(r[''start''])
+        | timestamp_custom(''%H:%M'') }} Charge from solar, {{ ''%.2f'' | format(kwh)
+        }} kWh, {{ ''%.3f'' | format(r[''import_price'']) }} EUR/kWh
+
+        {% elif r[''action''] == ''discharge'' %}{% set ns.n = ns.n + 1 %}- {{ as_timestamp(r[''start''])
+        | timestamp_custom(''%H:%M'') }} Discharge to the house, {{ ''%.2f'' | format(kwh)
+        }} kWh, {{ ''%.3f'' | format(r[''export_price'']) }} EUR/kWh
+
+        {% elif r[''action''] == ''export'' %}{% set ns.n = ns.n + 1 %}- {{ as_timestamp(r[''start''])
+        | timestamp_custom(''%H:%M'') }} Export, {{ ''%.2f'' | format(kwh) }} kWh,
+        {{ ''%.3f'' | format(r[''export_price'']) }} EUR/kWh
+
+        {% endif %}
+
+        {% endif %}
+
+        {% endfor %}
+
+        {% if ns.n == 0 %}No actions planned.{% endif %}'
+  - type: grid
+    cards:
+    - type: conditional
+      conditions:
+      - condition: state
+        entity: sensor.alpha_ems_decision_reason
+        state: blocked_unconfirmed_tariffs
+      card:
+        type: markdown
+        title: Trading blocked
+        content: '**Not trading:** the tariffs are not confirmed. The battery will
+          not buy or sell until you confirm the tariffs. See the repair notice of
+          Alpha EMS Manager.'
+  - type: grid
+    cards:
+    - type: entities
+      title: Prices and battery power
+      entities:
+      - sensor.alpha_ems_import_price
+      - sensor.alpha_ems_export_price
+      - sensor.alpha_ems_planned_battery_power
+- type: sections
   title: Energy flows
   path: flows
   icon: mdi:transmission-tower
@@ -187,4 +274,5 @@ views:
     - type: entities
       title: System status and problems
       entities:
+      - sensor.alpha_ems_system_status
       - binary_sensor.alpha_ems_problem
