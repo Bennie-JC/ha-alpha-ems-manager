@@ -187,7 +187,7 @@ def price_unavailable_reason(coordinator: Any) -> str | None:
 
         try:
             resolution = resolve_supplier(cfg)
-        except Exception:  # noqa: BLE001 - an explanation must never raise
+        except Exception:
             resolution = None
         if resolution is None or resolution.profile is None:
             return REASON_SUPPLIER_UNRESOLVED

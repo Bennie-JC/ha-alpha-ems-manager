@@ -450,13 +450,17 @@ The all-in price of the current quarter hour, in your Home Assistant currency pe
 `values` — one value per quarter from the current one). The import price also has
 `market_eur_kwh`. While the state is `unknown`, `unavailable_reason` holds a code and
 `unavailable_reason_text` a plain-language sentence (both `null` while the price is
-known). Price codes: `own_price_source_off` (own price source off), `no_price_data` (no prices
+known). Price codes: `own_price_source_off` (own price source off), `no_supplier` (no supplier
+configured: a deliberate opt-out, attribute only), `supplier_unresolved` (a configured
+supplier and contract cannot be resolved; the sensors stay unknown and never show a market
+price), `no_price_data` (no prices
 stored yet), `no_tariff_rules` (statutory tariff rules not confirmed for today) and
 `price_calculation_failed` (the tariff options could not be applied; logged once). The
 code set also reserves `no_plan_yet`, `no_pv` and `no_reserve_projection` for other
 sensors. While the tariff rules are unconfirmed, Home Assistant also shows the repair
 issue "Tariff rules are not confirmed"; it clears once the rules are confirmed or you set
-the tariff rules date in the economics options.
+the tariff rules date in the economics options. For `supplier_unresolved` only, the repair
+issue "Price supplier cannot be resolved" is raised; it clears once the supplier resolves.
 
 They are not recorded in the history. **Using them as an Energy dashboard price entity is
 unverified.** Do not rely on it.

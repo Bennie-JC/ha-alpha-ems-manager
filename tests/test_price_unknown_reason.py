@@ -48,14 +48,41 @@ def test_a_default_install_without_a_store_says_why(key):
     assert state_of(key, coord) is None
     attrs = attrs_of(key, coord)
     assert attrs["unavailable_reason"] == "own_price_source_off"
-    assert attrs["unavailable_reason_text"] == UNAVAILABLE_REASONS["own_price_source_off"]
+    assert (
+        attrs["unavailable_reason_text"] == UNAVAILABLE_REASONS["own_price_source_off"]
+    )
 
 
 @pytest.mark.parametrize("key", ["import_price", "export_price"])
-def test_an_empty_store_says_no_price_data(key):
-    coord = make_coordinator(market=())
+def test_an_empty_store_says_no_price_data(key, monkeypatch):
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.ems_runtime import registry_notice
+
+    monkeypatch.setattr(
+        registry_notice, "resolve_supplier", lambda cfg: SimpleNamespace(profile=1)
+    )
+    from custom_components.alpha_ems_manager import coordinator as module
+    from custom_components.alpha_ems_manager.ems.tariffs.from_options import (
+        options_from_config,
+    )
+
+    monkeypatch.setattr(module, "_runner_tariff_options", options_from_config)
+    config = SimpleNamespace(
+        tariff_rules_from="2027-01-01",
+        energy_tax_eur_kwh=0.1,
+        supplier_id="acme",
+        contract_id="c",
+    )
+    coord = make_coordinator(market=(), config=config)
     assert state_of(key, coord) is None
     assert attrs_of(key, coord)["unavailable_reason"] == "no_price_data"
+
+
+@pytest.mark.parametrize("key", ["import_price", "export_price"])
+def test_an_empty_store_without_a_supplier_says_no_supplier(key):
+    coord = make_coordinator(market=())
+    assert attrs_of(key, coord)["unavailable_reason"] == "no_supplier"
 
 
 @pytest.mark.parametrize("key", ["import_price", "export_price"])

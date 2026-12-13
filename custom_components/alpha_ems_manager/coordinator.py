@@ -489,7 +489,6 @@ from .ems_runner import (
     observed_outdoor_c,
 )
 from .ems_runner import _tariff_options as _runner_tariff_options
-from .sensor_provider import REASON_SUPPLIER_UNRESOLVED, price_unavailable_reason
 from .ems_runtime import (
     EmsHooks,
     feed_weekly_ledger,
@@ -658,6 +657,7 @@ from .safety import (
     evaluate,
     safe_discharge_power_kw,
 )
+from .sensor_provider import REASON_SUPPLIER_UNRESOLVED, price_unavailable_reason
 from .soc_coherence import SocCoherenceMonitor
 from .solcast_source import SolcastCapability, SolcastFacts, read_facts, read_forecast
 from .solcast_source import discover as discover_solcast
@@ -4971,9 +4971,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         options = _runner_tariff_options(self.config)
         if store is None or options is None:
             return []
-        if getattr(self.config, "supplier_id", "") and price_unavailable_reason(
-            self
-        ) == REASON_SUPPLIER_UNRESOLVED:
+        if (
+            getattr(self.config, "supplier_id", "")
+            and price_unavailable_reason(self) == REASON_SUPPLIER_UNRESOLVED
+        ):
             # A configured supplier that does not resolve is never priced from
             # the plain options: the sensors stay unknown with the reason set.
             return []
