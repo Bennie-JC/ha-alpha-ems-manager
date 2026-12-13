@@ -27,6 +27,7 @@ from .const import (
     ECONOMIC_ACTION_DISCHARGE,
     ECONOMIC_ACTION_EXPORT,
 )
+from .ems.outage.validation_gate import required_shadow_days, shadow_day_count
 from .ems.status.steering_blockers import (
     Blocker,
     SteeringFacts,
@@ -67,6 +68,7 @@ ALL_CODES = (
     "outage.shadow_forced",
     "outage.no_shadow_export",
     "outage.simulation_not_approved",
+    "outage.shadow_period",
 )
 STATE_OPTIONS = (STATE_STEERING, *(c.replace(".", "_") for c in ALL_CODES))
 #: Domain translation namespace for the texts (``exceptions`` category).
@@ -133,6 +135,8 @@ def build_facts(coordinator: Any) -> SteeringFacts:
             outage_shadow_export_present=getattr(shadow, "decision", None) is not None,
             outage_simulation_approved=approval.get("simulation_approved") is True,
             outage_shadow_forced=approval.get("shadow_forced") is True,
+            outage_shadow_days=shadow_day_count(approval),
+            outage_required_days=required_shadow_days(options),
         )
     except Exception:
         return SteeringFacts()
@@ -141,6 +145,16 @@ def build_facts(coordinator: Any) -> SteeringFacts:
 def blockers_for(coordinator: Any) -> tuple[Blocker, ...]:
     """Return every blocker for the coordinator, primary first."""
     return steering_blockers(build_facts(coordinator))
+
+
+def _fill(text: str, blocker: Blocker) -> str:
+    """Fill the blocker's ``{name}`` placeholders; a broken text stays as is."""
+    if not blocker.params:
+        return text
+    try:
+        return text.format(**dict(blocker.params))
+    except (KeyError, IndexError, ValueError):
+        return text
 
 
 def status_report(
@@ -157,7 +171,7 @@ def status_report(
         {
             "code": b.code,
             "component": b.component,
-            "reason": texts.get(text_key(b.reason_key), b.reason_key),
+            "reason": _fill(texts.get(text_key(b.reason_key), b.reason_key), b),
             "step": texts.get(text_key(b.step_key), b.step_key),
         }
         for b in blockers

@@ -722,3 +722,17 @@ def test_price_supplier_issue_text_exists_in_en_and_nl():
 
 
 pytestmark = pytest.mark.usefixtures("full_profile")
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_outage_shadow_progress_placeholders_are_in_every_language(lang: str) -> None:
+    """The outage step and its gate error carry the day counters, or the form breaks."""
+    data = _translations(lang)
+    step = data["options"]["step"]["outage"]["description"]
+    error = data["options"]["error"]["auto_control_gate_closed"]
+    for text in (step, error):
+        assert "{shadow_days}" in text
+        assert "{required_days}" in text
+    status = data["exceptions"]["steering_status_blocker_outage_shadow_period"]
+    assert "{days}" in status["message"]
+    assert "{required}" in status["message"]
