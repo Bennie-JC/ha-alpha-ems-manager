@@ -10,9 +10,9 @@ Belastingdienst tables once the Eerste Kamer has voted; until then they stay
 from __future__ import annotations
 
 import math
-from itertools import pairwise
 from dataclasses import dataclass, replace
 from datetime import date
+from itertools import pairwise
 from typing import Literal
 
 Status = Literal["confirmed", "unconfirmed"]
