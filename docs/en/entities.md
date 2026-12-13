@@ -547,10 +547,12 @@ For a copy-paste Lovelace example, see [Dashboard example](dashboard.md).
 
 `sensor.alpha_ems_economic_value` — **EUR**
 
-The expected cash advantage of the selected plan over doing nothing, across the currently
-known horizon.
+The realised net value of the LP ledger: the sum of the closed days since the accounting
+start, the same figure `battery_return` divides by your net investment (see
+[Economics](economics.md#one-ledger-behind-the-financial-sensors)).
 
-`0.00` and `unknown` differ: `0.00` is a valid answer.
+`0.00` and `unknown` differ: `0.00` is a valid answer. `unknown` carries
+`unavailable_reason` (`no_finalised_days`, `no_finalised_days_in_accounting_period`).
 
 **The four terms that add up to today** — see [Economics](economics.md):
 `realised_today_eur`, `in_progress_interval_eur`, `remaining_expected_today_eur`,
@@ -570,8 +572,8 @@ that must **not** be added to the four terms), `accounting_basis`,
 to `measured`, `attributed`, `estimated` or `unclassified` — and therefore tells you
 which numbers may legitimately be added together.
 
-**When `unknown`?** `plan_unavailable`, `horizon_empty`, `no_actionable_intervals` or
-`reserve_violation_outranks_money`.
+**When `unknown`?** `no_finalised_days` (no closed day yet), `no_finalised_days_in_accounting_period`,
+or `plan_unavailable` outside LP steering.
 
 ### Battery Return
 
