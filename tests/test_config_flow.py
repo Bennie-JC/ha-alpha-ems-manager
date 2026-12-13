@@ -1335,19 +1335,24 @@ async def test_approval_flag_persists_and_can_be_cleared(
 ) -> None:
     from custom_components.alpha_ems_manager.ems_store import OutageApprovalStore
 
-    store = OutageApprovalStore(hass, setup_integration.entry_id)
+    def store() -> OutageApprovalStore:
+        # A fresh instance each time: a Store caches what it loaded.
+        return OutageApprovalStore(hass, setup_integration.entry_id)
+
     result = await _outage_submit(
         hass, setup_integration.entry_id, {"outage_private_simulation_approved": True}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert (await store.async_load())["simulation_approved"] is True
+    assert (await store().async_load())["simulation_approved"] is True
     form = await _outage_form(hass, setup_integration.entry_id)
     defaults = _schema_defaults(form)
     assert defaults["outage_private_simulation_approved"] is True
     hass.config_entries.options.async_abort(form["flow_id"])
-    result = await _outage_submit(hass, setup_integration.entry_id, {})
+    result = await _outage_submit(
+        hass, setup_integration.entry_id, {"outage_private_simulation_approved": False}
+    )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert (await store.async_load()) == {
+    assert (await store().async_load()) == {
         "simulation_approved": False,
         "approved_at": None,
     }
