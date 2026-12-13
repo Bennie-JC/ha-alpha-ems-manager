@@ -608,9 +608,8 @@
       },
       "supplier": {
         "title": "Supplier and prices",
-        "description": "Your supplier and contract, tariff details and price sources.",
+        "description": "Your supplier and contract, tariff details and price sources.\n\nStatutory tariff rules: the 2027 rules apply from {rules_from} (source: {rules_source}). Not confirmed: {rules_unconfirmed}. The rules date is selected automatically; you do not enter it.",
         "data": {
-          "tariff_rules_from": "Tariff rules from (date)",
           "energy_tax_eur_kwh": "Energy tax (EUR/kWh)",
           "export_tax_refund_eur_kwh": "Export tax refund (EUR/kWh)",
           "export_floor_eur_kwh": "Export price floor (EUR/kWh)",
@@ -627,11 +626,10 @@
           "price_retention_days": "Keep price history (days)"
         },
         "data_description": {
-          "tariff_rules_from": "Date (YYYY-MM-DD) from which the 2027 tariff rules apply; before it, netting is used. Leave empty for automatic: the statutory rules are selected by date.",
           "energy_tax_eur_kwh": "Energy tax per kWh, excl. VAT. Zero by default.",
-          "export_tax_refund_eur_kwh": "Flat refund per exported kWh, applied on or after the date above. Zero by default.",
-          "export_floor_eur_kwh": "Optional. The lowest export price you expect to receive, after the feed-in fee. Leave empty for no floor. Only used when a date is set above.",
-          "feed_in_fee_eur_kwh": "Supplier fee per exported kWh. Zero by default. Only used when a date is set above.",
+          "export_tax_refund_eur_kwh": "Flat refund per exported kWh, applied from the rules date shown in the page description. Zero by default.",
+          "export_floor_eur_kwh": "Optional. The lowest export price you expect to receive, after the feed-in fee. Leave empty for no floor. Applies from the rules date shown in the page description.",
+          "feed_in_fee_eur_kwh": "Supplier fee per exported kWh. Zero by default. Applies from the rules date shown in the page description.",
           "energy_tax_table": "Optional. Your own assumption, not an official figure: a JSON list of [valid-from date, EUR/kWh excl. VAT] rows in ascending date order, for example [[\"2026-01-01\", 0.0916], [\"2027-01-01\", 0.0880]] (invented values). Each quarter uses the row valid on its local date; before the first row the flat energy tax above applies. Leave empty for no table.",
           "tax_reduction_eur_year": "Optional. Your own yearly tax reduction (heffingskorting) in euros per year, used by the contract comparison instead of the built-in value. Leave empty to use the built-in value.",
           "tax_reduction_from": "Date (YYYY-MM-DD) from which your tax reduction applies. It applies to the whole calendar year of this date and to later years: 2027-07-01 counts for all of 2027. Ignored while the amount is empty.",

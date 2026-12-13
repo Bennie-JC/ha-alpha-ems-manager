@@ -211,7 +211,6 @@ from .const import (
     DEFAULT_REGISTRY_REMOTE_UPDATE,
     DEFAULT_STEERING,
     DEFAULT_SUPPLIER_ID,
-    DEFAULT_TARIFF_RULES_FROM,
     DEFAULT_TAX_REDUCTION_EUR_YEAR,
     DEFAULT_TAX_REDUCTION_FROM,
     DEFAULT_WEATHER_LOAD_ENABLED,
@@ -323,6 +322,8 @@ from .ems.outage.validation_gate import (
 from .ems.tariffs import parse_tax_table
 from .ems.tariffs.from_options import options_from_mapping
 from .ems.tariffs.registry import Profile, Registry, profile_at
+from .ems.tariffs.rule_status import OVERRIDE, tariff_rule_statuses
+from .ems.tariffs.rules import CONFIRMED, DUTCH_RULES
 from .ems.tariffs.terms import UserTerms
 from .ems_runtime.outage_failsafe import async_clear_failsafe
 from .ems_runtime.outage_shadow import shadow_export_present
@@ -1082,12 +1083,9 @@ def _economics_schema(
                     "suggested_value": current(CONF_BATTERY_INVESTMENT_DATE, None)
                 },
             ): selector.DateSelector(),
-            # Tariff options. A text box, not a DateSelector: the default is the
-            # empty string (feature off), which a date picker cannot hold.
-            vol.Required(
-                CONF_TARIFF_RULES_FROM,
-                default=current(CONF_TARIFF_RULES_FROM, DEFAULT_TARIFF_RULES_FROM),
-            ): selector.TextSelector(),
+            # Tariff options. The rules date is not a field: the rules are
+            # automatic, a stored ``tariff_rules_from`` stays an override and is
+            # shown read-only in the page description.
             vol.Required(
                 CONF_ENERGY_TAX_EUR_KWH,
                 default=current(CONF_ENERGY_TAX_EUR_KWH, DEFAULT_ENERGY_TAX_EUR_KWH),
@@ -1303,12 +1301,6 @@ def _validate_tariff(user_input: dict[str, Any]) -> dict[str, str]:
     order_errors = _validate_price_source_order(user_input)
     if order_errors:
         return order_errors
-    raw_date = str(user_input.get(CONF_TARIFF_RULES_FROM) or "").strip()
-    if raw_date:
-        try:
-            date.fromisoformat(raw_date)
-        except ValueError:
-            return {"base": "invalid_date"}
     reduction_errors = _validate_tax_reduction(user_input)
     if reduction_errors:
         return reduction_errors
@@ -1317,14 +1309,59 @@ def _validate_tariff(user_input: dict[str, Any]) -> dict[str, str]:
     except ValueError:
         return {"base": "invalid_tax_table"}
     try:
-        # A probe date makes the parser validate the numbers even when the date is
-        # automatic (empty date), so a bad tax is never stored.
-        options_from_mapping(
-            {**user_input, CONF_TARIFF_RULES_FROM: raw_date or "2000-01-01"}
-        )
+        # The date is not part of the form, so the parser validates the numbers
+        # only (an absent date means automatic rules).
+        options_from_mapping(user_input)
     except ValueError:
         return {"base": "invalid_tax"}
     return {}
+
+
+_RULES_STATUS_TEXT: dict[str, dict[str, str]] = {
+    "en": {
+        "auto": "automatic",
+        "override": "override (stored date)",
+        "none": "none",
+    },
+    "nl": {
+        "auto": "automatisch",
+        "override": "overschrijving (opgeslagen datum)",
+        "none": "geen",
+    },
+}
+
+
+def _tariff_rules_placeholders(
+    options: Mapping[str, Any], today: date, language: str
+) -> dict[str, str]:
+    """Read-only status of the statutory tariff rules for the supplier page.
+
+    Reports the date from which the 2027 rules apply, whether it is automatic or
+    a stored override, and the statutory fields that are not confirmed.
+    """
+    text = _RULES_STATUS_TEXT.get(language.split("-")[0], _RULES_STATUS_TEXT["en"])
+    try:
+        parsed = options_from_mapping(options)
+    except ValueError:
+        # A malformed stored value: show the raw text, keep the page usable.
+        return {
+            "rules_from": str(options.get(CONF_TARIFF_RULES_FROM) or "-"),
+            "rules_source": text["override"],
+            "rules_unconfirmed": text["none"],
+        }
+    reduction = str(options.get(CONF_TAX_REDUCTION_EUR_YEAR) or "").strip()
+    statuses = tariff_rule_statuses(
+        DUTCH_RULES,
+        today,
+        energy_tax_override=parsed.energy_tax_override,
+        tax_reduction_override=bool(reduction),
+    )
+    unconfirmed = [f.name for f in statuses if f.status not in (CONFIRMED, OVERRIDE)]
+    return {
+        "rules_from": parsed.rules_from.isoformat() if parsed.rules_from else "-",
+        "rules_source": text["auto" if parsed.automatic_rules else "override"],
+        "rules_unconfirmed": ", ".join(unconfirmed) or text["none"],
+    }
 
 
 BATTERY_HARDWARE_KEYS = (
@@ -1755,7 +1792,6 @@ _BOILER_KEYS_IN_EV_SCHEMA: tuple[str, ...] = (
 #: Fields of the supplier and prices page; the rest of the economic schema stays
 #: on the economics page.
 _SUPPLIER_PAGE_KEYS: tuple[str, ...] = (
-    CONF_TARIFF_RULES_FROM,
     CONF_ENERGY_TAX_EUR_KWH,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
     CONF_EXPORT_FLOOR_EUR_KWH,
@@ -3285,6 +3321,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 data[CONF_PRICE_RETENTION_DAYS] = int(
                     user_input[CONF_PRICE_RETENTION_DAYS]
                 )
+                # Not a form field: keep a stored override, never wipe it.
                 data[CONF_TARIFF_RULES_FROM] = str(
                     data.get(CONF_TARIFF_RULES_FROM) or ""
                 ).strip()
@@ -3299,6 +3336,9 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             step_id="supplier",
             data_schema=self.add_suggested_values_to_schema(schema, user_input),
             errors=errors,
+            description_placeholders=_tariff_rules_placeholders(
+                entry.options, today, self.hass.config.language
+            ),
         )
 
     async def async_step_supplier_terms(

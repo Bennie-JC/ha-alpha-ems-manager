@@ -267,7 +267,6 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     ],
     # Supplier, tariff and price-source fields.
     "supplier": [
-        "tariff_rules_from",
         "energy_tax_eur_kwh",
         "export_tax_refund_eur_kwh",
         "export_floor_eur_kwh",

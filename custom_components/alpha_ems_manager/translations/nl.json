@@ -608,9 +608,8 @@
       },
       "supplier": {
         "title": "Leverancier en prijzen",
-        "description": "Je leverancier en contract, tariefgegevens en prijsbronnen.",
+        "description": "Je leverancier en contract, tariefgegevens en prijsbronnen.\n\nWettelijke tariefregels: de regels van 2027 gelden vanaf {rules_from} (bron: {rules_source}). Niet bevestigd: {rules_unconfirmed}. De regeldatum wordt automatisch gekozen; je vult hem niet in.",
         "data": {
-          "tariff_rules_from": "Tariefregels vanaf (datum)",
           "energy_tax_eur_kwh": "Energiebelasting (EUR/kWh)",
           "export_tax_refund_eur_kwh": "Teruggave belasting op teruglevering (EUR/kWh)",
           "export_floor_eur_kwh": "Ondergrens terugleverprijs (EUR/kWh)",
@@ -627,11 +626,10 @@
           "price_retention_days": "Prijsgeschiedenis bewaren (dagen)"
         },
         "data_description": {
-          "tariff_rules_from": "Datum (JJJJ-MM-DD) vanaf wanneer de tariefregels van 2027 gelden; ervoor wordt gesaldeerd. Laat leeg voor automatisch: de wettelijke regels worden op datum gekozen.",
           "energy_tax_eur_kwh": "Energiebelasting per kWh, excl. btw. Standaard nul.",
-          "export_tax_refund_eur_kwh": "Vast bedrag teruggave per teruggeleverde kWh, vanaf de datum hierboven. Standaard nul.",
-          "export_floor_eur_kwh": "Optioneel. De laagste terugleverprijs die je verwacht te ontvangen, na de terugleverkosten. Leeg laten voor geen ondergrens. Wordt alleen gebruikt als hierboven een datum is ingevuld.",
-          "feed_in_fee_eur_kwh": "Vergoeding aan de leverancier per teruggeleverde kWh. Standaard nul. Wordt alleen gebruikt als hierboven een datum is ingevuld.",
+          "export_tax_refund_eur_kwh": "Vast bedrag teruggave per teruggeleverde kWh, vanaf de regeldatum die in de paginabeschrijving staat. Standaard nul.",
+          "export_floor_eur_kwh": "Optioneel. De laagste terugleverprijs die je verwacht te ontvangen, na de terugleverkosten. Leeg laten voor geen ondergrens. Geldt vanaf de regeldatum die in de paginabeschrijving staat.",
+          "feed_in_fee_eur_kwh": "Vergoeding aan de leverancier per teruggeleverde kWh. Standaard nul. Geldt vanaf de regeldatum die in de paginabeschrijving staat.",
           "energy_tax_table": "Optioneel. Je eigen aanname, geen officieel cijfer: een JSON-lijst met rijen [geldig vanaf datum, EUR/kWh excl. btw] in oplopende datumvolgorde, bijvoorbeeld [[\"2026-01-01\", 0.0916], [\"2027-01-01\", 0.0880]] (verzonnen waarden). Elk kwartier gebruikt de rij die op zijn lokale datum geldt; vóór de eerste rij geldt de vaste energiebelasting hierboven. Laat leeg voor geen tabel.",
           "tax_reduction_eur_year": "Optioneel. Je eigen heffingskorting in euro per jaar, die de contractvergelijking gebruikt in plaats van de ingebouwde waarde. Laat leeg om de ingebouwde waarde te gebruiken.",
           "tax_reduction_from": "Datum (JJJJ-MM-DD) vanaf wanneer je heffingskorting geldt. Geldt voor het hele kalenderjaar van deze datum en latere jaren: 2027-07-01 telt voor heel 2027. Genegeerd zolang het bedrag leeg is.",
