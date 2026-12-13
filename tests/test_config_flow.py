@@ -1319,6 +1319,9 @@ async def test_auto_control_can_be_enabled_with_evidence_and_approval(
     from custom_components.alpha_ems_manager.ems_store import OutageApprovalStore
 
     _with_shadow_export(setup_integration)
+    await OutageApprovalStore(hass, setup_integration.entry_id).async_save(
+        {"shadow_days": [f"2026-12-0{d}" for d in range(1, 8)]}
+    )
     result = await _outage_submit(
         hass,
         setup_integration.entry_id,
@@ -1332,6 +1335,27 @@ async def test_auto_control_can_be_enabled_with_evidence_and_approval(
     stored = await OutageApprovalStore(hass, setup_integration.entry_id).async_load()
     assert stored["simulation_approved"] is True
     assert isinstance(stored["approved_at"], str)
+
+
+async def test_auto_control_is_rejected_with_too_few_shadow_days(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from custom_components.alpha_ems_manager.ems_store import OutageApprovalStore
+
+    _with_shadow_export(setup_integration)
+    await OutageApprovalStore(hass, setup_integration.entry_id).async_save(
+        {"shadow_days": [f"2026-12-0{d}" for d in range(1, 7)]}
+    )
+    result = await _outage_submit(
+        hass,
+        setup_integration.entry_id,
+        {
+            "outage_automatic_control": True,
+            "outage_private_simulation_approved": True,
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"outage_automatic_control": "auto_control_gate_closed"}
 
 
 async def test_approval_flag_persists_and_can_be_cleared(
@@ -1360,6 +1384,9 @@ async def test_approval_flag_persists_and_can_be_cleared(
         "simulation_approved": False,
         "approved_at": None,
         "shadow_forced": False,
+        "shadow_days": [],
+        "shadow_cycles_total": 0,
+        "shadow_safety_hits": 0,
     }
 
 

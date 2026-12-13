@@ -106,6 +106,19 @@
           "wrong_items": "Laat leeg als alles klopt."
         }
       },
+      "safety": {
+        "title": "Veiligheidslimieten",
+        "description": "Bevestig de limieten hieronder voordat je verdergaat. Gevonden waarden zijn alleen suggesties; er wordt niets opgeslagen tot je bevestigt.",
+        "data": {
+          "battery_capacity_kwh": "Batterijcapaciteit (kWh)",
+          "battery_max_charge_kw": "Maximaal laadvermogen (kW)",
+          "battery_max_discharge_kw": "Maximaal ontlaadvermogen (kW)",
+          "grid_connection_kw": "Limiet netaansluiting (kW)",
+          "battery_min_soc_percent": "Minimale laadtoestand (%)",
+          "battery_power_sign": "Tekenconventie batterijvermogen",
+          "grid_power_sign": "Tekenconventie netvermogen"
+        }
+      },
       "missing": {
         "title": "Ontbrekende gegevens",
         "description": "Deze items ontbreken, zijn onzeker of als onjuist gemarkeerd: {missing}",
@@ -126,7 +139,9 @@
       "entity_not_numeric": "Die entiteit levert geen getal en kan daarom niet als meting worden gebruikt.",
       "solcast_not_configured": "Je hebt de PV-voorspelling ingeschakeld, maar Solcast PV Forecast is niet ingesteld. Voeg die integratie eerst toe, of zet de PV-voorspelling uit.",
       "ev_entity_same_as_house_load": "De sensor voor flexibele belasting moet een andere entiteit zijn dan de sensor voor huisbelasting. De basisbelasting is de gemeten belasting min de flexibele belasting, dus dezelfde entiteit twee keer kiezen zou die voor elk interval nul maken.",
-      "min_soc_not_below_max": "De minimale laadtoestand moet nog bruikbare energie overlaten en dus onder 100 % liggen."
+      "min_soc_not_below_max": "De minimale laadtoestand moet nog bruikbare energie overlaten en dus onder 100 % liggen.",
+      "out_of_range": "Buiten bereik: voer een waarde binnen de toegestane limieten in.",
+      "invalid_sign": "Kies een van de genoemde tekenconventies."
     },
     "abort": {
       "solcast_not_configured": "Je hebt de PV-voorspelling ingeschakeld, maar Solcast PV Forecast is niet ingesteld. Voeg die integratie eerst toe, of ga terug en zet de PV-voorspelling uit."
@@ -346,7 +361,7 @@
           "battery_subsidy_eur": "Ontvangen subsidie of korting, in euro. Wordt van het brutobedrag afgetrokken om de netto-investering te bepalen waartegen het terugverdienpercentage wordt gemeten.",
           "other_one_time_credit_eur": "Elke andere eenmalige vergoeding op de aanschaf, in euro -- inruil, bijdrage van de leverancier, garantieafwikkeling. Wordt samen met de subsidie afgetrokken.",
           "battery_investment_date": "Wanneer de batterij is gekocht. Wordt alleen gebruikt om te melden welke periode het cumulatieve bedrag dekt: ligt de datum voor de eerste dag waarvoor deze integratie gezaghebbende boekhouding heeft, dan wordt het totaal nog steeds gepubliceerd -- het is een echte meting van de dagen die het wel dekt -- en meldt de sensor dat de historie onvolledig is, in plaats van te suggereren dat het voordeel eerder is gemeten dan het geval was. Het gat wordt nooit geschat.",
-          "tariff_rules_from": "Datum (JJJJ-MM-DD) vanaf wanneer de tariefregels van 2027 gelden; ervoor wordt gesaldeerd. Laat leeg om de tariefregels uit te zetten.",
+          "tariff_rules_from": "Datum (JJJJ-MM-DD) vanaf wanneer de tariefregels van 2027 gelden; ervoor wordt gesaldeerd. Laat leeg voor automatisch: de wettelijke regels worden op datum gekozen.",
           "energy_tax_eur_kwh": "Energiebelasting per kWh, excl. btw. Standaard nul.",
           "export_tax_refund_eur_kwh": "Vast bedrag teruggave per teruggeleverde kWh, vanaf de datum hierboven. Standaard nul.",
           "export_floor_eur_kwh": "Optioneel. De laagste terugleverprijs die je verwacht te ontvangen, na de terugleverkosten. Leeg laten voor geen ondergrens. Wordt alleen gebruikt als hierboven een datum is ingevuld.",

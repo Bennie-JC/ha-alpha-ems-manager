@@ -470,7 +470,7 @@ def _fill_unknown_intervals(forecast: DayForecast) -> None:
 def adapt_today(
     baseline: DayForecast,
     measured_baseline: list[float | None],
-    measured_total_kwh: float,
+    baseline_so_far_kwh: float,
     elapsed_intervals: int,
 ) -> TodayForecast:
     """Blend today's measurements into the remainder of today's forecast.
@@ -488,7 +488,7 @@ def adapt_today(
     # diagnostics came to show 4.5 kWh for a sensor reading `unknown`.
     if not baseline.available:
         return TodayForecast(
-            actual_so_far_kwh=measured_total_kwh,
+            actual_so_far_kwh=baseline_so_far_kwh,
             forecast_remaining_kwh=None,
             forecast_total_kwh=None,
             adaptation_ratio=1.0,
@@ -524,9 +524,9 @@ def adapt_today(
 
     remaining = baseline_remaining * ratio
     return TodayForecast(
-        actual_so_far_kwh=measured_total_kwh,
+        actual_so_far_kwh=baseline_so_far_kwh,
         forecast_remaining_kwh=remaining,
-        forecast_total_kwh=measured_total_kwh + remaining,
+        forecast_total_kwh=baseline_so_far_kwh + remaining,
         adaptation_ratio=ratio,
         adapted=adapted,
         available=True,

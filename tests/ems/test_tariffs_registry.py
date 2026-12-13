@@ -158,6 +158,49 @@ def test_bundled_confirmed_only_with_official_site_source():
             assert any(host in profile.source.url for host in official)
 
 
+OFFICIAL_HOSTS = frozenset(
+    {
+        "frankenergie.nl",
+        "www.zonneplan.nl",
+        "tibber.com",
+        "www.anwb.nl",
+        "www.nextenergy.nl",
+    }
+)
+
+
+def test_bundled_confirmed_components_have_official_host_and_date():
+    from urllib.parse import urlsplit
+
+    for profile in load_bundled().profiles:
+        for comp in profile.components:
+            if not comp.confirmed:
+                continue
+            url = comp.source_url or profile.source.url
+            assert urlsplit(url).hostname in OFFICIAL_HOSTS, (profile, comp.kind)
+            assert comp.source_url is None or comp.source_date is not None
+            assert profile.source.retrieved_at is not None
+
+
+def test_bundled_unconfirmed_values_are_never_zero_placeholders():
+    for profile in load_bundled().profiles:
+        for comp in profile.components:
+            if comp.status == "missing":
+                assert comp.value is None
+            if not comp.confirmed:
+                assert comp.note
+
+
+@pytest.mark.parametrize(
+    "supplier", ["frank-energie", "zonneplan", "tibber", "anwb-energie", "nextenergy"]
+)
+def test_bundled_every_supplier_has_a_2027_profile_with_feed_in_status(supplier):
+    profile = profile_at(load_bundled(), supplier, "dynamic", date(2027, 1, 1))
+    assert profile is not None
+    kinds = {c.kind for c in profile.components}
+    assert kinds & {"feed_in_fee_per_kwh", "feed_in_markup", "feed_in_fee_fixed_month"}
+
+
 @pytest.mark.parametrize(
     "supplier",
     ["frank-energie", "zonneplan"],
@@ -194,7 +237,7 @@ def test_bundled_frank_2027_is_a_confirmed_lower_bound():
     assert {c.kind: c for c in old.components}["feed_in_fee_per_kwh"].value == 0.0182
 
 
-def test_bundled_other_suppliers_are_unconfirmed_without_a_fetched_source():
+def test_bundled_other_suppliers_are_unconfirmed_unless_individually_sourced():
     reg = load_bundled()
     others = [
         p
@@ -205,7 +248,10 @@ def test_bundled_other_suppliers_are_unconfirmed_without_a_fetched_source():
     assert {p.supplier_id for p in others} == {"tibber", "anwb-energie", "nextenergy"}
     for profile in others:
         for comp in profile.components:
-            assert not comp.confirmed
+            # Confirmed ones carry their own official source URL and date;
+            # anything else must explain why it is unconfirmed.
+            if comp.confirmed:
+                assert comp.source_url and comp.source_date
             assert comp.note
 
 
@@ -318,7 +364,7 @@ def test_bundled_2027_confirmed_components_only_carry_known_values():
 
 
 def test_bundled_data_version_is_three():
-    assert load_bundled().data_version == 3
+    assert load_bundled().data_version == 4
 
 
 # --- optional contract type, price source and per-component status ---------

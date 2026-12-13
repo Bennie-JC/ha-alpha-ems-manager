@@ -297,6 +297,24 @@ async def test_the_download_survives_a_day_with_no_forecast_built(
     assert price["tomorrow"]["unavailable_reason"] == REASON_NOT_BUILT
 
 
+async def test_price_block_manual_tariff_date_is_never_missing(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
+) -> None:
+    """A manual date reports rules_from_set and never missing."""
+    import dataclasses
+
+    coordinator = setup_integration.runtime_data
+    await drive(coordinator, hour=9)
+    coordinator.config = dataclasses.replace(
+        coordinator.config, tariff_rules_from="2027-01-01"
+    )
+
+    rules = (await download(hass, setup_integration))["tariff_rules"]
+
+    assert rules["rules_from_set"] is True
+    assert rules["missing"] is False
+
+
 async def test_price_block_reports_tariff_rules(
     hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
 ) -> None:
