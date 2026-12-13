@@ -249,9 +249,9 @@ views:
             stat_type: state
             name: Net return today
           - type: statistic
-            entity: sensor.alpha_ems_throughput_today
+            entity: sensor.alpha_ems_battery_throughput
             stat_type: state
-            name: Throughput today
+            name: Battery throughput
   - title: Outage
     path: outage
     cards:

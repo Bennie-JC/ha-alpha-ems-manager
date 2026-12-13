@@ -18,7 +18,6 @@ MARKER = re.compile(r"<!--\s*entity-count:\s*(\d+)\s*-->")
 MIGRATION_SENSORS = (
     "sensor.alpha_ems_learning_days",
     "sensor.alpha_ems_forecast_error_yesterday",
-    "sensor.alpha_ems_throughput_today",
 )
 
 
