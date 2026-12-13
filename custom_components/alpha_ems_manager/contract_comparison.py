@@ -13,7 +13,11 @@ from typing import Any
 from .ems.comparison.report import build_report, empty_report
 from .ems.comparison.sensitivity import ContractCase
 from .ems.tariffs.registry import Registry
-from .ems.tariffs.rules import DUTCH_RULES, with_user_tax_reduction
+from .ems.tariffs.rules import (
+    DUTCH_RULES,
+    rules_from_registry,
+    with_user_tax_reduction,
+)
 from .ems.tariffs.terms import UserTerms, resolve
 from .storage import interval_start_utc
 
@@ -109,7 +113,7 @@ def build_comparison(
         quarter_dates=inputs["dates"],
         confirmed_conditions=terms.confirmed_conditions,
         rule_set=with_user_tax_reduction(
-            DUTCH_RULES,
+            rules_from_registry(registry, DUTCH_RULES),
             getattr(config, "tax_reduction_eur_year", ""),
             getattr(config, "tax_reduction_from", ""),
         ),

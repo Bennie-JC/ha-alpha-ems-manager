@@ -1,7 +1,27 @@
 {
   "schema_version": 1,
-  "data_version": 6,
+  "data_version": 7,
   "generated_at": "2026-12-13T00:00:00+00:00",
+  "statutory_rules": [
+    {
+      "year": 2026,
+      "valid_from": "2026-01-01",
+      "energy_tax_eur_kwh": 0.09161,
+      "tax_reduction_eur_year": 519.8,
+      "status": "confirmed",
+      "source_url": "https://wetten.overheid.nl/BWBR0007168/2026-01-01",
+      "source_date": "2026-01-01",
+      "note": "Wet belastingen op milieugrondslag art. 59(1)(c) and 63(1), version valid from 2026-01-01 (Stcrt. 2025-40375); energy tax excl. VAT up to 10,000 kWh per connection."
+    },
+    {
+      "year": 2027,
+      "valid_from": "2027-01-01",
+      "energy_tax_eur_kwh": 0.088,
+      "tax_reduction_eur_year": 519.58,
+      "status": "announced",
+      "note": "Passed the Tweede Kamer on 2026-11-12; the Eerste Kamer has not decided. Per connection, excl. VAT; from secondary sources only. Re-check against the Belastingdienst table."
+    }
+  ],
   "profiles": [
     {
       "supplier_id": "frank-energie",
