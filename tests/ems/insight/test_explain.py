@@ -86,8 +86,13 @@ def test_charge_labelled_by_source(kw, key):
     assert e.reason_key == key
 
 
+# Keys the runner sets itself (``LiveSelector``); ``explain_step`` never returns them.
+RUNNER_PRODUCED = {"blocked_unconfirmed_tariffs"}
+
+
 def test_all_keys_reachable():
-    assert {c[0] for c in CASES} == set(REASON_KEYS)
+    assert {c[0] for c in CASES} | RUNNER_PRODUCED == set(REASON_KEYS)
+    assert not {c[0] for c in CASES} & RUNNER_PRODUCED
 
 
 def test_no_homeassistant_import():

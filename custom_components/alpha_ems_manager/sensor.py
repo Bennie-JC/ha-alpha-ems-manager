@@ -176,6 +176,7 @@ from .const import (
     SENSOR_MINIMUM_SOC_FORECAST,
     SENSOR_NEXT_PLANNED_ACTION,
     SENSOR_NG_ACTIVE_STRATEGY,
+    SENSOR_NG_DECISION_EXPLANATION,
     SENSOR_NG_DECISION_REASON,
     SENSOR_NG_EQUIVALENT_CYCLES_TODAY,
     SENSOR_NG_FALLBACK_REASON,
@@ -202,6 +203,7 @@ from .ems.execution.translate import (
 from .ems.forecast.error_trend import MAX_WEEKS
 from .ems.forecast.error_trend import QUANTITIES as TREND_QUANTITIES
 from .ems.insight.accounting import equivalent_cycles
+from .ems.insight.decision_text import DecisionExplanation
 from .ems.insight.explain import REASON_KEYS
 from .ems.outage.const import (
     CONF_OUTAGE_AREAS,
@@ -286,7 +288,16 @@ def _ng_enum(
     return value
 
 
+def _blocked_reason(coordinator: AlphaEmsCoordinator) -> str | None:
+    """The selector's refusal reason of the last cycle, if it is a known key."""
+    reason = getattr(getattr(coordinator, "ems_live", None), "blocked_reason", None)
+    return reason if reason in REASON_KEYS else None
+
+
 def _ng_reason_value(coordinator: AlphaEmsCoordinator) -> str | None:
+    blocked = _blocked_reason(coordinator)
+    if blocked is not None:
+        return blocked
     snapshot = _insight(coordinator)
     reason = None if snapshot is None else snapshot.next_action_reason
     key = None if reason is None else reason.reason_key
@@ -294,11 +305,51 @@ def _ng_reason_value(coordinator: AlphaEmsCoordinator) -> str | None:
 
 
 def _ng_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    if _blocked_reason(coordinator) is not None:
+        live = coordinator.ems_live
+        return {"binding": [], "missing": list(live.blocked_missing)}
     snapshot = _insight(coordinator)
     reason = None if snapshot is None else snapshot.next_action_reason
     if reason is None:
         return {}
     return {"binding": list(reason.binding), **dict(reason.params)}
+
+
+def _decision_explanation(coordinator: AlphaEmsCoordinator) -> Any:
+    found = getattr(coordinator, "decision_explanation", None)
+    return found if isinstance(found, DecisionExplanation) else None
+
+
+def _decision_language(coordinator: AlphaEmsCoordinator) -> str:
+    language = getattr(getattr(coordinator.hass, "config", None), "language", "en")
+    return "nl" if str(language or "en").lower().startswith("nl") else "en"
+
+
+def _ng_decision_explanation_value(coordinator: AlphaEmsCoordinator) -> str | None:
+    found = _decision_explanation(coordinator)
+    if found is None:
+        return None
+    return found.text_nl if _decision_language(coordinator) == "nl" else found.text_en
+
+
+def _ng_decision_explanation_attributes(
+    coordinator: AlphaEmsCoordinator,
+) -> dict[str, Any]:
+    found = _decision_explanation(coordinator)
+    if found is None:
+        return {}
+    return {
+        "action": found.action,
+        "benefit_eur": found.benefit_eur,
+        "alternative": found.alternative,
+        "estimate": True,
+        "tariffs_confirmed": found.tariffs_confirmed,
+        "reasons": list(found.reasons),
+        "chosen_cost_eur": found.chosen_cost_eur,
+        "alternative_cost_eur": found.alternative_cost_eur,
+        "text_en": found.text_en,
+        "text_nl": found.text_nl,
+    }
 
 
 def _ng_plan_horizon_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
@@ -384,22 +435,24 @@ def _ng_throughput_today(coordinator: AlphaEmsCoordinator) -> float | None:
     return round(net.throughput_dc_kwh, 3)
 
 
-def _ng_usable_kwh(coordinator: AlphaEmsCoordinator) -> float | None:
+def _ng_nominal_kwh(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Nominal (rated) capacity; unlike usable energy it ignores SoC limits."""
     plan = getattr(coordinator, "battery_plan", None)
-    return None if plan is None else plan.usable_energy_kwh
+    inputs = None if plan is None else getattr(plan, "inputs", None)
+    return None if inputs is None else getattr(inputs, "capacity_kwh", None)
 
 
 def _ng_equivalent_cycles_today(coordinator: AlphaEmsCoordinator) -> float | None:
     """Today's equivalent full cycles, or ``None`` without throughput or capacity."""
     cycles = equivalent_cycles(
-        _ng_throughput_today(coordinator), _ng_usable_kwh(coordinator)
+        _ng_throughput_today(coordinator), _ng_nominal_kwh(coordinator)
     )
     return None if cycles is None else round(cycles, 3)
 
 
 def _ng_cycles_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """State the divisor: cycles are a proxy, not a battery-health measure."""
-    return {"usable_capacity_kwh": _ng_usable_kwh(coordinator)}
+    return {"nominal_capacity_kwh": _ng_nominal_kwh(coordinator)}
 
 
 def _battery_throughput_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
@@ -2035,6 +2088,8 @@ _ECONOMIC_VALUE_FLAT = (
     "horizon_intervals",
     "actionable_intervals",
     "tomorrow_prices_known",
+    "lp_sealed_days",
+    "sealed_through",
     "unavailable_reason",
 )
 
@@ -2049,7 +2104,16 @@ def _economic_value_payload(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
 
 
 def _economic_value_value(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Return the expected advantage of the plan over doing nothing, in EUR.
+    """Return the realised net value of the LP ledger, in EUR (#1135).
+
+    Under LP steering this is the sum of the sealed days' ``realized_eur`` from
+    the accounting start on -- the numerator ``battery_roi`` divides by the net
+    investment -- and ``None`` with ``unavailable_reason`` while no day is sealed.
+    The plan-based advantage described below no longer exists (no DP outcome is
+    computed), so the state is ``None`` outside LP steering.
+
+    Historical note on the old plan-based state: it was the expected advantage of
+    the plan over doing nothing, in EUR.
 
     **``None`` and ``0.00`` are different answers here.** ``None`` means no valid
     comparison could be formed -- no plan, no horizon, no actionable interval, or a
@@ -2536,6 +2600,14 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         attributes_fn=_ng_reason_attributes,
     ),
     AlphaEmsSensorDescription(
+        key=SENSOR_NG_DECISION_EXPLANATION,
+        name="Decision explanation",
+        icon="mdi:text-box-search-outline",
+        translation_key=SENSOR_NG_DECISION_EXPLANATION,
+        value_fn=_ng_decision_explanation_value,
+        attributes_fn=_ng_decision_explanation_attributes,
+    ),
+    AlphaEmsSensorDescription(
         key=SENSOR_NG_PLAN_HORIZON,
         name="Plan horizon",
         icon="mdi:timeline-clock-outline",
@@ -2948,7 +3020,7 @@ EXPECTATION_TOTAL_SENSORS: tuple[AlphaEmsSensorDescription, ...] = tuple(
             "Expected energy cost",
             "mdi:currency-eur",
             _energy_cost,
-            "EUR",
+            CURRENCY_EURO,
             SensorDeviceClass.MONETARY,
         ),
         (

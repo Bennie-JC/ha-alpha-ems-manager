@@ -41,7 +41,7 @@ def test_catalogue_confirmed_and_unconfirmed_terms():
         == "ok"
     )
     (r,) = _run(TariffCatalogueCheck(), uncertain_terms=("b", "a"))
-    assert (r.severity, r.params["terms"]) == ("warning", "a, b")
+    assert (r.severity, r.params["terms"]) == ("problem", "a, b")
 
 
 def test_catalogue_problem_reasons():
