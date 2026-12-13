@@ -797,7 +797,8 @@
           "curtail_negative_price": "Curtailing solar: the export price is negative",
           "curtail_export_limit": "Curtailing solar: the export limit is reached",
           "curtail_no_room": "Curtailing solar: nowhere to put the energy",
-          "limited_by_soc_bound": "Limited by the battery charge limits"
+          "limited_by_soc_bound": "Limited by the battery charge limits",
+          "blocked_unconfirmed_tariffs": "Not trading: the tariffs are not confirmed"
         }
       },
       "control_state": {
@@ -1060,6 +1061,10 @@
     "health_check_failed": {
       "title": "A health check could not run",
       "description": "One of the health checks could not run. Reload Alpha EMS Manager from Settings > Devices & services; if it returns, update the integration."
+    },
+    "tariffs_unconfirmed": {
+      "title": "Tariffs are not confirmed: no grid trading",
+      "description": "Alpha EMS cannot confirm these tariff items: {missing}. Until they are confirmed, the battery stays in self-consumption mode and no grid charging or export is planned or executed. This also applies briefly after a restart, until the first planning run. Open Alpha EMS Manager, choose Configure, go to the economics page and complete the items. This notice clears once the tariffs are confirmed."
     }
   },
   "services": {
