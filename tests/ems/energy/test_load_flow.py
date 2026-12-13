@@ -86,7 +86,7 @@ def test_length_mismatch_raises():
 def test_assert_sums_detects_broken_flow():
     flow = separate(TOTAL, {"ev": [0.1] * 4})
     broken = dataclasses.replace(flow, base=(9.0, *flow.base[1:]))
-    assert assert_sums(broken, tol=100.0) == pytest.approx(8.9, abs=0.5)
+    assert assert_sums(broken, tol=100.0) == pytest.approx(8.1)
     with pytest.raises(ValueError, match="deviates"):
         assert_sums(broken)
 
