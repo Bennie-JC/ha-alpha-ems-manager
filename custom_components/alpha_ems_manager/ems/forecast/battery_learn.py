@@ -9,14 +9,17 @@ from __future__ import annotations
 
 import math
 import statistics
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from itertools import pairwise
 
 STANDBY_W_RANGE = (0.0, 150.0)
 ROUND_TRIP_RANGE = (0.75, 0.97)
 CAPACITY_FRAC_RANGE = (0.7, 1.05)
+# One-way (charge or discharge) AC<->stored efficiency bounds.
+CHARGE_EFF_RANGE = (0.85, 0.99)
+DISCHARGE_EFF_RANGE = (0.85, 0.99)
 
 MIN_IDLE_QUARTERS = 200
 MIN_ACTIVE_QUARTERS = 500
@@ -26,6 +29,14 @@ SWING_MIN_FRACTION = 0.5
 
 _MIN_SPAN = timedelta(days=MIN_SPAN_DAYS)
 _FALLBACK_ROUND_TRIP = 0.9
+# The charge/discharge split needs the SoC scale anchored on the configured
+# capacity: the learned capacity must lie this close to it (relative).
+_SPLIT_SCALE_TOLERANCE = 0.05
+_MIN_SPLIT_KWH = 20.0
+_SAT_FRACTION = 0.005
+_SPLIT_CONFIDENCE_FACTOR = 0.5
+_CONFIDENCE_SPAN_DAYS = 4 * MIN_SPAN_DAYS
+_CONFIDENCE_EVIDENCE_FACTOR = 3
 
 
 @dataclass(frozen=True)
@@ -43,6 +54,10 @@ class BatteryEstimate:
     standby_w: float | None
     round_trip: float | None
     capacity_kwh: float | None
+    charge_eff: float | None = None
+    discharge_eff: float | None = None
+    # 0..1 per learned field; only fields that have a value are present.
+    confidence: Mapping[str, float] = field(default_factory=dict)
 
 
 def _clamp(value: float, bounds: tuple[float, float]) -> float:
@@ -181,6 +196,40 @@ def _capacity(
     )
 
 
+def _split_eff(
+    segs: list[list[QuarterSample]], standby_w: float | None, configured: float
+):
+    """Return (charge_eff, discharge_eff) or None when not identifiable."""
+    loss_kw = (standby_w or 0.0) / 1000.0
+    ch_in = ch_stored = dis_out = dis_drawn = 0.0
+    for seg in segs:
+        for prev, s in pairwise(seg):
+            if not (
+                _SAT_FRACTION * configured
+                < min(prev.soc_kwh, s.soc_kwh)
+                <= max(prev.soc_kwh, s.soc_kwh)
+                < (1.0 - _SAT_FRACTION) * configured
+            ):
+                continue  # at a SoC limit the stored change is clipped
+            delta = s.soc_kwh - prev.soc_kwh
+            if s.charge_ac_kwh > 0 and s.discharge_ac_kwh == 0:
+                ch_in += s.charge_ac_kwh
+                ch_stored += delta + loss_kw * s.dt_h
+            elif s.discharge_ac_kwh > 0 and s.charge_ac_kwh == 0:
+                dis_out += s.discharge_ac_kwh
+                dis_drawn += -delta - loss_kw * s.dt_h
+    if min(ch_in, dis_out) < _MIN_SPLIT_KWH or ch_stored <= 0 or dis_drawn <= 0:
+        return None
+    return ch_stored / ch_in, dis_out / dis_drawn
+
+
+def _confidence(count: int, minimum: int, spans: timedelta) -> float:
+    """Grows with sample count (to 3x the minimum) and span (to 4x the minimum)."""
+    n_part = min(1.0, count / (_CONFIDENCE_EVIDENCE_FACTOR * minimum))
+    s_part = min(1.0, spans / timedelta(days=_CONFIDENCE_SPAN_DAYS))
+    return round(max(0.0, min(1.0, n_part * s_part)), 4)
+
+
 def estimate(
     samples: Iterable[QuarterSample], configured_capacity_kwh: float
 ) -> BatteryEstimate:
@@ -211,4 +260,38 @@ def estimate(
         if capacity is None:
             break
         scale = capacity / configured_capacity_kwh
-    return BatteryEstimate(standby, round_trip, capacity)
+    charge_eff = discharge_eff = None
+    confidence: dict[str, float] = {}
+    clean = [s for seg in segs for s in seg]
+    idle = [s for s in clean if s.idle]
+    active = [s for s in clean if not s.idle]
+    if standby is not None:
+        confidence["standby_w"] = _confidence(len(idle), MIN_IDLE_QUARTERS, _span(idle))
+    if round_trip is not None:
+        base = _confidence(len(active), MIN_ACTIVE_QUARTERS, _span(active))
+        confidence["round_trip"] = base
+        root = math.sqrt(round_trip)
+        split = None
+        anchored = (
+            capacity is not None
+            and usable
+            and abs(capacity / configured_capacity_kwh - 1.0) <= _SPLIT_SCALE_TOLERANCE
+        )
+        if anchored:
+            split = _split_eff(segs, standby, configured_capacity_kwh)
+        if split is not None and _finite(*split):
+            charge_eff = _clamp(split[0], CHARGE_EFF_RANGE)
+            discharge_eff = _clamp(split[1], DISCHARGE_EFF_RANGE)
+            conf = base
+        else:
+            charge_eff = _clamp(root, CHARGE_EFF_RANGE)
+            discharge_eff = _clamp(root, DISCHARGE_EFF_RANGE)
+            conf = base * _SPLIT_CONFIDENCE_FACTOR
+        confidence["charge_eff"] = confidence["discharge_eff"] = round(conf, 4)
+    if capacity is not None:
+        confidence["capacity_kwh"] = _confidence(
+            len(active), MIN_ACTIVE_QUARTERS, _span(clean)
+        )
+    return BatteryEstimate(
+        standby, round_trip, capacity, charge_eff, discharge_eff, confidence
+    )
