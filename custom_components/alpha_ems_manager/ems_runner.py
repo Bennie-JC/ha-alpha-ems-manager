@@ -158,6 +158,7 @@ from .ems.planner.fallback import (
 )
 from .ems.planner.loop import PlannerLoop, PlannerOutcome
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
+from .ems.tariffs.assessment import assess_tariffs
 from .ems.tariffs.from_options import (
     TARIFF_RULES_WARN_FROM,
     TariffOptions,
@@ -1216,8 +1217,19 @@ def snapshot_from_refresh(
     )
     imports, exports = imports + add_imp, exports + add_exp
 
+    from .ems_runtime.registry_notice import resolve_supplier
+
+    assessment = assess_tariffs(
+        _tariff_options(cfg),
+        resolve_supplier(cfg),
+        local_date=now.astimezone(view.tz).date(),
+        import_prices=imports,
+        export_prices=exports,
+    )
     return BridgeSnapshot(
         now=now,
+        tariffs_confirmed=assessment.confirmed,
+        tariff_reasons=assessment.reasons,
         soc_kwh=soc,
         battery_capacity_kwh=cfg.battery_capacity_kwh,
         battery_min_soc_percent=physical_floor_percent(

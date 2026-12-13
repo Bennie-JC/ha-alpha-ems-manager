@@ -178,6 +178,11 @@ class BridgeSnapshot:
     # (EUR), grid-charge margin (EUR/kWh) and the wear option (EUR per AC kWh
     # charged plus discharged). Neutral defaults change no existing construction.
     allow_grid_charging: bool = True
+    # False when the tariffs behind the prices are not confirmed (see
+    # ``ems.tariffs.assessment``); the LP then blocks arbitrage. ``tariff_reasons``
+    # names the unconfirmed inputs (no amounts).
+    tariffs_confirmed: bool = True
+    tariff_reasons: tuple[str, ...] = ()
     minimum_trade_gain_eur: float = 0.0
     grid_charge_margin_eur_per_kwh: float = 0.0
     battery_throughput_cost_eur_per_kwh: float = 0.0
@@ -585,6 +590,7 @@ def _make_problem(
         soc0_kwh=soc,
         hurdle_eur_kwh=hurdle,
         allow_grid_charging=snap.allow_grid_charging,
+        block_arbitrage=not snap.tariffs_confirmed,
         max_export_kw=snap.max_export_kw,
         loads=tuple(x for x in (airco, boiler) if x is not None),
         terminal=terminal,
