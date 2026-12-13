@@ -52,3 +52,29 @@ REASON_INVALID_EFFICIENCY: Final = "invalid_efficiency"
 REASON_INVALID_MANUAL_KWH: Final = "invalid_manual_kwh"
 REASON_INVALID_MANUAL_KM: Final = "invalid_manual_km"
 REASON_INVALID_CONSUMPTION: Final = "invalid_kwh_per_100km"
+
+# Sensor health (ems/ev/health.py). Generous default: slow cloud chargers and
+# cars may report only every few minutes, so staleness must not trip too early.
+DEFAULT_MAX_READING_AGE_S: Final = 1800.0
+DEFAULT_MAX_POWER_KW: Final = 50.0
+# An energy counter may drop by this fraction of its previous value (rounding,
+# resolution) before it counts as a reset or glitch.
+ENERGY_DROP_TOLERANCE_KWH: Final = 0.5
+
+HEALTH_OK: Final = "ok"
+HEALTH_STALE: Final = "stale"
+HEALTH_IMPLAUSIBLE: Final = "implausible"
+HEALTH_UNAVAILABLE: Final = "unavailable"
+
+# Charger control modes (ems/ev/capabilities.py).
+CONTROL_CURRENT: Final = "current"
+CONTROL_POWER: Final = "power"
+CONTROL_SWITCH_ONLY: Final = "switch_only"
+CONTROL_NONE: Final = "none"
+
+# Conflict detection (ems/ev/conflict.py): separate hysteresis times.
+DEFAULT_MIN_ON_S: Final = 300.0
+DEFAULT_MIN_OFF_S: Final = 120.0
+CONFLICT_NONE: Final = "none"
+CONFLICT_UNPLANNED_CHARGING: Final = "unplanned_charging"
+CONFLICT_EXTERNAL_OVERRIDE: Final = "external_override"
