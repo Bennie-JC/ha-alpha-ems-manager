@@ -96,6 +96,19 @@ def physical_floor_percent(
     return configured_min_soc_percent
 
 
+def effective_discharge_floor_percent(
+    protection_percent: float, reserve_percent_now: float | None
+) -> float:
+    """The discharge floor written to the inverter: max(protection, reserve).
+
+    No reserve (``None``: no decision, or the feature is off) leaves the
+    protection floor unchanged.
+    """
+    if reserve_percent_now is None:
+        return protection_percent
+    return max(protection_percent, reserve_percent_now)
+
+
 def _number(value: Any, default: float | None) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return default
