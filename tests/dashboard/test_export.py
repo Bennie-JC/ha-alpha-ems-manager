@@ -6,7 +6,11 @@ import importlib.util
 import re
 from pathlib import Path
 
-from tests.entity_ids import ALL_ENTITY_IDS, OUTAGE_ENTITY_IDS
+from tests.entity_ids import (
+    ALL_ENTITY_IDS,
+    EXPECTATION_OPTIONAL_ENTITIES,
+    OUTAGE_ENTITY_IDS,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "export_dashboard.py"
@@ -52,6 +56,7 @@ def test_export_only_references_registered_entities():
     known = (
         set(ALL_ENTITY_IDS)
         | set(OUTAGE_ENTITY_IDS)
+        | set(EXPECTATION_OPTIONAL_ENTITIES)
         | {"binary_sensor.alpha_ems_problem"}
     )
     assert referenced - known == set()
