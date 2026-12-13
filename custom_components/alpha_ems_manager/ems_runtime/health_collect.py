@@ -142,6 +142,7 @@ def _sensor_snapshots(coordinator: Any) -> tuple[SensorSnapshot, ...]:
                 samples=samples,
                 state=None if state is None else state.state,
                 last_updated=None if state is None else state.last_updated,
+                last_reported=getattr(state, "last_reported", None),
             )
         )
     return tuple(out)

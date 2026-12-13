@@ -20,6 +20,7 @@ from .types import (
     SIGN_MISMATCH_SHARE,
     SIGN_NOISE_W,
     STALENESS_LIMIT_S,
+    STALENESS_POWER_LIMIT_S,
     CheckResult,
     HealthInputs,
 )
@@ -27,6 +28,9 @@ from .types import (
 SENSORS_KEY = "sensors"
 BALANCE_KEY = "balance"
 UNAVAILABLE_STATES = frozenset({"unavailable", "unknown"})
+#: Roles that are power readings (not battery charge): a constant value is
+#: normal, so staleness is judged on the last report over a 24 h limit.
+POWER_ROLES = frozenset({"battery power", "house load", "solar power", "grid power"})
 
 
 @dataclass(frozen=True)
@@ -43,6 +47,7 @@ class SensorSnapshot:
     state: str | None
     unit: str | None = None
     last_updated: datetime | None = None
+    last_reported: datetime | None = None
     expected_units: tuple[str, ...] = ()
     expected_sign: int | None = None
     samples: tuple[float, ...] = ()
@@ -64,6 +69,16 @@ def _result(
     check_id: str, severity: str, fix_key: str, **params: object
 ) -> CheckResult:
     return CheckResult(check_id, GROUP_INPUTS, severity, fix_key, params)
+
+
+def _is_stale(s: SensorSnapshot, now: datetime | None) -> bool:
+    if s.role in POWER_ROLES:
+        stamp = s.last_reported or s.last_updated
+        limit = STALENESS_POWER_LIMIT_S
+    else:
+        stamp = s.last_updated
+        limit = STALENESS_LIMIT_S
+    return now is None or stamp is None or (now - stamp).total_seconds() > limit
 
 
 class SensorsAvailableCheck:
@@ -93,11 +108,7 @@ class SensorsAvailableCheck:
                         role=s.role,
                     )
                 )
-            elif (
-                inputs.now is None
-                or s.last_updated is None
-                or (inputs.now - s.last_updated).total_seconds() > STALENESS_LIMIT_S
-            ):
+            elif _is_stale(s, inputs.now):
                 out.append(
                     _result(
                         self.check_id,
