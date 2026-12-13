@@ -429,3 +429,130 @@ async def test_diagnostics_section_has_no_private_values(monkeypatch):
     assert section["level"] == "announced"
     assert section["sources"] == [{"source": "fake", "status": "ok", "age_min": 0.0}]
     assert rt.emergency_reserve_diagnostics(None) == {"enabled": False}
+
+
+# --- The normal reserve: override, learned suggestion or configured target ---
+
+
+def _suggestion(frac=0.55, source="learned", confidence=0.9):
+    from custom_components.alpha_ems_manager.ems.emergency_reserve.learned import (
+        ReserveSuggestion,
+    )
+
+    return ReserveSuggestion(frac, frac * 10.0, source, confidence)
+
+
+def _resolve(override=None, suggestion=None, floor=0.0, cap=1.0, configured=0.3):
+    return rt.resolve_normal_reserve(
+        configured,
+        override,
+        suggestion,
+        physical_floor_frac=floor,
+        user_cap_frac=cap,
+    )
+
+
+def test_override_beats_learned_beats_configured():
+    assert _resolve(40.0, _suggestion()) == rt.NormalReserve(0.4, "override", None)
+    learned = _resolve(None, _suggestion())
+    assert (learned.frac, learned.source, learned.confidence) == (0.55, "learned", 0.9)
+    default = _resolve(None, None)
+    assert (default.frac, default.source) == (0.3, "default")
+
+
+def test_low_confidence_or_default_suggestion_gives_the_configured_value():
+    assert _resolve(None, _suggestion(confidence=0.2)).frac == 0.3
+    assert _resolve(None, _suggestion(source="default", confidence=0.0)).source == (
+        "default"
+    )
+
+
+def test_result_is_clamped_to_floor_and_user_cap():
+    assert _resolve(90.0, None, cap=0.8).frac == 0.8
+    assert _resolve(5.0, None, floor=0.2).frac == 0.2
+    assert _resolve(None, _suggestion(0.9), cap=0.6).frac == 0.6
+    # The floor wins when the cap is below it.
+    assert _resolve(50.0, None, floor=0.2, cap=0.1).frac == 0.2
+    # An out-of-range override is ignored, not trusted.
+    assert _resolve(150.0, None).source == "default"
+
+
+def test_a_non_monotonic_result_keeps_the_configured_targets():
+    configured = rt.targets_from_options({})
+    low = rt.targets_with_normal(configured, rt.NormalReserve(0.35, "override", None))
+    assert low.normal == 0.35 and low.winter == configured.winter
+    high = rt.targets_with_normal(configured, rt.NormalReserve(0.95, "override", None))
+    assert high == configured
+
+
+def _capture_targets(monkeypatch):
+    seen = []
+    real = rt.size_reserve
+
+    def spy(assessment, targets, **kwargs):
+        seen.append(targets)
+        return real(assessment, targets, **kwargs)
+
+    monkeypatch.setattr(rt, "size_reserve", spy)
+    return seen
+
+
+async def test_the_sizing_uses_the_resolved_normal(monkeypatch):
+    _use(monkeypatch)
+    seen = _capture_targets(monkeypatch)
+    for extra, expected in (
+        ({}, 0.3),
+        ({"emergency_reserve_override_percent": 35.0}, 0.35),
+        ({"emergency_reserve_override_percent": 90.0}, 0.3),  # breaks monotonic
+    ):
+        options = {**ON, **extra}
+        await rt.EmergencyReserveRuntime().async_prepare(
+            _coord(options), options, NOW, _inputs()
+        )
+        assert seen[-1].normal == pytest.approx(expected)
+        assert seen[-1].winter == rt.targets_from_options(options).winter
+
+
+async def test_the_sizing_uses_the_learned_suggestion(monkeypatch):
+    _use(monkeypatch)
+    seen = _capture_targets(monkeypatch)
+    coord = _coord(ON)
+    coord.learned_reserve = _suggestion(0.36, confidence=0.8)
+    await rt.EmergencyReserveRuntime().async_prepare(coord, ON, NOW, _inputs())
+    assert seen[-1].normal == pytest.approx(0.36)
+    coord.learned_reserve = _suggestion(0.36, confidence=0.1)
+    await rt.EmergencyReserveRuntime().async_prepare(coord, ON, NOW, _inputs())
+    assert seen[-1].normal == pytest.approx(0.3)
+
+
+def test_refresh_learned_reserve_uses_the_profile_and_stays_advisory():
+    import dataclasses
+
+    from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
+    from custom_components.alpha_ems_manager.ems_runtime import learned as lr
+
+    def coord(extra, options):
+        return SimpleNamespace(
+            ems_learned=dataclasses.replace(LearnedState(), extra=extra),
+            entry=SimpleNamespace(data={}, options=options),
+            config=SimpleNamespace(battery_capacity_kwh=10.0),
+            learned_reserve=None,
+        )
+
+    options = {"emergency_critical_load_kw": 0.5}
+    empty = coord({}, options)
+    lr.refresh_learned_reserve(empty)
+    assert (empty.learned_reserve.source, empty.learned_reserve.confidence) == (
+        "default",
+        0.0,
+    )
+    seen = coord(
+        {lr.OUTAGE_PROFILE_KEY: {"expected_hours": 4.0, "sample_count": 10}}, options
+    )
+    lr.refresh_learned_reserve(seen)
+    assert seen.learned_reserve.source == "learned"
+    assert seen.learned_reserve.confidence == 1.0
+    assert 0.0 <= seen.learned_reserve.frac <= 1.0
+    broken = coord({lr.OUTAGE_PROFILE_KEY: {"expected_hours": "x"}}, options)
+    lr.refresh_learned_reserve(broken)  # never raises
+    assert broken.learned_reserve is None

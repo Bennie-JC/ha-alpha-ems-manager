@@ -623,3 +623,17 @@ def test_year_boundary_utc_versus_local():
     # In UTC the whole pair is still 2026: both net.
     imp_u, exp_u = prices_for_quarters([0.10, 0.10], s, _late_opts(), UTC)
     assert exp_u == imp_u
+
+
+def test_profile_floor_fraction_applies_after_rules_date_only():
+    opts = _opts(
+        export_adjustment_eur_kwh=0.0,
+        feed_in_fee_profile_eur_kwh=0.15,
+        export_floor_fraction_profile=0.5,
+    )
+    post = _starts(datetime(2027, 1, 1, tzinfo=AMS), 1)
+    assert prices_for_quarters([0.20], post, opts, AMS)[1][0] == pytest.approx(0.10)
+    assert prices_for_quarters([-0.05], post, opts, AMS)[1][0] == pytest.approx(-0.20)
+    pre = _starts(datetime(2026, 12, 31, 23, 45, tzinfo=AMS), 1)
+    imp, exp = prices_for_quarters([0.20], pre, opts, AMS)
+    assert exp == imp

@@ -12,6 +12,7 @@ import pytest
 from custom_components.alpha_ems_manager.ems.tariffs.registry import load_registry
 from custom_components.alpha_ems_manager.ems.tariffs.terms import (
     UserTerms,
+    field_status,
     resolve,
     uncertain_terms,
 )
@@ -209,3 +210,67 @@ def test_uncertain_terms_adds_unconfirmed_profile_kinds():
         "purchase_markup",
         "tax_reduction_eur_year",
     )
+
+
+def _status_profile():
+    missing = _comp("feed_in_markup", None, confirmed=False)
+    missing["status"] = "missing"
+    return _profile(
+        1,
+        "2026-01-01",
+        None,
+        [
+            _comp("purchase_markup", 0.02),
+            _comp("fixed_monthly", 5.0, confirmed=False),
+            missing,
+            _comp("feed_in_bonus", 0.01, condition="slim"),
+        ],
+    )
+
+
+def _rows(terms):
+    prof = _registry(_status_profile()).profiles[0]
+    out = field_status(prof, terms)
+    return {r["kind"]: (r["status"], r["source"]) for r in out["fields"]}
+
+
+def test_field_status_reports_each_state_without_amounts():
+    rows = _rows(UserTerms(confirmed_profile_version=1))
+    assert rows == {
+        "purchase_markup": ("confirmed", "catalogue"),
+        "fixed_monthly": ("unconfirmed", "catalogue"),
+        "feed_in_markup": ("missing", "catalogue"),
+        "feed_in_bonus": ("unconfirmed", "catalogue"),
+    }
+    out = field_status(
+        _registry(_status_profile()).profiles[0], UserTerms(confirmed_profile_version=1)
+    )
+    assert out["profile_confirmed"] is True and out["version"] == 1
+    assert all(set(r) == {"kind", "status", "source"} for r in out["fields"])
+
+
+def test_field_status_override_confirms_only_its_own_field():
+    rows = _rows(UserTerms(overrides=(("fixed_monthly", 4.0),)))
+    assert rows["fixed_monthly"] == ("confirmed", "override")
+    assert rows["feed_in_markup"] == ("missing", "catalogue")
+    assert rows["feed_in_bonus"] == ("unconfirmed", "catalogue")
+
+
+def test_field_status_confirmed_condition_confirms_the_bonus():
+    rows = _rows(UserTerms(confirmed_conditions=frozenset({"slim"})))
+    assert rows["feed_in_bonus"] == ("confirmed", "catalogue")
+
+
+def test_field_status_without_profile_is_none():
+    assert field_status(None, UserTerms()) is None
+
+
+def test_override_replaces_only_its_field_and_keeps_others_unconfirmed():
+    reg = _registry(_status_profile())
+    terms = UserTerms(confirmed_profile_version=1, overrides=(("fixed_monthly", 4.0),))
+    res = resolve(reg, terms, "s", "c", D26)
+    by_kind = {c.kind: c for c in res.profile.components}
+    assert by_kind["fixed_monthly"].value == 4.0 and by_kind["fixed_monthly"].confirmed
+    assert by_kind["purchase_markup"].value == 0.02
+    assert not by_kind["feed_in_markup"].confirmed
+    assert by_kind["feed_in_markup"].value is None  # a gap stays a gap, not 0

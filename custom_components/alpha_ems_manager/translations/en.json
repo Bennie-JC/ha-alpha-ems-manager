@@ -42,8 +42,7 @@
           "battery_capacity_kwh": "Usable battery capacity (DC)",
           "battery_min_soc_percent": "Minimum state of charge",
           "battery_max_charge_kw": "Maximum charge power (AC)",
-          "battery_max_discharge_kw": "Maximum discharge power (AC)",
-          "battery_round_trip_efficiency_percent": "Round-trip efficiency"
+          "battery_max_discharge_kw": "Maximum discharge power (AC)"
         },
         "data_description": {
           "battery_soc_entity": "A percentage sensor, for example AlphaESS SoC Battery.",
@@ -52,8 +51,7 @@
           "battery_capacity_kwh": "The usable energy of the pack itself, on the DC side, in kWh. Take the usable figure from your battery's data sheet rather than a charge or discharge test result, which is measured on the AC side and is a few per cent smaller. Nothing can work this out from a percentage sensor, so it has no default: leave it empty and the battery planning stays unavailable rather than guessing.",
           "battery_min_soc_percent": "The lowest state of charge the planning uses. Without the emergency reserve it is a hard floor. With the emergency reserve on, the reserve rules apply and this value is not an absolute floor. 0 % is allowed and means no reserve of its own, in which case only your inverter's own floor applies.",
           "battery_max_charge_kw": "The most the battery can be charged at, measured on the AC side, in kW. Usually the inverter's rating. No default, for the same reason as capacity.",
-          "battery_max_discharge_kw": "The most the battery can be discharged at, measured on the AC side, in kW. Usually the inverter's rating.",
-          "battery_round_trip_efficiency_percent": "How much of the energy put in comes back out again, AC to AC, as a percentage. Around 90 % is typical for a home battery. Enter 90, not 0.9."
+          "battery_max_discharge_kw": "The most the battery can be discharged at, measured on the AC side, in kW. Usually the inverter's rating."
         }
       },
       "solar": {
@@ -279,8 +277,7 @@
           "battery_capacity_kwh": "Usable battery capacity (DC)",
           "battery_min_soc_percent": "Minimum state of charge",
           "battery_max_charge_kw": "Maximum charge power (AC)",
-          "battery_max_discharge_kw": "Maximum discharge power (AC)",
-          "battery_round_trip_efficiency_percent": "Round-trip efficiency"
+          "battery_max_discharge_kw": "Maximum discharge power (AC)"
         },
         "data_description": {
           "battery_soc_entity": "A percentage sensor, for example AlphaESS SoC Battery.",
@@ -289,8 +286,7 @@
           "battery_capacity_kwh": "The usable energy of the pack itself, on the DC side, in kWh. Take the usable figure from your battery's data sheet rather than a charge or discharge test result, which is measured on the AC side and is a few per cent smaller. Nothing can work this out from a percentage sensor, so it has no default: leave it empty and the battery planning stays unavailable rather than guessing.",
           "battery_min_soc_percent": "The lowest state of charge the planning uses. Without the emergency reserve it is a hard floor. With the emergency reserve on, the reserve rules apply and this value is not an absolute floor. 0 % is allowed and means no reserve of its own, in which case only your inverter's own floor applies.",
           "battery_max_charge_kw": "The most the battery can be charged at, measured on the AC side, in kW. Usually the inverter's rating. No default, for the same reason as capacity.",
-          "battery_max_discharge_kw": "The most the battery can be discharged at, measured on the AC side, in kW. Usually the inverter's rating.",
-          "battery_round_trip_efficiency_percent": "How much of the energy put in comes back out again, AC to AC, as a percentage. Around 90 % is typical for a home battery. Enter 90, not 0.9."
+          "battery_max_discharge_kw": "The most the battery can be discharged at, measured on the AC side, in kW. Usually the inverter's rating."
         }
       },
       "control": {
@@ -612,9 +608,8 @@
       },
       "supplier": {
         "title": "Supplier and prices",
-        "description": "Your supplier and contract, tariff details and price sources.",
+        "description": "Your supplier and contract, tariff details and price sources.\n\nStatutory tariff rules: the 2027 rules apply from {rules_from} (source: {rules_source}). Not confirmed: {rules_unconfirmed}. The rules date is selected automatically; you do not enter it.",
         "data": {
-          "tariff_rules_from": "Tariff rules from (date)",
           "energy_tax_eur_kwh": "Energy tax (EUR/kWh)",
           "export_tax_refund_eur_kwh": "Export tax refund (EUR/kWh)",
           "export_floor_eur_kwh": "Export price floor (EUR/kWh)",
@@ -631,11 +626,10 @@
           "price_retention_days": "Keep price history (days)"
         },
         "data_description": {
-          "tariff_rules_from": "Date (YYYY-MM-DD) from which the 2027 tariff rules apply; before it, netting is used. Leave empty for automatic: the statutory rules are selected by date.",
           "energy_tax_eur_kwh": "Energy tax per kWh, excl. VAT. Zero by default.",
-          "export_tax_refund_eur_kwh": "Flat refund per exported kWh, applied on or after the date above. Zero by default.",
-          "export_floor_eur_kwh": "Optional. The lowest export price you expect to receive, after the feed-in fee. Leave empty for no floor. Only used when a date is set above.",
-          "feed_in_fee_eur_kwh": "Supplier fee per exported kWh. Zero by default. Only used when a date is set above.",
+          "export_tax_refund_eur_kwh": "Flat refund per exported kWh, applied from the rules date shown in the page description. Zero by default.",
+          "export_floor_eur_kwh": "Optional. The lowest export price you expect to receive, after the feed-in fee. Leave empty for no floor. Applies from the rules date shown in the page description.",
+          "feed_in_fee_eur_kwh": "Supplier fee per exported kWh. Zero by default. Applies from the rules date shown in the page description.",
           "energy_tax_table": "Optional. Your own assumption, not an official figure: a JSON list of [valid-from date, EUR/kWh excl. VAT] rows in ascending date order, for example [[\"2026-01-01\", 0.0916], [\"2027-01-01\", 0.0880]] (invented values). Each quarter uses the row valid on its local date; before the first row the flat energy tax above applies. Leave empty for no table.",
           "tax_reduction_eur_year": "Optional. Your own yearly tax reduction (heffingskorting) in euros per year, used by the contract comparison instead of the built-in value. Leave empty to use the built-in value.",
           "tax_reduction_from": "Date (YYYY-MM-DD) from which your tax reduction applies. It applies to the whole calendar year of this date and to later years: 2027-07-01 counts for all of 2027. Ignored while the amount is empty.",
@@ -654,6 +648,7 @@
         "data": {
           "battery_efficiency_override": "Efficiency override (advanced)",
           "boiler_kwh_day_override": "Boiler energy override (advanced)",
+          "emergency_reserve_override_percent": "Normal emergency reserve override (advanced)",
           "ev_kwh_day_override": "EV energy override (advanced)",
           "grid_power_alt_entity": "Alternative grid power sensor (advanced)",
           "grid_source_override": "Grid power source (advanced)",
@@ -663,6 +658,7 @@
         "data_description": {
           "battery_efficiency_override": "Optional. Forces the round-trip efficiency the planner uses, in percent (50 to 100), instead of the learned or configured value. Leave empty to use the learned value once it is reliable, otherwise the figure above.",
           "boiler_kwh_day_override": "Optional. Forces the daily boiler energy the planner uses, in kWh per day, instead of the learned value. Leave empty to use the learned value once it is reliable, otherwise a safe default.",
+          "emergency_reserve_override_percent": "Optional. Forces the everyday emergency reserve, in percent of the battery, instead of the learned suggestion or the configured normal target. It is still kept between the battery floor and the maximum charge level. Leave empty to use the learned suggestion once it is reliable, otherwise the configured target.",
           "ev_kwh_day_override": "Optional. Forces the daily EV charging energy the planner uses, in kWh per day, instead of the learned value. Leave empty to use the learned value once it is reliable, otherwise a safe default.",
           "grid_power_alt_entity": "Optional. A second sensor measuring the same grid power. The EMS compares it with the configured sensor and, in automatic mode, only switches when it is clearly better.",
           "grid_source_override": "Automatic follows the comparison: the configured sensor stays unless the alternative is clearly better. Primary or alternative forces that sensor.",
@@ -758,7 +754,8 @@
         "price_calculation_failed": "The all-in price could not be calculated from the tariff options.",
         "no_supplier": "No supplier is configured, so there is no supplier-based price. Choose a supplier in the supplier and prices options.",
         "own_price_source_off": "The own price source is switched off, so there are no prices to show.",
-        "supplier_unresolved": "The configured supplier and contract cannot be resolved to a price profile. Check the supplier in the supplier and prices options."
+        "supplier_unresolved": "The configured supplier and contract cannot be resolved to a price profile. Check the supplier in the supplier and prices options.",
+        "supplier_unconfirmed": "The supplier profile has not been confirmed yet, so there is no price profile to use. Confirm the supplier terms on the economics page of the options."
       }
     }
   },
@@ -1184,6 +1181,10 @@
     "supplier_profile": {
       "title": "Supplier profile needs confirmation",
       "description": "The tariff profile of {supplier} changed or has an unconfirmed component ({reasons}). Prices keep using the last confirmed profile. Open the integration options, go to the economics page and confirm the supplier terms to apply the new profile."
+    },
+    "supplier_profile_unconfirmed": {
+      "title": "Supplier profile needs confirmation",
+      "description": "The tariff profile of {supplier} has not been confirmed yet ({reasons}) and no earlier confirmed version exists, so the import and export price sensors stay unknown (reason: supplier_unconfirmed) and trading is blocked. Open the integration options, go to the economics page and confirm the supplier terms. This notice clears once the profile is confirmed."
     },
     "tariff_registry_invalid": {
       "title": "Supplier registry is not the intended one",
