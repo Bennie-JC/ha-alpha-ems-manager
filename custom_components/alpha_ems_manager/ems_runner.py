@@ -1227,6 +1227,8 @@ def snapshot_from_refresh(
         local_date=now.astimezone(view.tz).date(),
         import_prices=imports,
         export_prices=exports,
+        starts=[first + _STEP * i for i in range(len(imports))],
+        tz=view.tz,
         supplier_configured=bool(
             getattr(cfg, "supplier_id", "") and getattr(cfg, "contract_id", "")
         ),

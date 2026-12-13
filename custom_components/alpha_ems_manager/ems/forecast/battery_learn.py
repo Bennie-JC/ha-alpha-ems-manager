@@ -58,6 +58,8 @@ class BatteryEstimate:
     discharge_eff: float | None = None
     # 0..1 per learned field; only fields that have a value are present.
     confidence: Mapping[str, float] = field(default_factory=dict)
+    # Unclamped round-trip solution, for diagnostics; may lie outside the range.
+    round_trip_raw: float | None = None
 
 
 def _clamp(value: float, bounds: tuple[float, float]) -> float:
@@ -129,9 +131,10 @@ def _standby(segs: list[list[QuarterSample]]) -> float | None:
     return statistics.median(rates)
 
 
-def _round_trip(
+def _round_trip_raw(
     segs: list[list[QuarterSample]], standby_w: float | None, scale: float
 ) -> float | None:
+    """The unclamped round-trip solution (None when the evidence is thin)."""
     active = [s for seg in segs for s in seg if not s.idle]
     if len(active) < MIN_ACTIVE_QUARTERS or _span(active) < _MIN_SPAN:
         return None
@@ -148,7 +151,14 @@ def _round_trip(
     # charge*s - discharge/s = delta (stored energy gained, standby added back),
     # with s = sqrt(round trip): solve s^2*charge - s*delta - discharge = 0.
     s = (delta + math.sqrt(delta * delta + 4.0 * charge * discharge)) / (2.0 * charge)
-    return _clamp(s * s, ROUND_TRIP_RANGE)
+    return s * s
+
+
+def _round_trip(
+    segs: list[list[QuarterSample]], standby_w: float | None, scale: float
+) -> float | None:
+    raw = _round_trip_raw(segs, standby_w, scale)
+    return None if raw is None else _clamp(raw, ROUND_TRIP_RANGE)
 
 
 def _capacity(
@@ -246,6 +256,7 @@ def estimate(
     scale = 1.0
     standby: float | None = None
     round_trip: float | None = None
+    round_trip_raw: float | None = None
     capacity: float | None = None
     for _ in range(3):
         standby = (
@@ -253,7 +264,10 @@ def estimate(
             if raw_standby is None
             else _clamp(raw_standby * scale, STANDBY_W_RANGE)
         )
-        round_trip = _round_trip(segs, standby, scale)
+        round_trip_raw = _round_trip_raw(segs, standby, scale)
+        round_trip = (
+            None if round_trip_raw is None else _clamp(round_trip_raw, ROUND_TRIP_RANGE)
+        )
         if not usable:
             break
         capacity = _capacity(segs, configured_capacity_kwh, round_trip, standby)
@@ -269,7 +283,12 @@ def estimate(
         confidence["standby_w"] = _confidence(len(idle), MIN_IDLE_QUARTERS, _span(idle))
     if round_trip is not None:
         base = _confidence(len(active), MIN_ACTIVE_QUARTERS, _span(active))
-        confidence["round_trip"] = base
+        # A solution at or beyond a bound is implausible, not a measurement.
+        at_bound = (
+            round_trip_raw is not None
+            and not ROUND_TRIP_RANGE[0] < round_trip_raw < ROUND_TRIP_RANGE[1]
+        )
+        confidence["round_trip"] = 0.0 if at_bound else base
         root = math.sqrt(round_trip)
         split = None
         anchored = (
@@ -286,12 +305,18 @@ def estimate(
         else:
             charge_eff = _clamp(root, CHARGE_EFF_RANGE)
             discharge_eff = _clamp(root, DISCHARGE_EFF_RANGE)
-            conf = base * _SPLIT_CONFIDENCE_FACTOR
+            conf = 0.0 if at_bound else base * _SPLIT_CONFIDENCE_FACTOR
         confidence["charge_eff"] = confidence["discharge_eff"] = round(conf, 4)
     if capacity is not None:
         confidence["capacity_kwh"] = _confidence(
             len(active), MIN_ACTIVE_QUARTERS, _span(clean)
         )
     return BatteryEstimate(
-        standby, round_trip, capacity, charge_eff, discharge_eff, confidence
+        standby,
+        round_trip,
+        capacity,
+        charge_eff,
+        discharge_eff,
+        confidence,
+        round_trip_raw,
     )

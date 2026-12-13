@@ -9,10 +9,10 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, tzinfo
 
 from .from_options import TariffOptions
-from .rules import CONFIRMED, DUTCH_RULES, RuleSet
+from .rules import CONFIRMED, DUTCH_RULES, RuleSet, netting_active_at
 from .terms import Resolution, uncertain_terms, unconfirmed_kinds
 
 _ENERGY_TAX = "energy_tax_eur_kwh"
@@ -51,11 +51,18 @@ def assess_tariffs(
     import_prices: Sequence[float] | None = None,
     export_prices: Sequence[float] | None = None,
     supplier_configured: bool = False,
+    starts: Sequence[datetime] | None = None,
+    tz: tzinfo | None = None,
 ) -> TariffAssessment:
     """Assess the tariffs of the window starting on ``local_date``.
 
     ``supplier_configured`` means a supplier and contract are set: without a
     resolved profile the prices are then guesses, so the result is unconfirmed.
+
+    Equal import and export prices are correct under net metering, so they are
+    compared only for steps on or after ``netting_ends``. ``starts`` (one per
+    price step, localised with ``tz``) gives each step its date; without it the
+    whole window counts as ``local_date``.
     """
     reasons = _statutory_status(resolution, rule_set, local_date)
     profile = resolution.profile if resolution else None
@@ -66,11 +73,16 @@ def assess_tariffs(
         reasons.add("unconfirmed_supplier_profile")
     if options is None:
         reasons.add("no_tariff_options")
-    if (
-        import_prices
-        and export_prices
-        and len(import_prices) == len(export_prices)
-        and all(i == e for i, e in zip(import_prices, export_prices, strict=True))
-    ):
-        reasons.add("import_equals_export")
+    if import_prices and export_prices and len(import_prices) == len(export_prices):
+        if starts is not None and len(starts) == len(import_prices):
+            dates = [(t.astimezone(tz) if tz else t).date() for t in starts]
+        else:
+            dates = [local_date] * len(import_prices)
+        pairs = [
+            (i, e)
+            for i, e, d in zip(import_prices, export_prices, dates, strict=True)
+            if not netting_active_at(d, rule_set)
+        ]
+        if pairs and all(i == e for i, e in pairs):
+            reasons.add("import_equals_export")
     return TariffAssessment(not reasons, tuple(sorted(reasons)))

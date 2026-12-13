@@ -111,3 +111,32 @@ def test_first_run_after_migration_does_no_refit(monkeypatch) -> None:
         load_models.teach_load_models(coord, now, TZ)
         seen.append(spy.call_args.args[0])
     assert seen[0] == seen[1] and seen[0][-1].isoformat() == newest
+
+
+def test_device_demand_learns_when_base_model_is_current(monkeypatch) -> None:
+    from datetime import datetime
+    from unittest.mock import MagicMock
+
+    from custom_components.alpha_ems_manager.ems_runtime import load_models
+    from tests.test_storage_reader import TZ, VERIFIED, _healthy
+
+    records = _healthy()
+    now = datetime(2027, 1, 8, 12, 0, tzinfo=TZ)
+    probe = _teach_coord(records, VERIFIED)
+    newest = probe.store.learned_days(before=now.date())[-1].day.isoformat()
+    coord = _teach_coord(records, VERIFIED, {"base": {"last_day": newest}})
+    refit = MagicMock()
+    monkeypatch.setattr(load_models, "learn_load_models", refit)
+    assert load_models.DEVICE_DEMAND_KEY not in coord.ems_learned.extra
+    load_models.teach_load_models(coord, now, TZ)
+    refit.assert_not_called()
+    extra = coord.ems_learned.extra
+    assert load_models.DEVICE_DEMAND_KEY in extra
+    assert extra[load_models.DEVICE_DEMAND_DAY_KEY] == newest
+    # a second call the same day neither relearns nor rewrites the state
+    state = coord.ems_learned
+    learn = MagicMock()
+    monkeypatch.setattr(load_models, "learn_device_demand", learn)
+    load_models.teach_load_models(coord, now, TZ)
+    learn.assert_not_called()
+    assert coord.ems_learned is state

@@ -86,6 +86,8 @@ def cop_samples(days: list[LoadDay]) -> tuple[CopSample, ...]:
 
 #: Key of the learned per-device demand in ``LearnedState.extra``.
 DEVICE_DEMAND_KEY = "device_demand"
+#: Newest day the device demand was learned from; keeps it to once per day.
+DEVICE_DEMAND_DAY_KEY = "device_demand_day"
 
 
 def device_demand_flows(
@@ -93,10 +95,16 @@ def device_demand_flows(
 ) -> tuple[list[LoadFlow], dict[str, str]]:
     """Per-day ``LoadFlow`` of the boiler and EV plus their role map.
 
-    The boiler counts when classified, the EV when any day has an EV sample;
-    a device without samples is left out rather than dropping every quarter.
+    A device counts when it has at least one sample on any day (the boiler
+    only when also classified); a device without samples is left out rather
+    than dropping every quarter.
     """
-    names = [r for r in ("boiler",) if r in flex]
+    names = [
+        r
+        for r in ("boiler",)
+        if r in flex
+        and any(v is not None for rec in records for v in (rec.role_kwh.get(r) or ()))
+    ]
     if any(v is not None for rec in records for v in rec.ev):
         names.append("ev")
     flows: list[LoadFlow] = []
@@ -113,9 +121,19 @@ def device_demand_flows(
 
 
 def teach_device_demand(
-    coord: Any, records: list[DayRecord], flex: frozenset[str]
+    coord: Any,
+    records: list[DayRecord],
+    flex: frozenset[str],
+    day: str | None = None,
 ) -> None:
-    """Store ``{role: {kwh_per_day, share, confidence}}`` in the learned extra."""
+    """Store ``{role: {kwh_per_day, share, confidence}}`` in the learned extra.
+
+    ``day`` is the newest record day; it is stored too, so a second call for
+    the same day is a no-op.
+    """
+    state = coord.ems_learned
+    if day is not None and state.extra.get(DEVICE_DEMAND_DAY_KEY) == day:
+        return
     flows, roles = device_demand_flows(records, flex)
     learned = learn_device_demand(flows, roles) if flows and roles else {}
     entry = {
@@ -126,11 +144,11 @@ def teach_device_demand(
         }
         for role, d in learned.items()
     }
-    state = coord.ems_learned
-    if state.extra.get(DEVICE_DEMAND_KEY) != entry:
-        coord.ems_learned = dataclasses.replace(
-            state, extra={**state.extra, DEVICE_DEMAND_KEY: entry}
-        )
+    extra = {**state.extra, DEVICE_DEMAND_KEY: entry}
+    if day is not None:
+        extra[DEVICE_DEMAND_DAY_KEY] = day
+    if extra != state.extra:
+        coord.ems_learned = dataclasses.replace(state, extra=extra)
 
 
 def learn_rc(coord: Any) -> bool:
@@ -172,6 +190,7 @@ def teach_load_models(coord: Any, now: datetime, tz: tzinfo) -> None:
         newest = records[-1].day.isoformat()
         previous = thermal.get("base")
         if isinstance(previous, dict) and previous.get("last_day") == newest:
+            teach_device_demand(coord, records, flex, newest)
             return
         obs = ObsBuffer.from_state(coord.ems_learned.weather.get("obs"))
         days = load_days(records, obs, now, tz, flex)
@@ -179,7 +198,7 @@ def teach_load_models(coord: Any, now: datetime, tz: tzinfo) -> None:
         if updated != thermal:
             coord.ems_learned = dataclasses.replace(coord.ems_learned, thermal=updated)
         coord.ems_cop_samples = cop_samples(days)
-        teach_device_demand(coord, records, flex)
+        teach_device_demand(coord, records, flex, newest)
         apply_cop_gate(coord)
         if learn_rc(coord):
             persist_learned(coord)

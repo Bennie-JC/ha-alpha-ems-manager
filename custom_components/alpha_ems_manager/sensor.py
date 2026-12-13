@@ -668,7 +668,8 @@ def _today_value(coordinator: AlphaEmsCoordinator) -> float | None:
 
     The LP expectation is the source once a plan exists: measured total so far
     (provider) plus the plan remainder. The legacy forecast only answers while
-    there is no plan, and never below the measured total.
+    there is no plan: measured so far (EV included) plus the forecast remainder,
+    the same definition as the plan path.
     """
     split = _today_split(coordinator)
     if split is not None:
@@ -678,7 +679,7 @@ def _today_value(coordinator: AlphaEmsCoordinator) -> float | None:
     if forecast is None or baseline is None or not baseline.available:
         return None
     measured = max(0.0, household_load_today(coordinator).total_kwh or 0.0)
-    return _round(max(forecast.forecast_total_kwh, measured))
+    return _round(measured + max(0.0, forecast.forecast_remaining_kwh))
 
 
 def _expectation_day(coordinator: AlphaEmsCoordinator, day_offset: int) -> Any:
@@ -688,6 +689,45 @@ def _expectation_day(coordinator: AlphaEmsCoordinator, day_offset: int) -> Any:
     if expectation is None:
         return None
     return expectation.today if day_offset == 0 else expectation.tomorrow
+
+
+def _legacy_source_attributes(
+    coordinator: AlphaEmsCoordinator, day_offset: int
+) -> dict[str, Any]:
+    """Source and shares of the legacy fallback, when its state is available.
+
+    Today is measured so far (EV included) plus the forecast remainder, so it
+    includes the EV. Tomorrow is the baseline forecast only: ``["base"]`` is
+    TEMPORARY and only honest until P-705 adds the EV term; P-705 must replace
+    this assertion.
+    """
+    attrs: dict[str, Any] = {"source": "legacy_forecast"}
+    if day_offset == 0:
+        value = _today_value(coordinator)
+        if value is None:
+            return attrs
+        load = household_load_today(coordinator)
+        measured = max(0.0, load.total_kwh or 0.0)
+        ev = max(0.0, load.ev_kwh or 0.0)
+        attrs.update(
+            includes=["base", "ev"],
+            base_kwh=_round(value - ev),
+            ev_kwh=_round(ev),
+            components={},
+            measured_so_far_kwh=_round(measured),
+        )
+    else:
+        value = _tomorrow_value(coordinator)
+        if value is None:
+            return attrs
+        attrs.update(
+            includes=["base"],
+            base_kwh=value,
+            ev_kwh=0.0,
+            components={},
+            measured_so_far_kwh=0.0,
+        )
+    return attrs
 
 
 def _source_attributes(
@@ -702,7 +742,7 @@ def _source_attributes(
     """
     day = _expectation_day(coordinator, day_offset)
     if day is None:
-        return {"source": "legacy_forecast"}
+        return _legacy_source_attributes(coordinator, day_offset)
     attrs: dict[str, Any] = {
         "source": "lp",
         "includes": ["base", *sorted(day.components_kwh)],

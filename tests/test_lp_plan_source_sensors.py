@@ -1098,12 +1098,12 @@ def test_tomorrow_attributes_list_the_shares(local_clock):
     assert attrs["components"] == {"boiler": 1.5}
 
 
-def test_legacy_state_never_drops_below_measured_total(local_clock, monkeypatch):
+def test_legacy_state_is_measured_plus_the_remaining_forecast(local_clock, monkeypatch):
     coord = _load_coord(None, source="dp")
     _with_measured(monkeypatch, total=50.0, ev=10.0)
-    assert sensor_module._today_value(coord) == 50.0
+    assert sensor_module._today_value(coord) == 61.3
     _with_measured(monkeypatch, total=2.0, ev=0.0)
-    assert sensor_module._today_value(coord) == 12.3
+    assert sensor_module._today_value(coord) == 13.3
     assert sensor_module._today_attributes(coord)["source"] == "legacy_forecast"
 
 

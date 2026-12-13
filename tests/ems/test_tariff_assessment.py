@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 
@@ -101,16 +101,83 @@ def test_no_tariff_options() -> None:
     assert out.reasons == ("no_tariff_options",)
 
 
+_AFTER = [datetime(2027, 1, 1, tzinfo=UTC), datetime(2027, 1, 1, 0, 15, tzinfo=UTC)]
+
+
 def test_import_equals_export_only_when_the_whole_series_is_equal() -> None:
     out = assess_tariffs(
-        OPTS, None, D26, import_prices=[0.2, 0.3], export_prices=[0.2, 0.3]
+        OPTS,
+        None,
+        D26,
+        import_prices=[0.2, 0.3],
+        export_prices=[0.2, 0.3],
+        starts=_AFTER,
+        tz=UTC,
     )
     assert out.reasons == ("import_equals_export",)
     mixed = assess_tariffs(
-        OPTS, None, D26, import_prices=[0.2, 0.3], export_prices=[0.2, 0.1]
+        OPTS,
+        None,
+        D26,
+        import_prices=[0.2, 0.3],
+        export_prices=[0.2, 0.1],
+        starts=_AFTER,
+        tz=UTC,
     )
     assert mixed.confirmed
     assert assess_tariffs(OPTS, None, D26, import_prices=[], export_prices=[]).confirmed
+
+
+def test_equal_prices_are_fine_during_net_metering_without_starts() -> None:
+    out = assess_tariffs(
+        OPTS, None, D26, import_prices=[0.2, 0.3], export_prices=[0.2, 0.3]
+    )
+    assert out.confirmed
+
+
+@pytest.mark.parametrize(
+    ("starts", "reasons"),
+    [
+        ([datetime(2026, 12, 31, 22, 0, tzinfo=UTC)] * 2, ()),
+        ([datetime(2027, 1, 1, 0, 0, tzinfo=UTC)] * 2, ("import_equals_export",)),
+        (
+            [
+                datetime(2026, 12, 31, 23, 45, tzinfo=UTC),
+                datetime(2027, 1, 1, 0, 0, tzinfo=UTC),
+            ],
+            ("import_equals_export",),
+        ),
+    ],
+    ids=["before", "after", "mixed"],
+)
+def test_import_equals_export_uses_the_local_date_of_each_step(starts, reasons) -> None:
+    out = assess_tariffs(
+        OPTS,
+        None,
+        D26,
+        import_prices=[0.2, 0.3],
+        export_prices=[0.2, 0.3],
+        starts=starts,
+        tz=UTC,
+    )
+    assert out.reasons == reasons
+
+
+def test_mixed_window_differing_after_netting_is_confirmed() -> None:
+    starts = [
+        datetime(2026, 12, 31, 23, 45, tzinfo=UTC),
+        datetime(2027, 1, 1, 0, 0, tzinfo=UTC),
+    ]
+    out = assess_tariffs(
+        OPTS,
+        None,
+        D26,
+        import_prices=[0.2, 0.3],
+        export_prices=[0.2, 0.1],
+        starts=starts,
+        tz=UTC,
+    )
+    assert out.confirmed
 
 
 def test_reasons_are_sorted_deduplicated_and_deterministic() -> None:

@@ -802,7 +802,6 @@ REGISTRY_INDEX_URL: Final = _REGISTRY_RAW_BASE + "registry_index.json"
 REGISTRY_DATA_URL: Final = _REGISTRY_RAW_BASE + "registry.json"
 REGISTRY_CACHE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.registry_cache"
 REGISTRY_CACHE_STORAGE_VERSION: Final = 1
-DEFAULT_ENERGY_TAX_EUR_KWH: Final = 0.0
 DEFAULT_EXPORT_TAX_REFUND_EUR_KWH: Final = 0.0
 
 #: Boiler as a forecast-only load. ``boiler_forecast_enabled`` (default off) is

@@ -498,3 +498,46 @@ def test_expectation_descriptions_have_stable_english_ids() -> None:
     assert {f"sensor.alpha_ems_{slugify(d.name)}" for d in found} == expected
     for description in found:
         assert description.translation_key == description.key, description.key
+
+
+# ---- Legacy fallback: today and tomorrow share one basis (#1362) ----
+
+
+def test_legacy_today_is_measured_plus_remaining_and_tomorrow_the_baseline(
+    monkeypatch,
+) -> None:
+    """Synthetic day: measured 64.0 (EV 36.0), remaining 2.0, tomorrow 26.0."""
+    from custom_components.alpha_ems_manager.sensor_provider import HouseholdLoad
+
+    monkeypatch.setattr(
+        sensor_module,
+        "household_load_today",
+        lambda _c: HouseholdLoad(total_kwh=64.0, base_kwh=28.0, ev_kwh=36.0),
+    )
+    coordinator = SimpleNamespace(
+        display_plan_view=lambda: None,
+        today_forecast=SimpleNamespace(
+            forecast_total_kwh=30.0, forecast_remaining_kwh=2.0
+        ),
+        tomorrow_forecast=SimpleNamespace(available=True, total_kwh=26.0),
+        data={"today_baseline": SimpleNamespace(available=True)},
+    )
+    # Not max(30.0, 64.0) = 64.0: the rest of the day is added.
+    assert sensor_module._today_value(coordinator) == 66.0
+    assert sensor_module._tomorrow_value(coordinator) == 26.0
+    today = sensor_module._source_attributes(coordinator, 0)
+    assert today == {
+        "source": "legacy_forecast",
+        "includes": ["base", "ev"],
+        "base_kwh": 30.0,
+        "ev_kwh": 36.0,
+        "components": {},
+        "measured_so_far_kwh": 64.0,
+    }
+    # TEMPORARY: tomorrow carries no EV term until P-705; replace this then.
+    tomorrow = sensor_module._source_attributes(coordinator, 1)
+    assert tomorrow["includes"] == ["base"]
+    assert tomorrow["base_kwh"] == 26.0
+    assert tomorrow["ev_kwh"] == 0.0
+    assert tomorrow["components"] == {}
+    assert tomorrow["measured_so_far_kwh"] == 0.0
