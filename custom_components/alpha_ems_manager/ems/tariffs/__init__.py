@@ -1,5 +1,6 @@
 """EMS-NG tariffs subpackage."""
 
+from .assessment import TariffAssessment, assess_tariffs
 from .from_options import (
     TariffOptions,
     energy_tax_unset,
@@ -18,14 +19,18 @@ from .registry import (
     load_registry,
     profile_at,
 )
+from .rule_status import FieldStatus, tariff_rule_statuses, tariff_rules_confirmed
 
 __all__ = [
     "Component",
+    "FieldStatus",
     "Profile",
     "Registry",
     "Source",
+    "TariffAssessment",
     "TariffOptions",
     "TariffRules",
+    "assess_tariffs",
     "breakeven_later_price",
     "energy_tax_unset",
     "load_registry",
@@ -36,5 +41,7 @@ __all__ = [
     "prices_for_quarters",
     "profile_at",
     "quarter_prices",
+    "tariff_rule_statuses",
+    "tariff_rules_confirmed",
 ]
 from .rules import DUTCH_RULES, energy_tax_at, netting_active_at, rules_at  # noqa: F401

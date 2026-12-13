@@ -218,6 +218,17 @@ Onbekende waarden zijn `null`. Alleen getallen en vaste labels: geen entiteits-i
 
 ---
 
+## Wat is het installation-profile-blok?
+
+**Kijk in:** `installation_profile`
+
+Het geanonimiseerde ontdekkingsprofiel: categorieën, betrouwbaarheid, brontypes en
+openstaande bevestigingen, waarbij entiteit-id's, namen, serienummers en waarden
+zijn vervangen door plaatshouders (`entity_1`, ...). Het is `null` zolang er geen
+profiel is ontdekt, en als de entry niet geladen is.
+
+---
+
 ## Wat er níet in de diagnostiek staat
 
 Geen inloggegevens, geen volledige leergeschiedenis, en geen prijsreeksen. Het `price`-blok

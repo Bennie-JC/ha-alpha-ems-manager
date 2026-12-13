@@ -70,3 +70,38 @@ def test_without_equipment_expectation_is_base_load_only() -> None:
 
 def test_view_without_tz_has_no_expectation() -> None:
     assert build_plan_view(_plan(), _problem(), NOW).expectation is None
+
+
+def test_view_carries_measured_actual_without_changing_remaining() -> None:
+    zero = build_plan_view(_plan(), _problem(), NOW, TZ).expectation
+    three = build_plan_view(
+        _plan(), _problem(), NOW, TZ, actual_so_far_kwh=3.0
+    ).expectation
+    assert zero is not None and three is not None
+    assert three.actual_so_far_kwh == 3.0
+    assert three.remaining_kwh == zero.remaining_kwh == three.today.total_kwh
+
+
+def test_runner_passes_measured_actual_to_the_plan_view() -> None:
+    from custom_components.alpha_ems_manager.ems_runner import (
+        _measured_so_far_kwh,
+        _plan_view_with_expectation,
+    )
+
+    view = _plan_view_with_expectation(_plan(), _problem(), NOW, TZ, 3.0)
+    assert view.expectation is not None
+    assert view.expectation.actual_so_far_kwh == 3.0
+    ok = SimpleNamespace(today_forecast=SimpleNamespace(actual_so_far_kwh=3.0))
+    assert _measured_so_far_kwh(ok) == 3.0
+
+
+def test_missing_today_forecast_gives_zero_without_raising() -> None:
+    from custom_components.alpha_ems_manager.ems_runner import _measured_so_far_kwh
+
+    for coordinator in (
+        SimpleNamespace(),
+        SimpleNamespace(today_forecast=None),
+        SimpleNamespace(today_forecast=SimpleNamespace(actual_so_far_kwh=None)),
+        SimpleNamespace(today_forecast=SimpleNamespace(actual_so_far_kwh=-2.0)),
+    ):
+        assert _measured_so_far_kwh(coordinator) == 0.0

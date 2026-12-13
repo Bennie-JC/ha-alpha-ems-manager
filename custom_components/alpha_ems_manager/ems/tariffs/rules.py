@@ -4,7 +4,7 @@ Pure Python, no Home Assistant imports. Only public rule values are held here.
 
 Re-check the 2027 values (energy tax and tax reduction) against the
 Belastingdienst tables once the Eerste Kamer has voted; until then they stay
-``unconfirmed``. A value that is not known is ``None``, never 0.
+``announced``. A value that is not known is ``None``, never 0.
 """
 
 from __future__ import annotations
@@ -15,10 +15,11 @@ from datetime import date
 from itertools import pairwise
 from typing import Literal
 
-Status = Literal["confirmed", "unconfirmed"]
+Status = Literal["confirmed", "announced", "missing"]
 
 CONFIRMED: Status = "confirmed"
-UNCONFIRMED: Status = "unconfirmed"
+ANNOUNCED: Status = "announced"
+MISSING: Status = "missing"
 
 
 @dataclass(frozen=True)
@@ -56,6 +57,8 @@ class RuleSet:
     years: tuple[YearRules, ...]
     vat: RuleValue
     netting_ends: date
+    # Status and source of ``netting_ends`` (``value`` stays None: it is a date).
+    netting_end_value: RuleValue = RuleValue(None, MISSING, "not set")
 
 
 RULES_2026 = YearRules(
@@ -85,13 +88,13 @@ RULES_2027 = YearRules(
     valid_from=date(2027, 1, 1),
     energy_tax_eur_kwh=RuleValue(
         0.0880,
-        UNCONFIRMED,
+        ANNOUNCED,
         "Passed the Tweede Kamer on 2026-11-12; the Eerste Kamer has not "
         "decided. Re-check after that vote.",
     ),
     tax_reduction_eur_year=RuleValue(
         519.58,
-        UNCONFIRMED,
+        ANNOUNCED,
         "Per connection, excl. VAT; from secondary sources only.",
     ),
 )
@@ -105,6 +108,15 @@ DUTCH_RULES = RuleSet(
         "https://business.gov.nl/finance-and-taxes/vat/vat-rates-and-exemptions/",
     ),
     netting_ends=date(2027, 1, 1),
+    netting_end_value=RuleValue(
+        None,
+        CONFIRMED,
+        "Net metering (salderingsregeling) stops from 1 January 2027: "
+        "Rijksoverheid page 'Salderingsregeling stopt in 2027'. The date "
+        "itself is RuleSet.netting_ends; this entry holds its status and source.",
+        "https://www.rijksoverheid.nl/themas/klimaat-milieu-en-natuur/"
+        "energie-thuis/salderingsregeling",
+    ),
 )
 
 
@@ -132,6 +144,20 @@ def describe(rules: RuleSet = DUTCH_RULES) -> list[dict[str, object]]:
         add(y.year, "energy_tax_eur_kwh", y.energy_tax_eur_kwh)
         add(y.year, "tax_reduction_eur_year", y.tax_reduction_eur_year)
     add(None, "vat", rules.vat)
+    # The date lives in ``netting_ends``; ``netting_end_value`` carries only the
+    # status and source, so the row shows the date and a missing status maps to
+    # no value.
+    end = rules.netting_end_value
+    rows.append(
+        {
+            "year": None,
+            "name": "netting_end",
+            "value": rules.netting_ends.isoformat() if end.status != MISSING else None,
+            "status": end.status,
+            "source": end.source,
+            "source_url": end.source_url,
+        }
+    )
     return rows
 
 

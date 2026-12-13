@@ -226,7 +226,7 @@ def test_entities_exist_only_when_enabled() -> None:
     # always-on descriptor tuple and none of the reserve sensors.
     always = (
         SENSORS
-        + sensor_module.FORECAST_ERROR_TREND_SENSORS
+        + sensor_module._trend_descriptions({})
         + sensor_module.EXPECTATION_SENSORS
     )
     off_keys = {e.entity_description.key for e in off}
