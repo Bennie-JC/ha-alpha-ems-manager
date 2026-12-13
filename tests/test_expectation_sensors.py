@@ -738,3 +738,19 @@ def test_household_load_keeps_quarters_where_ev_exceeds_the_house_reading() -> N
     assert load.ev_kwh == pytest.approx(2.0)
     assert load.base_kwh == pytest.approx(3.0)
     assert load.sums_ok is True
+
+
+@pytest.mark.usefixtures("_pin_now")
+def test_base_load_sensors_stay_without_ev_when_tomorrow_has_an_ev_plan() -> None:
+    """The base sensors do not change when the EV track is non-zero (#1368)."""
+    start = datetime(2026, 6, 10, 0, 0, tzinfo=TZ)
+    kw = [0.0] * N
+    for i in range(96 + 32, 96 + 40):
+        kw[i] = 4.0
+    coordinator = _fallback_coordinator((start, tuple(kw)))
+    coordinator.tomorrow_forecast.source_days = 4
+    # The expected-house-load total does carry the 8 kWh of EV ...
+    assert sensor_module._tomorrow_value(coordinator) == pytest.approx(34.0)
+    # ... the base sensor stays the learned baseline only.
+    assert sensor_module._base_tomorrow_value(coordinator) == pytest.approx(26.0)
+    assert _value(coordinator, "expected_base_load_tomorrow") == pytest.approx(26.0)

@@ -3188,8 +3188,10 @@ def _base_today_value(coordinator: AlphaEmsCoordinator) -> float | None:
 
 def _base_tomorrow_value(coordinator: AlphaEmsCoordinator) -> float | None:
     """Baseline load forecast of tomorrow without EV, plan independent."""
-    fallback = _fallback_split(coordinator, 1)
-    return None if fallback is None else _round(fallback["total"])
+    forecast = coordinator.tomorrow_forecast
+    if forecast is None or not forecast.available:
+        return None
+    return _round(forecast.total_kwh)
 
 
 def _base_attributes(
