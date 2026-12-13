@@ -116,3 +116,27 @@ def clear_deprecation_issues(hass: Any, entry_id: str) -> None:
     """Delete every deprecation issue (entry unload)."""
     for key, _ in DEPRECATED_SENSORS:
         ir.async_delete_issue(hass, DOMAIN, f"{ISSUE_ID_PREFIX}{key}")
+    ir.async_delete_issue(hass, DOMAIN, TARIFF_RULES_ISSUE_ID)
+
+
+#: Repair issue raised while the statutory tariff rules are unconfirmed.
+TARIFF_RULES_ISSUE_ID = "tariff_rules_missing"
+
+
+def sync_tariff_rules_issue(hass: Any, missing: bool) -> None:
+    """Raise the missing-tariff-rules issue, or delete it once the rules hold.
+
+    Idempotent by issue id. Not fixable by a flow: the text points to the
+    economics option ``tariff_rules_from``.
+    """
+    if not missing:
+        ir.async_delete_issue(hass, DOMAIN, TARIFF_RULES_ISSUE_ID)
+        return
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        TARIFF_RULES_ISSUE_ID,
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key=TARIFF_RULES_ISSUE_ID,
+    )
