@@ -32,6 +32,7 @@ CORE_CARD_TYPES: frozenset[str] = frozenset(
         "gauge",
         "glance",
         "markdown",
+        "conditional",
     }
 )
 
@@ -49,6 +50,159 @@ _PROBLEM_KEY = "problem"
 #: Key of the system status sensor (#1095); resolved like every other key, so the
 #: view omits it on an installation whose registry does not hold it.
 _SYSTEM_STATUS_KEY = "system_status"
+
+#: Decision reason of a selector refusal on unconfirmed tariffs (the state of the
+#: decision reason sensor); the tests check it against the EMS reason keys (this
+#: package stays free of EMS imports).
+BLOCKED_UNCONFIRMED_TARIFFS = "blocked_unconfirmed_tariffs"
+
+#: Plan-series sensor attributes and quarter keys the upcoming-actions template
+#: reads; the tests check them against the sensor implementation.
+PLAN_QUARTERS_ATTR = "quarters"
+PLAN_STEP_MINUTES_ATTR = "step_minutes"
+#: Decision explanation sensor attributes read by the decision card.
+EXPLANATION_ATTRS = ("action", "alternative", "benefit_eur")
+#: Number of planned actions listed.
+UPCOMING_ACTIONS = 8
+
+_DECISION_TEMPLATE = """\
+{{ states('@E@') }}
+
+**@LABEL_ACTION@:** {{ state_attr('@E@', 'action') }}
+
+**@LABEL_ALT@:** {{ state_attr('@E@', 'alternative') }}
+
+{% set b = state_attr('@E@', 'benefit_eur') -%}
+{% if b is number %}**@LABEL_BENEFIT@:** {{ '%.2f' | format(b) }} EUR{% endif %}"""
+
+_ROW = "- {{ as_timestamp(r['start']) | timestamp_custom('%H:%M') }} @TEXT@"
+_UPCOMING_TEMPLATE = (
+    "{% set h = (state_attr('@E@', '@STEP@') | float(15)) / 60 %}\n"
+    "{% set ns = namespace(n=0) %}\n"
+    "{% for r in state_attr('@E@', '@QUARTERS@') | default([], true) %}\n"
+    "{% if ns.n < @MAX@ and as_timestamp(r['start']) "
+    ">= as_timestamp(now()) - h * 3600 %}\n"
+    "{% set kwh = (r['battery_kw'] | abs) * h %}\n"
+    "{% if r['action'] == 'charge' and r['import_kw'] > 0 %}"
+    "{% set ns.n = ns.n + 1 %}"
+    + _ROW.replace(
+        "@TEXT@",
+        "@GRID@, "
+        "{{ '%.2f' | format(kwh) }} kWh, {{ '%.3f' | format(r['import_price']) }} "
+        "EUR/kWh",
+    )
+    + "\n"
+    "{% elif r['action'] == 'charge' %}"
+    "{% set ns.n = ns.n + 1 %}"
+    + _ROW.replace(
+        "@TEXT@",
+        "@PV@, "
+        "{{ '%.2f' | format(kwh) }} kWh, {{ '%.3f' | format(r['import_price']) }} "
+        "EUR/kWh",
+    )
+    + "\n"
+    "{% elif r['action'] == 'discharge' %}"
+    "{% set ns.n = ns.n + 1 %}"
+    + _ROW.replace(
+        "@TEXT@",
+        "@DISCHARGE@, "
+        "{{ '%.2f' | format(kwh) }} kWh, {{ '%.3f' | format(r['export_price']) }} "
+        "EUR/kWh",
+    )
+    + "\n"
+    "{% elif r['action'] == 'export' %}"
+    "{% set ns.n = ns.n + 1 %}"
+    + _ROW.replace(
+        "@TEXT@",
+        "@EXPORT@, "
+        "{{ '%.2f' | format(kwh) }} kWh, {{ '%.3f' | format(r['export_price']) }} "
+        "EUR/kWh",
+    )
+    + "\n"
+    "{% endif %}\n{% endif %}\n{% endfor %}\n"
+    "{% if ns.n == 0 %}@NONE@{% endif %}"
+)
+
+
+def _fill(template: str, values: dict[str, str]) -> str:
+    for name, value in values.items():
+        template = template.replace(f"@{name}@", value)
+    return template
+
+
+def _plan_cards(
+    e: Callable[[str], str | None], t: TitleLookup, has_battery: bool
+) -> list[dict[str, Any] | None]:
+    """The cards of the plan view; each one only when its entity resolved."""
+    explanation = e(const.SENSOR_NG_DECISION_EXPLANATION)
+    plan = e(const.SENSOR_LP_PLAN_SERIES)
+    reason = e(const.SENSOR_NG_DECISION_REASON)
+    decision = None
+    if explanation is not None:
+        decision = {
+            "type": "markdown",
+            "title": t("card_plan_decision"),
+            "content": _fill(
+                _DECISION_TEMPLATE,
+                {
+                    "E": explanation,
+                    "LABEL_ACTION": t("plan_label_action"),
+                    "LABEL_ALT": t("plan_label_alternative"),
+                    "LABEL_BENEFIT": t("plan_label_benefit"),
+                },
+            ),
+        }
+    upcoming = None
+    if plan is not None:
+        upcoming = {
+            "type": "markdown",
+            "title": t("card_plan_upcoming"),
+            "content": _fill(
+                _UPCOMING_TEMPLATE,
+                {
+                    "E": plan,
+                    "STEP": PLAN_STEP_MINUTES_ATTR,
+                    "QUARTERS": PLAN_QUARTERS_ATTR,
+                    "MAX": str(UPCOMING_ACTIONS),
+                    "GRID": t("plan_action_charge_grid"),
+                    "PV": t("plan_action_charge_pv"),
+                    "DISCHARGE": t("plan_action_discharge"),
+                    "EXPORT": t("plan_action_export"),
+                    "NONE": t("plan_no_actions"),
+                },
+            ),
+        }
+    blocked = None
+    if reason is not None:
+        blocked = {
+            "type": "conditional",
+            "conditions": [
+                {
+                    "condition": "state",
+                    "entity": reason,
+                    "state": BLOCKED_UNCONFIRMED_TARIFFS,
+                }
+            ],
+            "card": {
+                "type": "markdown",
+                "title": t("card_plan_blocked"),
+                "content": t("plan_blocked_warning"),
+            },
+        }
+    prices = _entities(
+        [
+            found
+            for found in (
+                e(const.SENSOR_IMPORT_PRICE),
+                e(const.SENSOR_EXPORT_PRICE),
+                e(const.SENSOR_BATTERY_PLANNED_POWER) if has_battery else None,
+            )
+            if found is not None
+        ],
+        t("card_plan_prices"),
+    )
+    return [decision, upcoming, blocked, prices]
+
 
 #: Maps a sensor key to the registry entity id, or ``None`` when absent.
 Resolver = Callable[[str], str | None]
@@ -155,6 +309,16 @@ def build_dashboard(
         return [found for found in map(e, names) if found is not None]
 
     views: list[tuple[str, str, str, list[dict[str, Any] | None]]] = []
+
+    # Plan and decisions.
+    views.append(
+        (
+            "plan",
+            t("view_plan"),
+            "mdi:calendar-clock",
+            _plan_cards(e, t, profile.has_battery),
+        )
+    )
 
     # Energy flows.
     flows = [const.SENSOR_HOUSE_LOAD_POWER, const.SENSOR_GRID_POWER]
