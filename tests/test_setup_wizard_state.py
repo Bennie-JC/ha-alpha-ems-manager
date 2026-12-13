@@ -73,9 +73,9 @@ def test_stub_is_synthetic_and_has_the_agreed_fields() -> None:
 
 
 def test_profile_item_validates_input() -> None:
-    with pytest.raises(ValueError, match="unknown profile category|between 0 and 1"):
+    with pytest.raises(ValueError, match=r"unknown profile category|between 0 and 1"):
         ProfileItem("nope", "k", 1.0, 0.5, "x")
-    with pytest.raises(ValueError, match="unknown profile category|between 0 and 1"):
+    with pytest.raises(ValueError, match=r"unknown profile category|between 0 and 1"):
         ProfileItem("grid", "k", 1.0, 1.5, "x")
 
 
