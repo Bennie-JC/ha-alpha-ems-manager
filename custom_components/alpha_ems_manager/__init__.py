@@ -61,6 +61,7 @@ from .ems_runtime import (
     remove_retired_sensor_entries,
     sync_deprecation_issues,
 )
+from .ems_runtime.health_notices import clear_health_issues
 from .ems_store import (
     AircoWriteStore,
     BoilerWriteStore,
@@ -376,6 +377,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
         # could otherwise fire after teardown and run against a dead entry.
         await coordinator.async_shutdown()
         clear_owner_issues(hass, entry.entry_id)
+        clear_health_issues(hass, entry.entry_id)
         clear_deprecation_issues(hass, entry.entry_id)
         # Flush before the entry goes away so a reload resumes from the last
         # finalised interval rather than from the last debounced write.

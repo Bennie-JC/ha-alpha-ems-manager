@@ -955,6 +955,66 @@
     "registry_update_available": {
       "title": "Supplier registry update available",
       "description": "A validated update of the supplier registry (version {version}) was downloaded and stored. Nothing is applied yet. Open the integration options, go to the economics page and confirm the supplier terms."
+    },
+    "health_sensor_missing": {
+      "title": "A sensor is missing",
+      "description": "The sensor for {role} does not exist. Open Alpha EMS Manager, choose Configure and select an existing sensor for it."
+    },
+    "health_sensor_unavailable": {
+      "title": "A sensor is unavailable",
+      "description": "The sensor for {role} reports no value. Check the device or integration behind it in Settings > Devices & services, then reload it."
+    },
+    "health_sensor_stale": {
+      "title": "A sensor has stopped updating",
+      "description": "The sensor for {role} has not updated for more than 15 minutes. Check that the device is online and its integration is running, then reload that integration."
+    },
+    "health_unit_wrong": {
+      "title": "A sensor uses the wrong unit",
+      "description": "The sensor for {role} reports in the unit {unit}, which the EMS cannot use. Open Alpha EMS Manager, choose Configure and select a sensor in W, kW, Wh or kWh as required, or fix the unit in the source integration."
+    },
+    "health_sign_swapped": {
+      "title": "A sensor has its sign swapped",
+      "description": "The sensor for {role} appears to count in the opposite direction. Open Alpha EMS Manager, choose Configure and change the power sign convention setting for this sensor."
+    },
+    "health_balance_invalid": {
+      "title": "The energy balance cannot be checked",
+      "description": "The energy flows do not form a usable balance. Open Alpha EMS Manager, choose Configure and check that every energy sensor is a different meter."
+    },
+    "health_balance_open": {
+      "title": "The energy flows do not add up",
+      "description": "The measured flows exceed the household total by {residual_kwh} kWh in a quarter hour, so one flow is probably counted twice. Open Alpha EMS Manager, choose Configure and make sure no meter is selected for two roles."
+    },
+    "health_writer_conflict": {
+      "title": "Another automation controls the same device",
+      "description": "The automation or script that writes to {entity} conflicts with the EMS. Open Settings > Automations & scenes and turn off or remove whatever controls that entity."
+    },
+    "health_catalogue_unusable": {
+      "title": "The tariff catalogue cannot be used",
+      "description": "The tariff catalogue could not be read, so it is not used. Open Alpha EMS Manager, choose Configure and, on the Economy page, remove the custom tariff file or replace it with a valid one."
+    },
+    "health_terms_unconfirmed": {
+      "title": "Supplier terms are not confirmed",
+      "description": "These supplier terms are not confirmed yet: {terms}. Open Alpha EMS Manager, choose Configure, go to the Economy page and confirm or correct them."
+    },
+    "health_solve_stale": {
+      "title": "The planner has not run recently",
+      "description": "The EMS has not produced a plan for more than 30 minutes. Check that the price and sensor data are available, then reload Alpha EMS Manager."
+    },
+    "health_solve_slow": {
+      "title": "The planner is slow",
+      "description": "The last plan took {duration_s} seconds to calculate. Restart Home Assistant, and if it stays slow, reduce the other load on the system."
+    },
+    "health_solve_fallback": {
+      "title": "The planner used a simpler plan",
+      "description": "The planner could not find a full plan and used a simpler one. Check that the price and sensor data are complete, then reload Alpha EMS Manager."
+    },
+    "health_safety_missing": {
+      "title": "A safety provision is missing",
+      "description": "A safety setting required for automatic control is not set up. Open Alpha EMS Manager, choose Configure and complete the safety page."
+    },
+    "health_check_failed": {
+      "title": "A health check could not run",
+      "description": "One of the health checks could not run. Reload Alpha EMS Manager from Settings > Devices & services; if it returns, update the integration."
     }
   },
   "services": {
