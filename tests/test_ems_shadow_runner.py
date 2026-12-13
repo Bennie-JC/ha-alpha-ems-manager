@@ -19,6 +19,10 @@ from custom_components.alpha_ems_manager.coordinator import (
     SourceConfig,
 )
 from custom_components.alpha_ems_manager.ems.planner.loop import PlannerLoop
+from custom_components.alpha_ems_manager.ems.tariffs.from_options import (
+    options_from_config,
+    prices_for_quarters,
+)
 from custom_components.alpha_ems_manager.forecast import DayForecast
 from custom_components.alpha_ems_manager.price_forecast import (
     PriceForecast,
@@ -245,9 +249,14 @@ def test_real_refresh_view_builds_inputs_and_calls_the_solver():
     problem = seen[0]
     assert problem.steps >= 96
     assert problem.soc0_kwh == 5.0
-    # The finished prices of the refresh are used as they are.
-    assert problem.import_price[0] == 0.3 + 0.001 * (40 % 10)
-    assert problem.export_price[0] == 0.05
+    # With the default (automatic) tariff rules the prices are rebuilt from the
+    # market price, not taken from the finished ones (#1197).
+    first = interval_start_utc(TODAY, 40, TZ)
+    imports, exports = prices_for_quarters(
+        [0.1], [first], options_from_config(SimpleNamespace(**CONFIG_FIELDS)), TZ
+    )
+    assert problem.import_price[0] == imports[0]
+    assert problem.export_price[0] == exports[0]
     assert coord.ems_shadow.timings.summary()["count"] == 1
 
 
