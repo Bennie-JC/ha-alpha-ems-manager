@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 from pathlib import Path
+
+from tests.entity_ids import ALL_ENTITY_IDS, OUTAGE_ENTITY_IDS
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "export_dashboard.py"
@@ -37,4 +40,18 @@ def test_check_mode_reports_a_stale_file(tmp_path):
 def test_export_has_no_retired_or_unknown_sensor():
     text = _load_script().render()
     assert "actual_load_so_far" not in text
-    assert "system_status" not in text
+    # The system status sensor exists (sensor.py, #1095); only the entity id the
+    # integration really registers may appear, never a guessed one.
+    assert "sensor.alpha_ems_manager_system_status" not in text
+    assert "sensor.alpha_ems_system_status" in text
+
+
+def test_export_only_references_registered_entities():
+    text = _load_script().render()
+    referenced = set(re.findall(r"(?:binary_)?sensor\.alpha_ems_\w+", text))
+    known = (
+        set(ALL_ENTITY_IDS)
+        | set(OUTAGE_ENTITY_IDS)
+        | {"binary_sensor.alpha_ems_problem"}
+    )
+    assert referenced - known == set()
