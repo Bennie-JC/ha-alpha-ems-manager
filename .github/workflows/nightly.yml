@@ -2,7 +2,8 @@ name: Nightly
 
 on:
   schedule:
-    - cron: "17 2 * * *"
+    # Repo-specific spread slot, so projects do not all start at the same time.
+    - cron: "29 4 * * *"
   workflow_dispatch:
 
 permissions:
@@ -33,7 +34,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
-        run: python scripts/ci_skip.py nightly
+        run: python scripts/ci_skip.py nightly --max-age-days 7
 
   full-suite:
     name: Nightly full suite

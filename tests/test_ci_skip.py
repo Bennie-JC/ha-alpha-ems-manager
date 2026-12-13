@@ -4,6 +4,7 @@ import importlib.util
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -142,13 +143,16 @@ def test_cli_non_push_event_runs(tmp_path):
     assert _push(api, tmp_path, event="schedule") == "already_passed=false"
 
 
-def _nightly(api, tmp_path):
+def _nightly(api, tmp_path, *args):
     import os
 
     out = tmp_path / "nout"
+    out.unlink(missing_ok=True)
     os.environ["GITHUB_OUTPUT"] = str(out)
     try:
-        ci_skip.main(["nightly"], api=api, env={"REPO": "o/r", "SHA": "cur"}, now=NOW)
+        ci_skip.main(
+            ["nightly", *args], api=api, env={"REPO": "o/r", "SHA": "cur"}, now=NOW
+        )
     finally:
         del os.environ["GITHUB_OUTPUT"]
     return out.read_text().strip()
@@ -197,6 +201,29 @@ def test_nightly_api_error_runs(tmp_path):
     assert _nightly(FakeApi({}, {}, {}, fail=True), tmp_path) == "run=true"
 
 
+def test_nightly_max_age_days_option_is_used(tmp_path):
+    old = _run(5, "old", updated="2026-12-09T03:00:00Z")  # 4 days old
+    api = FakeApi({("nightly.yml", "success"): [old]}, {5: REAL}, {}, ahead=0)
+    assert _nightly(api, tmp_path, "--max-age-days", "3") == "run=true"
+    assert _nightly(api, tmp_path, "--max-age-days", "7") == "run=false"
+    fresh = _run(5, "old", updated="2026-12-11T03:00:00Z")  # 2 days old
+    api = FakeApi({("nightly.yml", "success"): [fresh]}, {5: REAL}, {}, ahead=0)
+    assert _nightly(api, tmp_path, "--max-age-days", "3") == "run=false"
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "abc", "1.5"])
+def test_nightly_max_age_days_rejects_invalid(value):
+    with pytest.raises(SystemExit) as exc:
+        ci_skip.main(["nightly", "--max-age-days", value], env={"REPO": "o/r"})
+    assert exc.value.code == 2
+
+
+def test_decide_nightly_custom_max_age():
+    last = {"completed_at": NOW - timedelta(days=4)}
+    assert ci_skip.decide_nightly("h", 0, last, NOW, timedelta(days=3)) is True
+    assert ci_skip.decide_nightly("h", 0, last, NOW) is False
+
+
 def _wf(name):
     return yaml.safe_load((ROOT / ".github" / "workflows" / name).read_text("utf-8"))
 
@@ -216,6 +243,9 @@ def test_nightly_workflow_shape():
     }
     on = wf.get("on", wf.get(True))
     assert "schedule" in on and "workflow_dispatch" in on
+    assert on["schedule"] == [{"cron": "29 4 * * *"}]
+    gate = wf["jobs"]["nightly-gate"]["steps"][-1]
+    assert gate["run"] == "python scripts/ci_skip.py nightly --max-age-days 7"
     assert set(wf["jobs"]) == {"nightly-gate", "full-suite"}
     full = wf["jobs"]["full-suite"]
     assert full["name"] == "Nightly full suite"
