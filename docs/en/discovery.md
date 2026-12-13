@@ -95,6 +95,20 @@ samples as lists of `(timestamp, value)` (a `datetime` or epoch seconds).
   safety-critical with source `history`, so anything below `certain` needs
   confirmation (`confirmations_needed()`).
 
+## Redacted export (diagnostics)
+
+`redacted_profile(profile)` in `ems/discovery/export.py` returns a dict that is
+safe to post in a public issue. It is built from allow-listed keys only: per
+field the confidence, the source kind, `needs_confirmation`, `safety_critical`
+and `has_value`, plus category `counts`, the `sections` and the
+`pending_confirmations`. Entity ids, device names, serials, firmware strings
+and every discovered value are dropped. Identifiers (`ref`, `*_entity` values,
+source refs) become `entity_1`, `entity_2`, ... in the order of the
+deterministic `to_dict()` traversal, so the same profile gives identical
+output. The diagnostics download carries it as `installation_profile`, which
+is `null` until `AlphaEmsCoordinator.installation_profile` is set and in the
+not-loaded path.
+
 ## Classifiers (grid meter, house load, PV, PV forecast)
 
 `ems/discovery/classify/` holds pure classifiers. `run_classifiers(snapshot)`
