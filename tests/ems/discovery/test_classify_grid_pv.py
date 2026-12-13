@@ -301,3 +301,54 @@ def test_two_grid_devices_tie_is_uncertain():
 def test_module_source_has_no_denied_tokens():
     source = Path(module.__file__).read_text(encoding="utf-8")
     assert find_denied(source) == []
+
+
+def _power(b, eid, dev, key=None):
+    b.entity(
+        eid,
+        device_id=dev,
+        category=None,
+        device_class="power",
+        unit="W",
+        state_class="measurement",
+        translation_key=key,
+    )
+
+
+def _inverter_with_grid(b):
+    dev = b.device("hyb", "Hybrid inverter")
+    _power(b, "sensor.hyb_grid_power", dev, "grid_power")
+    _power(b, "sensor.hyb_pv1_power", dev)
+    return dev
+
+
+def test_dedicated_meter_beats_inverter_grid_power():
+    # Inverter first in sort order and equally "named": meter must still win.
+    b = Builder()
+    _inverter_with_grid(b)
+    meter = b.device("p1", "P1 smart meter")
+    _power(b, "sensor.p1_power", meter, "grid_power")
+    grid = run_classifiers(b.build("both").snapshot).grid_meter
+    assert grid.power_entity.value == "sensor.p1_power"
+    assert grid.power_entity.confidence is Confidence.LIKELY
+    assert not grid.power_entity.needs_confirmation
+
+
+def test_inverter_only_grid_unchanged():
+    b = Builder()
+    _inverter_with_grid(b)
+    profile = run_classifiers(b.build("inv").snapshot)
+    assert profile.grid_meter.power_entity.value == "sensor.hyb_grid_power"
+
+
+def test_hybrid_inverter_pv_string_is_pv_even_when_grid_device():
+    b = Builder()
+    dev = _inverter_with_grid(b)
+    profile = run_classifiers(b.build("inv").snapshot)
+    assert [p.ref for p in profile.pv] == [dev]
+    assert profile.pv[0].power_entity.value == "sensor.hyb_pv1_power"
+
+
+def test_non_inverter_grid_device_is_not_pv():
+    profile = _profile("grid_only")
+    assert profile.pv == ()

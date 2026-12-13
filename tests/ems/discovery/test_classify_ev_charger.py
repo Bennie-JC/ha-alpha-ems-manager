@@ -146,3 +146,28 @@ def test_house_battery_without_vehicle_tokens_is_not_a_vehicle():
         device_class="battery", unit="%", state="80",
     )  # fmt: skip
     assert classify_ev_charger(b.build("x").snapshot)["evs"] == ()
+
+
+def _dutch_charger(name: str):
+    b = Builder()
+    dev = b.device("lp", name)
+    b.entity(
+        "sensor.lp_power",
+        device_id=dev,
+        category=None,
+        device_class="power",
+        unit="W",
+        state_class="measurement",
+    )
+    return run_classifiers(b.build("dutch").snapshot)
+
+
+def test_dutch_charger_names_classify_as_charger():
+    for name in ("Thuis laadpaal", "Laadstation oprit", "Laadpunt garage"):
+        profile = _dutch_charger(name)
+        assert len(profile.chargers) == 1, name
+        assert profile.chargers[0].power_entity.value == "sensor.lp_power"
+
+
+def test_unrelated_dutch_name_is_not_a_charger():
+    assert _dutch_charger("Woonkamer lamp").chargers == ()

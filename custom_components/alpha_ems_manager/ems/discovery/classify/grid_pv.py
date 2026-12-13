@@ -28,11 +28,18 @@ _PV = frozenset({"pv", "solar", "photovoltaic", "panel", "panels"})
 _FORECAST = frozenset({"forecast", "estimate", "estimated", "predicted", "prediction"})
 _LOAD = frozenset({"house", "home", "household", "load", "consumption"})
 _INVERTER = frozenset({"inverter"})
+# A dedicated grid meter (P1 / smart meter) beats grid power read from an inverter.
+_METER = frozenset({"meter", "p1", "dsmr", "smartmeter", "slimme", "kwhmeter"})
+# PV string tokens of hybrid inverters, e.g. "pv1" or "mppt2".
+_PV_STRING = re.compile(r"^(pv|mppt)\d+$")
 # Tokens of power sensors that belong to some other asset or are net values.
 _OTHER_ASSET = frozenset(
     {
         "battery",
         "charger",
+        "laadpaal",
+        "laadstation",
+        "laadpunt",
         "ev",
         "boiler",
         "heater",
@@ -56,6 +63,10 @@ def _tokens(*texts: str | None) -> frozenset[str]:
         if text:
             out.update(t for t in re.split(r"[^a-z0-9]+", text.lower()) if t)
     return frozenset(out)
+
+
+def _is_pv_token_set(toks: frozenset[str]) -> bool:
+    return bool(toks & _PV) or any(_PV_STRING.match(t) for t in toks)
 
 
 def _entity_tokens(e: EntitySnap) -> frozenset[str]:
@@ -143,7 +154,9 @@ def _grid(view: _View) -> tuple[GridMeterInfo | None, str | None]:
             if not (named or paired):
                 continue
             conf = Confidence.LIKELY if (named or paired) else Confidence.UNCERTAIN
-            score = 2 * named + paired
+            dev_toks = view.device_tokens(device_id)
+            meter = bool(dev_toks & _METER) and not dev_toks & _INVERTER
+            score = 2 * named + paired + 4 * meter
             if best is None or score > best[0]:
                 best, tied = (score, e, conf), False
             elif score == best[0] and e.device_id != best[1].device_id:
@@ -180,7 +193,7 @@ def _pv(view: _View, skip_devices: set[str]) -> tuple[PvInfo, ...]:
             e
             for e in ents
             if (_is_power(e) or _is_energy(e))
-            and (_entity_tokens(e) & _PV)
+            and _is_pv_token_set(_entity_tokens(e))
             and not view.is_forecast(e)
         ]
         power = [e for e in pv_ents if _is_power(e)]
@@ -266,7 +279,9 @@ def classify_grid_pv(snapshot: RegistrySnapshot) -> dict[str, Any]:
     view = _View(snapshot)
     grid, grid_device = _grid(view)
     skip = {grid_device} if grid_device else set()
-    pv = _pv(view, skip)
+    # A hybrid inverter that also reports grid power still carries PV.
+    pv_skip = skip - {d for d in skip if view.device_tokens(d) & _INVERTER}
+    pv = _pv(view, pv_skip)
     pv_devices = {p.ref for p in pv}
     grid_entity = grid.power_entity.value if grid and grid.power_entity else None
     return {
