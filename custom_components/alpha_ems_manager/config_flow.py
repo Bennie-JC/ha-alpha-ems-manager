@@ -245,6 +245,17 @@ from .const import (
     PRICE_SOURCES,
     STEERING_OPTIONS,
 )
+from .ems.ev.const import (
+    CONF_EV_CHARGE_SWITCH_ENTITY,
+    CONF_EV_CURRENT_NUMBER_ENTITY,
+    CONF_EV_ENERGY_ADDED_ENTITY,
+    CONF_EV_LABEL,
+    CONF_EV_MODE_SELECT_ENTITY,
+    CONF_EV_POWER_NUMBER_ENTITY,
+    CONF_EV_SOC_ENTITY,
+    CONF_EV_STATE_ENTITY,
+)
+from .ems.ev.detect import suggest_ev_entities
 from .ems.outage.const import (
     CONF_OUTAGE_AREAS,
     CONF_OUTAGE_BALANCE_PROFILE,
@@ -696,14 +707,32 @@ _INVESTMENT_SELECTOR = _number_selector(
 )
 
 
+def _ev_entity_field(
+    key: str,
+    current: Callable[[str, Any], Any],
+    suggestions: dict[str, str],
+    *domains: str,
+) -> tuple[vol.Optional, selector.EntitySelector]:
+    """Return one optional EV entity field; a detected entity is only a default."""
+    return (
+        vol.Optional(
+            key,
+            description={"suggested_value": current(key, None) or suggestions.get(key)},
+        ),
+        selector.EntitySelector(selector.EntitySelectorConfig(domain=list(domains))),
+    )
+
+
 def _ev_schema(
     current: Callable[[str, Any], Any],
+    suggestions: dict[str, str] | None = None,
 ) -> vol.Schema:
     """Return the EV-planning schema.
 
     Everything has a default and planning is off, so opening and saving the page
     never starts anything by accident. The charger entity is optional.
     """
+    hints = suggestions or {}
     return vol.Schema(
         {
             vol.Required(
@@ -712,7 +741,10 @@ def _ev_schema(
             ): selector.BooleanSelector(),
             vol.Optional(
                 CONF_EV_CHARGER_ENTITY,
-                description={"suggested_value": current(CONF_EV_CHARGER_ENTITY, None)},
+                description={
+                    "suggested_value": current(CONF_EV_CHARGER_ENTITY, None)
+                    or hints.get(CONF_EV_CHARGER_ENTITY)
+                },
             ): selector.EntitySelector(),
             vol.Required(
                 CONF_EV_DEPARTURE_TIME,
@@ -749,6 +781,36 @@ def _ev_schema(
                 default=current(CONF_EV_MAX_CURRENT_A, DEFAULT_EV_MAX_CURRENT_A),
             ): _number_selector(
                 minimum=6.0, maximum=MAX_EV_CURRENT_A, step=1, unit="A"
+            ),
+            **dict(
+                [
+                    _ev_entity_field(CONF_EV_SOC_ENTITY, current, hints, "sensor"),
+                    _ev_entity_field(CONF_EV_STATE_ENTITY, current, hints, "sensor"),
+                    _ev_entity_field(
+                        CONF_EV_ENERGY_ADDED_ENTITY, current, hints, "sensor"
+                    ),
+                    (
+                        vol.Optional(
+                            CONF_EV_LABEL,
+                            description={
+                                "suggested_value": current(CONF_EV_LABEL, None)
+                            },
+                        ),
+                        selector.TextSelector(),
+                    ),
+                    _ev_entity_field(
+                        CONF_EV_CHARGE_SWITCH_ENTITY, current, hints, "switch"
+                    ),
+                    _ev_entity_field(
+                        CONF_EV_CURRENT_NUMBER_ENTITY, current, hints, "number"
+                    ),
+                    _ev_entity_field(
+                        CONF_EV_POWER_NUMBER_ENTITY, current, hints, "number"
+                    ),
+                    _ev_entity_field(
+                        CONF_EV_MODE_SELECT_ENTITY, current, hints, "select"
+                    ),
+                ]
             ),
             vol.Required(
                 CONF_BOILER_CONTROL_ENABLED,
@@ -2138,7 +2200,8 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         return self.async_show_form(
             step_id="ev",
             data_schema=self.add_suggested_values_to_schema(
-                _ev_schema(current), user_input
+                _ev_schema(current, suggest_ev_entities(self.hass.states.async_all())),
+                user_input,
             ),
             errors=errors,
         )
