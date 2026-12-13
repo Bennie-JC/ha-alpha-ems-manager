@@ -612,9 +612,8 @@
       },
       "supplier": {
         "title": "Supplier and prices",
-        "description": "Your supplier and contract, tariff details and price sources.",
+        "description": "Your supplier and contract, tariff details and price sources.\n\nStatutory tariff rules: the 2027 rules apply from {rules_from} (source: {rules_source}). Not confirmed: {rules_unconfirmed}. The rules date is selected automatically; you do not enter it.",
         "data": {
-          "tariff_rules_from": "Tariff rules from (date)",
           "energy_tax_eur_kwh": "Energy tax (EUR/kWh)",
           "export_tax_refund_eur_kwh": "Export tax refund (EUR/kWh)",
           "export_floor_eur_kwh": "Export price floor (EUR/kWh)",
@@ -631,7 +630,6 @@
           "price_retention_days": "Keep price history (days)"
         },
         "data_description": {
-          "tariff_rules_from": "Date (YYYY-MM-DD) from which the 2027 tariff rules apply; before it, netting is used. Leave empty for automatic: the statutory rules are selected by date.",
           "energy_tax_eur_kwh": "Energy tax per kWh, excl. VAT. Zero by default.",
           "export_tax_refund_eur_kwh": "Flat refund per exported kWh, applied on or after the date above. Zero by default.",
           "export_floor_eur_kwh": "Optional. The lowest export price you expect to receive, after the feed-in fee. Leave empty for no floor. Only used when a date is set above.",

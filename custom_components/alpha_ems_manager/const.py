@@ -751,7 +751,8 @@ MAX_EV_REQUIRED_ENERGY_KWH: Final = 200.0
 MAX_EV_POWER_W: Final = 22000.0
 
 #: Tariff options (economics page). ``tariff_rules_from`` is an ISO date; empty
-#: means automatic (the statutory netting end), a date is an override. Prices
+#: means automatic (the statutory netting end), a date is an override. It is no
+#: form field any more: an older stored date is kept and shown read-only. Prices
 #: in EUR/kWh, excl. VAT; the refund is a flat amount per
 #: exported kWh. Not stored until the user saves the page, so existing entries
 #: load unchanged and the entry version is not bumped.
