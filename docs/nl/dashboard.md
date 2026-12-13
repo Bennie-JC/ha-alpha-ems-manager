@@ -101,10 +101,18 @@ apparatuur die je hebt ingesteld en wordt niet overschreven als je het zelf aanp
 
 [`docs/dashboards/alpha-ems.yaml`](../dashboards/alpha-ems.yaml) is een **handmatige export**
 van dat dashboard voor een installatie met alle apparatuur (PV, batterij, EV,
-verwarmen/koelen, boiler, uitvalbeheer). Gebruik het als je `auto_dashboard` uitzet. Plak
-het in een dashboard in de ruwe configuratiemodus. Het gebruikt de standaard entiteit-id's
-van de integratie (`sensor.alpha_ems_...`); heb je entiteiten hernoemd, vervang dan de
-id's, en haal de kaarten weg voor apparatuur die je niet hebt.
+verwarmen/koelen, boiler, uitvalbeheer). De aanbevolen route is het automatische dashboard (`auto_dashboard`):
+dat zoekt entiteiten op via het entiteitenregister en heeft dus geen last van de
+apparaatnaam of vertaalde entiteit-id's. Gebruik de handmatige export alleen als je
+`auto_dashboard` uitzet. Plak het in een dashboard in de ruwe configuratiemodus.
+
+De export gebruikt vast het voorvoegsel `sensor.alpha_ems_`, maar het echte voorvoegsel volgt
+de apparaatnaam: een apparaat met de naam "Alpha EMS Manager" geeft `sensor.alpha_ems_manager_*`.
+Oudere sensoren kunnen ook vertaalde object-id's hebben (bijvoorbeeld in het Nederlands).
+Tonen kaarten "entiteit niet gevonden", zoek dan je echte id's via Instellingen > Apparaten en
+diensten > Alpha EMS > entiteiten, of via Ontwikkelaarstools > Statussen gefilterd op de
+apparaatnaam, en vervang daarna het voorvoegsel in de YAML. Haal de kaarten weg voor
+apparatuur die je niet hebt.
 
 Het bestand wordt gegenereerd: pas het niet met de hand aan. Draai
 `python scripts/export_dashboard.py` om het opnieuw te schrijven nadat de generator is

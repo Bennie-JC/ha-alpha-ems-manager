@@ -55,3 +55,16 @@ def test_export_only_references_registered_entities():
         | {"binary_sensor.alpha_ems_problem"}
     )
     assert referenced - known == set()
+
+
+def test_header_and_docs_explain_the_device_name_prefix():
+    header = "".join(
+        line for line in COMMITTED.read_text(encoding="utf-8").splitlines(True)[:12]
+    )
+    assert "device name" in header
+    assert "auto_dashboard" in header
+    assert "Developer tools" in header
+    for lang in ("en", "nl"):
+        text = (ROOT / "docs" / lang / "dashboard.md").read_text(encoding="utf-8")
+        assert "sensor.alpha_ems_manager_*" in text, lang
+        assert "auto_dashboard" in text, lang

@@ -99,10 +99,17 @@ you have set up, and it is not overwritten if you edit it yourself.
 
 [`docs/dashboards/alpha-ems.yaml`](../dashboards/alpha-ems.yaml) is a **manual export** of
 that dashboard for an installation with all equipment (PV, battery, EV, heating/cooling,
-boiler, outage management). Use it if you switch `auto_dashboard` off. Paste it into a
-dashboard in raw configuration mode. It uses the default entity ids of the integration
-(`sensor.alpha_ems_...`); if you renamed entities, replace the ids, and remove the cards
-for equipment you do not have.
+boiler, outage management). The recommended route is the automatic dashboard
+(`auto_dashboard`): it resolves entities through the entity registry, so it is not affected
+by the device name or by translated entity ids. Use the manual export only if you switch
+`auto_dashboard` off. Paste it into a dashboard in raw configuration mode.
+
+The export hardcodes the prefix `sensor.alpha_ems_`, but the real prefix follows the device
+name: a device named "Alpha EMS Manager" gives `sensor.alpha_ems_manager_*`. Older sensors
+can also have translated object ids (for example in Dutch). If cards show "entity not found",
+find your real ids under Settings > Devices & services > Alpha EMS > entities, or in
+Developer tools > States filtered on the device name, then search and replace the prefix in
+the YAML. Remove the cards for equipment you do not have.
 
 The file is generated: do not edit it by hand. Run `python scripts/export_dashboard.py` to
 rewrite it after the generator changes; a test checks that the committed file equals the
