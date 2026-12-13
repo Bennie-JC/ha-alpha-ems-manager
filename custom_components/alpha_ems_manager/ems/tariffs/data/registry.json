@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "data_version": 7,
+  "data_version": 8,
   "generated_at": "2026-12-14T00:00:00+00:00",
   "profiles": [
     {
@@ -84,7 +84,27 @@
           "incl_vat": false,
           "condition": null,
           "confirmed": true,
-          "note": "Confirmed lower bound, not an exact value. Source quote: 'minimaal 50 procent van het kale leveringstarief'. Retrieved 2026-12-12. purchase_markup, feed_in_fee_per_kwh and feed_in_bonus are unconfirmed for 2027 and left out."
+          "note": "Confirmed lower bound, not an exact value. Source quote: 'minimaal 50 procent van het kale leveringstarief'. Retrieved 2026-12-12. The purchase_markup and fixed_monthly are listed below as missing: Frank has not published them for 2027."
+        },
+        {
+          "kind": "purchase_markup",
+          "value": null,
+          "unit": "eur_per_kwh",
+          "incl_vat": false,
+          "condition": null,
+          "confirmed": false,
+          "status": "missing",
+          "note": "Frank has not published a purchase mark-up for 2027 (checked 2026-12-12). Never read as 0; trading stays blocked until it is published and confirmed."
+        },
+        {
+          "kind": "fixed_monthly",
+          "value": null,
+          "unit": "eur",
+          "incl_vat": false,
+          "condition": null,
+          "confirmed": false,
+          "status": "missing",
+          "note": "Frank has not published a fixed monthly fee for 2027 (checked 2026-12-12). Never read as 0; trading stays blocked until it is published and confirmed."
         }
       ]
     },

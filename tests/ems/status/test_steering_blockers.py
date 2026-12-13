@@ -210,3 +210,24 @@ def test_module_is_pure_and_has_no_owned_comparison():
             assert not (node.module or "").startswith("homeassistant")
         if isinstance(node, ast.Compare):
             assert "owned" not in ast.unparse(node)
+
+
+def test_bundled_frank_2027_quarter_blocks_trading(released):
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.ems.tariffs import (
+        TariffOptions,
+        assess_tariffs,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.registry import (
+        load_bundled,
+        profile_at,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import Resolution
+
+    day = date(2027, 3, 1)
+    profile = profile_at(load_bundled(), "frank-energie", "dynamic", day)
+    opts = TariffOptions(rules_from=date(2027, 1, 1), energy_tax_eur_kwh=0.12)
+    assessment = assess_tariffs(opts, Resolution(profile, False, ()), day)
+    got = codes(replace(OPEN, blocked_unconfirmed_tariffs=not assessment.confirmed))
+    assert got[0] == "battery.tariffs_unconfirmed"
