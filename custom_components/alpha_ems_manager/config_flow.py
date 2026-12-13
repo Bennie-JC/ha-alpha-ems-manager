@@ -1294,8 +1294,8 @@ def _validate_tariff(user_input: dict[str, Any]) -> dict[str, str]:
     except ValueError:
         return {"base": "invalid_tax_table"}
     try:
-        # A probe date makes the parser validate the numbers even when the
-        # feature is off (empty date), so a bad tax is never stored.
+        # A probe date makes the parser validate the numbers even when the date is
+        # automatic (empty date), so a bad tax is never stored.
         options_from_mapping(
             {**user_input, CONF_TARIFF_RULES_FROM: raw_date or "2000-01-01"}
         )

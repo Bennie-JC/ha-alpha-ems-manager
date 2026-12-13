@@ -344,15 +344,51 @@ def _tariff_cfg(rules_from: str):
 
 def test_missing_rules_warning_is_throttled_per_day(caplog, monkeypatch):
     monkeypatch.setattr(ems_runner, "_tariff_warned_on", None)
-    day1 = datetime(2026, 12, 15, 10, 0, tzinfo=TZ)
+    day1 = datetime(2027, 1, 15, 10, 0, tzinfo=TZ)
     with caplog.at_level("WARNING", logger=ems_runner.__name__):
         ems_runner._warn_tariff_rules_missing(_tariff_cfg(""), day1, TZ)
         ems_runner._warn_tariff_rules_missing(_tariff_cfg(""), day1, TZ)
         assert len(caplog.records) == 1
+        text = caplog.records[0].getMessage()
+        assert "No confirmed statutory tariff rule" in text
+        assert "set 'tariff_rules_from'" not in text
         ems_runner._warn_tariff_rules_missing(
             _tariff_cfg(""), day1 + timedelta(days=1), TZ
         )
     assert len(caplog.records) == 2
+
+
+def test_no_warning_when_the_table_is_confirmed(caplog, monkeypatch):
+    monkeypatch.setattr(ems_runner, "_tariff_warned_on", None)
+    with caplog.at_level("WARNING", logger=ems_runner.__name__):
+        # 2026 is confirmed in the statutory table.
+        ems_runner._warn_tariff_rules_missing(
+            _tariff_cfg(""), datetime(2026, 12, 15, tzinfo=TZ), TZ
+        )
+    assert not caplog.records
+
+
+def test_tariff_options_empty_date_applies_the_supplier_profile(monkeypatch):
+    from custom_components.alpha_ems_manager.ems_runtime import registry_notice
+
+    terms = SimpleNamespace(
+        purchase_margin=0.011,
+        feed_in_compensation=0.002,
+        feed_in_fee_per_kwh=0.003,
+        feed_in_fee_fixed_month_eur=1.5,
+    )
+    monkeypatch.setattr(
+        registry_notice,
+        "resolve_supplier",
+        lambda cfg: SimpleNamespace(profile=object()),
+    )
+    monkeypatch.setattr(registry_notice, "profile_terms_excl_vat", lambda p: terms)
+    cfg = SimpleNamespace(tariff_rules_from="", supplier_id="acme")
+    opts = ems_runner._tariff_options(cfg)
+    assert opts.automatic_rules is True
+    assert opts.purchase_margin_eur_kwh == 0.011
+    assert opts.export_adjustment_eur_kwh == 0.002
+    assert opts.feed_in_fee_profile_eur_kwh == 0.003
 
 
 def test_no_warning_when_rules_from_is_set(caplog, monkeypatch):
