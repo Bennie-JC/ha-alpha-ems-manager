@@ -5,6 +5,23 @@ from __future__ import annotations
 #: Four from Phase 1, two from Phase 2, three from Phase 3, one from Phase 4,
 #: one from Phase 7, one from Phase 8, plus the Phase-4 select. Named
 #: individually so a new entity cannot slip in behind a changed count.
+#: The expectation sensors (#1017). The first two are registered on every
+#: installation; heating/cooling, boiler and EV only with that equipment, so a
+#: bare installation holds ``EXPECTATION_ENTITIES`` and nothing of the optional set.
+EXPECTATION_ENTITIES = frozenset(
+    {
+        "sensor.alpha_ems_expected_base_load",
+        "sensor.alpha_ems_expected_pv",
+    }
+)
+EXPECTATION_OPTIONAL_ENTITIES = frozenset(
+    {
+        "sensor.alpha_ems_expected_heating_cooling",
+        "sensor.alpha_ems_expected_boiler",
+        "sensor.alpha_ems_expected_ev_need",
+    }
+)
+
 ALL_ENTITY_IDS = (
     "sensor.alpha_ems_expected_house_load_today",
     "sensor.alpha_ems_expected_house_load_tomorrow",
@@ -15,6 +32,7 @@ ALL_ENTITY_IDS = (
     "sensor.alpha_ems_battery_owner",
     "sensor.alpha_ems_campaign_starts_today",  # #780
     "sensor.alpha_ems_ev_charge_plan",  # #1007
+    "switch.alpha_ems_ev_charge_now",  # #1009
     "sensor.alpha_ems_ev_expected_soc_at_departure",  # #1007
     "sensor.alpha_ems_ev_decision_reason",  # #1007
     "sensor.alpha_ems_planned_battery_power",
@@ -57,6 +75,7 @@ ALL_ENTITY_IDS = (
     "sensor.alpha_ems_pv_forecast_error_trend",  # #910
     "sensor.alpha_ems_cop_forecast_error_trend",  # #910
     "select.alpha_ems_control_mode",
+    *sorted(EXPECTATION_ENTITIES),  # #1017
 )
 
 #: Registered only when outage detection is configured, so they are not part of

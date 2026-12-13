@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -11,10 +12,15 @@ from custom_components.alpha_ems_manager.ems.comparison import (
     netting_credit,
     simulate_annual_cost,
 )
+from custom_components.alpha_ems_manager.ems.tariffs.calculator import (
+    supplier_quarter_tariffs,
+)
 from custom_components.alpha_ems_manager.ems.tariffs.registry import (
     Component,
     Profile,
     Source,
+    load_registry,
+    profile_at,
 )
 from custom_components.alpha_ems_manager.ems.tariffs.rules import (
     CONFIRMED,
@@ -337,11 +343,74 @@ def test_fraction_bonus_is_a_share_of_export_market_value() -> None:
     assert c.status == "confirmed"
 
 
-def test_fraction_markup_uses_the_same_base() -> None:
-    export_market = sum(e * m for e, m in zip(EXPORT, MARKET, strict=True))
+def test_fraction_markup_is_a_floor_on_the_feed_in_price() -> None:
+    prof = profile(
+        _unit_comp("feed_in_markup", 0.5, "fraction_of_supply_tariff"),
+        _unit_comp("feed_in_fee_per_kwh", 0.06, "eur_per_kwh"),
+    )
+    base = 0.06 * (1 + VAT)  # the simulator prices excl-VAT EUR/kWh incl. VAT
+    expected = sum(
+        e * (max(0.0, 0.5 * m - (m - base)) if m > 0 else 0.0)
+        for e, m in zip(EXPORT, MARKET, strict=True)
+    )
+    c = by_name(run(prof))["feed_in_markup"]
+    assert c.low == c.high == pytest.approx(expected)
+    assert c.status == "confirmed"
+
+
+def test_fraction_markup_floor_is_zero_when_the_price_is_above_it() -> None:
     prof = profile(_unit_comp("feed_in_markup", 0.5, "fraction_of_supply_tariff"))
     c = by_name(run(prof))["feed_in_markup"]
-    assert c.low == c.high == pytest.approx(0.5 * export_market)
+    assert c.low == c.high == 0.0
+
+
+def test_two_floors_put_the_whole_top_up_on_the_largest() -> None:
+    small = _unit_comp("feed_in_markup", 0.4, "fraction_of_supply_tariff")
+    large = _unit_comp("feed_in_markup", 0.5, "fraction_of_supply_tariff")
+    fee = comp("feed_in_fee_per_kwh", 0.08)  # incl. VAT, so 0.08 EUR/kWh
+    # m = 0.10: price without floor 0.02, largest floor 0.05 -> top-up 0.03
+    expected = 1200.0 * 0.03
+    for order in ((small, large), (large, small)):
+        parts = by_name(run(profile(*order, fee)))
+        amounts = [parts["feed_in_markup"].low, parts["feed_in_markup#2"].low]
+        assert sorted(amounts) == [0.0, pytest.approx(expected)]
+        big = amounts[order.index(large)]
+        assert big == pytest.approx(expected)
+        assert sum(amounts) == pytest.approx(expected)
+
+
+def test_unconfirmed_floor_spans_only_its_extra_top_up() -> None:
+    confirmed = _unit_comp("feed_in_markup", 0.4, "fraction_of_supply_tariff")
+    unconfirmed = _unit_comp(
+        "feed_in_markup", 0.5, "fraction_of_supply_tariff", confirmed=False
+    )
+    fee = comp("feed_in_fee_per_kwh", 0.08)
+    parts = by_name(run(profile(confirmed, unconfirmed, fee)))
+    # confirmed: 0.04 - 0.02; unconfirmed adds 0.05 - 0.04 on top
+    assert parts["feed_in_markup"].low == pytest.approx(1200.0 * 0.02)
+    c = parts["feed_in_markup#2"]
+    assert (c.low, c.status) == (0.0, "unconfirmed")
+    assert c.high == pytest.approx(1200.0 * 0.01)
+
+
+def _netting_rules():
+    return _rules(netting_ends=date(2031, 1, 1))
+
+
+@pytest.mark.parametrize("fractions", [(0.5,), (0.4, 0.5), (0.5, 0.4)])
+def test_netting_export_price_carries_the_floor(fractions) -> None:
+    floors = [
+        _unit_comp("feed_in_markup", f, "fraction_of_supply_tariff") for f in fractions
+    ]
+    prof = profile(*floors, comp("feed_in_fee_per_kwh", 0.08))
+    credit = by_name(run(prof, rule_set=_netting_rules()))["netting_credit"]
+    imp_price = [(0.10 + 0.05) * 1.21] * N
+    # floored export price is 0.5 * 0.10 = 0.05, not 0.10 - 0.08 = 0.02
+    expected = netting_credit(YEARS, IMPORT, EXPORT, imp_price, [0.05] * N)
+    assert expected > 0.0
+    assert credit.low == credit.high == pytest.approx(expected)
+    unfloored = netting_credit(YEARS, IMPORT, EXPORT, imp_price, [0.02] * N)
+    assert credit.low != pytest.approx(unfloored)
 
 
 def test_unconfirmed_fraction_bonus_spans_zero_to_amount() -> None:
@@ -363,3 +432,131 @@ def test_other_units_keep_eur_per_kwh_behaviour() -> None:
     prof = profile(_unit_comp("feed_in_bonus", 0.02, "eur_per_kwh"))
     c = by_name(run(prof))["feed_in_bonus"]
     assert c.low == pytest.approx(sum(EXPORT) * 0.02 * (1 + VAT))
+
+
+def _agreement_registry(components):
+    def comp_dict(kind, value, unit):
+        return {
+            "kind": kind,
+            "value": value,
+            "unit": unit,
+            "incl_vat": True,
+            "condition": None,
+            "confirmed": True,
+            "note": None,
+        }
+
+    return load_registry(
+        {
+            "schema_version": 1,
+            "data_version": 1,
+            "generated_at": "2030-01-01T00:00:00+00:00",
+            "profiles": [
+                {
+                    "supplier_id": "demo",
+                    "contract_id": "dyn",
+                    "valid_from": "2030-01-01",
+                    "valid_to": None,
+                    "version": 1,
+                    "source": {
+                        "url": "https://example.invalid/t",
+                        "retrieved_at": "2030-01-01",
+                        "doc_date": None,
+                    },
+                    "resolution": "quarter",
+                    "battery_double_tax": "no",
+                    "components": [comp_dict(*c) for c in components],
+                }
+            ],
+        }
+    )
+
+
+def _calc_prices(reg, market, export_floor=None):
+    t0 = datetime(2030, 6, 1, tzinfo=UTC)
+    starts = [t0 + timedelta(minutes=15 * i) for i in range(len(market))]
+    tariffs = supplier_quarter_tariffs(
+        market,
+        starts,
+        reg,
+        "demo",
+        "dyn",
+        ZoneInfo("Europe/Amsterdam"),
+        energy_tax_excl=0.1,
+        vat=VAT,
+        export_floor=export_floor,
+    )
+    return [t.net_feed_in for t in tariffs]
+
+
+def _sim_income(reg, market, export):
+    prof = profile_at(reg, "demo", "dyn", date(2030, 6, 1))
+    res = simulate_annual_cost(
+        prof,
+        local_date=date(2030, 6, 1),
+        market=market,
+        import_kwh=[0.0] * len(market),
+        export_kwh=export,
+        years=[2030] * len(market),
+        rule_set=_rules(),
+    )
+    feed_kinds = ("market_export", "feed_in_markup", "feed_in_fee_per_kwh")
+    return sum(c.low for c in res.components if c.name.split("#")[0] in feed_kinds)
+
+
+FLOOR = "fraction_of_supply_tariff"
+FEE = ("feed_in_fee_per_kwh", 0.08, "eur_per_kwh")
+
+
+@pytest.mark.parametrize(
+    "components",
+    [
+        [("feed_in_markup", 0.5, FLOOR), ("feed_in_fee_per_kwh", 0.06, "eur_per_kwh")],
+        [("feed_in_markup", 0.4, FLOOR), ("feed_in_markup", 0.5, FLOOR), FEE],
+        [("feed_in_markup", 0.5, FLOOR), ("feed_in_markup", 0.4, FLOOR), FEE],
+    ],
+    ids=["one-floor", "two-floors", "two-floors-reversed"],
+)
+def test_calculator_and_simulator_agree_on_the_floored_feed_in_price(
+    components,
+) -> None:
+    reg = _agreement_registry(components)
+    market = [0.10, 0.30, 0.0, -0.05, 0.12, 0.20]
+    export = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    prices = _calc_prices(reg, market)
+    calc_income = sum(p * e for p, e in zip(prices, export, strict=True))
+    assert _sim_income(reg, market, export) == pytest.approx(calc_income)
+
+
+def test_two_floor_agreement_matches_the_review_probe() -> None:
+    reg = _agreement_registry(
+        [("feed_in_markup", 0.4, FLOOR), ("feed_in_markup", 0.5, FLOOR), FEE]
+    )
+    market = [0.10, 0.30, 0.0, -0.05]
+    export = [1.0, 2.0, 3.0, 4.0]
+    # 1 * 0.05 + 2 * 0.22 + 3 * -0.08 + 4 * -0.13
+    assert _sim_income(reg, market, export) == pytest.approx(-0.27)
+    calc = _calc_prices(reg, market)
+    assert sum(p * e for p, e in zip(calc, export, strict=True)) == pytest.approx(-0.27)
+
+
+def test_export_floor_applies_after_the_statutory_floor() -> None:
+    # The simulator has no export-floor setting: per quarter the calculator
+    # with an export floor must equal max(simulator price, export floor).
+    reg = _agreement_registry([("feed_in_markup", 0.5, FLOOR), FEE])
+    market = [0.10, 0.30, 0.0, -0.05, 0.14]
+    export_floor = 0.06
+    with_floor = _calc_prices(reg, market, export_floor=export_floor)
+    for q in range(len(market)):
+        one_hot = [1.0 if i == q else 0.0 for i in range(len(market))]
+        sim_price = _sim_income(reg, market, one_hot)
+        assert with_floor[q] == pytest.approx(max(sim_price, export_floor))
+    # m=0.10: floor 0.05 lifts 0.02, export floor 0.06 lifts it again;
+    # m=0.14: floor 0.07 lifts 0.06 and is above the export floor.
+    assert with_floor == [
+        pytest.approx(0.06),
+        pytest.approx(0.22),
+        pytest.approx(0.06),
+        pytest.approx(0.06),
+        pytest.approx(0.07),
+    ]

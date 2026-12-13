@@ -635,6 +635,11 @@
     }
   },
   "entity": {
+    "switch": {
+      "ev_charge_now": {
+        "name": "EV charge now"
+      }
+    },
     "select": {
       "control_mode": {
         "name": "Control Mode",
@@ -646,6 +651,21 @@
       }
     },
     "sensor": {
+      "expected_base_load": {
+        "name": "Expected base load"
+      },
+      "expected_heating_cooling": {
+        "name": "Expected heating cooling"
+      },
+      "expected_boiler": {
+        "name": "Expected boiler"
+      },
+      "expected_ev_need": {
+        "name": "Expected EV need"
+      },
+      "expected_pv": {
+        "name": "Expected PV"
+      },
       "outage_mode": {
         "name": "Outage mode"
       },

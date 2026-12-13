@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **44 sensoren, één binaire sensor en één keuze-entiteit** aan — samen 46.
+**In één zin:** Alpha EMS maakt **46 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 49 (plus maximaal drie optionele verwachtingssensoren).
 
-<!-- entity-count: 46 -->
+<!-- entity-count: 49 -->
 
 ## Waarom dit belangrijk is
 
@@ -69,9 +69,10 @@ integratie zelf niet geladen is.
 | [Problem](#probleem-binaire-sensor) | — | **binaire sensor** |
 | Inzichtsensoren (12, zie [hieronder](#inzichtsensoren)) | diverse | inzicht |
 | [Control Mode](#control-mode) | — | **bediening (schrijfbaar)** |
+| [EV Charge Now](#ev-nu-laden-schakelaar) | — | **schakelaar (schrijfbaar)** |
 
-De tabel telt 33 rijen. De inzichtsensoren tellen als één rij maar zijn twaalf entiteiten,
-samen 44 sensoren, één binaire sensor en één keuze-entiteit.
+De tabel telt 34 rijen. De inzichtsensoren tellen als één rij maar zijn twaalf entiteiten,
+samen 44 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar.
 
 Verouderd: [Learning Days](#learning-days), [Forecast Error Yesterday](#forecast-error-yesterday)
 en *Throughput today* bestaan nog. Zie de [migratietabel](#migratie--en-vervangingstabel).
@@ -394,6 +395,26 @@ Waarom de lader nu aan of uit staat: `charging`, `waiting`, `after_departure`,
 `not_connected`, `disabled`, `at_target`, `capped` of `input_problem`. Het attribuut
 `detail` bevat de ruwe redencode.
 
+### Verwachtingssensoren
+
+Deze sensoren lezen alleen de centrale energieverwachting van het plan; ze rekenen niets uit.
+Elke waarde is het deel van **vandaag** dat het plan nog moet dekken (van nu tot
+middernacht), in kWh. Het attribuut `tomorrow_kwh` geeft dezelfde waarde voor morgen.
+Basis + verwarmen/koelen + boiler + EV + overig is samen het plantotaal van de dag.
+
+`sensor.alpha_ems_expected_base_load` — kWh
+
+De last die geen gepland flexibel apparaat is.
+
+`sensor.alpha_ems_expected_pv` — kWh
+
+De PV-energie die het plan verwacht te gebruiken.
+
+`sensor.alpha_ems_expected_heating_cooling`, `sensor.alpha_ems_expected_boiler` en
+`sensor.alpha_ems_expected_ev_need` — kWh
+
+Alleen aangemaakt als airco-/warmtepompplanning, boilerplanning of een EV-lader is ingesteld.
+
 ### Plansensoren en plan_source
 
 `sensor.alpha_ems_minimum_soc_forecast` — tijdstip
@@ -463,6 +484,18 @@ Aan zolang er een probleem is. Het attribuut `issues` lijst korte codes: `repair
 (een open reparatie van een probleemfamilie), `fallback_active` en `stale_data` (verouderde
 prijzen of PV-voorspelling). Uit met een lege lijst. De informatieve verouderingsmeldingen
 hieronder tellen niet mee.
+
+---
+
+## EV nu laden (schakelaar)
+
+`switch.alpha_ems_ev_charge_now` — zet een handmatige "nu laden" aan
+
+Zolang de schakelaar aan staat, vraagt het plan de EV-doelstelling zo vroeg mogelijk, of zoveel
+als haalbaar is (reden `charge_now_partial`). De schakelaar verandert alleen de invoer van het
+plan: elke schrijfactie gaat nog steeds langs de bestaande schrijfpoorten en laden blijft
+geblokkeerd zolang de storingstoestand niet `normal` is. Hij gaat zelf uit bij de doel-SoC of als
+de kabel wordt losgekoppeld, en staat na een herstart uit (de status staat alleen in het geheugen).
 
 ---
 

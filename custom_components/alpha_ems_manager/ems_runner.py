@@ -77,8 +77,9 @@ from .ems.emergency_reserve.runtime import (
 )
 from .ems.ev.capabilities import choose_control
 from .ems.ev.conflict import detect_conflict
-from .ems.ev.const import CONTROL_NONE, HEALTH_OK
+from .ems.ev.const import CONTROL_NONE, HEALTH_OK, REASON_ALREADY_AT_TARGET
 from .ems.ev.health import assess_reading
+from .ems.ev.outage_rule import REASON_OUTAGE, ev_allowed_by_outage
 from .ems.ev.plan_view import EvPlanView, build_view, decision_reason
 from .ems.execution.airco import (
     BASE_SETPOINT_MAX_C,
@@ -1913,6 +1914,14 @@ async def _read_ev_limit(coordinator: Any) -> tuple[float, float, float] | None:
     return (float(values[0]), float(values[1]), float(values[2]))
 
 
+def _outage_state_of(coordinator: Any) -> str | None:
+    """The previous refresh's published outage state, or None; never raises."""
+    data = getattr(coordinator, "data", None)
+    outage = data.get("outage") if isinstance(data, Mapping) else None
+    state = outage.get("state") if isinstance(outage, Mapping) else None
+    return None if state is None else str(state)
+
+
 def lp_suspended_now(coordinator: Any) -> bool:
     """True while an outage holds the LP back; never raises, False in shadow mode."""
     try:
@@ -2122,8 +2131,11 @@ class ShadowRunner:
             except Exception:
                 _LOGGER.debug("Plan-execution plan failed", exc_info=True)
         self._record_ev_shadow(coordinator, now, outcome)
-        if not suspended:
+        if not suspended or not ev_allowed_by_outage(_outage_state_of(coordinator)):
+            # Outage blocks the EV: its off intent must also stop a charge while
+            # the LP is suspended (confirmed or recovering).
             await self._write_ev(coordinator)
+        if not suspended:
             await self._write_boiler(coordinator, now, inputs, outcome)
             await self._write_airco(coordinator, now, inputs, outcome)
         if outcome.status == STATUS_OK and outcome.plan is not None:
@@ -2650,16 +2662,34 @@ class ShadowRunner:
     def _with_ev(self, coordinator: Any, now: datetime, inputs: Any) -> Any:
         """Add the EV to the problem when planned; never raises, never writes."""
         try:
+            if not ev_allowed_by_outage(_outage_state_of(coordinator)):
+                # Outage management has priority: no EV load, intent stays off.
+                self.ev_reason = REASON_OUTAGE
+                self.ev_source = None
+                self._ev_spec = None
+                return inputs
             options = ev_options(coordinator)
             state = (
                 read_ev_state(coordinator.hass, options, now)
                 if options.get("ev_planning_enabled")
                 else None
             )
+            if state is not None:
+                if state.connected is False:
+                    coordinator.ev_charge_now = False
+                state = replace(
+                    state, charge_now=bool(getattr(coordinator, "ev_charge_now", False))
+                )
             problem = inputs.problem
             ev = ev_spec_from_state(
                 options, state, now, steps=problem.steps, step_hours=problem.step_h
             )
+            if state is not None and (
+                ev.reason == REASON_ALREADY_AT_TARGET
+                or (ev.spec is not None and ev.spec.required_kwh <= 1e-6)
+            ):
+                # Target reached: nothing left to charge now.
+                coordinator.ev_charge_now = False
         except Exception:
             _LOGGER.debug("EV inputs failed", exc_info=True)
             self.ev_reason = "state_unknown"

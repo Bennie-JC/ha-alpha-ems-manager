@@ -133,11 +133,59 @@ def test_confirmed_fraction_bonus_is_refused():
         calc(reg, [0.1], starts)
 
 
-def test_confirmed_fraction_markup_is_refused():
+def _floor(frac):
+    return {**comp("feed_in_markup", frac), "unit": "fraction_of_supply_tariff"}
+
+
+def _net(components, market):
+    starts = day_starts(date(2026, 6, 1))[: len(market)]
+    reg = registry(profile(components))
+    return [t.net_feed_in for t in calc(reg, market, starts)]
+
+
+def test_fraction_floor_lifts_a_price_below_it():
+    # price without the floor: 0.10 - 0.06 = 0.04 < 0.5 * 0.10 = 0.05
+    net = _net([_floor(0.5), comp("feed_in_fee_per_kwh", 0.06)], [0.10])
+    assert net == [pytest.approx(0.05)]
+
+
+def test_fraction_floor_inactive_above_it():
+    # price without the floor: 0.10 + 0.01 = 0.11 > 0.05
+    net = _net([_floor(0.5), comp("feed_in_markup", 0.01)], [0.10])
+    assert net == [pytest.approx(0.11)]
+
+
+def test_fraction_floor_does_not_apply_at_zero_or_negative_market():
+    net = _net([_floor(0.5), comp("feed_in_fee_per_kwh", 0.06)], [0.0, -0.20])
+    assert net == [pytest.approx(-0.06), pytest.approx(-0.26)]
+
+
+def test_fraction_floor_combines_with_eur_markup_and_export_floor():
+    comps = [_floor(0.5), comp("feed_in_markup", -0.08)]
+    # m=0.10: 0.02 < 0.05 -> 0.05; m=0.30: 0.22 > 0.15 -> 0.22
+    assert _net(comps, [0.10, 0.30]) == [pytest.approx(0.05), pytest.approx(0.22)]
     starts = day_starts(date(2026, 6, 1))[:1]
-    reg = registry(profile([_unit("feed_in_markup", "fraction_of_supply_tariff")]))
-    with pytest.raises(ValueError, match="fraction_of_supply_tariff"):
-        calc(reg, [0.1], starts)
+    [t] = calc(registry(profile(comps)), [0.10], starts, floor=0.07)
+    assert t.net_feed_in == pytest.approx(0.07)
+
+
+def test_two_fraction_floors_use_only_the_largest():
+    fee = comp("feed_in_fee_per_kwh", 0.08)
+    market = [0.10, 0.30, 0.0, -0.05]
+    expected = [
+        pytest.approx(0.05),  # 0.02 lifted to 0.5 * 0.10, not to 0.04
+        pytest.approx(0.22),  # above both floors
+        pytest.approx(-0.08),  # no floor at m = 0
+        pytest.approx(-0.13),  # no floor at m < 0
+    ]
+    assert _net([_floor(0.4), _floor(0.5), fee], market) == expected
+    assert _net([_floor(0.5), _floor(0.4), fee], market) == expected
+
+
+def test_unconfirmed_floor_is_ignored_next_to_a_confirmed_one():
+    unconfirmed = {**_floor(0.5), "confirmed": False}
+    net = _net([_floor(0.4), unconfirmed, comp("feed_in_fee_per_kwh", 0.08)], [0.10])
+    assert net == [pytest.approx(0.04)]
 
 
 def test_unconfirmed_fraction_components_contribute_nothing():

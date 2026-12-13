@@ -2,9 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **44 sensors, one binary sensor and one select** — 46 in total.
+**In one sentence:** Alpha EMS creates **46 sensors, one binary sensor, one select and one switch** — 49 in total, plus up to three optional expectation sensors.
 
-<!-- entity-count: 46 -->
+<!-- entity-count: 49 -->
 
 ## Why this matters
 
@@ -69,9 +69,10 @@ itself is not loaded.
 | [Problem](#problem-binary-sensor) | — | **binary sensor** |
 | Insight sensors (12, see [below](#insight-sensors)) | various | insight |
 | [Control Mode](#control-mode) | — | **control (writable)** |
+| [EV Charge Now](#ev-charge-now-switch) | — | **switch (writable)** |
 
-The overview lists 33 rows. The insight sensors count as one row but are twelve entities,
-which makes 44 sensors, one binary sensor and one select.
+The overview lists 34 rows. The insight sensors count as one row but are twelve entities,
+which makes 44 sensors, one binary sensor, one select and one switch.
 
 Deprecated: [Learning Days](#learning-days), [Forecast Error Yesterday](#forecast-error-yesterday)
 and *Throughput today* still exist. See the [migration table](#migration-and-replacement-table).
@@ -387,6 +388,26 @@ Why the charger is on or off now: `charging`, `waiting`, `after_departure`,
 `not_connected`, `disabled`, `at_target`, `capped` or `input_problem`. The attribute
 `detail` carries the raw reason code.
 
+### Expectation sensors
+
+These sensors only read the central energy expectation of the plan; they compute nothing.
+Each state is the part of **today** that the plan still has to cover (from now to
+midnight), in kWh. The attribute `tomorrow_kwh` gives the same figure for tomorrow. Base +
+heating/cooling + boiler + EV + other adds up to the plan's total for the day.
+
+`sensor.alpha_ems_expected_base_load` — kWh
+
+The load that is not one of the planned flexible devices.
+
+`sensor.alpha_ems_expected_pv` — kWh
+
+The PV energy the plan expects to use.
+
+`sensor.alpha_ems_expected_heating_cooling`, `sensor.alpha_ems_expected_boiler` and
+`sensor.alpha_ems_expected_ev_need` — kWh
+
+Only created when airco/heat pump planning, boiler planning or an EV charger is set up.
+
 ### Plan sensors and plan_source
 
 `sensor.alpha_ems_minimum_soc_forecast` — timestamp
@@ -455,6 +476,18 @@ On while a problem holds. The `issues` attribute lists short codes: `repair_open
 repair of a problem family), `fallback_active` and `stale_data` (stale prices or PV
 forecast). Off with an empty list. The informational deprecation notices below do not
 count.
+
+---
+
+## EV charge-now switch
+
+`switch.alpha_ems_ev_charge_now` — turns on a manual "charge now"
+
+While on, the plan requires the EV target as early as it fits, or as much of it as is
+deliverable (reason `charge_now_partial`). The switch only changes the plan input: every
+write still passes the existing write gates, and charging stays blocked while the outage
+state is not `normal`. It turns itself off at the target SoC or when the cable is removed,
+and it is off after a restart (the state is kept in memory only).
 
 ---
 

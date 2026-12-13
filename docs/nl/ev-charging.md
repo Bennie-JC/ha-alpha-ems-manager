@@ -1,0 +1,152 @@
+🇳🇱 **Nederlands** | 🇬🇧 [English](../en/ev-charging.md)
+
+# EV-laden
+
+Alpha EMS kan het laden van één elektrische auto samen met de thuisbatterij plannen en
+(alleen als jij dat toestaat) de lader schakelen. Deze pagina legt de instelling uit, hoe het
+plan wordt gemaakt, hoe laden samenhangt met een stroomstoring, de schakelaar Nu laden en de
+veiligheidspoorten. Alle entiteit-id's hieronder zijn voorbeelden.
+
+---
+
+## Overzicht
+
+EV-laden is een flexibele belasting: de planner schuift het naar de goedkoopste kwartieren
+vóór het vertrektijdstip, gebruikt zonne-overschot waar dat kan en laat het nooit de reserve
+leegtrekken die de batterij voor een storing vasthoudt. Alles staat **standaard uit**.
+Plannen is een aparte toestemming naast sturen, en geen van beide impliceert de ander.
+
+---
+
+## Configuratie
+
+Open de opties van de integratie en ga naar de EV-pagina's. Er wordt niets opgeslagen tot je
+een pagina bewaart, dus bestaande installaties blijven ongewijzigd werken.
+
+| Instelling | Sleutel | Betekenis |
+|---|---|---|
+| EV-laden plannen | `ev_planning_enabled` | Zet plannen aan. Standaard uit. |
+| Kabel-aangesloten-entiteit | `ev_charger_entity` | Vertelt Alpha EMS of de auto aangesloten is. |
+| Laadvermogensensor | `ev_power_entity` | Gemeten laadvermogen, bijvoorbeeld `sensor.charger_power`. |
+| SoC-sensor van de auto | `ev_soc_entity` | Laadtoestand van de auto, in procenten. |
+| Netto accugrootte | `ev_battery_kwh` | Bruikbare accucapaciteit in kWh. |
+| Minimale SoC | `ev_min_soc` | De lading die je bij vertrek altijd wilt (harde ondergrens, standaard 20 %). |
+| Doel-SoC | `ev_target_soc` | De lading die je bij vertrek graag wilt (zacht doel, standaard 80 %). |
+| Laadlimiet | `ev_charge_limit` | Hoogste SoC waar het plan naartoe mag laden (standaard 100 %). |
+| Vertrektijden | `ev_departure_mon` … `ev_departure_sun` | Eén optionele tijd per weekdag. Een dag zonder tijd valt terug op `ev_departure_time`, en zonder die is er geen vertrek. |
+| Vermogenslimieten | `ev_power_min_w`, `ev_power_max_w` | Laagste en hoogste laadvermogen dat de lader accepteert. |
+| Fasen | `ev_phases` | Eén of drie fasen (standaard 1). |
+| Laadrendement | `ev_charge_efficiency` | Deel van de netenergie dat de accu bereikt (standaard 0,9). |
+| Netimportlimiet | `ev_grid_import_limit_kw` | Optioneel plafond voor het hele huis; het plan blijft eronder. |
+
+De lader zelf wordt bediend via maximaal vier entiteiten, allemaal optioneel: een
+laadschakelaar (`ev_charge_switch_entity`), een stroom-number (`ev_current_number_entity`),
+een vermogens-number (`ev_power_number_entity`) en een modus-select (`ev_mode_select_entity`).
+Alpha EMS kiest de fijnste sturing die de entiteiten toelaten: stroom, dan vermogen, dan
+alleen aan/uit. Het formulier doet suggesties voor deze entiteiten; je kunt ze altijd wijzigen.
+
+### Zonder SoC-sensor
+
+Niet elke auto toont zijn lading. Zonder `ev_soc_entity` geef je in plaats daarvan de
+benodigde energie: `ev_manual_kwh` (kWh aan netzijde om bij te laden) of `ev_manual_km`
+samen met `ev_kwh_per_100km`. Het plan gebruikt die energie dan als behoefte. Bestaat de
+SoC-sensor wel maar is hij verouderd, onwaarschijnlijk of niet beschikbaar, dan meldt het
+plan dat (reden `soc_stale`, `soc_implausible` of `soc_unavailable`) en valt het terug op de
+handmatige behoefte als die er is.
+
+---
+
+## Hoe de LP beslist
+
+De EV is één extra belasting in hetzelfde lineaire programma (LP) dat de batterij plant.
+Voor elk kwartier tot vertrek weegt de LP:
+
+1. **Prijzen.** De importprijs per kwartier en de exportprijs voor zon die anders verkocht
+   zou worden. Vanaf 2027 verschillen de import- en exportcomponenten van het tarief, en
+   beide tellen mee in de kosten.
+2. **Zon.** Verwacht overschot is de goedkoopste energie, dus het laden verschuift ernaartoe.
+3. **Verliezen.** Het laadrendement rekent energie in de accu om naar energie van het net.
+4. **Reserve eerst.** De noodreserve van de thuisbatterij gaat voor de auto.
+5. **Vertrek.** De minimale SoC moet bij vertrek gehaald worden als de vermogenslimieten en
+   de netimportlimiet dat toelaten.
+6. **Zacht doel.** Energie boven het minimum, tot de doel-SoC, wordt alleen geladen als dat
+   goedkoper is dan de tekortprijs. De auto wordt niet tegen elke prijs geladen om het doel
+   te halen.
+
+Maken de limieten het minimum onmogelijk, dan levert het plan zoveel als past en zegt dat in
+de beslisreden.
+
+---
+
+## Nu laden
+
+`switch.alpha_ems_ev_charge_now` is een handmatige overrule. Zolang hij aan staat, eist het
+plan het doel zo vroeg als het past, of zoveel ervan als leverbaar is (reden
+`charge_now_partial`). Hij verandert alleen de invoer van het plan: dezelfde schrijfpoorten
+gelden, en laden blijft geblokkeerd zolang de storingsstatus niet `normal` is. Hij zet zichzelf
+uit bij de doel-SoC of als de kabel eruit gaat, en staat na een herstart uit.
+
+---
+
+## Samenhang met stroomstoringen
+
+Storingsbeheer gaat voor de auto. EV-laden mag alleen als de storingsstatus `normal` is. In
+elke andere status (`suspected`, `partial`, `confirmed`, `recovering`, `flickering`) wordt een
+start geblokkeerd, een lopende lading gestopt (ook als het plan is opgeschort) en ziet het plan
+een EV-belasting van nul. Een onbekende status telt als niet toegestaan. Keert de status terug
+naar `normal`, dan hervat het plan vanzelf bij de volgende berekening. De status loopt één
+cyclus achter, wat het bevestigingsvenster en de schrijfpoorten opvangen. Zonder
+storingsdetectie verandert er niets.
+
+---
+
+## Dashboardsensoren
+
+Drie sensoren tonen wat het plan doet (zie [Sensoren en entiteiten](entities.md)):
+
+- `sensor.alpha_ems_ev_charge_plan`: wanneer het volgende laadblok begint.
+- `sensor.alpha_ems_ev_expected_soc_at_departure`: de SoC die het plan bij vertrek haalt.
+- `sensor.alpha_ems_ev_decision_reason`: waarom de lader nu aan of uit staat.
+
+Ze zijn onbekend zolang plannen uit staat. Voorbeeldkaarten staan op de
+[dashboardpagina](dashboard.md).
+
+---
+
+## Robuustheid
+
+- **Verouderde of vreemde metingen.** Een meting ouder dan 30 minuten, een onmogelijke waarde
+  of een niet-beschikbare entiteit wordt niet vertrouwd; het plan meldt de reden in plaats van
+  te gokken.
+- **Conflicten.** Laadt de lader terwijl er geen lading gepland was, of wijzigt iemand hem
+  met de hand, dan schrijft Alpha EMS er niet overheen. Na een externe wijziging geeft het 4
+  uur voorrang.
+- **Min aan en min uit.** Een laadblok wordt binnen 5 minuten na de start niet weer uitgezet,
+  en binnen 2 minuten na het stoppen niet weer aangezet, ter bescherming van auto en relais.
+- **Alleen schrijven bij verandering.** Een waarde wordt alleen verstuurd als hij afwijkt van
+  de vorige. Een mislukte aanroep wordt gelogd en nooit herhaald. Is de terugmelding niet
+  beschikbaar, dan wordt er niets geschreven.
+
+---
+
+## Veiligheid: uit tot jij het aanzet
+
+Plannen en de controle van je entiteiten zijn **alleen-lezen**: ze lezen standen en schrijven
+niets. Automatische sturing blijft uit tot je die zelf inschakelt. Een laadcommando wordt
+alleen verstuurd als aan al het volgende voldaan is:
+
+1. de release-constante voor EV-sturing staat aan (hij wordt uitgeleverd op uit);
+2. de optie **EV-lader sturen toestaan** (`ev_control_enabled`) staat aan (standaard uit);
+3. de stuurmodus is `active`;
+4. de batterij-eigenaar is `automatic`.
+
+Het commando loopt via één generieke adapter die de ingestelde schakelaar-, number- of
+select-entiteit aanroept met een vaste servicetabel; het servicedomein moet gelijk zijn aan
+het entiteitsdomein. Zie [Veiligheid en bediening](control-and-safety.md) voor de modi.
+
+---
+
+## Verder lezen
+
+[Configuratie](configuration.md) · [Veiligheid en bediening](control-and-safety.md) ·
+[Sensoren en entiteiten](entities.md) · [Problemen oplossen](troubleshooting.md)

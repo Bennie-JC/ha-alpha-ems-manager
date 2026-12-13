@@ -110,6 +110,7 @@ views:
           - sensor.alpha_ems_ev_charge_plan
           - sensor.alpha_ems_ev_expected_soc_at_departure
           - sensor.alpha_ems_ev_decision_reason
+          - switch.alpha_ems_ev_charge_now
   - title: Financial
     path: financial
     cards:
