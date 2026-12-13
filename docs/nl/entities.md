@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **48 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 51 (plus maximaal drie optionele verwachtingssensoren en de COP-prognosefoutentrend-sensor, alleen met airco-planning).
+**In één zin:** Alpha EMS maakt **49 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 52 (plus maximaal drie optionele verwachtingssensoren en de COP-prognosefoutentrend-sensor, alleen met airco-planning).
 
-<!-- entity-count: 51 -->
+<!-- entity-count: 52 -->
 
 ## Waarom dit belangrijk is
 
@@ -52,6 +52,7 @@ integratie zelf niet geladen is.
 | [Economic Action](#economic-action) | — | uitvoering |
 | [Next Planned Action](#next-planned-action) | — | planning |
 | [Control State](#control-state) | — | bediening |
+| [Steering Status](#steering-status) | — | diagnostisch |
 | [Economic Value](#economic-value) | EUR | gemengd |
 | [Battery Return](#battery-return) | % | meting |
 | [Minimum SoC Forecast](#plansensoren-en-plan_source) | tijdstip | plan |
@@ -340,6 +341,19 @@ Wat de bedieningsketen van het advies vond.
 **Dit is een andere vraag dan *Economic Action*, en ze mogen verschillen.** *Economic
 Action* vraagt "wat is economisch het beste?", *Control State* vraagt "zou er nu
 überhaupt een commando mogen?". `export` naast `inhibited` is dus geen tegenspraak.
+
+### Steering Status
+
+`sensor.alpha_ems_steering_status` — diagnostisch. De status is de voornaamste reden dat de
+besturing niet stuurt (bijvoorbeeld `battery_mode_not_active`), of `steering` als niets
+blokkeert.
+
+**Attributen:** `reason` en `next_step` (de voornaamste blokkade, in jouw taal),
+`blocker_count` en `blockers`: alle blokkades, de voornaamste eerst, elk met `code`,
+`component`, `reason` en de concrete `step` die het oplost. Dezelfde lijst staat in de
+diagnose-download onder `steering`. Met de standaardopties is de eerste stap meestal
+"Zet de entiteit Control Mode op Live". De teksten worden bij het starten van de
+integratie geladen, dus een taalwissel zie je na een herstart van de integratie.
 
 ## Plan, prijzen en gemeten waarden
 
