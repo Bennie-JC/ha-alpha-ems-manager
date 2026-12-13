@@ -912,6 +912,17 @@ def _window_view():
     return SimpleNamespace(tz=tz), first, starts, by_start
 
 
+def _two_year_cfg():
+    """Both periods confirmed, so each resolves to its own profile."""
+    confirmations = [
+        {"version": 1, "valid_from": day, "components": [], "conditions": []}
+        for day in ("2026-01-01", "2027-01-01")
+    ]
+    return _cfg(
+        tariff_rules_from="2026-01-01", user_terms={"confirmations": confirmations}
+    )
+
+
 def _price_window(cfg):
     view, first, _starts, by_start = _window_view()
     return ems_runner._tariff_prices(cfg, view, first, by_start, [9.0] * 4, [9.0] * 4)
@@ -919,7 +930,7 @@ def _price_window(cfg):
 
 def test_runner_prices_each_quarter_with_the_profile_of_its_date(at):
     at(date(2026, 12, 31), _two_year_registry())
-    cfg = _cfg(tariff_rules_from="2026-01-01")
+    cfg = _two_year_cfg()
     _, exports = _price_window(cfg)
     assert exports[:2] == [pytest.approx(0.13)] * 2
     assert exports[2:] == [pytest.approx(0.15)] * 2
@@ -934,7 +945,7 @@ def test_runner_prices_each_quarter_with_the_profile_of_its_date(at):
 
 def test_runner_never_prices_missing_2027_quarters_with_2026_terms(at):
     at(date(2026, 12, 31), _two_year_registry(with_2027=False))
-    cfg = _cfg(tariff_rules_from="2026-01-01")
+    cfg = _two_year_cfg()
     _, exports = _price_window(cfg)
     assert exports[:2] == [pytest.approx(0.13)] * 2
     assert exports[2:] == [pytest.approx(0.1182)] * 2  # plain path default
