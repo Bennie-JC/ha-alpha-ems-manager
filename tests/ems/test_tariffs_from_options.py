@@ -373,10 +373,9 @@ def test_empty_date_never_returns_bare_market_prices():
     assert imp[0] != exp[0]
 
 
-def test_removed_warning_api_is_gone():
+def test_warn_from_date_constant_is_gone():
     from custom_components.alpha_ems_manager.ems.tariffs import from_options
 
-    assert not hasattr(from_options, "tariff_rules_missing")
     assert not hasattr(from_options, "TARIFF_RULES_WARN_FROM")
 
 
