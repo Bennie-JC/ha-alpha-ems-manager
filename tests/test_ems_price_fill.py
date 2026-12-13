@@ -124,7 +124,7 @@ def test_interior_hole_still_truncates_and_nothing_after_it_is_filled():
 
 
 @pytest.mark.parametrize("case", ["no_history", "no_supplier", "no_tariff"])
-def test_no_fill_cases_behave_as_today(case):
+def test_no_fill_cases_behave_as_today(case, monkeypatch):
     view = _view_with_supplier(20)
     opts = {}
     if case == "no_history":
@@ -132,7 +132,9 @@ def test_no_fill_cases_behave_as_today(case):
     elif case == "no_supplier":
         view = _view_with_supplier(0)
     else:
-        opts = {"tariff_rules_from": ""}
+        # An empty date now means the automatic rules, so options are only
+        # absent when the runner helper says so.
+        monkeypatch.setattr(ems_runner, "_tariff_options", lambda cfg: None)
     snap = _snap(view, **opts)
     assert len(snap.import_prices) == (0 if case == "no_supplier" else 20)
     assert not any(snap.price_low_confidence)
