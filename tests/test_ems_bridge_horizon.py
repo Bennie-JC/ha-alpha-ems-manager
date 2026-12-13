@@ -181,6 +181,79 @@ def test_extended_load_uses_the_day_type_model() -> None:
     assert set(out.p50[192:]) == {1.0}
 
 
+def _learned_record(day, spike_slots, *, ev_reading=True):
+    """Synthetic learned day: 1.0 kWh base, plus a 6.0 kWh EV session in the slots."""
+    from types import SimpleNamespace
+
+    measured = [7.0 if i in spike_slots else 1.0 for i in range(96)]
+    ev = [6.0 if i in spike_slots else 0.0 for i in range(96)]
+    if not ev_reading:
+        ev = [None if i in spike_slots else 0.0 for i in range(96)]
+    return SimpleNamespace(
+        day=day,
+        interval_count=96,
+        measured=measured,
+        ev=ev,
+        ev_expected=[True] * 96,
+        role_kwh={},
+    )
+
+
+def test_extended_load_excludes_an_ev_session_from_the_history() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager import ems_runner as r
+
+    tz = ZoneInfo("Europe/Brussels")
+    today = datetime(2026, 6, 4, tzinfo=tz).date()
+    start = datetime(2026, 6, 4, tzinfo=tz).astimezone(UTC)
+    spike = set(range(40, 44))
+    records = [_learned_record(today - timedelta(days=n), spike) for n in range(1, 15)]
+    coordinator = SimpleNamespace(
+        store=SimpleNamespace(learned_days=lambda before=None: records)
+    )
+    view = SimpleNamespace(tz=tz, today=today)
+    history = r._base_history(coordinator, view, frozenset())
+    assert len(history) == 14
+    assert all(h[40] == 1.0 for h in history.values())  # EV removed from base
+    # Tomorrow's series carries the EV session in the same slots (the old input).
+    day = [7.0 if i in spike else 1.0 for i in range(96)]
+    vals = tuple([1.0] * 96 + day)
+    series = ForecastSeries(T0, start, 15, vals, vals, vals)
+    out, how = r._extended_load(series, 192, T0, view, history)
+    assert how == r.LOAD_EXTENSION_DAY_TYPE and out is not None
+    assert out.p50[192:] == (1.0,) * 192  # no spike on day +2 or +3
+    # The old copy would have repeated the EV session on both days.
+    copied, how = r._extended_load(series, 192, T0)
+    assert how == r.LOAD_EXTENSION_COPY and copied is not None
+    assert copied.p50[192 + 40 : 192 + 44] == (7.0,) * 4
+    assert copied.p50[288 + 40 : 288 + 44] == (7.0,) * 4
+
+
+def test_extended_load_ev_gap_in_history_falls_back_flagged() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager import ems_runner as r
+
+    tz = ZoneInfo("Europe/Brussels")
+    today = datetime(2026, 6, 4, tzinfo=tz).date()
+    start = datetime(2026, 6, 4, tzinfo=tz).astimezone(UTC)
+    records = [
+        _learned_record(today - timedelta(days=n), {40}, ev_reading=False)
+        for n in range(1, 15)
+    ]
+    coordinator = SimpleNamespace(
+        store=SimpleNamespace(learned_days=lambda before=None: records)
+    )
+    view = SimpleNamespace(tz=tz, today=today)
+    history = r._base_history(coordinator, view, frozenset())
+    assert all(h[40] is None for h in history.values())  # a gap, never zero-filled
+    vals = (0.5,) * 192
+    series = ForecastSeries(T0, start, 15, vals, vals, vals)
+    _out, how = r._extended_load(series, 192, T0, view, history)
+    assert how == r.LOAD_EXTENSION_COPY
+
+
 # --- #620: no no_prices across midnight when only the remaining day exists ---
 
 AMS = ZoneInfo("Europe/Amsterdam")
