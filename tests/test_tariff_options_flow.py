@@ -27,6 +27,10 @@ from custom_components.alpha_ems_manager.const import (
     CONF_USER_TERMS,
     CONFIG_ENTRY_VERSION,
 )
+from custom_components.alpha_ems_manager.ems.tariffs.from_options import (
+    options_from_mapping,
+    tax_at,
+)
 from custom_components.alpha_ems_manager.ems.tariffs.registry import load_bundled
 from custom_components.alpha_ems_manager.ems.tariffs.terms import UserTerms
 
@@ -61,7 +65,10 @@ async def test_form_shows_the_three_fields_with_defaults(
     assert {str(k) for k in schema} >= TARIFF_KEYS
     defaults = {str(k): k.default() for k in schema if k.default is not vol.UNDEFINED}
     assert CONF_TARIFF_RULES_FROM not in {str(k) for k in schema}
-    assert defaults[CONF_ENERGY_TAX_EUR_KWH] == 0.0
+    assert CONF_ENERGY_TAX_EUR_KWH not in defaults
+    tax_key = next(k for k in schema if str(k) == CONF_ENERGY_TAX_EUR_KWH)
+    assert tax_key.default is vol.UNDEFINED
+    assert tax_key.description is None or not tax_key.description.get("suggested_value")
     assert defaults[CONF_EXPORT_TAX_REFUND_EUR_KWH] == 0.0
     assert defaults[CONF_ENERGY_TAX_TABLE] == ""
     assert defaults[CONF_FEED_IN_FEE_EUR_KWH] == 0.0
@@ -76,7 +83,7 @@ async def test_saving_untouched_stores_the_defaults(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     options = setup_integration.options
     assert options[CONF_TARIFF_RULES_FROM] == ""
-    assert options[CONF_ENERGY_TAX_EUR_KWH] == 0.0
+    assert CONF_ENERGY_TAX_EUR_KWH not in options
     assert options[CONF_EXPORT_TAX_REFUND_EUR_KWH] == 0.0
     assert options[CONF_ENERGY_TAX_TABLE] == ""
     assert options[CONF_EXPORT_FLOOR_EUR_KWH] == ""
@@ -95,6 +102,35 @@ async def test_valid_values_are_stored(
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert setup_integration.options[CONF_ENERGY_TAX_EUR_KWH] == 0.1228
+
+
+async def test_empty_energy_tax_resolves_to_the_statutory_rate(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await submit(hass, setup_integration.entry_id)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert CONF_ENERGY_TAX_EUR_KWH not in setup_integration.options
+    opts = options_from_mapping(setup_integration.options)
+    assert tax_at(opts, date(2026, 6, 1)) == pytest.approx(0.09161)
+
+
+async def test_clearing_the_energy_tax_drops_the_stored_value(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, CONF_ENERGY_TAX_EUR_KWH: 0.05},
+    )
+    form = await open_economics(hass, setup_integration.entry_id)
+    key = next(
+        k for k in form["data_schema"].schema if str(k) == CONF_ENERGY_TAX_EUR_KWH
+    )
+    assert key.description["suggested_value"] == 0.05
+    result = await hass.config_entries.options.async_configure(form["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert CONF_ENERGY_TAX_EUR_KWH not in setup_integration.options
+    opts = options_from_mapping(setup_integration.options)
+    assert tax_at(opts, date(2026, 6, 1)) == pytest.approx(0.09161)
 
 
 TABLE = '[["2026-01-01", 0.0916], ["2027-01-01", 0.0880]]'

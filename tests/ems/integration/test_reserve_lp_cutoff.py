@@ -15,7 +15,10 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     build_command,
     device_cutoff_percent,
 )
-from custom_components.alpha_ems_manager.const import ACTION_DISCHARGE
+from custom_components.alpha_ems_manager.const import (
+    ACTION_DISCHARGE,
+    CONF_EMERGENCY_RESERVE_ENABLED,
+)
 from custom_components.alpha_ems_manager.control import ControlIntent
 from custom_components.alpha_ems_manager.ems.assets.battery import (
     BatterySpec,
@@ -25,6 +28,9 @@ from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
 from custom_components.alpha_ems_manager.ems.emergency_reserve.cost import (
     ReserveCost,
     reserve_cost,
+)
+from custom_components.alpha_ems_manager.ems.emergency_reserve.runtime import (
+    physical_floor_percent,
 )
 from custom_components.alpha_ems_manager.ems.optimizer import Problem, build_and_solve
 
@@ -101,7 +107,12 @@ def test_floor_above_capacity_is_capped() -> None:
 
 def test_device_cutoff_uses_the_physical_floor_never_the_emergency_floor() -> None:
     problem = _problem(emergency_floor_frac=FLOORED)
-    physical_percent = problem.battery.min_soc_frac * 100.0
+    configured_percent = problem.battery.min_soc_frac * 100.0
+    # Reserve on: the user's minimum stays the protection floor (never 0).
+    physical_percent = physical_floor_percent(
+        configured_percent, {CONF_EMERGENCY_RESERVE_ENABLED: True}
+    )
+    assert physical_percent == pytest.approx(configured_percent)
     emergency_percent = EMERGENCY_FRAC * 100.0
 
     command = build_command(_intent(physical_percent))

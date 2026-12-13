@@ -51,3 +51,17 @@ def test_override_is_clamped(override, expected):
 
 def test_bool_override_is_ignored():
     assert resolve_efficiency(88.0, True, None, None).source == "default"
+
+
+def test_learned_at_bound_resolves_default_via_estimate():
+    from custom_components.alpha_ems_manager.ems.forecast.battery_learn import (
+        estimate,
+    )
+    from tests.ems.forecast.test_battery_learn import CONFIGURED, simulate
+
+    est = estimate(simulate(rt=0.995, discharge_ac=0.7), CONFIGURED)
+    res = resolve_efficiency(
+        90.0, None, est.round_trip, est.confidence.get("round_trip")
+    )
+    assert res.source == "default"
+    assert res.value_pct == 90.0

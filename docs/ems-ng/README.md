@@ -24,6 +24,8 @@ Write sites and the release gate: [`SAFETY_CHECKLIST.md`](SAFETY_CHECKLIST.md).
 
 Gates before the default steering may change: [`RELEASE_READINESS.md`](RELEASE_READINESS.md).
 
+Financial checks every release completes: [`FINANCIAL_RELEASE_VALIDATION.md`](FINANCIAL_RELEASE_VALIDATION.md).
+
 Who controls the battery (owner states, `take_over` / `release`, campaign event fields): [`BATTERY_OWNER.md`](BATTERY_OWNER.md).
 
 Backup and rollback: [`BACKUP_AND_ROLLBACK.md`](BACKUP_AND_ROLLBACK.md).

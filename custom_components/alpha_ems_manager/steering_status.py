@@ -35,6 +35,7 @@ from .ems.status.steering_blockers import (
     steering_blockers,
 )
 from .ems_bridge import entry_options
+from .ems_runner import BLOCKED_UNCONFIRMED_TARIFFS
 
 _COMMAND_ACTIONS = (
     ECONOMIC_ACTION_CHARGE,
@@ -47,6 +48,7 @@ STATE_STEERING = "steering"
 #: Every code the sensor can show, for the enum options and their translations.
 #: A test checks that the model can only produce codes from this list.
 ALL_CODES = (
+    "battery.tariffs_unconfirmed",
     "battery.not_planned",
     "battery.execution_unavailable",
     "battery.mode_not_active",
@@ -117,6 +119,10 @@ def build_facts(coordinator: Any) -> SteeringFacts:
             is True,
             dry_run=getattr(config, "dry_run", True) is not False,
             lp_plan_exists=plan is not None,
+            blocked_unconfirmed_tariffs=getattr(
+                getattr(coordinator, "ems_live", None), "blocked_reason", None
+            )
+            == BLOCKED_UNCONFIRMED_TARIFFS,
             battery_owner_automatic=owner == BATTERY_OWNER_AUTOMATIC,
             battery_action_executable=plan is not None
             and _executable_action(coordinator),

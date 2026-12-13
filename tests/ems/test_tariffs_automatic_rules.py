@@ -172,11 +172,19 @@ def test_assessment_flags_missing_tax_and_import_equals_export():
     same = assess_tariffs(
         opts,
         None,
-        date(2026, 12, 31),
+        date(2027, 1, 5),
         import_prices=[0.3, 0.4],
         export_prices=[0.3, 0.4],
     )
     assert "import_equals_export" in same.reasons
+    netted = assess_tariffs(
+        opts,
+        None,
+        date(2026, 12, 31),
+        import_prices=[0.3, 0.4],
+        export_prices=[0.3, 0.4],
+    )
+    assert "import_equals_export" not in netted.reasons
     ok = assess_tariffs(
         opts,
         None,

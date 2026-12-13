@@ -546,7 +546,7 @@
           "price_retention_days": "Keep price history (days)"
         },
         "data_description": {
-          "energy_tax_eur_kwh": "Energy tax per kWh, excl. VAT. Zero by default.",
+          "energy_tax_eur_kwh": "Optional. Energy tax per kWh, excl. VAT. Leave empty to use the statutory rate for the date. A value above 0 overrides it; 0 is the same as empty.",
           "export_tax_refund_eur_kwh": "Flat refund per exported kWh, applied from the rules date shown in the page description. Zero by default.",
           "export_floor_eur_kwh": "Optional. The lowest export price you expect to receive, after the feed-in fee. Leave empty for no floor. Applies from the rules date shown in the page description.",
           "feed_in_fee_eur_kwh": "Supplier fee per exported kWh. Zero by default. Applies from the rules date shown in the page description.",
@@ -707,6 +707,12 @@
     },
     "entry_required": {
       "message": "More than one Alpha EMS Manager entry is loaded; pass entry_id."
+    },
+    "steering_status_blocker_battery_tariffs_unconfirmed": {
+      "message": "Trading is blocked because the energy tariffs are not confirmed yet, so the battery is not steered."
+    },
+    "steering_status_step_battery_tariffs_unconfirmed": {
+      "message": "Confirm the tariffs in the options, then wait for the next planning round."
     },
     "steering_status_blocker_battery_not_planned": {
       "message": "There is no optimizer plan yet, so there is nothing to send to the battery."
@@ -1052,6 +1058,7 @@
         "name": "Steering status",
         "state": {
           "steering": "Steering",
+          "battery_tariffs_unconfirmed": "Battery: tariffs unconfirmed",
           "battery_not_planned": "Battery: no plan",
           "battery_execution_unavailable": "Battery: not in this release",
           "battery_mode_not_active": "Battery: Control Mode not Live",

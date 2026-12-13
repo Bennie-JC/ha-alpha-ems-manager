@@ -461,7 +461,7 @@ async def test_outage_cutoff_written_to_the_device_is_the_physical_floor(
     manual_min_soc = 20.0
     _use(monkeypatch, _Source(_report(NOW, _warning(NOW))))
     coord = _coord(ON)
-    inputs = _inputs()
+    inputs = _inputs(min_soc=manual_min_soc)
     out = await rt.EmergencyReserveRuntime().async_prepare(coord, ON, NOW, inputs)
     decision = coord.emergency_reserve
     assert decision.risk.level is RiskLevel.STORM

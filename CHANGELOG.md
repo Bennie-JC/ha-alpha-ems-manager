@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased] — 1.0.0-beta.63 (program in progress)
 
 - Program branch for 1.0.0-beta.63: financial tariff handling fixes and a fixed financial validation before release.
+- Fix: without an LP plan, expected house load today is now measured so far (EV included) plus the remaining baseline forecast, the same definition as the plan path; both days publish `includes`, `base_kwh`, `ev_kwh`, `components` and `measured_so_far_kwh` in that fallback.
 
 ## [1.0.0-beta.62] - 2026-12-13
 

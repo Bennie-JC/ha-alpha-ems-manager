@@ -67,12 +67,19 @@ def make_export(drop=(), states=None, extra=()):
     }
 
 
-def run(tmp_path, export, dashboard=DASHBOARD, capsys=None):
+def run(tmp_path, export, dashboard=DASHBOARD, capsys=None, explain=None, extra=()):
     (tmp_path / "e.json").write_text(json.dumps(export))
     (tmp_path / "d.json").write_text(json.dumps(dashboard))
-    code = tool.main(
-        ["--export", str(tmp_path / "e.json"), "--dashboard", str(tmp_path / "d.json")]
-    )
+    args = [
+        "--export",
+        str(tmp_path / "e.json"),
+        "--dashboard",
+        str(tmp_path / "d.json"),
+    ]
+    if explain is not None:
+        (tmp_path / "x.json").write_text(json.dumps(explain))
+        args += ["--explain", str(tmp_path / "x.json")]
+    code = tool.main(args + list(extra))
     return code, capsys.readouterr().out
 
 
@@ -143,3 +150,71 @@ def test_no_hardcoded_entity_ids():
     assert not re.search(
         r"\b(sensor|switch|number|select|binary_sensor|light|button)\.[a-z0-9_]+", src
     )
+
+
+UNKNOWNS = {"sensor.a2": "unavailable", "sensor.a3": "unknown"}
+
+
+def test_explained_entries_listed_with_reason(tmp_path, capsys):
+    explain = {
+        "sensor.a2": "disabled_by_default",
+        "sensor.a3": "optional_integration: needs add-on",
+    }
+    code, out = run(
+        tmp_path, make_export(states=UNKNOWNS), capsys=capsys, explain=explain
+    )
+    assert code == 1  # non-strict exit code unchanged
+    assert "  sensor.a2 [disabled_by_default]" in out
+    assert "  sensor.a3 [optional_integration: needs add-on]" in out
+
+
+def test_strict_passes_when_all_unknowns_explained(tmp_path, capsys):
+    explain = {"sensor.a2": "not_yet_published", "sensor.a3": "disabled_by_default"}
+    code, _ = run(
+        tmp_path,
+        make_export(states=UNKNOWNS),
+        capsys=capsys,
+        explain=explain,
+        extra=["--strict"],
+    )
+    assert code == 0
+
+
+def test_strict_fails_on_unexplained_unknown(tmp_path, capsys):
+    code, out = run(
+        tmp_path,
+        make_export(states=UNKNOWNS),
+        capsys=capsys,
+        explain={"sensor.a2": "not_yet_published"},
+        extra=["--strict"],
+    )
+    assert code == 1
+    assert "  sensor.a3\n" in out + "\n"
+
+
+def test_strict_fails_on_missing_even_when_explained(tmp_path, capsys):
+    code, _ = run(
+        tmp_path,
+        make_export(drop=("sensor.a1",)),
+        capsys=capsys,
+        explain={"sensor.a1": "not_yet_published"},
+        extra=["--strict"],
+    )
+    assert code == 1
+
+
+def test_strict_clean_exits_zero_and_without_strict_unchanged(tmp_path, capsys):
+    code, _ = run(tmp_path, make_export(), capsys=capsys, extra=["--strict"])
+    assert code == 0
+    code, _ = run(tmp_path, make_export(states=UNKNOWNS), capsys=capsys)
+    assert code == 1
+
+
+def test_bad_reason_category_exits_two(tmp_path, capsys):
+    code, _ = run(
+        tmp_path,
+        make_export(states=UNKNOWNS),
+        capsys=capsys,
+        explain={"sensor.a2": "because"},
+    )
+    assert code == 2

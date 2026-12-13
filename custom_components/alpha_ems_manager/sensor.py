@@ -100,6 +100,7 @@ from .const import (
     CONF_BOILER_PLANNING_ENABLED,
     CONF_EMERGENCY_RESERVE_ENABLED,
     CONF_EV_CHARGER_ENTITY,
+    CONF_EV_PLANNING_ENABLED,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONTROL_MODE_ACTIVE,
     CONTROL_STATE_OPTIONS,
@@ -196,6 +197,7 @@ from .const import (
 )
 from .coordinator import AlphaEmsCoordinator, grid_purchase_blocks
 from .ems.ev.plan_view import DECISION_REASONS as EV_DECISION_REASONS
+from .ems.ev.plan_view import REASON_DISABLED
 from .ems.execution.translate import (
     ACTION_CHARGE,
     ACTION_CURTAIL,
@@ -666,7 +668,8 @@ def _today_value(coordinator: AlphaEmsCoordinator) -> float | None:
 
     The LP expectation is the source once a plan exists: measured total so far
     (provider) plus the plan remainder. The legacy forecast only answers while
-    there is no plan, and never below the measured total.
+    there is no plan: measured so far (EV included) plus the forecast remainder,
+    the same definition as the plan path.
     """
     split = _today_split(coordinator)
     if split is not None:
@@ -676,7 +679,7 @@ def _today_value(coordinator: AlphaEmsCoordinator) -> float | None:
     if forecast is None or baseline is None or not baseline.available:
         return None
     measured = max(0.0, household_load_today(coordinator).total_kwh or 0.0)
-    return _round(max(forecast.forecast_total_kwh, measured))
+    return _round(measured + max(0.0, forecast.forecast_remaining_kwh))
 
 
 def _expectation_day(coordinator: AlphaEmsCoordinator, day_offset: int) -> Any:
@@ -686,6 +689,45 @@ def _expectation_day(coordinator: AlphaEmsCoordinator, day_offset: int) -> Any:
     if expectation is None:
         return None
     return expectation.today if day_offset == 0 else expectation.tomorrow
+
+
+def _legacy_source_attributes(
+    coordinator: AlphaEmsCoordinator, day_offset: int
+) -> dict[str, Any]:
+    """Source and shares of the legacy fallback, when its state is available.
+
+    Today is measured so far (EV included) plus the forecast remainder, so it
+    includes the EV. Tomorrow is the baseline forecast only: ``["base"]`` is
+    TEMPORARY and only honest until P-705 adds the EV term; P-705 must replace
+    this assertion.
+    """
+    attrs: dict[str, Any] = {"source": "legacy_forecast"}
+    if day_offset == 0:
+        value = _today_value(coordinator)
+        if value is None:
+            return attrs
+        load = household_load_today(coordinator)
+        measured = max(0.0, load.total_kwh or 0.0)
+        ev = max(0.0, load.ev_kwh or 0.0)
+        attrs.update(
+            includes=["base", "ev"],
+            base_kwh=_round(value - ev),
+            ev_kwh=_round(ev),
+            components={},
+            measured_so_far_kwh=_round(measured),
+        )
+    else:
+        value = _tomorrow_value(coordinator)
+        if value is None:
+            return attrs
+        attrs.update(
+            includes=["base"],
+            base_kwh=value,
+            ev_kwh=0.0,
+            components={},
+            measured_so_far_kwh=0.0,
+        )
+    return attrs
 
 
 def _source_attributes(
@@ -700,7 +742,7 @@ def _source_attributes(
     """
     day = _expectation_day(coordinator, day_offset)
     if day is None:
-        return {"source": "legacy_forecast"}
+        return _legacy_source_attributes(coordinator, day_offset)
     attrs: dict[str, Any] = {
         "source": "lp",
         "includes": ["base", *sorted(day.components_kwh)],
@@ -1395,13 +1437,30 @@ def _ev_expected_soc_value(coordinator: AlphaEmsCoordinator) -> float | None:
 def _ev_decision_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Return the raw reason code behind the enum state."""
     view = _ev_view(coordinator)
-    return {} if view is None else {"detail": view.detail}
+    if view is not None:
+        return {"detail": view.detail}
+    if _ev_decision_reason_value(coordinator) is None:
+        return {
+            "unavailable_reason": "no_ev_plan",
+            "unavailable_reason_text": (
+                "EV planning is on but no EV plan is available yet."
+            ),
+        }
+    return {}
 
 
 def _ev_decision_reason_value(coordinator: AlphaEmsCoordinator) -> str | None:
-    """Return why the EV charger is on or off now, or None without planning."""
+    """Return why the EV charger is on or off now.
+
+    ``disabled`` when EV planning is configured off; ``None`` while planning is
+    on but there is no view (planner failed, blocked or not run yet).
+    """
     view = _ev_view(coordinator)
-    return None if view is None else view.reason
+    if view is not None:
+        return view.reason
+    if entry_options(coordinator).get(CONF_EV_PLANNING_ENABLED, False) is not True:
+        return REASON_DISABLED
+    return None
 
 
 def _minimum_soc_forecast_value(coordinator: AlphaEmsCoordinator) -> datetime | None:
@@ -1561,10 +1620,19 @@ def _with_reason(
     return attrs
 
 
+def _market_price_now(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Return the bare market price of the current quarter, supplier-independent."""
+    now = dt_util.utcnow().astimezone(UTC)
+    current = now - (now - _EPOCH) % _PRICE_STEP
+    for start, market in coordinator.market_quarters():
+        if start == current:
+            return _round_price(market)
+    return None
+
+
 def _import_price_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     attrs = _price_attributes(coordinator, _IMPORT_COL)
-    rows = _price_rows(coordinator)
-    attrs["market_eur_kwh"] = _round_price(rows[0][1]) if rows else None
+    attrs["market_eur_kwh"] = _market_price_now(coordinator)
     return _with_reason(coordinator, SENSOR_IMPORT_PRICE, attrs, _IMPORT_COL)
 
 
