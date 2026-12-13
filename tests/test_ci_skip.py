@@ -1,0 +1,224 @@
+"""Gate decisions of scripts/ci_skip.py and the workflow YAML around them."""
+
+import importlib.util
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+spec = importlib.util.spec_from_file_location(
+    "ci_skip", ROOT / "scripts" / "ci_skip.py"
+)
+ci_skip = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ci_skip)
+
+NOW = datetime(2026, 12, 13, 3, 0, tzinfo=UTC)
+GREEN = {"tree": "T1", "tests": ["success"] * 8}
+
+
+def test_same_tree_green_skips():
+    assert ci_skip.decide_push("T1", [GREEN], set()) is True
+
+
+def test_red_on_the_tree_runs():
+    assert ci_skip.decide_push("T1", [GREEN], {"T1"}) is False
+
+
+def test_different_tree_runs():
+    assert ci_skip.decide_push("T2", [GREEN], set()) is False
+
+
+def test_green_run_with_skipped_tests_is_no_proof():
+    run = {"tree": "T1", "tests": ["skipped"] * 8}
+    assert ci_skip.decide_push("T1", [run], set()) is False
+    assert ci_skip.decide_push("T1", [{"tree": "T1", "tests": []}], set()) is False
+    assert ci_skip.decide_push("T1", [{"tree": "T1", "tests": None}], set()) is False
+
+
+def test_empty_data_runs():
+    assert ci_skip.decide_push("T1", [], set()) is False
+    assert ci_skip.decide_push("", [GREEN], set()) is False
+
+
+def test_nightly_decisions():
+    day = timedelta(days=1)
+    last = {"completed_at": NOW - day}
+    assert ci_skip.decide_nightly("h", 0, last, NOW) is False
+    assert ci_skip.decide_nightly("h", 3, last, NOW) is True
+    assert ci_skip.decide_nightly("h", None, last, NOW) is True
+    assert ci_skip.decide_nightly("h", 0, {"completed_at": NOW - 8 * day}, NOW) is True
+    assert ci_skip.decide_nightly("h", 0, None, NOW) is True
+
+
+class FakeApi:
+    """Stubbed GitHub API: trees by sha, runs by status, jobs by run id."""
+
+    def __init__(self, runs_by_file, jobs, trees, ahead=0, fail=False):
+        self.runs_by_file, self.jobs, self.trees = runs_by_file, jobs, trees
+        self.ahead, self.fail, self.paths = ahead, fail, []
+
+    def __call__(self, path):
+        self.paths.append(path)
+        if self.fail:
+            raise OSError("boom")
+        if "/git/commits/" in path:
+            return {"tree": {"sha": self.trees[path.rsplit("/", 1)[1]]}}
+        if "/actions/workflows/" in path:
+            file = path.split("/workflows/")[1].split("/")[0]
+            status = path.split("status=")[1].split("&")[0]
+            return {"workflow_runs": self.runs_by_file.get((file, status), [])}
+        if "/actions/runs/" in path:
+            run_id = int(path.split("/runs/")[1].split("/")[0])
+            return {"jobs": self.jobs[run_id]}
+        if "/compare/" in path:
+            return {"ahead_by": self.ahead}
+        raise AssertionError(path)
+
+
+def _run(rid, sha, conclusion="success", updated="2026-12-12T03:00:00Z"):
+    return {"id": rid, "head_sha": sha, "conclusion": conclusion, "updated_at": updated}
+
+
+def _push(api, tmp_path, event="push", ref_type="branch"):
+    out = tmp_path / "out"
+    env = {
+        "REPO": "o/r",
+        "SHA": "cur",
+        "REF_TYPE": ref_type,
+        "EVENT_NAME": event,
+        "GITHUB_OUTPUT": str(out),
+    }
+    import os
+
+    old = os.environ.get("GITHUB_OUTPUT")
+    os.environ["GITHUB_OUTPUT"] = str(out)
+    try:
+        ci_skip.main(["push"], api=api, env=env, now=NOW)
+    finally:
+        if old is None:
+            del os.environ["GITHUB_OUTPUT"]
+        else:
+            os.environ["GITHUB_OUTPUT"] = old
+    return out.read_text().strip()
+
+
+TESTS_OK = [{"name": f"Tests (shard {i}/8)", "conclusion": "success"} for i in range(8)]
+
+
+def test_cli_green_tree_skips(tmp_path):
+    api = FakeApi(
+        {("ci.yml", "success"): [_run(1, "pr")]}, {1: TESTS_OK}, {"cur": "T", "pr": "T"}
+    )
+    assert _push(api, tmp_path) == "already_passed=true"
+
+
+def test_cli_one_green_and_one_red_on_same_tree_runs(tmp_path):
+    api = FakeApi(
+        {
+            ("ci.yml", "success"): [_run(1, "pr")],
+            ("ci.yml", "failure"): [_run(2, "other", "failure")],
+        },
+        {1: TESTS_OK},
+        {"cur": "T", "pr": "T", "other": "T"},
+    )
+    assert _push(api, tmp_path) == "already_passed=false"
+    assert any("status=failure" in p for p in api.paths)
+    assert any("status=success" in p for p in api.paths)
+
+
+def test_cli_api_error_runs(tmp_path):
+    assert _push(FakeApi({}, {}, {}, fail=True), tmp_path) == "already_passed=false"
+
+
+def test_cli_malformed_response_runs(tmp_path):
+    assert _push(lambda path: {}, tmp_path) == "already_passed=false"
+
+
+def test_cli_non_push_event_runs(tmp_path):
+    api = FakeApi(
+        {("ci.yml", "success"): [_run(1, "pr")]}, {1: TESTS_OK}, {"cur": "T", "pr": "T"}
+    )
+    assert _push(api, tmp_path, event="schedule") == "already_passed=false"
+
+
+def _nightly(api, tmp_path):
+    import os
+
+    out = tmp_path / "nout"
+    os.environ["GITHUB_OUTPUT"] = str(out)
+    try:
+        ci_skip.main(["nightly"], api=api, env={"REPO": "o/r", "SHA": "cur"}, now=NOW)
+    finally:
+        del os.environ["GITHUB_OUTPUT"]
+    return out.read_text().strip()
+
+
+REAL = [{"name": "Nightly full suite / Tests (shard 1/8)", "conclusion": "success"}]
+SKIPPED = [{"name": "Nightly full suite", "conclusion": "skipped"}]
+
+
+def test_nightly_cli_skips_when_nothing_changed(tmp_path):
+    api = FakeApi(
+        {("nightly.yml", "success"): [_run(5, "old")]}, {5: REAL}, {}, ahead=0
+    )
+    assert _nightly(api, tmp_path) == "run=false"
+
+
+def test_nightly_cli_runs_on_new_commits(tmp_path):
+    api = FakeApi(
+        {("nightly.yml", "success"): [_run(5, "old")]}, {5: REAL}, {}, ahead=2
+    )
+    assert _nightly(api, tmp_path) == "run=true"
+
+
+def test_nightly_cli_runs_when_last_real_run_is_old(tmp_path):
+    run = _run(5, "old", updated="2026-12-05T03:00:00Z")
+    api = FakeApi({("nightly.yml", "success"): [run]}, {5: REAL}, {}, ahead=0)
+    assert _nightly(api, tmp_path) == "run=true"
+
+
+def test_nightly_skipped_full_suite_is_not_a_success(tmp_path):
+    # Newest night succeeded only because full-suite was skipped; the real one is old.
+    runs = [
+        _run(6, "old", updated="2026-12-12T03:00:00Z"),
+        _run(5, "old", updated="2026-12-04T03:00:00Z"),
+    ]
+    api = FakeApi(
+        {("nightly.yml", "success"): runs}, {6: SKIPPED, 5: REAL}, {}, ahead=0
+    )
+    assert _nightly(api, tmp_path) == "run=true"
+    api = FakeApi({("nightly.yml", "success"): runs[:1]}, {6: SKIPPED}, {}, ahead=0)
+    (tmp_path / "nout").unlink()
+    assert _nightly(api, tmp_path) == "run=true"
+
+
+def test_nightly_api_error_runs(tmp_path):
+    assert _nightly(FakeApi({}, {}, {}, fail=True), tmp_path) == "run=true"
+
+
+def _wf(name):
+    return yaml.safe_load((ROOT / ".github" / "workflows" / name).read_text("utf-8"))
+
+
+def test_ci_concurrency_cancels_only_pull_requests():
+    conc = _wf("ci.yml")["concurrency"]
+    assert conc["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+    assert "ref_type" in conc["group"]
+
+
+def test_nightly_workflow_shape():
+    wf = _wf("nightly.yml")
+    assert wf["permissions"] == {"contents": "read", "actions": "read"}
+    assert wf["concurrency"] == {
+        "group": "nightly-gate-${{ github.ref }}",
+        "cancel-in-progress": False,
+    }
+    on = wf.get("on", wf.get(True))
+    assert "schedule" in on and "workflow_dispatch" in on
+    assert set(wf["jobs"]) == {"nightly-gate", "full-suite"}
+    full = wf["jobs"]["full-suite"]
+    assert full["name"] == "Nightly full suite"
+    assert full["uses"] == "./.github/workflows/ci.yml"
+    assert full["needs"] == "nightly-gate"
+    assert full["if"] == "needs.nightly-gate.outputs.run == 'true'"

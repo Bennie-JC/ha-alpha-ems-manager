@@ -46,10 +46,26 @@ def test_startup_jobs_are_unconditional_and_bounded():
     jobs = _jobs_by_name()
     for name in EXPECTED:
         job = jobs[name]
+        if name == "Twin tests":
+            continue  # gated by the tree-based skip gate, see the test below
         assert "if" not in job, name
         assert "needs" not in job, name
         assert isinstance(job.get("timeout-minutes"), int), name
         assert "concurrency" not in job, name
+
+
+def test_twin_joins_the_tree_skip_gate():
+    job = _jobs_by_name()["Twin tests"]
+    assert job["needs"] == ["verify_sha"]
+    assert job["if"] == "needs.verify_sha.outputs.already_passed != 'true'"
+    assert isinstance(job.get("timeout-minutes"), int)
+
+
+def test_ci_is_callable_and_keeps_its_jobs():
+    assert "workflow_call" in _triggers(_load("ci.yml"))
+    names = set(_jobs_by_name())
+    assert {"Lint", "Prior verification", "Coverage report", "Twin tests"} <= names
+    assert any(n.startswith("Tests (shard") for n in names)
 
 
 def test_clean_install_keeps_pinned_image_and_pip_cache():

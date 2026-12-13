@@ -122,6 +122,8 @@ def test_no_fork_based_guard_remains_in_workflow_files():
 def test_guard_in_real_workflows_is_the_exact_expression():
     for path in WORKFLOW_FILES:
         for name, job in _load(path)["jobs"].items():
+            if str(job.get("uses", "")).startswith("./"):
+                continue  # local reusable-workflow call: the callee carries runs-on
             assert _norm(job["runs-on"]) in {_norm(GUARD), _norm(ARM_RUNNER)}, (
                 f"{path.name}:{name}"
             )
