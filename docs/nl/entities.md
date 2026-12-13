@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **44 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 47.
+**In één zin:** Alpha EMS maakt **46 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 49 (plus maximaal drie optionele verwachtingssensoren).
 
-<!-- entity-count: 47 -->
+<!-- entity-count: 49 -->
 
 ## Waarom dit belangrijk is
 
@@ -394,6 +394,26 @@ of de accugrootte niet bekend is.
 Waarom de lader nu aan of uit staat: `charging`, `waiting`, `after_departure`,
 `not_connected`, `disabled`, `at_target`, `capped` of `input_problem`. Het attribuut
 `detail` bevat de ruwe redencode.
+
+### Verwachtingssensoren
+
+Deze sensoren lezen alleen de centrale energieverwachting van het plan; ze rekenen niets uit.
+Elke waarde is het deel van **vandaag** dat het plan nog moet dekken (van nu tot
+middernacht), in kWh. Het attribuut `tomorrow_kwh` geeft dezelfde waarde voor morgen.
+Basis + verwarmen/koelen + boiler + EV + overig is samen het plantotaal van de dag.
+
+`sensor.alpha_ems_expected_base_load` — kWh
+
+De last die geen gepland flexibel apparaat is.
+
+`sensor.alpha_ems_expected_pv` — kWh
+
+De PV-energie die het plan verwacht te gebruiken.
+
+`sensor.alpha_ems_expected_heating_cooling`, `sensor.alpha_ems_expected_boiler` en
+`sensor.alpha_ems_expected_ev_need` — kWh
+
+Alleen aangemaakt als airco-/warmtepompplanning, boilerplanning of een EV-lader is ingesteld.
 
 ### Plansensoren en plan_source
 

@@ -270,6 +270,8 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
             f"{entry_id}_ev_expected_soc_at_departure"
         ),
         "sensor.alpha_ems_ev_decision_reason": f"{entry_id}_ev_decision_reason",
+        "sensor.alpha_ems_expected_base_load": f"{entry_id}_expected_base_load",
+        "sensor.alpha_ems_expected_pv": f"{entry_id}_expected_pv",
         # The insight sensors (EMS next generation) are additive.
         "sensor.alpha_ems_next_action": f"{entry_id}_ng_next_action",
         "sensor.alpha_ems_decision_reason": f"{entry_id}_ng_decision_reason",

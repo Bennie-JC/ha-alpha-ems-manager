@@ -440,8 +440,10 @@ async def test_the_entity_set_is_unchanged(
         "sensor.alpha_ems_ev_charge_plan",  # #1007
         "sensor.alpha_ems_ev_decision_reason",  # #1007
         "sensor.alpha_ems_ev_expected_soc_at_departure",  # #1007
+        "sensor.alpha_ems_expected_base_load",  # #1017
         "sensor.alpha_ems_expected_house_load_today",
         "sensor.alpha_ems_expected_house_load_tomorrow",
+        "sensor.alpha_ems_expected_pv",  # #1017
         "sensor.alpha_ems_export_price",  # #551
         "sensor.alpha_ems_fallback_reason",
         "sensor.alpha_ems_forecast_error_7_days",

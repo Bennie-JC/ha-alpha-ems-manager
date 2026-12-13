@@ -2,9 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **44 sensors, one binary sensor, one select and one switch** — 47 in total.
+**In one sentence:** Alpha EMS creates **46 sensors, one binary sensor, one select and one switch** — 49 in total, plus up to three optional expectation sensors.
 
-<!-- entity-count: 47 -->
+<!-- entity-count: 49 -->
 
 ## Why this matters
 
@@ -387,6 +387,26 @@ SoC or the battery size is not known.
 Why the charger is on or off now: `charging`, `waiting`, `after_departure`,
 `not_connected`, `disabled`, `at_target`, `capped` or `input_problem`. The attribute
 `detail` carries the raw reason code.
+
+### Expectation sensors
+
+These sensors only read the central energy expectation of the plan; they compute nothing.
+Each state is the part of **today** that the plan still has to cover (from now to
+midnight), in kWh. The attribute `tomorrow_kwh` gives the same figure for tomorrow. Base +
+heating/cooling + boiler + EV + other adds up to the plan's total for the day.
+
+`sensor.alpha_ems_expected_base_load` — kWh
+
+The load that is not one of the planned flexible devices.
+
+`sensor.alpha_ems_expected_pv` — kWh
+
+The PV energy the plan expects to use.
+
+`sensor.alpha_ems_expected_heating_cooling`, `sensor.alpha_ems_expected_boiler` and
+`sensor.alpha_ems_expected_ev_need` — kWh
+
+Only created when airco/heat pump planning, boiler planning or an EV charger is set up.
 
 ### Plan sensors and plan_source
 

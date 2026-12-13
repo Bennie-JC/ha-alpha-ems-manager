@@ -29,4 +29,5 @@ INSIGHT_ENTITIES = frozenset(
 # 28 -> 31 with the three forecast error trend sensors (#910).
 # 31 -> 34 with the three EV dashboard sensors (#1007).
 # 34 -> 35 with the EV charge-now switch (#1009).
-LEGACY_ENTITY_COUNT = 35
+# 35 -> 37 with the two always-on expectation sensors (#1017).
+LEGACY_ENTITY_COUNT = 37

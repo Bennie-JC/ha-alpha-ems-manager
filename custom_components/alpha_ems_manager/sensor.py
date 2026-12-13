@@ -95,7 +95,10 @@ from .const import (
     CAMPAIGN_BOUNDARY_BATTERY,
     CAMPAIGN_BOUNDARY_METER,
     CAMPAIGN_OUTCOMES,
+    CONF_AIRCO_PLANNING_ENABLED,
+    CONF_BOILER_PLANNING_ENABLED,
     CONF_EMERGENCY_RESERVE_ENABLED,
+    CONF_EV_CHARGER_ENTITY,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONTROL_MODE_ACTIVE,
     CONTROL_STATE_OPTIONS,
@@ -151,8 +154,13 @@ from .const import (
     SENSOR_EV_CHARGE_PLAN,
     SENSOR_EV_DECISION_REASON,
     SENSOR_EV_EXPECTED_SOC_AT_DEPARTURE,
+    SENSOR_EXPECTED_BASE,
+    SENSOR_EXPECTED_BOILER,
+    SENSOR_EXPECTED_EV,
+    SENSOR_EXPECTED_HEATING_COOLING,
     SENSOR_EXPECTED_LOAD_TODAY,
     SENSOR_EXPECTED_LOAD_TOMORROW,
+    SENSOR_EXPECTED_PV,
     SENSOR_EXPORT_PRICE,
     SENSOR_FORECAST_ERROR_WINDOW,
     SENSOR_FORECAST_ERROR_YESTERDAY,
@@ -2754,6 +2762,109 @@ FORECAST_ERROR_TREND_SENSORS: tuple[AlphaEmsSensorDescription, ...] = tuple(
 )
 
 
+def _expectation_field(
+    field: str, component: str | None = None
+) -> Callable[[AlphaEmsCoordinator], float | None]:
+    """Build a value function over one field of today's central expectation.
+
+    Read only: the figure is the plan's remaining part of today, exactly as
+    ``plan_view.expectation`` holds it, with no recomputation. ``component``
+    selects an entry of ``components_kwh``; an absent component reads ``None``.
+    """
+
+    def value(coordinator: AlphaEmsCoordinator) -> float | None:
+        day = _expectation_day(coordinator, 0)
+        if day is None:
+            return None
+        if component is None:
+            return _round(getattr(day, field))
+        raw = day.components_kwh.get(component)
+        return None if raw is None else _round(raw)
+
+    return value
+
+
+def _expectation_attributes(
+    field: str, component: str | None = None
+) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
+    """Say what the state covers and give tomorrow's figure beside it."""
+
+    def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+        tomorrow = _expectation_day(coordinator, 1)
+        if tomorrow is None:
+            return {}
+        if component is None:
+            raw = getattr(tomorrow, field)
+        else:
+            raw = tomorrow.components_kwh.get(component)
+        return {
+            "covers": "plan_remaining_today",
+            "tomorrow_kwh": None if raw is None else _round(raw),
+        }
+
+    return attributes
+
+
+def _expectation_sensor(
+    key: str, name: str, icon: str, field: str, component: str | None = None
+) -> AlphaEmsSensorDescription:
+    return AlphaEmsSensorDescription(
+        key=key,
+        name=name,
+        icon=icon,
+        translation_key=key,
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        value_fn=_expectation_field(field, component),
+        attributes_fn=_expectation_attributes(field, component),
+        unrecorded=True,
+    )
+
+
+#: Always registered: the base load and the PV the plan expects to use.
+EXPECTATION_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
+    _expectation_sensor(
+        SENSOR_EXPECTED_BASE,
+        "Expected base load",
+        "mdi:home-lightning-bolt-outline",
+        "base_kwh",
+    ),
+    _expectation_sensor(SENSOR_EXPECTED_PV, "Expected PV", "mdi:solar-power", "pv_kwh"),
+)
+#: Registered only when the equipment exists (see ``_expectation_descriptions``).
+EXPECTATION_HEATING_COOLING_SENSOR = _expectation_sensor(
+    SENSOR_EXPECTED_HEATING_COOLING,
+    "Expected heating cooling",
+    "mdi:heat-pump",
+    "components_kwh",
+    "airco",
+)
+EXPECTATION_BOILER_SENSOR = _expectation_sensor(
+    SENSOR_EXPECTED_BOILER,
+    "Expected boiler",
+    "mdi:water-boiler",
+    "components_kwh",
+    "boiler",
+)
+EXPECTATION_EV_SENSOR = _expectation_sensor(
+    SENSOR_EXPECTED_EV, "Expected EV need", "mdi:ev-station", "components_kwh", "ev"
+)
+
+
+def _expectation_descriptions(
+    options: dict[str, Any], coordinator: AlphaEmsCoordinator
+) -> tuple[AlphaEmsSensorDescription, ...]:
+    """The expectation sensors for the equipment this installation has."""
+    found = EXPECTATION_SENSORS
+    if options.get(CONF_AIRCO_PLANNING_ENABLED, False) is True:
+        found += (EXPECTATION_HEATING_COOLING_SENSOR,)
+    if options.get(CONF_BOILER_PLANNING_ENABLED, False) is True:
+        found += (EXPECTATION_BOILER_SENSOR,)
+    if coordinator.ev_configured or options.get(CONF_EV_CHARGER_ENTITY):
+        found += (EXPECTATION_EV_SENSOR,)
+    return found
+
+
 def _reserve(coordinator: AlphaEmsCoordinator) -> Any:
     """Return the emergency reserve decision, or ``None`` when there is none."""
     return getattr(coordinator, "emergency_reserve", None)
@@ -2981,6 +3092,7 @@ async def async_setup_entry(
         else SENSORS
     )
     descriptions = descriptions + FORECAST_ERROR_TREND_SENSORS
+    descriptions = descriptions + _expectation_descriptions(options, coordinator)
     if outage_detection_configured(options):
         descriptions = descriptions + OUTAGE_SENSORS
     async_add_entities(
