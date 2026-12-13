@@ -1,0 +1,120 @@
+"""Registry reader adapter: synthetic registry entries to RegistrySnapshot."""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.alpha_ems_manager.ems.discovery.reader import (
+    async_read_snapshot,
+)
+
+PKG = Path(__file__).resolve().parents[3] / "custom_components" / "alpha_ems_manager"
+READER = PKG / "ems" / "discovery" / "reader.py"
+
+
+async def test_snapshot_from_synthetic_registries(hass):
+    entry = MockConfigEntry(domain="acme", title="Acme")
+    entry.add_to_hass(hass)
+    dev_reg = dr.async_get(hass)
+    hub = dev_reg.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={("acme", "hub")},
+        name="Hub",
+    )
+    dev = dev_reg.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={("acme", "bat")},
+        name="Battery",
+        manufacturer="Acme",
+        model="B1",
+        sw_version="1.2",
+        via_device=("acme", "hub"),
+    )
+    ent_reg = er.async_get(hass)
+    ent_reg.async_get_or_create(
+        "sensor",
+        "acme",
+        "soc",
+        suggested_object_id="soc",
+        config_entry=entry,
+        device_id=dev.id,
+        original_device_class="battery",
+        unit_of_measurement="%",
+        translation_key="soc_key",
+        capabilities={"state_class": "measurement"},
+    )
+    ent_reg.async_get_or_create(
+        "sensor",
+        "acme",
+        "off",
+        suggested_object_id="off",
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    ent_reg.async_get_or_create(
+        "sensor",
+        "acme",
+        "hid",
+        suggested_object_id="hid",
+        hidden_by=er.RegistryEntryHider.USER,
+    )
+    hass.states.async_set("sensor.soc", "55", {"unit_of_measurement": "%"})
+    hass.states.async_set("sensor.off", "1")
+
+    snap = await async_read_snapshot(hass)
+
+    assert [(c.entry_id, c.domain, c.title) for c in snap.config_entries] == [
+        (entry.entry_id, "acme", "Acme")
+    ]
+    by_id = {d.device_id: d for d in snap.devices}
+    d = by_id[dev.id]
+    assert (d.manufacturer, d.model, d.sw_version) == ("Acme", "B1", "1.2")
+    assert d.via_device_id == hub.id
+    assert d.config_entry_ids == (entry.entry_id,)
+
+    ents = {e.entity_id: e for e in snap.entities}
+    assert set(ents) == {"sensor.soc", "sensor.hid"}
+    soc = ents["sensor.soc"]
+    assert soc.domain == "sensor"
+    assert soc.platform == "acme"
+    assert soc.device_id == dev.id
+    assert soc.device_class == soc.original_device_class == "battery"
+    assert soc.unit == "%"
+    assert soc.translation_key == "soc_key"
+    assert soc.entity_category is None
+    assert soc.capabilities == (("state_class", "measurement"),)
+    assert not soc.hidden
+    assert ents["sensor.hid"].hidden
+
+    assert [s.entity_id for s in snap.states] == ["sensor.soc"]
+    assert snap.states[0].state == "55"
+    assert snap.states[0].attributes == (("unit_of_measurement", "%"),)
+
+
+async def test_empty_registries(hass):
+    snap = await async_read_snapshot(hass)
+    assert snap.entities == ()
+    assert snap.config_entries == ()
+
+
+def test_reader_makes_no_write_call():
+    tree = ast.parse(READER.read_text())
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            names.add(node.attr)
+        elif isinstance(node, ast.Name):
+            names.add(node.id)
+    for name in names:
+        assert not name.startswith("async_update"), name
+        assert name not in {"async_call", "async_save", "async_delay_save"}, name
+    assert "ConfigEntryState" not in READER.read_text()
+
+
+def test_package_init_does_not_import_reader():
+    init = (READER.parent / "__init__.py").read_text()
+    assert "reader" not in init
