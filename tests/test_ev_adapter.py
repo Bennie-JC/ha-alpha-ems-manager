@@ -1,0 +1,368 @@
+"""The generic EV charger adapter: gates, service table, ownership, conflicts."""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from custom_components.alpha_ems_manager import ev_adapter
+from custom_components.alpha_ems_manager.const import EV_CONTROL_EXECUTION_AVAILABLE
+from custom_components.alpha_ems_manager.ems.execution.ev import EvIntent
+from custom_components.alpha_ems_manager.ev_adapter import (
+    EV_YIELD_FOR,
+    EvAdapterState,
+    async_write_ev,
+    ev_capabilities,
+)
+
+NOW = datetime(2026, 1, 5, 8, 0, tzinfo=UTC)
+SWITCH = "switch.synthetic_charge"
+NUMBER_A = "number.synthetic_current"
+NUMBER_W = "number.synthetic_power"
+SELECT = "select.synthetic_mode"
+
+CURRENT = {
+    "ev_control_enabled": True,
+    "ev_charge_switch_entity": SWITCH,
+    "ev_current_number_entity": NUMBER_A,
+}
+POWER = {"ev_control_enabled": True, "ev_power_number_entity": NUMBER_W}
+SWITCH_ONLY = {"ev_control_enabled": True, "ev_charge_switch_entity": SWITCH}
+
+
+def _intent(amps: float = 10.0, on: bool = True) -> EvIntent:
+    return EvIntent(on, amps * 690.0, amps, NOW)
+
+
+def _hass(states: dict[str, str] | None = None) -> MagicMock:
+    hass = MagicMock()
+    hass.services.async_call = AsyncMock()
+    hass.states.get = lambda eid: (
+        SimpleNamespace(state=(states or {})[eid]) if eid in (states or {}) else None
+    )
+    return hass
+
+
+@pytest.fixture(autouse=True)
+def _release(monkeypatch):
+    monkeypatch.setattr(ev_adapter, "EV_CONTROL_EXECUTION_AVAILABLE", True)
+
+
+def _write(hass, options, intent=None, state=None, *, now=NOW, **kw):
+    state = state if state is not None else EvAdapterState()
+    kw.setdefault("control_mode", "active")
+    result = asyncio.run(
+        async_write_ev(
+            hass,
+            ev_capabilities(options),
+            _intent() if intent is None else intent,
+            state,
+            options=options,
+            now=now,
+            **kw,
+        )
+    )
+    return result, state
+
+
+def _calls(hass):
+    return [c.args[:3] for c in hass.services.async_call.call_args_list]
+
+
+def test_release_constant_ships_false():
+    assert EV_CONTROL_EXECUTION_AVAILABLE is False
+
+
+@pytest.mark.parametrize("gate", ["release", "option", "mode", "owner"])
+def test_any_closed_gate_makes_no_call(monkeypatch, gate):
+    options = dict(CURRENT)
+    kw: dict = {}
+    if gate == "release":
+        monkeypatch.setattr(ev_adapter, "EV_CONTROL_EXECUTION_AVAILABLE", False)
+    elif gate == "option":
+        options["ev_control_enabled"] = False
+    elif gate == "mode":
+        kw["control_mode"] = "dry_run"
+    else:
+        kw["owner_state"] = "manual"
+    hass = _hass()
+    result, state = _write(hass, options, **kw)
+    assert result.status == "skipped"
+    hass.services.async_call.assert_not_called()
+    assert state.last_on is None
+
+
+def test_current_charger_sets_the_number_then_starts():
+    hass = _hass()
+    result, state = _write(hass, CURRENT)
+    assert result.status == "written"
+    assert _calls(hass) == [
+        ("number", "set_value", {"entity_id": NUMBER_A, "value": 10.0}),
+        ("switch", "turn_on", {"entity_id": SWITCH}),
+    ]
+    assert (state.last_value, state.last_on) == (10.0, True)
+
+
+def test_current_is_clamped_to_the_max_current_option():
+    hass = _hass()
+    _write(hass, {**CURRENT, "ev_max_current_a": 8}, _intent(20.0))
+    assert _calls(hass)[0][2]["value"] == 8.0
+
+
+def test_power_charger_sets_watts():
+    hass = _hass()
+    result, _ = _write(hass, POWER, _intent(10.0))
+    assert result.status == "written"
+    assert _calls(hass) == [
+        ("number", "set_value", {"entity_id": NUMBER_W, "value": 6900.0})
+    ]
+
+
+def test_power_charger_off_without_switch_writes_zero():
+    hass = _hass({NUMBER_W: "6900"})
+    state = EvAdapterState(last_value=6900.0, last_on=True, written_at=NOW)
+    later = NOW + timedelta(hours=1)
+    _write(hass, POWER, _intent(0.0, on=False), state, now=later)
+    assert _calls(hass)[0][2] == {"entity_id": NUMBER_W, "value": 0.0}
+
+
+def test_switch_only_charger_turns_on_and_off():
+    hass = _hass({SWITCH: "on"})
+    _, state = _write(hass, SWITCH_ONLY)
+    assert _calls(hass) == [("switch", "turn_on", {"entity_id": SWITCH})]
+    later = NOW + timedelta(hours=1)
+    _write(hass, SWITCH_ONLY, _intent(0.0, on=False), state, now=later)
+    assert _calls(hass)[-1] == ("switch", "turn_off", {"entity_id": SWITCH})
+
+
+def test_select_only_charger_uses_the_configured_options():
+    hass = _hass()
+    options = {
+        "ev_control_enabled": True,
+        "ev_mode_select_entity": SELECT,
+        "ev_mode_select_on_option": "Charge",
+        "ev_mode_select_off_option": "Stop",
+    }
+    _write(hass, options)
+    assert _calls(hass) == [
+        ("select", "select_option", {"entity_id": SELECT, "option": "Charge"})
+    ]
+
+
+def test_select_without_option_names_is_invalid():
+    hass = _hass()
+    options = {"ev_control_enabled": True, "ev_mode_select_entity": SELECT}
+    result, _ = _write(hass, options)
+    assert result.status == "invalid"
+    hass.services.async_call.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {**POWER, "ev_power_number_entity": "sensor.synthetic_power"},
+        {**SWITCH_ONLY, "ev_charge_switch_entity": "light.synthetic"},
+    ],
+)
+def test_wrong_entity_domain_is_refused_before_any_call(options):
+    hass = _hass()
+    result, state = _write(hass, options)
+    assert (result.status, result.detail) == ("invalid", "wrong_domain")
+    hass.services.async_call.assert_not_called()
+    assert state.last_on is None
+
+
+def test_no_configured_entity_is_invalid():
+    hass = _hass()
+    result, _ = _write(hass, {"ev_control_enabled": True})
+    assert (result.status, result.detail) == ("invalid", "no_control")
+    hass.services.async_call.assert_not_called()
+
+
+def test_identical_intent_does_not_write_again():
+    hass = _hass({NUMBER_A: "10.0"})
+    _, state = _write(hass, CURRENT)
+    hass.services.async_call.reset_mock()
+    result, _ = _write(hass, CURRENT, state=state, now=NOW + timedelta(minutes=15))
+    assert result.status == "unchanged"
+    hass.services.async_call.assert_not_called()
+
+
+@pytest.mark.parametrize("conflict", ["unplanned_charging", "external_override"])
+def test_a_reported_conflict_prevents_a_write(conflict):
+    hass = _hass()
+    result, state = _write(hass, CURRENT, conflict=conflict)
+    assert (result.status, result.detail) == ("skipped", f"conflict_{conflict}")
+    hass.services.async_call.assert_not_called()
+    assert state.last_on is None
+
+
+def test_external_change_blocks_writes_for_four_hours():
+    hass = _hass({NUMBER_A: "10.0"})
+    _, state = _write(hass, CURRENT)
+    hass.services.async_call.reset_mock()
+    hass.states.get = lambda eid: SimpleNamespace(state="16.0")
+    t1 = NOW + timedelta(minutes=15)
+    result, _ = _write(hass, CURRENT, _intent(12.0), state, now=t1)
+    assert (result.status, result.detail) == ("skipped", "yield_external")
+    assert state.ownership.yield_until == t1 + EV_YIELD_FOR
+    inside = t1 + EV_YIELD_FOR - timedelta(minutes=1)
+    result, _ = _write(hass, CURRENT, _intent(12.0), state, now=inside)
+    assert result.detail == "yield_external"
+    hass.services.async_call.assert_not_called()
+    after = t1 + EV_YIELD_FOR
+    result, _ = _write(hass, CURRENT, _intent(12.0), state, now=after)
+    assert result.status == "written"
+
+
+@pytest.mark.parametrize("raw", ["unavailable", "unknown", "abc", "nan"])
+def test_unreadable_read_back_fails_closed(raw):
+    hass = _hass({NUMBER_A: "10.0"})
+    _, state = _write(hass, CURRENT)
+    hass.services.async_call.reset_mock()
+    hass.states.get = lambda eid: SimpleNamespace(state=raw)
+    result, _ = _write(
+        hass, CURRENT, _intent(12.0), state, now=NOW + timedelta(minutes=15)
+    )
+    assert (result.status, result.detail) == ("skipped", "read_failed")
+    hass.services.async_call.assert_not_called()
+
+
+def test_missing_entity_state_fails_closed():
+    hass = _hass()
+    state = EvAdapterState(last_value=10.0, last_on=True, written_at=NOW)
+    result, _ = _write(
+        hass, CURRENT, _intent(12.0), state, now=NOW + timedelta(hours=1)
+    )
+    assert result.detail == "read_failed"
+
+
+def test_min_on_and_min_off_hold():
+    hass = _hass({SWITCH: "on"})
+    _, state = _write(hass, SWITCH_ONLY)
+    hass.services.async_call.reset_mock()
+    soon = NOW + timedelta(seconds=60)
+    result, _ = _write(hass, SWITCH_ONLY, _intent(0.0, on=False), state, now=soon)
+    assert result.detail == "min_on"
+    later = NOW + timedelta(seconds=400)
+    result, state = _write(hass, SWITCH_ONLY, _intent(0.0, on=False), state, now=later)
+    assert result.status == "written"
+    hass.states.get = lambda eid: SimpleNamespace(state="off")
+    result, _ = _write(
+        hass, SWITCH_ONLY, state=state, now=later + timedelta(seconds=30)
+    )
+    assert result.detail == "min_off"
+
+
+def test_off_intent_before_any_write_sends_nothing():
+    hass = _hass()
+    result, _ = _write(hass, CURRENT, _intent(0.0, on=False))
+    assert (result.status, result.detail) == ("unchanged", "never_written")
+    hass.services.async_call.assert_not_called()
+
+
+def test_failed_and_timed_out_calls_are_recorded_and_not_retried(monkeypatch):
+    hass = _hass()
+    hass.services.async_call = AsyncMock(side_effect=ValueError)
+    result, state = _write(hass, POWER)
+    assert (result.status, result.detail) == ("failed", "ValueError")
+    assert hass.services.async_call.await_count == 1
+    assert state.last_on is None
+
+    async def slow(*a, **k):
+        await asyncio.sleep(1)
+
+    monkeypatch.setattr(ev_adapter, "WRITE_TIMEOUT_S", 0.01)
+    hass.services.async_call = AsyncMock(side_effect=slow)
+    result, _ = _write(hass, POWER)
+    assert result.status == "timeout"
+
+
+def test_own_context_is_passed():
+    hass = _hass()
+    registry = MagicMock()
+    registry.new_context.return_value = "ctx"
+    _write(hass, POWER, context_registry=registry)
+    assert hass.services.async_call.call_args.kwargs["context"] == "ctx"
+
+
+def test_single_dynamic_call_site_taking_values_from_the_table():
+    tree = ast.parse(Path(ev_adapter.__file__).read_text(encoding="utf-8"))
+    calls = [
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Attribute)
+        and n.func.attr == "async_call"
+    ]
+    assert len(calls) == 1
+    assert all(not isinstance(a, ast.Constant) for a in calls[0].args[:2])
+    assert {d for d, _, _ in ev_adapter._SERVICES.values()} == {
+        "switch",
+        "number",
+        "select",
+    }
+
+
+# -- runner wiring ------------------------------------------------------------
+
+
+def _runner(intent):
+    from custom_components.alpha_ems_manager import ems_runner
+
+    runner = ems_runner.ShadowRunner()
+    runner.ev_shadow = ems_runner.EvShadow(intent, 0.0, 0.0, None, 1)
+    return runner
+
+
+def _coordinator(options, hass, mode="active"):
+    return SimpleNamespace(
+        hass=hass,
+        entry=SimpleNamespace(data={}, options=options),
+        control_mode=mode,
+        own_contexts=None,
+    )
+
+
+def test_runner_uses_the_generic_adapter_when_entities_are_configured():
+    hass = _hass()
+    runner = _runner(_intent(10.0))
+    asyncio.run(runner._write_ev(_coordinator(CURRENT, hass)))
+    assert [c[:2] for c in _calls(hass)] == [
+        ("number", "set_value"),
+        ("switch", "turn_on"),
+    ]
+    assert runner.ev_adapter.last_on is True
+    assert runner.ev_shadow.conflict == "none"
+
+
+def test_runner_reports_a_conflict_in_the_shadow_and_does_not_write():
+    # Charging at 3 kW while the plan says 0 kW: unplanned charging.
+    options = {**CURRENT, "ev_power_entity": "sensor.synthetic_ev_power"}
+    hass = _hass()
+    hass.states.get = lambda eid: SimpleNamespace(
+        state="3.0",
+        last_changed=datetime.now(UTC),
+        attributes={"unit_of_measurement": "kW"},
+    )
+    runner = _runner(_intent(10.0))
+    asyncio.run(runner._write_ev(_coordinator(options, hass)))
+    assert runner.ev_shadow.conflict == "unplanned_charging"
+    assert runner.ev_shadow.diagnostics()["conflict"] == "unplanned_charging"
+    hass.services.async_call.assert_not_called()
+
+
+def test_runner_keeps_the_legacy_path_for_the_brand_device_option(monkeypatch):
+    from custom_components.alpha_ems_manager import ems_runner
+
+    spy = AsyncMock()
+    monkeypatch.setattr(ems_runner, "async_write_ev_limit", spy)
+    options = {"ev_control_enabled": True, "ev_charger_device": "synthetic"}
+    asyncio.run(_runner(_intent(10.0))._write_ev(_coordinator(options, _hass())))
+    spy.assert_awaited_once()
