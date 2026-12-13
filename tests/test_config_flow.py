@@ -19,6 +19,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.const import (
     CONF_BATTERY_CAPACITY_KWH,
+    CONF_BATTERY_EFFICIENCY_OVERRIDE,
     CONF_BATTERY_MAX_CHARGE_KW,
     CONF_BATTERY_MAX_DISCHARGE_KW,
     CONF_BATTERY_MIN_SOC_PERCENT,
@@ -612,7 +613,8 @@ async def test_the_options_form_renders(
         assert result["type"] is FlowResultType.FORM
         assert result["step_id"] == page
         keys |= {str(marker) for marker in result["data_schema"].schema}
-    keys -= set(BATTERY_PLANNING)
+    # The planning figures and the learned-efficiency override are not sources.
+    keys -= set(BATTERY_PLANNING) | {CONF_BATTERY_EFFICIENCY_OVERRIDE}
     # Every source listed in the README as changeable, plus the Solcast slot,
     # which is always rendered but only required when the forecast is enabled,
     # and the beta.48 export counter, which is rendered always and required never.

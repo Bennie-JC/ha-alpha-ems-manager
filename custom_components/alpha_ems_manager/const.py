@@ -865,6 +865,9 @@ CONF_BATTERY_MAX_DISCHARGE_KW: Final = "battery_max_discharge_kw"
 CONF_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT: Final = (
     "battery_round_trip_efficiency_percent"
 )
+#: Advanced override of the round-trip efficiency the LP uses, in percent. Empty
+#: (absent) means no override. When set it wins over the learned value.
+CONF_BATTERY_EFFICIENCY_OVERRIDE: Final = "battery_efficiency_override"
 
 # --- Sign conventions ---------------------------------------------------------
 
@@ -945,6 +948,9 @@ MAX_BATTERY_POWER_KW: Final = 50.0
 #: would otherwise model a plausible-looking 90 %-loss battery.
 MIN_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT: Final = 50.0
 MAX_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT: Final = 100.0
+#: A learned round-trip efficiency feeds the LP only from this confidence on
+#: (0..1, the learner's own scale); below it the configured value is used.
+MIN_LEARNED_EFFICIENCY_CONFIDENCE: Final = 0.5
 
 #: How far outside 0..100 a state-of-charge reading may sit and still be clamped
 #: back rather than refused. Sensor noise around either end is real; anything
@@ -1290,6 +1296,11 @@ CONF_CONTROL_EXECUTION_ENABLED: Final = "control_execution_enabled"
 #: mode it stops only at the send, so it shows what active mode would have written.
 CONF_DRY_RUN: Final = "dry_run"
 DEFAULT_DRY_RUN: Final = False
+
+# Managed "Alpha EMS" dashboard: install and update it (default on). Off leaves an
+# existing dashboard exactly as it is.
+CONF_AUTO_DASHBOARD: Final = "auto_dashboard"
+DEFAULT_AUTO_DASHBOARD: Final = True
 
 #: Release flag for the extended AlphaESS dispatch features (mode 1, PV switch,
 #: curtail). Shipped false: the gate in ``alphaess_adapter`` stays closed until a
