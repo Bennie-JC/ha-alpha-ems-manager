@@ -15,7 +15,7 @@ from custom_components.alpha_ems_manager.ems_runtime.outage_shadow import (
 )
 
 ENTITY = "sensor.alpha_ems_outage_shadow_decision"
-_IDS = ("switch.secret_boiler", "Garage Heater")
+_IDS = ("switch.test_secret_boiler", "Garage Heater")
 
 
 async def test_shadow_sensor_absent_without_outage_management(
@@ -31,7 +31,7 @@ async def test_shadow_sensor_exists_when_configured_and_hides_ids(
         setup_integration,
         options={
             **setup_integration.options,
-            "outage_detect_ups_bypass": "sensor.invented_ups",
+            "outage_detect_ups_bypass": "sensor.test_invented_ups",
         },
     )
     await hass.config_entries.async_reload(setup_integration.entry_id)
@@ -94,7 +94,10 @@ def _decision(mode, budget):
 async def _configured(hass, entry):
     hass.config_entries.async_update_entry(
         entry,
-        options={**entry.options, "outage_detect_ups_bypass": "sensor.invented_ups"},
+        options={
+            **entry.options,
+            "outage_detect_ups_bypass": "sensor.test_invented_ups",
+        },
     )
     await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
@@ -207,7 +210,7 @@ def test_status_publishes_only_safe_labels_and_handles_empty():
     from custom_components.alpha_ems_manager.ems.outage.report import build_status
 
     devices = {
-        "d1": ("switch.secret_boiler", None),
+        "d1": ("switch.test_secret_boiler", None),
         "d2": (None, None),
         "d3": ("x" * 200, None),
     }
@@ -232,7 +235,7 @@ async def test_status_sensor_reports_selected_device_labels(
     chosen = dev_reg.async_get_or_create(
         config_entry_id=setup_integration.entry_id,
         identifiers={("test", "chosen")},
-        name="switch.secret_boiler",
+        name="switch.test_secret_boiler",
     )
     dev_reg.async_update_device(chosen.id, name_by_user="Boiler", area_id=area.id)
     other = dev_reg.async_get_or_create(
@@ -244,7 +247,7 @@ async def test_status_sensor_reports_selected_device_labels(
         setup_integration,
         options={
             **setup_integration.options,
-            "outage_detect_ups_bypass": "sensor.invented_ups",
+            "outage_detect_ups_bypass": "sensor.test_invented_ups",
             "outage_devices": [chosen.id],
             "outage_areas": [area.id],
         },

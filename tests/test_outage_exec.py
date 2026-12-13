@@ -141,8 +141,8 @@ async def test_gate_blocked_action_is_not_executed_or_recorded() -> None:
 
 async def test_unselected_target_is_blocked_by_the_gate() -> None:
     actuator = _Actuator()
-    report, _ = await _run(actuator, _state(), ids=("switch.zzz",))
-    assert report.blocked == {"switch.zzz": "not_selected"}
+    report, _ = await _run(actuator, _state(), ids=("switch.test_zzz",))
+    assert report.blocked == {"switch.test_zzz": "not_selected"}
     assert actuator.applied == []
 
 

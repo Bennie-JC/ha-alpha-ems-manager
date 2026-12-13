@@ -17,7 +17,7 @@ from custom_components.alpha_ems_manager.ems.outage.ownership_bridge import (
 )
 
 DEVICE = "switch.boiler"
-OTHER = "switch.heater"
+OTHER = "switch.test_heater"
 
 
 def _is_own(ctx):
@@ -66,11 +66,11 @@ def test_release_only_on_hand_back():
     s = release(s, DEVICE)
     assert user_held_devices(s) == frozenset({OTHER})
     assert _authorize(user_held_devices(s)).reason == REASON_APPROVED
-    assert release(s, "switch.unknown") == s
+    assert release(s, "switch.test_unknown") == s
 
 
 def test_controlled_filter():
     s = record_change(HeldState(), DEVICE, "c1", "user-1", None, _is_own)
-    s = record_change(s, "light.other", "c2", "user-1", None, _is_own)
+    s = record_change(s, "light.test_other", "c2", "user-1", None, _is_own)
     assert user_held_devices(s, [DEVICE, OTHER]) == frozenset({DEVICE})
     assert user_held_devices(s, []) == frozenset()

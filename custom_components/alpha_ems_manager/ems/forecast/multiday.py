@@ -9,7 +9,7 @@ calibrated; ``CoarseForecastSeries.coarse`` says so.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 
@@ -99,3 +99,100 @@ def extend_days(
         p90=tuple(p90),
     )
     return CoarseForecastSeries(series=series, days=days)
+
+
+# --- Day-type load extension (day +2 and +3) -------------------------------
+
+#: Learned days (strictly before today) that feed the day-type profile. The
+#: window is short on purpose, so the season follows the recent weeks.
+LOAD_LOOKBACK_DAYS = 28
+#: Learned days of the same kind needed per wall-clock quarter slot.
+LOAD_MIN_DAYS = 2
+SLOTS_PER_DAY = 96
+
+KIND_WORKDAY = "workday"
+KIND_WEEKEND = "weekend"
+#: A public holiday loads like a weekend day (as in ``load.py``).
+KIND_HOLIDAY = "holiday"
+
+
+def day_kind(day: date, is_holiday: Callable[[date], bool] | None = None) -> str:
+    """Day type of a local calendar day: holiday, weekend or workday."""
+    if is_holiday is not None and is_holiday(day):
+        return KIND_HOLIDAY
+    return KIND_WEEKEND if day.weekday() >= 5 else KIND_WORKDAY
+
+
+def day_type_load_profile(
+    history: Mapping[date, Sequence[float | None]],
+    today: date,
+    target: date,
+    is_holiday: Callable[[date], bool] | None = None,
+) -> list[float | None]:
+    """Mean base kWh per wall-clock quarter slot of the learned days of one type.
+
+    ``history`` maps a local day to 96 base-load slots (EV and modelled loads
+    already removed; ``None`` = gap). Only days in the ``LOAD_LOOKBACK_DAYS``
+    before ``today`` whose type (workday vs weekend/holiday) equals the
+    target's count. A slot with fewer than ``LOAD_MIN_DAYS`` values is ``None``.
+    """
+    off = day_kind(target, is_holiday) != KIND_WORKDAY
+    lo = today - timedelta(days=LOAD_LOOKBACK_DAYS)
+    picked = [
+        s
+        for d, s in history.items()
+        if lo <= d < today
+        and len(s) == SLOTS_PER_DAY
+        and (day_kind(d, is_holiday) != KIND_WORKDAY) == off
+    ]
+    out: list[float | None] = []
+    for i in range(SLOTS_PER_DAY):
+        vals = [s[i] for s in picked if s[i] is not None]
+        out.append(sum(vals) / len(vals) if len(vals) >= LOAD_MIN_DAYS else None)  # type: ignore[arg-type]
+    return out
+
+
+def extend_load_days(
+    tz: tzinfo,
+    issued_at: datetime,
+    load: ForecastSeries,
+    first_day: date,
+    days: int,
+    history: Mapping[date, Sequence[float | None]],
+    is_holiday: Callable[[date], bool] | None = None,
+) -> ForecastSeries | None:
+    """Append ``days`` local days from ``first_day`` using the day-type profile.
+
+    The quarters of each day come from the tz-aware local-midnight split (92,
+    96 or 100 quarters); each takes the profile value of its wall-clock slot, so
+    a DST day neither shifts nor drops a slot. ``None`` when the series does not
+    end exactly at the local midnight of ``first_day``, or when any needed slot
+    has no profile value (the caller then falls back and flags it).
+    """
+    step = timedelta(minutes=STEP_MINUTES)
+    first_start = _local_midnight(tz, first_day)
+    end = load.start + len(load.p50) * step
+    if load.step_minutes != STEP_MINUTES or end != first_start:
+        return None
+    today = first_day - timedelta(days=2)
+    extra: list[float] = []
+    for d in range(days):
+        day = first_day + timedelta(days=d)
+        profile = day_type_load_profile(history, today, day, is_holiday)
+        day_start = _local_midnight(tz, day)
+        day_end = _local_midnight(tz, day + timedelta(days=1))
+        for k in range(round((day_end - day_start) / step)):
+            local = (day_start + k * step).astimezone(tz)
+            value = profile[local.hour * 4 + local.minute // 15]
+            if value is None or not math.isfinite(value) or value < 0:
+                return None
+            extra.append(value)
+    values = (*load.p50, *extra)
+    return ForecastSeries(
+        issued_at=issued_at,
+        start=load.start,
+        step_minutes=STEP_MINUTES,
+        p10=values,
+        p50=values,
+        p90=values,
+    )

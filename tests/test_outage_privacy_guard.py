@@ -27,7 +27,18 @@ _DOMAINS = (
 ENTITY_ID = re.compile(rf"\b(?:{_DOMAINS})\.([a-z0-9_]+)\b(?!\.[a-z])")
 
 # Allow-list: object ids that start with one of these are synthetic.
-SYNTHETIC_PREFIXES = ("example_", "fixture_", "test_", "device_", "synthetic_")
+SYNTHETIC_PREFIXES = (
+    "example_",
+    "fixture_",
+    "test_",
+    "device_",
+    "synthetic_",
+    # The integration's own entity ids (``sensor.alpha_ems_outage_mode``).
+    "alpha_ems_",
+)
+# Placeholder object ids: one letter with an optional digit (``switch.a``,
+# ``sensor.l1``). They cannot name a room, device or person.
+SYNTHETIC_PLACEHOLDER = re.compile(r"[a-z]\d?")
 # Generic exact ids used by existing tests (no location or household info).
 SYNTHETIC_EXACT = frozenset(
     {
@@ -85,7 +96,7 @@ def scan_text(text: str) -> list[str]:
         obj = m.group(1)
         if obj in SERVICE_NAMES or obj in SYNTHETIC_EXACT:
             continue
-        if obj.startswith(SYNTHETIC_PREFIXES):
+        if obj.startswith(SYNTHETIC_PREFIXES) or SYNTHETIC_PLACEHOLDER.fullmatch(obj):
             continue
         found.append(f"entity id {m.group(0)}")
     for pat in ADDRESS_PATTERNS:
@@ -135,6 +146,8 @@ def test_allow_list_is_small_and_explicit() -> None:
     [
         "sensor.casa_bellavista_pv_power",
         "switch.woonkamer_stopcontact",
+        "climate.living_room_zone",
+        "sensor.grid_voltage_l1",
         '{"entity": "binary_sensor.mains_grid_ok"}',
         "Keizersgracht 123",
         "Home at 5611 KX",

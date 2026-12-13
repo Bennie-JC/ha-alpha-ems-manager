@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **52 sensoren, één binaire sensor en één keuze-entiteit** aan — samen 54 (plus maximaal drie optionele verwachtingssensoren).
+**In één zin:** Alpha EMS maakt **52 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 55 (plus maximaal drie optionele verwachtingssensoren).
 
-<!-- entity-count: 54 -->
+<!-- entity-count: 55 -->
 
 ## Waarom dit belangrijk is
 
@@ -69,9 +69,10 @@ integratie zelf niet geladen is.
 | [Problem](#probleem-binaire-sensor) | — | **binaire sensor** |
 | Inzichtsensoren (12, zie [hieronder](#inzichtsensoren)) | diverse | inzicht |
 | [Control Mode](#control-mode) | — | **bediening (schrijfbaar)** |
+| [EV Charge Now](#ev-nu-laden-schakelaar) | — | **schakelaar (schrijfbaar)** |
 
-De tabel telt 33 rijen. De inzichtsensoren tellen als één rij maar zijn twaalf entiteiten,
-samen 44 sensoren, één binaire sensor en één keuze-entiteit.
+De tabel telt 34 rijen. De inzichtsensoren tellen als één rij maar zijn twaalf entiteiten,
+samen 44 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar.
 
 Verouderd: [Learning Days](#learning-days), [Forecast Error Yesterday](#forecast-error-yesterday)
 en *Throughput today* bestaan nog. Zie de [migratietabel](#migratie--en-vervangingstabel).
@@ -508,6 +509,18 @@ Aan zolang er een probleem is. Het attribuut `issues` lijst korte codes: `repair
 (een open reparatie van een probleemfamilie), `fallback_active` en `stale_data` (verouderde
 prijzen of PV-voorspelling). Uit met een lege lijst. De informatieve verouderingsmeldingen
 hieronder tellen niet mee.
+
+---
+
+## EV nu laden (schakelaar)
+
+`switch.alpha_ems_ev_charge_now` — zet een handmatige "nu laden" aan
+
+Zolang de schakelaar aan staat, vraagt het plan de EV-doelstelling zo vroeg mogelijk, of zoveel
+als haalbaar is (reden `charge_now_partial`). De schakelaar verandert alleen de invoer van het
+plan: elke schrijfactie gaat nog steeds langs de bestaande schrijfpoorten en laden blijft
+geblokkeerd zolang de storingstoestand niet `normal` is. Hij gaat zelf uit bij de doel-SoC of als
+de kabel wordt losgekoppeld, en staat na een herstart uit (de status staat alleen in het geheugen).
 
 ---
 

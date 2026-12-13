@@ -213,6 +213,15 @@ strings will be corrected in a later release.
 
 ---
 
+## EV charging
+
+An EV charger is written through one generic adapter, behind the same gates as the other
+devices: the release constant (shipped off), the option **Allow EV charger control**
+(default off), control mode `active` and a battery owner that is `automatic`. Charging is
+also blocked while the outage state is not `normal`. See [EV charging](ev-charging.md).
+
+---
+
 ## Further reading
 
 [Configuration](configuration.md) · [Sensors and entities](entities.md) ·
