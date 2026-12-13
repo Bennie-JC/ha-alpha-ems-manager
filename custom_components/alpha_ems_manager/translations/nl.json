@@ -95,6 +95,27 @@
       "summary": {
         "title": "Overzicht",
         "description": "Gedetecteerde categorieën: {detected}. Verstuur om de koppeling aan te maken."
+      },
+      "detected": {
+        "title": "Gedetecteerde installatie",
+        "description": "Dit is gevonden in uw installatie, met hoe zeker dat is:\n{detected}\nMarkeer wat niet klopt; daar wordt hierna naar gevraagd.",
+        "data": {
+          "wrong_items": "Onjuiste items"
+        },
+        "data_description": {
+          "wrong_items": "Laat leeg als alles klopt."
+        }
+      },
+      "missing": {
+        "title": "Ontbrekende gegevens",
+        "description": "Deze items ontbreken, zijn onzeker of als onjuist gemarkeerd: {missing}",
+        "data": {
+          "grid_connection_kw": "Netaansluiting (kW)",
+          "grid_power_entity": "Netvermogenssensor",
+          "solar_peak_kw": "Piekvermogen zonnepanelen (kW)",
+          "battery_capacity_kwh": "Batterijcapaciteit (kWh)",
+          "ev_present": "Elektrische auto aanwezig"
+        }
       }
     },
     "error": {
