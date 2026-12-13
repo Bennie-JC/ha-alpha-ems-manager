@@ -14,12 +14,11 @@ hour); ``mean`` rows are read as kW over one hour. With an ``ev`` role the
 backtest runs on the base load (total minus EV, clamped at 0). ``pv`` is parsed
 but not used for the comparison.
 
-NEW path: without an LP plan the new expectation is approximated. For each
-decision day D a stand-in ``PlanResult`` (time axis only) and a day-type base
-profile (workday/weekend mean per quarter index over the last ``LOOKBACK_DAYS``
-days strictly before D) go through ``build_expectation``. It is therefore an
-``estimate`` of the live chain. Swap point: ``day_type_profile`` (a later
-day-type model for day +2/+3 can replace it).
+NEW path: for each decision day D the production day-type model
+(``forecast.multiday.day_type_load_profile``: workday vs weekend/holiday mean
+per wall-clock slot over the days strictly before D) gives the house load of D
+..D+3. Without the LP plan this is still an ``estimate`` of the live
+expectation (base load only). ``new_path_model`` names the model.
 
 OLD path: an injected callable ``old_forecast(history_days, D, target)`` that
 returns kWh per quarter of ``target`` or ``None``. It only covers today and
@@ -36,19 +35,16 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
-from ..optimizer.result import ObjectiveBreakdown, PlanResult, StepPlan
-from .expectation import build_expectation
+from ..forecast.multiday import day_type_load_profile
 
 QUARTER = timedelta(minutes=15)
 HOUR_S = 3600
 MIN_DAYS = 5  # a horizon with fewer valid days is hidden
-LOOKBACK_DAYS = 28
-MIN_PROFILE_DAYS = 3  # valid days per quarter index needed for a profile value
 MIN_HISTORY_DAYS = 7  # prior days with data needed before D is a decision day
 HORIZONS = ("today", "tomorrow", "day+2", "day+3")
 OLD_HORIZONS = ("today", "tomorrow")
 ROLES = ("total", "ev", "pv")
-NEW_SOURCE = "day_type_profile_stand_in"
+NEW_SOURCE = "day_type"  # the production model in forecast/multiday.py
 
 DaySeries = dict[date, list[float | None]]
 OldForecast = Callable[[dict[date, list[float | None]], date, date], Any]
@@ -193,10 +189,6 @@ def day_total(series: Sequence[float | None] | None) -> float | None:
     return float(sum(series))  # type: ignore[arg-type]
 
 
-def _is_weekend(day: date) -> bool:
-    return day.weekday() >= 5  # same two buckets as storage.day_type_of
-
-
 def window_days(decision: date) -> list[date]:
     return [decision + timedelta(days=i) for i in range(4)]
 
@@ -206,73 +198,26 @@ def window_quarters(decision: date, tz: tzinfo) -> int:
     return sum(len(_local_day_quarters(d, tz)) for d in window_days(decision))
 
 
-def stand_in_plan(decision: date, tz: tzinfo) -> PlanResult:
-    """Time-axis-only plan over D..D+3: zero energy, no loads (total == base)."""
-    n = window_quarters(decision, tz)
-    steps = tuple(
-        StepPlan(i, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0) for i in range(n)
-    )
-    return PlanResult(
-        "stand_in",
-        0.0,
-        ObjectiveBreakdown(0, 0, 0, 0, 0, 0),
-        steps,
-        0.0,
-        0.0,
-        0.0,
-        loads={},
-    )
-
-
-def day_type_profile(
-    history: Mapping[date, Sequence[float | None]],
-    decision: date,
-    target: date,
-    quarters: int,
-) -> list[float | None]:
-    """Per-quarter mean of the same day type over the lookback before D.
-
-    Only days strictly before ``decision`` and within ``LOOKBACK_DAYS`` count.
-    Quarter ``i`` is the same index on every day; indices a (DST-shorter) day
-    does not have are skipped. Fewer than ``MIN_PROFILE_DAYS`` values -> None.
-    """
-    weekend = _is_weekend(target)
-    lo = decision - timedelta(days=LOOKBACK_DAYS)
-    picked = [
-        s
-        for d, s in history.items()
-        if lo <= d < decision and _is_weekend(d) == weekend
-    ]
-    out: list[float | None] = []
-    for i in range(quarters):
-        vals = [s[i] for s in picked if i < len(s) and s[i] is not None]
-        out.append(
-            sum(vals) / len(vals) if len(vals) >= MIN_PROFILE_DAYS else None  # type: ignore[arg-type]
-        )
-    return out
-
-
 def new_forecast(
     history: Mapping[date, Sequence[float | None]], decision: date, tz: tzinfo
 ) -> list[float | None]:
-    """NEW-path daily totals for D..D+3 using only days before ``decision``."""
+    """NEW-path daily totals for D..D+3 from the production day-type model.
+
+    Uses ``multiday.day_type_load_profile`` on days strictly before
+    ``decision``; every quarter of a target day takes the value of its
+    wall-clock slot (DST days keep 92/100 quarters). A gap in the profile gives
+    no figure for that day, never a partial sum.
+    """
     past = {d: s for d, s in history.items() if d < decision}
-    plan = stand_in_plan(decision, tz)
-    base: list[float | None] = []
-    for day in window_days(decision):
-        base.extend(
-            day_type_profile(past, decision, day, len(_local_day_quarters(day, tz)))
-        )
-    start = datetime(decision.year, decision.month, decision.day, tzinfo=tz)
-    exp = build_expectation(plan, base, 0.0, start, tz, plan_start=start)
-    days = [exp.today, exp.tomorrow, *exp.horizon]
     out: list[float | None] = []
-    for i, day in enumerate(window_days(decision)):
-        d = days[i] if i < len(days) else None
-        if d is None or d.day != day or any(v is None for v in d.flow.base):
-            out.append(None)  # a gap in the profile: no figure, no partial sum
+    for day in window_days(decision):
+        profile = day_type_load_profile(past, decision, day)
+        local = [q.astimezone(tz) for q in _local_day_quarters(day, tz)]
+        values = [profile[lq.hour * 4 + lq.minute // 15] for lq in local]
+        if any(v is None or not math.isfinite(v) or v < 0 for v in values):
+            out.append(None)
         else:
-            out.append(d.total_kwh)
+            out.append(float(sum(values)))  # type: ignore[arg-type]
     return out
 
 
@@ -365,6 +310,7 @@ def run_backtest(
         }
     return {
         "new_source": NEW_SOURCE,
+        "new_path_model": NEW_SOURCE,
         "new_label": "estimate",
         "min_days": MIN_DAYS,
         "horizons": horizons,
