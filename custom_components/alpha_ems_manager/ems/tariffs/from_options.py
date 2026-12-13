@@ -307,7 +307,9 @@ def priced_intervals(
     out_exp = list(fallback_export)
     if not known:
         return out_imp, out_exp
-    new_imp, new_exp = prices_for_quarters(
+    from .all_in import AllInPriceService
+
+    new_imp, new_exp = AllInPriceService.prices(
         [market[i] for i in known],  # type: ignore[misc]
         [starts[i] for i in known],
         options,

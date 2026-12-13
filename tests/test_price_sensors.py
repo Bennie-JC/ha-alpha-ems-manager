@@ -286,7 +286,7 @@ def test_default_rules_and_a_covered_quarter_give_numeric_sensors():
 
 
 def test_a_pricing_error_gives_unknown_sensors_and_does_not_raise(monkeypatch, caplog):
-    from custom_components.alpha_ems_manager import coordinator as module
+    from custom_components.alpha_ems_manager.ems.tariffs import all_in as module
 
     def boom(*args, **kwargs):
         raise ValueError("no rules for this date")
@@ -305,7 +305,7 @@ def test_a_pricing_error_gives_unknown_sensors_and_does_not_raise(monkeypatch, c
 
 
 def test_second_call_is_cached_and_store_or_options_change_recompute(monkeypatch):
-    from custom_components.alpha_ems_manager import coordinator as module
+    from custom_components.alpha_ems_manager.ems.tariffs import all_in as module
 
     calls = []
     real = module.prices_for_quarters

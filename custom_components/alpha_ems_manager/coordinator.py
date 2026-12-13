@@ -463,7 +463,8 @@ from .ems.insight.snapshot import build_snapshot
 from .ems.outage.publisher import OutagePublisher, outage_detection_configured
 from .ems.prices.blocks import price_day_to_blocks
 from .ems.prices.quarters import market_day_quarters
-from .ems.tariffs import options_from_config, priced_intervals, prices_for_quarters
+from .ems.tariffs import options_from_config, priced_intervals
+from .ems.tariffs.all_in import AllInPriceService
 from .ems_bridge import entry_options
 from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
 from .ems_insight_inputs import capture_day_prices
@@ -1874,10 +1875,10 @@ def _price_stored_days(
         return []
     starts = [start for start, _ in quarters]
     market = [price for _, price in quarters]
-    buy, sell = prices_for_quarters(
+    rows = AllInPriceService.quarters(
         market, starts, options, dt_util.get_default_time_zone()
     )
-    return list(zip(starts, market, buy, sell, strict=True))
+    return [(r.start, r.market, r.import_price, r.export_price) for r in rows]
 
 
 class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -4950,7 +4951,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     ) -> list[tuple[datetime, float | None, float | None, float | None]]:
         """Return ``(start_utc, market, import, export)`` per stored quarter (#551).
 
-        Reads the own price store and prices it with ``prices_for_quarters`` and
+        Reads the own price store and prices it with ``AllInPriceService`` and
         the runner's ``_tariff_options`` (supplier profile included), the pair the
         LP uses. Empty, so the sensors are unknown, only when there is no store,
         no tariff options, pricing raised (the reason is kept in
@@ -14304,7 +14305,45 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             today_available=True,
             tomorrow_available=True,
         )
-        return forecast if forecast.available else None
+        if not forecast.available:
+            return None
+        return self._all_in_forecast(forecast, tz)
+
+    def _all_in_forecast(self, forecast: PriceForecast, tz: tzinfo) -> PriceForecast:
+        """Carry the all-in import/export of the one price service (#1159).
+
+        The market price stays the raw wholesale price, which is what the LP's
+        ``_tariff_prices`` re-prices from, so a markup, tax or VAT is never
+        applied twice. Without tariff options, or when pricing fails, the
+        forecast is returned unchanged (the runner then decides as before).
+        """
+        options = _runner_tariff_options(self.config)
+        if options is None:
+            return forecast
+        usable = [i for i in forecast.intervals if i.market_price_eur_kwh is not None]
+        if not usable:
+            return forecast
+        try:
+            rows = AllInPriceService.quarters(
+                [i.market_price_eur_kwh for i in usable],  # type: ignore[misc]
+                [i.start_utc for i in usable],
+                options,
+                tz,
+            )
+        except ValueError:
+            return forecast
+        priced = {
+            id(i): replace(
+                i,
+                import_price_eur_kwh=r.import_price,
+                export_price_eur_kwh=r.export_price,
+            )
+            for i, r in zip(usable, rows, strict=True)
+        }
+        return replace(
+            forecast,
+            intervals=tuple(priced.get(id(i), i) for i in forecast.intervals),
+        )
 
     def _with_own_prices(
         self,
