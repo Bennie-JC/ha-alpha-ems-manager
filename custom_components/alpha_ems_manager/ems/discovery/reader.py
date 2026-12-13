@@ -130,7 +130,7 @@ def _states(hass: HomeAssistant, entity_ids: set[str]) -> tuple[StateSnap, ...]:
     return tuple(sorted(out, key=lambda s: s.entity_id))
 
 
-async def async_read_snapshot(hass: HomeAssistant) -> RegistrySnapshot:
+def read_snapshot(hass: HomeAssistant) -> RegistrySnapshot:
     """Build an immutable snapshot of the registries and current states.
 
     States are kept only for entities that survive the disabled filter, plus
@@ -151,3 +151,8 @@ async def async_read_snapshot(hass: HomeAssistant) -> RegistrySnapshot:
         entities=entities,
         states=_states(hass, wanted),
     )
+
+
+async def async_read_snapshot(hass: HomeAssistant) -> RegistrySnapshot:
+    """Build the snapshot; see :func:`read_snapshot` (it has no awaits)."""
+    return read_snapshot(hass)
