@@ -9,7 +9,7 @@ from custom_components.alpha_ems_manager.ems.outage import report as mod
 from custom_components.alpha_ems_manager.ems.outage.plan import Plan, PlannedAction
 
 # Synthetic ids that must never surface in a report.
-_IDS = ("switch.secret_boiler", "climate.living_room_zone", "Garage Heater")
+_IDS = ("switch.test_secret_boiler", "climate.test_zone_a", "Garage Heater")
 
 
 def _decision(actions=(), mode="saving", **kw):
@@ -49,7 +49,7 @@ def test_report_has_mode_counts_and_reason_codes_only():
 def test_entity_like_or_odd_reasons_collapse_to_other():
     out = mod.build_report(
         _decision(
-            state_reason="lost sensor.grid_voltage_l1",
+            state_reason="lost sensor.test_grid_voltage_l1",
             mode_reason="x" * 500,
         )
     )
