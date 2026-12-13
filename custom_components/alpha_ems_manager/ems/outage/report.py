@@ -104,7 +104,8 @@ class ShadowSummary:
     """Running totals of the shadow decisions, for the validation gate.
 
     In memory only (the per-day evidence is kept separately in the approval
-    store). Holds counts, durations, modes and safety-rule hit categories, never entity names or ids.
+    store). Holds counts, durations, modes and safety-rule hit categories,
+    never entity names or ids.
     """
 
     def __init__(self) -> None:
