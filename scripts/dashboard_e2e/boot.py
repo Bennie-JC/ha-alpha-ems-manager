@@ -26,6 +26,9 @@ from scripts.dashboard_e2e import RELEASE_CHECK_HA_VERSION, seed, token
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LOAD_TIMEOUT_S = 300
+#: url_path of the managed dashboard; a test pins it to
+#: ``ems_runtime/dashboard_sync.DASHBOARD_URL_PATH`` (importing that needs HA).
+DASHBOARD_URL_PATH = "alpha-ems"
 FAILED_STATES = frozenset({"setup_error", "migration_error", "failed_unload"})
 
 
@@ -53,9 +56,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--timeout", type=int, default=LOAD_TIMEOUT_S)
     parser.add_argument(
         "--expect-dashboard",
+        nargs="?",
+        const=DASHBOARD_URL_PATH,
         default=None,
         metavar="URL_PATH",
-        help="Also wait until this dashboard url_path is registered.",
+        help="Also wait until this dashboard url_path is registered "
+        f"(no value: the managed dashboard, {DASHBOARD_URL_PATH!r}).",
     )
     parser.add_argument(
         "--keep-running",
@@ -190,7 +196,13 @@ def run(args: argparse.Namespace) -> int:
             time.sleep(2)
         status(step="entry", ok=True, loaded=True)
         if args.expect_dashboard:
-            found = args.expect_dashboard in dashboards(where["config"])
+            # The dashboard sync runs as a background task after the entry loads.
+            while (
+                not (found := args.expect_dashboard in dashboards(where["config"]))
+                and time.monotonic() < deadline
+                and proc.poll() is None
+            ):
+                time.sleep(2)
             status(step="dashboard", ok=found, url_path=args.expect_dashboard)
             if not found:
                 return 1

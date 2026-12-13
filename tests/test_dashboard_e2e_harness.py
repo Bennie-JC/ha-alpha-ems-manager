@@ -90,3 +90,13 @@ def test_dashboards_reads_the_storage_list(tmp_path) -> None:
         json.dumps({"data": {"items": [{"url_path": "alpha-ems"}]}})
     )
     assert boot.dashboards(tmp_path) == ["alpha-ems"]
+
+
+def test_managed_dashboard_path_matches_the_integration() -> None:
+    source = (
+        ROOT / "custom_components/alpha_ems_manager/ems_runtime/dashboard_sync.py"
+    ).read_text()
+    assert f'DASHBOARD_URL_PATH = "{boot.DASHBOARD_URL_PATH}"' in source
+    parsed = boot.build_parser().parse_args(["--expect-dashboard"])
+    assert parsed.expect_dashboard == boot.DASHBOARD_URL_PATH
+    assert boot.build_parser().parse_args([]).expect_dashboard is None
