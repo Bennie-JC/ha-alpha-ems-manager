@@ -727,11 +727,13 @@
       "options": {
         "no_plan_yet": "No plan has been made yet.",
         "no_price_data": "No day-ahead prices have been stored yet.",
-        "no_price_store": "The own price source is switched off, so there are no prices to show.",
         "no_pv": "No PV forecast is available.",
         "no_reserve_projection": "No reserve projection could be formed.",
         "no_tariff_rules": "The statutory tariff rules are not confirmed for today. Set the tariff rules date in the supplier and prices options.",
-        "price_calculation_failed": "The all-in price could not be calculated from the tariff options."
+        "price_calculation_failed": "The all-in price could not be calculated from the tariff options.",
+        "no_supplier": "No supplier is configured, so there is no supplier-based price. Choose a supplier in the supplier and prices options.",
+        "own_price_source_off": "The own price source is switched off, so there are no prices to show.",
+        "supplier_unresolved": "The configured supplier and contract cannot be resolved to a price profile. Check the supplier in the supplier and prices options."
       }
     }
   },
@@ -833,7 +835,8 @@
           "curtail_negative_price": "Curtailing solar: the export price is negative",
           "curtail_export_limit": "Curtailing solar: the export limit is reached",
           "curtail_no_room": "Curtailing solar: nowhere to put the energy",
-          "limited_by_soc_bound": "Limited by the battery charge limits"
+          "limited_by_soc_bound": "Limited by the battery charge limits",
+          "blocked_unconfirmed_tariffs": "Not trading: the tariffs are not confirmed"
         }
       },
       "control_state": {
@@ -1092,6 +1095,14 @@
     "tariff_rules_missing": {
       "description": "The statutory tariff rules (energy tax) are not confirmed for today, so import and export prices may be unknown or based on unconfirmed values. Open Alpha EMS Manager, choose Configure, go to the economics page and set the tariff rules date (and the energy tax) yourself. This notice clears once the rules are confirmed or you set the date.",
       "title": "Tariff rules are not confirmed"
+    },
+    "price_supplier_unresolved": {
+      "description": "The configured supplier ({supplier}) cannot be resolved to a price profile, so the import and export price sensors stay unknown (reason: supplier_unresolved); market prices are never shown as all-in prices. Open Alpha EMS Manager, choose Configure, go to the economics page and check or re-select the supplier and contract. This notice clears once the supplier resolves.",
+      "title": "Price supplier cannot be resolved"
+    },
+    "tariffs_unconfirmed": {
+      "description": "Alpha EMS cannot confirm these tariff items: {missing}. Until they are confirmed, the battery stays in self-consumption mode and no grid charging or export is planned or executed. This also applies briefly after a restart, until the first planning run. Open Alpha EMS Manager, choose Configure, go to the economics page and complete the items. This notice clears once the tariffs are confirmed.",
+      "title": "Tariffs are not confirmed: no grid trading"
     }
   },
   "services": {

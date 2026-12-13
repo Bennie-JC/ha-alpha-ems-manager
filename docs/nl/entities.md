@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **48 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 51 (plus maximaal drie optionele verwachtingssensoren en de COP-prognosefoutentrend-sensor, alleen met airco-planning).
+**In één zin:** Alpha EMS maakt **49 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 52 (plus maximaal drie optionele verwachtingssensoren en de COP-prognosefoutentrend-sensor, alleen met airco-planning).
 
-<!-- entity-count: 51 -->
+<!-- entity-count: 52 -->
 
 ## Waarom dit belangrijk is
 
@@ -502,7 +502,7 @@ de kabel wordt losgekoppeld, en staat na een herstart uit (de status staat allee
 
 ## Inzichtsensoren
 
-Twaalf sensoren die uitleggen wat de EMS-planner van plan is en wat het opleverde. Ze lezen de
+Dertien sensoren die uitleggen wat de EMS-planner van plan is en wat het opleverde. Ze lezen de
 laatste inzichtmomentopname en zijn `unknown` zolang die er niet is; een onbekende waarde is
 nooit `0`.
 
@@ -510,6 +510,7 @@ nooit `0`.
 |---|---|---|---|
 | Next action | `sensor.alpha_ems_next_action` | — | `charge`, `discharge`, `hold`, `curtail` |
 | Decision reason | `sensor.alpha_ems_decision_reason` | — | redensleutel; attributen `binding` en de uitlegparameters |
+| Decision explanation | `sensor.alpha_ems_decision_explanation` | — | één zin (NL of EN, volgens de Home Assistant-taal, maximaal 255 tekens) over wat het plan nu doet, met het geschatte eurovoordeel ten opzichte van de batterij ongebruikt laten; toont geen eurobedrag bij onbevestigde tarieven. Attributen: `action`, `benefit_eur`, `alternative`, `estimate`, `tariffs_confirmed`, `reasons`, `chosen_cost_eur`, `alternative_cost_eur`, `text_en`, `text_nl` |
 | Plan horizon | `sensor.alpha_ems_plan_horizon` | h | lengte van het huidige plan |
 | Plan net cost | `sensor.alpha_ems_plan_net_cost` | EUR | prognose over een schuivende horizon, geen state class |
 | Solve time | `sensor.alpha_ems_solve_time` | ms | meting |

@@ -727,11 +727,13 @@
       "options": {
         "no_plan_yet": "Er is nog geen plan gemaakt.",
         "no_price_data": "Er zijn nog geen day-ahead-prijzen opgeslagen.",
-        "no_price_store": "De eigen prijsbron staat uit, dus er zijn geen prijzen om te tonen.",
         "no_pv": "Er is geen PV-voorspelling beschikbaar.",
         "no_reserve_projection": "Er kon geen reserveprojectie worden gevormd.",
         "no_tariff_rules": "De wettelijke tariefregels zijn voor vandaag niet bevestigd. Stel de datum van de tariefregels in bij de opties voor leverancier en prijzen.",
-        "price_calculation_failed": "De all-in prijs kon niet worden berekend uit de tariefopties."
+        "price_calculation_failed": "De all-in prijs kon niet worden berekend uit de tariefopties.",
+        "no_supplier": "Er is geen leverancier ingesteld, dus er is geen leveranciersprijs. Kies een leverancier in de opties voor leverancier en prijzen.",
+        "own_price_source_off": "De eigen prijsbron staat uit, dus er zijn geen prijzen om te tonen.",
+        "supplier_unresolved": "De ingestelde leverancier en het contract kunnen niet worden omgezet naar een prijsprofiel. Controleer de leverancier in de opties voor leverancier en prijzen."
       }
     }
   },
@@ -833,7 +835,8 @@
           "curtail_negative_price": "Zonnestroom begrenzen: de terugleverprijs is negatief",
           "curtail_export_limit": "Zonnestroom begrenzen: de terugleverlimiet is bereikt",
           "curtail_no_room": "Zonnestroom begrenzen: geen plek voor de energie",
-          "limited_by_soc_bound": "Beperkt door de laadgrenzen van de batterij"
+          "limited_by_soc_bound": "Beperkt door de laadgrenzen van de batterij",
+          "blocked_unconfirmed_tariffs": "Geen handel: de tarieven zijn niet bevestigd"
         }
       },
       "control_state": {
@@ -1092,6 +1095,14 @@
     "tariff_rules_missing": {
       "description": "De wettelijke tariefregels (energiebelasting) zijn voor vandaag niet bevestigd, waardoor de import- en exportprijzen onbekend kunnen zijn of op onbevestigde waarden berusten. Open Alpha EMS Manager, kies Configureren, ga naar de economiepagina en stel zelf de ingangsdatum van de tariefregels (en de energiebelasting) in. Deze melding verdwijnt zodra de regels bevestigd zijn of je de datum instelt.",
       "title": "Tariefregels zijn niet bevestigd"
+    },
+    "price_supplier_unresolved": {
+      "description": "De ingestelde leverancier ({supplier}) kan niet worden omgezet naar een prijsprofiel, dus de import- en exportprijssensoren blijven onbekend (reden: supplier_unresolved); marktprijzen worden nooit als all-in prijs getoond. Open Alpha EMS Manager, kies Configureren, ga naar de economiepagina en controleer of kies de leverancier en het contract opnieuw. Deze melding verdwijnt zodra de leverancier wordt herkend.",
+      "title": "Prijsleverancier kan niet worden bepaald"
+    },
+    "tariffs_unconfirmed": {
+      "description": "Alpha EMS kan deze tariefonderdelen niet bevestigen: {missing}. Tot ze bevestigd zijn blijft de batterij in eigen verbruik en wordt er niet van het net geladen of teruggeleverd, noch gepland noch uitgevoerd. Dit geldt ook kort na een herstart, tot de eerste planningsronde. Open Alpha EMS Manager, kies Configureren, ga naar de economiepagina en vul de onderdelen aan. Deze melding verdwijnt zodra de tarieven bevestigd zijn.",
+      "title": "Tarieven zijn niet bevestigd: geen netshandel"
     }
   },
   "services": {

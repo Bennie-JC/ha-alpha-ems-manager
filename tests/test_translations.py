@@ -674,4 +674,19 @@ def test_every_service_has_texts_in_every_language(lang: str) -> None:
             assert text.get("description", "").strip(), (lang, name, field)
 
 
+def test_price_supplier_issue_text_exists_in_en_and_nl():
+    for lang in ("en", "nl"):
+        data = json.loads(
+            (
+                Path(__file__).parent.parent
+                / "custom_components/alpha_ems_manager/translations"
+                / f"{lang}.json"
+            ).read_text("utf-8")
+        )
+        issue = data["issues"]["price_supplier_unresolved"]
+        assert issue["title"] and "{supplier}" in issue["description"]
+        options = data["selector"]["unavailable_reason"]["options"]
+        assert options["no_supplier"] and options["supplier_unresolved"]
+
+
 pytestmark = pytest.mark.usefixtures("full_profile")

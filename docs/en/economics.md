@@ -379,6 +379,8 @@ Leave "confirm" off and the profile stays unconfirmed and is not applied.
 
 **When a profile changes.** If the registry gets a new version of your profile, or a component is unconfirmed, Home Assistant shows a repair issue "Supplier profile needs confirmation". Until you confirm the new version, prices **keep using the last confirmed profile** (or no profile if you never confirmed one). Open the options, go to the supplier and prices page and confirm the supplier terms to apply the new version.
 
+**Unconfirmed tariffs: no grid trading.** While the tariff assessment is unconfirmed (for example the energy tax or VAT is not confirmed, or no assessment exists yet right after a restart), Alpha EMS plans no grid charging or export, and the dispatcher refuses any such target on its own as a second safeguard. The battery stays in self-consumption mode, the decision reason sensor shows `blocked_unconfirmed_tariffs`, and Home Assistant shows the repair issue `tariffs_unconfirmed`, which names the missing items (never amounts). It clears by itself once the tariffs are confirmed.
+
 **Rule values, status and source.** Values as shipped (money in EUR, excl. VAT). A source link is only given where an official page was read; the others have none.
 
 | Value | Year | Status | Source |
@@ -408,7 +410,7 @@ Tariffs change. This section says how to update them yourself, and what the inte
 
 1. the override file, when it passes validation;
 2. the registry bundled with the integration;
-3. none: when even the bundled file cannot be read, the supplier path is switched off and prices do not change.
+3. none: when even the bundled file cannot be read, the supplier path is switched off and the statutory rules apply with the default terms.
 
 A missing override file is normal and is not an error.
 
