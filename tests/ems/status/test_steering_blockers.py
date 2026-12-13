@@ -58,6 +58,15 @@ def test_fully_open_returns_nothing(released):
     assert primary(()) is None
 
 
+def test_tariff_block_comes_first_and_replaces_not_planned(released):
+    got = codes(replace(OPEN, lp_plan_exists=False, blocked_unconfirmed_tariffs=True))
+    assert got[0] == "battery.tariffs_unconfirmed"
+    assert "battery.not_planned" not in got
+    assert "battery.tariffs_unconfirmed" not in codes(
+        replace(OPEN, lp_plan_exists=False)
+    )
+
+
 @pytest.mark.parametrize(
     ("change", "code"),
     [

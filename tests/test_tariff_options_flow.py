@@ -448,21 +448,21 @@ async def test_terms_form_lists_open_components_and_stores_confirmation(
     )
     keys = [str(k) for k in step["data_schema"].schema]
     assert "confirm_purchase_markup" in keys
-    assert "confirm_feed_in_fee_per_kwh" in keys
-    assert "confirm_feed_in_markup" not in keys  # already confirmed
+    assert "confirm_feed_in_markup" in keys
+    assert "confirm_feed_in_fee_per_kwh" not in keys  # not in the 2026 profile
     assert "purchase_markup" in step["description_placeholders"]["open"]
     result = await hass.config_entries.options.async_configure(
         step["flow_id"],
         {
             "confirm_profile": True,
             "confirm_purchase_markup": True,
-            "override_feed_in_fee_per_kwh": 0.01,
+            "override_feed_in_markup": 0.01,
         },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     terms = UserTerms.from_dict(setup_integration.options[CONF_USER_TERMS])
     assert terms.confirmed_components == frozenset({"purchase_markup"})
-    assert dict(terms.overrides) == {"feed_in_fee_per_kwh": 0.01}
+    assert dict(terms.overrides) == {"feed_in_markup": 0.01}
 
 
 async def test_terms_form_shows_nothing_open_once_settled(
@@ -479,7 +479,9 @@ async def test_terms_form_shows_nothing_open_once_settled(
         {
             "confirm_profile": True,
             "confirm_purchase_markup": True,
-            "confirm_feed_in_fee_per_kwh": True,
+            "confirm_feed_in_markup": True,
+            "confirm_feed_in_bonus": True,
+            "confirmed_conditions": ["frank_panel_control_daytime"],
         },
     )
     again = await submit(

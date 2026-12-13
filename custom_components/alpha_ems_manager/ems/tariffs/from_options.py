@@ -162,13 +162,10 @@ def energy_tax_unset(
     return energy_tax_at(local_date, rules)[0] is None
 
 
-def tax_at(
-    options: TariffOptions, local_date: date, rules: RuleSet = DUTCH_RULES
-) -> float | None:
-    """Energy tax valid on ``local_date``; None when it is not known.
+def user_tax_at(options: TariffOptions, local_date: date) -> float | None:
+    """The user's own energy tax on ``local_date``; None without an override.
 
-    A user table row on or before the date, else a flat tax above 0, wins. Else
-    the statutory value (None when missing, never 0). Announced values count.
+    A table row on or before the date wins, else a flat tax above 0.
     """
     tax: float | None = None
     for valid_from, value in options.energy_tax_table:
@@ -178,6 +175,18 @@ def tax_at(
             break
     if tax is None and options.energy_tax_eur_kwh > 0.0:
         tax = options.energy_tax_eur_kwh
+    return tax
+
+
+def tax_at(
+    options: TariffOptions, local_date: date, rules: RuleSet = DUTCH_RULES
+) -> float | None:
+    """Energy tax valid on ``local_date``; None when it is not known.
+
+    The user's own tax (``user_tax_at``) wins. Else the statutory value (None
+    when missing, never 0). Announced values count.
+    """
+    tax = user_tax_at(options, local_date)
     if tax is None:
         tax = energy_tax_at(local_date, rules)[0]
     return tax
