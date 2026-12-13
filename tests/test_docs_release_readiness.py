@@ -71,3 +71,23 @@ def test_the_document_states_the_rules_and_six_gates():
 @pytest.mark.parametrize("name", ["RELEASE_READINESS.md"])
 def test_the_readme_links_the_document(name: str):
     assert name in README.read_text(encoding="utf-8")
+
+
+VALIDATION_DOC = ROOT / "docs" / "ems-ng" / "RELEASE_VALIDATION_BETA63.md"
+REPLAY_CMD = "python -m twin.replay_private_run"
+PLAUSIBILITY_CMD = "python scripts/check_expectation_plausibility.py"
+CITED_PATHS = (
+    "experiments/twin/twin/replay_private_run.py",
+    "scripts/check_expectation_plausibility.py",
+)
+
+
+def test_the_validation_document_names_both_commands_and_existing_paths():
+    text = VALIDATION_DOC.read_text(encoding="utf-8")
+    assert REPLAY_CMD in text
+    assert PLAUSIBILITY_CMD in text
+    for rel in CITED_PATHS:
+        assert rel in text
+        assert (ROOT / rel).is_file(), rel
+    assert text.count("- Result: pass / fail") == 2
+    assert text.count("- Date:") == 2
