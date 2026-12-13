@@ -336,7 +336,7 @@ Two optional assumptions on the export side, both off by default:
 
 The order is: `raw = market + export adjustment + export tax refund`, `net = raw - feed-in fee`, and with a floor `export = max(net, floor)`. The floor applies to the final price after the fee. Example (invented values): market 0.05, adjustment 0.0182 and fee 0.01 give 0.0582; a floor of 0.07 raises it to 0.07.
 
-**Both options need a date.** They are only read when "Tariff rules from" is set. With an empty date they are ignored and prices do not change. Before that date (netting) the export price equals the import price and neither the floor nor the fee applies.
+**Both options follow the rules date.** An empty "Tariff rules from" date means automatic: the statutory netting end applies, so both options are read. A stored date is an override. Before the rules date (netting) the export price equals the import price and neither the floor nor the fee applies.
 
 Whether you need a floor depends on your contract. The law sets a minimum of not less than 50% of the agreed price for supplied electricity; how it applies to your contract is for you to verify. The integration does not assume it.
 
@@ -361,7 +361,9 @@ Open **Settings → Devices & services → Alpha EMS Manager → Configure → E
 
 Alpha EMS Manager ships a small registry of supplier tariff profiles and a rule set for the Dutch 2026 and 2027 tariff rules. Both are optional. An empty "Tariff rules from" date means automatic: the rule set selects the rules by date, and you never enter statutory values yourself.
 
-**When it applies.** The supplier path only runs when "Tariff rules from" (`tariff_rules_from`) is set **and** a supplier and contract are chosen (`supplier_id`, `contract_id`). With an empty date or no supplier, prices do not change at all.
+**When it applies.** The supplier path runs when a supplier and contract are chosen (`supplier_id`, `contract_id`). "Tariff rules from" (`tariff_rules_from`) may stay empty (automatic) or hold a date that overrides the statutory netting end. Without a supplier, prices are still built from the statutory rules, never from the bare market price.
+
+**Energy tax.** Without your own setting the energy tax comes from the statutory table by date: 0.09161 EUR/kWh excl. VAT in 2026 and 0.0880 from 2027-01-01. A flat energy tax above 0 or an energy tax table overrides it. A flat 0.0 counts as unset, so it cannot switch the tax off. If the statutory value for a date is missing, the price is never computed with tax 0: those intervals keep the supplier-finished price and are flagged unconfirmed. Users who left the energy tax unset see import prices rise by the statutory tax.
 
 **What the registry holds.** Per supplier and contract: dated components such as a purchase markup, a feed-in markup, a per-kWh fee, a bonus or a fixed monthly fee, each with a source and a version. The registry holds no personal data. It is bundled with the integration. No remote update is switched on: the integration does not download registry data by itself, and a downloaded file would only be accepted after strict checks and never applied without your confirmation.
 
