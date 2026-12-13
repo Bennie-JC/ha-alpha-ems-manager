@@ -19,6 +19,16 @@ CONF_EV_MANUAL_KWH: Final = "ev_manual_kwh"
 CONF_EV_MANUAL_KM: Final = "ev_manual_km"
 CONF_EV_KWH_PER_100KM: Final = "ev_kwh_per_100km"
 CONF_EV_DEPARTURE_WEEKDAYS: Final = "ev_departure_weekdays"
+# Entities of the car and the charger (all optional, no brand-specific code).
+# The cable-connected entity is ``ev_charger_entity`` and the charge-power sensor
+# is ``ev_power_entity``; both live in the integration ``const.py``.
+CONF_EV_STATE_ENTITY: Final = "ev_state_entity"
+CONF_EV_ENERGY_ADDED_ENTITY: Final = "ev_energy_added_entity"
+CONF_EV_LABEL: Final = "ev_label"
+CONF_EV_CHARGE_SWITCH_ENTITY: Final = "ev_charge_switch_entity"
+CONF_EV_CURRENT_NUMBER_ENTITY: Final = "ev_current_number_entity"
+CONF_EV_POWER_NUMBER_ENTITY: Final = "ev_power_number_entity"
+CONF_EV_MODE_SELECT_ENTITY: Final = "ev_mode_select_entity"
 
 DEFAULT_EV_MIN_SOC: Final = 0.2
 DEFAULT_EV_TARGET_SOC: Final = 0.8
