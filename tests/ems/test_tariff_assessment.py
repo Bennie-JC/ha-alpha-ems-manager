@@ -269,3 +269,71 @@ def test_user_tax_does_not_change_missing_vat() -> None:
     rules = replace(DUTCH_RULES, vat=RuleValue(0.21, ANNOUNCED, "x"))
     out = assess_tariffs(opts, None, date(2026, 12, 31), rule_set=rules, starts=_CROSS)
     assert out.reasons == ("missing_vat",)
+
+
+# -- per-quarter profile reasons (resolutions of the whole window) ----------
+
+_OK = _resolution(_comp("purchase_markup", True))
+_NONE = Resolution(None, False, ("no profile valid on this date",))
+_NEEDS = Resolution(_OK.profile, True, ("profile version 2 is not confirmed",))
+_WIN = _starts(date(2026, 12, 31), date(2027, 1, 1), date(2027, 1, 2))
+_TAXED = replace(OPTS, energy_tax_eur_kwh=0.12)
+
+
+def _window(resolutions, options=_TAXED, **kw):
+    return assess_tariffs(
+        options,
+        _OK,
+        date(2026, 12, 31),
+        starts=_WIN,
+        supplier_configured=True,
+        resolutions=resolutions,
+        **kw,
+    )
+
+
+def test_quarters_without_a_profile_block_with_the_first_date() -> None:
+    out = _window([_OK, _NONE, _NONE])
+    assert out.confirmed is False
+    assert out.reasons == ("no_profile_for_quarter:2027-01-01",)
+
+
+def test_unconfirmed_new_version_blocks_with_the_first_date() -> None:
+    out = _window([_OK, _NEEDS, _NEEDS])
+    assert out.confirmed is False
+    assert out.reasons == ("profile_needs_confirmation:2027-01-01",)
+
+
+def test_both_kinds_give_one_reason_each() -> None:
+    out = _window([_OK, _NEEDS, _NONE])
+    assert out.reasons == (
+        "no_profile_for_quarter:2027-01-02",
+        "profile_needs_confirmation:2027-01-01",
+    )
+
+
+def test_unresolved_profile_dates_give_no_profile_for_quarter() -> None:
+    opts = replace(_TAXED, unresolved_profile_dates=(date(2027, 1, 2),))
+    out = _window([_OK, _OK, _OK], options=opts)
+    assert out.reasons == ("no_profile_for_quarter:2027-01-02",)
+
+
+def test_unresolved_dates_outside_the_window_are_ignored() -> None:
+    opts = replace(_TAXED, unresolved_profile_dates=(date(2030, 1, 1),))
+    assert _window([_OK, _OK, _OK], options=opts).confirmed
+
+
+def test_confirmed_window_stays_confirmed() -> None:
+    assert _window([_OK, _OK, _OK]).reasons == ()
+
+
+def test_missing_profiles_without_supplier_are_not_a_reason() -> None:
+    out = assess_tariffs(
+        _TAXED,
+        None,
+        date(2026, 12, 31),
+        starts=_WIN,
+        supplier_configured=False,
+        resolutions=[_NONE] * 3,
+    )
+    assert out.reasons == ()

@@ -1255,7 +1255,7 @@ def snapshot_from_refresh(
     )
     imports, exports = imports + add_imp, exports + add_exp
 
-    from .ems_runtime.registry_notice import resolve_supplier
+    from .ems_runtime.registry_notice import resolve_supplier, resolve_timeline
 
     plan_starts = [first + _STEP * i for i in range(len(imports))]
     assessment = assess_tariffs(
@@ -1269,6 +1269,7 @@ def snapshot_from_refresh(
         supplier_configured=bool(
             getattr(cfg, "supplier_id", "") and getattr(cfg, "contract_id", "")
         ),
+        resolutions=resolve_timeline(cfg, view.tz).resolutions(plan_starts),
     )
     learned = getattr(coordinator, "learned_battery", None)
     learned_confidence = getattr(learned, "confidence", None)

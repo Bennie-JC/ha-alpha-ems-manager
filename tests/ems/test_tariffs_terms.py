@@ -103,6 +103,26 @@ def test_new_version_needs_confirmation_and_keeps_old():
     assert res.reasons
 
 
+def test_fallback_to_old_profile_never_counts_as_confirmed_tariffs():
+    """The old-profile fallback keeps a profile but the assessment blocks."""
+    from custom_components.alpha_ems_manager.ems.tariffs import (
+        TariffOptions,
+        assess_tariffs,
+    )
+
+    res = resolve(_registry(V1, V2), _terms(), "s", "c", D27)
+    assert res.profile is not None and res.needs_confirmation
+    out = assess_tariffs(
+        TariffOptions(energy_tax_eur_kwh=0.1),
+        res,
+        D27,
+        supplier_configured=True,
+        resolutions=[res],
+    )
+    assert out.confirmed is False
+    assert "profile_needs_confirmation:2027-06-01" in out.reasons
+
+
 def test_new_version_old_gone_gives_none():
     res = resolve(_registry(V2), _terms(), "s", "c", D27)
     assert res.needs_confirmation
