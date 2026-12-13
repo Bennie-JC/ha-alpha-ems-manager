@@ -484,6 +484,7 @@ from .ems_runner import (
     RefreshView,
     ShadowRunner,
     ev_options,
+    observed_indoor_c,
     observed_outdoor_c,
 )
 from .ems_runner import _tariff_options as _runner_tariff_options
@@ -495,6 +496,7 @@ from .ems_runtime import (
     learn_battery,
     live_targets,
     persist_learned,
+    record_indoor,
     record_issued_champion,
     record_outdoor,
     register_finalised_quarter,
@@ -519,6 +521,7 @@ from .ems_runtime.prices import update_price_history
 from .ems_runtime.roles import (
     build_role_accumulators,
     pair_role_quarter,
+    read_role_w,
     role_entities,
     sample_roles,
 )
@@ -8026,7 +8029,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Close the finished quarter and refresh the derived values."""
         self._sample(dt_util.as_local(now))
         self._step_battery_owner(reading=False)
-        record_outdoor(self, now, observed_outdoor_c(self, entry_options(self)))
+        options = entry_options(self)
+        record_outdoor(self, now, observed_outdoor_c(self, options))
+        role_entities_now = getattr(self, "_role_entities", {})
+        airco_w = (
+            read_role_w(self.hass, role_entities_now["airco"])
+            if "airco" in role_entities_now
+            else None
+        )
+        record_indoor(
+            self,
+            now,
+            observed_indoor_c(self, options),
+            None if airco_w is None else airco_w / 1000,
+        )
         self.hass.async_create_task(self.async_request_refresh())
 
     @callback

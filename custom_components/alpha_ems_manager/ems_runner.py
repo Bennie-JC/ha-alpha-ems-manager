@@ -321,6 +321,11 @@ def observed_outdoor_c(coordinator: Any, options: Mapping[str, Any]) -> float | 
     return _temperature(coordinator, entity)
 
 
+def observed_indoor_c(coordinator: Any, options: Mapping[str, Any]) -> float | None:
+    """Observed indoor temperature from the airco indoor entity, else ``None``."""
+    return _temperature(coordinator, options.get(CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY))
+
+
 def _learned_entry(entry: Any) -> Mapping[str, Any] | None:
     """The entry when it is a mapping with ``status == "learned"``, else ``None``."""
     if isinstance(entry, Mapping) and entry.get("status") == "learned":
