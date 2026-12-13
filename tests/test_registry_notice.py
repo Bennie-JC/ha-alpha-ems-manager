@@ -470,6 +470,7 @@ def test_bad_override_raises_one_invalid_issue(spies):
         "reason": "override_invalid",
         "uncertain": ["energy_tax_eur_kwh", "tax_reduction_eur_year"],
         "any_uncertain": True,
+        "profile_fields": {"current": None, "year_2027": None},
     }
 
 
@@ -509,6 +510,7 @@ def test_health_reports_expired_profile_without_contents(at):
         "reason",
         "uncertain",
         "any_uncertain",
+        "profile_fields",
     }
     assert health["expired"] is True and health["valid"] is True
 
@@ -634,6 +636,49 @@ def test_health_flags_configured_supplier_without_resolvable_profile(at):
     assert "unconfirmed_supplier_profile" not in none_set["uncertain"]
 
 
+def test_health_lists_field_status_for_current_and_2027_profile(at):
+    registry = _registry(confirmed=False)
+    at(date(2026, 12, 1), registry)
+    with (
+        _with_state("bundled", None),
+        patch.object(registry_notice, "_BUNDLED", registry),
+    ):
+        health = registry_notice.registry_health(_cfg(), date(2027, 1, 5))
+        before = registry_notice.registry_health(_cfg(), date(2026, 12, 1))
+        none = registry_notice.registry_health(
+            _cfg(supplier_id="", contract_id=""), date(2027, 1, 5)
+        )
+    fields = health["profile_fields"]
+    assert fields["current"]["version"] == 1
+    assert fields["current"]["profile_confirmed"] is True
+    assert {r["status"] for r in fields["current"]["fields"]} == {"unconfirmed"}
+    assert fields["year_2027"] == fields["current"]
+    # before 2027 there is no profile today, but the 2027 one is still reported
+    assert before["profile_fields"]["current"] is None
+    assert before["profile_fields"]["year_2027"] == fields["current"]
+    assert none["profile_fields"] == {"current": None, "year_2027": None}
+
+
+def test_health_override_confirms_only_that_field(at):
+    registry = _registry(confirmed=False)
+    at(date(2027, 1, 5), registry)
+    cfg = _cfg(user_terms={"overrides": {"feed_in_bonus": 0.01}})
+    with (
+        _with_state("bundled", None),
+        patch.object(registry_notice, "_BUNDLED", registry),
+    ):
+        rows = registry_notice.registry_health(cfg, date(2027, 1, 5))["profile_fields"][
+            "current"
+        ]["fields"]
+    by = {r["kind"]: r for r in rows}
+    assert by["feed_in_bonus"] == {
+        "kind": "feed_in_bonus",
+        "status": "confirmed",
+        "source": "override",
+    }
+    assert any(r["status"] == "unconfirmed" for r in rows)
+
+
 def _profile_with(*specs):
     prof = _registry().profiles[0]
     comp = prof.components[0]
@@ -680,3 +725,54 @@ def test_fraction_floor_reaches_the_live_export_price(at):
     pre = datetime(2026, 12, 1, 12, tzinfo=ZoneInfo("UTC"))
     imp, exp = prices_for_quarters([0.20], [pre], opts, tz)
     assert exp == imp
+
+
+# --- #1298: unconfirmed supplier profile -----------------------------------------
+
+
+def test_unconfirmed_profile_reason_and_exactly_one_repair(at, spies):
+    from custom_components.alpha_ems_manager.sensor_provider import (
+        REASON_SUPPLIER_UNCONFIRMED,
+        price_unavailable_reason,
+    )
+
+    create, _ = spies
+    at(date(2027, 7, 1), _registry(v2=True))
+    coord = _price_coord(_cfg(user_terms={}))
+    assert resolve_supplier(coord.config).profile is None
+    assert price_unavailable_reason(coord) == REASON_SUPPLIER_UNCONFIRMED
+    sync_registry_issue(coord)
+    registry_notice.sync_price_supplier_issue(coord)
+    registry_notice.sync_price_supplier_issue(coord)
+    sync_registry_issue(coord)
+    assert create.call_count == 1
+    assert create.call_args.args[2] == ISSUE_ID
+    assert create.call_args.kwargs["translation_key"] == "supplier_profile_unconfirmed"
+
+
+def test_unconfirmed_repair_switches_text_when_a_confirmed_version_exists(at, spies):
+    create, _ = spies
+    at(date(2027, 7, 1), _registry(v2=True))
+    coord = _price_coord(_cfg(user_terms={}))
+    sync_registry_issue(coord)
+    coord.config = _cfg()  # version 1 confirmed, version 2 pending
+    sync_registry_issue(coord)
+    keys = [c.kwargs["translation_key"] for c in create.call_args_list]
+    assert keys == ["supplier_profile_unconfirmed", "supplier_profile"]
+
+
+def test_unresolvable_contract_stays_unresolved_with_its_own_repair(at, spies):
+    from custom_components.alpha_ems_manager.sensor_provider import (
+        REASON_SUPPLIER_UNRESOLVED,
+        price_unavailable_reason,
+    )
+
+    create, _ = spies
+    at(date(2027, 2, 1), _registry())
+    coord = _price_coord(_cfg(contract_id="no-such-contract"))
+    assert price_unavailable_reason(coord) == REASON_SUPPLIER_UNRESOLVED
+    sync_registry_issue(coord)
+    registry_notice.sync_price_supplier_issue(coord)
+    assert [c.kwargs["translation_key"] for c in create.call_args_list] == [
+        "price_supplier_unresolved"
+    ]

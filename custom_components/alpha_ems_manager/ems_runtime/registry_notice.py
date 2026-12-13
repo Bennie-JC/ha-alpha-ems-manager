@@ -26,10 +26,12 @@ from ..ems.tariffs.registry import (
     Registry,
     RegistryState,
     load_effective,
+    profile_at,
 )
 from ..ems.tariffs.terms import (
     Resolution,
     UserTerms,
+    field_status,
     resolve,
     uncertain_terms,
     unconfirmed_kinds,
@@ -178,6 +180,26 @@ def _state_invalid(state: RegistryState) -> bool:
     return state.reason in _INVALID_OVERRIDE_REASONS
 
 
+def _profile_fields(
+    supplier: str, contract: str, cfg: Any, today: date
+) -> dict[str, Any]:
+    """Per-field status of the active profile and of the one valid on 2027-01-01."""
+    out: dict[str, Any] = {"current": None, "year_2027": None}
+    if not (supplier and contract and _BUNDLED is not None):
+        return out
+    try:
+        terms = UserTerms.from_dict(getattr(cfg, "user_terms", None) or {})
+    except ValueError:
+        return out
+    out["current"] = field_status(
+        profile_at(_BUNDLED, supplier, contract, today), terms
+    )
+    out["year_2027"] = field_status(
+        profile_at(_BUNDLED, supplier, contract, max(today, date(2027, 1, 1))), terms
+    )
+    return out
+
+
 def registry_health(cfg: Any, today: date) -> dict[str, Any]:
     """Diagnostics block: source, valid, expired and a reason code (no contents)."""
     state = _STATE
@@ -212,6 +234,7 @@ def registry_health(cfg: Any, today: date) -> dict[str, Any]:
         "reason": state.reason,
         "uncertain": list(uncertain),
         "any_uncertain": bool(uncertain),
+        "profile_fields": _profile_fields(supplier, contract, cfg, today),
     }
 
 
@@ -254,17 +277,24 @@ def sync_registry_issue(coord: Any) -> None:
     resolution = resolve_supplier(cfg)
     needs = resolution is not None and resolution.needs_confirmation
     reasons = "; ".join(resolution.reasons) if resolution else ""
-    last: dict[str, bool] = data.setdefault(_LAST_KEY, {})
-    if last.get(entry_id, False) == needs:
-        return
+    # Without any confirmed version to fall back on the prices stay unknown, so
+    # that state gets its own text; one issue id either way.
+    key = None
     if needs:
+        key = "supplier_profile"
+        if resolution is not None and resolution.profile is None:
+            key = "supplier_profile_unconfirmed"
+    last: dict[str, str | None] = data.setdefault(_LAST_KEY, {})
+    if last.get(entry_id) == key:
+        return
+    if key is not None:
         ir.async_create_issue(
             hass,
             DOMAIN,
             ISSUE_ID,
             is_fixable=False,
             severity=ir.IssueSeverity.WARNING,
-            translation_key="supplier_profile",
+            translation_key=key,
             translation_placeholders={
                 "supplier": f"{cfg.supplier_id} / {cfg.contract_id}",
                 "reasons": reasons,
@@ -272,7 +302,7 @@ def sync_registry_issue(coord: Any) -> None:
         )
     else:
         ir.async_delete_issue(hass, DOMAIN, ISSUE_ID)
-    last[entry_id] = needs
+    last[entry_id] = key
 
 
 PRICE_SUPPLIER_ISSUE_ID = "price_supplier_unresolved"
@@ -284,7 +314,9 @@ def sync_price_supplier_issue(coord: Any) -> None:
 
     One issue per state change, keyed per entry. Only the reason
     ``supplier_unresolved`` raises it: no supplier is a deliberate opt-out and
-    stays a sensor attribute. Created and deleted through the issue registry only.
+    stays a sensor attribute, and ``supplier_unconfirmed`` is already covered by
+    the supplier profile repair (one repair per cause). Created and deleted
+    through the issue registry only.
     """
     from ..sensor_provider import REASON_SUPPLIER_UNRESOLVED, price_unavailable_reason
 

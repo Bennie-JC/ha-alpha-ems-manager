@@ -516,9 +516,8 @@
       },
       "supplier": {
         "title": "Leverancier en prijzen",
-        "description": "Je leverancier en contract, tariefgegevens en prijsbronnen.",
+        "description": "Je leverancier en contract, tariefgegevens en prijsbronnen.\n\nWettelijke tariefregels: de regels van 2027 gelden vanaf {rules_from} (bron: {rules_source}). Niet bevestigd: {rules_unconfirmed}. De regeldatum wordt automatisch gekozen; je vult hem niet in.",
         "data": {
-          "tariff_rules_from": "Tariefregels vanaf (datum)",
           "energy_tax_eur_kwh": "Energiebelasting (EUR/kWh)",
           "export_tax_refund_eur_kwh": "Teruggave belasting op teruglevering (EUR/kWh)",
           "export_floor_eur_kwh": "Ondergrens terugleverprijs (EUR/kWh)",
@@ -535,11 +534,10 @@
           "price_retention_days": "Prijsgeschiedenis bewaren (dagen)"
         },
         "data_description": {
-          "tariff_rules_from": "Datum (JJJJ-MM-DD) vanaf wanneer de tariefregels van 2027 gelden; ervoor wordt gesaldeerd. Laat leeg voor automatisch: de wettelijke regels worden op datum gekozen.",
           "energy_tax_eur_kwh": "Energiebelasting per kWh, excl. btw. Standaard nul.",
-          "export_tax_refund_eur_kwh": "Vast bedrag teruggave per teruggeleverde kWh, vanaf de datum hierboven. Standaard nul.",
-          "export_floor_eur_kwh": "Optioneel. De laagste terugleverprijs die je verwacht te ontvangen, na de terugleverkosten. Leeg laten voor geen ondergrens. Wordt alleen gebruikt als hierboven een datum is ingevuld.",
-          "feed_in_fee_eur_kwh": "Vergoeding aan de leverancier per teruggeleverde kWh. Standaard nul. Wordt alleen gebruikt als hierboven een datum is ingevuld.",
+          "export_tax_refund_eur_kwh": "Vast bedrag teruggave per teruggeleverde kWh, vanaf de regeldatum die in de paginabeschrijving staat. Standaard nul.",
+          "export_floor_eur_kwh": "Optioneel. De laagste terugleverprijs die je verwacht te ontvangen, na de terugleverkosten. Leeg laten voor geen ondergrens. Geldt vanaf de regeldatum die in de paginabeschrijving staat.",
+          "feed_in_fee_eur_kwh": "Vergoeding aan de leverancier per teruggeleverde kWh. Standaard nul. Geldt vanaf de regeldatum die in de paginabeschrijving staat.",
           "energy_tax_table": "Optioneel. Je eigen aanname, geen officieel cijfer: een JSON-lijst met rijen [geldig vanaf datum, EUR/kWh excl. btw] in oplopende datumvolgorde, bijvoorbeeld [[\"2026-01-01\", 0.0916], [\"2027-01-01\", 0.0880]] (verzonnen waarden). Elk kwartier gebruikt de rij die op zijn lokale datum geldt; vóór de eerste rij geldt de vaste energiebelasting hierboven. Laat leeg voor geen tabel.",
           "tax_reduction_eur_year": "Optioneel. Je eigen heffingskorting in euro per jaar, die de contractvergelijking gebruikt in plaats van de ingebouwde waarde. Laat leeg om de ingebouwde waarde te gebruiken.",
           "tax_reduction_from": "Datum (JJJJ-MM-DD) vanaf wanneer je heffingskorting geldt. Geldt voor het hele kalenderjaar van deze datum en latere jaren: 2027-07-01 telt voor heel 2027. Genegeerd zolang het bedrag leeg is.",
@@ -664,7 +662,8 @@
         "price_calculation_failed": "De all-in prijs kon niet worden berekend uit de tariefopties.",
         "no_supplier": "Er is geen leverancier ingesteld, dus er is geen leveranciersprijs. Kies een leverancier in de opties voor leverancier en prijzen.",
         "own_price_source_off": "De eigen prijsbron staat uit, dus er zijn geen prijzen om te tonen.",
-        "supplier_unresolved": "De ingestelde leverancier en het contract kunnen niet worden omgezet naar een prijsprofiel. Controleer de leverancier in de opties voor leverancier en prijzen."
+        "supplier_unresolved": "De ingestelde leverancier en het contract kunnen niet worden omgezet naar een prijsprofiel. Controleer de leverancier in de opties voor leverancier en prijzen.",
+        "supplier_unconfirmed": "Het leveranciersprofiel is nog niet bevestigd, dus er is geen prijsprofiel om te gebruiken. Bevestig de leveranciersvoorwaarden op de economiepagina van de opties."
       }
     }
   },
@@ -847,6 +846,7 @@
         "name": "Storingsstatus"
       },
       "ng_decision_reason": {
+        "name": "Reden besluit",
         "state": {
           "charge_cheap_vs_future": "Laden: de prijs is laag ten opzichte van de verwachte toekomstige waarde",
           "charge_pv_surplus": "Laden met overtollige zonnestroom",
@@ -861,6 +861,7 @@
         }
       },
       "control_state": {
+        "name": "Regelstatus",
         "state": {
           "off": "Uit",
           "inhibited": "Geblokkeerd",
@@ -872,6 +873,7 @@
         }
       },
       "battery_owner": {
+        "name": "Batterij-eigenaar",
         "state": {
           "automatic": "Automatisch",
           "manual": "Handmatig",
@@ -880,6 +882,7 @@
         }
       },
       "ev_decision_reason": {
+        "name": "Reden besluit auto",
         "state": {
           "charging": "Laadt",
           "waiting": "Wacht op een goedkoper moment",
@@ -916,6 +919,7 @@
         }
       },
       "ng_next_action": {
+        "name": "Volgende actie",
         "state": {
           "charge": "Laden",
           "discharge": "Ontladen",
@@ -924,6 +928,7 @@
         }
       },
       "ng_active_strategy": {
+        "name": "Actieve strategie",
         "state": {
           "lp": "LP-optimalisatie",
           "dp": "Dynamic-programming-optimizer (verwijderd)",
@@ -932,6 +937,7 @@
         }
       },
       "ng_fallback_reason": {
+        "name": "Reden terugval",
         "state": {
           "solver_failed": "Oplosser mislukt",
           "solver_timeout": "Oplosser te traag",
@@ -961,6 +967,7 @@
         }
       },
       "ng_plan_net_cost": {
+        "name": "Netto plankosten",
         "state_attributes": {
           "sign": {
             "name": "Teken",
@@ -977,6 +984,7 @@
         }
       },
       "emergency_reserve_reason": {
+        "name": "Reden noodreserve",
         "state_attributes": {
           "level": {
             "name": "Risiconiveau"
@@ -993,6 +1001,7 @@
         }
       },
       "emergency_weather_warnings": {
+        "name": "Noodweerwaarschuwingen",
         "state_attributes": {
           "warnings": {
             "name": "Waarschuwingen"
@@ -1000,6 +1009,7 @@
         }
       },
       "emergency_interruptions": {
+        "name": "Noodnetonderbrekingen",
         "state_attributes": {
           "interruptions": {
             "name": "Onderbrekingen"
@@ -1007,6 +1017,7 @@
         }
       },
       "emergency_next_change": {
+        "name": "Volgende wijziging noodreserve",
         "state_attributes": {
           "next_percent": {
             "name": "Volgende reserve"
@@ -1014,6 +1025,7 @@
         }
       },
       "emergency_sources": {
+        "name": "Noodbronnen in orde",
         "state_attributes": {
           "sources": {
             "name": "Bronnen"
@@ -1047,6 +1059,156 @@
           "outage_simulation_not_approved": "Stroomuitval: simulatie niet goedgekeurd",
           "outage_shadow_period": "Stroomuitval: schaduwperiode loopt"
         }
+      },
+      "expected_house_load_today": {
+        "name": "Verwacht huisverbruik vandaag"
+      },
+      "expected_house_load_tomorrow": {
+        "name": "Verwacht huisverbruik morgen"
+      },
+      "learning_days": {
+        "name": "Leerdagen"
+      },
+      "forecast_error_yesterday": {
+        "name": "Voorspellingsfout gisteren"
+      },
+      "campaign_starts_today": {
+        "name": "Campagne start vandaag"
+      },
+      "battery_planned_power": {
+        "name": "Gepland batterijvermogen"
+      },
+      "battery_usable_energy": {
+        "name": "Bruikbare batterij-energie"
+      },
+      "dynamic_battery_reserve": {
+        "name": "Dynamische batterijreserve"
+      },
+      "minimum_soc_forecast": {
+        "name": "Minimale SoC-voorspelling"
+      },
+      "ev_charge_plan": {
+        "name": "Laadplan auto"
+      },
+      "ev_expected_soc_at_departure": {
+        "name": "Verwachte SoC auto bij vertrek"
+      },
+      "lp_plan_series": {
+        "name": "LP-planreeks"
+      },
+      "import_price": {
+        "name": "Afnameprijs"
+      },
+      "export_price": {
+        "name": "Terugleverprijs"
+      },
+      "house_load_power": {
+        "name": "Huisverbruik"
+      },
+      "solar_power": {
+        "name": "Zonnevermogen"
+      },
+      "grid_power": {
+        "name": "Netvermogen"
+      },
+      "battery_power": {
+        "name": "Batterijvermogen"
+      },
+      "battery_soc": {
+        "name": "Batterij-SoC"
+      },
+      "battery_throughput": {
+        "name": "Batterijdoorvoer"
+      },
+      "economic_value": {
+        "name": "Economische waarde"
+      },
+      "battery_roi": {
+        "name": "Batterijrendement"
+      },
+      "ng_decision_explanation": {
+        "name": "Toelichting besluit"
+      },
+      "ng_plan_horizon": {
+        "name": "Planhorizon"
+      },
+      "ng_solve_time": {
+        "name": "Oplostijd"
+      },
+      "ng_net_return_today": {
+        "name": "Netto opbrengst vandaag"
+      },
+      "ng_net_return_month": {
+        "name": "Netto opbrengst deze maand"
+      },
+      "ng_start_advice_time": {
+        "name": "Startadvies"
+      },
+      "ng_equivalent_cycles_today": {
+        "name": "Equivalente cycli vandaag"
+      },
+      "forecast_error_trend_load": {
+        "name": "Trend voorspellingsfout verbruik"
+      },
+      "forecast_error_trend_pv": {
+        "name": "Trend voorspellingsfout zon"
+      },
+      "forecast_error_trend_cop": {
+        "name": "Trend voorspellingsfout COP"
+      },
+      "expected_base_load": {
+        "name": "Verwacht basisverbruik"
+      },
+      "expected_pv": {
+        "name": "Verwachte zonne-opbrengst"
+      },
+      "measured_load_so_far": {
+        "name": "Gemeten verbruik tot nu toe"
+      },
+      "actual_load_so_far": {
+        "name": "Basisverbruik tot nu toe"
+      },
+      "expected_remaining_load": {
+        "name": "Verwacht resterend verbruik"
+      },
+      "expected_net_import": {
+        "name": "Verwachte netto afname"
+      },
+      "expected_net_export": {
+        "name": "Verwachte netto teruglevering"
+      },
+      "expected_energy_cost": {
+        "name": "Verwachte energiekosten"
+      },
+      "forecast_reliability": {
+        "name": "Betrouwbaarheid voorspelling"
+      },
+      "expected_heating_cooling": {
+        "name": "Verwacht verwarmen en koelen"
+      },
+      "expected_boiler": {
+        "name": "Verwachte boiler"
+      },
+      "expected_ev_need": {
+        "name": "Verwachte laadbehoefte auto"
+      },
+      "emergency_reserve_percent": {
+        "name": "Noodreserve"
+      },
+      "emergency_reserve_kwh": {
+        "name": "Noodreserve-energie"
+      },
+      "emergency_backup_hours": {
+        "name": "Noodstroomduur"
+      },
+      "emergency_reserve_cost": {
+        "name": "Kosten noodreserve"
+      },
+      "outage_state": {
+        "name": "Storingstoestand"
+      },
+      "outage_shadow_decision": {
+        "name": "Schaduwbesluit storing"
       }
     }
   },
@@ -1090,6 +1252,10 @@
     "supplier_profile": {
       "title": "Leveranciersprofiel moet worden bevestigd",
       "description": "Het tariefprofiel van {supplier} is gewijzigd of heeft een onbevestigde component ({reasons}). De prijzen blijven het laatst bevestigde profiel gebruiken. Open de opties van de integratie, ga naar de pagina economie en bevestig de leveranciersvoorwaarden om het nieuwe profiel toe te passen."
+    },
+    "supplier_profile_unconfirmed": {
+      "title": "Leveranciersprofiel moet worden bevestigd",
+      "description": "Het tariefprofiel van {supplier} is nog niet bevestigd ({reasons}) en er is geen eerder bevestigde versie, dus de import- en exportprijssensoren blijven onbekend (reden: supplier_unconfirmed) en handelen is geblokkeerd. Open de opties van de integratie, ga naar de pagina economie en bevestig de leveranciersvoorwaarden. Deze melding verdwijnt zodra het profiel is bevestigd."
     },
     "tariff_registry_invalid": {
       "title": "Leveranciersregister is niet het bedoelde register",

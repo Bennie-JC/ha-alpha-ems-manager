@@ -10,7 +10,6 @@ from types import SimpleNamespace
 
 import pytest
 from homeassistant.components.sensor import SensorDeviceClass
-from homeassistant.const import CURRENCY_EURO
 
 from custom_components.alpha_ems_manager import sensor as sensor_module
 from custom_components.alpha_ems_manager.const import (
@@ -98,7 +97,9 @@ def _sensor(key: str, decision) -> AlphaEmsSensor:
         last_update_success=True,
         entry=SimpleNamespace(entry_id="e1", title="t", data={}, options={}),
     )
-    return AlphaEmsSensor(coordinator, BY_KEY[key])
+    sensor = AlphaEmsSensor(coordinator, BY_KEY[key])
+    sensor.hass = SimpleNamespace(config=SimpleNamespace(currency="EUR"))
+    return sensor
 
 
 def test_nine_sensors_with_unique_keys() -> None:
@@ -130,7 +131,7 @@ def test_nine_sensors_with_unique_keys() -> None:
         (
             SENSOR_EMERGENCY_RESERVE_COST,
             1.23,
-            CURRENCY_EURO,
+            "EUR",
             SensorDeviceClass.MONETARY,
         ),
         (SENSOR_EMERGENCY_SOURCES, 2, "sources", None),
@@ -200,7 +201,8 @@ def test_translations_cover_the_attribute_sensors() -> None:
     for lang in ("en", "nl"):
         block = json.loads((root / f"{lang}.json").read_text())["entity"]["sensor"]
         for key, description in BY_KEY.items():
-            if description.translation_key:
+            assert block[key]["name"], (lang, key)
+            if description.attributes_fn is not None:
                 assert block[key]["state_attributes"], (lang, key)
 
 

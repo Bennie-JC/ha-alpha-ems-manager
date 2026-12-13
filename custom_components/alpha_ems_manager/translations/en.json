@@ -516,9 +516,8 @@
       },
       "supplier": {
         "title": "Supplier and prices",
-        "description": "Your supplier and contract, tariff details and price sources.",
+        "description": "Your supplier and contract, tariff details and price sources.\n\nStatutory tariff rules: the 2027 rules apply from {rules_from} (source: {rules_source}). Not confirmed: {rules_unconfirmed}. The rules date is selected automatically; you do not enter it.",
         "data": {
-          "tariff_rules_from": "Tariff rules from (date)",
           "energy_tax_eur_kwh": "Energy tax (EUR/kWh)",
           "export_tax_refund_eur_kwh": "Export tax refund (EUR/kWh)",
           "export_floor_eur_kwh": "Export price floor (EUR/kWh)",
@@ -535,11 +534,10 @@
           "price_retention_days": "Keep price history (days)"
         },
         "data_description": {
-          "tariff_rules_from": "Date (YYYY-MM-DD) from which the 2027 tariff rules apply; before it, netting is used. Leave empty for automatic: the statutory rules are selected by date.",
           "energy_tax_eur_kwh": "Energy tax per kWh, excl. VAT. Zero by default.",
-          "export_tax_refund_eur_kwh": "Flat refund per exported kWh, applied on or after the date above. Zero by default.",
-          "export_floor_eur_kwh": "Optional. The lowest export price you expect to receive, after the feed-in fee. Leave empty for no floor. Only used when a date is set above.",
-          "feed_in_fee_eur_kwh": "Supplier fee per exported kWh. Zero by default. Only used when a date is set above.",
+          "export_tax_refund_eur_kwh": "Flat refund per exported kWh, applied from the rules date shown in the page description. Zero by default.",
+          "export_floor_eur_kwh": "Optional. The lowest export price you expect to receive, after the feed-in fee. Leave empty for no floor. Applies from the rules date shown in the page description.",
+          "feed_in_fee_eur_kwh": "Supplier fee per exported kWh. Zero by default. Applies from the rules date shown in the page description.",
           "energy_tax_table": "Optional. Your own assumption, not an official figure: a JSON list of [valid-from date, EUR/kWh excl. VAT] rows in ascending date order, for example [[\"2026-01-01\", 0.0916], [\"2027-01-01\", 0.0880]] (invented values). Each quarter uses the row valid on its local date; before the first row the flat energy tax above applies. Leave empty for no table.",
           "tax_reduction_eur_year": "Optional. Your own yearly tax reduction (heffingskorting) in euros per year, used by the contract comparison instead of the built-in value. Leave empty to use the built-in value.",
           "tax_reduction_from": "Date (YYYY-MM-DD) from which your tax reduction applies. It applies to the whole calendar year of this date and to later years: 2027-07-01 counts for all of 2027. Ignored while the amount is empty.",
@@ -664,7 +662,8 @@
         "price_calculation_failed": "The all-in price could not be calculated from the tariff options.",
         "no_supplier": "No supplier is configured, so there is no supplier-based price. Choose a supplier in the supplier and prices options.",
         "own_price_source_off": "The own price source is switched off, so there are no prices to show.",
-        "supplier_unresolved": "The configured supplier and contract cannot be resolved to a price profile. Check the supplier in the supplier and prices options."
+        "supplier_unresolved": "The configured supplier and contract cannot be resolved to a price profile. Check the supplier in the supplier and prices options.",
+        "supplier_unconfirmed": "The supplier profile has not been confirmed yet, so there is no price profile to use. Confirm the supplier terms on the economics page of the options."
       }
     }
   },
@@ -847,6 +846,7 @@
         "name": "Outage status"
       },
       "ng_decision_reason": {
+        "name": "Decision reason",
         "state": {
           "charge_cheap_vs_future": "Charging: the price is low compared to the expected future value",
           "charge_pv_surplus": "Charging from surplus solar power",
@@ -861,6 +861,7 @@
         }
       },
       "control_state": {
+        "name": "Control State",
         "state": {
           "off": "Off",
           "inhibited": "Inhibited",
@@ -872,6 +873,7 @@
         }
       },
       "battery_owner": {
+        "name": "Battery Owner",
         "state": {
           "automatic": "Automatic",
           "manual": "Manual",
@@ -880,6 +882,7 @@
         }
       },
       "ev_decision_reason": {
+        "name": "EV Decision Reason",
         "state": {
           "charging": "Charging",
           "waiting": "Waiting for a cheaper slot",
@@ -916,6 +919,7 @@
         }
       },
       "ng_next_action": {
+        "name": "Next action",
         "state": {
           "charge": "Charge",
           "discharge": "Discharge",
@@ -924,6 +928,7 @@
         }
       },
       "ng_active_strategy": {
+        "name": "Active strategy",
         "state": {
           "lp": "LP optimizer",
           "dp": "Dynamic-programming optimizer (removed)",
@@ -932,6 +937,7 @@
         }
       },
       "ng_fallback_reason": {
+        "name": "Fallback reason",
         "state": {
           "solver_failed": "Solver failed",
           "solver_timeout": "Solver timed out",
@@ -961,6 +967,7 @@
         }
       },
       "ng_plan_net_cost": {
+        "name": "Plan net cost",
         "state_attributes": {
           "sign": {
             "name": "Sign",
@@ -977,6 +984,7 @@
         }
       },
       "emergency_reserve_reason": {
+        "name": "Emergency reserve reason",
         "state_attributes": {
           "level": {
             "name": "Risk level"
@@ -993,6 +1001,7 @@
         }
       },
       "emergency_weather_warnings": {
+        "name": "Emergency weather warnings",
         "state_attributes": {
           "warnings": {
             "name": "Warnings"
@@ -1000,6 +1009,7 @@
         }
       },
       "emergency_interruptions": {
+        "name": "Emergency grid interruptions",
         "state_attributes": {
           "interruptions": {
             "name": "Interruptions"
@@ -1007,6 +1017,7 @@
         }
       },
       "emergency_next_change": {
+        "name": "Emergency reserve next change",
         "state_attributes": {
           "next_percent": {
             "name": "Next reserve"
@@ -1014,6 +1025,7 @@
         }
       },
       "emergency_sources": {
+        "name": "Emergency sources healthy",
         "state_attributes": {
           "sources": {
             "name": "Sources"
@@ -1047,6 +1059,156 @@
           "outage_simulation_not_approved": "Outage: simulation not approved",
           "outage_shadow_period": "Outage: shadow period running"
         }
+      },
+      "expected_house_load_today": {
+        "name": "Expected House Load Today"
+      },
+      "expected_house_load_tomorrow": {
+        "name": "Expected House Load Tomorrow"
+      },
+      "learning_days": {
+        "name": "Learning Days"
+      },
+      "forecast_error_yesterday": {
+        "name": "Forecast Error Yesterday"
+      },
+      "campaign_starts_today": {
+        "name": "Campaign Starts Today"
+      },
+      "battery_planned_power": {
+        "name": "Planned Battery Power"
+      },
+      "battery_usable_energy": {
+        "name": "Usable Battery Energy"
+      },
+      "dynamic_battery_reserve": {
+        "name": "Dynamic Battery Reserve"
+      },
+      "minimum_soc_forecast": {
+        "name": "Minimum SoC Forecast"
+      },
+      "ev_charge_plan": {
+        "name": "EV Charge Plan"
+      },
+      "ev_expected_soc_at_departure": {
+        "name": "EV Expected SoC at Departure"
+      },
+      "lp_plan_series": {
+        "name": "LP Plan Series"
+      },
+      "import_price": {
+        "name": "Import Price"
+      },
+      "export_price": {
+        "name": "Export Price"
+      },
+      "house_load_power": {
+        "name": "House Load Power"
+      },
+      "solar_power": {
+        "name": "Solar Power"
+      },
+      "grid_power": {
+        "name": "Grid Power"
+      },
+      "battery_power": {
+        "name": "Battery Power"
+      },
+      "battery_soc": {
+        "name": "Battery SoC"
+      },
+      "battery_throughput": {
+        "name": "Battery Throughput"
+      },
+      "economic_value": {
+        "name": "Economic Value"
+      },
+      "battery_roi": {
+        "name": "Battery Return"
+      },
+      "ng_decision_explanation": {
+        "name": "Decision explanation"
+      },
+      "ng_plan_horizon": {
+        "name": "Plan horizon"
+      },
+      "ng_solve_time": {
+        "name": "Solve time"
+      },
+      "ng_net_return_today": {
+        "name": "Net return today"
+      },
+      "ng_net_return_month": {
+        "name": "Net return this month"
+      },
+      "ng_start_advice_time": {
+        "name": "Start advice"
+      },
+      "ng_equivalent_cycles_today": {
+        "name": "Equivalent cycles today"
+      },
+      "forecast_error_trend_load": {
+        "name": "Load forecast error trend"
+      },
+      "forecast_error_trend_pv": {
+        "name": "PV forecast error trend"
+      },
+      "forecast_error_trend_cop": {
+        "name": "COP forecast error trend"
+      },
+      "expected_base_load": {
+        "name": "Expected base load"
+      },
+      "expected_pv": {
+        "name": "Expected PV"
+      },
+      "measured_load_so_far": {
+        "name": "Measured load so far"
+      },
+      "actual_load_so_far": {
+        "name": "Base load so far"
+      },
+      "expected_remaining_load": {
+        "name": "Expected remaining load"
+      },
+      "expected_net_import": {
+        "name": "Expected net import"
+      },
+      "expected_net_export": {
+        "name": "Expected net export"
+      },
+      "expected_energy_cost": {
+        "name": "Expected energy cost"
+      },
+      "forecast_reliability": {
+        "name": "Forecast reliability"
+      },
+      "expected_heating_cooling": {
+        "name": "Expected heating cooling"
+      },
+      "expected_boiler": {
+        "name": "Expected boiler"
+      },
+      "expected_ev_need": {
+        "name": "Expected EV need"
+      },
+      "emergency_reserve_percent": {
+        "name": "Emergency reserve"
+      },
+      "emergency_reserve_kwh": {
+        "name": "Emergency reserve energy"
+      },
+      "emergency_backup_hours": {
+        "name": "Emergency backup duration"
+      },
+      "emergency_reserve_cost": {
+        "name": "Emergency reserve cost"
+      },
+      "outage_state": {
+        "name": "Outage state"
+      },
+      "outage_shadow_decision": {
+        "name": "Outage shadow decision"
       }
     }
   },
@@ -1090,6 +1252,10 @@
     "supplier_profile": {
       "title": "Supplier profile needs confirmation",
       "description": "The tariff profile of {supplier} changed or has an unconfirmed component ({reasons}). Prices keep using the last confirmed profile. Open the integration options, go to the economics page and confirm the supplier terms to apply the new profile."
+    },
+    "supplier_profile_unconfirmed": {
+      "title": "Supplier profile needs confirmation",
+      "description": "The tariff profile of {supplier} has not been confirmed yet ({reasons}) and no earlier confirmed version exists, so the import and export price sensors stay unknown (reason: supplier_unconfirmed) and trading is blocked. Open the integration options, go to the economics page and confirm the supplier terms. This notice clears once the profile is confirmed."
     },
     "tariff_registry_invalid": {
       "title": "Supplier registry is not the intended one",

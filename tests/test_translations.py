@@ -233,7 +233,6 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     ],
     # Supplier, tariff and price-source fields.
     "supplier": [
-        "tariff_rules_from",
         "energy_tax_eur_kwh",
         "export_tax_refund_eur_kwh",
         "export_floor_eur_kwh",
@@ -578,8 +577,7 @@ def test_every_service_has_texts_in_every_language(lang: str) -> None:
 
 @pytest.mark.parametrize("lang", ["en", "nl"])
 def test_every_sensor_translation_key_exists_in_every_language(lang: str) -> None:
-    """Each remaining sensor translation_key has a block, and none carry a name
-    for the sensors whose English name decides the id (enum and expectation)."""
+    """Every sensor description has a translation_key with a name in en and nl."""
     from custom_components.alpha_ems_manager import sensor as sensor_module
 
     descriptions = [
@@ -589,14 +587,14 @@ def test_every_sensor_translation_key_exists_in_every_language(lang: str) -> Non
         for d in value
         if isinstance(d, sensor_module.AlphaEmsSensorDescription)
     ]
-    assert descriptions
+    assert len(descriptions) > 60
     blocks = _translations(lang)["entity"]["sensor"]
     for description in descriptions:
-        if description.translation_key is not None:
-            assert description.translation_key in blocks, (lang, description.key)
-    control = blocks["control_state"]
-    assert "name" not in control
-    assert control["state"]
+        assert description.translation_key, (lang, description.key)
+        block = blocks.get(description.translation_key)
+        assert block is not None, (lang, description.key)
+        assert str(block.get("name", "")).strip(), (lang, description.key)
+    assert blocks["control_state"]["state"]
 
 
 def test_price_supplier_issue_text_exists_in_en_and_nl():
@@ -612,6 +610,12 @@ def test_price_supplier_issue_text_exists_in_en_and_nl():
         assert issue["title"] and "{supplier}" in issue["description"]
         options = data["selector"]["unavailable_reason"]["options"]
         assert options["no_supplier"] and options["supplier_unresolved"]
+        assert options["supplier_unconfirmed"]
+        unconfirmed = data["issues"]["supplier_profile_unconfirmed"]
+        assert unconfirmed["title"] and "{supplier}" in unconfirmed["description"]
+        # No text may promise a last confirmed profile when none exists.
+        assert "last confirmed" not in unconfirmed["description"].lower()
+        assert "laatst bevestigd" not in unconfirmed["description"].lower()
 
 
 pytestmark = pytest.mark.usefixtures("full_profile")

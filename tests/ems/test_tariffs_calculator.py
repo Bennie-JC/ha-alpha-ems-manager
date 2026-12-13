@@ -266,3 +266,19 @@ def test_profile_switch_at_local_midnight_and_missing_profile():
 def test_length_mismatch_raises():
     with pytest.raises(ValueError, match="same length"):
         calc(registry(profile([])), [0.1], [])
+
+
+def test_missing_and_unconfirmed_components_are_not_zero_filled():
+    missing = comp("feed_in_markup", None, confirmed=False)
+    missing["status"] = "missing"
+    comps = [
+        comp("purchase_markup", 0.02),
+        missing,
+        comp("fixed_monthly", 9.0, confirmed=False),
+    ]
+    starts = day_starts(date(2026, 6, 1))[:1]
+    [t] = calc(registry(profile(comps)), [0.1], starts)
+    # only the confirmed component counts: (m + markup + tax) * (1 + vat)
+    assert t.import_price == pytest.approx((0.1 + 0.02 + 0.1) * 1.21)
+    assert t.net_feed_in == pytest.approx(0.1)
+    assert t.fixed_monthly_eur == 0.0

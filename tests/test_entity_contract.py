@@ -151,11 +151,10 @@ CONTRACT: dict[str, dict[str, object]] = {
     "sensor.alpha_ems_economic_value": {
         "unique_id_suffix": "economic_value",
         "name": "Alpha EMS Economic Value",
-        # ``CURRENCY_EURO``, Home Assistant's own constant, which is the symbol
-        # rather than the ISO code. The attribute names still carry ``_eur``; the
-        # *unit* uses the constant so the entity behaves like every other monetary
-        # sensor Home Assistant knows about.
-        "unit": "€",
+        # The HA currency (``hass.config.currency``, ISO code), the same rule the
+        # price sensors use; the test instance runs on the default ``EUR``. The
+        # attribute names still carry ``_eur``.
+        "unit": "EUR",
         "device_class": "monetary",
         # **No state class**, deliberately. ``MONETARY`` pairs with ``TOTAL`` in
         # Home Assistant, and this is neither a total nor a measurement: it is a
@@ -779,7 +778,7 @@ NG_CONTRACT: dict[str, dict[str, object]] = {
     },
     "ng_plan_net_cost": {
         "entity_id": "sensor.alpha_ems_plan_net_cost",
-        "unit": "€",
+        "unit": "EUR",
         "device_class": "monetary",
         "state_class": None,
     },
@@ -817,13 +816,13 @@ NG_CONTRACT: dict[str, dict[str, object]] = {
     },
     "ng_net_return_today": {
         "entity_id": "sensor.alpha_ems_net_return_today",
-        "unit": "€",
+        "unit": "EUR",
         "device_class": "monetary",
         "state_class": "total",
     },
     "ng_net_return_month": {
         "entity_id": "sensor.alpha_ems_net_return_this_month",
-        "unit": "€",
+        "unit": "EUR",
         "device_class": "monetary",
         "state_class": "total",
     },
