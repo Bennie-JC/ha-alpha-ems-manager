@@ -2863,6 +2863,8 @@ SENSOR_NG_ACTIVE_STRATEGY: Final = "ng_active_strategy"
 SENSOR_NG_FALLBACK_REASON: Final = "ng_fallback_reason"
 #: Worst result of the installation health checks (ok / warning / problem).
 SENSOR_SYSTEM_STATUS: Final = "system_status"
+#: Learned round-trip efficiency in percent, beside the configured value.
+SENSOR_BATTERY_EFFICIENCY: Final = "battery_efficiency"
 SYSTEM_STATUS_OPTIONS: Final = ("ok", "warning", "problem")
 SENSOR_NG_NET_RETURN_TODAY: Final = "ng_net_return_today"
 SENSOR_NG_NET_RETURN_MONTH: Final = "ng_net_return_month"

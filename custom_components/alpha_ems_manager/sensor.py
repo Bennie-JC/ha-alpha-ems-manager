@@ -131,6 +131,7 @@ from .const import (
     OWNERSHIP_OWNED,
     PRICE_SENSOR_PRECISION,
     SENSOR_ACTUAL_LOAD_SO_FAR,
+    SENSOR_BATTERY_EFFICIENCY,
     SENSOR_BATTERY_OWNER,
     SENSOR_BATTERY_PLANNED_POWER,
     SENSOR_BATTERY_POWER,
@@ -235,7 +236,11 @@ from .ems_runtime.health_collect import summarize
 from .plan import BatteryPlan
 from .realized import _basis_map
 from .reserve import RESERVE_BASIS, shortfall
-from .sensor_provider import household_load_today, unavailable_reason
+from .sensor_provider import (
+    battery_efficiency,
+    household_load_today,
+    unavailable_reason,
+)
 from .steering_status import (
     STATE_OPTIONS as STEERING_STATE_OPTIONS,
 )
@@ -318,6 +323,29 @@ def _system_status_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
     if summary is None:
         return {}
     return {k: v for k, v in summary.items() if k != "status"}
+
+
+def _battery_efficiency_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Learned round-trip efficiency in percent; ``None`` until learned."""
+    return battery_efficiency(coordinator)["learned_pct"]
+
+
+def _battery_efficiency_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Configured, learned and gap in percent, plus why it is unknown."""
+    report = battery_efficiency(coordinator)
+    attrs: dict[str, Any] = {
+        "configured": report["configured_pct"],
+        "learned": report["learned_pct"],
+        "gap_pct": report["gap_pct"],
+    }
+    reason = (
+        unavailable_reason(coordinator, SENSOR_BATTERY_EFFICIENCY)
+        if report["learned_pct"] is None
+        else None
+    )
+    attrs["unavailable_reason"] = reason["code"] if reason else None
+    attrs["unavailable_reason_text"] = reason["text"] if reason else None
+    return attrs
 
 
 def _blocked_reason(coordinator: AlphaEmsCoordinator) -> str | None:
@@ -2363,6 +2391,18 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         ),
     ),
     AlphaEmsSensorDescription(
+        key=SENSOR_BATTERY_EFFICIENCY,
+        name="Battery efficiency",
+        icon="mdi:battery-sync",
+        # The English name decides the entity id on every language.
+        translation_key=SENSOR_BATTERY_EFFICIENCY,
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_battery_efficiency_value,
+        attributes_fn=_battery_efficiency_attributes,
+    ),
+    AlphaEmsSensorDescription(
         key=SENSOR_BATTERY_OWNER,
         name="Battery Owner",
         icon="mdi:account-switch",
@@ -3644,7 +3684,10 @@ class AlphaEmsSensor(CoordinatorEntity[AlphaEmsCoordinator], SensorEntity):
     @property
     def suggested_object_id(self) -> str | None:
         """Keep the id of a translated-name sensor English on every language."""
-        if self.entity_description.key == SENSOR_SYSTEM_STATUS:
+        if self.entity_description.key in (
+            SENSOR_SYSTEM_STATUS,
+            SENSOR_BATTERY_EFFICIENCY,
+        ):
             return self.entity_description.name  # type: ignore[return-value]
         return super().suggested_object_id
 

@@ -1043,6 +1043,9 @@
           "unknown_fallback": "Onbekende terugval"
         }
       },
+      "battery_efficiency": {
+        "name": "Batterij-efficiëntie"
+      },
       "system_status": {
         "name": "Systeemstatus",
         "state": {

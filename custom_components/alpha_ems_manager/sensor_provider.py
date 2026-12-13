@@ -135,6 +135,7 @@ REASON_PRICE_CALCULATION_FAILED = "price_calculation_failed"
 REASON_NO_PLAN_YET = "no_plan_yet"
 REASON_NO_PV = "no_pv"
 REASON_NO_RESERVE_PROJECTION = "no_reserve_projection"
+REASON_NO_LEARNED_EFFICIENCY = "no_learned_efficiency"
 
 UNAVAILABLE_REASONS: dict[str, str] = {
     REASON_OWN_PRICE_SOURCE_OFF: (
@@ -159,10 +160,17 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     REASON_NO_PLAN_YET: "No plan has been made yet.",
     REASON_NO_PV: "No PV forecast is available.",
     REASON_NO_RESERVE_PROJECTION: "No reserve projection could be formed.",
+    REASON_NO_LEARNED_EFFICIENCY: (
+        "The battery round-trip efficiency has not been learned yet; only the "
+        "configured value is known."
+    ),
 }
 
 #: Sensor keys ``unavailable_reason`` explains (the import and export price).
 PRICE_KEYS = frozenset({"import_price", "export_price"})
+
+#: Sensor key of the learned-versus-configured battery efficiency.
+EFFICIENCY_KEY = "battery_efficiency"
 
 
 def reason_payload(code: str) -> dict[str, str]:
@@ -205,6 +213,33 @@ def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
 
     Call it only while the state is None. Never raises.
     """
+    if key == EFFICIENCY_KEY:
+        return reason_payload(REASON_NO_LEARNED_EFFICIENCY)
     if key not in PRICE_KEYS:
         return None
     return reason_payload(price_unavailable_reason(coordinator) or REASON_NO_PRICE_DATA)
+
+
+def battery_efficiency(coordinator: Any) -> dict[str, float | None]:
+    """Configured, learned and effective round-trip efficiency, in percent.
+
+    Same source as the diagnostics block: ``gap_pct`` is learned minus
+    configured, ``None`` while nothing is learned. Never raises.
+    """
+    from .ems.insight.efficiency import efficiency_consistency
+
+    configured = getattr(
+        getattr(coordinator, "config", None),
+        "battery_round_trip_efficiency_percent",
+        None,
+    )
+    learned = getattr(getattr(coordinator, "learned_battery", None), "round_trip", None)
+    effective = None
+    if isinstance(configured, (int, float)):
+        try:
+            from .ems_bridge import resolve_coordinator_efficiency
+
+            effective = resolve_coordinator_efficiency(coordinator).value_pct
+        except Exception:
+            effective = None
+    return efficiency_consistency(configured, learned, effective)
