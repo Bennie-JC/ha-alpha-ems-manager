@@ -124,6 +124,23 @@ def net_return(
     return NetReturn(import_saving, export_gain, wear, soc_adjust, total, throughput)
 
 
+def battery_throughput_dc_kwh(charge_dc_kwh: float, discharge_dc_kwh: float) -> float:
+    """Battery throughput, DC side: energy charged plus energy discharged.
+
+    The one definition behind realtime and history. History only knows the SoC
+    change of a step, so it passes the net change as charge or discharge; that
+    is a lower bound of the realtime value (charge and discharge inside one
+    step cancel out).
+    """
+    return abs(charge_dc_kwh) + abs(discharge_dc_kwh)
+
+
+def throughput_from_soc_step(soc_start_kwh: float, soc_end_kwh: float) -> float:
+    """Throughput of a step known only by its SoC change (history)."""
+    delta = soc_end_kwh - soc_start_kwh
+    return battery_throughput_dc_kwh(max(delta, 0.0), max(-delta, 0.0))
+
+
 def equivalent_cycles(
     throughput_dc_kwh: float | None, capacity_kwh: float | None
 ) -> float | None:
