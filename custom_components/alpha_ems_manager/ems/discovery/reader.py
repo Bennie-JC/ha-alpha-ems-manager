@@ -19,6 +19,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
+from ...const import DOMAIN
 from .snapshot import (
     ConfigEntrySnap,
     DeviceSnap,
@@ -86,6 +87,9 @@ def _entities(hass: HomeAssistant) -> tuple[EntitySnap, ...]:
     for ent in registry.entities.values():
         if getattr(ent, "disabled_by", None) is not None:
             continue
+        if str(getattr(ent, "platform", "") or "") == DOMAIN:
+            # Never offer this integration's own entities as candidates.
+            continue
         original_dc = _enum_value(getattr(ent, "original_device_class", None))
         device_class = _enum_value(getattr(ent, "device_class", None)) or original_dc
         unit = getattr(ent, "unit_of_measurement", None) or getattr(
@@ -138,6 +142,7 @@ async def async_read_snapshot(hass: HomeAssistant) -> RegistrySnapshot:
         eid
         for eid, ent in registry.entities.items()
         if getattr(ent, "disabled_by", None) is not None
+        or str(getattr(ent, "platform", "") or "") == DOMAIN
     }
     wanted = {s.entity_id for s in hass.states.async_all()} - disabled
     return RegistrySnapshot(
