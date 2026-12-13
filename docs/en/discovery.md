@@ -38,8 +38,8 @@ optional `Discovered` values defaulting to `None`.
 
 | Section | Fields |
 | --- | --- |
-| `inverters` | `max_power_kw`, `is_hybrid` |
-| `batteries` | `capacity_kwh_net`, `max_charge_kw`, `max_discharge_kw`, `sign_convention`, `soc_entity` |
+| `inverters` | `max_power_kw`, `is_hybrid`, `model`, `sw_version`, `control_capabilities` |
+| `batteries` | `capacity_kwh_net`, `max_charge_kw`, `max_discharge_kw`, `sign_convention`, `soc_entity`, `power_entity`, `net_basis`, `round_trip_efficiency`, `inverter_ref` (plain string) |
 | `grid_meter` (single) | `power_entity`, `connection_limit_kw`, `sign_convention` |
 | `house_load` (single, no `ref`) | `power_entity` |
 | `pv` | `power_entity`, `peak_kwp` |
@@ -133,3 +133,30 @@ names, so renamed entities with identical metadata give the same result.
 - **PV forecast:** an energy sensor with a forecast-like translation key or
   forecast-shaped attributes (`wh_period`, `forecast`); the provider is the
   config entry domain of its device.
+
+## Classifiers (battery and inverter)
+
+`classify/battery_inverter.py` (`classify_battery_inverter`) fills `inverters`
+and `batteries`. It is brand-free and reads no entity ids.
+
+- **Inverter:** a device with an inverter-like name. `model` and `sw_version`
+  come from the device registry. `control_capabilities` lists generic names
+  (`set_charge_power_limit`, `set_discharge_power_limit`, `set_export_limit`,
+  `set_import_limit`, `set_min_soc`, `set_max_soc`, `select_operating_mode`,
+  `toggle_grid_charging`, `toggle_export`) derived from `number`, `select` and
+  `switch` entities on the inverter device and the devices that hang under it
+  through `via_device`.
+- **Battery:** a `device_class=battery` sensor in `%` that is not an EV or UPS.
+  It is linked to an inverter through the device itself (hybrid) or its
+  `via_device` chain (`inverter_ref`).
+- **Safety-critical values** (`capacity_kwh_net`, `max_charge_kw`,
+  `max_discharge_kw`) are never `certain` without a verified spec row. A `kWh`
+  sensor or a number entity with a power unit and a `max` capability gives
+  `likely`; a gross-labelled capacity, a number without `max`, conflicting
+  values or an unverified spec row give `uncertain`. All of them are listed by
+  `confirmations_needed()`. `net_basis` is `reported` when the sensor says
+  net/usable and `assumed` otherwise.
+- **Spec table:** `ems/discovery/specs.py` holds `SPECS`, keyed by
+  (manufacturer, model). It is stdlib-only and empty by default; only generic,
+  documented rows may be added. A row gives `certain` only with `verified=True`.
+- **Round-trip efficiency** is a hint (`uncertain`, needs confirmation).
