@@ -12,7 +12,8 @@ EXPECTATION_ENTITIES = frozenset(
     {
         "sensor.alpha_ems_expected_base_load",
         "sensor.alpha_ems_expected_pv",
-        "sensor.alpha_ems_actual_load_so_far",
+        "sensor.alpha_ems_base_load_so_far",
+        "sensor.alpha_ems_measured_load_so_far",
         "sensor.alpha_ems_expected_energy_cost",
         "sensor.alpha_ems_expected_net_export",
         "sensor.alpha_ems_expected_net_import",
@@ -78,6 +79,7 @@ ALL_ENTITY_IDS = (
     "sensor.alpha_ems_load_forecast_error_trend",  # #910
     "sensor.alpha_ems_pv_forecast_error_trend",  # #910
     "select.alpha_ems_control_mode",
+    "sensor.alpha_ems_steering_status",  # #1119
     *sorted(EXPECTATION_ENTITIES),  # #1017
 )
 

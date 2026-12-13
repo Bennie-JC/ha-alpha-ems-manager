@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **49 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 52 (plus maximaal drie optionele verwachtingssensoren en de COP-prognosefoutentrend-sensor, alleen met airco-planning).
+**In één zin:** Alpha EMS maakt **51 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 54 (plus maximaal drie optionele verwachtingssensoren en de COP-prognosefoutentrend-sensor, alleen met airco-planning).
 
-<!-- entity-count: 52 -->
+<!-- entity-count: 54 -->
 
 ## Waarom dit belangrijk is
 
@@ -52,6 +52,7 @@ integratie zelf niet geladen is.
 | [Economic Action](#economic-action) | — | uitvoering |
 | [Next Planned Action](#next-planned-action) | — | planning |
 | [Control State](#control-state) | — | bediening |
+| [Steering Status](#steering-status) | — | diagnostisch |
 | [Economic Value](#economic-value) | EUR | gemengd |
 | [Battery Return](#battery-return) | % | meting |
 | [Minimum SoC Forecast](#plansensoren-en-plan_source) | tijdstip | plan |
@@ -341,6 +342,19 @@ Wat de bedieningsketen van het advies vond.
 Action* vraagt "wat is economisch het beste?", *Control State* vraagt "zou er nu
 überhaupt een commando mogen?". `export` naast `inhibited` is dus geen tegenspraak.
 
+### Steering Status
+
+`sensor.alpha_ems_steering_status` — diagnostisch. De status is de voornaamste reden dat de
+besturing niet stuurt (bijvoorbeeld `battery_mode_not_active`), of `steering` als niets
+blokkeert.
+
+**Attributen:** `reason` en `next_step` (de voornaamste blokkade, in jouw taal),
+`blocker_count` en `blockers`: alle blokkades, de voornaamste eerst, elk met `code`,
+`component`, `reason` en de concrete `step` die het oplost. Dezelfde lijst staat in de
+diagnose-download onder `steering`. Met de standaardopties is de eerste stap meestal
+"Zet de entiteit Control Mode op Live". De teksten worden bij het starten van de
+integratie geladen, dus een taalwissel zie je na een herstart van de integratie.
+
 ## Plan, prijzen en gemeten waarden
 
 ### EV-sensoren
@@ -375,8 +389,8 @@ verwarmen/koelen + boiler + EV is `expected_remaining_load`, niet
 **Eén bron.** Elke verwachtingssensor leest één centrale verwachting, opgebouwd uit het
 LP-plan en de geleerde modellen. Geen sensor of dashboardkaart rekent die opnieuw uit.
 
-**Stroominvariant.** `expected_house_load_today` (hele dag) = `actual_load_so_far`
-(gemeten) + `expected_remaining_load` (plan van nu tot middernacht).
+**Stroominvariant.** `expected_house_load_today` (hele dag) = `measured_load_so_far`
+(gemeten, inclusief EV) + `expected_remaining_load` (plan van nu tot middernacht).
 
 `sensor.alpha_ems_expected_base_load` — kWh
 
@@ -391,14 +405,22 @@ De PV-energie die het plan verwacht te gebruiken.
 
 Alleen aangemaakt als airco-/warmtepompplanning, boilerplanning of een EV-lader is ingesteld.
 
-`sensor.alpha_ems_actual_load_so_far` — kWh
+`sensor.alpha_ems_measured_load_so_far` — kWh
 
-Het verbruik dat vandaag tot nu toe is gemeten.
+Het verbruik van het hele huis dat vandaag tot nu toe is gemeten, **inclusief EV** (attribuut
+`includes_ev: true`; `base_kwh` en `ev_kwh` geven de verdeling). De EV zit al in de
+huismeter en wordt nooit opgeteld.
+
+`sensor.alpha_ems_actual_load_so_far` ("Basisverbruik tot nu toe") — kWh
+
+Het basisverbruik van vandaag tot nu toe, zonder EV en flexibele rollen (attribuut
+`excludes`). Sleutel en unieke id zijn ongewijzigd; alleen de naam is anders, dus een nieuwe
+installatie krijgt de entiteit-id `sensor.alpha_ems_base_load_so_far`.
 
 `sensor.alpha_ems_expected_remaining_load` — kWh
 
 Wat het plan van nu tot middernacht nog aan verbruik verwacht; nooit negatief.
-`sensor.alpha_ems_expected_house_load_today` is gelijk aan `actual_load_so_far` plus
+`sensor.alpha_ems_expected_house_load_today` is gelijk aan `measured_load_so_far` plus
 `expected_remaining_load`.
 
 `sensor.alpha_ems_expected_net_import` en `sensor.alpha_ems_expected_net_export` — kWh

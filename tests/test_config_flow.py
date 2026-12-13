@@ -27,7 +27,9 @@ from custom_components.alpha_ems_manager.const import (
     CONF_BATTERY_POWER_SIGN,
     CONF_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     CONF_BATTERY_SOC_ENTITY,
+    CONF_BOILER_KWH_DAY_OVERRIDE,
     CONF_DAILY_HOUSE_LOAD_ENTITY,
+    CONF_EV_KWH_DAY_OVERRIDE,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
     CONF_GRID_POWER_ENTITY,
@@ -614,7 +616,11 @@ async def test_the_options_form_renders(
         assert result["step_id"] == page
         keys |= {str(marker) for marker in result["data_schema"].schema}
     # The planning figures and the learned-efficiency override are not sources.
-    keys -= set(BATTERY_PLANNING) | {CONF_BATTERY_EFFICIENCY_OVERRIDE}
+    keys -= set(BATTERY_PLANNING) | {
+        CONF_BATTERY_EFFICIENCY_OVERRIDE,
+        CONF_BOILER_KWH_DAY_OVERRIDE,
+        CONF_EV_KWH_DAY_OVERRIDE,
+    }
     # Every source listed in the README as changeable, plus the Solcast slot,
     # which is always rendered but only required when the forecast is enabled,
     # and the beta.48 export counter, which is rendered always and required never.
