@@ -42,6 +42,9 @@ class FakeStore:
             complete=True,
         )
 
+    def fetched_at(self, day: date):
+        return None
+
     def days(self) -> list[date]:
         return [DAY]
 
