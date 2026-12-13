@@ -20,8 +20,6 @@ Status = Literal["confirmed", "announced", "missing"]
 CONFIRMED: Status = "confirmed"
 ANNOUNCED: Status = "announced"
 MISSING: Status = "missing"
-# Legacy name still imported by assessment.py and its tests.
-UNCONFIRMED: Status = MISSING
 
 
 @dataclass(frozen=True)
