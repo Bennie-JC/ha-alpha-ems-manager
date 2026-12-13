@@ -5783,6 +5783,9 @@ CONF_EMERGENCY_TARGET_WINTER: Final = "emergency_target_winter"
 CONF_EMERGENCY_TARGET_ELEVATED: Final = "emergency_target_elevated"
 CONF_EMERGENCY_TARGET_STORM: Final = "emergency_target_storm"
 CONF_EMERGENCY_TARGET_ANNOUNCED: Final = "emergency_target_announced"
+#: How long the last reliable reserve floors are re-applied when the reserve
+#: calculation fails (hours); after that a flat normal-target floor is used.
+EMERGENCY_LAST_GOOD_TTL_HOURS: Final = 6.0
 DEFAULT_EMERGENCY_TARGET_NORMAL: Final = 0.30
 DEFAULT_EMERGENCY_TARGET_WINTER: Final = 0.40
 DEFAULT_EMERGENCY_TARGET_ELEVATED: Final = 0.60

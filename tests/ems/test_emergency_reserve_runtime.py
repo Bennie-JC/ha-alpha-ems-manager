@@ -215,7 +215,10 @@ async def test_a_sizing_error_is_contained(monkeypatch):
 
     monkeypatch.setattr(rt, "size_reserve", boom)
     inputs = _inputs()
-    out = await rt.EmergencyReserveRuntime().async_prepare(_coord(ON), ON, NOW, inputs)
+    options = {**ON, CONF_EMERGENCY_HAS_BACKUP: False}
+    out = await rt.EmergencyReserveRuntime().async_prepare(
+        _coord(options), options, NOW, inputs
+    )
     assert out is inputs
 
 
@@ -562,3 +565,69 @@ def test_refresh_learned_reserve_uses_the_profile_and_stays_advisory():
     broken = coord({lr.OUTAGE_PROFILE_KEY: {"expected_hours": "x"}}, options)
     lr.refresh_learned_reserve(broken)  # never raises
     assert broken.learned_reserve is None
+
+
+def _break_sizing(monkeypatch):
+    def boom(*a, **k):
+        raise ValueError("bad")
+
+    monkeypatch.setattr(rt, "size_reserve", boom)
+
+
+async def _good_then_failure(monkeypatch, options=ON, later=timedelta(minutes=15)):
+    _use(monkeypatch, _Source(_planned()))
+    runtime = rt.EmergencyReserveRuntime()
+    good = await runtime.async_prepare(_coord(options), options, NOW, _inputs())
+    assert runtime.reserve_source == "fresh"
+    floors = good.problem.emergency_floor_frac
+    assert options[CONF_EMERGENCY_HAS_BACKUP] is False or max(floors) > 0.3
+    _break_sizing(monkeypatch)
+    inputs = _inputs()
+    out = await runtime.async_prepare(_coord(options), options, NOW + later, inputs)
+    return runtime, floors, out, inputs
+
+
+async def test_failure_after_a_good_cycle_reuses_the_last_good_floors(monkeypatch):
+    runtime, floors, out, _ = await _good_then_failure(monkeypatch)
+    assert runtime.reserve_source == "last_good"
+    assert out.problem.emergency_floor_frac == floors[: out.problem.steps]
+
+
+async def test_failure_after_the_ttl_uses_the_flat_normal_fallback(monkeypatch):
+    runtime, _, out, _ = await _good_then_failure(
+        monkeypatch, later=timedelta(hours=6, minutes=1)
+    )
+    assert runtime.reserve_source == "fallback"
+    assert out.problem.emergency_floor_frac == (0.3,) * out.problem.steps
+
+
+async def test_failure_on_a_first_cycle_uses_the_fallback_clamped(monkeypatch):
+    _break_sizing(monkeypatch)
+    options = {**ON, CONF_EMERGENCY_TARGET_NORMAL: 0.05}
+    runtime = rt.EmergencyReserveRuntime()
+    out = await runtime.async_prepare(
+        _coord(options), options, NOW, _inputs(min_soc=20.0)
+    )
+    assert runtime.reserve_source == "fallback"
+    assert out.problem.emergency_floor_frac == (0.2,) * out.problem.steps
+
+
+async def test_failure_without_a_backup_imposes_no_floors(monkeypatch):
+    options = {**ON, CONF_EMERGENCY_HAS_BACKUP: False}
+    runtime, _, out, inputs = await _good_then_failure(monkeypatch, options)
+    assert out is inputs
+    assert out.problem.emergency_floor_frac is None
+    assert runtime.reserve_source is None
+
+
+async def test_feature_off_clears_the_last_good_value(monkeypatch):
+    runtime, _, _, _ = await _good_then_failure(monkeypatch)
+    inputs = _inputs()
+    off = await runtime.async_prepare(_coord({}), {}, NOW, inputs)
+    assert off is inputs
+    assert runtime._last_good is None
+    assert runtime.reserve_source is None
+    # Re-enabling with a failing calculation never replays the old value.
+    out = await runtime.async_prepare(_coord(ON), ON, NOW, _inputs())
+    assert runtime.reserve_source == "fallback"
+    assert out.problem.emergency_floor_frac == (0.3,) * out.problem.steps
