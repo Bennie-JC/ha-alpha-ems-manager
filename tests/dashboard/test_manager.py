@@ -1,0 +1,214 @@
+"""Install and update of the managed dashboard, over a fake Lovelace backend."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import issue_registry as ir
+
+from custom_components.alpha_ems_manager.const import DOMAIN
+from custom_components.alpha_ems_manager.dashboard import (
+    DashboardAction,
+    InstallationProfile,
+    build_dashboard,
+    config_hash,
+)
+from custom_components.alpha_ems_manager.ems_runtime import dashboard_sync as ds
+
+ENTRY = "entry1"
+PROFILE = InstallationProfile(has_pv=True, has_battery=True)
+
+
+class FakeBackend:
+    """One dashboard (the managed path) plus a bystander that must stay unread."""
+
+    def __init__(self, live: dict[str, Any] | None = None) -> None:
+        self.live = live
+        self.saves: list[dict[str, Any]] = []
+        self.unavailable = False
+
+    async def async_load(self):
+        if self.unavailable:
+            raise ds.DashboardUnavailable("no lovelace")
+        return self.live
+
+    async def async_save(self, config):
+        self.saves.append(config)
+        self.live = config
+
+
+async def sync(hass, backend, *, version="1.0", enabled=True):
+    return await ds.async_sync_dashboard(
+        hass,
+        ENTRY,
+        enabled=enabled,
+        profile=PROFILE,
+        version=version,
+        backend=backend,
+    )
+
+
+def issue(hass):
+    return ir.async_get(hass).async_get_issue(DOMAIN, ds.dashboard_issue_id(ENTRY))
+
+
+async def test_first_run_creates_the_dashboard(hass: HomeAssistant) -> None:
+    backend = FakeBackend()
+    assert await sync(hass, backend) is DashboardAction.INSTALL
+    assert backend.saves == [build_dashboard(PROFILE)]
+    stored = await ds.dashboard_store(hass, ENTRY).async_load()
+    assert stored == {"hash": config_hash(build_dashboard(PROFILE)), "version": "1.0"}
+    assert issue(hass) is None
+
+
+async def test_same_version_changes_nothing(hass: HomeAssistant) -> None:
+    backend = FakeBackend()
+    await sync(hass, backend)
+    assert await sync(hass, backend) is DashboardAction.UNCHANGED
+    assert len(backend.saves) == 1
+
+
+async def test_version_change_with_untouched_hash_updates(
+    hass: HomeAssistant,
+) -> None:
+    backend = FakeBackend()
+    await sync(hass, backend, version="1.0")
+    assert await sync(hass, backend, version="2.0") is DashboardAction.UPDATE
+    assert len(backend.saves) == 2
+    stored = await ds.dashboard_store(hass, ENTRY).async_load()
+    assert stored["version"] == "2.0"
+
+
+async def test_edited_dashboard_is_kept_and_raises_the_issue(
+    hass: HomeAssistant,
+) -> None:
+    backend = FakeBackend()
+    await sync(hass, backend, version="1.0")
+    edited = {"title": "mine", "views": []}
+    backend.live = edited
+    assert await sync(hass, backend, version="2.0") is DashboardAction.OWNER_MODIFIED
+    assert backend.live == edited
+    assert len(backend.saves) == 1
+    raised = issue(hass)
+    assert raised is not None
+    assert raised.translation_key == "dashboard_modified"
+    stored = await ds.dashboard_store(hass, ENTRY).async_load()
+    assert stored["version"] == "1.0"
+
+
+async def test_foreign_dashboard_at_the_path_is_not_overwritten(
+    hass: HomeAssistant,
+) -> None:
+    backend = FakeBackend({"views": [{"title": "theirs"}]})
+    assert await sync(hass, backend) is DashboardAction.OWNER_MODIFIED
+    assert backend.saves == []
+    assert issue(hass) is not None
+
+
+async def test_own_output_without_a_record_is_adopted(hass: HomeAssistant) -> None:
+    backend = FakeBackend(build_dashboard(PROFILE))
+    assert await sync(hass, backend) is DashboardAction.UPDATE
+    assert issue(hass) is None
+
+
+async def test_issue_clears_once_the_dashboard_is_ours_again(
+    hass: HomeAssistant,
+) -> None:
+    backend = FakeBackend()
+    await sync(hass, backend)
+    backend.live = {"views": []}
+    await sync(hass, backend)
+    assert issue(hass) is not None
+    backend.live = build_dashboard(PROFILE)
+    await sync(hass, backend)
+    assert issue(hass) is None
+
+
+async def test_option_off_prevents_install_and_update(hass: HomeAssistant) -> None:
+    backend = FakeBackend()
+    assert await sync(hass, backend, enabled=False) is None
+    assert backend.saves == []
+    assert await ds.dashboard_store(hass, ENTRY).async_load() is None
+    await sync(hass, backend)
+    assert await sync(hass, backend, version="2.0", enabled=False) is None
+    assert len(backend.saves) == 1
+
+
+async def test_unavailable_lovelace_is_skipped(hass: HomeAssistant) -> None:
+    backend = FakeBackend()
+    backend.unavailable = True
+    assert await sync(hass, backend) is None
+    assert backend.saves == []
+
+
+async def test_clear_issue_removes_it(hass: HomeAssistant) -> None:
+    await sync(hass, FakeBackend({"views": []}))
+    assert issue(hass) is not None
+    ds.clear_dashboard_issue(hass, ENTRY)
+    assert issue(hass) is None
+
+
+async def test_removing_the_store_leaves_the_dashboard(hass: HomeAssistant) -> None:
+    backend = FakeBackend()
+    await sync(hass, backend)
+    await ds.dashboard_store(hass, ENTRY).async_remove()
+    assert await ds.dashboard_store(hass, ENTRY).async_load() is None
+    assert backend.live is not None
+
+
+class _Bystander:
+    mode = "storage"
+
+    async def async_load(self, force):
+        raise AssertionError("another dashboard was read")
+
+    async def async_save(self, config):
+        raise AssertionError("another dashboard was written")
+
+
+async def test_lovelace_backend_touches_only_its_own_path(
+    hass: HomeAssistant,
+) -> None:
+    from homeassistant.components.lovelace.const import LOVELACE_DATA
+
+    class Ours(_Bystander):
+        saved: dict | None = None
+
+        async def async_load(self, force):
+            return self.saved or {}
+
+        async def async_save(self, config):
+            self.saved = config
+
+    ours = Ours()
+    data = type("D", (), {"dashboards": {None: _Bystander(), "map": _Bystander()}})()
+    data.dashboards[ds.DASHBOARD_URL_PATH] = ours
+    hass.data[LOVELACE_DATA] = data
+    backend = ds.LovelaceBackend(hass)
+    assert await backend.async_load() == {}
+    await backend.async_save({"views": []})
+    assert ours.saved == {"views": []}
+
+
+async def test_lovelace_backend_without_lovelace_is_unavailable(
+    hass: HomeAssistant,
+) -> None:
+    with pytest.raises(ds.DashboardUnavailable):
+        await ds.LovelaceBackend(hass).async_load()
+
+
+async def test_lovelace_backend_creates_the_dashboard_once(
+    hass: HomeAssistant,
+) -> None:
+    """The real collection creates the item and the dashboard becomes usable."""
+    from homeassistant.components.lovelace.const import LOVELACE_DATA
+
+    data = type("D", (), {"dashboards": {None: _Bystander()}})()
+    hass.data[LOVELACE_DATA] = data
+    backend = ds.LovelaceBackend(hass)
+    assert await backend.async_load() is None
+    await backend.async_save({"views": [{"title": "x"}]})
+    assert ds.DASHBOARD_URL_PATH in data.dashboards
+    assert await backend.async_load() == {"views": [{"title": "x"}]}

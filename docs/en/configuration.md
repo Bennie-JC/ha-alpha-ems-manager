@@ -415,6 +415,23 @@ implies the other. See [Control and safety](control-and-safety.md).
 
 ⚠️ **Note:** only switch this on after watching what Alpha EMS would do in *Shadow*.
 
+### Create and update the Alpha EMS dashboard
+
+**What is this?** Alpha EMS creates a dashboard called *Alpha EMS* (`/alpha-ems`)
+and updates it after an upgrade (`auto_dashboard`).
+
+**Default: on.**
+
+| | |
+|---|---|
+| **OFF** | Alpha EMS neither creates nor updates the dashboard. An existing dashboard is left exactly as it is. |
+| **ON** | The dashboard is created on first start and regenerated after an upgrade, **only while you have not changed it**. |
+
+If you edited the dashboard, Alpha EMS keeps your version and shows the repair
+issue *Alpha EMS dashboard was changed*. To get the new dashboard, delete it in
+*Settings → Dashboards* and reload the integration. Other dashboards are never
+touched, and the dashboard stays when you unload or remove the integration.
+
 ### Weather entities (optional)
 
 **What is this?** Two optional `weather` entities (`weather_entity` and
