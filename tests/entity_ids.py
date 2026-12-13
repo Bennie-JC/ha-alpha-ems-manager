@@ -11,6 +11,8 @@ from __future__ import annotations
 EXPECTATION_ENTITIES = frozenset(
     {
         "sensor.alpha_ems_expected_base_load",
+        "sensor.alpha_ems_expected_base_load_today_without_ev",
+        "sensor.alpha_ems_expected_base_load_tomorrow_without_ev",
         "sensor.alpha_ems_expected_pv",
         "sensor.alpha_ems_base_load_so_far",
         "sensor.alpha_ems_measured_load_so_far",

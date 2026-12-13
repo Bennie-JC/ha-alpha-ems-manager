@@ -12,8 +12,9 @@ from custom_components.alpha_ems_manager.ems_runner import ShadowRunner
 START = datetime(2027, 1, 5, 22, 0, tzinfo=UTC)
 
 
-def _coordinator(view):
-    return SimpleNamespace(ems_shadow=SimpleNamespace(ev_view=view))
+def _coordinator(view, ev_planning=True):
+    entry = SimpleNamespace(data={}, options={"ev_planning_enabled": ev_planning})
+    return SimpleNamespace(ems_shadow=SimpleNamespace(ev_view=view), entry=entry)
 
 
 def test_sensors_follow_a_synthetic_plan():
@@ -35,9 +36,28 @@ def test_sensors_are_unknown_without_a_view_or_without_soc():
     assert sensor_module._ev_charge_plan_attributes(empty) == {}
     assert sensor_module._ev_expected_soc_value(empty) is None
     assert sensor_module._ev_decision_reason_value(empty) is None
+    assert sensor_module._ev_decision_reason_attributes(empty) == {
+        "unavailable_reason": "no_ev_plan",
+        "unavailable_reason_text": (
+            "EV planning is on but no EV plan is available yet."
+        ),
+    }
     no_soc = _coordinator(build_view([8.0], START, 0.25, 1, 0.9, 40.0, None, "waiting"))
     assert sensor_module._ev_expected_soc_value(no_soc) is None
     assert sensor_module._ev_decision_reason_value(no_soc) == "waiting"
+
+
+def test_decision_reason_is_disabled_only_when_ev_planning_is_off():
+    off = _coordinator(None, ev_planning=False)
+    assert sensor_module._ev_decision_reason_value(off) == "disabled"
+    assert sensor_module._ev_decision_reason_attributes(off) == {}
+    on = _coordinator(None, ev_planning=True)
+    assert sensor_module._ev_decision_reason_value(on) is None
+    # A view always wins over the option.
+    view = build_view([8.0], START, 0.25, 1, 0.9, 40.0, 0.4, "charging")
+    assert (
+        sensor_module._ev_decision_reason_value(_coordinator(view, False)) == "charging"
+    )
 
 
 def test_runner_view_is_none_without_a_shadow():

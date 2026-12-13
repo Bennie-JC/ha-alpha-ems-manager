@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "tz": "Europe/Amsterdam",
+  "start": "2026-01-01T00:00:00",
+  "load_kwh": [0.05, 0.05, 0.06],
+  "pv_kwh": [0.0, 0.0, 0.0],
+  "spot_eur_kwh": [0.10, 0.10, 0.11],
+  "battery": {"capacity_kwh": 10.0, "degradation_eur_kwh": 0.04}
+}

@@ -98,6 +98,9 @@ def make_coordinator(market=MARKET, config=None, own_source: bool = True) -> Mag
     coord = MagicMock(spec=AlphaEmsCoordinator)
     coord.price_store = state.price_store
     coord.config = state.config
+    coord.market_quarters.side_effect = lambda: AlphaEmsCoordinator.market_quarters(
+        state
+    )
     coord.priced_quarters.side_effect = lambda: AlphaEmsCoordinator.priced_quarters(
         state
     )
@@ -316,6 +319,9 @@ def test_a_pricing_error_gives_unknown_sensors_and_does_not_raise(monkeypatch, c
     monkeypatch.setattr(module, "prices_for_quarters", boom)
     state = make_real()
     coord = MagicMock(spec=AlphaEmsCoordinator)
+    coord.market_quarters.side_effect = lambda: AlphaEmsCoordinator.market_quarters(
+        state
+    )
     coord.priced_quarters.side_effect = lambda: AlphaEmsCoordinator.priced_quarters(
         state
     )
@@ -423,7 +429,9 @@ def test_unresolved_supplier_never_shows_market_price(monkeypatch, unconfirmed, 
         attrs = attrs_of(key, coord)
         assert attrs["unavailable_reason"] == code
         assert attrs["prices"] is None
-    assert attrs_of("import_price", coord)["market_eur_kwh"] is None
+    # The bare market price of the current quarter stays filled (#1343).
+    assert attrs_of("import_price", coord)["market_eur_kwh"] == 0.1
+    assert "market_eur_kwh" not in attrs_of("export_price", coord)
 
 
 def test_a_valued_price_has_no_reason(monkeypatch):

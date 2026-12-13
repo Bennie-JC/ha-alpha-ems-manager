@@ -20,6 +20,7 @@ from custom_components.alpha_ems_manager.ems.status import (
     SteeringFacts,
     steering_blockers,
 )
+from custom_components.alpha_ems_manager.ems_runner import BLOCKED_UNCONFIRMED_TARIFFS
 from custom_components.alpha_ems_manager.sensor import async_load_steering_texts
 
 sb = importlib.import_module(
@@ -65,10 +66,12 @@ def _all_blockers(monkeypatch):
         "AIRCO_CONTROL_EXECUTION_AVAILABLE",
     ):
         monkeypatch.setattr(sb, name, False)
-    return steering_blockers(
-        SteeringFacts(
-            outage_shadow_forced=True, outage_shadow_days=3, outage_required_days=7
-        )
+    worst = SteeringFacts(
+        outage_shadow_forced=True, outage_shadow_days=3, outage_required_days=7
+    )
+    # The tariff block replaces ``battery.not_planned``, so cover both facts.
+    return steering_blockers(worst) + steering_blockers(
+        replace(worst, blocked_unconfirmed_tariffs=True)
     )
 
 
@@ -96,6 +99,35 @@ def test_every_blocker_has_a_reason_and_step_text(monkeypatch, language) -> None
     for blocker in _all_blockers(monkeypatch):
         assert texts[ss.text_key(blocker.reason_key)].strip()
         assert texts[ss.text_key(blocker.step_key)].strip()
+
+
+def _tariff_block_coordinator(reason):
+    return SimpleNamespace(
+        ems_live=SimpleNamespace(blocked_reason=reason),
+        lp_plan_view=lambda: None,
+    )
+
+
+def test_unconfirmed_tariff_block_is_the_primary_state(monkeypatch) -> None:
+    """Regression: beta.62 showed ``battery_not_planned`` for this situation."""
+    _release_all(monkeypatch)
+    blocked = _tariff_block_coordinator(BLOCKED_UNCONFIRMED_TARIFFS)
+    assert ss.build_facts(blocked).blocked_unconfirmed_tariffs is True
+    report = ss.status_report(blocked, _load("en"))
+    assert report["state"] == "battery.tariffs_unconfirmed"
+    assert ss.state_for(steering_blockers(ss.build_facts(blocked))) == (
+        "battery.tariffs_unconfirmed"
+    )
+    assert "battery.not_planned" not in [b["code"] for b in report["blockers"]]
+
+
+def test_no_block_and_no_plan_still_reports_not_planned(monkeypatch) -> None:
+    _release_all(monkeypatch)
+    for reason in (None, "something_else"):
+        coordinator = _tariff_block_coordinator(reason)
+        assert ss.build_facts(coordinator).blocked_unconfirmed_tariffs is False
+        report = ss.status_report(coordinator, _load("en"))
+        assert report["blockers"][0]["code"] == "battery.not_planned"
 
 
 def test_nl_and_en_texts_differ() -> None:

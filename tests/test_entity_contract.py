@@ -368,7 +368,8 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
         + len(TREND_ENTITIES)
         + len(EXPECTATION_ENTITIES)
     )
-    assert len(created) == 56
+    # 56 -> 58 with the two plan-independent base load sensors (#1364).
+    assert len(created) == 58
 
 
 def test_trend_sensors_registry_metadata(hass: HomeAssistant) -> None:

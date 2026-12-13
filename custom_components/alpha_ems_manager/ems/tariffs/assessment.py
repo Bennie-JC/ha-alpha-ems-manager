@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, tzinfo
 
-from .from_options import TariffOptions
+from .from_options import TariffOptions, user_tax_at
 from .rules import CONFIRMED, DUTCH_RULES, RuleSet, netting_active_at
 from .terms import Resolution, uncertain_terms, unconfirmed_kinds
 
@@ -27,16 +27,27 @@ class TariffAssessment:
 
 
 def _statutory_status(
-    resolution: Resolution | None, rule_set: RuleSet, local_date: date
+    resolution: Resolution | None,
+    rule_set: RuleSet,
+    local_dates: Sequence[date],
+    options: TariffOptions | None = None,
 ) -> set[str]:
     """Reason codes for unconfirmed statutory fields (energy tax, VAT).
+
+    Every distinct date of the window is assessed. A user tax value or table
+    that covers a date clears ``missing_energy_tax`` for that date, as in
+    ``tax_at``.
 
     Single lookup point: the per-field status API of #1167 replaces the body
     here without changing ``assess_tariffs``.
     """
     reasons: set[str] = set()
-    if _ENERGY_TAX in uncertain_terms(resolution, rule_set, local_date):
-        reasons.add("missing_energy_tax")
+    for day in sorted(set(local_dates)):
+        if options is not None and user_tax_at(options, day) is not None:
+            continue
+        if _ENERGY_TAX in uncertain_terms(resolution, rule_set, day):
+            reasons.add("missing_energy_tax")
+            break
     vat = rule_set.vat
     if vat.status != CONFIRMED or vat.value is None:
         reasons.add("missing_vat")
@@ -62,9 +73,15 @@ def assess_tariffs(
     Equal import and export prices are correct under net metering, so they are
     compared only for steps on or after ``netting_ends``. ``starts`` (one per
     price step, localised with ``tz``) gives each step its date; without it the
-    whole window counts as ``local_date``.
+    whole window counts as ``local_date``. The statutory check covers every
+    distinct date of ``starts``.
     """
-    reasons = _statutory_status(resolution, rule_set, local_date)
+    window_dates = (
+        [(t.astimezone(tz) if tz else t).date() for t in starts]
+        if starts
+        else [local_date]
+    )
+    reasons = _statutory_status(resolution, rule_set, window_dates, options)
     profile = resolution.profile if resolution else None
     reasons.update(
         f"unconfirmed_supplier_profile:{k}" for k in unconfirmed_kinds(profile)
@@ -75,7 +92,7 @@ def assess_tariffs(
         reasons.add("no_tariff_options")
     if import_prices and export_prices and len(import_prices) == len(export_prices):
         if starts is not None and len(starts) == len(import_prices):
-            dates = [(t.astimezone(tz) if tz else t).date() for t in starts]
+            dates = window_dates
         else:
             dates = [local_date] * len(import_prices)
         pairs = [

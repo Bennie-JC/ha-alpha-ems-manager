@@ -503,3 +503,60 @@ def test_confirmed_seed_chooses_no_supplier_and_blocked_leaves_it_to_migration()
 ):
     assert seed.entry_options("confirmed")["supplier_id"] == ""
     assert "supplier_id" not in seed.entry_options("blocked")
+
+
+def _good_states(scenario: str) -> list[dict]:
+    low, high = expect.seeded_price_range()
+    mid = round((low + high) / 2, 3)
+    states = [
+        {"entity_id": expect.PRICE_ENTITIES[0], "state": str(mid)},
+        {"entity_id": expect.PRICE_ENTITIES[1], "state": str(mid)},
+        {"entity_id": expect.SOC_ENTITY, "state": "55"},
+    ]
+    if scenario == "confirmed":
+        states.append(
+            {
+                "entity_id": "sensor.test_ems_decision_explanation",
+                "state": "ok",
+                "attributes": {"benefit_eur": 1.25},
+            }
+        )
+    return states
+
+
+@pytest.mark.parametrize("scenario", expect.SCENARIOS)
+def test_value_problems_accepts_a_correct_state_list(scenario) -> None:
+    assert expect.value_problems(scenario, _good_states(scenario)) == []
+
+
+@pytest.mark.parametrize("bad", ["unknown", "unavailable"])
+@pytest.mark.parametrize("index", [0, 2])
+def test_value_problems_flags_unreadable_sensors(bad, index) -> None:
+    states = _good_states("blocked")
+    states[index]["state"] = bad
+    assert expect.value_problems("blocked", states)
+
+
+def test_value_problems_flags_price_soc_and_benefit() -> None:
+    low, high = expect.seeded_price_range()
+    states = _good_states("confirmed")
+    states[0]["state"] = str(high + 0.01)
+    assert expect.value_problems("confirmed", states)
+    states = _good_states("confirmed")
+    states[1]["state"] = str(low - 0.01)
+    assert expect.value_problems("confirmed", states)
+    states = _good_states("confirmed")
+    states[2]["state"] = str(
+        fixture.BETA58_OPTIONS_FIXTURE["battery_min_soc_percent"] - 1
+    )
+    assert expect.value_problems("confirmed", states)
+    for wrong in (0.0, -2.0, 1e6, None):
+        states = _good_states("confirmed")
+        states[3]["attributes"]["benefit_eur"] = wrong
+        assert expect.value_problems("confirmed", states)
+
+
+def test_value_problems_flags_a_missing_sensor_and_unknown_scenario() -> None:
+    assert expect.value_problems("blocked", [])
+    with pytest.raises(ValueError, match="unknown scenario"):
+        expect.value_problems("nope", [])

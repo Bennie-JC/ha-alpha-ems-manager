@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, tzinfo
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +36,7 @@ from ..ems.tariffs.terms import (
     uncertain_terms,
     unconfirmed_kinds,
 )
+from ..ems.tariffs.timeline import ProfileTimeline
 
 ISSUE_ID = "supplier_profile_unconfirmed"
 _LAST_KEY = f"{DOMAIN}_registry_issue_state"
@@ -110,6 +111,23 @@ def resolve_supplier(cfg: Any) -> Resolution | None:
         return resolve(_registry(), terms, supplier, contract, dt_util.now().date())
     except (ValueError, OSError):
         return None
+
+
+def resolve_timeline(cfg: Any, tz: tzinfo) -> ProfileTimeline:
+    """Per-quarter profile timeline for the configured supplier.
+
+    An unreadable registry, malformed user terms or no supplier give an empty
+    timeline (every quarter resolves to no profile).
+    """
+    supplier = getattr(cfg, "supplier_id", "") or ""
+    contract = getattr(cfg, "contract_id", "") or ""
+    if not supplier or not contract:
+        return ProfileTimeline.empty(tz)
+    try:
+        terms = UserTerms.from_dict(getattr(cfg, "user_terms", None) or {})
+        return ProfileTimeline.build(_registry(), terms, supplier, contract, tz)
+    except (ValueError, OSError):
+        return ProfileTimeline.empty(tz)
 
 
 @dataclass(frozen=True)

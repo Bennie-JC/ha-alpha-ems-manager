@@ -708,6 +708,12 @@
     "entry_required": {
       "message": "More than one Alpha EMS Manager entry is loaded; pass entry_id."
     },
+    "steering_status_blocker_battery_tariffs_unconfirmed": {
+      "message": "Trading is blocked because the energy tariffs are not confirmed yet, so the battery is not steered."
+    },
+    "steering_status_step_battery_tariffs_unconfirmed": {
+      "message": "Confirm the tariffs in the options, then wait for the next planning round."
+    },
     "steering_status_blocker_battery_not_planned": {
       "message": "There is no optimizer plan yet, so there is nothing to send to the battery."
     },
@@ -1052,6 +1058,7 @@
         "name": "Steering status",
         "state": {
           "steering": "Steering",
+          "battery_tariffs_unconfirmed": "Battery: tariffs unconfirmed",
           "battery_not_planned": "Battery: no plan",
           "battery_execution_unavailable": "Battery: not in this release",
           "battery_mode_not_active": "Battery: Control Mode not Live",
@@ -1174,6 +1181,12 @@
       },
       "expected_base_load": {
         "name": "Expected base load"
+      },
+      "expected_base_load_today": {
+        "name": "Expected base load today without EV"
+      },
+      "expected_base_load_tomorrow": {
+        "name": "Expected base load tomorrow without EV"
       },
       "expected_pv": {
         "name": "Expected PV"

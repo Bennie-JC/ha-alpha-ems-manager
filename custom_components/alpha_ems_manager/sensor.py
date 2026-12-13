@@ -100,6 +100,7 @@ from .const import (
     CONF_BOILER_PLANNING_ENABLED,
     CONF_EMERGENCY_RESERVE_ENABLED,
     CONF_EV_CHARGER_ENTITY,
+    CONF_EV_PLANNING_ENABLED,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONTROL_MODE_ACTIVE,
     CONTROL_STATE_OPTIONS,
@@ -157,6 +158,8 @@ from .const import (
     SENSOR_EV_DECISION_REASON,
     SENSOR_EV_EXPECTED_SOC_AT_DEPARTURE,
     SENSOR_EXPECTED_BASE,
+    SENSOR_EXPECTED_BASE_TODAY,
+    SENSOR_EXPECTED_BASE_TOMORROW,
     SENSOR_EXPECTED_BOILER,
     SENSOR_EXPECTED_ENERGY_COST,
     SENSOR_EXPECTED_EV,
@@ -196,6 +199,7 @@ from .const import (
 )
 from .coordinator import AlphaEmsCoordinator, grid_purchase_blocks
 from .ems.ev.plan_view import DECISION_REASONS as EV_DECISION_REASONS
+from .ems.ev.plan_view import REASON_DISABLED
 from .ems.execution.translate import (
     ACTION_CHARGE,
     ACTION_CURTAIL,
@@ -1435,13 +1439,30 @@ def _ev_expected_soc_value(coordinator: AlphaEmsCoordinator) -> float | None:
 def _ev_decision_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Return the raw reason code behind the enum state."""
     view = _ev_view(coordinator)
-    return {} if view is None else {"detail": view.detail}
+    if view is not None:
+        return {"detail": view.detail}
+    if _ev_decision_reason_value(coordinator) is None:
+        return {
+            "unavailable_reason": "no_ev_plan",
+            "unavailable_reason_text": (
+                "EV planning is on but no EV plan is available yet."
+            ),
+        }
+    return {}
 
 
 def _ev_decision_reason_value(coordinator: AlphaEmsCoordinator) -> str | None:
-    """Return why the EV charger is on or off now, or None without planning."""
+    """Return why the EV charger is on or off now.
+
+    ``disabled`` when EV planning is configured off; ``None`` while planning is
+    on but there is no view (planner failed, blocked or not run yet).
+    """
     view = _ev_view(coordinator)
-    return None if view is None else view.reason
+    if view is not None:
+        return view.reason
+    if entry_options(coordinator).get(CONF_EV_PLANNING_ENABLED, False) is not True:
+        return REASON_DISABLED
+    return None
 
 
 def _minimum_soc_forecast_value(coordinator: AlphaEmsCoordinator) -> datetime | None:
@@ -1601,10 +1622,19 @@ def _with_reason(
     return attrs
 
 
+def _market_price_now(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Return the bare market price of the current quarter, supplier-independent."""
+    now = dt_util.utcnow().astimezone(UTC)
+    current = now - (now - _EPOCH) % _PRICE_STEP
+    for start, market in coordinator.market_quarters():
+        if start == current:
+            return _round_price(market)
+    return None
+
+
 def _import_price_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     attrs = _price_attributes(coordinator, _IMPORT_COL)
-    rows = _price_rows(coordinator)
-    attrs["market_eur_kwh"] = _round_price(rows[0][1]) if rows else None
+    attrs["market_eur_kwh"] = _market_price_now(coordinator)
     return _with_reason(coordinator, SENSOR_IMPORT_PRICE, attrs, _IMPORT_COL)
 
 
@@ -3120,6 +3150,67 @@ def _expectation_sensor(
     )
 
 
+def _base_today_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Baseline load of today without EV: measured so far plus the remainder.
+
+    Plan independent: read from the learned forecast only. The baseline
+    already excludes the EV sessions, and is ``None`` while not publishable.
+    """
+    forecast = coordinator.today_forecast
+    if forecast is None or forecast.forecast_total_kwh is None:
+        return None
+    return _round(forecast.forecast_total_kwh)
+
+
+def _base_tomorrow_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Baseline load forecast of tomorrow without EV, plan independent."""
+    forecast = coordinator.tomorrow_forecast
+    if forecast is None or not forecast.available:
+        return None
+    return _round(forecast.total_kwh)
+
+
+def _base_attributes(
+    value_fn: Callable[[AlphaEmsCoordinator], float | None], tomorrow: bool
+) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
+    def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+        value = value_fn(coordinator)
+        if value is None:
+            return {}
+        forecast = (
+            coordinator.tomorrow_forecast
+            if tomorrow
+            else (coordinator.data or {}).get("today_baseline")
+        )
+        return {
+            "base_kwh": value,
+            "source": "learned_baseline",
+            "model_days": None if forecast is None else forecast.source_days,
+            "includes": ["base"],
+        }
+
+    return attributes
+
+
+def _base_sensor(
+    key: str,
+    name: str,
+    icon: str,
+    value_fn: Callable[[AlphaEmsCoordinator], float | None],
+    tomorrow: bool,
+) -> AlphaEmsSensorDescription:
+    return AlphaEmsSensorDescription(
+        key=key,
+        name=name,
+        icon=icon,
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        value_fn=value_fn,
+        attributes_fn=_base_attributes(value_fn, tomorrow),
+        unrecorded=True,
+    )
+
+
 #: Always registered: the base load and the PV the plan expects to use.
 EXPECTATION_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     _expectation_sensor(
@@ -3129,6 +3220,20 @@ EXPECTATION_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         "base_kwh",
     ),
     _expectation_sensor(SENSOR_EXPECTED_PV, "Expected PV", "mdi:solar-power", "pv_kwh"),
+    _base_sensor(
+        SENSOR_EXPECTED_BASE_TODAY,
+        "Expected base load today without EV",
+        "mdi:home-lightning-bolt-outline",
+        _base_today_value,
+        False,
+    ),
+    _base_sensor(
+        SENSOR_EXPECTED_BASE_TOMORROW,
+        "Expected base load tomorrow without EV",
+        "mdi:home-clock-outline",
+        _base_tomorrow_value,
+        True,
+    ),
 )
 
 

@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "ems_write_targets": ["number.example_battery_power", "select.example_inverter_mode"],
+  "automations": [
+    {"id": "synthetic_a", "targets": ["number.example_battery_power"]},
+    {"id": "synthetic_b", "kind": "user", "targets": ["number.example_battery_power", "light.example_lamp"]}
+  ],
+  "entities": [{"entity_id": "number.example_battery_power", "platform": "example"}],
+  "states": [{"entity_id": "number.example_battery_power", "state": "0"}]
+}

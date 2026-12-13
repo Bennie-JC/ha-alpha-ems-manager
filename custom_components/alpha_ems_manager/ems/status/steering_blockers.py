@@ -43,6 +43,7 @@ STEP_NOT_AVAILABLE = "steering.step.not_available_in_release"
 
 # Codes that reuse a refusal code from ``safety`` end in that constant.
 BLOCKER_NOT_PLANNED = "not_planned"
+BLOCKER_TARIFFS_UNCONFIRMED = "tariffs_unconfirmed"
 BLOCKER_RELEASE_GATE = REFUSE_EXECUTION_UNAVAILABLE
 BLOCKER_MODE_NOT_ACTIVE = REFUSE_MODE_NOT_ACTIVE
 BLOCKER_EXECUTION_NOT_ENABLED = REFUSE_EXECUTION_NOT_ENABLED
@@ -64,6 +65,8 @@ class SteeringFacts:
     execution_enabled: bool = False
     dry_run: bool = True
     lp_plan_exists: bool = False
+    #: Trading is blocked because the tariffs are unconfirmed (own mode).
+    blocked_unconfirmed_tariffs: bool = False
     battery_owner_automatic: bool = False
     battery_action_executable: bool = False
     ev_control_enabled: bool = False
@@ -107,7 +110,10 @@ def _not_available(component: str, name: str) -> Blocker:
 
 def _battery(f: SteeringFacts) -> list[Blocker]:
     out: list[Blocker] = []
-    if not f.lp_plan_exists:
+    if f.blocked_unconfirmed_tariffs:
+        # The block, not the missing plan view, is the cause.
+        out.append(_b(COMPONENT_BATTERY, BLOCKER_TARIFFS_UNCONFIRMED))
+    elif not f.lp_plan_exists:
         out.append(_b(COMPONENT_BATTERY, BLOCKER_NOT_PLANNED))
     if not CONTROL_EXECUTION_AVAILABLE:
         out.append(_not_available(COMPONENT_BATTERY, BLOCKER_RELEASE_GATE))

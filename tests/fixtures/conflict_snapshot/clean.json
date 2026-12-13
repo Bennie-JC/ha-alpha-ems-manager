@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "ems_write_targets": ["number.example_battery_power"],
+  "automations": [
+    {"id": "synthetic_c", "targets": ["light.example_lamp"]}
+  ],
+  "entities": [],
+  "states": []
+}

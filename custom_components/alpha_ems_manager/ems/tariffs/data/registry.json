@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "data_version": 5,
+  "data_version": 6,
   "generated_at": "2026-12-13T00:00:00+00:00",
   "profiles": [
     {
@@ -27,13 +27,23 @@
           "note": "Unconfirmed: value comes from a contract capture; no official page found in the 2026-12-13 research states the purchase markup. Left as is, not confirmed."
         },
         {
-          "kind": "feed_in_fee_per_kwh",
+          "kind": "feed_in_markup",
           "value": 0.0182,
           "unit": "eur_per_kwh",
           "incl_vat": false,
           "condition": null,
           "confirmed": false,
-          "note": "Official page quote: 'de actuele marktprijs plus een inkoopvergoeding van €0,0182/kWh'. The page does not state whether VAT is included, so this stays unconfirmed. Re-checked 2026-12-13."
+          "note": "Official page quote: 'de actuele marktprijs plus een inkoopvergoeding van €0,0182/kWh'. This is money paid to the customer, so it is stored as a feed-in compensation (added to the export price), not as a fee. The page does not state whether VAT is included (incl_vat false is kept as stored, no VAT basis is asserted), so this stays unconfirmed. Re-checked 2026-12-13."
+        },
+        {
+          "kind": "feed_in_bonus",
+          "value": 0.15,
+          "unit": "fraction",
+          "incl_vat": false,
+          "condition": "frank_panel_control_daytime",
+          "confirmed": false,
+          "status": "assumed",
+          "note": "Unconfirmed: roughly 15% extra feed-in bonus, only when Frank may control the solar panels, during daytime. Stated on the same Frank page but not verified against an official tariff sheet, so it never counts in a computed price."
         }
       ]
     },
