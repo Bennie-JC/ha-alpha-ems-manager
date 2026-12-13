@@ -23,12 +23,7 @@ from custom_components.alpha_ems_manager.ems.tariffs.model import (
     quarter_prices,
 )
 from custom_components.alpha_ems_manager.ems.tariffs.rules import (
-    ANNOUNCED,
-    CONFIRMED,
     DUTCH_RULES,
-    RuleSet,
-    RuleValue,
-    YearRules,
     energy_tax_at,
 )
 
@@ -127,7 +122,7 @@ def test_mapping_ok():
             "export_tax_refund_eur_kwh": "0.02",
         }
     )
-    assert o == TariffOptions(D, 0.1, 0.02)
+    assert o == TariffOptions(D, 0.1, 0.02, rules_from_source="override")
 
 
 @pytest.mark.parametrize(
@@ -358,43 +353,31 @@ def test_options_from_config_bare_object():
     assert opts.energy_tax_table == ()
 
 
-def _table(status):
-    rv = RuleValue(0.09, status, "test")
-    year = YearRules(2026, rv, rv)
-    return RuleSet(years=(year, YearRules(2027, rv, rv)), vat=rv, netting_ends=D)
+def test_rules_from_source_auto_and_override():
+    for raw in ({}, {"tariff_rules_from": ""}, {"tariff_rules_from": "  "}):
+        o = options_from_mapping(raw)
+        assert (o.rules_from, o.rules_from_source) == (D, "auto")
+    o = options_from_mapping({"tariff_rules_from": "2027-03-01"})
+    assert (o.rules_from, o.rules_from_source) == (date(2027, 3, 1), "override")
+    assert options_from_config(SimpleNamespace()).rules_from_source == "auto"
 
 
-def test_tariff_rules_missing_boundary():
-    from custom_components.alpha_ems_manager.ems.tariffs.from_options import (
-        tariff_rules_missing,
+def test_empty_date_never_returns_bare_market_prices():
+    """Synthetic regression: an empty date gives all-in prices, import != export."""
+    tz = ZoneInfo("Europe/Amsterdam")
+    starts = [datetime(2027, 1, 5, 12, 0, tzinfo=tz)]
+    imp, exp = prices_for_quarters(
+        [0.10], starts, options_from_mapping({"tariff_rules_from": ""}), tz
     )
-
-    t = _table(ANNOUNCED)
-    assert tariff_rules_missing("", date(2026, 12, 15), t) is True
-    assert tariff_rules_missing(None, date(2026, 12, 15), t) is True
-    assert tariff_rules_missing("  ", date(2026, 12, 15), t) is True
-    assert tariff_rules_missing("", date(2026, 11, 30), t) is False
-    assert tariff_rules_missing("", date(2026, 12, 1), t) is True
-    assert tariff_rules_missing("", date(2026, 12, 15), _table(CONFIRMED)) is False
+    assert imp[0] != 0.10
+    assert imp[0] != exp[0]
 
 
-def test_tariff_rules_missing_false_when_set():
-    from custom_components.alpha_ems_manager.ems.tariffs.from_options import (
-        tariff_rules_missing,
-    )
+def test_removed_warning_api_is_gone():
+    from custom_components.alpha_ems_manager.ems.tariffs import from_options
 
-    t = _table(ANNOUNCED)
-    assert tariff_rules_missing("2027-01-01", date(2026, 12, 15), t) is False
-
-
-def test_tariff_rules_missing_outside_table_years_never_raises():
-    from custom_components.alpha_ems_manager.ems.tariffs.from_options import (
-        tariff_rules_missing,
-    )
-
-    assert tariff_rules_missing("", date(2031, 1, 1), _table(CONFIRMED)) is True
-    empty = RuleSet(years=(), vat=RuleValue(0.21, CONFIRMED, "t"), netting_ends=D)
-    assert tariff_rules_missing("", date(2027, 1, 1), empty) is True
+    assert not hasattr(from_options, "tariff_rules_missing")
+    assert not hasattr(from_options, "TARIFF_RULES_WARN_FROM")
 
 
 def test_automatic_tax_beyond_table_does_not_raise():

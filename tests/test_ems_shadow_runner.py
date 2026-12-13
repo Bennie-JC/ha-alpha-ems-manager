@@ -245,9 +245,10 @@ def test_real_refresh_view_builds_inputs_and_calls_the_solver():
     problem = seen[0]
     assert problem.steps >= 96
     assert problem.soc0_kwh == 5.0
-    # The finished prices of the refresh are used as they are.
-    assert problem.import_price[0] == 0.3 + 0.001 * (40 % 10)
-    assert problem.export_price[0] == 0.05
+    # An empty rules date means automatic rules: all-in prices, never the bare
+    # supplier or market prices of the refresh.
+    assert problem.import_price[0] != 0.3 + 0.001 * (40 % 10)
+    assert problem.import_price[0] != problem.export_price[0]
     assert coord.ems_shadow.timings.summary()["count"] == 1
 
 

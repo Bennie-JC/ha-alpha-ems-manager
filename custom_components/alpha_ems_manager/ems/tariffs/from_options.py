@@ -14,44 +14,10 @@ from typing import Any
 
 from .model import TariffRules, quarter_prices
 from .rules import (
-    CONFIRMED,
     DUTCH_RULES,
-    RuleSet,
     energy_tax_at,
     netting_active_at,
-    rules_for,
 )
-
-#: From this local date an empty ``tariff_rules_from`` is worth a warning: the
-#: 2027 rules start soon and without the option the supplier prices stay as is.
-TARIFF_RULES_WARN_FROM = date(2026, 12, 1)
-
-
-def _year_in_table(day: date, rules: RuleSet) -> bool:
-    return bool(rules.years) and rules.years[0].year <= day.year <= rules.years[-1].year
-
-
-def tariff_rules_missing(
-    raw_rules_from: Any, now_local_date: date, rules: RuleSet = DUTCH_RULES
-) -> bool:
-    """True in automatic mode when the table has no confirmed energy tax for the day.
-
-    A set option (manual override) is never missing, even when malformed: the
-    form validates it. An empty option means automatic: it is missing on/after
-    ``TARIFF_RULES_WARN_FROM`` when the statutory table has no confirmed rule
-    for ``now_local_date``, also when the date lies outside the table's years.
-    Never raises. The caller passes the local date; there is no clock in here.
-    """
-    if raw_rules_from is not None and str(raw_rules_from).strip():
-        return False
-    if now_local_date < TARIFF_RULES_WARN_FROM:
-        return False
-    try:
-        if not _year_in_table(now_local_date, rules):
-            return True
-        return rules_for(now_local_date, rules).energy_tax_eur_kwh.status != CONFIRMED
-    except (StopIteration, ValueError, AttributeError, IndexError):
-        return True
 
 
 @dataclass(frozen=True)
@@ -85,6 +51,9 @@ class TariffOptions:
     feed_in_fee_fixed_month_eur: float | None = None
     #: True when the user left the date empty: the statutory table drives it.
     automatic_rules: bool = False
+    #: ``"auto"`` (statutory netting end, no date entered) or ``"override"`` (a
+    #: stored date wins).
+    rules_from_source: str = "auto"
 
 
 def parse_tax_table(raw: Any) -> tuple[tuple[date, float], ...]:
@@ -196,6 +165,7 @@ def options_from_mapping(opts: Mapping[str, Any] | None) -> TariffOptions:
     return TariffOptions(
         rules_from=rules_from,
         automatic_rules=automatic,
+        rules_from_source="auto" if automatic else "override",
         energy_tax_eur_kwh=_non_negative(opts, "energy_tax_eur_kwh"),
         export_tax_refund_eur_kwh=_non_negative(opts, "export_tax_refund_eur_kwh"),
         export_floor_eur_kwh=_optional_non_negative(opts, "export_floor_eur_kwh"),

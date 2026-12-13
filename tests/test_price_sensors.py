@@ -246,11 +246,13 @@ def test_one_fee_change_moves_sensor_and_optimizer_by_the_same_amount():
         assert more_imp[i] == pytest.approx(base_imp[i])
 
 
-def test_no_tariff_options_means_unknown_not_a_market_price():
+def test_empty_rules_date_gives_all_in_prices_not_the_market_price():
     coord = make_coordinator(config=SimpleNamespace(tariff_rules_from=""))
-    assert state_of("import_price", coord) is None
-    assert state_of("export_price", coord) is None
-    assert attrs_of("import_price", coord)["prices"] is None
+    imp = state_of("import_price", coord)
+    exp = state_of("export_price", coord)
+    assert imp is not None and exp is not None
+    assert imp != pytest.approx(MARKET[0])
+    assert imp != pytest.approx(exp)
 
 
 def test_an_empty_store_is_unknown():
