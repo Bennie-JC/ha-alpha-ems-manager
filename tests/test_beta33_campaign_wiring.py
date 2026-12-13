@@ -71,7 +71,16 @@ async def planning_coordinator(hass: HomeAssistant, setup_integration, frank, ho
     seed(coordinator, history_before(NORMAL))
     day = synthetic_day(NORMAL, price_at=sell_now_price)
     frank.publish(today=day, tomorrow=day)
-    allow_trading(coordinator, allow_grid_charging=True, allow_battery_export=True)
+    # The fixture day lies in 2026, where statutory netting still holds and an
+    # automatic rule set prices import and export alike. The LP then refuses to
+    # trade on a plan it cannot tell apart from a guess, so the fixture declares
+    # the post-netting rules from the start of the year: import and export differ.
+    allow_trading(
+        coordinator,
+        allow_grid_charging=True,
+        allow_battery_export=True,
+        tariff_rules_from="2026-01-01",
+    )
     await set_mode(hass, CONTROL_MODE_ACTIVE)
     # The set-up refresh ran without sources, so the LP chain starts in recovery;
     # a fresh chain starts healthy, as it does after a restart with sources.
