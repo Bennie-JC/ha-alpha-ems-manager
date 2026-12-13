@@ -15,7 +15,7 @@ from typing import Any
 
 from .ems.assets.battery import BatterySpec
 from .ems.assets.pv import InverterSpec
-from .ems.insight.accounting import StepFlow
+from .ems.insight.accounting import StepFlow, throughput_from_soc_step
 from .ems.insight.comparison import StrategyRun
 from .ems.insight.missed import StepActual
 from .ems.optimizer.model import Problem, clamp_exports
@@ -97,7 +97,7 @@ def build_day_inputs(
                 pv_kwh=pv,
                 grid_import_kwh=imp,
                 grid_export_kwh=exp,
-                throughput_dc_kwh=abs(soc_end - prev_kwh),
+                throughput_dc_kwh=throughput_from_soc_step(prev_kwh, soc_end),
                 soc_end_kwh=soc_end,
             )
         )

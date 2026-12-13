@@ -116,6 +116,7 @@ from .ems.forecast.weather_sigma import sigma_k
 from .ems.insight.accounting import (
     StepFlow,
     aggregate,
+    battery_throughput_dc_kwh,
     step_flow_from_dict,
     step_flow_to_dict,
 )
@@ -1756,7 +1757,7 @@ class NetReturnAccumulator:
                             pv,
                             imp,
                             exp,
-                            chg + dis,
+                            battery_throughput_dc_kwh(chg, dis),
                             soc_kwh,
                             discharge_dc_kwh=dis,
                         )
