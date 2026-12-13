@@ -409,3 +409,22 @@ def test_total_sensors_are_registered_on_a_bare_installation_set() -> None:
         d.key for d in sensor_module._expectation_descriptions({}, _coordinator(None))
     }
     assert set(TOTAL_KEYS) <= found
+
+
+def test_sensor_states_unchanged_by_the_view_carrying_actual() -> None:
+    def states(view_actual: float) -> dict:
+        view = _view(FULL_LOADS)
+        if view_actual:
+            plan_view = view
+            exp = plan_view.expectation
+            assert exp is not None
+            object.__setattr__(exp, "actual_so_far_kwh", view_actual)
+        coordinator = _with_pv(_coordinator(view))
+        coordinator.today_forecast = SimpleNamespace(actual_so_far_kwh=3.0)
+        return {
+            k: _total(coordinator, k)
+            for k in ("actual_load_so_far", "expected_remaining_load")
+        } | {"today": sensor_module._today_value(coordinator)}
+
+    assert states(0.0) == states(3.0)
+    assert states(3.0)["actual_load_so_far"] == 3.0

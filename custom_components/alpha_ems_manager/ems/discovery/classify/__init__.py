@@ -11,12 +11,16 @@ from typing import Any
 
 from ..profile import InstallationProfile
 from ..snapshot import RegistrySnapshot
+from .battery_inverter import classify_battery_inverter
 from .grid_pv import classify_grid_pv
 
 Classifier = Callable[[RegistrySnapshot], dict[str, Any]]
 
 # One line per classifier; results are merged into one profile.
-CLASSIFIERS: tuple[Classifier, ...] = (classify_grid_pv,)
+CLASSIFIERS: tuple[Classifier, ...] = (
+    classify_grid_pv,
+    classify_battery_inverter,
+)
 
 
 def run_classifiers(snapshot: RegistrySnapshot) -> InstallationProfile:

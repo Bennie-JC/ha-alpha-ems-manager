@@ -13,14 +13,14 @@ from collections.abc import Collection, Mapping, Sequence
 from datetime import date
 from typing import Any
 
-from ..tariffs.rules import DUTCH_RULES, UNCONFIRMED, RuleSet
+from ..tariffs.rules import DUTCH_RULES, RuleSet
 from .sensitivity import (
     ContractCase,
     ScenarioRange,
     conflict_sensitivity,
     volatility_sensitivity,
 )
-from .simulator import simulate_annual_cost
+from .simulator import COMPARISON_UNCONFIRMED, simulate_annual_cost
 
 REPORT_VERSION = 1
 MAX_CONTRACTS = 20
@@ -118,7 +118,7 @@ def build_report(
                 "name": c.name,
                 "status": c.status,
                 "source_date": c.source_date.isoformat() if c.source_date else None,
-                "provisional": c.status == UNCONFIRMED,
+                "provisional": c.status == COMPARISON_UNCONFIRMED,
             }
             for c in res.components[:MAX_COMPONENTS]
         ]

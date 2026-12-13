@@ -448,6 +448,7 @@ from .economic_snapshot import (
     floor_reached_index,
     start_energy_at_index,
 )
+from .ems.discovery.profile import InstallationProfile
 from .ems.emergency_reserve.runtime import physical_floor_percent
 from .ems.emergency_reserve.types import ReserveDecision
 from .ems.execution.external_writes import ExternalWriteTracker
@@ -1865,6 +1866,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     #: Declared on the class so instances built without ``__init__`` (and spec
     #: mocks) see it; ``__init__`` assigns the real registry.
     own_contexts: OwnContextRegistry | None = None
+
+    #: The discovered installation profile, when a workstream has set one.
+    #: Diagnostics export a redacted view; nothing computes it here.
+    installation_profile: InstallationProfile | None = None
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Initialise the coordinator for ``entry``."""

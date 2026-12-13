@@ -19,9 +19,11 @@ from .registry import (
     load_registry,
     profile_at,
 )
+from .rule_status import FieldStatus, tariff_rule_statuses, tariff_rules_confirmed
 
 __all__ = [
     "Component",
+    "FieldStatus",
     "Profile",
     "Registry",
     "Source",
@@ -39,5 +41,7 @@ __all__ = [
     "prices_for_quarters",
     "profile_at",
     "quarter_prices",
+    "tariff_rule_statuses",
+    "tariff_rules_confirmed",
 ]
 from .rules import DUTCH_RULES, energy_tax_at, netting_active_at, rules_at  # noqa: F401

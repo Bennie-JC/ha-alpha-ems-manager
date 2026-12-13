@@ -331,3 +331,33 @@ def test_block_arbitrage_case_high_soc_with_cheaper_window_later() -> None:
     _blocked_ok(sol)
     assert float(np.sum(sol.export_kwh)) == pytest.approx(0.0, abs=1e-6)
     assert float(np.sum(sol.charge_ac_kwh)) == pytest.approx(0.0, abs=1e-6)
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_lp_optimum_benefit_versus_restricted_alternative_is_non_negative(
+    seed: int,
+) -> None:
+    """The LP optimum never costs more than a feasible (restricted) alternative."""
+    from dataclasses import replace
+
+    from custom_components.alpha_ems_manager.ems.insight.decision_benefit import (
+        ActionCost,
+        decision_benefit,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.assessment import (
+        TariffAssessment,
+    )
+
+    p = _day_problem(seed, wear=0.02)
+    # Near-idle battery: same limits, only the power caps tightened.
+    idle_p = replace(
+        p,
+        battery=replace(p.battery, max_charge_kw=1e-3, max_discharge_kw=1e-3),
+    )
+    # The LP objective already is import - export + wear - terminal value.
+    chosen = ActionCost("lp", build_and_solve(p).objective)
+    idle = ActionCost("idle", build_and_solve(idle_p).objective)
+    r = decision_benefit(chosen, [idle], TariffAssessment(True))
+    assert r.benefit_eur is not None
+    assert r.benefit_eur >= 0.0
+    assert r.alternative == "idle"
