@@ -1355,6 +1355,7 @@ async def test_approval_flag_persists_and_can_be_cleared(
     assert (await store().async_load()) == {
         "simulation_approved": False,
         "approved_at": None,
+        "shadow_forced": False,
     }
 
 

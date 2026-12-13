@@ -308,6 +308,7 @@ from .ems.tariffs import parse_tax_table
 from .ems.tariffs.from_options import options_from_mapping
 from .ems.tariffs.registry import Profile, Registry, profile_at
 from .ems.tariffs.terms import UserTerms
+from .ems_runtime.outage_failsafe import async_clear_failsafe
 from .ems_runtime.outage_shadow import shadow_export_present
 from .ems_runtime.registry_notice import async_load_registry
 from .ems_store import OutageApprovalStore
@@ -2102,6 +2103,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         approval_store = OutageApprovalStore(self.hass, self.config_entry.entry_id)
         approval = await approval_store.async_load()
         approved = approval.get("simulation_approved") is True
+        failsafe_latched = approval.get("shadow_forced") is True
         selected: dict[str, list[str]] = {key: [] for key, _ in _OUTAGE_KINDS}
         for target in policy.targets:
             for key, kind in _OUTAGE_KINDS:
@@ -2150,9 +2152,16 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                             ),
                         }
                     )
+                if failsafe_latched and want_auto and want_approved:
+                    # The owner re-enable path (the gate above passed): the only
+                    # place that clears the failsafe latch.
+                    await async_clear_failsafe(self.hass, approval_store)
+                    approval = {**approval, "shadow_forced": False}
                 runtime = getattr(self.config_entry, "runtime_data", None)
                 if runtime is not None and hasattr(runtime, "outage_approval"):
                     runtime.outage_approval = {
+                        **(runtime.outage_approval or {}),
+                        "shadow_forced": approval.get("shadow_forced") is True,
                         "simulation_approved": want_approved,
                         "approved_at": None,
                     }

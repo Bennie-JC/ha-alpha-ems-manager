@@ -54,3 +54,24 @@ def clear_owner_issues(hass: Any, entry_id: str) -> None:
     hass.data.get(_LAST_KEY, {}).pop(entry_id, None)
     for state in _OWNER_STATES:
         ir.async_delete_issue(hass, DOMAIN, _issue_id(state))
+
+
+OUTAGE_FAILSAFE_ISSUE_ID = "outage_failsafe"
+
+
+def raise_outage_failsafe_issue(hass: Any, reason: str) -> None:
+    """Raise the one repair issue for a latched outage failsafe."""
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        OUTAGE_FAILSAFE_ISSUE_ID,
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="outage_failsafe",
+        translation_placeholders={"reason": reason},
+    )
+
+
+def clear_outage_failsafe_issue(hass: Any) -> None:
+    """Delete the outage failsafe repair issue."""
+    ir.async_delete_issue(hass, DOMAIN, OUTAGE_FAILSAFE_ISSUE_ID)

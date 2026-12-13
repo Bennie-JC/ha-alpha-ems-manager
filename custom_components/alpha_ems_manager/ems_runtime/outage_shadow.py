@@ -132,6 +132,8 @@ def evaluate(coord: Any, now: datetime, shadow: OutageShadow) -> ShadowDecision:
         shadow_export_present=shadow_export_present(shadow),
         simulation_approved=isinstance(approval, Mapping)
         and approval.get("simulation_approved") is True,
+        shadow_forced=isinstance(approval, Mapping)
+        and approval.get("shadow_forced") is True,
     )
     states = getattr(getattr(coord, "hass", None), "states", None)
     entity_map = options.get(OPT_ENTITY_MAP) or {}

@@ -72,3 +72,29 @@ def test_runtime_reads_a_stale_true_as_off_when_approval_is_cleared() -> None:
         shadow_export_present=shadow_export_present(shadow),
         simulation_approved=coord.outage_approval["simulation_approved"] is True,
     )
+
+
+@pytest.mark.parametrize(
+    ("export", "approved"), list(itertools.product([False, True], repeat=2))
+)
+def test_shadow_forced_closes_the_gate_whatever_else_holds(
+    export: bool, approved: bool
+) -> None:
+    assert not gate_open(
+        shadow_export_present=export, simulation_approved=approved, shadow_forced=True
+    )
+    assert not can_enable_auto_control(
+        shadow_export_present=export, simulation_approved=approved, shadow_forced=True
+    )
+    assert not effective_auto_control(
+        True,
+        shadow_export_present=export,
+        simulation_approved=approved,
+        shadow_forced=True,
+    )
+
+
+def test_shadow_forced_false_keeps_the_normal_gate() -> None:
+    assert gate_open(
+        shadow_export_present=True, simulation_approved=True, shadow_forced=False
+    )
