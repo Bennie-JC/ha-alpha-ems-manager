@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Program branch for 1.0.0-beta.63: financial tariff handling fixes and a fixed financial validation before release.
 - Fix: without an LP plan, expected house load today is now measured so far (EV included) plus the remaining baseline forecast, the same definition as the plan path; both days publish `includes`, `base_kwh`, `ev_kwh`, `components` and `measured_so_far_kwh` in that fallback.
+- Change: expected house load today and tomorrow are now base load plus EV in the plan path and in the fallback, and are named "(incl. EV)" (entity ids unchanged). Tomorrow without a plan adds the EV expectation (0 without a plan or reliable pattern) and lists `includes: ["base", "ev"]`. Fix: a measured quarter whose EV reading exceeds the house reading is no longer dropped from today's measured total.
 
 ## [1.0.0-beta.62] - 2026-12-13
 

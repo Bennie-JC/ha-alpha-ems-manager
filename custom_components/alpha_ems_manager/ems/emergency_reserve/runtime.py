@@ -43,7 +43,7 @@ from ...const import (
     DEFAULT_EMERGENCY_TARGET_WINTER,
     EMERGENCY_LAST_GOOD_TTL_HOURS,
 )
-from ..optimizer.model import Problem, build_and_solve
+from ..optimizer.model import Problem, build_and_solve, recovery_shortfall_kwh
 from ..planner.loop import PlannerInputs, PlannerOutcome
 from .cost import reserve_cost
 from .duration import backup_hours, expected_backup_load_kw
@@ -94,6 +94,24 @@ def physical_floor_percent(
     if emergency_enabled(options):
         return max(configured_min_soc_percent, float(CONTROL_CUTOFF_MIN_PERCENT))
     return configured_min_soc_percent
+
+
+def effective_discharge_floor_percent(
+    protection_percent: float,
+    reserve_percent_now: float | None,
+    outage_confirmed: bool = False,
+) -> float:
+    """The discharge floor written to the inverter: max(protection, reserve).
+
+    A confirmed grid outage releases the reserve to the house: the protection
+    floor only, never below it.
+
+    No reserve (``None``: no decision, or the feature is off) leaves the
+    protection floor unchanged.
+    """
+    if outage_confirmed or reserve_percent_now is None:
+        return protection_percent
+    return max(protection_percent, reserve_percent_now)
 
 
 def _number(value: Any, default: float | None) -> float | None:
@@ -417,15 +435,22 @@ class EmergencyReserveRuntime:
     def _with_floors(inputs: PlannerInputs, floors: Sequence[float]) -> PlannerInputs:
         problem = inputs.problem
         fallback = inputs.fallback_problem
+
+        def apply(p: Any, frac: tuple[float, ...]) -> Any:
+            p = dataclasses.replace(p, emergency_floor_frac=frac)
+            # Under the tariff block a reserve shortfall may be recovered from
+            # the grid, capped at the shortfall; 0.0 when the block is off.
+            return dataclasses.replace(
+                p, recovery_grid_charge_kwh=recovery_shortfall_kwh(p)
+            )
+
         return dataclasses.replace(
             inputs,
-            problem=dataclasses.replace(problem, emergency_floor_frac=tuple(floors)),
+            problem=apply(problem, tuple(floors)),
             fallback_problem=(
                 None
                 if fallback is None
-                else dataclasses.replace(
-                    fallback, emergency_floor_frac=tuple(floors[: fallback.steps])
-                )
+                else apply(fallback, tuple(floors[: fallback.steps]))
             ),
         )
 

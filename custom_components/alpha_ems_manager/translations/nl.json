@@ -1084,10 +1084,10 @@
         }
       },
       "expected_house_load_today": {
-        "name": "Verwacht huisverbruik vandaag"
+        "name": "Verwacht huisverbruik vandaag (incl. EV)"
       },
       "expected_house_load_tomorrow": {
-        "name": "Verwacht huisverbruik morgen"
+        "name": "Verwacht huisverbruik morgen (incl. EV)"
       },
       "learning_days": {
         "name": "Leerdagen"
