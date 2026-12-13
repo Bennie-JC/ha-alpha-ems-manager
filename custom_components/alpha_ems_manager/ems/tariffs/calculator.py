@@ -12,7 +12,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, tzinfo
 
-from .registry import Profile, Registry, profile_at
+from .registry import (
+    FEED_IN_PER_KWH_KINDS,
+    Profile,
+    Registry,
+    feed_in_sign,
+    profile_at,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,11 +100,9 @@ def _tariff_for(
     export_floor: float | None,
 ) -> QuarterTariff:
     import_price = (m + _markup_excl_vat(profile, vat) + energy_tax_excl) * (1.0 + vat)
-    base = (
-        m
-        + _sum(profile, "feed_in_markup")
-        - _sum(profile, "feed_in_fee_per_kwh")
-        + _sum(profile, "feed_in_bonus")
+    base = m + sum(
+        feed_in_sign(kind) * _sum(profile, kind)
+        for kind in sorted(FEED_IN_PER_KWH_KINDS)
     )
     net = floor_feed_in(base, m, markup_fraction(profile))
     if export_floor is not None:
