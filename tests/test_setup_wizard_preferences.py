@@ -281,7 +281,7 @@ async def test_rejected_only_category_gets_no_preferences(hass) -> None:
 async def test_wizard_and_options_economics_store_the_same_keys(
     hass, setup_integration
 ) -> None:
-    """Same supplier answer through the wizard and the economics options page."""
+    """Same supplier answer through the wizard and the supplier options page."""
     from homeassistant.util import dt as dt_util
 
     from custom_components.alpha_ems_manager.supplier_catalogue import (
@@ -292,7 +292,7 @@ async def test_wizard_and_options_economics_store_the_same_keys(
 
     choice = (await async_supplier_choices(hass, dt_util.now().date()))[0]
 
-    result = await open_options(hass, setup_integration.entry_id, "economics")
+    result = await open_options(hass, setup_integration.entry_id, "supplier")
     defaults = {
         str(m): m.default()
         for m in result["data_schema"].schema

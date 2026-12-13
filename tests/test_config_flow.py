@@ -19,6 +19,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.const import (
     CONF_BATTERY_CAPACITY_KWH,
+    CONF_BATTERY_EFFICIENCY_OVERRIDE,
     CONF_BATTERY_MAX_CHARGE_KW,
     CONF_BATTERY_MAX_DISCHARGE_KW,
     CONF_BATTERY_MIN_SOC_PERCENT,
@@ -26,8 +27,9 @@ from custom_components.alpha_ems_manager.const import (
     CONF_BATTERY_POWER_SIGN,
     CONF_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     CONF_BATTERY_SOC_ENTITY,
+    CONF_BOILER_KWH_DAY_OVERRIDE,
     CONF_DAILY_HOUSE_LOAD_ENTITY,
-    CONF_EV_POWER_ENTITY,
+    CONF_EV_KWH_DAY_OVERRIDE,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
     CONF_GRID_POWER_ENTITY,
@@ -129,7 +131,7 @@ async def submit(hass: HomeAssistant, flow_id: str, payload: dict) -> dict[str, 
 
 
 async def open_options(
-    hass: HomeAssistant, entry_id: str, page: str = "sources"
+    hass: HomeAssistant, entry_id: str, page: str = "grid"
 ) -> dict[str, Any]:
     """Open one page of the options flow.
 
@@ -144,6 +146,49 @@ async def open_options(
         result = await hass.config_entries.options.async_configure(
             result["flow_id"], {"next_step_id": page}
         )
+    return result
+
+
+#: Source keys of each options page that replaced the single ``sources`` page.
+SOURCE_PAGES: dict[str, tuple[str, ...]] = {
+    "grid": (
+        CONF_HOUSE_LOAD_ENTITY,
+        CONF_DAILY_HOUSE_LOAD_ENTITY,
+        CONF_GRID_POWER_ENTITY,
+        CONF_GRID_POWER_SIGN,
+        CONF_GRID_EXPORT_ENERGY_ENTITY,
+        CONF_FRANK_ENTRY_ID,
+    ),
+    "solar": (
+        CONF_HAS_PV,
+        CONF_PV_POWER_ENTITY,
+        CONF_USE_PV_FORECAST,
+        CONF_SOLCAST_ENTRY_ID,
+    ),
+    "battery": (
+        CONF_BATTERY_SOC_ENTITY,
+        CONF_BATTERY_POWER_ENTITY,
+        CONF_BATTERY_POWER_SIGN,
+    ),
+}
+
+
+async def submit_sources(
+    hass: HomeAssistant, entry_id: str, payload: dict[str, Any]
+) -> dict[str, Any]:
+    """Submit a legacy all-in-one sources payload page by page.
+
+    Each category page gets the keys it owns. The first result that is not a
+    saved entry is returned (so a validation error surfaces); else the last.
+    """
+    result: dict[str, Any] = {}
+    for page, keys in SOURCE_PAGES.items():
+        result = await open_options(hass, entry_id, page)
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {k: v for k, v in payload.items() if k in keys}
+        )
+        if result["type"] is not FlowResultType.CREATE_ENTRY:
+            return result
     return result
 
 
@@ -552,23 +597,35 @@ def options_payload(frank_entry_id: str, **overrides: Any) -> dict[str, Any]:
     }
 
 
+def grid_page_payload(frank_entry_id: str, **overrides: Any) -> dict[str, Any]:
+    """Return the part of a valid options submission that the grid page owns."""
+    full = options_payload(frank_entry_id, **overrides)
+    return {k: v for k, v in full.items() if k in SOURCE_PAGES["grid"]}
+
+
 async def test_the_options_form_renders(
     hass: HomeAssistant,
     setup_integration: MockConfigEntry,
     frank_config_entry: MockConfigEntry,
 ) -> None:
     """Every changeable source appears on one page."""
-    result = await open_options(hass, setup_integration.entry_id)
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "sources"
-    keys = {str(marker) for marker in result["data_schema"].schema}
+    keys: set[str] = set()
+    for page in ("grid", "solar", "battery"):
+        result = await open_options(hass, setup_integration.entry_id, page)
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == page
+        keys |= {str(marker) for marker in result["data_schema"].schema}
+    # The planning figures and the learned-efficiency override are not sources.
+    keys -= set(BATTERY_PLANNING) | {
+        CONF_BATTERY_EFFICIENCY_OVERRIDE,
+        CONF_BOILER_KWH_DAY_OVERRIDE,
+        CONF_EV_KWH_DAY_OVERRIDE,
+    }
     # Every source listed in the README as changeable, plus the Solcast slot,
     # which is always rendered but only required when the forecast is enabled,
     # and the beta.48 export counter, which is rendered always and required never.
     assert keys == set(options_payload(frank_config_entry.entry_id)) | {
         CONF_SOLCAST_ENTRY_ID,
-        CONF_EV_POWER_ENTITY,
         CONF_GRID_EXPORT_ENERGY_ENTITY,
     }
 
@@ -582,9 +639,9 @@ async def test_changing_a_source_is_saved_and_reloads(
     replacement = "sensor.new_house_load"
     set_sensor(hass, replacement, 1500, "W", "power")
 
-    result = await open_options(hass, setup_integration.entry_id)
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
+    result = await submit_sources(
+        hass,
+        setup_integration.entry_id,
         options_payload(
             frank_config_entry.entry_id, **{CONF_HOUSE_LOAD_ENTITY: replacement}
         ),
@@ -612,9 +669,9 @@ async def test_unrelated_options_are_preserved(
     )
     await hass.async_block_till_done()
 
-    result = await open_options(hass, setup_integration.entry_id)
-    await hass.config_entries.options.async_configure(
-        result["flow_id"],
+    await submit_sources(
+        hass,
+        setup_integration.entry_id,
         options_payload(
             frank_config_entry.entry_id,
             **{CONF_BATTERY_POWER_SIGN: SIGN_BATTERY_POSITIVE_IS_CHARGE},
@@ -635,9 +692,9 @@ async def test_options_reject_an_incompatible_entity(
     frank_config_entry: MockConfigEntry,
 ) -> None:
     """The options form validates as strictly as the config flow."""
-    result = await open_options(hass, setup_integration.entry_id)
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
+    result = await submit_sources(
+        hass,
+        setup_integration.entry_id,
         options_payload(
             frank_config_entry.entry_id, **{CONF_HOUSE_LOAD_ENTITY: DAILY_HOUSE_LOAD}
         ),
@@ -656,10 +713,7 @@ async def test_declaring_pv_without_a_pv_entity_is_rejected(
     payload = options_payload(frank_config_entry.entry_id, **{CONF_HAS_PV: True})
     payload.pop(CONF_PV_POWER_ENTITY)
 
-    result = await open_options(hass, setup_integration.entry_id)
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], payload
-    )
+    result = await submit_sources(hass, setup_integration.entry_id, payload)
 
     assert result["errors"] == {CONF_PV_POWER_ENTITY: "pv_entity_required"}
 
@@ -670,9 +724,9 @@ async def test_enabling_the_forecast_without_solcast_is_rejected(
     frank_config_entry: MockConfigEntry,
 ) -> None:
     """The same consistency rule applies to the PV forecast."""
-    result = await open_options(hass, setup_integration.entry_id)
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
+    result = await submit_sources(
+        hass,
+        setup_integration.entry_id,
         options_payload(frank_config_entry.entry_id, **{CONF_USE_PV_FORECAST: True}),
     )
 
@@ -688,8 +742,7 @@ async def test_clearing_the_optional_validation_sensor_removes_it(
     payload = options_payload(frank_config_entry.entry_id)
     payload.pop(CONF_DAILY_HOUSE_LOAD_ENTITY)
 
-    result = await open_options(hass, setup_integration.entry_id)
-    await hass.config_entries.options.async_configure(result["flow_id"], payload)
+    await submit_sources(hass, setup_integration.entry_id, payload)
     await hass.async_block_till_done()
 
     # Recorded as an explicit None rather than removed: the effective config
@@ -704,9 +757,9 @@ async def test_reload_after_options_creates_no_duplicate_entities(
     frank_config_entry: MockConfigEntry,
 ) -> None:
     """Changing an option must not leave ``_2`` entities behind."""
-    result = await open_options(hass, setup_integration.entry_id)
-    await hass.config_entries.options.async_configure(
-        result["flow_id"],
+    await submit_sources(
+        hass,
+        setup_integration.entry_id,
         options_payload(
             frank_config_entry.entry_id,
             **{CONF_GRID_POWER_SIGN: SIGN_GRID_NEGATIVE_IS_IMPORT},
@@ -821,7 +874,7 @@ async def test_options_without_frank_offer_no_field_and_save(
     keys = {str(marker) for marker in result["data_schema"].schema}
     assert CONF_FRANK_ENTRY_ID not in keys
 
-    payload = options_payload("unused")
+    payload = grid_page_payload("unused")
     payload.pop(CONF_FRANK_ENTRY_ID)
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], payload
@@ -845,7 +898,7 @@ async def test_options_with_a_stale_frank_id_still_save(
     suggested = markers[CONF_FRANK_ENTRY_ID].description["suggested_value"]
     assert suggested is vol.UNDEFINED
 
-    payload = options_payload(frank_config_entry.entry_id)
+    payload = grid_page_payload(frank_config_entry.entry_id)
     payload.pop(CONF_FRANK_ENTRY_ID)
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], payload
@@ -864,7 +917,7 @@ async def test_options_with_frank_offer_an_optional_field(
     markers = {str(marker): marker for marker in result["data_schema"].schema}
     assert isinstance(markers[CONF_FRANK_ENTRY_ID], vol.Optional)
 
-    payload = options_payload(frank_config_entry.entry_id)
+    payload = grid_page_payload(frank_config_entry.entry_id)
     payload.pop(CONF_FRANK_ENTRY_ID)
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], payload
@@ -1398,3 +1451,6 @@ async def test_a_corrupt_approval_file_reads_as_not_approved(
     store = OutageApprovalStore(hass, setup_integration.entry_id)
     await store.async_save({"simulation_approved": "yes"})
     assert (await store.async_load())["simulation_approved"] is False
+
+
+pytestmark = pytest.mark.usefixtures("full_profile")

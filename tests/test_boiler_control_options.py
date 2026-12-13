@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 import voluptuous as vol
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -16,11 +17,13 @@ from custom_components.alpha_ems_manager.const import (
     DEFAULT_BOILER_CONTROL_ENABLED,
 )
 
+HEATING_PREFIXES = ("ev_", "boiler_", "airco_", "weather_")
+
 
 async def open_ev(hass: HomeAssistant, entry_id: str) -> dict[str, Any]:
     result = await hass.config_entries.options.async_init(entry_id)
     return await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "ev"}
+        result["flow_id"], {"next_step_id": "heating"}
     )
 
 
@@ -52,13 +55,7 @@ async def test_saving_keeps_every_other_key(
     result = await open_ev(hass, setup_integration.entry_id)
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
-        {
-            "ev_planning_enabled": False,
-            "ev_departure_time": "07:00:00",
-            "ev_required_energy_kwh": 10,
-            "ev_power_min_w": 1400,
-            "ev_power_max_w": 7400,
-        },
+        {},
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
@@ -68,6 +65,9 @@ async def test_saving_keeps_every_other_key(
     assert {
         k: v
         for k, v in after.items()
-        if k != CONF_BOILER_CONTROL_ENABLED and not k.startswith(("ev_", "boiler_"))
-    } == {k: v for k, v in before.items() if not k.startswith(("ev_", "boiler_"))}
+        if k != CONF_BOILER_CONTROL_ENABLED and not k.startswith(HEATING_PREFIXES)
+    } == {k: v for k, v in before.items() if not k.startswith(HEATING_PREFIXES)}
     assert after["future_option"] == "keep me"
+
+
+pytestmark = pytest.mark.usefixtures("full_profile")
