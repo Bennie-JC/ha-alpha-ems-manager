@@ -32,6 +32,7 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_CONTRACT_ID,
     CONF_FRANK_ENTRY_ID,
     CONF_OWN_PRICE_SOURCE_ENABLED,
@@ -61,6 +62,7 @@ from .ems_runtime import (
     remove_retired_sensor_entries,
     sync_deprecation_issues,
 )
+from .ems_runtime.health_notices import clear_health_issues
 from .ems_store import (
     AircoWriteStore,
     BoilerWriteStore,
@@ -247,11 +249,30 @@ def _migrate_2_4_to_2_5(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
 
 
 #: Table-driven minor steps keyed by (major, minor) they migrate *from*.
+def _migrate_2_5_to_2_6(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+    """Let the new non-zero throughput-cost default reach old installs.
+
+    The old default was 0.0 and the options form stores what it shows, so an
+    untouched install holds exactly 0.0. That value is dropped and the default
+    applies. Any other stored value is a deliberate choice and stays.
+    """
+    options = dict(entry.options)
+    stored = options.get(CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH)
+    if (
+        isinstance(stored, int | float)
+        and not isinstance(stored, bool)
+        and stored == 0.0
+    ):
+        del options[CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH]
+    hass.config_entries.async_update_entry(entry, options=options, minor_version=6)
+
+
 _MINOR_STEPS = {
     (2, 1): _migrate_2_1_to_2_2,
     (2, 2): _migrate_2_2_to_2_3,
     (2, 3): _migrate_2_3_to_2_4,
     (2, 4): _migrate_2_4_to_2_5,
+    (2, 5): _migrate_2_5_to_2_6,
 }
 
 
@@ -376,6 +397,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
         # could otherwise fire after teardown and run against a dead entry.
         await coordinator.async_shutdown()
         clear_owner_issues(hass, entry.entry_id)
+        clear_health_issues(hass, entry.entry_id)
         clear_deprecation_issues(hass, entry.entry_id)
         # Flush before the entry goes away so a reload resumes from the last
         # finalised interval rather than from the last debounced write.

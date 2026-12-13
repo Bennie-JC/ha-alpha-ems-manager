@@ -464,6 +464,7 @@ from .ems.outage.publisher import OutagePublisher, outage_detection_configured
 from .ems.prices.blocks import price_day_to_blocks
 from .ems.prices.quarters import market_day_quarters
 from .ems.tariffs import options_from_config, priced_intervals, prices_for_quarters
+from .ems.tariffs.from_options import tariff_rules_missing
 from .ems_bridge import entry_options
 from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
 from .ems_insight_inputs import capture_day_prices
@@ -507,6 +508,7 @@ from .ems_runtime import (
     schedule_weather_learning,
     sync_fallback_issues,
     sync_owner_issue,
+    sync_tariff_rules_issue,
     teach_load,
     teach_pv,
 )
@@ -1860,6 +1862,26 @@ def _daily_delta_attrs(pairs: Iterable[tuple[date, float]]) -> dict[str, Any]:
     }
 
 
+def _price_stored_days(
+    stored_days: tuple[tuple[Any, Any], ...], options: Any
+) -> list[tuple[datetime, float | None, float | None, float | None]]:
+    """Price the stored quarters of ``stored_days``; may raise ``ValueError``."""
+    quarters = sorted(
+        quarter
+        for _, stored in stored_days
+        if stored is not None
+        for quarter in stored.prices
+    )
+    if not quarters:
+        return []
+    starts = [start for start, _ in quarters]
+    market = [price for _, price in quarters]
+    buy, sell = prices_for_quarters(
+        market, starts, options, dt_util.get_default_time_zone()
+    )
+    return list(zip(starts, market, buy, sell, strict=True))
+
+
 class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Learns household load and publishes derived forecasts."""
 
@@ -1908,6 +1930,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.config = SourceConfig.from_entry(entry)
         #: Own price source; stay ``None`` unless the option is on.
         self.price_store: PriceStore | None = None
+        #: True while the statutory tariff table has no confirmed rule for today.
+        self.tariff_rules_missing = False
+        #: Why the last ``priced_quarters`` pricing failed, else ``None``.
+        self.priced_quarters_error: str | None = None
+        self._priced_quarters_cache: tuple[Any, Any] | None = None
         self.price_service: PriceService | None = None
         self.store = LearningStore(hass, entry.entry_id)
         #: Phase-2 forecast evidence. Deliberately a separate document set from
@@ -4929,28 +4956,36 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         Reads the own price store and prices it with ``prices_for_quarters`` and
         the runner's ``_tariff_options`` (supplier profile included), the pair the
-        LP uses. Empty, so the sensors are unknown, when the own price source is
-        off (no store) or no tariff options are configured: a market price is
-        never shown as an all-in price.
+        LP uses. Empty, so the sensors are unknown, only when there is no store,
+        no tariff options, pricing raised (the reason is kept in
+        ``priced_quarters_error`` and logged once), or the store is empty; a
+        market price is never shown as an all-in price. The sensors additionally
+        stay unknown when no stored quarter covers the current one.
+
+        The result is cached against the stored days and the tariff options, so
+        every sensor and attribute read of one state write prices the store once;
+        a store write or an options change makes the next call recompute.
         """
         store = self.price_store
         options = _runner_tariff_options(self.config)
         if store is None or options is None:
             return []
-        quarters = sorted(
-            quarter
-            for day in store.days()
-            if (stored := store.get_day(day)) is not None
-            for quarter in stored.prices
-        )
-        if not quarters:
-            return []
-        starts = [start for start, _ in quarters]
-        market = [price for _, price in quarters]
-        buy, sell = prices_for_quarters(
-            market, starts, options, dt_util.get_default_time_zone()
-        )
-        return list(zip(starts, market, buy, sell, strict=True))
+        stored_days = tuple((day, store.get_day(day)) for day in store.days())
+        key = (stored_days, options)
+        cached = getattr(self, "_priced_quarters_cache", None)
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        try:
+            rows = _price_stored_days(stored_days, options)
+        except ValueError as err:
+            if getattr(self, "priced_quarters_error", None) != str(err):
+                _LOGGER.warning("Own price sensors unknown, pricing failed: %s", err)
+            self.priced_quarters_error = str(err)
+            rows = []
+        else:
+            self.priced_quarters_error = None
+        self._priced_quarters_cache = (key, rows)
+        return rows
 
     @callback
     def lp_plan_view(self) -> LpPlanView | None:
@@ -9058,6 +9093,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.warning("Outage detection failed (%s: %s)", type(err).__name__, err)
             return None
 
+    def _sync_tariff_rules_issue(self, today: date) -> None:
+        """Track unconfirmed tariff rules; raise or clear the repair issue."""
+        self.tariff_rules_missing = tariff_rules_missing(
+            getattr(self.config, "tariff_rules_from", ""), today
+        )
+        sync_tariff_rules_issue(self.hass, self.tariff_rules_missing)
+
     async def _async_update_data(self) -> dict[str, Any]:
         """Recompute forecasts and confidence from the learned history."""
         now = dt_util.now()
@@ -9068,6 +9110,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         tz = dt_util.get_default_time_zone()
         today = now.date()
         tomorrow = today + timedelta(days=1)
+        self._sync_tariff_rules_issue(today)
         records = list(self.store.days.values())
 
         # Prepared once and shared. The bucketing depends only on the records

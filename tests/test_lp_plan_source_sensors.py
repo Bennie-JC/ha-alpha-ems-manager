@@ -31,6 +31,19 @@ IMPORT = tuple(0.30 - 0.01 * i for i in range(STEPS))
 EXPORT = tuple(0.05 + 0.001 * i for i in range(STEPS))
 
 
+@pytest.fixture(autouse=True)
+def _provider_from_forecast(monkeypatch):
+    """Serve the household load provider from the fake's measured-so-far value."""
+    from custom_components.alpha_ems_manager.sensor_provider import HouseholdLoad
+
+    def load(coordinator):
+        forecast = getattr(coordinator, "today_forecast", None)
+        value = getattr(forecast, "actual_so_far_kwh", None)
+        return HouseholdLoad(total_kwh=value, base_kwh=value, ev_kwh=0.0)
+
+    monkeypatch.setattr(sensor_module, "household_load_today", load)
+
+
 def _step(i: int, imp: float = 0.0, exp: float = 0.0):
     return SimpleNamespace(step=i, import_kwh=imp, export_kwh=exp)
 
@@ -991,14 +1004,14 @@ def test_state_falls_back_to_legacy_while_no_plan_exists(local_clock):
     coord = _load_coord(None, source="dp")
     assert sensor_module._today_value(coord) == 12.3
     assert sensor_module._tomorrow_value(coord) == 14.5
-    assert sensor_module._today_attributes(coord)["source"] == "legacy"
-    assert sensor_module._tomorrow_attributes(coord)["source"] == "legacy"
+    assert sensor_module._today_attributes(coord)["source"] == "legacy_forecast"
+    assert sensor_module._tomorrow_attributes(coord)["source"] == "legacy_forecast"
 
 
 def test_state_falls_back_when_the_view_has_no_expectation(local_clock):
     _tz, now = local_clock
     coord = _load_coord(_load_view(now.astimezone(UTC), 148, _tz))
-    assert sensor_module._today_attributes(coord)["source"] == "legacy"
+    assert sensor_module._today_attributes(coord)["source"] == "legacy_forecast"
 
 
 def test_today_state_is_measured_plus_remaining_plan(local_clock):
@@ -1036,3 +1049,54 @@ def test_today_state_does_not_drop_between_cycles(local_clock):
     # Without a forecast the measured part is zero, never an error.
     coord.today_forecast = None
     assert sensor_module._today_value(coord) == 17.5
+
+
+# ---- Total includes the EV, shares sum to the state (#1133) ----
+
+
+def _with_measured(monkeypatch, total, ev, base=None):
+    from custom_components.alpha_ems_manager.sensor_provider import HouseholdLoad
+
+    monkeypatch.setattr(
+        sensor_module,
+        "household_load_today",
+        lambda _c: HouseholdLoad(
+            total_kwh=total, base_kwh=total - ev if base is None else base, ev_kwh=ev
+        ),
+    )
+
+
+def test_today_total_includes_measured_ev_and_shares_sum(local_clock, monkeypatch):
+    _tz, now = local_clock
+    coord = _load_coord(_expectation_view(now.astimezone(UTC)))
+    _with_measured(monkeypatch, total=10.0, ev=3.0)
+    state = sensor_module._today_value(coord)
+    assert state == 30.0  # 10.0 measured (EV included) + 20.0 plan remainder
+    attrs = sensor_module._today_attributes(coord)
+    assert attrs["ev_kwh"] == 7.0  # 3.0 measured + 4.0 planned
+    assert attrs["components"] == {"boiler": 1.5}
+    assert attrs["base_kwh"] == 21.5
+    assert attrs["base_kwh"] + attrs["ev_kwh"] + sum(
+        attrs["components"].values()
+    ) == pytest.approx(state)
+    assert sensor_module._actual_load_so_far(coord) == 10.0
+    actual = sensor_module._actual_load_attributes(coord)
+    assert actual["includes_ev"] is True and actual["ev_kwh"] == 3.0
+    assert actual["base_kwh"] == 7.0
+
+
+def test_tomorrow_attributes_list_the_shares(local_clock):
+    _tz, now = local_clock
+    coord = _load_coord(_expectation_view(now.astimezone(UTC)))
+    attrs = sensor_module._tomorrow_attributes(coord)
+    assert attrs["base_kwh"] == 9.0 and attrs["ev_kwh"] == 4.0
+    assert attrs["components"] == {"boiler": 1.5}
+
+
+def test_legacy_state_never_drops_below_measured_total(local_clock, monkeypatch):
+    coord = _load_coord(None, source="dp")
+    _with_measured(monkeypatch, total=50.0, ev=10.0)
+    assert sensor_module._today_value(coord) == 50.0
+    _with_measured(monkeypatch, total=2.0, ev=0.0)
+    assert sensor_module._today_value(coord) == 12.3
+    assert sensor_module._today_attributes(coord)["source"] == "legacy_forecast"

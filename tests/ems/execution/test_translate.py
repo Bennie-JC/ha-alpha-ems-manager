@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from custom_components.alpha_ems_manager import ems_bridge as b
 from custom_components.alpha_ems_manager.dispatch import mode_for
 from custom_components.alpha_ems_manager.ems.assets.battery import (
@@ -244,8 +246,8 @@ def test_grid_authorised_kwh_with_house_load_does_not_raise_charge_power():
     # Not vacuous: a real, executable charge row above the minimum delivery.
     assert rows[0].action == t.ACTION_CHARGE and row.executable
     assert row.battery_kwh > t.MIN_DELIVERY_KWH
-    # The code sets the whole-quarter import, house load included.
-    assert row.grid_authorised_kwh > row.battery_kwh
+    # Only the grid-charged part is authorised, not the house load import.
+    assert row.grid_authorised_kwh == pytest.approx(row.battery_kwh, rel=0.05)
 
     # Progress at quarter start, as ``coordinator._quarter_progress`` derives it.
     progress = QuarterProgress(
@@ -267,6 +269,58 @@ def test_grid_authorised_kwh_with_house_load_does_not_raise_charge_power():
         f"OBSERVED applied_kw={decision.applied_kw}, energy={energy_kwh:.3f} kWh, "
         f"battery_kwh={row.battery_kwh}, grid_authorised_kwh={row.grid_authorised_kwh}"
     )
+
+
+def _charge_step(imp, ch, pv):
+    return StepPlan(0, imp, 0.0, ch, 0.0, pv, 0.0, 0.0, 5.0, 0.0)
+
+
+def test_step_grid_charge_is_charge_not_covered_by_pv():
+    assert _charge_step(1.0, 1.0, 0.4).grid_charge_kwh == pytest.approx(0.6)
+    assert _charge_step(0.8, 0.5, 1.0).grid_charge_kwh == 0.0
+
+
+def test_pv_sourced_charge_row_is_not_steerable_and_holds():
+    p = plan(_charge_step(0.8, 0.5, 1.0))
+    (row,) = t.plan_to_quarter_rows(p, NOW)
+    assert row.action == t.ACTION_CHARGE
+    assert row.not_executable == t.PV_CHARGE_NOT_STEERABLE == "pv_charge_not_steerable"
+    assert row.grid_authorised_kwh == 0.0
+    assert t.row_battery_state(row) == t.BATTERY_STATE_HOLD
+    assert t.plan_battery_states(p) == [t.BATTERY_STATE_HOLD]
+
+
+def test_mixed_charge_row_authorises_only_the_grid_part():
+    (row,) = t.plan_to_quarter_rows(plan(_charge_step(2.0, 1.0, 0.4)), NOW)
+    assert row.not_executable is None
+    assert row.grid_authorised_kwh == pytest.approx(0.6)
+    assert t.row_battery_state(row) == t.BATTERY_STATE_CHARGE
+
+
+def test_pure_grid_charge_row_is_unchanged():
+    (row,) = t.plan_to_quarter_rows(plan(_charge_step(1.0, 0.9, 0.0)), NOW)
+    assert row.not_executable is None
+    assert row.grid_authorised_kwh == pytest.approx(0.9)
+
+
+def test_grid_authorised_never_exceeds_import():
+    (row,) = t.plan_to_quarter_rows(plan(_charge_step(0.5, 0.9, 0.0)), NOW)
+    assert row.grid_authorised_kwh == pytest.approx(0.5)
+
+
+def test_pv_charge_executable_flag_keeps_the_row_executable():
+    (row,) = t.plan_to_quarter_rows(
+        plan(_charge_step(0.8, 0.5, 1.0)), NOW, pv_charge_executable=True
+    )
+    assert row.not_executable is None
+    assert row.grid_authorised_kwh == 0.0
+
+
+def test_existing_reasons_keep_precedence_over_pv_charge():
+    (row,) = t.plan_to_quarter_rows(plan(_charge_step(0.8, 0.5, 1.0)), NOW, False)
+    assert row.not_executable == t.GRID_CHARGING_DISABLED
+    (row,) = t.plan_to_quarter_rows(plan(_charge_step(0.1, 0.001, 1.0)), NOW)
+    assert row.not_executable == t.BELOW_MINIMUM
 
 
 def test_simultaneous_reason_from_steps_and_from_the_flag():
