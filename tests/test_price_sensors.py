@@ -95,6 +95,7 @@ def make_coordinator(market=MARKET, config=None, own_source: bool = True) -> Mag
         config=config or make_config(),
     )
     coord = MagicMock(spec=AlphaEmsCoordinator)
+    coord.price_store = state.price_store
     coord.priced_quarters.side_effect = lambda: AlphaEmsCoordinator.priced_quarters(
         state
     )
@@ -182,7 +183,9 @@ def test_an_unknown_current_quarter_is_unknown_not_zero():
 def test_own_source_off_everything_is_unknown_never_zero():
     coord = make_coordinator(own_source=False)
     assert state_of("import_price", coord) is None
-    assert attrs_of("export_price", coord) == {"known_until": None, "prices": None}
+    attrs = attrs_of("export_price", coord)
+    assert (attrs["known_until"], attrs["prices"]) == (None, None)
+    assert attrs["unavailable_reason"] == "no_price_store"
     assert attrs_of("import_price", coord)["market_eur_kwh"] is None
 
 
@@ -246,15 +249,105 @@ def test_one_fee_change_moves_sensor_and_optimizer_by_the_same_amount():
         assert more_imp[i] == pytest.approx(base_imp[i])
 
 
-def test_empty_rules_date_gives_all_in_prices_not_the_market_price():
+def test_default_install_uses_the_automatic_rules_not_the_market_price():
+    """An empty ``tariff_rules_from`` means automatic rules (#1155): all-in prices."""
     coord = make_coordinator(config=SimpleNamespace(tariff_rules_from=""))
-    imp = state_of("import_price", coord)
-    exp = state_of("export_price", coord)
-    assert imp is not None and exp is not None
-    assert imp != pytest.approx(MARKET[0])
-    assert imp != pytest.approx(exp)
+    assert state_of("import_price", coord) is not None
+    assert state_of("import_price", coord) != pytest.approx(MARKET[0])
+    assert attrs_of("import_price", coord)["unavailable_reason"] is None
+
+
+def test_no_tariff_options_means_unknown_not_a_market_price(monkeypatch):
+    from custom_components.alpha_ems_manager import coordinator as module
+
+    # The config path now falls back to the automatic rules, so options are
+    # only absent when the runner helper says so.
+    monkeypatch.setattr(module, "_runner_tariff_options", lambda cfg: None)
+    coord = make_coordinator()
+    assert state_of("import_price", coord) is None
+    assert state_of("export_price", coord) is None
+    assert attrs_of("import_price", coord)["prices"] is None
 
 
 def test_an_empty_store_is_unknown():
     coord = make_coordinator(market=())
     assert state_of("import_price", coord) is None
+
+
+# --- #1157: safe and cached priced_quarters ----------------------------------
+
+
+def make_real(market=MARKET, config=None):
+    """A real-method state whose store counts its reads, plus a pricing spy."""
+    state = SimpleNamespace(
+        price_store=make_store(market),
+        config=config or make_config(),
+        priced_quarters_error=None,
+        _priced_quarters_cache=None,
+    )
+    return state
+
+
+def test_default_rules_and_a_covered_quarter_give_numeric_sensors():
+    # beta.61 symptom: store filled, no explicit rules date, sensors unknown.
+    config = SimpleNamespace(energy_tax_eur_kwh=0.10, feed_in_fee_eur_kwh=0.02)
+    coord = make_coordinator(config=config)
+    assert isinstance(state_of("import_price", coord), float)
+    assert isinstance(state_of("export_price", coord), float)
+
+
+def test_a_pricing_error_gives_unknown_sensors_and_does_not_raise(monkeypatch, caplog):
+    from custom_components.alpha_ems_manager import coordinator as module
+
+    def boom(*args, **kwargs):
+        raise ValueError("no rules for this date")
+
+    monkeypatch.setattr(module, "prices_for_quarters", boom)
+    state = make_real()
+    coord = MagicMock(spec=AlphaEmsCoordinator)
+    coord.priced_quarters.side_effect = lambda: AlphaEmsCoordinator.priced_quarters(
+        state
+    )
+    for _ in range(3):
+        assert state_of("import_price", coord) is None
+        assert attrs_of("export_price", coord)["prices"] is None
+    assert state.priced_quarters_error == "no rules for this date"
+    assert caplog.text.count("pricing failed") == 1
+
+
+def test_second_call_is_cached_and_store_or_options_change_recompute(monkeypatch):
+    from custom_components.alpha_ems_manager import coordinator as module
+
+    calls = []
+    real = module.prices_for_quarters
+
+    def spy(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(module, "prices_for_quarters", spy)
+    state = make_real()
+    first = AlphaEmsCoordinator.priced_quarters(state)
+    assert AlphaEmsCoordinator.priced_quarters(state) is first
+    assert len(calls) == 1
+    # store write: a new day object under the same key
+    day = PriceDay(
+        day=date(2030, 1, 10),
+        source="invented",
+        prices=tuple((FIRST + STEP * i, 0.5) for i in range(4)),
+        complete=False,
+    )
+    state.price_store._days[day.day] = day
+    changed = AlphaEmsCoordinator.priced_quarters(state)
+    assert len(calls) == 2
+    assert changed != first
+    # options change
+    state.config = make_config(fee=0.05)
+    assert AlphaEmsCoordinator.priced_quarters(state) != changed
+    assert len(calls) == 3
+
+
+def test_a_store_without_the_current_quarter_stays_unknown():
+    coord = make_coordinator(market=(None, None, 0.10, 0.08))
+    assert state_of("import_price", coord) is None
+    assert state_of("export_price", coord) is None

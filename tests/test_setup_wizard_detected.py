@@ -95,6 +95,8 @@ async def test_everything_accepted_skips_missing_and_fills_draft(
     result = await _to_detected(hass, _profile(0.9))
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     result = await _confirm_safety(hass, result)
+    while result["step_id"] in ("supplier", "preferences"):
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["step_id"] == "summary"
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -113,6 +115,8 @@ async def test_rejected_item_moves_to_missing_step(hass: HomeAssistant) -> None:
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"ev_present": True}
     )
+    while result["step_id"] in ("supplier", "preferences"):
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["step_id"] == "summary"
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["data"][CONF_BATTERY_CAPACITY_KWH] == 13.5
@@ -138,5 +142,7 @@ async def test_rejected_value_is_not_kept_when_missing_answer_differs(
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"ev_present": False}
     )
+    while result["step_id"] != "summary":
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["data"]["ev_planning_enabled"] is False
