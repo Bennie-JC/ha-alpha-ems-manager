@@ -61,7 +61,6 @@ from .const import (
     CONF_BATTERY_MIN_SOC_PERCENT,
     CONF_BATTERY_POWER_ENTITY,
     CONF_BATTERY_POWER_SIGN,
-    CONF_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     CONF_BATTERY_SOC_ENTITY,
     CONF_BATTERY_SUBSIDY_EUR,
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
@@ -91,6 +90,7 @@ from .const import (
     CONF_EMERGENCY_LONGITUDE,
     CONF_EMERGENCY_POSTCODE,
     CONF_EMERGENCY_RESERVE_ENABLED,
+    CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT,
     CONF_EMERGENCY_TARGET_ANNOUNCED,
     CONF_EMERGENCY_TARGET_ELEVATED,
     CONF_EMERGENCY_TARGET_NORMAL,
@@ -167,7 +167,6 @@ from .const import (
     DEFAULT_AUTO_DASHBOARD,
     DEFAULT_BATTERY_MIN_SOC_PERCENT,
     DEFAULT_BATTERY_POWER_SIGN,
-    DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     DEFAULT_BOILER_CONTROL_ENABLED,
     DEFAULT_BOILER_PLANNING_ENABLED,
@@ -430,6 +429,10 @@ _EFFICIENCY_SELECTOR = _number_selector(
     maximum=MAX_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     step=1.0,
     unit="%",
+)
+
+_RESERVE_OVERRIDE_SELECTOR = _number_selector(
+    minimum=0.0, maximum=100.0, step=1.0, unit="%"
 )
 
 _BOILER_DEMAND_SELECTOR = _number_selector(
@@ -1354,10 +1357,6 @@ def _battery_planning_schema(
                 ): _MIN_SOC_SELECTOR,
                 vol.Required(CONF_BATTERY_MAX_CHARGE_KW): _BATTERY_POWER_SELECTOR,
                 vol.Required(CONF_BATTERY_MAX_DISCHARGE_KW): _BATTERY_POWER_SELECTOR,
-                vol.Required(
-                    CONF_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
-                    default=DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
-                ): _EFFICIENCY_SELECTOR,
             }
         )
     return vol.Schema(
@@ -1386,13 +1385,6 @@ def _battery_planning_schema(
                     "suggested_value": current(CONF_BATTERY_MAX_DISCHARGE_KW, None)
                 },
             ): _BATTERY_POWER_SELECTOR,
-            vol.Required(
-                CONF_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
-                default=current(
-                    CONF_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
-                    DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
-                ),
-            ): _EFFICIENCY_SELECTOR,
         }
     )
 
@@ -1400,6 +1392,7 @@ def _battery_planning_schema(
 _LEARNED_OVERRIDE_KEYS: tuple[str, ...] = (
     CONF_BATTERY_EFFICIENCY_OVERRIDE,
     CONF_BOILER_KWH_DAY_OVERRIDE,
+    CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT,
     CONF_EV_KWH_DAY_OVERRIDE,
     CONF_GRID_POWER_ALT_ENTITY,
     CONF_PV_POWER_ALT_ENTITY,
@@ -1426,6 +1419,14 @@ def _learned_override_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
                     "suggested_value": current(CONF_BOILER_KWH_DAY_OVERRIDE, None)
                 },
             ): _BOILER_DEMAND_SELECTOR,
+            vol.Optional(
+                CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT,
+                description={
+                    "suggested_value": current(
+                        CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT, None
+                    )
+                },
+            ): _RESERVE_OVERRIDE_SELECTOR,
             vol.Optional(
                 CONF_EV_KWH_DAY_OVERRIDE,
                 description={

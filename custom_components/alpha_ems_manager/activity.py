@@ -578,7 +578,11 @@ class ActivityState:
     #: the transition and then left alone.
     inhibit_reason: str | None = None
 
-    def find(self, identity: PlanIdentity) -> Lifecycle | None:
+    def find(
+        self,
+        identity: PlanIdentity,
+        execution: ExecutionView | None = None,
+    ) -> Lifecycle | None:
         """Return the open lifecycle this plan belongs to, or ``None``.
 
         Matched on the category exactly and the window's end **within one
@@ -587,11 +591,15 @@ class ActivityState:
         interval can be trimmed or extended by one as demand is revised. More
         than that is a different window, and a different window is a different
         plan.
+
+        **Except while Stage B is executing it.** A reserve-driven campaign is
+        anchored to the head of the run, so its end slides about every interval
+        and drifts past the frozen first end after two refreshes. A lifecycle
+        ``_still_executing`` names is the same plan whatever the drift, as long as
+        the category (and so the direction) matches.
         """
         for entry in self.open:
-            if entry.identity.category != identity.category:
-                continue
-            if _within_window_tolerance(entry.identity.end_utc, identity.end_utc):
+            if _same_plan(entry, identity, execution):
                 return entry
         return None
 
@@ -693,11 +701,7 @@ def next_activity(
     # for it. Said before anything new, so a history never shows two open plans
     # for one window.
     for lifecycle in state.open:
-        if any(
-            lifecycle.identity.category == identity.category
-            and _within_window_tolerance(lifecycle.identity.end_utc, identity.end_utc)
-            for identity in live
-        ):
+        if any(_same_plan(lifecycle, identity, execution) for identity in live):
             continue
         if _still_executing(lifecycle, execution):
             # **A started campaign is not retracted because the plan moved.
@@ -741,7 +745,7 @@ def next_activity(
     # Something new is imminent. Once per plan id, ever.
     for run in runs:
         identity = run.plan_identity
-        if state.find(identity) is not None:
+        if state.find(identity, execution) is not None:
             continue
         plan_id = plan_id_for(identity)
         if plan_id in state.closed:
@@ -1263,6 +1267,24 @@ def plan_id_for(identity: PlanIdentity) -> str:
 def _within_window_tolerance(left: datetime, right: datetime) -> bool:
     """Return whether two window ends mean the same window."""
     return abs((left - right).total_seconds()) <= ECONOMIC_DEADBAND_MINUTES * 60
+
+
+def _same_plan(
+    lifecycle: Lifecycle,
+    identity: PlanIdentity,
+    execution: ExecutionView | None,
+) -> bool:
+    """Return whether ``identity`` is the plan ``lifecycle`` announced.
+
+    The category must match. The window end must be within one interval of the
+    announced one, unless Stage B is still executing this lifecycle's campaign:
+    then the end may have slid any distance and the plan keeps its id.
+    """
+    if lifecycle.identity.category != identity.category:
+        return False
+    if _still_executing(lifecycle, execution):
+        return True
+    return _within_window_tolerance(lifecycle.identity.end_utc, identity.end_utc)
 
 
 def _still_executing(lifecycle: Lifecycle, execution: ExecutionView | None) -> bool:
