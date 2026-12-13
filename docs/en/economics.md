@@ -289,6 +289,25 @@ days have not been counted and why — useful when the figure appears to be stan
 
 ---
 
+## One ledger behind the financial sensors
+
+With the LP steering the three financial sensors read the same ledger, the LP sealed
+days (`realized_eur`: import saving + export gain − wear, without the SoC revaluation):
+
+| Sensor | Shows | Window |
+|---|---|---|
+| `sensor.alpha_ems_economic_value` | Realised net value: the sum of the closed days | Since the accounting start (purchase date, or all history) |
+| `sensor.alpha_ems_battery_return` | The same sum as a percentage of the net investment | Same window |
+| Net return today / this month (`ng_net_return_*`) | The same figures for the current day or month, also with the day in progress | Today / this month |
+
+So `economic_value` divided by the net investment is `battery_return`, and the closed days
+inside `ng_net_return_month` are part of the same sum. When no day is closed yet,
+`economic_value` is `unknown` with `unavailable_reason` `no_finalised_days` (or
+`no_finalised_days_in_accounting_period`). Outside LP steering the state is `unknown`: the
+old plan-based forecast no longer exists.
+
+---
+
 ## Two boundaries not to confuse
 
 On a sale, more energy leaves the battery than arrives at the meter, because your house
