@@ -1,0 +1,69 @@
+"""Diagnostics tariff_rules block: per-field status, synthetic config only."""
+
+from datetime import date
+from types import SimpleNamespace
+
+from custom_components.alpha_ems_manager.diagnostics import _tariff_rules_block
+
+
+def _by_name(block):
+    return {f["name"]: f for f in block["fields"]}
+
+
+def test_block_keys_and_auto_source():
+    block = _tariff_rules_block(
+        SimpleNamespace(tariff_rules_from=""), date(2026, 12, 1)
+    )
+    assert set(block) == {"rules_from", "rules_from_source", "fields", "confirmed"}
+    assert block["rules_from_source"] == "auto"
+    assert block["rules_from"] == "2027-01-01"
+
+
+def test_override_flags_only_their_own_field():
+    cfg = SimpleNamespace(
+        tariff_rules_from="2027-01-01",
+        energy_tax_eur_kwh=0.09,
+        tax_reduction_eur_year="",
+    )
+    block = _tariff_rules_block(cfg, date(2026, 12, 1))
+    fields = _by_name(block)
+    assert block["rules_from_source"] == "override"
+    assert fields["energy_tax_eur_kwh"]["status"] == "override"
+    assert fields["tax_reduction_eur_year"]["status"] != "override"
+    cfg.tax_reduction_eur_year = "100"
+    fields = _by_name(_tariff_rules_block(cfg, date(2026, 12, 1)))
+    assert fields["tax_reduction_eur_year"]["status"] == "override"
+
+
+def test_announced_2027_value_is_reported_and_not_confirmed():
+    block = _tariff_rules_block(SimpleNamespace(tariff_rules_from=""), date(2027, 3, 1))
+    assert _by_name(block)["energy_tax_eur_kwh"]["status"] == "announced"
+    assert block["confirmed"] is False
+
+
+def test_missing_value_is_missing_and_not_confirmed(monkeypatch):
+    from dataclasses import replace
+
+    from custom_components.alpha_ems_manager import diagnostics
+    from custom_components.alpha_ems_manager.ems.tariffs import from_options
+    from custom_components.alpha_ems_manager.ems.tariffs.rules import (
+        DUTCH_RULES,
+        MISSING,
+        RuleValue,
+    )
+
+    gap = RuleValue(None, MISSING, "not published")
+    rules = replace(
+        DUTCH_RULES,
+        years=tuple(replace(y, energy_tax_eur_kwh=gap) for y in DUTCH_RULES.years),
+    )
+    real = from_options.config_rule_statuses
+    monkeypatch.setattr(
+        diagnostics, "config_rule_statuses", lambda c, d: real(c, d, rules)
+    )
+    block = _tariff_rules_block(
+        SimpleNamespace(tariff_rules_from=""), date(2026, 12, 1)
+    )
+    field = _by_name(block)["energy_tax_eur_kwh"]
+    assert (field["status"], field["value"]) == ("missing", None)
+    assert block["confirmed"] is False

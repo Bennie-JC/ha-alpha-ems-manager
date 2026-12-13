@@ -48,6 +48,7 @@ from custom_components.alpha_ems_manager.const import (
     EXECUTION_WITHDRAWAL_STOP_REASONS,
     OWNERSHIP_OWNED,
 )
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .beta35_trace import (
     BATTERY_TARGET_KWH,
@@ -70,7 +71,7 @@ from .test_beta24_live_charge import (
     step_once,
 )
 
-pytestmark = pytest.mark.usefixtures("control_surface")
+pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
 
 QUARTER = timedelta(minutes=15)
 

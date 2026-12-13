@@ -129,6 +129,10 @@ class Problem:
     # charging is fixed at 0 and export is capped at pv_used per step, so the
     # battery charges from PV only and only PV surplus is exported.
     block_arbitrage: bool = False
+    # Where ``terminal`` came from (insight only, ignored by the LP model):
+    # conservative_outlook, horizon_tail, scenario_tail,
+    # none_unconfirmed_tariffs or none.
+    terminal_basis: str = "none"
 
 
 @dataclass(frozen=True)

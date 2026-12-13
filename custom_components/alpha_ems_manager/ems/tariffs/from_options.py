@@ -13,6 +13,7 @@ from datetime import date, datetime, tzinfo
 from typing import Any
 
 from .model import TariffRules, quarter_prices
+from .rule_status import FieldStatus, tariff_rule_statuses
 from .rules import (
     CONFIRMED,
     DUTCH_RULES,
@@ -252,6 +253,20 @@ def options_from_config(cfg: Any) -> TariffOptions:
             "feed_in_fee_eur_kwh": getattr(cfg, "feed_in_fee_eur_kwh", None),
             "energy_tax_table": getattr(cfg, "energy_tax_table", ""),
         }
+    )
+
+
+def config_rule_statuses(
+    cfg: Any, local_date: date, rules: RuleSet = DUTCH_RULES
+) -> tuple[FieldStatus, ...]:
+    """Per-field statutory status for a config, with its override flags."""
+    return tariff_rule_statuses(
+        rules,
+        local_date,
+        energy_tax_override=options_from_config(cfg).energy_tax_override,
+        tax_reduction_override=bool(
+            str(getattr(cfg, "tax_reduction_eur_year", "") or "").strip()
+        ),
     )
 
 

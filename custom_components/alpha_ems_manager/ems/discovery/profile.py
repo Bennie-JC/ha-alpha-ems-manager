@@ -127,18 +127,31 @@ class TemperatureInfo:
 class UpsInfo:
     ref: str
     battery_entity: D[str] | None = None
+    status_entity: D[str] | None = None
+    # Battery runtime sensor and its current value in seconds, when known.
+    runtime_entity: D[str] | None = None
+    runtime_s: D[float] | None = None
+    load_entity: D[str] | None = None
 
 
 @dataclass(frozen=True)
 class NetworkInfo:
     ref: str
     role: D[str] | None = None
+    power_entities: D[tuple[str, ...]] | None = None
+    port_count: int = 0
 
 
 @dataclass(frozen=True)
 class PriceSourceInfo:
+    """``ref`` is the candidate entity id."""
+
     ref: str
     kind: D[str] | None = None
+    # True when the entity carries future-price arrays in its attributes.
+    has_future_prices: bool = False
+    # Recorded days for this entity; set only when history was supplied.
+    history_days: D[int] | None = None
 
 
 @dataclass(frozen=True)

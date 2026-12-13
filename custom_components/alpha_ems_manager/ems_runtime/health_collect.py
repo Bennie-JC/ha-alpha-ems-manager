@@ -6,8 +6,10 @@ registry state). It makes no ``read_snapshot`` call, writes nothing to the
 device and starts no timer: the callers are the setup hook and the hourly
 quarter-boundary tick.
 
-Checks whose input is not collected here (balance, writer conflicts, solver,
-safety provisions) see no value for their key and report nothing.
+Sensors carry their observed unit and the units expected for their role (the
+signs are not fed yet). Checks whose input is not collected here (balance,
+writer conflicts, solver, safety provisions) see no value for their key and
+report nothing.
 """
 
 from __future__ import annotations
@@ -40,12 +42,14 @@ from ..ems.health.checks_inputs import (
     SENSORS_KEY,
     SensorsAvailableCheck,
     SensorSnapshot,
+    UnitsAndSignsCheck,
 )
 from ..ems.health.checks_system import (
     REGISTRY_REASON_KEY,
     UNCERTAIN_TERMS_KEY,
     TariffCatalogueCheck,
 )
+from ..normalization import power_units_for
 from .health_notices import sync_health_issues
 from .registry_notice import registry_health, registry_state
 
@@ -68,6 +72,7 @@ def build_registry() -> Registry:
     """The checks this layer can feed."""
     registry: dict[str, list] = {}
     register(registry, SensorsAvailableCheck())
+    register(registry, UnitsAndSignsCheck())
     register(registry, TariffCatalogueCheck())
     return registry
 
@@ -88,9 +93,15 @@ def _sensor_snapshots(coordinator: Any) -> tuple[SensorSnapshot, ...]:
         if not isinstance(entity_id, str) or not entity_id:
             continue
         state = coordinator.hass.states.get(entity_id)
+        unit = None if state is None else state.attributes.get("unit_of_measurement")
+        if not isinstance(unit, str):
+            unit = None
+        expected = ("%",) if conf == CONF_BATTERY_SOC_ENTITY else power_units_for(unit)
         out.append(
             SensorSnapshot(
                 role=role,
+                unit=unit,
+                expected_units=expected,
                 state=None if state is None else state.state,
                 last_updated=None if state is None else state.last_updated,
             )

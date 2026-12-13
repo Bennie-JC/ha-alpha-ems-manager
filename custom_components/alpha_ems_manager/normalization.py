@@ -176,6 +176,18 @@ def is_power_unit(unit: str | None) -> bool:
     return _power_factor(unit) is not None
 
 
+def power_units_for(unit: str | None) -> tuple[str, ...]:
+    """Return the units a power sensor may report, given the observed ``unit``.
+
+    A unit the integration accepts (any case variant) is returned as observed so
+    it passes; anything else, including a missing unit, gets the canonical
+    ``W``, ``kW`` and ``MW`` so a wrong unit such as ``kWh`` can be flagged.
+    """
+    if unit is not None and is_power_unit(unit):
+        return (unit,)
+    return tuple(str(u) for u in _POWER_TO_W)
+
+
 def is_energy_unit(unit: str | None) -> bool:
     """Return whether ``unit`` is an energy unit this integration understands."""
     return (unit or "") in _ENERGY_TO_KWH

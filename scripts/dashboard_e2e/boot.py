@@ -1,0 +1,229 @@
+"""Boot a real Home Assistant with the integration and a synthetic config entry.
+
+``python -m scripts.dashboard_e2e.boot [--ha-version X] [--workdir D]``
+
+Steps: create a venv with the pinned ``homeassistant`` (never in the repo), seed a
+temp config dir (synthetic sources and entry, working-tree integration), start
+``hass`` on a free port, create the onboarding owner, write an access token to the
+temp dir, wait until the entry is loaded (and, with ``--expect-dashboard``, until
+that dashboard is registered). One JSON status line per step; non-zero exit on
+failure. The browser part lives elsewhere.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from scripts.dashboard_e2e import RELEASE_CHECK_HA_VERSION, seed, token
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+LOAD_TIMEOUT_S = 300
+#: url_path of the managed dashboard; a test pins it to
+#: ``ems_runtime/dashboard_sync.DASHBOARD_URL_PATH`` (importing that needs HA).
+DASHBOARD_URL_PATH = "alpha-ems"
+FAILED_STATES = frozenset({"setup_error", "migration_error", "failed_unload"})
+
+
+def status(**fields) -> None:
+    print(json.dumps(fields, sort_keys=True), flush=True)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="python -m scripts.dashboard_e2e.boot",
+        description="Boot a real Home Assistant with the integration.",
+    )
+    parser.add_argument("--ha-version", default=RELEASE_CHECK_HA_VERSION)
+    parser.add_argument(
+        "--workdir",
+        type=Path,
+        default=None,
+        help="Temp dir outside the repo (default: $AGENT_DISK_TMPDIR or system temp).",
+    )
+    parser.add_argument(
+        "--python",
+        default=sys.executable,
+        help="Interpreter for the venv (HA 2026.12 needs Python >= 3.14.2).",
+    )
+    parser.add_argument("--timeout", type=int, default=LOAD_TIMEOUT_S)
+    parser.add_argument(
+        "--expect-dashboard",
+        nargs="?",
+        const=DASHBOARD_URL_PATH,
+        default=None,
+        metavar="URL_PATH",
+        help="Also wait until this dashboard url_path is registered "
+        f"(no value: the managed dashboard, {DASHBOARD_URL_PATH!r}).",
+    )
+    parser.add_argument(
+        "--keep-running",
+        action="store_true",
+        help="Leave HA running after the checks (prints its pid).",
+    )
+    return parser
+
+
+def inside_repo(path: Path) -> bool:
+    resolved = path.resolve()
+    return resolved == REPO_ROOT or REPO_ROOT in resolved.parents
+
+
+def resolve_workdir(workdir: Path | None) -> Path:
+    """A workdir outside the repo tree; raise ``ValueError`` for one inside."""
+    if workdir is None:
+        base = os.environ.get("AGENT_DISK_TMPDIR") or tempfile.gettempdir()
+        workdir = Path(tempfile.mkdtemp(prefix="dashboard-e2e-", dir=base))
+    workdir = workdir.resolve()
+    if inside_repo(workdir):
+        raise ValueError(f"--workdir {workdir} is inside the repository tree")
+    workdir.mkdir(parents=True, exist_ok=True)
+    return workdir
+
+
+def paths(workdir: Path, ha_version: str) -> dict[str, Path]:
+    return {
+        "config": workdir / "config",
+        "venv": workdir / f"venv-{ha_version}",
+        "token": token.token_path(workdir),
+    }
+
+
+def free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def ensure_venv(venv_dir: Path, python: str, ha_version: str) -> Path:
+    """Create the venv and install the pinned Home Assistant (cached per version)."""
+    exe = venv_dir / "bin" / "python"
+    marker = venv_dir / ".ha-installed"
+    if not marker.exists():
+        subprocess.run([python, "-m", "venv", str(venv_dir)], check=True)
+        subprocess.run(
+            [str(exe), "-m", "pip", "install", "-q", f"homeassistant=={ha_version}"],
+            check=True,
+        )
+        marker.write_text(ha_version)
+    return exe
+
+
+def wait_ready(base_url: str, proc: subprocess.Popen, deadline: float) -> None:
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            raise RuntimeError(f"hass exited early with code {proc.returncode}")
+        try:
+            token._request(base_url + "/api/onboarding")
+            return
+        except OSError:
+            time.sleep(1)
+    raise TimeoutError("Home Assistant did not answer in time")
+
+
+def entry_state(base_url: str, access: str) -> str | None:
+    """State of the integration's config entry; None while HA is not answering."""
+    try:
+        entries = token.api_get(base_url, access, "/api/config/config_entries/entry")
+    except OSError:  # HA may restart itself while it settles
+        return None
+    for entry in entries:
+        if entry["domain"] == seed.DOMAIN:
+            return entry["state"]
+    return "missing"
+
+
+def dashboards(config_dir: Path) -> list[str]:
+    """url_paths of the storage-mode dashboards HA has registered."""
+    store = config_dir / ".storage" / "lovelace_dashboards"
+    if not store.exists():
+        return []
+    items = json.loads(store.read_text()).get("data", {}).get("items", [])
+    return [item.get("url_path", "") for item in items]
+
+
+def run(args: argparse.Namespace) -> int:
+    try:
+        workdir = resolve_workdir(args.workdir)
+    except ValueError as err:
+        status(step="workdir", ok=False, error=str(err))
+        return 2
+    where = paths(workdir, args.ha_version)
+    status(step="paths", ok=True, workdir=str(workdir), ha_version=args.ha_version)
+    exe = ensure_venv(where["venv"], args.python, args.ha_version)
+    status(step="venv", ok=True)
+    port = free_port()
+    seed.seed_config_dir(where["config"], port)
+    status(step="seed", ok=True, port=port, integration=str(seed.INTEGRATION_SOURCE))
+    base_url = f"http://127.0.0.1:{port}"
+    log = (workdir / "hass.out").open("w")
+    proc = subprocess.Popen(
+        [str(exe), "-m", "homeassistant", "-c", str(where["config"])],
+        # cwd is the temp dir: ``python -m`` puts the cwd on sys.path, and the repo
+        # root would shadow the copied integration with the working tree itself.
+        cwd=workdir,
+        stdout=log,
+        stderr=subprocess.STDOUT,
+    )
+    deadline = time.monotonic() + args.timeout
+    try:
+        wait_ready(base_url, proc, deadline)
+        status(step="http", ok=True)
+        access = token.create_owner(base_url, "e2e-" + os.urandom(8).hex())
+        token.write_token(workdir, access)
+        status(step="token", ok=True, token_file=str(where["token"]))
+        while (state := entry_state(base_url, access)) != "loaded":
+            if (
+                state in FAILED_STATES
+                or time.monotonic() > deadline
+                or proc.poll() is not None
+            ):
+                status(
+                    step="entry",
+                    ok=False,
+                    loaded=False,
+                    state=state,
+                    log=str(workdir / "home-assistant.log"),
+                )
+                return 1
+            time.sleep(2)
+        status(step="entry", ok=True, loaded=True)
+        if args.expect_dashboard:
+            # The dashboard sync runs as a background task after the entry loads.
+            while (
+                not (found := args.expect_dashboard in dashboards(where["config"]))
+                and time.monotonic() < deadline
+                and proc.poll() is None
+            ):
+                time.sleep(2)
+            status(step="dashboard", ok=found, url_path=args.expect_dashboard)
+            if not found:
+                return 1
+        status(step="done", ok=True, loaded=True, base_url=base_url, pid=proc.pid)
+        return 0
+    except Exception as err:  # report, never hide
+        status(step="error", ok=False, error=f"{type(err).__name__}: {err}")
+        return 1
+    finally:
+        if not args.keep_running:
+            proc.terminate()
+            try:
+                proc.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        log.close()
+
+
+def main(argv: list[str] | None = None) -> int:
+    return run(build_parser().parse_args(argv))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
