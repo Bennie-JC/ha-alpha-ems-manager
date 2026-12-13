@@ -21,6 +21,7 @@ from custom_components.alpha_ems_manager.ems.health import (
     CheckResult,
 )
 from custom_components.alpha_ems_manager.ems_runtime.health_collect import (
+    _sensor_snapshots,
     summarize,
     worst_severity,
 )
@@ -167,3 +168,27 @@ async def test_the_status_sensor_has_a_translated_name_and_an_english_id(
     for state in ("ok", "warning", "problem"):
         path = f"component.{DOMAIN}.entity.sensor.system_status.state.{state}"
         assert nl[path] and en[path]
+
+
+def test_sensor_snapshots_fill_last_reported_from_the_state() -> None:
+    from types import SimpleNamespace
+
+    updated = datetime(2026, 1, 1, 2, tzinfo=UTC)
+    reported = datetime(2026, 1, 1, 12, tzinfo=UTC)
+    state = SimpleNamespace(
+        state="0",
+        attributes={"unit_of_measurement": "W"},
+        last_updated=updated,
+        last_reported=reported,
+    )
+    coordinator = SimpleNamespace(
+        entry=SimpleNamespace(data={"pv_power_entity": "sensor.pv"}, options={}),
+        hass=SimpleNamespace(states=SimpleNamespace(get=lambda _e: state)),
+    )
+    (snap,) = _sensor_snapshots(coordinator)
+    assert snap.role == "solar power"
+    assert snap.last_updated == updated
+    assert snap.last_reported == reported
+    del state.last_reported  # older HA: no attribute, no crash
+    (snap,) = _sensor_snapshots(coordinator)
+    assert snap.last_reported is None

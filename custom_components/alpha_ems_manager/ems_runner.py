@@ -17,6 +17,7 @@ from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
 import numpy as np
+from homeassistant.util import dt as dt_util
 
 from .airco_write import AircoWriteState, async_write_airco_setpoint
 from .boiler_write import BoilerWriteState, async_write_boiler_setpoint
@@ -2019,6 +2020,8 @@ class ShadowRunner:
     )
     timings: SolveTimings = field(default_factory=SolveTimings)
     last_outcome: PlannerOutcome | None = None
+    #: When the planner last ran for real (any non-idle outcome); health age source.
+    last_solved_at: datetime | None = None
     #: The last good LP plan with its inputs; idle cycles keep the previous one.
     last_plan_view: LpPlanView | None = None
     last_reason: str | None = None
@@ -2095,6 +2098,7 @@ class ShadowRunner:
         if self.suspended and not now_suspended:
             self.loop = PlannerLoop(self.loop._solve_fn, self.loop._time_limit_s)
             self.last_outcome = None
+            self.last_solved_at = None
             self.last_plan_view = None
             live = getattr(coordinator, "ems_live", None)
             if live is not None:
@@ -2163,6 +2167,8 @@ class ShadowRunner:
             self.loop.step, now, inputs
         )
         self.last_outcome = outcome
+        if outcome.status != "idle":
+            self.last_solved_at = dt_util.utcnow()
         await self._emergency.async_finish(coordinator, inputs, outcome)
         if outcome.status == STATUS_OK and outcome.plan is not None:
             self.last_plan_view = _plan_view_with_expectation(
