@@ -54,6 +54,7 @@ ems_store.py::OutageApprovalStore.async_save::async_save storage writes our own 
 ems_store.py::OutageApprovalStore.async_remove::async_remove storage method sharing the name; deletes our own outage approval flag store on entry removal
 ems_runtime/outage_failsafe.py::async_on_failsafe_trip::async_save storage writes only the shadow_forced key of our own outage flag store; no actuator effect
 ems_runtime/outage_failsafe.py::async_clear_failsafe::async_save storage clears only the shadow_forced key of our own outage flag store, from the owner re-enable path; no actuator effect
+ems_runtime/outage_shadow.py::async_save_evidence::async_save storage writes only the shadow evidence keys (days, cycle count, safety hit count) of our own outage flag store; no actuator effect
 ems_runner.py::ShadowRunner._persist_boiler_write::async_save storage hands the last written boiler setpoint to our own boiler write-state store; no actuator effect, the boiler is not called
 ems_runner.py::ShadowRunner._persist_airco_write::async_save storage hands the last written airco setpoint to our own airco write-state store; no actuator effect, the airco is not called
 ems_store.py::BoilerWriteStore.async_remove::async_remove storage method sharing the name; deletes our own boiler write-state store on entry removal

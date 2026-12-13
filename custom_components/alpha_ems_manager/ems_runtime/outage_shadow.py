@@ -49,7 +49,12 @@ from ..ems.outage.policy_schema import OutagePolicy
 from ..ems.outage.report import ShadowSummary
 from ..ems.outage.resolver import resolve_devices
 from ..ems.outage.state import OutageState, OutageStateMachine
-from ..ems.outage.validation_gate import effective_auto_control
+from ..ems.outage.validation_gate import (
+    effective_auto_control,
+    required_shadow_days,
+    shadow_day_count,
+)
+from ..ems_store import MAX_SHADOW_DAYS
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -134,6 +139,8 @@ def evaluate(coord: Any, now: datetime, shadow: OutageShadow) -> ShadowDecision:
         and approval.get("simulation_approved") is True,
         shadow_forced=isinstance(approval, Mapping)
         and approval.get("shadow_forced") is True,
+        shadow_days=shadow_day_count(approval),
+        required_days=required_shadow_days(options),
     )
     states = getattr(getattr(coord, "hass", None), "states", None)
     entity_map = options.get(OPT_ENTITY_MAP) or {}
@@ -237,9 +244,66 @@ def run_outage_shadow(coord: Any, view: Any = None) -> None:
         from homeassistant.util import dt as dt_util
 
         shadow.decision = evaluate(coord, dt_util.utcnow(), shadow)
+        hits_before = sum(shadow.summary.safety_hits.values())
         shadow.summary.observe(shadow.decision)
+        _record_evidence(
+            coord,
+            shadow.decision.at,
+            sum(shadow.summary.safety_hits.values()) - hits_before,
+        )
     except Exception:
         _LOGGER.debug("outage shadow run failed", exc_info=True)
+
+
+#: Persist at most every this many cycles unless the day or the hits changed.
+EVIDENCE_SAVE_EVERY_CYCLES = 20
+
+
+def _record_evidence(coord: Any, at: datetime, new_hits: int) -> None:
+    """Fold this cycle into the evidence kept on ``coord.outage_approval``.
+
+    Aggregates only (dates and counts). The in-memory copy updates every cycle,
+    so the gate sees the day at once; the store write is scheduled when a new day
+    or a safety hit appears, else every ``EVIDENCE_SAVE_EVERY_CYCLES`` cycles.
+    """
+    from homeassistant.util import dt as dt_util
+
+    approval = getattr(coord, "outage_approval", None)
+    if not isinstance(approval, dict):
+        return
+    day = dt_util.as_local(at).date().isoformat()
+    days = list(approval.get("shadow_days") or ())
+    new_day = day not in days
+    if new_day:
+        days = sorted({*days, day})[-MAX_SHADOW_DAYS:]
+    approval["shadow_days"] = days
+    approval["shadow_cycles_total"] = int(approval.get("shadow_cycles_total") or 0) + 1
+    approval["shadow_safety_hits"] = int(approval.get("shadow_safety_hits") or 0) + max(
+        new_hits, 0
+    )
+    pending = int(getattr(coord, "_outage_evidence_unsaved", 0)) + 1
+    coord._outage_evidence_unsaved = pending
+    store = getattr(coord, "outage_approval_store", None)
+    if store is None or not (
+        new_day or new_hits > 0 or pending >= EVIDENCE_SAVE_EVERY_CYCLES
+    ):
+        return
+    coord._outage_evidence_unsaved = 0
+    coord.hass.async_create_task(async_save_evidence(store, approval))
+
+
+async def async_save_evidence(store: Any, approval: Mapping[str, Any]) -> None:
+    """Write the shadow evidence keys only (the owner's approval is untouched)."""
+    try:
+        await store.async_save(
+            {
+                "shadow_days": list(approval.get("shadow_days") or ()),
+                "shadow_cycles_total": int(approval.get("shadow_cycles_total") or 0),
+                "shadow_safety_hits": int(approval.get("shadow_safety_hits") or 0),
+            }
+        )
+    except Exception:
+        _LOGGER.debug("outage shadow evidence not persisted", exc_info=True)
 
 
 __all__ = ["OutageShadow", "ShadowDecision", "run_outage_shadow"]

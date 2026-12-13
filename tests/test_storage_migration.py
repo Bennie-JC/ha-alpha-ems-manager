@@ -600,3 +600,21 @@ def test_tolerance_is_one_shared_constant() -> None:
     assert sm.verify_migration(learning, daily, parts) == []
     daily["days"]["2030-01-01"]["tot"]["load"] = 1.0002
     assert sm.verify_migration(learning, daily, parts) == ["kwh"]
+
+
+async def test_old_outage_approval_file_loads_as_zero_evidence() -> None:
+    from custom_components.alpha_ems_manager.const import STORAGE_VERSION_EMS
+    from custom_components.alpha_ems_manager.ems_store import OutageApprovalStore
+
+    assert STORAGE_VERSION_EMS == 1
+    store = OutageApprovalStore.__new__(OutageApprovalStore)
+    store._store = MagicMock()
+    store._store.async_load = AsyncMock(
+        return_value={"simulation_approved": True, "approved_at": "t"}
+    )
+    loaded = await store.async_load()
+    assert loaded["simulation_approved"] is True
+    assert loaded["shadow_days"] == []
+    assert loaded["shadow_cycles_total"] == 0
+    assert loaded["shadow_safety_hits"] == 0
+    store._store.async_save.assert_not_called()

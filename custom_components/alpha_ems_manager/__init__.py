@@ -294,9 +294,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     # intent can still clear a limit written before the restart.
     # The owner's outage simulation approval (loaded only; just the options
     # form saves it). It feeds the validation gate of automatic control.
-    coordinator.outage_approval = await OutageApprovalStore(
-        hass, entry.entry_id
-    ).async_load()
+    outage_approval_store = OutageApprovalStore(hass, entry.entry_id)
+    coordinator.outage_approval_store = outage_approval_store
+    coordinator.outage_approval = await outage_approval_store.async_load()
 
     ev_write_store = EvWriteStore(hass, entry.entry_id)
     coordinator.ev_write_store = ev_write_store

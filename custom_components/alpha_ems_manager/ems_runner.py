@@ -129,7 +129,11 @@ from .ems.outage import const as outage_const
 from .ems.outage.const import CONF_OUTAGE_AUTOMATIC_CONTROL
 from .ems.outage.lp_suspend import lp_suspended
 from .ems.outage.state import OutageState
-from .ems.outage.validation_gate import effective_auto_control
+from .ems.outage.validation_gate import (
+    effective_auto_control,
+    required_shadow_days,
+    shadow_day_count,
+)
 from .ems.planner.committed import (
     CommittedInputs,
     SequencedSample,
@@ -1961,6 +1965,8 @@ def lp_suspended_now(coordinator: Any) -> bool:
             and approval.get("simulation_approved") is True,
             shadow_forced=isinstance(approval, Mapping)
             and approval.get("shadow_forced") is True,
+            shadow_days=shadow_day_count(approval),
+            required_days=required_shadow_days(entry_options(coordinator)),
         )
         data = getattr(coordinator, "data", None)
         outage = data.get("outage") if isinstance(data, Mapping) else None
