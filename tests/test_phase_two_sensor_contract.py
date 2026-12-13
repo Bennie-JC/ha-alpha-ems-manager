@@ -41,9 +41,10 @@ DAY_TWO = NORMAL + timedelta(days=1)
 DAY_THREE = NORMAL + timedelta(days=2)
 
 ERROR_YESTERDAY = "sensor.alpha_ems_forecast_error_yesterday"
-ERROR_WINDOW = "sensor.alpha_ems_forecast_error_7_days"
 
-#: Every attribute either sensor is allowed to publish. A new one has to be
+#: The rolling window is no longer a sensor (#1019); the coordinator still computes
+#: it and diagnostics publishes it, so these tests read it from the coordinator.
+#: Every attribute the yesterday sensor is allowed to publish. A new one has to be
 #: added here deliberately, which is what stops a debugging field from becoming
 #: part of the public surface by accident.
 YESTERDAY_ATTRIBUTES = {
@@ -57,20 +58,7 @@ YESTERDAY_ATTRIBUTES = {
     "horizon_days",
     "comparison_basis",
 }
-WINDOW_ATTRIBUTES = {
-    "window_days",
-    "days_compared",
-    "intervals_compared",
-    "mae_kwh_per_interval",
-    "bias_kwh_per_interval",
-    "predicted_kwh",
-    "actual_kwh",
-    "comparison_basis",
-    # The replacement for the deprecated yesterday sensor carries its figures.
-    "yesterday_error_kwh",
-    "yesterday_error_percent",
-}
-#: Both sensors are deprecated since beta.60 and name their replacement here.
+#: The sensor is deprecated since beta.60 and names its replacement here.
 DEPRECATION_ATTRIBUTES = {"deprecated_use"}
 #: Attributes Home Assistant itself adds.
 CORE_ATTRIBUTES = {
@@ -82,8 +70,13 @@ CORE_ATTRIBUTES = {
 } | DEPRECATION_ATTRIBUTES
 
 
+def window_of(coordinator):
+    """The rolling error window the coordinator computes for diagnostics."""
+    return coordinator.data["forecast_error_window"]
+
+
 async def drive_two_days(coordinator) -> None:
-    """Two consecutive scored days, so both sensors carry real numbers."""
+    """Two consecutive scored days, so the figures carry real numbers."""
     base = history_before(DAY_ONE)
     seed(coordinator, base)
     await refresh_at(coordinator, local(DAY_ONE, 12, 5))
@@ -104,7 +97,7 @@ def attributes_of(hass: HomeAssistant, entity_id: str) -> dict:
 # -- the attribute surface is closed and never fabricated --------------------
 
 
-async def test_neither_sensor_publishes_an_undeclared_attribute(
+async def test_the_sensor_publishes_no_undeclared_attribute(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     """Whether or not anything has been scored."""
@@ -115,7 +108,6 @@ async def test_neither_sensor_publishes_an_undeclared_attribute(
     assert set(attributes_of(hass, ERROR_YESTERDAY)) - CORE_ATTRIBUTES <= (
         YESTERDAY_ATTRIBUTES
     )
-    assert set(attributes_of(hass, ERROR_WINDOW)) - CORE_ATTRIBUTES <= WINDOW_ATTRIBUTES
 
     await drive_two_days(coordinator)
 
@@ -123,7 +115,6 @@ async def test_neither_sensor_publishes_an_undeclared_attribute(
         set(attributes_of(hass, ERROR_YESTERDAY)) - CORE_ATTRIBUTES
         == YESTERDAY_ATTRIBUTES
     )
-    assert set(attributes_of(hass, ERROR_WINDOW)) - CORE_ATTRIBUTES == WINDOW_ATTRIBUTES
 
 
 async def test_an_unscored_installation_publishes_no_number_anywhere(
@@ -150,19 +141,17 @@ async def test_an_unscored_installation_publishes_no_number_anywhere(
     }
     assert numeric == {}
 
-    window = attributes_of(hass, ERROR_WINDOW)
-    assert hass.states.get(ERROR_WINDOW).state == "unknown"
-    assert window["days_compared"] == 0
-    assert window["intervals_compared"] == 0
-    assert window["predicted_kwh"] is None
-    assert window["actual_kwh"] is None
-    assert window["mae_kwh_per_interval"] is None
-    assert window["bias_kwh_per_interval"] is None
-    # The one number that is always true: the window is seven days wide.
-    assert window["window_days"] == 7
+    window = window_of(coordinator)
+    assert window.wape_percent is None
+    assert window.days_compared == 0
+    assert window.intervals_compared == 0
+    assert window.predicted_kwh is None
+    assert window.actual_kwh is None
+    assert window.mae_kwh is None
+    assert window.bias_kwh is None
 
 
-async def test_the_two_sensors_never_contradict_each_other(
+async def test_yesterday_and_the_window_never_contradict_each_other(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     """A day counted by one must be counted by the other."""
@@ -170,17 +159,15 @@ async def test_the_two_sensors_never_contradict_each_other(
     await drive_two_days(coordinator)
 
     yesterday = attributes_of(hass, ERROR_YESTERDAY)
-    window = attributes_of(hass, ERROR_WINDOW)
+    window = window_of(coordinator)
 
-    assert window["days_compared"] == 2
-    assert window["intervals_compared"] == 192
+    assert window.days_compared == 2
+    assert window.intervals_compared == 192
     # Yesterday is one of the days in the window, so its compared count cannot
     # exceed the window's, and its energies are a subset of the window's.
-    assert yesterday["intervals_compared"] <= window["intervals_compared"]
-    assert yesterday["predicted_kwh"] <= window["predicted_kwh"]
-    assert yesterday["actual_kwh"] <= window["actual_kwh"]
-    # Both sensors describe the same quantity, in the same words.
-    assert yesterday["comparison_basis"] == window["comparison_basis"]
+    assert yesterday["intervals_compared"] <= window.intervals_compared
+    assert yesterday["predicted_kwh"] <= window.predicted_kwh
+    assert yesterday["actual_kwh"] <= window.actual_kwh
 
 
 # -- diagnostics tells the same story ---------------------------------------
@@ -211,16 +198,14 @@ async def test_diagnostics_reports_the_published_sensor_values(
     assert published["forecast_error_yesterday"]["signed_error_kwh"] == float(
         hass.states.get(ERROR_YESTERDAY).state
     )
-    assert published["forecast_error_window"]["wape_percent"] == float(
-        hass.states.get(ERROR_WINDOW).state
+    window = window_of(coordinator)
+    assert published["forecast_error_window"]["wape_percent"] == round(
+        window.wape_percent, 1
     )
-    assert (
-        published["forecast_error_window"]["days_compared"]
-        == attributes_of(hass, ERROR_WINDOW)["days_compared"]
-    )
+    assert published["forecast_error_window"]["days_compared"] == window.days_compared
     assert (
         published["forecast_error_window"]["intervals_compared"]
-        == attributes_of(hass, ERROR_WINDOW)["intervals_compared"]
+        == window.intervals_compared
     )
     # And the ungated statistic is present beside it, for the same window.
     rolling = payload["forecast_history"]["quality"]["rolling"]["7_days"]
@@ -246,7 +231,7 @@ async def test_diagnostics_explains_a_gated_window_rather_than_contradicting_it(
     assert quality["rolling"]["7_days"]["wape_percent"] == 25.0
     assert quality["published"]["forecast_error_window"]["wape_percent"] is None
     assert quality["published"]["forecast_error_window"]["intervals_compared"] == 96
-    assert hass.states.get(ERROR_WINDOW).state == "unknown"
+    assert window_of(coordinator).wape_percent is None
     assert "withholds its rate" in quality["published"]["gate"]
 
 
@@ -335,7 +320,7 @@ async def test_the_whole_payload_is_still_json_serialisable(
 # -- restart persistence -----------------------------------------------------
 
 
-async def test_both_sensors_come_back_with_the_same_values_after_a_restart(
+async def test_the_figures_come_back_with_the_same_values_after_a_restart(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     """The evidence is on disk, so the published figures are reproducible.
@@ -347,8 +332,7 @@ async def test_both_sensors_come_back_with_the_same_values_after_a_restart(
     coordinator = setup_integration.runtime_data
     await drive_two_days(coordinator)
     before_yesterday = hass.states.get(ERROR_YESTERDAY).state
-    before_window = hass.states.get(ERROR_WINDOW).state
-    before_attributes = attributes_of(hass, ERROR_WINDOW)
+    before_window = window_of(coordinator)
     history = dict(coordinator.store.days)
     await coordinator.async_shutdown_store()
 
@@ -360,10 +344,15 @@ async def test_both_sensors_come_back_with_the_same_values_after_a_restart(
     await refresh_at(restarted, local(DAY_THREE, 0, 20))
 
     assert hass.states.get(ERROR_YESTERDAY).state == before_yesterday
-    assert hass.states.get(ERROR_WINDOW).state == before_window
-    after = attributes_of(hass, ERROR_WINDOW)
-    for key in ("days_compared", "intervals_compared", "predicted_kwh", "actual_kwh"):
-        assert after[key] == before_attributes[key], key
+    after = window_of(restarted)
+    for key in (
+        "wape_percent",
+        "days_compared",
+        "intervals_compared",
+        "predicted_kwh",
+        "actual_kwh",
+    ):
+        assert getattr(after, key) == getattr(before_window, key), key
     # No day was matched a second time to produce them.
     assert restarted.last_record.finalized == ()
     assert restarted.last_record.restated == ()
@@ -388,5 +377,4 @@ async def test_a_refresh_failure_leaves_no_stale_forecast_error_behind(
     ):
         await refresh_at(coordinator, local(DAY_THREE, 0, 20))
 
-    for entity_id in (ERROR_YESTERDAY, ERROR_WINDOW):
-        assert hass.states.get(entity_id).state == "unavailable"
+    assert hass.states.get(ERROR_YESTERDAY).state == "unavailable"

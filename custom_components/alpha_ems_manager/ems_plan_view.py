@@ -23,10 +23,8 @@ from .ems.energy.expectation import EnergyExpectation, build_expectation
 
 #: ``plan_source`` attribute values: which planner the entity describes.
 PLAN_SOURCE_LP: Final = "lp"
-PLAN_SOURCE_DP: Final = "dp"
 #: ``basis`` attribute values for the plan-derived sensors.
 PLAN_BASIS_LP: Final = "lp_plan"
-PLAN_BASIS_DP: Final = "dp_plan"
 
 _QUARTER: Final = timedelta(minutes=15)
 

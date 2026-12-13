@@ -164,17 +164,16 @@ views:
       - type: entities
         title: Load learning
         entities:
-          - sensor.alpha_ems_learning_confidence
           - sensor.alpha_ems_expected_house_load_today
           - sensor.alpha_ems_expected_house_load_tomorrow
-          - sensor.alpha_ems_forecast_error_7_days
+          - sensor.alpha_ems_forecast_reliability
       - type: custom:apexcharts-card
         header:
           show: true
-          title: Forecast error, 7 days
+          title: Forecast reliability
         graph_span: 14d
         series:
-          - entity: sensor.alpha_ems_forecast_error_7_days
+          - entity: sensor.alpha_ems_forecast_reliability
             type: line
             stroke_width: 4
             group_by:

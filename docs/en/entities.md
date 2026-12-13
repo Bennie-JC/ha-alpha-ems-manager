@@ -2,9 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **52 sensors, one binary sensor, one select and one switch** — 55 in total, plus up to three optional expectation sensors.
+**In one sentence:** Alpha EMS creates **50 sensors, one binary sensor, one select and one switch** — 53 in total, plus up to three optional expectation sensors.
 
-<!-- entity-count: 55 -->
+<!-- entity-count: 53 -->
 
 ## Why this matters
 
@@ -39,10 +39,8 @@ itself is not loaded.
 |---|---|---|
 | [Expected House Load Today](#expected-house-load-today) | kWh | forecast |
 | [Expected House Load Tomorrow](#expected-house-load-tomorrow) | kWh | forecast |
-| [Learning Confidence](#learning-confidence) | % | measured |
 | [Learning Days](#learning-days) | — | measured |
 | [Forecast Error Yesterday](#forecast-error-yesterday) | kWh | measured |
-| [Forecast Error 7 Days](#forecast-error-7-days) | % | measured |
 | [Campaign Starts Today](#campaign-starts-today) | — | execution |
 | [Battery Owner](#battery-owner) | — | execution |
 | [EV Charge Plan](#ev-sensors) | timestamp | plan |
@@ -110,25 +108,11 @@ The same, for tomorrow.
 (whether weekdays and weekends are still pooled for lack of data), `windows_used_days`,
 `intervals_tomorrow`, `confidence_percent`.
 
-### Learning Confidence
-
-`sensor.alpha_ems_learning_confidence` — **%**
-
-How mature and trustworthy the learning model is, 0 to 100.
-
-It is *maturity* (how many days) multiplied by *quality* (how complete and stable).
-Because it is a product, ninety days of gappy data can never score highly.
-
-**Attributes:** `learned_days`, `maturity`, `coverage`, `recency`, `stability`,
-`balance`, `quality`, `measured_coverage`.
-
-**What is normal?** After 30 days maturity is around 63 % — it rises slowly by design.
-
 ### Learning Days
 
 `sensor.alpha_ems_learning_days` — count
 
-⚠️ **Deprecated.** Use [Learning Confidence](#learning-confidence) instead. The sensor stays for now and carries a `deprecated_use` attribute. See the [migration table](#migration-and-replacement-table).
+⚠️ **Deprecated.** Use `sensor.alpha_ems_load_forecast_error_trend` instead. The sensor stays for now and carries a `deprecated_use` attribute. See the [migration table](#migration-and-replacement-table).
 
 Calendar days with enough usable data. A day counts at 80 % coverage or better, and only
 when complete; today therefore never counts.
@@ -141,7 +125,7 @@ when complete; today therefore never counts.
 
 `sensor.alpha_ems_forecast_error_yesterday` — **kWh**
 
-⚠️ **Deprecated.** Use [Forecast Error 7 Days](#forecast-error-7-days) instead. The sensor stays for now and carries a `deprecated_use` attribute. See the [migration table](#migration-and-replacement-table).
+⚠️ **Deprecated.** Use `sensor.alpha_ems_forecast_reliability` instead. The sensor stays for now and carries a `deprecated_use` attribute. See the [migration table](#migration-and-replacement-table).
 
 The difference between forecast and measurement. **Positive means the forecast was higher
 than reality.**
@@ -153,19 +137,6 @@ than reality.**
 **When `unknown`?** When the day could not be compared. Zero is the value of a perfect
 forecast, not of a missing one.
 
-### Forecast Error 7 Days
-
-`sensor.alpha_ems_forecast_error_7_days` — **%**
-
-The rolling error over seven days: summed absolute error divided by summed actual
-consumption. "8 %" means the model was off by eight per cent of the energy it predicted.
-
-**This is deliberately not an accuracy score.** There is no `100 − error` anywhere,
-because that number goes negative on a bad week and invites comparison with unrelated
-systems.
-
-**Attributes:** `window_days` (7), `days_compared`, `intervals_compared`,
-`mae_kwh_per_interval`, `bias_kwh_per_interval`, `predicted_kwh`, `actual_kwh`.
 
 ---
 
@@ -643,14 +614,16 @@ These nine sensors exist only when the emergency reserve is switched on in the o
 
 ## Migration and replacement table
 
-**Nothing is removed yet.** Every entity on this page still exists. Deprecated entities
+**Only the entities marked *retired* are gone.** Every other entity on this page still exists. Deprecated entities
 get a repair notice and a `deprecated_use` attribute, and are removed in a later release.
 
 | Old entity | New place | History behaviour |
 |---|---|---|
-| `sensor.alpha_ems_learning_days` | `sensor.alpha_ems_learning_confidence` (attribute `learned_days`) | Same `unique_id`: history is kept until removal |
-| `sensor.alpha_ems_forecast_error_yesterday` | `sensor.alpha_ems_forecast_error_7_days` | Same `unique_id`: history is kept until removal |
+| `sensor.alpha_ems_learning_days` | `sensor.alpha_ems_load_forecast_error_trend` | Same `unique_id`: history is kept until removal |
+| `sensor.alpha_ems_forecast_error_yesterday` | `sensor.alpha_ems_forecast_reliability` | Same `unique_id`: history is kept until removal |
 | `sensor.alpha_ems_throughput_today` (ng_throughput_today) | `sensor.alpha_ems_battery_throughput` (not an energy sensor) | Same `unique_id`: history is kept until removal. The old sensor must not be used as an energy source |
+| `sensor.alpha_ems_learning_confidence` (retired) | `sensor.alpha_ems_load_forecast_error_trend` | **Removed.** The entity is no longer created. Its registry entry and history stay; a repair notice names the replacement while the entry exists |
+| `sensor.alpha_ems_forecast_error_7_days` (retired) | `sensor.alpha_ems_forecast_reliability` | **Removed.** The entity is no longer created. Its registry entry and history stay; a repair notice names the replacement while the entry exists |
 | Frank Quarter Prices price sensors | `sensor.alpha_ems_import_price` / `sensor.alpha_ems_export_price` | See [Migrating from Frank Quarter Prices](migration-frank-quarter-prices.md) |
 
 - An entity that keeps its `unique_id` keeps its history.

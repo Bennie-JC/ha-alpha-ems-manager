@@ -468,7 +468,6 @@ from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
 from .ems_insight_inputs import capture_day_prices
 from .ems_ledger_store import LedgerStore
 from .ems_plan_view import (
-    PLAN_SOURCE_DP,
     PLAN_SOURCE_LP,
     LpPlanView,
     iso_utc,
@@ -1667,7 +1666,6 @@ def plan_projection(
     payload: dict[str, Any] = dict.fromkeys(_PROJECTION_FIELDS)
     payload["projection_basis"] = PROJECTION_BASIS
     payload["projection_unavailable_reason"] = None
-    payload["plan_source"] = PLAN_SOURCE_DP
     if not intervals:
         payload["projection_unavailable_reason"] = PROJECTION_UNAVAILABLE_NO_PLAN
         return payload

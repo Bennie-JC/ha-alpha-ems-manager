@@ -31,10 +31,8 @@ EXPECTATION_OPTIONAL_ENTITIES = frozenset(
 ALL_ENTITY_IDS = (
     "sensor.alpha_ems_expected_house_load_today",
     "sensor.alpha_ems_expected_house_load_tomorrow",
-    "sensor.alpha_ems_learning_confidence",
     "sensor.alpha_ems_learning_days",
     "sensor.alpha_ems_forecast_error_yesterday",
-    "sensor.alpha_ems_forecast_error_7_days",
     "sensor.alpha_ems_battery_owner",
     "sensor.alpha_ems_campaign_starts_today",  # #780
     "sensor.alpha_ems_ev_charge_plan",  # #1007

@@ -76,7 +76,6 @@ DAY_ONE = NORMAL
 DAY_TWO = NORMAL + timedelta(days=1)
 
 ERROR_YESTERDAY = "sensor.alpha_ems_forecast_error_yesterday"
-ERROR_WINDOW = "sensor.alpha_ems_forecast_error_7_days"
 
 
 def with_flexible_load(coordinator, hass: HomeAssistant) -> None:
@@ -633,10 +632,6 @@ async def test_the_window_never_publishes_energy_it_did_not_measure(
     assert window.predicted_kwh == 12.0
     assert window.actual_kwh == 9.6
 
-    attributes = state_of(hass, ERROR_WINDOW).attributes
-    assert attributes["predicted_kwh"] == 12.0
-    assert attributes["actual_kwh"] == 9.6
-
 
 async def test_an_empty_window_publishes_no_energy_at_all(
     hass: HomeAssistant, setup_integration: MockConfigEntry
@@ -650,11 +645,6 @@ async def test_an_empty_window_publishes_no_energy_at_all(
     assert window.days_compared == 0
     assert window.predicted_kwh is None
     assert window.actual_kwh is None
-
-    attributes = state_of(hass, ERROR_WINDOW).attributes
-    assert attributes["predicted_kwh"] is None
-    assert attributes["actual_kwh"] is None
-    assert state_of(hass, ERROR_WINDOW).state == "unknown"
 
 
 def test_the_deep_statistics_report_no_energy_for_an_empty_window() -> None:

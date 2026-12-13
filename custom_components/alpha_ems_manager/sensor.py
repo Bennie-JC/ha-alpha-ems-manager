@@ -120,7 +120,6 @@ from .const import (
     EXECUTION_STATE_ARMED,
     EXECUTION_STATE_PREPARED,
     EXECUTION_STATE_RUNNING,
-    FORECAST_ERROR_WINDOW_DAYS,
     LEDGER_BASIS_UNCLASSIFIED,
     LP_NO_LOAD_SHIFTING_REASON,
     MAX_UPCOMING_CAMPAIGNS_PUBLISHED,
@@ -167,13 +166,11 @@ from .const import (
     SENSOR_EXPECTED_PV,
     SENSOR_EXPECTED_REMAINING_LOAD,
     SENSOR_EXPORT_PRICE,
-    SENSOR_FORECAST_ERROR_WINDOW,
     SENSOR_FORECAST_ERROR_YESTERDAY,
     SENSOR_FORECAST_RELIABILITY,
     SENSOR_GRID_POWER,
     SENSOR_HOUSE_LOAD_POWER,
     SENSOR_IMPORT_PRICE,
-    SENSOR_LEARNING_CONFIDENCE,
     SENSOR_LEARNING_DAYS,
     SENSOR_LP_PLAN_SERIES,
     SENSOR_MINIMUM_SOC_FORECAST,
@@ -221,9 +218,7 @@ from .ems.outage.publisher import outage_detection_configured
 from .ems.outage.report import build_report, build_status
 from .ems_bridge import MAX_STEPS, MAX_STEPS_EXTENDED, STEP_H, entry_options
 from .ems_plan_view import (
-    PLAN_BASIS_DP,
     PLAN_BASIS_LP,
-    PLAN_SOURCE_DP,
     PLAN_SOURCE_LP,
     LpPlanView,
     iso_utc,
@@ -602,22 +597,6 @@ def _tomorrow_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     }
 
 
-def _confidence_value(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Return the learning confidence percentage."""
-    confidence = coordinator.confidence
-    return None if confidence is None else round(confidence.percent, 1)
-
-
-def _confidence_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-    """Return the component breakdown behind the confidence score."""
-    confidence = coordinator.confidence
-    if confidence is None:
-        return {}
-    breakdown = confidence.as_dict()
-    breakdown.pop("percent", None)
-    return breakdown
-
-
 def _days_value(coordinator: AlphaEmsCoordinator) -> int | None:
     """Return the number of calendar days that count as learned."""
     confidence = coordinator.confidence
@@ -708,48 +687,6 @@ def _with_deprecated_use(
         }
 
     return _attributes
-
-
-def _forecast_error_window_value(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Return the rolling weighted absolute percentage error.
-
-    ``sum(abs(predicted - actual)) / sum(actual)`` over the window, as a
-    percentage. Deliberately not an accuracy figure: ``100 - error`` is
-    unbounded below and would read as a score rather than a measurement.
-    """
-    window = (coordinator.data or {}).get("forecast_error_window")
-    if window is None:
-        return None
-    return None if window.wape_percent is None else round(window.wape_percent, 1)
-
-
-def _forecast_error_window_attributes(
-    coordinator: AlphaEmsCoordinator,
-) -> dict[str, Any]:
-    """Return the derivation behind the rolling error figure."""
-    window = (coordinator.data or {}).get("forecast_error_window")
-    facts = (coordinator.data or {}).get("forecast_yesterday_error") or {}
-    # Yesterday's figures, equal to the deprecated forecast_error_yesterday
-    # sensor's state and its error_percent attribute.
-    yesterday = {
-        "yesterday_error_kwh": facts.get("signed_error_kwh"),
-        "yesterday_error_percent": facts.get("error_percent"),
-    }
-    if window is None:
-        return {"window_days": FORECAST_ERROR_WINDOW_DAYS, **yesterday}
-    return {
-        "window_days": FORECAST_ERROR_WINDOW_DAYS,
-        **yesterday,
-        "days_compared": window.days_compared,
-        "intervals_compared": window.intervals_compared,
-        "mae_kwh_per_interval": _round(window.mae_kwh, 5),
-        # Signed, so a persistent over- or under-prediction stays visible
-        # instead of being averaged away by the absolute figure above.
-        "bias_kwh_per_interval": _round(window.bias_kwh, 5),
-        "predicted_kwh": _round(window.predicted_kwh, 3),
-        "actual_kwh": _round(window.actual_kwh, 3),
-        "comparison_basis": _COMPARISON_BASIS,
-    }
 
 
 # -- Phase 3: the battery decision -------------------------------------------
@@ -1106,11 +1043,14 @@ _LP_INTENT_ACTION = {
 }
 
 
-def _plan_meta(coordinator: AlphaEmsCoordinator) -> dict[str, str]:
-    """Return ``plan_source`` and ``basis``: ``lp`` exactly when the LP view exists."""
+def _plan_meta(coordinator: AlphaEmsCoordinator) -> dict[str, str | None]:
+    """Return ``plan_source`` and ``basis``: ``lp`` exactly when the LP view exists.
+
+    Without an LP view there is no plan to name, so both are ``None``.
+    """
     if coordinator.lp_plan_view() is not None:
         return {"plan_source": PLAN_SOURCE_LP, "basis": PLAN_BASIS_LP}
-    return {"plan_source": PLAN_SOURCE_DP, "basis": PLAN_BASIS_DP}
+    return {"plan_source": None, "basis": None}
 
 
 def _lp_next_target(
@@ -2090,7 +2030,7 @@ def _economic_value_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
     lp_ledger = coordinator.lp_plan_view() is not None
     attributes: dict[str, Any] = {
         "basis": ACCOUNTING_BASIS_LP if lp_ledger else _ECONOMIC_VALUE_BASIS,
-        "plan_source": PLAN_SOURCE_LP if lp_ledger else PLAN_SOURCE_DP,
+        "plan_source": PLAN_SOURCE_LP if lp_ledger else None,
     }
     if not payload.get("available") and not lp_ledger:
         attributes["unavailable_reason"] = payload.get("unavailable_reason")
@@ -2252,15 +2192,6 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         unrecorded=True,
     ),
     AlphaEmsSensorDescription(
-        key=SENSOR_LEARNING_CONFIDENCE,
-        name="Learning Confidence",
-        icon="mdi:gauge",
-        native_unit_of_measurement=PERCENTAGE,
-        state_class=SensorStateClass.MEASUREMENT,
-        value_fn=_confidence_value,
-        attributes_fn=_confidence_attributes,
-    ),
-    AlphaEmsSensorDescription(
         key=SENSOR_LEARNING_DAYS,
         name="Learning Days",
         icon="mdi:calendar-check",
@@ -2280,15 +2211,6 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         attributes_fn=_with_deprecated_use(
             SENSOR_FORECAST_ERROR_YESTERDAY, _forecast_error_yesterday_attributes
         ),
-    ),
-    AlphaEmsSensorDescription(
-        key=SENSOR_FORECAST_ERROR_WINDOW,
-        name="Forecast Error 7 Days",
-        icon="mdi:chart-timeline-variant",
-        native_unit_of_measurement=PERCENTAGE,
-        state_class=SensorStateClass.MEASUREMENT,
-        value_fn=_forecast_error_window_value,
-        attributes_fn=_forecast_error_window_attributes,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_BATTERY_OWNER,
