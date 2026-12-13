@@ -148,12 +148,9 @@ async def test_cfg_006_the_execution_default_comes_from_its_constant(
     assert marker.default() is DEFAULT_CONTROL_EXECUTION_ENABLED
 
 
-def test_the_shipped_defaults_are_unchanged_by_exposing_the_field() -> None:
-    """Withdrawing a field changed no behaviour; adding one must not either.
-
-    An install that never opens the Economy page must plan exactly as it did.
-    """
-    assert DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH == 0.0
+def test_the_shipped_defaults_are_a_throughput_floor_and_control_off() -> None:
+    """The throughput cost defaults to a small non-zero floor; control stays off."""
+    assert DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH == 0.005
     assert DEFAULT_CONTROL_EXECUTION_ENABLED is False
 
 

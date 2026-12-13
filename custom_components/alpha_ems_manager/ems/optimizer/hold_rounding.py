@@ -70,7 +70,7 @@ def _round_step(s: StepPlan) -> StepPlan:
 
 
 def _grid_charge(s: StepPlan) -> float:
-    return max(0.0, s.charge_ac_kwh - s.pv_used_kwh)
+    return s.grid_charge_kwh
 
 
 def _campaign_pays(problem: Problem, first: int, last: int) -> bool:
