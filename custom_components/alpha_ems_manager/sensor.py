@@ -227,7 +227,7 @@ from .ems_runtime.deprecation_notices import deprecated_use
 from .plan import BatteryPlan
 from .realized import _basis_map
 from .reserve import RESERVE_BASIS, shortfall
-from .sensor_provider import household_load_today
+from .sensor_provider import household_load_today, unavailable_reason
 from .storage import interval_start_utc
 
 _LOGGER = logging.getLogger(__name__)
@@ -1332,15 +1332,31 @@ def _export_price_value(coordinator: AlphaEmsCoordinator) -> float | None:
     return _price_value(coordinator, _EXPORT_COL)
 
 
+def _with_reason(
+    coordinator: AlphaEmsCoordinator, key: str, attrs: dict[str, Any], column: int
+) -> dict[str, Any]:
+    """Add ``unavailable_reason`` (code) and its text while the state is unknown.
+
+    Flat strings, like the Economic Value sensor's reason: no mapping attribute.
+    """
+    reason = None
+    if _price_value(coordinator, column) is None:
+        reason = unavailable_reason(coordinator, key)
+    attrs["unavailable_reason"] = reason["code"] if reason else None
+    attrs["unavailable_reason_text"] = reason["text"] if reason else None
+    return attrs
+
+
 def _import_price_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     attrs = _price_attributes(coordinator, _IMPORT_COL)
     rows = _price_rows(coordinator)
     attrs["market_eur_kwh"] = _round_price(rows[0][1]) if rows else None
-    return attrs
+    return _with_reason(coordinator, SENSOR_IMPORT_PRICE, attrs, _IMPORT_COL)
 
 
 def _export_price_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-    return _price_attributes(coordinator, _EXPORT_COL)
+    attrs = _price_attributes(coordinator, _EXPORT_COL)
+    return _with_reason(coordinator, SENSOR_EXPORT_PRICE, attrs, _EXPORT_COL)
 
 
 def _kw(watts: float | None) -> float | None:
