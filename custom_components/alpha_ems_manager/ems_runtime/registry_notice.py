@@ -20,7 +20,6 @@ from homeassistant.util import dt as dt_util
 
 from ..const import DOMAIN
 from ..ems.tariffs.calculator import FRACTION_UNIT, markup_fraction
-from ..ems.tariffs.model import TariffRules
 from ..ems.tariffs.registry import (
     Profile,
     Registry,
@@ -29,6 +28,7 @@ from ..ems.tariffs.registry import (
     load_effective,
     profile_at,
 )
+from ..ems.tariffs.rules import DUTCH_RULES
 from ..ems.tariffs.terms import (
     Resolution,
     UserTerms,
@@ -198,7 +198,7 @@ def profile_terms_excl_vat(profile: Profile) -> ProfileTerms:
     its value is ``None``: an unknown price is never 0 (reason
     ``missing_component:<kind>``).
     """
-    vat = TariffRules(energy_tax=0.0).vat
+    vat = float(DUTCH_RULES.vat.value or 0.0)
     margin = compensation = fee = fixed = 0.0
     for comp in profile.components:
         if not comp.confirmed:

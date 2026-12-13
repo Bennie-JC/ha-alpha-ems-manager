@@ -81,7 +81,9 @@ def _inputs(*, soc_kwh: float = 5.0, min_soc: float = 0.0, max_charge_kw: float 
         prices_start=T0,
         load_forecast=_fc(0.2),
         pv_forecast=_fc(0.1),
-        tariff=TariffRules(energy_tax=0.1),
+        tariff=TariffRules(
+            energy_tax=0.1, purchase_margin=0.015, export_adjustment=0.0182
+        ),
     )
     result = b.build_problem_inputs(snap)
     assert result.inputs is not None

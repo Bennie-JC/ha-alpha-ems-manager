@@ -169,11 +169,18 @@ def _expected(market, starts, opts, tz=AMS):
         rules = (
             TariffRules(
                 energy_tax=tax,
+                purchase_margin=0.015,
+                export_adjustment=0.0182,
                 netting=False,
                 export_tax_refund=opts.export_tax_refund_eur_kwh,
             )
             if local >= opts.rules_from
-            else TariffRules(energy_tax=tax, netting=True)
+            else TariffRules(
+                energy_tax=tax,
+                purchase_margin=0.015,
+                export_adjustment=0.0182,
+                netting=True,
+            )
         )
         i, e = quarter_prices([m], rules)
         imp += i
@@ -184,8 +191,24 @@ def _expected(market, starts, opts, tz=AMS):
 def test_tax_table_switches_at_local_midnight():
     s = _starts(datetime(2026, 12, 31, 23, 45, tzinfo=AMS), 2)
     imp, _ = prices_for_quarters([0.1, 0.1], s, _tab(), AMS)
-    a, _ = quarter_prices([0.1], TariffRules(energy_tax=0.0916, netting=False))
-    b, _ = quarter_prices([0.1], TariffRules(energy_tax=0.0880, netting=False))
+    a, _ = quarter_prices(
+        [0.1],
+        TariffRules(
+            energy_tax=0.0916,
+            purchase_margin=0.015,
+            export_adjustment=0.0182,
+            netting=False,
+        ),
+    )
+    b, _ = quarter_prices(
+        [0.1],
+        TariffRules(
+            energy_tax=0.0880,
+            purchase_margin=0.015,
+            export_adjustment=0.0182,
+            netting=False,
+        ),
+    )
     assert imp[0] == pytest.approx(a[0])
     assert imp[1] == pytest.approx(b[0])
     assert imp[0] != imp[1]
@@ -213,7 +236,15 @@ def test_tax_table_uses_local_date_not_utc():
 def test_tax_before_first_row_uses_flat_value():
     s = _starts(datetime(2025, 12, 31, 12, 0, tzinfo=AMS), 1)
     imp, _ = prices_for_quarters([0.1], s, _tab(rules_from=date(2025, 1, 1)), AMS)
-    want, _ = quarter_prices([0.1], TariffRules(energy_tax=0.05, netting=False))
+    want, _ = quarter_prices(
+        [0.1],
+        TariffRules(
+            energy_tax=0.05,
+            purchase_margin=0.015,
+            export_adjustment=0.0182,
+            netting=False,
+        ),
+    )
     assert imp == want
 
 
@@ -393,8 +424,18 @@ def test_automatic_switch_at_local_midnight_over_netting_end():
     mkt = [0.10] * 8
     starts = _starts(datetime(2026, 12, 31, 23, 0, tzinfo=AMS), 8)
     imp, exp = prices_for_quarters(mkt, starts, o, AMS)
-    old = TariffRules(energy_tax=energy_tax_at(date(2026, 12, 31))[0], netting=True)
-    new = TariffRules(energy_tax=energy_tax_at(date(2027, 1, 1))[0], netting=False)
+    old = TariffRules(
+        energy_tax=energy_tax_at(date(2026, 12, 31))[0],
+        purchase_margin=0.015,
+        export_adjustment=0.0182,
+        netting=True,
+    )
+    new = TariffRules(
+        energy_tax=energy_tax_at(date(2027, 1, 1))[0],
+        purchase_margin=0.015,
+        export_adjustment=0.0182,
+        netting=False,
+    )
     want_i, want_e = quarter_prices(mkt[:4], old)
     new_i, new_e = quarter_prices(mkt[4:], new)
     assert imp == pytest.approx(want_i + new_i)
@@ -543,7 +584,12 @@ def test_priced_intervals_checked_mixed_and_holes():
 
 def test_frank_capture_all_in_price_needs_the_energy_tax():
     # Frank capture: market 0.185, total 0.35285 incl. VAT and energy tax.
-    rules = {"vat": 0.21, "purchase_margin": 0.015, "netting": False}
+    rules = {
+        "vat": 0.21,
+        "purchase_margin": 0.015,
+        "export_adjustment": 0.0182,
+        "netting": False,
+    }
     taxed, _ = quarter_prices([0.185], TariffRules(energy_tax=0.0916, **rules))
     untaxed, _ = quarter_prices([0.185], TariffRules(energy_tax=0.0, **rules))
     assert taxed[0] == pytest.approx(0.35285, abs=1e-4)
@@ -562,7 +608,15 @@ def test_netting_ends_at_legal_date_before_late_rules_from():
     imp, exp = prices_for_quarters([0.10, 0.10], s, _late_opts(), AMS)
     assert exp[0] == imp[0]
     assert exp[1] != imp[1]
-    plain = quarter_prices([0.10], TariffRules(energy_tax=0.10, netting=False))
+    plain = quarter_prices(
+        [0.10],
+        TariffRules(
+            energy_tax=0.10,
+            purchase_margin=0.015,
+            export_adjustment=0.0182,
+            netting=False,
+        ),
+    )
     assert (imp[1], exp[1]) == (plain[0][0], plain[1][0])
     assert imp[1] == imp[0]
 
@@ -575,7 +629,15 @@ def test_late_rules_from_keeps_no_refund_before_it():
     )
     s = _starts(datetime(2027, 6, 1, tzinfo=AMS), 1)
     _, exp = prices_for_quarters([0.10], s, opts, AMS)
-    plain = quarter_prices([0.10], TariffRules(energy_tax=0.10, netting=False))
+    plain = quarter_prices(
+        [0.10],
+        TariffRules(
+            energy_tax=0.10,
+            purchase_margin=0.015,
+            export_adjustment=0.0182,
+            netting=False,
+        ),
+    )
     assert exp[0] == pytest.approx(plain[1][0])
 
 
@@ -584,8 +646,24 @@ def test_rules_from_on_or_before_end_unchanged(rules_from):
     opts = TariffOptions(rules_from=rules_from, energy_tax_eur_kwh=0.10)
     s = _starts(datetime(2026, 12, 31, 23, 0, tzinfo=AMS), 8)
     imp, exp = prices_for_quarters([0.10] * 8, s, opts, AMS)
-    post = quarter_prices([0.10], TariffRules(energy_tax=0.10, netting=False))
-    nets = quarter_prices([0.10], TariffRules(energy_tax=0.10, netting=True))
+    post = quarter_prices(
+        [0.10],
+        TariffRules(
+            energy_tax=0.10,
+            purchase_margin=0.015,
+            export_adjustment=0.0182,
+            netting=False,
+        ),
+    )
+    nets = quarter_prices(
+        [0.10],
+        TariffRules(
+            energy_tax=0.10,
+            purchase_margin=0.015,
+            export_adjustment=0.0182,
+            netting=True,
+        ),
+    )
     for k in range(8):
         is_post = k >= 4 or rules_from < D
         want = post if is_post else nets
