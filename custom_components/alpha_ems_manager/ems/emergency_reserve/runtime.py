@@ -41,6 +41,7 @@ from ...const import (
     DEFAULT_EMERGENCY_TARGET_NORMAL,
     DEFAULT_EMERGENCY_TARGET_STORM,
     DEFAULT_EMERGENCY_TARGET_WINTER,
+    EMERGENCY_LAST_GOOD_TTL_HOURS,
 )
 from ..optimizer.model import Problem, build_and_solve
 from ..planner.loop import PlannerInputs, PlannerOutcome
@@ -322,6 +323,9 @@ class EmergencyReserveRuntime:
         self._key: tuple[Any, ...] | None = None
         self._floors: tuple[float, ...] = ()
         self._starts: list[datetime] = []
+        self._last_good: tuple[tuple[float, ...], datetime] | None = None
+        #: ``fresh | last_good | fallback``; None when no reserve is imposed.
+        self.reserve_source: str | None = None
 
     def _sources_for(self, hass: Any, options: Mapping[str, Any]) -> SourceRefresher:
         key = (
@@ -353,15 +357,77 @@ class EmergencyReserveRuntime:
         """
         if not emergency_enabled(options):
             self._floors = ()
+            self._last_good = None
+            self.reserve_source = None
             if getattr(coordinator, "emergency_reserve", None) is not None:
                 coordinator.emergency_reserve = None
             return inputs
         try:
-            return await self._prepare(coordinator, options, now, inputs)
+            out = await self._prepare(coordinator, options, now, inputs)
+            self.reserve_source = "fresh"
+            return out
         except Exception:
             _LOGGER.warning("Emergency reserve skipped for this cycle", exc_info=True)
             self._floors = ()
-            return inputs
+            self.reserve_source = None
+            has_backup = (
+                options.get(CONF_EMERGENCY_HAS_BACKUP, DEFAULT_EMERGENCY_HAS_BACKUP)
+                is True
+            )
+            if not has_backup:
+                return inputs
+            try:
+                return self._degraded(options, now, inputs)
+            except Exception:
+                _LOGGER.warning("Emergency reserve fallback failed", exc_info=True)
+                return inputs
+
+    def _degraded(
+        self, options: Mapping[str, Any], now: datetime, inputs: PlannerInputs
+    ) -> PlannerInputs:
+        """Floors for a failed cycle with a backup: last good, else a flat normal."""
+        problem = inputs.problem
+        battery = problem.battery
+        steps = problem.steps
+        last = self._last_good
+        if (
+            last is not None
+            and last[0]
+            and (
+                timedelta(0)
+                <= now - last[1]
+                < timedelta(hours=EMERGENCY_LAST_GOOD_TTL_HOURS)
+            )
+        ):
+            kept = last[0][:steps]
+            floors = kept + (kept[-1],) * (steps - len(kept))
+            source = "last_good"
+        else:
+            frac = max(
+                battery.min_soc_frac,
+                min(targets_from_options(options).normal, battery.max_soc_frac),
+            )
+            floors = (frac,) * steps
+            source = "fallback"
+        self._floors = floors
+        self.reserve_source = source
+        return self._with_floors(inputs, floors)
+
+    @staticmethod
+    def _with_floors(inputs: PlannerInputs, floors: Sequence[float]) -> PlannerInputs:
+        problem = inputs.problem
+        fallback = inputs.fallback_problem
+        return dataclasses.replace(
+            inputs,
+            problem=dataclasses.replace(problem, emergency_floor_frac=tuple(floors)),
+            fallback_problem=(
+                None
+                if fallback is None
+                else dataclasses.replace(
+                    fallback, emergency_floor_frac=tuple(floors[: fallback.steps])
+                )
+            ),
+        )
 
     async def _prepare(
         self,
@@ -411,6 +477,7 @@ class EmergencyReserveRuntime:
             discharge_efficiency=eta,
         )
         self._floors, self._starts = floors, starts
+        self._last_good = (tuple(floors), now)
         raised = any(f > battery.min_soc_frac for f in floors)
         soc_frac = inputs.soc_kwh / battery.capacity_kwh
         load_kw = expected_backup_load_kw(
@@ -445,18 +512,7 @@ class EmergencyReserveRuntime:
         )
         if not raised:
             return inputs
-        fallback = inputs.fallback_problem
-        return dataclasses.replace(
-            inputs,
-            problem=dataclasses.replace(problem, emergency_floor_frac=floors),
-            fallback_problem=(
-                None
-                if fallback is None
-                else dataclasses.replace(
-                    fallback, emergency_floor_frac=floors[: fallback.steps]
-                )
-            ),
-        )
+        return self._with_floors(inputs, floors)
 
     async def async_finish(
         self,
