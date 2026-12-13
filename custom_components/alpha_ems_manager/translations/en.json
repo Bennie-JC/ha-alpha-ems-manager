@@ -686,6 +686,17 @@
         "garage": "Garage",
         "pets": "Pets"
       }
+    },
+    "unavailable_reason": {
+      "options": {
+        "no_price_store": "The own price source is switched off, so there are no prices to show.",
+        "no_price_data": "No day-ahead prices have been stored yet.",
+        "no_tariff_rules": "The statutory tariff rules are not confirmed for today. Set the tariff rules date in the economics options.",
+        "price_calculation_failed": "The all-in price could not be calculated from the tariff options.",
+        "no_plan_yet": "No plan has been made yet.",
+        "no_pv": "No PV forecast is available.",
+        "no_reserve_projection": "No reserve projection could be formed."
+      }
     }
   },
   "exceptions": {
@@ -949,6 +960,10 @@
     "fqp_no_longer_needed": {
       "title": "Frank Quarter Prices is no longer needed",
       "description": "Alpha EMS Manager now fetches day-ahead prices itself and treats the Frank Quarter Prices integration only as a fallback. Your Frank setup was mapped to the Frank Energie supplier profile. You may now remove the Frank Quarter Prices integration; this notice clears when you do. To confirm the supplier terms: open Alpha EMS Manager, choose Configure, go to the economics page and confirm or correct the components of the Frank Energie profile."
+    },
+    "tariff_rules_missing": {
+      "title": "Tariff rules are not confirmed",
+      "description": "The statutory tariff rules (energy tax) are not confirmed for today, so import and export prices may be unknown or based on unconfirmed values. Open Alpha EMS Manager, choose Configure, go to the economics page and set the tariff rules date (and the energy tax) yourself. This notice clears once the rules are confirmed or you set the date."
     },
     "ems_fallback": {
       "title": "EMS fallback: AlphaESS own mode",
