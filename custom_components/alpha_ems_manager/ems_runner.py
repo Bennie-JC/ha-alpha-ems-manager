@@ -122,6 +122,10 @@ from .ems.insight.snapshot import build_snapshot
 from .ems.insight.start_advice import StartAdvice, best_start_window
 from .ems.optimizer.hold_rounding import round_to_hold
 from .ems.optimizer.result import PlanResult, solve_plan
+from .ems.outage.const import CONF_OUTAGE_AUTOMATIC_CONTROL
+from .ems.outage.lp_suspend import lp_suspended
+from .ems.outage.state import OutageState
+from .ems.outage.validation_gate import effective_auto_control
 from .ems.planner.committed import (
     CommittedInputs,
     SequencedSample,
@@ -1839,6 +1843,40 @@ async def _read_ev_limit(coordinator: Any) -> tuple[float, float, float] | None:
     return (float(values[0]), float(values[1]), float(values[2]))
 
 
+def lp_suspended_now(coordinator: Any) -> bool:
+    """True while an outage holds the LP back; never raises, False in shadow mode."""
+    try:
+        approval = getattr(coordinator, "outage_approval", None)
+        stored = entry_options(coordinator).get(CONF_OUTAGE_AUTOMATIC_CONTROL)
+        auto_on = effective_auto_control(
+            stored,
+            shadow_export_present=int(
+                getattr(
+                    getattr(
+                        getattr(coordinator, "outage_shadow", None), "summary", None
+                    ),
+                    "cycles",
+                    0,
+                )
+                or 0
+            )
+            > 0,
+            simulation_approved=isinstance(approval, Mapping)
+            and approval.get("simulation_approved") is True,
+        )
+        data = getattr(coordinator, "data", None)
+        outage = data.get("outage") if isinstance(data, Mapping) else None
+        state = outage.get("state") if isinstance(outage, Mapping) else None
+        return lp_suspended(
+            auto_control_on=auto_on,
+            outage_confirmed=state == OutageState.CONFIRMED,
+            recovering=state == OutageState.RECOVERING,
+        )
+    except Exception:
+        _LOGGER.debug("LP suspension check failed", exc_info=True)
+        return False
+
+
 @dataclass
 class ShadowRunner:
     """Holds the planner loop, the last outcome and the solve timings."""
@@ -1859,6 +1897,8 @@ class ShadowRunner:
     plan_execution: PlanExecutionTrace = field(default_factory=PlanExecutionTrace)
     #: Why the last cycle had no EV (closed set, see ev_inputs.py) or ``None``.
     ev_reason: str | None = None
+    #: True while an outage holds the LP back (no write of any kind).
+    suspended: bool = False
     ev_source: str | None = None
     #: Shadow record of the last cycle with EV planning on; ``None`` otherwise.
     ev_shadow: EvShadow | None = None
@@ -1910,10 +1950,28 @@ class ShadowRunner:
     airco_ownership: OwnershipState = field(default_factory=OwnershipState)
     _airco_intent: AircoIntent | None = None
 
+    def sync_suspension(self, coordinator: Any) -> None:
+        """Update ``suspended`` from the outage state.
+
+        On the True to False edge the old plan is discarded, so the first
+        write after the outage comes from a fresh solve.
+        """
+        now_suspended = lp_suspended_now(coordinator)
+        if self.suspended and not now_suspended:
+            self.loop = PlannerLoop(self.loop._solve_fn, self.loop._time_limit_s)
+            self.last_outcome = None
+            self.last_plan_view = None
+            live = getattr(coordinator, "ems_live", None)
+            if live is not None:
+                live.discard_plan()
+        self.suspended = now_suspended
+
     async def async_run(
         self, coordinator: Any, now: datetime, view: RefreshView
     ) -> PlannerOutcome | None:
         """Plan once in shadow; returns the outcome, ``None`` without inputs."""
+        self.sync_suspension(coordinator)
+        suspended = self.suspended
         sources: dict[str, str] = {}
         snapshot = snapshot_from_refresh(coordinator, now, view, sources)
         from .ems_runtime.weather_notice import sync_weather_issue
@@ -1991,9 +2049,10 @@ class ShadowRunner:
             except Exception:
                 _LOGGER.debug("Plan-execution plan failed", exc_info=True)
         self._record_ev_shadow(coordinator, now, outcome)
-        await self._write_ev(coordinator)
-        await self._write_boiler(coordinator, now, inputs, outcome)
-        await self._write_airco(coordinator, now, inputs, outcome)
+        if not suspended:
+            await self._write_ev(coordinator)
+            await self._write_boiler(coordinator, now, inputs, outcome)
+            await self._write_airco(coordinator, now, inputs, outcome)
         if outcome.status == STATUS_OK and outcome.plan is not None:
             self._record_ev_week(inputs, outcome.plan, snapshot.prices_start or now)
         return outcome
@@ -2868,6 +2927,13 @@ class LiveSelector:
         #: Quarter starts that grid-charged in the previous fresh plan (the
         #: hysteresis input of the charge-campaign minimum).
         self._prev_charge_starts: frozenset[datetime] = frozenset()
+
+    def discard_plan(self) -> None:
+        """Forget the held plan so the next ``select`` starts from a fresh solve."""
+        self._last_ok = None
+        self._held = None
+        self._prev_charge_starts = frozenset()
+        self.commanded_battery_kw = None
 
     def _own_mode(self, reason: str) -> None:
         """Hand the battery to the native AlphaESS mode for this cycle."""

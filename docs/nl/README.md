@@ -16,6 +16,7 @@ Terug naar de [projectpagina](../../README.md).
 | [Sensoren en entiteiten](entities.md) | Wat elke entiteit betekent |
 | [Dashboardvoorbeeld](dashboard.md) | Lovelace-kaarten om te kopiëren voor de inzichtsensoren |
 | [Noodreserve voor back-up](emergency-reserve.md) | Batterij-energie vasthouden voor stroomstoringen |
+| [Noodstroom en veiligheidsvalidatie](emergency-power.md) | Storingsstanden, de validatiepoort en de validatiegids |
 | [Economie](economics.md) | Energiewaarde, lastverschuiving en terugverdientijd |
 | [Contractvergelijking](contract-comparison.md) | Indicatieve jaarkostenbandbreedtes per contract |
 | [Veiligheid en bediening](control-and-safety.md) | Off, Shadow en Live |
