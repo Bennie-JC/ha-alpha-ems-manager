@@ -207,7 +207,6 @@ def test_translations_cover_the_attribute_sensors() -> None:
 async def _added(options: dict) -> list:
     coordinator = SimpleNamespace(
         emergency_reserve=None,
-        ev_configured=False,
         last_update_success=True,
         entry=SimpleNamespace(entry_id="e1", title="t", data={}, options=options),
     )
@@ -223,16 +222,30 @@ def test_entities_exist_only_when_enabled() -> None:
     off = asyncio.run(_added({}))
     off_explicit = asyncio.run(_added({CONF_EMERGENCY_RESERVE_ENABLED: False}))
     on = asyncio.run(_added({CONF_EMERGENCY_RESERVE_ENABLED: True}))
-    # The setup always adds the forecast error trend sensors and the always-on
-    # expectation sensors next to SENSORS (no expectation option is set here).
-    base = (
-        len(SENSORS)
-        + len(sensor_module.FORECAST_ERROR_TREND_SENSORS)
-        + len(sensor_module.EXPECTATION_SENSORS)
-        + len(sensor_module.EXPECTATION_TOTAL_SENSORS)
+    # The off base is whatever the setup always registers: it must hold every
+    # always-on descriptor tuple and none of the reserve sensors.
+    always = (
+        SENSORS
+        + sensor_module.FORECAST_ERROR_TREND_SENSORS
+        + sensor_module.EXPECTATION_SENSORS
     )
-    assert len(off) == base == len(off_explicit)
-    assert len(on) == base + 9
+    off_keys = {e.entity_description.key for e in off}
+    assert {d.key for d in always} <= off_keys
+    assert not off_keys & set(BY_KEY)
+    assert len(off) == len(off_explicit)
+    assert len(on) == len(off) + 9
     assert {e.entity_description.key for e in on} - {
         e.entity_description.key for e in off
     } == set(BY_KEY)
+
+
+def test_coordinator_without_ev_configured_does_not_crash() -> None:
+    ev_key = sensor_module.EXPECTATION_EV_SENSOR.key
+    bare = SimpleNamespace()  # no ev_configured attribute
+    no_ev = sensor_module._expectation_descriptions({}, bare)
+    assert ev_key not in {d.key for d in no_ev}
+    with_ev = sensor_module._expectation_descriptions(
+        {sensor_module.CONF_EV_CHARGER_ENTITY: "switch.charger"}, bare
+    )
+    assert ev_key in {d.key for d in with_ev}
+    assert ev_key not in {d.entity_description.key for d in asyncio.run(_added({}))}
