@@ -27,7 +27,7 @@ from custom_components.alpha_ems_manager.setup_profile import (
     set_profile_provider,
 )
 
-ALWAYS = ["supplier", "economics", "preferences", "control", "energy"]
+ALWAYS = ["supplier", "economics", "preferences", "control", "energy", "advanced"]
 
 
 def _profile(*categories: str) -> InstallationProfile:
