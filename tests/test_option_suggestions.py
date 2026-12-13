@@ -99,6 +99,20 @@ def test_several_batteries_are_summed_only_when_all_report() -> None:
 CLASSIFY = "custom_components.alpha_ems_manager.ems.discovery.classify.run_classifiers"
 
 
+def _never_stored(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    """Drop the hardware keys the shared fixture stores, as on an upgraded install."""
+    keys = (
+        CONF_BATTERY_CAPACITY_KWH,
+        CONF_BATTERY_MAX_CHARGE_KW,
+        CONF_BATTERY_MAX_DISCHARGE_KW,
+    )
+    hass.config_entries.async_update_entry(
+        entry,
+        data={k: v for k, v in entry.data.items() if k not in keys},
+        options={k: v for k, v in entry.options.items() if k not in keys},
+    )
+
+
 def _fields(result: dict[str, Any]) -> dict[str, Any]:
     return {
         str(m): (m.description or {}).get("suggested_value")
@@ -110,6 +124,7 @@ async def test_form_shows_suggestions_and_writes_nothing(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     entry = setup_integration
+    _never_stored(hass, entry)
     before = dict(entry.options)
     with patch(CLASSIFY, return_value=_profile(FULL)):
         result = await open_options(hass, entry.entry_id, "battery")
@@ -124,6 +139,7 @@ async def test_stored_none_is_not_overridden_in_the_form(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     entry = setup_integration
+    _never_stored(hass, entry)
     hass.config_entries.async_update_entry(
         entry, options={**entry.options, CONF_BATTERY_CAPACITY_KWH: None}
     )
@@ -137,11 +153,23 @@ async def test_stored_none_is_not_overridden_in_the_form(
 async def test_discovery_failure_renders_form_without_suggestions(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
+    _never_stored(hass, setup_integration)
     with patch(CLASSIFY, side_effect=RuntimeError("boom")):
-        result = await open_options(
-            hass, setup_integration.entry_id, "battery"
-        )
+        result = await open_options(hass, setup_integration.entry_id, "battery")
     assert result["type"] is FlowResultType.FORM
     fields = _fields(result)
     assert fields[CONF_BATTERY_CAPACITY_KWH] is None
     assert fields[CONF_BATTERY_MAX_CHARGE_KW] is None
+
+
+async def test_stored_value_in_entry_data_beats_the_suggestion(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    _never_stored(hass, setup_integration)
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        data={**setup_integration.data, CONF_BATTERY_MAX_CHARGE_KW: 3.0},
+    )
+    with patch(CLASSIFY, return_value=_profile(FULL)):
+        result = await open_options(hass, setup_integration.entry_id, "battery")
+    assert _fields(result)[CONF_BATTERY_MAX_CHARGE_KW] == 3.0

@@ -1431,7 +1431,8 @@ def _battery_planning_schema(
                 CONF_BATTERY_CAPACITY_KWH,
                 description={
                     "suggested_value": current(
-                        CONF_BATTERY_CAPACITY_KWH, suggestions.get(CONF_BATTERY_CAPACITY_KWH)
+                        CONF_BATTERY_CAPACITY_KWH,
+                        suggestions.get(CONF_BATTERY_CAPACITY_KWH),
                     )
                 },
             ): _CAPACITY_SELECTOR,
@@ -1445,7 +1446,8 @@ def _battery_planning_schema(
                 CONF_BATTERY_MAX_CHARGE_KW,
                 description={
                     "suggested_value": current(
-                        CONF_BATTERY_MAX_CHARGE_KW, suggestions.get(CONF_BATTERY_MAX_CHARGE_KW)
+                        CONF_BATTERY_MAX_CHARGE_KW,
+                        suggestions.get(CONF_BATTERY_MAX_CHARGE_KW),
                     )
                 },
             ): _BATTERY_POWER_SELECTOR,
@@ -1453,7 +1455,8 @@ def _battery_planning_schema(
                 CONF_BATTERY_MAX_DISCHARGE_KW,
                 description={
                     "suggested_value": current(
-                        CONF_BATTERY_MAX_DISCHARGE_KW, suggestions.get(CONF_BATTERY_MAX_DISCHARGE_KW)
+                        CONF_BATTERY_MAX_DISCHARGE_KW,
+                        suggestions.get(CONF_BATTERY_MAX_DISCHARGE_KW),
                     )
                 },
             ): _BATTERY_POWER_SELECTOR,
