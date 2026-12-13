@@ -362,6 +362,7 @@ def _roi_coord(steering: str, sealed, *, view=None, dp_total: float = 99.0):
     }
     coord._roi_provenance = lambda lifetime, today: {"dp_provenance": True}
     coord._seal_pass_report = lambda: {}
+    coord._lp_ledger_days = AlphaEmsCoordinator._lp_ledger_days.__get__(coord)
     coord._battery_return_lp = AlphaEmsCoordinator._battery_return_lp.__get__(coord)
     return coord
 
@@ -874,6 +875,7 @@ def _row_step(i: int, **kw):
         "charge_ac_kwh": 0.0,
         "discharge_ac_kwh": 0.0,
         "curtailed_kwh": 0.0,
+        "grid_charge_kwh": kw.get("charge_ac_kwh", 0.0),
         "soc_kwh": 3.0,
     }
     return SimpleNamespace(**{**base, **kw})
@@ -1114,7 +1116,6 @@ def _ev(coord):
 def _ev_coord(steering: str, sealed, since=None):
     coord = _roi_coord(steering, sealed)
     coord._accounting_start = lambda today: since
-    coord._lp_ledger_days = AlphaEmsCoordinator._lp_ledger_days.__get__(coord)
     return coord
 
 
