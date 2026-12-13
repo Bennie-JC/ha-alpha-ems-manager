@@ -45,11 +45,11 @@ from .ems.execution.steering import Steering, parse_steering
 from .ems.execution.translate import ACTION_CHARGE, RowSpec
 from .ems.forecast.battery_learn import (
     CAPACITY_FRAC_RANGE,
-    ROUND_TRIP_RANGE,
     STANDBY_W_RANGE,
 )
 from .ems.forecast.thermal import CopParams
 from .ems.forecast.types import ForecastSeries
+from .ems.insight.efficiency import EfficiencyResolution, resolve_efficiency
 from .ems.optimizer.margins import effective_hurdle, wear_dc_from_ac_option
 from .ems.optimizer.model import Problem, clamp_exports
 from .ems.optimizer.scenarios import expected_load_surplus, generate_scenarios
@@ -157,6 +157,10 @@ class BridgeSnapshot:
     # fraction; each value is used only inside the learner's range constants.
     battery_standby_w: float | None = None
     battery_round_trip_learned: float | None = None
+    # Confidence (0..1) of the learned round trip, and the Advanced override in
+    # percent (None = no override); see ``resolve_efficiency``.
+    battery_round_trip_confidence: float | None = None
+    battery_efficiency_override_percent: float | None = None
     battery_capacity_learned_kwh: float | None = None
     # Shadow-LP only: the PV-curtail option and the steering mode it depends on.
     # Off/legacy defaults keep every existing construction unchanged.
@@ -267,11 +271,33 @@ def _in_range(value: Any, lo: float, hi: float) -> bool:
     return _fin(value) and lo <= value <= hi
 
 
-def effective_round_trip_percent(configured_pct: float, learned: Any) -> float:
-    """The round-trip efficiency in percent the LP uses (learned when in range)."""
-    if _in_range(learned, *ROUND_TRIP_RANGE):
-        return learned * 100.0
-    return configured_pct
+def effective_round_trip_percent(
+    configured_pct: float,
+    learned: Any,
+    confidence: Any = None,
+    override_pct: Any = None,
+) -> float:
+    """The round-trip efficiency in percent the LP uses (``resolve_efficiency``)."""
+    return resolve_efficiency(
+        configured_pct, override_pct, learned, confidence
+    ).value_pct
+
+
+def resolve_coordinator_efficiency(coordinator: Any) -> EfficiencyResolution:
+    """Resolve the LP efficiency from a coordinator's config and learned model."""
+    cfg = getattr(coordinator, "config", None)
+    learned = getattr(coordinator, "learned_battery", None)
+    conf = getattr(learned, "confidence", None)
+    return resolve_efficiency(
+        getattr(
+            cfg,
+            "battery_round_trip_efficiency_percent",
+            DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
+        ),
+        getattr(cfg, "battery_efficiency_override_percent", None),
+        getattr(learned, "round_trip", None),
+        conf.get("round_trip") if isinstance(conf, Mapping) else None,
+    )
 
 
 def _battery(snap: BridgeSnapshot) -> BatterySpec | None:
@@ -286,7 +312,12 @@ def _battery(snap: BridgeSnapshot) -> BatterySpec | None:
     standby_kw = 0.0
     if _in_range(snap.battery_standby_w, *STANDBY_W_RANGE):
         standby_kw = snap.battery_standby_w / 1000.0
-    rt = effective_round_trip_percent(rt, snap.battery_round_trip_learned)
+    rt = effective_round_trip_percent(
+        rt,
+        snap.battery_round_trip_learned,
+        snap.battery_round_trip_confidence,
+        snap.battery_efficiency_override_percent,
+    )
     if cap > 0 and _in_range(
         snap.battery_capacity_learned_kwh,
         CAPACITY_FRAC_RANGE[0] * cap,
@@ -708,6 +739,10 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         now=now,
         battery_standby_w=getattr(learned, "standby_w", None),
         battery_round_trip_learned=getattr(learned, "round_trip", None),
+        battery_round_trip_confidence=resolve_coordinator_efficiency(
+            coordinator
+        ).confidence,
+        battery_efficiency_override_percent=c("battery_efficiency_override_percent"),
         battery_capacity_learned_kwh=getattr(learned, "capacity_kwh", None),
         soc_kwh=g("soc_kwh"),
         battery_capacity_kwh=c("battery_capacity_kwh"),

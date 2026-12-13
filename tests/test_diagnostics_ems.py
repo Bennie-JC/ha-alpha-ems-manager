@@ -288,10 +288,21 @@ async def test_decision_records_key_is_present_in_both_compat_modes(
 async def test_battery_efficiency_block(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
-    """The block carries exactly four numeric-or-None keys and no ledger field."""
+    """The block carries the four numeric-or-None keys plus ``resolved``, no ledger."""
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     block = payload["battery_efficiency"]
-    assert set(block) == {"configured_pct", "learned_pct", "effective_pct", "gap_pct"}
+    assert set(block) == {
+        "configured_pct",
+        "learned_pct",
+        "effective_pct",
+        "gap_pct",
+        "resolved",
+    }
+    assert block["resolved"] == {
+        "value": block["configured_pct"],
+        "source": "default",
+        "confidence": None,
+    }
     assert block["learned_pct"] is None
     assert block["gap_pct"] is None
     assert block["effective_pct"] == block["configured_pct"]

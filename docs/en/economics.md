@@ -410,7 +410,7 @@ Tariffs change. This section says how to update them yourself, and what the inte
 
 1. the override file, when it passes validation;
 2. the registry bundled with the integration;
-3. none: when even the bundled file cannot be read, the supplier path is switched off and prices do not change.
+3. none: when even the bundled file cannot be read, the supplier path is switched off and the statutory rules apply with the default terms.
 
 A missing override file is normal and is not an error.
 

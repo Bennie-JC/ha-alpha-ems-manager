@@ -419,7 +419,7 @@ Tarieven veranderen. Dit hoofdstuk beschrijft hoe je ze zelf bijwerkt en wat de 
 
 1. het overschrijfbestand, als het de validatie doorstaat;
 2. het register dat met de integratie wordt meegeleverd;
-3. niets: kan zelfs het meegeleverde bestand niet worden gelezen, dan staat het leveranciersspoor uit en veranderen de prijzen niet.
+3. niets: kan zelfs het meegeleverde bestand niet worden gelezen, dan staat het leveranciersspoor uit en gelden de wettelijke regels met de standaardvoorwaarden.
 
 Een ontbrekend overschrijfbestand is normaal en geen fout.
 
