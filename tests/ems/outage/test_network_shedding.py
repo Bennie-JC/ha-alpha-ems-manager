@@ -28,8 +28,8 @@ def _budget(load_w=None):
 
 def _devs():
     return [
-        SheddableDevice("switch.ap_2", DeviceRef(frozenset({"poe"})), 8.0),
-        SheddableDevice("switch.ap_1", DeviceRef(), 5.0),
+        SheddableDevice("switch.test_ap_2", DeviceRef(frozenset({"poe"})), 8.0),
+        SheddableDevice("switch.test_ap_1", DeviceRef(), 5.0),
     ]
 
 
@@ -42,8 +42,8 @@ def test_no_proposals_before_late_phase():
 def test_late_phase_proposes_allowlisted_with_gain():
     res = plan_network_shedding(_budget(), _devs(), PHASE_LATE)
     assert [p.candidate.target_id for p in res.proposals] == [
-        "switch.ap_1",
-        "switch.ap_2",
+        "switch.test_ap_1",
+        "switch.test_ap_2",
     ]
     assert all(p.candidate.action == "turn_off" for p in res.proposals)
     assert res.gain_w == 13.0
@@ -53,21 +53,21 @@ def test_only_allowlisted_devices_are_proposed():
     res = plan_network_shedding(_budget(), [], PHASE_LATE)
     assert res.proposals == () and res.gain_w == 0.0
     res = plan_network_shedding(_budget(), {"x": _devs()[1]}, PHASE_LATE)
-    assert {p.candidate.target_id for p in res.proposals} == {"switch.ap_1"}
+    assert {p.candidate.target_id for p in res.proposals} == {"switch.test_ap_1"}
 
 
 def test_protected_devices_never_proposed():
     devs = [
-        SheddableDevice("switch.uplink", DeviceRef(frozenset({"uplink"})), 10.0),
+        SheddableDevice("switch.test_uplink", DeviceRef(frozenset({"uplink"})), 10.0),
         SheddableDevice("switch.x", DeviceRef(frozenset({"custom"})), 3.0),
-        SheddableDevice("switch.ok", DeviceRef(), 2.0),
+        SheddableDevice("switch.test_ok", DeviceRef(), 2.0),
     ]
     res = plan_network_shedding(
         _budget(), devs, PHASE_LATE, extra_protected_categories=("custom",)
     )
-    assert [p.candidate.target_id for p in res.proposals] == ["switch.ok"]
+    assert [p.candidate.target_id for p in res.proposals] == ["switch.test_ok"]
     assert res.gain_w == 2.0
-    assert set(res.refused) == {"switch.uplink", "switch.x"}
+    assert set(res.refused) == {"switch.test_uplink", "switch.x"}
 
 
 def test_gain_capped_by_sheddable_load_and_unknown_power():
@@ -88,7 +88,7 @@ def test_restore_order_marks_restore_first():
     res = plan_network_shedding(_budget(), _devs(), PHASE_LATE)
     assert all(p.restore_first for p in res.proposals)
     order = restore_order(res.proposals)
-    assert [c.target_id for c in order] == ["switch.ap_1", "switch.ap_2"]
+    assert [c.target_id for c in order] == ["switch.test_ap_1", "switch.test_ap_2"]
     assert all(c.action == "turn_on" for c in order)
 
 
