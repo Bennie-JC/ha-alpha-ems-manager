@@ -13,10 +13,10 @@ from custom_components.alpha_ems_manager.const import (
 from custom_components.alpha_ems_manager.const import (
     MIN_LEARNED_DEMAND_CONFIDENCE as GATE,
 )
-from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
-from custom_components.alpha_ems_manager.ems.insight.device_demand import (
+from custom_components.alpha_ems_manager.ems.forecast.device_demand_resolve import (
     resolve_device_demand,
 )
+from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
 from custom_components.alpha_ems_manager.ems_runtime import load_models
 
 

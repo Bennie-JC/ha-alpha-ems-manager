@@ -58,8 +58,8 @@ from .economic_snapshot import (
 from .ems.discovery.export import redacted_profile
 from .ems.emergency_reserve.runtime import emergency_reserve_diagnostics
 from .ems.forecast.challenger import read_gate
+from .ems.forecast.device_demand_resolve import resolve_device_demand
 from .ems.forecast.state import LearnedState
-from .ems.insight.device_demand import resolve_device_demand
 from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.report import insight_report
