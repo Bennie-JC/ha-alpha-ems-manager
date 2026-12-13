@@ -30,6 +30,8 @@ REASON_KEYS: tuple[str, ...] = (
     "curtail_export_limit",
     "curtail_no_room",
     "limited_by_soc_bound",
+    # Runner-produced (``LiveSelector``), never returned by ``explain_step``.
+    "blocked_unconfirmed_tariffs",
 )
 
 

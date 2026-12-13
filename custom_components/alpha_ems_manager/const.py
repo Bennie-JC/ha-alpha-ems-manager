@@ -268,7 +268,9 @@ CONFIG_ENTRY_VERSION: Final = 2
 #: Minor 5 removes the registry entries of the three retired DP-tied sensors.
 #: Minor 6 drops a stored throughput cost of exactly 0.0 (the old default) so
 #: the new non-zero default applies; any other stored value is kept.
-CONFIG_ENTRY_MINOR_VERSION: Final = 6
+#: Minor 7 moves the retired ``ev_label`` and ``boiler_control_confirmed``
+#: options into ``options["_retired_options"]``.
+CONFIG_ENTRY_MINOR_VERSION: Final = 7
 
 #: A key that only ever existed in the v1 configuration model, used to identify
 #: a legacy entry precisely rather than by absence of the new keys.
@@ -748,15 +750,16 @@ DEFAULT_EV_POWER_MAX_W: Final = 11000.0
 MAX_EV_REQUIRED_ENERGY_KWH: Final = 200.0
 MAX_EV_POWER_W: Final = 22000.0
 
-#: Tariff options (economics page). ``tariff_rules_from`` is an ISO date, empty
-#: means off. Prices in EUR/kWh, excl. VAT; the refund is a flat amount per
+#: Tariff options (economics page). ``tariff_rules_from`` is an ISO date; empty
+#: means automatic (the statutory netting end), a date is an override. Prices
+#: in EUR/kWh, excl. VAT; the refund is a flat amount per
 #: exported kWh. Not stored until the user saves the page, so existing entries
 #: load unchanged and the entry version is not bumped.
 CONF_TARIFF_RULES_FROM: Final = "tariff_rules_from"
 CONF_ENERGY_TAX_EUR_KWH: Final = "energy_tax_eur_kwh"
 CONF_EXPORT_TAX_REFUND_EUR_KWH: Final = "export_tax_refund_eur_kwh"
 #: Optional export price floor (EUR/kWh; empty = off) and a per-kWh feed-in fee
-#: (default 0). Both are read only when ``tariff_rules_from`` is set.
+#: (default 0). Both follow the rules switch date (automatic or override).
 CONF_EXPORT_FLOOR_EUR_KWH: Final = "export_floor_eur_kwh"
 CONF_FEED_IN_FEE_EUR_KWH: Final = "feed_in_fee_eur_kwh"
 DEFAULT_EXPORT_FLOOR_EUR_KWH: Final = ""
@@ -803,16 +806,11 @@ DEFAULT_EXPORT_TAX_REFUND_EUR_KWH: Final = 0.0
 
 #: Boiler as a forecast-only load. ``boiler_forecast_enabled`` (default off) is
 #: kept for stored options but has no effect and is not offered in the options
-#: form; nothing reads it. ``boiler_control_confirmed``
-#: is RESERVED: it defaults to false, nothing reads it and it has no effect; the
-#: boiler is never steered until its control path is confirmed.
+#: form; nothing reads it.
 CONF_BOILER_FORECAST_ENABLED: Final = "boiler_forecast_enabled"
-CONF_BOILER_CONTROL_CONFIRMED: Final = "boiler_control_confirmed"
 DEFAULT_BOILER_FORECAST_ENABLED: Final = False
-DEFAULT_BOILER_CONTROL_CONFIRMED: Final = False
 #: Release gate of the boiler write path (``boiler_write.py``). Shipped False: no
-#: boiler command can be sent until a release flips it on purpose. A separate
-#: option from the reserved ``boiler_control_confirmed``, which nothing reads.
+#: boiler command can be sent until a release flips it on purpose.
 BOILER_CONTROL_EXECUTION_AVAILABLE: Final = False
 CONF_BOILER_CONTROL_ENABLED: Final = "boiler_control_enabled"
 CONF_BOILER_DEVICE: Final = "boiler_device"
@@ -2836,6 +2834,7 @@ SENSOR_BATTERY_ROI: Final = "battery_roi"
 #: Insight sensors (EMS next generation). They read ``coordinator.insight``.
 SENSOR_NG_NEXT_ACTION: Final = "ng_next_action"
 SENSOR_NG_DECISION_REASON: Final = "ng_decision_reason"
+SENSOR_NG_DECISION_EXPLANATION: Final = "ng_decision_explanation"
 SENSOR_NG_PLAN_HORIZON: Final = "ng_plan_horizon"
 SENSOR_NG_PLAN_NET_COST: Final = "ng_plan_net_cost"
 SENSOR_NG_SOLVE_TIME: Final = "ng_solve_time"

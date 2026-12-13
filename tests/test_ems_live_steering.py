@@ -32,6 +32,7 @@ from custom_components.alpha_ems_manager.ems.optimizer.result import (
 from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
 from custom_components.alpha_ems_manager.execution import admit_plan, parse_target
 from custom_components.alpha_ems_manager.safety import authorize_start
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 TZ = ZoneInfo("Europe/Amsterdam")
 NOW = datetime(2027, 1, 5, 10, 7, tzinfo=TZ)
@@ -47,6 +48,8 @@ LEGACY = (
         "quarter_schedule": [],
     },
 )
+
+pytestmark = pytest.mark.usefixtures("confirmed_tariffs")
 
 
 def _step(i: int, charge: float = 0.0, discharge: float = 0.0) -> StepPlan:

@@ -81,8 +81,8 @@ def test_plan_horizon_attribute_follows_the_extended_option(extended, maximum) -
     assert sensor.extra_state_attributes["max_horizon_h"] == maximum
 
 
-def test_eleven_unique_sensors() -> None:
-    assert len(NG) == 11
+def test_twelve_unique_sensors() -> None:
+    assert len(NG) == 12
     ids = {_sensor(k, None).unique_id for k in NG}
     assert ids == {f"e1_{k}" for k in NG}
 
@@ -561,3 +561,63 @@ def test_trend_sensor_state_and_attributes_are_bounded() -> None:
     assert entry["7d"]["samples"] > 0
     assert 0 < len(entry["weekly"]) <= 12
     assert entry["7d"]["mae_kwh"] == sensor.native_value
+
+
+def _explanation_sensor(language: str, found) -> AlphaEmsSensor:
+    coordinator = SimpleNamespace(
+        insight=None,
+        decision_explanation=found,
+        hass=SimpleNamespace(config=SimpleNamespace(language=language)),
+        last_update_success=True,
+        entry=SimpleNamespace(entry_id="e1", title="t"),
+    )
+    return AlphaEmsSensor(coordinator, NG["ng_decision_explanation"])
+
+
+def _explanation(confirmed: bool):
+    from custom_components.alpha_ems_manager.ems.insight.decision_text import (
+        explain_decision,
+    )
+    from custom_components.alpha_ems_manager.ems.optimizer.result import StepPlan
+    from custom_components.alpha_ems_manager.ems.tariffs.assessment import (
+        TariffAssessment,
+    )
+
+    step = StepPlan(0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 4.0, 0.0)
+    return explain_decision(
+        Action.DISCHARGE,
+        step,
+        TariffAssessment(confirmed, () if confirmed else ("energy_tax_unconfirmed",)),
+        soc0_kwh=5.0,
+        import_price=0.3,
+        export_price=0.1,
+        wear_eur_per_ac_kwh=0.0,
+    )
+
+
+@pytest.mark.parametrize(("language", "word"), [("nl", "voordeel"), ("en", "benefit")])
+def test_decision_explanation_follows_the_ha_language(language, word) -> None:
+    sensor = _explanation_sensor(language, _explanation(True))
+    assert word in sensor.native_value and len(sensor.native_value) <= 255
+    attrs = sensor.extra_state_attributes
+    assert attrs["benefit_eur"] == 0.3 and attrs["estimate"] is True
+    assert attrs["tariffs_confirmed"] is True and attrs["alternative"] == "hold"
+    assert set(attrs) == {
+        "action",
+        "benefit_eur",
+        "alternative",
+        "estimate",
+        "tariffs_confirmed",
+        "reasons",
+        "chosen_cost_eur",
+        "alternative_cost_eur",
+        "text_en",
+        "text_nl",
+    }
+
+
+def test_decision_explanation_unconfirmed_and_unknown() -> None:
+    attrs = _explanation_sensor("en", _explanation(False)).extra_state_attributes
+    assert attrs["benefit_eur"] is None and attrs["tariffs_confirmed"] is False
+    assert _explanation_sensor("en", None).native_value is None
+    assert _explanation_sensor("en", None).extra_state_attributes == {}

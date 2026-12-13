@@ -345,7 +345,7 @@ Twee optionele aannames aan de terugleverkant, beide standaard uit:
 
 De volgorde is: `ruw = marktprijs + aanpassing teruglevering + teruggave belasting`, `netto = ruw - terugleverkosten`, en met een ondergrens `teruglevering = max(netto, ondergrens)`. De ondergrens geldt voor de eindprijs na de kosten. Voorbeeld (verzonnen waarden): markt 0,05, aanpassing 0,0182 en kosten 0,01 geven 0,0582; een ondergrens van 0,07 verhoogt dat naar 0,07.
 
-**Beide opties hebben een datum nodig.** Ze worden alleen gelezen als "Tariefregels vanaf" is ingevuld. Zonder datum worden ze genegeerd en veranderen de prijzen niet. Vóór die datum (salderen) is de terugleverprijs gelijk aan de inkoopprijs en gelden ondergrens en kosten niet.
+**Beide opties volgen de regeldatum.** Een lege datum bij "Tariefregels vanaf" betekent automatisch: het wettelijke einde van salderen geldt, dus beide opties worden gelezen. Een ingevulde datum is een override. Vóór de regeldatum (salderen) is de terugleverprijs gelijk aan de inkoopprijs en gelden ondergrens en kosten niet.
 
 Of je een ondergrens nodig hebt hangt af van je contract. De wet stelt een minimum van niet minder dan 50% van de afgesproken prijs voor geleverde elektriciteit; hoe dat voor jouw contract uitpakt, moet je zelf nagaan. De integratie gaat daar niet van uit.
 
@@ -370,7 +370,9 @@ Open **Instellingen → Apparaten en diensten → Alpha EMS Manager → Configur
 
 Alpha EMS Manager bevat een klein register met tariefprofielen van leveranciers en een regelset voor de Nederlandse tariefregels van 2026 en 2027. Beide zijn optioneel. Een lege datum bij "Tariefregels vanaf" betekent automatisch: de regelset kiest de regels op datum en je voert zelf nooit wettelijke waarden in.
 
-**Wanneer het geldt.** Het leveranciersspoor draait alleen als "Tariefregels vanaf" (`tariff_rules_from`) is ingevuld **en** een leverancier en contract zijn gekozen (`supplier_id`, `contract_id`). Met een lege datum of zonder leverancier veranderen de prijzen helemaal niet.
+**Wanneer het geldt.** Het leveranciersspoor draait als een leverancier en contract zijn gekozen (`supplier_id`, `contract_id`). "Tariefregels vanaf" (`tariff_rules_from`) mag leeg blijven (automatisch) of een datum bevatten die het wettelijke einde van salderen overschrijft. Zonder leverancier worden prijzen nog steeds uit de wettelijke regels opgebouwd, nooit uit de kale marktprijs.
+
+**Energiebelasting.** Zonder eigen instelling komt de energiebelasting per datum uit de wettelijke tabel: 0,09161 EUR/kWh excl. btw in 2026 en 0,0880 vanaf 2027-01-01. Een vast bedrag boven 0 of een energiebelastingtabel overschrijft dit. Een vaste 0,0 telt als niet ingesteld en zet de belasting dus niet uit. Ontbreekt de wettelijke waarde voor een datum, dan wordt de prijs nooit met belasting 0 berekend: die intervallen houden de door de leverancier afgewerkte prijs en worden als onbevestigd gemarkeerd. Gebruikers die de energiebelasting leeg lieten, zien de inkoopprijzen met de wettelijke belasting stijgen.
 
 **Wat het register bevat.** Per leverancier en contract: gedateerde componenten zoals een inkoopopslag, een terugleveropslag, een vergoeding per kWh, een bonus of een vast maandbedrag, elk met een bron en een versie. Het register bevat geen persoonsgegevens. Het wordt met de integratie meegeleverd. Er staat geen remote update aan: de integratie haalt zelf geen registergegevens op, en een gedownload bestand wordt pas na strenge controles geaccepteerd en nooit toegepast zonder jouw bevestiging.
 
@@ -385,6 +387,8 @@ Alpha EMS Manager bevat een klein register met tariefprofielen van leveranciers 
 Laat je "bevestigen" uit, dan blijft het profiel onbevestigd en wordt het niet toegepast.
 
 **Als een profiel verandert.** Krijgt het register een nieuwe versie van je profiel, of is een component onbevestigd, dan toont Home Assistant een reparatiemelding "Supplier profile needs confirmation". Tot je de nieuwe versie bevestigt, **blijven de prijzen het laatst bevestigde profiel gebruiken** (of geen profiel als je nooit hebt bevestigd). Open de opties, ga naar de economiepagina en bevestig de leveranciersvoorwaarden om de nieuwe versie toe te passen.
+
+**Onbevestigde tarieven: geen nethandel.** Zolang de tariefbeoordeling onbevestigd is (bijvoorbeeld energiebelasting of btw is niet bevestigd, of er is nog geen beoordeling direct na een herstart), plant Alpha EMS geen netladen of teruglevering, en weigert de dispatcher zo'n doel zelf als tweede beveiliging. De batterij blijft in eigen verbruik, de sensor voor de beslisreden toont `blocked_unconfirmed_tariffs` en Home Assistant toont de reparatiemelding `tariffs_unconfirmed`, die de ontbrekende onderdelen noemt (nooit bedragen). De melding verdwijnt vanzelf zodra de tarieven bevestigd zijn.
 
 **Regelwaarden, status en bron.** Waarden zoals geleverd (bedragen in EUR, excl. btw). Een bronlink staat er alleen als een officiële pagina is gelezen; de overige hebben er geen.
 

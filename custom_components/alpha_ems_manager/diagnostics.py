@@ -1689,10 +1689,6 @@ async def async_get_config_entry_diagnostics(
             },
             "tariff_rules": {
                 "rules_from_set": bool(str(config.tariff_rules_from or "").strip()),
-                "missing": tariff_rules_missing(
-                    config.tariff_rules_from, dt_util.now().date()
-                ),
-                "warn_from": TARIFF_RULES_WARN_FROM.isoformat(),
             },
             "tariff_registry": registry_health(config, dt_util.now().date()),
             "leading_source": {
