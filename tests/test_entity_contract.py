@@ -361,8 +361,8 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
     # COP trend sensor, which needs airco planning (#1179).
     # 51 -> 52 with the measured load so far sensor (#1176) and 52 -> 53 with the
     # decision explanation insight sensor (#1190), 53 -> 54 with the steering
-    # status sensor (#1119) and 54 -> 55 with the system status sensor (#1095), 55 -> 56 with the
-    # battery efficiency sensor (#1138).
+    # status sensor (#1119), 54 -> 55 with the system status sensor (#1095) and
+    # 55 -> 56 with the battery efficiency sensor (#1138).
     assert len(created) == (
         len(CONTRACT)
         + len(INSIGHT_ENTITIES)
