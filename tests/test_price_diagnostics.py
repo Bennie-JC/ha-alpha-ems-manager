@@ -312,7 +312,6 @@ async def test_price_block_manual_tariff_date_is_never_missing(
     rules = (await download(hass, setup_integration))["tariff_rules"]
 
     assert rules["rules_from_set"] is True
-    assert rules["missing"] is False
 
 
 async def test_price_block_reports_tariff_rules(
@@ -325,9 +324,7 @@ async def test_price_block_reports_tariff_rules(
     price = await download(hass, setup_integration)
 
     rules = price["tariff_rules"]
-    assert set(rules) == {"rules_from_set", "missing", "warn_from"}
-    assert rules["warn_from"] == "2026-12-01"
-    assert isinstance(rules["missing"], bool)
+    assert set(rules) == {"rules_from_set"}
     assert rules["rules_from_set"] is False
     reg = price["tariff_registry"]
     assert set(reg) == {
@@ -453,3 +450,64 @@ async def test_a_configured_key_never_reaches_the_download(
 
     assert payload["price_source"]["enabled"] is True
     assert _SECRET not in json.dumps(payload, default=str)
+
+
+async def test_the_price_block_nests_the_fallback_view(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from datetime import datetime
+
+    from custom_components.alpha_ems_manager.ems_price_service import (
+        FallbackEvent,
+        SourceHealth,
+    )
+
+    at = datetime(2026, 12, 11, 13, 5, tzinfo=UTC)
+    events = tuple(
+        FallbackEvent(at=at, kind="fallback", source="b", previous="a", reason=f"r{i}")
+        for i in range(25)
+    )
+    coordinator = setup_integration.runtime_data
+    coordinator.price_service = SimpleNamespace(
+        sources=("a", "b"),
+        _token=_SECRET,
+        last_status=_status(),
+        active_source="b",
+        source_health=(
+            SourceHealth("a", None, at, "<url> http 500", 3),
+            SourceHealth("b", at, None, None, 0),
+        ),
+        fallback_history=events,
+    )
+    coordinator.price_store = _Store()
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["price_source"]["fallback"]
+
+    assert set(block) == {"active_source", "source_health", "history"}
+    assert block["active_source"] == "b"
+    assert block["source_health"][0] == {
+        "source": "a",
+        "last_success": None,
+        "last_failure": "2026-12-11T13:05:00+00:00",
+        "last_failure_reason": "<url> http 500",
+        "consecutive_failures": 3,
+    }
+    assert len(block["history"]) == 20
+    assert block["history"][-1]["reason"] == "r24"
+    assert set(block["history"][0]) == {"at", "kind", "source", "previous", "reason"}
+    assert _SECRET not in json.dumps(payload, default=str)
+
+
+async def test_the_fallback_block_degrades_without_service_attributes(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    coordinator.price_service = SimpleNamespace(sources=("a",), last_status=_status())
+    coordinator.price_store = _Store()
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["price_source"]["fallback"] == {
+        "active_source": None,
+        "source_health": [],
+        "history": [],
+    }

@@ -107,7 +107,7 @@ class TariffCatalogueCheck:
             out.append(
                 _result(
                     self.check_id,
-                    SEVERITY_WARNING,
+                    SEVERITY_PROBLEM,
                     "health.terms_unconfirmed",
                     terms=", ".join(sorted(terms)),
                 )

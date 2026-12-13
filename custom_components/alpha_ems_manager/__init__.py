@@ -32,6 +32,7 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_CONTRACT_ID,
     CONF_FRANK_ENTRY_ID,
     CONF_OWN_PRICE_SOURCE_ENABLED,
@@ -247,12 +248,54 @@ def _migrate_2_4_to_2_5(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
     hass.config_entries.async_update_entry(entry, minor_version=5)
 
 
+#: Options nothing reads any more; their stored values are kept, not dropped.
+RETIRED_OPTIONS_KEY = "_retired_options"
+_RETIRED_OPTION_KEYS = ("ev_label", "boiler_control_confirmed")
+
+
+def _migrate_2_6_to_2_7(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+    """Move the two retired option keys into ``options["_retired_options"]``.
+
+    Only keys that are present are copied, an existing entry there is never
+    overwritten and no empty container is invented. ``data`` is untouched.
+    """
+    options = dict(entry.options)
+    present = [key for key in _RETIRED_OPTION_KEYS if key in options]
+    if present:
+        retired = dict(options.get(RETIRED_OPTIONS_KEY) or {})
+        for key in present:
+            value = options.pop(key)
+            retired.setdefault(key, value)
+        options[RETIRED_OPTIONS_KEY] = retired
+    hass.config_entries.async_update_entry(entry, options=options, minor_version=7)
+
+
+def _migrate_2_5_to_2_6(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+    """Let the new non-zero throughput-cost default reach old installs.
+
+    The old default was 0.0 and the options form stores what it shows, so an
+    untouched install holds exactly 0.0. That value is dropped and the default
+    applies. Any other stored value is a deliberate choice and stays.
+    """
+    options = dict(entry.options)
+    stored = options.get(CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH)
+    if (
+        isinstance(stored, int | float)
+        and not isinstance(stored, bool)
+        and stored == 0.0
+    ):
+        del options[CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH]
+    hass.config_entries.async_update_entry(entry, options=options, minor_version=6)
+
+
 #: Table-driven minor steps keyed by (major, minor) they migrate *from*.
 _MINOR_STEPS = {
     (2, 1): _migrate_2_1_to_2_2,
     (2, 2): _migrate_2_2_to_2_3,
     (2, 3): _migrate_2_3_to_2_4,
     (2, 4): _migrate_2_4_to_2_5,
+    (2, 5): _migrate_2_5_to_2_6,
+    (2, 6): _migrate_2_6_to_2_7,
 }
 
 

@@ -122,3 +122,55 @@ def _lp_today(coordinator: Any) -> Any:
         return None if expectation is None else expectation.today
     except Exception:
         return None
+
+
+#: Reason codes of ``unavailable_reason``. One fixed set, reused by every sensor
+#: that explains an unknown state; the plain-language text sits next to the code.
+REASON_NO_PRICE_STORE = "no_price_store"
+REASON_NO_PRICE_DATA = "no_price_data"
+REASON_NO_TARIFF_RULES = "no_tariff_rules"
+REASON_PRICE_CALCULATION_FAILED = "price_calculation_failed"
+REASON_NO_PLAN_YET = "no_plan_yet"
+REASON_NO_PV = "no_pv"
+REASON_NO_RESERVE_PROJECTION = "no_reserve_projection"
+
+UNAVAILABLE_REASONS: dict[str, str] = {
+    REASON_NO_PRICE_STORE: (
+        "The own price source is switched off, so there are no prices to show."
+    ),
+    REASON_NO_PRICE_DATA: "No day-ahead prices have been stored yet.",
+    REASON_NO_TARIFF_RULES: (
+        "The statutory tariff rules are not confirmed for today. Set the tariff "
+        "rules date in the supplier and prices options."
+    ),
+    REASON_PRICE_CALCULATION_FAILED: (
+        "The all-in price could not be calculated from the tariff options."
+    ),
+    REASON_NO_PLAN_YET: "No plan has been made yet.",
+    REASON_NO_PV: "No PV forecast is available.",
+    REASON_NO_RESERVE_PROJECTION: "No reserve projection could be formed.",
+}
+
+#: Sensor keys ``unavailable_reason`` explains (the import and export price).
+PRICE_KEYS = frozenset({"import_price", "export_price"})
+
+
+def reason_payload(code: str) -> dict[str, str]:
+    """Return ``{"code", "text"}`` for a code of ``UNAVAILABLE_REASONS``."""
+    return {"code": code, "text": UNAVAILABLE_REASONS[code]}
+
+
+def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
+    """Explain why sensor ``key`` is unknown; None for an unexplained key.
+
+    Call it only while the state is None. Never raises.
+    """
+    if key not in PRICE_KEYS:
+        return None
+    if getattr(coordinator, "price_store", None) is None:
+        return reason_payload(REASON_NO_PRICE_STORE)
+    if getattr(coordinator, "priced_quarters_error", None):
+        return reason_payload(REASON_PRICE_CALCULATION_FAILED)
+    if getattr(coordinator, "tariff_rules_missing", False):
+        return reason_payload(REASON_NO_TARIFF_RULES)
+    return reason_payload(REASON_NO_PRICE_DATA)

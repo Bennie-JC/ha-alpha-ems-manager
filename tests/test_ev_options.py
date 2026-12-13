@@ -28,7 +28,6 @@ from custom_components.alpha_ems_manager.ems.ev.const import (
     CONF_EV_CHARGE_SWITCH_ENTITY,
     CONF_EV_CURRENT_NUMBER_ENTITY,
     CONF_EV_ENERGY_ADDED_ENTITY,
-    CONF_EV_LABEL,
     CONF_EV_MODE_SELECT_ENTITY,
     CONF_EV_POWER_NUMBER_ENTITY,
     CONF_EV_SOC_ENTITY,
@@ -40,7 +39,6 @@ NEW_ENTITY_KEYS = {
     CONF_EV_SOC_ENTITY,
     CONF_EV_STATE_ENTITY,
     CONF_EV_ENERGY_ADDED_ENTITY,
-    CONF_EV_LABEL,
     CONF_EV_CHARGE_SWITCH_ENTITY,
     CONF_EV_CURRENT_NUMBER_ENTITY,
     CONF_EV_POWER_NUMBER_ENTITY,
@@ -185,12 +183,10 @@ async def test_new_entity_fields_are_optional_and_saved(
             CONF_EV_POWER_MIN_W: 1400,
             CONF_EV_POWER_MAX_W: 7400,
             CONF_EV_SOC_ENTITY: "sensor.car_battery",
-            CONF_EV_LABEL: "Family car",
         },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert setup_integration.options[CONF_EV_SOC_ENTITY] == "sensor.car_battery"
-    assert setup_integration.options[CONF_EV_LABEL] == "Family car"
     assert CONF_EV_MODE_SELECT_ENTITY not in setup_integration.options
 
 

@@ -256,7 +256,6 @@ from .ems.ev.const import (
     CONF_EV_ENERGY_ADDED_ENTITY,
     CONF_EV_GRID_IMPORT_LIMIT_KW,
     CONF_EV_KWH_PER_100KM,
-    CONF_EV_LABEL,
     CONF_EV_MANUAL_KM,
     CONF_EV_MANUAL_KWH,
     CONF_EV_MIN_SOC,
@@ -926,15 +925,6 @@ def _ev_schema(
                     _ev_entity_field(CONF_EV_STATE_ENTITY, current, hints, "sensor"),
                     _ev_entity_field(
                         CONF_EV_ENERGY_ADDED_ENTITY, current, hints, "sensor"
-                    ),
-                    (
-                        vol.Optional(
-                            CONF_EV_LABEL,
-                            description={
-                                "suggested_value": current(CONF_EV_LABEL, None)
-                            },
-                        ),
-                        selector.TextSelector(),
                     ),
                     _ev_entity_field(
                         CONF_EV_CHARGE_SWITCH_ENTITY, current, hints, "switch"
@@ -1748,8 +1738,9 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
                 needed.add("detected")
             if missing_items(profile):
                 needed.add("missing")
-            if _preferences_schema(_categories_of(profile, set())).schema:
-                needed.add("preferences")
+            # Which preferences apply depends on the missing-step answers, so
+            # the step is decided when it is reached and skipped when empty.
+            needed.add("preferences")
             self._wizard_state = WizardState(
                 profile=profile, remaining=remaining_steps(needed)
             )
@@ -1949,7 +1940,7 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Choose the supplier contract; leaving it empty stores nothing.
 
-        Stores the same two keys as the economics options page.
+        Stores the same two keys as the supplier options page.
         """
         state = self._wizard()
         choices = await async_supplier_choices(self.hass, dt_util.now().date())
@@ -1988,6 +1979,8 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
         """Ask comfort and savings preferences, only for equipment present."""
         state = self._wizard()
         present = _present_categories(state)
+        if not _preferences_schema(present).schema:
+            return await self._async_goto("preferences")
         errors: dict[str, str] = {}
         if user_input is not None:
             errors = _validate_preferences(present, user_input)

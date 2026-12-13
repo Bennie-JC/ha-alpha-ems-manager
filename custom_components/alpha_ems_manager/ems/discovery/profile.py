@@ -71,6 +71,9 @@ class EvInfo:
     ref: str
     soc_entity: D[str] | None = None
     capacity_kwh: D[float] | None = None
+    plug_entity: D[str] | None = None
+    # ``ref`` of the linked charger device, when the registry shows a link.
+    charger_ref: str | None = None
 
 
 @dataclass(frozen=True)
@@ -78,6 +81,14 @@ class ChargerInfo:
     ref: str
     max_power_kw: D[float] | None = None
     phases: D[int] | None = None
+    power_entity: D[str] | None = None
+    switch_entity: D[str] | None = None
+    # Current-control ``number`` entity (unit A) with its min/max in amperes.
+    current_entity: D[str] | None = None
+    current_min_a: D[float] | None = None
+    current_max_a: D[float] | None = None
+    # False when the charger has no current control (on/off at best).
+    steerable: D[bool] | None = None
 
 
 @dataclass(frozen=True)

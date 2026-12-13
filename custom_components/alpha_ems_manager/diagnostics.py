@@ -63,7 +63,6 @@ from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.report import insight_report
 from .ems.outage.report import export_summary
-from .ems.tariffs.from_options import TARIFF_RULES_WARN_FROM, tariff_rules_missing
 from .ems_bridge import effective_round_trip_percent
 from .ems_price_service import RefreshStatus
 from .ems_runtime.registry_notice import async_load_registry, registry_health
@@ -1117,12 +1116,47 @@ def _price_source_report(coordinator: Any) -> dict[str, Any]:
     status = getattr(service, "last_status", None) or getattr(
         coordinator, "price_status", None
     )
-    return price_source_diagnostics(
+    block = price_source_diagnostics(
         status,
         store,
         sources=tuple(getattr(service, "sources", ())),
         retention_days=getattr(store, "_retention_days", None),
     )
+    block["fallback"] = _price_fallback_report(service)
+    return block
+
+
+def _price_fallback_report(service: Any) -> dict[str, Any]:
+    """Active source, per-source health and the bounded fallback history.
+
+    Allow-listed fields only: source names, ISO timestamps, short reasons
+    (the service already strips URLs and tokens from them).
+    """
+    health = getattr(service, "source_health", None) or ()
+    history = getattr(service, "fallback_history", None) or ()
+    return {
+        "active_source": getattr(service, "active_source", None),
+        "source_health": [
+            {
+                "source": h.source,
+                "last_success": _iso(h.last_success),
+                "last_failure": _iso(h.last_failure),
+                "last_failure_reason": h.last_failure_reason,
+                "consecutive_failures": h.consecutive_failures,
+            }
+            for h in health
+        ],
+        "history": [
+            {
+                "at": _iso(e.at),
+                "kind": e.kind,
+                "source": e.source,
+                "previous": e.previous,
+                "reason": e.reason,
+            }
+            for e in tuple(history)[-20:]
+        ],
+    }
 
 
 async def _comparison_report(
@@ -1594,10 +1628,6 @@ async def async_get_config_entry_diagnostics(
             },
             "tariff_rules": {
                 "rules_from_set": bool(str(config.tariff_rules_from or "").strip()),
-                "missing": tariff_rules_missing(
-                    config.tariff_rules_from, dt_util.now().date()
-                ),
-                "warn_from": TARIFF_RULES_WARN_FROM.isoformat(),
             },
             "tariff_registry": registry_health(config, dt_util.now().date()),
             "leading_source": {
