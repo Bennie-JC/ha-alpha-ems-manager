@@ -1,0 +1,166 @@
+"""Replay run: refusals before data is opened, allow-list, checks (SYNTHETIC)."""
+
+import json
+import re
+import shutil
+from pathlib import Path
+
+import pytest
+from twin import private_run
+from twin import replay_private_run as rpr
+
+FIX = Path(__file__).parent / "fixtures" / "replay"
+
+
+@pytest.fixture(scope="module")
+def data(tmp_path_factory):
+    root = tmp_path_factory.mktemp("data") / "snap"
+    root.mkdir()
+    shutil.copy(FIX / rpr.SNAPSHOT_NAME, root)
+    return root
+
+
+@pytest.fixture(scope="module")
+def out_dir(data, tmp_path_factory):
+    out = tmp_path_factory.mktemp("out") / "res"
+    assert rpr.main(["--data", str(data), "--out", str(out)]) == 0
+    return out
+
+
+@pytest.fixture
+def summary(out_dir):
+    return json.loads((out_dir / rpr.OUT_NAME).read_text())
+
+
+def test_only_the_summary_is_written(out_dir):
+    assert [p.name for p in out_dir.iterdir()] == [rpr.OUT_NAME]
+
+
+def test_all_checks_pass_on_the_fixture(summary):
+    assert {k: v["status"] for k, v in summary["checks"].items()} == dict.fromkeys(
+        rpr.CHECKS, "pass"
+    )
+    assert "end_soc_kwh" in summary
+
+
+def test_output_passes_guards_and_hash(summary):
+    private_run.check_output(summary)
+    rpr.check_schema(summary)
+    assert re.fullmatch(r"[0-9a-f]{64}", summary["input_sha256"]["snapshot"])
+    assert summary["input_sha256"]["snapshot"] == rpr.sha256_file(
+        FIX / rpr.SNAPSHOT_NAME
+    )
+
+
+def test_no_dates_or_entities_in_output(out_dir):
+    text = (out_dir / rpr.OUT_NAME).read_text()
+    assert not private_run.ENTITY_TOKEN.search(text)
+    assert not re.search(r"\d{4}-\d{2}-\d{2}", text)
+
+
+def test_volumes_are_consistent(summary):
+    q, k = summary["volumes"]["quarters"], summary["volumes"]["kwh"]
+    assert all(q[x] > 0 for x in ("charge", "discharge", "buy"))
+    assert all(isinstance(v, int) for v in q.values()) and all(
+        v >= 0 for v in k.values()
+    )
+
+
+def test_same_input_is_byte_identical(data, out_dir, tmp_path):
+    rpr.main(["--data", str(data), "--out", str(tmp_path / "b")])
+    assert (tmp_path / "b" / rpr.OUT_NAME).read_bytes() == (
+        out_dir / rpr.OUT_NAME
+    ).read_bytes()
+
+
+def test_schema_rejects_extra_keys_and_bad_status(summary):
+    extra = json.loads(json.dumps(summary))
+    extra["checks"]["net_cost"]["date"] = "x"
+    with pytest.raises(ValueError, match="unexpected keys"):
+        rpr.check_schema(extra)
+    bad = json.loads(json.dumps(summary))
+    bad["checks"]["net_cost"]["status"] = "maybe"
+    with pytest.raises(ValueError, match="status"):
+        rpr.check_schema(bad)
+
+
+def test_a_broken_wear_rate_is_reported_as_fail(data, tmp_path, monkeypatch):
+    real = rpr.simulate
+
+    def skewed(frame, tariff, battery, strat):
+        res = real(frame, tariff, battery, strat)
+        res.steps["degradation_eur"] *= 2
+        return res
+
+    monkeypatch.setattr(rpr, "simulate", skewed)
+    res = rpr.build_result(data)
+    assert res["checks"]["wear_cost"]["status"] == "fail"
+    assert res["checks"]["net_cost"]["status"] == "fail"
+
+
+@pytest.mark.parametrize(
+    ("mutate", "match"),
+    [
+        (lambda d: d.update(version=2), "version"),
+        (lambda d: d.update(load_kwh=d["load_kwh"][:50]), "equal-length"),
+        (lambda d: d.update(battery={"nope": 1}), "battery"),
+        (lambda d: d["pv_kwh"].__setitem__(0, -1.0), "non-negative"),
+    ],
+)
+def test_bad_snapshot_is_refused_without_echoing_values(data, tmp_path, mutate, match):
+    doc = json.loads((FIX / rpr.SNAPSHOT_NAME).read_text())
+    mutate(doc)
+    bad = tmp_path / "bad"
+    bad.mkdir()
+    (bad / rpr.SNAPSHOT_NAME).write_text(json.dumps(doc))
+    with pytest.raises(SystemExit, match=match):
+        rpr.build_result(bad)
+
+
+# --- refusals happen before --data is opened and create nothing
+def run_refused(out, data):
+    with pytest.raises(SystemExit) as e:
+        rpr.main(["--data", str(data), "--out", str(out)])
+    assert e.value.code not in (0, None)
+    return str(e.value.code)
+
+
+def test_out_inside_repo_refused(tmp_path):
+    out = private_run.REPO_ROOT / "replay_out_must_not_exist"
+    assert "git work tree" in run_refused(out, tmp_path / "missing")
+    assert not out.exists()
+
+
+def test_out_inside_git_dir_refused(tmp_path):
+    (tmp_path / "repo" / ".git").mkdir(parents=True)
+    out = tmp_path / "repo" / "sub" / "out"
+    assert "git work tree" in run_refused(out, tmp_path / "missing")
+    assert not out.exists() and not (tmp_path / "repo" / "sub").exists()
+
+
+def test_out_symlink_into_repo_refused(tmp_path):
+    link = tmp_path / "link"
+    link.symlink_to(private_run.REPO_ROOT)
+    out = link / "replay_out_must_not_exist"
+    assert "git work tree" in run_refused(out, tmp_path / "missing")
+    assert not (private_run.REPO_ROOT / "replay_out_must_not_exist").exists()
+
+
+def test_out_inside_or_equal_to_data_refused(data):
+    for out in (data / "res", data):
+        assert "data directory" in run_refused(out, data)
+    assert not (data / "res").exists()
+
+
+def test_out_symlink_into_data_refused(data, tmp_path):
+    link = tmp_path / "dlink"
+    link.symlink_to(data)
+    assert "data directory" in run_refused(link / "res", data)
+    assert not (data / "res").exists()
+
+
+def test_missing_data_is_refused(tmp_path, monkeypatch):
+    monkeypatch.delenv("TWIN_PRIVATE_DATA", raising=False)
+    with pytest.raises(SystemExit, match="--data is required"):
+        rpr.main(["--out", str(tmp_path / "o")])
+    assert not (tmp_path / "o").exists()
