@@ -19,6 +19,16 @@ CONF_EV_MANUAL_KWH: Final = "ev_manual_kwh"
 CONF_EV_MANUAL_KM: Final = "ev_manual_km"
 CONF_EV_KWH_PER_100KM: Final = "ev_kwh_per_100km"
 CONF_EV_DEPARTURE_WEEKDAYS: Final = "ev_departure_weekdays"
+# Entities of the car and the charger (all optional, no brand-specific code).
+# The cable-connected entity is ``ev_charger_entity`` and the charge-power sensor
+# is ``ev_power_entity``; both live in the integration ``const.py``.
+CONF_EV_STATE_ENTITY: Final = "ev_state_entity"
+CONF_EV_ENERGY_ADDED_ENTITY: Final = "ev_energy_added_entity"
+CONF_EV_LABEL: Final = "ev_label"
+CONF_EV_CHARGE_SWITCH_ENTITY: Final = "ev_charge_switch_entity"
+CONF_EV_CURRENT_NUMBER_ENTITY: Final = "ev_current_number_entity"
+CONF_EV_POWER_NUMBER_ENTITY: Final = "ev_power_number_entity"
+CONF_EV_MODE_SELECT_ENTITY: Final = "ev_mode_select_entity"
 
 DEFAULT_EV_MIN_SOC: Final = 0.2
 DEFAULT_EV_TARGET_SOC: Final = 0.8
@@ -42,3 +52,29 @@ REASON_INVALID_EFFICIENCY: Final = "invalid_efficiency"
 REASON_INVALID_MANUAL_KWH: Final = "invalid_manual_kwh"
 REASON_INVALID_MANUAL_KM: Final = "invalid_manual_km"
 REASON_INVALID_CONSUMPTION: Final = "invalid_kwh_per_100km"
+
+# Sensor health (ems/ev/health.py). Generous default: slow cloud chargers and
+# cars may report only every few minutes, so staleness must not trip too early.
+DEFAULT_MAX_READING_AGE_S: Final = 1800.0
+DEFAULT_MAX_POWER_KW: Final = 50.0
+# An energy counter may drop by this fraction of its previous value (rounding,
+# resolution) before it counts as a reset or glitch.
+ENERGY_DROP_TOLERANCE_KWH: Final = 0.5
+
+HEALTH_OK: Final = "ok"
+HEALTH_STALE: Final = "stale"
+HEALTH_IMPLAUSIBLE: Final = "implausible"
+HEALTH_UNAVAILABLE: Final = "unavailable"
+
+# Charger control modes (ems/ev/capabilities.py).
+CONTROL_CURRENT: Final = "current"
+CONTROL_POWER: Final = "power"
+CONTROL_SWITCH_ONLY: Final = "switch_only"
+CONTROL_NONE: Final = "none"
+
+# Conflict detection (ems/ev/conflict.py): separate hysteresis times.
+DEFAULT_MIN_ON_S: Final = 300.0
+DEFAULT_MIN_OFF_S: Final = 120.0
+CONFLICT_NONE: Final = "none"
+CONFLICT_UNPLANNED_CHARGING: Final = "unplanned_charging"
+CONFLICT_EXTERNAL_OVERRIDE: Final = "external_override"
