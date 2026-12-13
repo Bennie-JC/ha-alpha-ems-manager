@@ -148,11 +148,11 @@ def test_collect_js_finds_nested_texts_and_cards_once() -> None:
 
 def test_missing_text_fails_and_is_listed() -> None:
     gap = browser.PageResult(
-        "expectations", "nl", scenario="blocked", missing_texts=["missing: x"]
+        browser.EXPECTATIONS_VIEW, "nl", scenario="blocked", missing_texts=["x"]
     )
     report = browser.build_report([browser.PageResult("0", "nl"), gap])
     assert browser.exit_code(report) == 1
-    assert report["failing"][0]["missing_texts"] == ["missing: x"]
+    assert report["failing"][0]["missing_texts"] == ["x"]
     assert [r["ok"] for r in report["results"]] == [True, False]
     assert report["results"][1]["scenario"] == "blocked"
 
@@ -192,3 +192,11 @@ def test_scenario_check_text_is_wired_to_expectations(monkeypatch, tmp_path) -> 
     run.main(_args(tmp_path))
     assert got["blocked"]("en", "nothing here")
     assert got["confirmed"]("nl", "nothing here")
+
+
+def test_expectations_result_name_is_no_view_path() -> None:
+    from scripts.dashboard_e2e import lovelace as lv
+
+    cfg = {"views": [{"path": "expectations"}, {"path": "plan"}]}
+    assert browser.EXPECTATIONS_VIEW not in lv.view_paths(cfg)
+    assert "/" not in browser.EXPECTATIONS_VIEW

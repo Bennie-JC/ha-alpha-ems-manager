@@ -17,6 +17,9 @@ BAD_TEXT = re.compile(r"entity not available|entity not found", re.I)
 #: Console messages from the Lovelace config (card or view schema errors).
 LOVELACE_ERROR = re.compile(r"lovelace|hui-|card", re.I)
 SETTLE_TIMEOUT_MS = 30_000
+#: View name of the per-language scenario result; never a Lovelace view path (the
+#: managed dashboard has a real ``expectations`` view).
+EXPECTATIONS_VIEW = "@scenario-texts"
 
 #: Walks the DOM including open shadow roots; returns error cards and bad texts.
 COLLECT_JS = """(pattern) => {
@@ -153,7 +156,7 @@ def check_views(
     """Open every view in every language; screenshot each. Needs playwright.
 
     ``check_text(language, page_text)`` returns the failed expectations about the
-    text of all views together; they land in one extra ``expectations`` result per
+    text of all views together; they land in one extra ``EXPECTATIONS_VIEW`` result per
     language, so a missing text fails the run.
     """
     from playwright.sync_api import sync_playwright
@@ -199,7 +202,7 @@ def check_views(
                 if check_text is not None:
                     results.append(
                         PageResult(
-                            view="expectations",
+                            view=EXPECTATIONS_VIEW,
                             language=language,
                             scenario=scenario,
                             missing_texts=check_text(language, "\n".join(texts)),
