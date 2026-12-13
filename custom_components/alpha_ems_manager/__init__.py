@@ -74,6 +74,7 @@ from .storage_dual_write import converge_sealed_cursor
 from .storage_migration import (
     async_activate_storage,
     async_load_marker,
+    async_remove_marker,
     needs_activation,
 )
 
@@ -424,6 +425,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     await LedgerStore(hass, entry.entry_id).async_remove()
     await NetReturnStore(hass, entry.entry_id).async_remove()
     await PriceStore(hass, entry.entry_id).async_remove()
+    await async_remove_marker(hass, entry.entry_id)
 
     history = ForecastHistoryStore(hass, entry.entry_id)
     await history.async_load()

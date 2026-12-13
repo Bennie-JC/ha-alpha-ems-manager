@@ -262,6 +262,11 @@ def remove_migration_files(storage_dir: Path, entry_id: str) -> list[str]:
     return removed
 
 
+async def async_remove_marker(hass: HomeAssistant, entry_id: str) -> None:
+    """Delete the migration marker store of a removed entry."""
+    await _marker_store(hass, entry_id).async_remove()
+
+
 async def async_remove_migration_files(hass: HomeAssistant, entry_id: str) -> list[str]:
     """Executor wrapper of :func:`remove_migration_files`."""
     storage_dir = Path(hass.config.path(".storage"))

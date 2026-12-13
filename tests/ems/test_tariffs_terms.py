@@ -193,10 +193,8 @@ def test_module_imports_nothing_from_homeassistant():
 def test_uncertain_terms_lists_unconfirmed_rule_values_by_name():
     names = uncertain_terms(None, local_date=date(2027, 3, 1))
     assert names == ("energy_tax_eur_kwh", "tax_reduction_eur_year")
-    # 2026: energy tax is confirmed, the tax reduction is not known
-    assert uncertain_terms(None, local_date=date(2026, 3, 1)) == (
-        "tax_reduction_eur_year",
-    )
+    # 2026: energy tax and the tax reduction (519.80, #826) are confirmed
+    assert uncertain_terms(None, local_date=date(2026, 3, 1)) == ()
     assert uncertain_terms(None) == ()
 
 

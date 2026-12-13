@@ -2,9 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **46 sensors, one binary sensor and one select** — 48 in total, plus up to three optional expectation sensors.
+**In one sentence:** Alpha EMS creates **46 sensors, one binary sensor, one select and one switch** — 49 in total, plus up to three optional expectation sensors.
 
-<!-- entity-count: 48 -->
+<!-- entity-count: 49 -->
 
 ## Why this matters
 
@@ -69,9 +69,10 @@ itself is not loaded.
 | [Problem](#problem-binary-sensor) | — | **binary sensor** |
 | Insight sensors (12, see [below](#insight-sensors)) | various | insight |
 | [Control Mode](#control-mode) | — | **control (writable)** |
+| [EV Charge Now](#ev-charge-now-switch) | — | **switch (writable)** |
 
-The overview lists 33 rows. The insight sensors count as one row but are twelve entities,
-which makes 44 sensors, one binary sensor and one select.
+The overview lists 34 rows. The insight sensors count as one row but are twelve entities,
+which makes 44 sensors, one binary sensor, one select and one switch.
 
 Deprecated: [Learning Days](#learning-days), [Forecast Error Yesterday](#forecast-error-yesterday)
 and *Throughput today* still exist. See the [migration table](#migration-and-replacement-table).
@@ -475,6 +476,18 @@ On while a problem holds. The `issues` attribute lists short codes: `repair_open
 repair of a problem family), `fallback_active` and `stale_data` (stale prices or PV
 forecast). Off with an empty list. The informational deprecation notices below do not
 count.
+
+---
+
+## EV charge-now switch
+
+`switch.alpha_ems_ev_charge_now` — turns on a manual "charge now"
+
+While on, the plan requires the EV target as early as it fits, or as much of it as is
+deliverable (reason `charge_now_partial`). The switch only changes the plan input: every
+write still passes the existing write gates, and charging stays blocked while the outage
+state is not `normal`. It turns itself off at the target SoC or when the cable is removed,
+and it is off after a restart (the state is kept in memory only).
 
 ---
 

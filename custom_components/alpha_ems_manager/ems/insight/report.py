@@ -9,10 +9,27 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from ...const import NG_FALLBACK_REASON_OPTIONS
-
 STRATEGIES = frozenset({"lp", "dp", "native", "off"})
-FALLBACK_REASONS = frozenset(NG_FALLBACK_REASON_OPTIONS)
+# Mirrors ``const.NG_FALLBACK_REASON_OPTIONS`` (HA-bound, so not importable
+# here); ``tests/ems/insight/test_report.py`` pins that the two stay equal.
+FALLBACK_REASONS = frozenset(
+    {
+        "solver_failed",
+        "solver_timeout",
+        "inputs_missing",
+        "not_configured",
+        "stale_prices",
+        "stale_pv_forecast",
+        "modelled_prices_only",
+        "plan_missing",
+        "recovering",
+        "selector_error",
+        "steering_own",
+        "no_solver",
+        "runner_error",
+        "unknown_fallback",
+    }
+)
 BOUND_LABELS = frozenset({"upper-bound", "near-upper-bound"})
 PRICE_SOURCES = frozenset({"supplier", "local_forecast"})
 

@@ -322,6 +322,15 @@ CONTRACT: dict[str, dict[str, object]] = {
         "state_class": None,
         "icon": None,
     },
+    # #1009: the manual EV charge-now switch (a new platform).
+    "switch.alpha_ems_ev_charge_now": {
+        "unique_id_suffix": "ev_charge_now",
+        "name": "Alpha EMS EV charge now",
+        "unit": None,
+        "device_class": None,
+        "state_class": None,
+        "icon": None,
+    },
 }
 
 
@@ -348,15 +357,16 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
     # 42 -> 39 with the three retired DP-tied sensors (#637), 39 -> 40 with the
     # campaign starts counter (#780), 40 -> 43 with the three forecast error trend
     # sensors (#910; named in ``TREND_ENTITIES``, outside the phase tables),
-    # 43 -> 46 with the three EV dashboard sensors (#1007), 46 -> 48 with the two
-    # always-on expectation sensors (#1017; ``EXPECTATION_ENTITIES``).
+    # 43 -> 46 with the three EV dashboard sensors (#1007), 46 -> 47 with the
+    # EV charge-now switch (#1009), 47 -> 49 with the two always-on expectation
+    # sensors (#1017; ``EXPECTATION_ENTITIES``).
     assert len(created) == (
         len(CONTRACT)
         + len(INSIGHT_ENTITIES)
         + len(TREND_ENTITIES)
         + len(EXPECTATION_ENTITIES)
     )
-    assert len(created) == 48
+    assert len(created) == 49
 
 
 def test_trend_sensors_registry_metadata(hass: HomeAssistant) -> None:
@@ -465,6 +475,7 @@ PHASE_EIGHT_ENTITIES = {
     "sensor.alpha_ems_battery_owner",
     "sensor.alpha_ems_campaign_starts_today",  # #780
     "sensor.alpha_ems_ev_charge_plan",  # #1007
+    "switch.alpha_ems_ev_charge_now",  # #1009
     "sensor.alpha_ems_ev_expected_soc_at_departure",  # #1007
     "sensor.alpha_ems_ev_decision_reason",  # #1007
     *BETA_THIRTY_SEVEN_ENTITIES,
@@ -654,7 +665,7 @@ def test_no_binary_sensors_or_other_platforms(hass: HomeAssistant) -> None:
     # third platform appearing still fails. The control mode has to be a runtime
     # control rather than a configuration field -- a user stopping the
     # integration should not have to open a dialog to do it.
-    assert domains == {"sensor", "select", "binary_sensor"}
+    assert domains == {"sensor", "select", "binary_sensor", "switch"}
 
 
 @pytest.mark.parametrize("entity_id", sorted(CONTRACT))
