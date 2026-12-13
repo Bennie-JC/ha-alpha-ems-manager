@@ -26,6 +26,7 @@ __init__.py::_migrate_2_2_to_2_3::async_update_entry config one-off options sche
 __init__.py::_migrate_2_3_to_2_4::async_update_entry config one-off options schema migration at setup; adds the own-engine and Frank supplier options for an FQP setup, never overwrites, touches options only
 __init__.py::_migrate_2_4_to_2_5::async_remove storage one-off registry cleanup at setup; removes only the three retired DP-tied sensor entries of this config entry (matched by unique_id suffix), nothing else
 __init__.py::_migrate_2_4_to_2_5::async_update_entry config one-off minor-version bump after the registry cleanup; touches nothing else
+__init__.py::_migrate_2_5_to_2_6::async_update_entry config one-off options migration at setup; moves two retired option keys into _retired_options, touches options only
 config_flow.py::AlphaEmsOptionsFlow.async_step_outage::async_save storage saves the user's outage target policy in our own outage store; no actuator effect
 config_flow.py::AlphaEmsOptionsFlow.async_step_outage_priorities::async_save storage saves the user's outage priorities in our own outage store; no actuator effect
 __init__.py::async_remove_entry::async_remove storage runs only when the user removes the config entry; deletes our own stores

@@ -247,12 +247,35 @@ def _migrate_2_4_to_2_5(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
     hass.config_entries.async_update_entry(entry, minor_version=5)
 
 
+#: Options nothing reads any more; their stored values are kept, not dropped.
+RETIRED_OPTIONS_KEY = "_retired_options"
+_RETIRED_OPTION_KEYS = ("ev_label", "boiler_control_confirmed")
+
+
+def _migrate_2_5_to_2_6(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+    """Move the two retired option keys into ``options["_retired_options"]``.
+
+    Only keys that are present are copied, an existing entry there is never
+    overwritten and no empty container is invented. ``data`` is untouched.
+    """
+    options = dict(entry.options)
+    present = [key for key in _RETIRED_OPTION_KEYS if key in options]
+    if present:
+        retired = dict(options.get(RETIRED_OPTIONS_KEY) or {})
+        for key in present:
+            value = options.pop(key)
+            retired.setdefault(key, value)
+        options[RETIRED_OPTIONS_KEY] = retired
+    hass.config_entries.async_update_entry(entry, options=options, minor_version=6)
+
+
 #: Table-driven minor steps keyed by (major, minor) they migrate *from*.
 _MINOR_STEPS = {
     (2, 1): _migrate_2_1_to_2_2,
     (2, 2): _migrate_2_2_to_2_3,
     (2, 3): _migrate_2_3_to_2_4,
     (2, 4): _migrate_2_4_to_2_5,
+    (2, 5): _migrate_2_5_to_2_6,
 }
 
 
