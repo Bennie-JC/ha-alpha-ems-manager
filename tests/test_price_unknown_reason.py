@@ -112,7 +112,8 @@ def test_a_value_error_from_the_price_builder_does_not_escape(monkeypatch, caplo
         raise ValueError("invented tariff failure")
 
     monkeypatch.setattr(
-        "custom_components.alpha_ems_manager.coordinator.prices_for_quarters", boom
+        "custom_components.alpha_ems_manager.coordinator.AllInPriceService.quarters",
+        boom,
     )
     state = MagicMock()
     state.price_store = make_store()

@@ -324,7 +324,7 @@ from .ems.tariffs.from_options import options_from_mapping
 from .ems.tariffs.registry import Profile, Registry, profile_at
 from .ems.tariffs.rule_status import OVERRIDE, tariff_rule_statuses
 from .ems.tariffs.rules import CONFIRMED, DUTCH_RULES
-from .ems.tariffs.terms import UserTerms
+from .ems.tariffs.terms import UserTerms, unconfirmed_kinds
 from .ems_runtime.outage_failsafe import async_clear_failsafe
 from .ems_runtime.outage_shadow import shadow_export_present
 from .ems_runtime.registry_notice import async_load_registry
@@ -1215,6 +1215,20 @@ def _override_key(kind: str) -> str:
     return f"override_{kind}"
 
 
+def _confirm_key(kind: str) -> str:
+    return f"confirm_{kind}"
+
+
+def _open_kinds(profile: Profile, terms: UserTerms) -> tuple[str, ...]:
+    """Unconfirmed kinds with a catalogue value that the user has not settled.
+
+    A component the user confirmed or gave an amount is no longer open. A
+    missing value (no amount in the catalogue) can only be settled by an amount.
+    """
+    settled = set(terms.confirmed_components) | {k for k, _ in terms.overrides}
+    return tuple(k for k in unconfirmed_kinds(profile) if k not in settled)
+
+
 def _supplier_terms_schema(profile: Profile, terms: UserTerms) -> vol.Schema:
     """Confirm/correct form: one number box per component, a condition list."""
     overrides = dict(terms.overrides)
@@ -1234,7 +1248,15 @@ def _supplier_terms_schema(profile: Profile, terms: UserTerms) -> vol.Schema:
         ] = selector.SelectSelector(
             selector.SelectSelectorConfig(options=conditions, multiple=True)
         )
+    unconfirmed = set(unconfirmed_kinds(profile))
     for comp in profile.components:
+        if comp.kind in unconfirmed and comp.value is not None:
+            fields[
+                vol.Optional(
+                    _confirm_key(comp.kind),
+                    default=comp.kind in terms.confirmed_components,
+                )
+            ] = selector.BooleanSelector()
         key = vol.Optional(
             _override_key(comp.kind),
             description={"suggested_value": overrides.get(comp.kind)},
@@ -3133,6 +3155,11 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             )
             data[CONF_USER_TERMS] = UserTerms(
                 overrides=overrides,
+                confirmed_components=frozenset(
+                    kind
+                    for kind in unconfirmed_kinds(profile)
+                    if user_input.get(_confirm_key(kind))
+                ),
                 slim_terugleveren=terms.slim_terugleveren,
                 smart_battery_bonus=terms.smart_battery_bonus,
                 yearly_volume_kwh=terms.yearly_volume_kwh,
@@ -3150,6 +3177,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             description_placeholders={
                 "supplier": f"{profile.supplier_id} / {profile.contract_id}",
                 "components": _describe_components(profile, terms),
+                "open": ", ".join(_open_kinds(profile, terms)) or "-",
                 "source": profile.source.url,
             },
         )

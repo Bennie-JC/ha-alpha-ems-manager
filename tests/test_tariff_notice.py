@@ -108,3 +108,67 @@ def test_translations_exist_with_the_placeholder(lang):
     assert doc["entity"]["sensor"]["ng_decision_reason"]["state"][
         "blocked_unconfirmed_tariffs"
     ]
+
+
+# --- confirming single components (#1299) ----------------------------------
+
+
+def _frank(terms):
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.ems.tariffs.registry import (
+        load_bundled,
+        profile_at,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import resolve
+
+    reg = load_bundled()
+    ver = profile_at(reg, "frank-energie", "dynamic", date(2026, 6, 1)).version
+    from dataclasses import replace
+
+    return resolve(
+        reg,
+        replace(terms, confirmed_profile_version=ver),
+        "frank-energie",
+        "dynamic",
+        date(2026, 6, 1),
+    )
+
+
+def test_a_component_counts_only_after_confirm_or_amount():
+    from custom_components.alpha_ems_manager.ems.tariffs.assessment import (
+        assess_tariffs,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import (
+        UserTerms,
+        unconfirmed_kinds,
+    )
+
+    both = ("feed_in_fee_per_kwh", "purchase_markup")
+    assert unconfirmed_kinds(_frank(UserTerms()).profile) == both
+    one = _frank(UserTerms(confirmed_components=frozenset({"purchase_markup"})))
+    assert unconfirmed_kinds(one.profile) == ("feed_in_fee_per_kwh",)
+    amount = _frank(
+        UserTerms(
+            confirmed_components=frozenset({"purchase_markup"}),
+            overrides=(("feed_in_fee_per_kwh", 0.01),),
+        )
+    )
+    assert unconfirmed_kinds(amount.profile) == ()
+    # the trading guard stays: any open component keeps the tariffs unconfirmed
+    from datetime import date
+
+    ok = assess_tariffs(None, one, date(2026, 6, 1))
+    assert "unconfirmed_supplier_profile:feed_in_fee_per_kwh" in ok.reasons
+    assert "unconfirmed_supplier_profile:purchase_markup" not in ok.reasons
+
+
+def test_confirmed_components_round_trip_and_reject_bad_input():
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import UserTerms
+
+    terms = UserTerms(confirmed_components=frozenset({"purchase_markup"}))
+    assert UserTerms.from_dict(terms.to_dict()) == terms
+    assert UserTerms.from_dict({}).confirmed_components == frozenset()
+    for bad in ("purchase_markup", [1], ["no_such_kind"]):
+        with pytest.raises(ValueError, match="confirmed_components"):
+            UserTerms.from_dict({"confirmed_components": bad})

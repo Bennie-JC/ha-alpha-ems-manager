@@ -399,3 +399,57 @@ async def test_invalid_tax_reduction_is_rejected(
     assert result["type"] is FlowResultType.FORM
     assert result["errors"]["base"] == error
     assert dict(setup_integration.options) == before
+
+
+async def test_terms_form_lists_open_components_and_stores_confirmation(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    step = await submit(
+        hass,
+        setup_integration.entry_id,
+        supplier_id="frank-energie",
+        contract_id="dynamic",
+    )
+    keys = [str(k) for k in step["data_schema"].schema]
+    assert "confirm_purchase_markup" in keys
+    assert "confirm_feed_in_fee_per_kwh" in keys
+    assert "confirm_feed_in_markup" not in keys  # already confirmed
+    assert "purchase_markup" in step["description_placeholders"]["open"]
+    result = await hass.config_entries.options.async_configure(
+        step["flow_id"],
+        {
+            "confirm_profile": True,
+            "confirm_purchase_markup": True,
+            "override_feed_in_fee_per_kwh": 0.01,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    terms = UserTerms.from_dict(setup_integration.options[CONF_USER_TERMS])
+    assert terms.confirmed_components == frozenset({"purchase_markup"})
+    assert dict(terms.overrides) == {"feed_in_fee_per_kwh": 0.01}
+
+
+async def test_terms_form_shows_nothing_open_once_settled(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    first = await submit(
+        hass,
+        setup_integration.entry_id,
+        supplier_id="frank-energie",
+        contract_id="dynamic",
+    )
+    await hass.config_entries.options.async_configure(
+        first["flow_id"],
+        {
+            "confirm_profile": True,
+            "confirm_purchase_markup": True,
+            "confirm_feed_in_fee_per_kwh": True,
+        },
+    )
+    again = await submit(
+        hass,
+        setup_integration.entry_id,
+        supplier_id="frank-energie",
+        contract_id="dynamic",
+    )
+    assert again["description_placeholders"]["open"] == "-"

@@ -261,10 +261,16 @@
       },
       "supplier_terms": {
         "title": "Bevestig je leveranciersvoorwaarden",
-        "description": "Profiel {supplier} (bron: {source}). Controleer elk onderdeel hieronder met je eigen contract. Onderdelen met UNCONFIRMED worden nooit stilzwijgend toegepast: bevestig het profiel zoals getoond, of vul je eigen waarde in.\n\n{components}",
+        "description": "Profiel {supplier} (bron: {source}). Controleer elk onderdeel hieronder met je eigen contract. Onderdelen met UNCONFIRMED worden nooit stilzwijgend toegepast: bevestig het profiel zoals getoond, of vul je eigen waarde in.\n\n{components}\n\nNog open: {open}. Bevestig elk onderdeel hieronder of vul een bedrag in; tot dan telt het als 0 in de prijs.",
         "data": {
           "confirm_profile": "Ik heb deze onderdelen gecontroleerd en bevestig ze",
           "confirmed_conditions": "Bonusvoorwaarden die voor mij gelden",
+          "confirm_purchase_markup": "Bevestig inkoopopslag",
+          "confirm_feed_in_markup": "Bevestig terugleveropslag",
+          "confirm_feed_in_fee_per_kwh": "Bevestig terugleverkosten per kWh",
+          "confirm_feed_in_fee_fixed_month": "Bevestig vaste terugleverkosten per maand",
+          "confirm_feed_in_bonus": "Bevestig terugleverbonus",
+          "confirm_fixed_monthly": "Bevestig vast maandbedrag",
           "override_purchase_markup": "Jouw eigen waarde voor inkoopopslag (optioneel)",
           "override_feed_in_markup": "Jouw eigen waarde voor terugleveropslag (optioneel)",
           "override_feed_in_fee_per_kwh": "Jouw eigen waarde voor terugleverkosten per kWh (optioneel)",
@@ -274,7 +280,13 @@
         },
         "data_description": {
           "confirm_profile": "Laat uit om het profiel onbevestigd te laten.",
-          "confirmed_conditions": "Alleen bevestigde bonusvoorwaarden tellen mee."
+          "confirmed_conditions": "Alleen bevestigde bonusvoorwaarden tellen mee.",
+          "confirm_purchase_markup": "Bevestig de waarde uit de catalogus zoals die is, of vul hieronder een bedrag in.",
+          "confirm_feed_in_markup": "Bevestig de waarde uit de catalogus zoals die is, of vul hieronder een bedrag in.",
+          "confirm_feed_in_fee_per_kwh": "Bevestig de waarde uit de catalogus zoals die is, of vul hieronder een bedrag in.",
+          "confirm_feed_in_fee_fixed_month": "Bevestig de waarde uit de catalogus zoals die is, of vul hieronder een bedrag in.",
+          "confirm_feed_in_bonus": "Bevestig de waarde uit de catalogus zoals die is, of vul hieronder een bedrag in.",
+          "confirm_fixed_monthly": "Bevestig de waarde uit de catalogus zoals die is, of vul hieronder een bedrag in."
         }
       },
       "ev": {
@@ -663,6 +675,7 @@
         "no_supplier": "Er is geen leverancier ingesteld, dus er is geen leveranciersprijs. Kies een leverancier in de opties voor leverancier en prijzen.",
         "own_price_source_off": "De eigen prijsbron staat uit, dus er zijn geen prijzen om te tonen.",
         "supplier_unresolved": "De ingestelde leverancier en het contract kunnen niet worden omgezet naar een prijsprofiel. Controleer de leverancier in de opties voor leverancier en prijzen.",
+        "no_learned_efficiency": "De round-trip-efficiëntie van de batterij is nog niet geleerd; alleen de ingestelde waarde is bekend.",
         "supplier_unconfirmed": "Het leveranciersprofiel is nog niet bevestigd, dus er is geen prijsprofiel om te gebruiken. Bevestig de leveranciersvoorwaarden op de economiepagina van de opties."
       }
     }

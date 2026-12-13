@@ -261,10 +261,16 @@
       },
       "supplier_terms": {
         "title": "Confirm your supplier terms",
-        "description": "Profile {supplier} (source: {source}). Check every component below against your own contract. Components marked UNCONFIRMED are never applied silently: confirm the profile as shown, or enter your own value.\n\n{components}",
+        "description": "Profile {supplier} (source: {source}). Check every component below against your own contract. Components marked UNCONFIRMED are never applied silently: confirm the profile as shown, or enter your own value.\n\n{components}\n\nStill open: {open}. Confirm each one below or enter an amount; until then it counts as 0 in the price.",
         "data": {
           "confirm_profile": "I checked these components and confirm them",
           "confirmed_conditions": "Bonus conditions that apply to me",
+          "confirm_purchase_markup": "Confirm purchase markup",
+          "confirm_feed_in_markup": "Confirm feed-in markup",
+          "confirm_feed_in_fee_per_kwh": "Confirm feed-in fee per kWh",
+          "confirm_feed_in_fee_fixed_month": "Confirm fixed feed-in fee per month",
+          "confirm_feed_in_bonus": "Confirm feed-in bonus",
+          "confirm_fixed_monthly": "Confirm fixed monthly fee",
           "override_purchase_markup": "Your own value for purchase markup (optional)",
           "override_feed_in_markup": "Your own value for feed-in markup (optional)",
           "override_feed_in_fee_per_kwh": "Your own value for feed-in fee per kWh (optional)",
@@ -274,7 +280,13 @@
         },
         "data_description": {
           "confirm_profile": "Leave off to keep the profile unconfirmed.",
-          "confirmed_conditions": "Only confirmed bonus conditions count."
+          "confirmed_conditions": "Only confirmed bonus conditions count.",
+          "confirm_purchase_markup": "Confirm the catalogue value as it stands, or enter an amount in the field below.",
+          "confirm_feed_in_markup": "Confirm the catalogue value as it stands, or enter an amount in the field below.",
+          "confirm_feed_in_fee_per_kwh": "Confirm the catalogue value as it stands, or enter an amount in the field below.",
+          "confirm_feed_in_fee_fixed_month": "Confirm the catalogue value as it stands, or enter an amount in the field below.",
+          "confirm_feed_in_bonus": "Confirm the catalogue value as it stands, or enter an amount in the field below.",
+          "confirm_fixed_monthly": "Confirm the catalogue value as it stands, or enter an amount in the field below."
         }
       },
       "ev": {
@@ -663,6 +675,7 @@
         "no_supplier": "No supplier is configured, so there is no supplier-based price. Choose a supplier in the supplier and prices options.",
         "own_price_source_off": "The own price source is switched off, so there are no prices to show.",
         "supplier_unresolved": "The configured supplier and contract cannot be resolved to a price profile. Check the supplier in the supplier and prices options.",
+        "no_learned_efficiency": "The battery round-trip efficiency has not been learned yet; only the configured value is known.",
         "supplier_unconfirmed": "The supplier profile has not been confirmed yet, so there is no price profile to use. Confirm the supplier terms on the economics page of the options."
       }
     }
