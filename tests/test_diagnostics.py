@@ -82,6 +82,8 @@ async def test_diagnostics_report_every_documented_section(
         "outage",
         # Why control is not steering (#1119): blocker codes, reason and step.
         "steering",
+        # Installation health checks: status, counts and failing check ids.
+        "health",
     }
 
 

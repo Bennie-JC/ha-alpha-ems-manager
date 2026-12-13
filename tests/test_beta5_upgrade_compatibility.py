@@ -289,6 +289,8 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         "sensor.alpha_ems_solve_time": f"{entry_id}_ng_solve_time",
         "sensor.alpha_ems_active_strategy": f"{entry_id}_ng_active_strategy",
         "sensor.alpha_ems_fallback_reason": f"{entry_id}_ng_fallback_reason",
+        "sensor.alpha_ems_system_status": f"{entry_id}_system_status",
+        "sensor.alpha_ems_steering_status": f"{entry_id}_steering_status",  # #1119
         "sensor.alpha_ems_net_return_today": f"{entry_id}_ng_net_return_today",
         "sensor.alpha_ems_net_return_this_month": f"{entry_id}_ng_net_return_month",
         "sensor.alpha_ems_start_advice": f"{entry_id}_ng_start_advice_time",

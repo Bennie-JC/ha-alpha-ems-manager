@@ -33,7 +33,7 @@ NO_EV = InstallationProfile(
 PV_ONLY = InstallationProfile(has_pv=True)
 
 #: Golden hash of the full profile; update on purpose when the layout changes.
-FULL_HASH = "af3da6e6beb1d3398a5f3d37783afe1b83038d958ab8e88482e07513755e4c0e"
+FULL_HASH = "a43959e2fea1cc6d60051b3010a2669088bbacad83a361df54f5470b92b01c2b"
 
 
 class _Entry:
@@ -85,7 +85,8 @@ def _entity_ids(config):
 
 
 def test_card_vocabulary_matches_the_yaml_test():
-    assert CORE_CARD_TYPES == CORE_CARDS
+    assert {"conditional"} == CORE_CARD_TYPES - CORE_CARDS
+    assert CORE_CARDS <= CORE_CARD_TYPES
 
 
 @pytest.mark.parametrize("profile", [FULL, NO_EV, PV_ONLY])
@@ -100,6 +101,7 @@ def test_cards_core_and_period(profile):
 
 def test_full_profile_has_every_view():
     assert _paths(_build(FULL)) == [
+        "plan",
         "flows",
         "expectations",
         "solar",
