@@ -1857,6 +1857,8 @@ def lp_suspended_now(coordinator: Any) -> bool:
             > 0,
             simulation_approved=isinstance(approval, Mapping)
             and approval.get("simulation_approved") is True,
+            shadow_forced=isinstance(approval, Mapping)
+            and approval.get("shadow_forced") is True,
         )
         data = getattr(coordinator, "data", None)
         outage = data.get("outage") if isinstance(data, Mapping) else None

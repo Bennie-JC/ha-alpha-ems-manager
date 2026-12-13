@@ -812,6 +812,10 @@
     }
   },
   "issues": {
+    "outage_failsafe": {
+      "title": "Outage automatic control fell back to shadow mode",
+      "description": "Outage automatic control hit a fault (reason: {reason}) and was switched back to shadow mode. It stays off until you re-enable it: open Alpha EMS Manager, choose Configure, go to the outage page and confirm the private simulation approval and automatic control again."
+    },
     "fqp_no_longer_needed": {
       "title": "Frank Quarter Prices is no longer needed",
       "description": "Alpha EMS Manager now fetches day-ahead prices itself and treats the Frank Quarter Prices integration only as a fallback. Your Frank setup was mapped to the Frank Energie supplier profile. You may now remove the Frank Quarter Prices integration; this notice clears when you do. To confirm the supplier terms: open Alpha EMS Manager, choose Configure, go to the economics page and confirm or correct the components of the Frank Energie profile."

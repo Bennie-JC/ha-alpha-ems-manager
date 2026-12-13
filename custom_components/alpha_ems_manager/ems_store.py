@@ -140,8 +140,15 @@ class OutageApprovalStore:
         )
 
     async def async_load(self) -> dict[str, Any]:
-        """Return ``{"simulation_approved", "approved_at"}``; not approved on error."""
-        empty: dict[str, Any] = {"simulation_approved": False, "approved_at": None}
+        """Return the approval flags and the failsafe latch; not approved on error.
+
+        Keys: ``simulation_approved``, ``approved_at``, ``shadow_forced``.
+        """
+        empty: dict[str, Any] = {
+            "simulation_approved": False,
+            "approved_at": None,
+            "shadow_forced": False,
+        }
         try:
             raw = await self._store.async_load()
         except Exception as err:
@@ -157,11 +164,22 @@ class OutageApprovalStore:
         return {
             "simulation_approved": approved,
             "approved_at": at if approved and isinstance(at, str) else None,
+            "shadow_forced": raw.get("shadow_forced") is True,
         }
 
     async def async_save(self, data: dict[str, Any]) -> None:
-        """Write the approval flag now."""
-        await self._store.async_save(data)
+        """Merge ``data`` into the stored dict and write it now.
+
+        Load-update-save: only the given keys change, so approving the simulation
+        keeps ``shadow_forced`` and a failsafe trip keeps the approval.
+        """
+        try:
+            raw = await self._store.async_load()
+        except Exception:
+            raw = None
+        merged = dict(raw) if isinstance(raw, dict) else {}
+        merged.update(data)
+        await self._store.async_save(merged)
 
     async def async_remove(self) -> None:
         """Delete the stored file."""
