@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -54,6 +55,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Interpreter for the venv (HA 2026.12 needs Python >= 3.14.2).",
     )
     parser.add_argument("--timeout", type=int, default=LOAD_TIMEOUT_S)
+    parser.add_argument(
+        "--scenario",
+        choices=("blocked", "confirmed"),
+        default="blocked",
+        help="Seed variant: tariffs unset (blocked) or confirmed.",
+    )
     parser.add_argument(
         "--expect-dashboard",
         nargs="?",
@@ -160,7 +167,9 @@ def run(args: argparse.Namespace) -> int:
     exe = ensure_venv(where["venv"], args.python, args.ha_version)
     status(step="venv", ok=True)
     port = free_port()
-    seed.seed_config_dir(where["config"], port)
+    # A fresh config dir per boot, so a second scenario never inherits storage.
+    shutil.rmtree(where["config"], ignore_errors=True)
+    seed.seed_config_dir(where["config"], port, args.scenario)
     status(step="seed", ok=True, port=port, integration=str(seed.INTEGRATION_SOURCE))
     base_url = f"http://127.0.0.1:{port}"
     log = (workdir / "hass.out").open("w")

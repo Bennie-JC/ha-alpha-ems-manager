@@ -23,6 +23,14 @@ DOMAIN = "alpha_ems_manager"
 #: The working-tree integration that gets copied into the temp config dir.
 INTEGRATION_SOURCE = ROOT / "custom_components" / DOMAIN
 ENTRY_TITLE = "Test EMS"
+#: Tariff options that make the tariffs confirmed (the user's own energy tax and
+#: a rules date in the past, so import and export differ). The blocked scenario
+#: leaves every tariff option unset. Invented values.
+CONFIRMED_TARIFF_OPTIONS = {
+    "tariff_rules_from": "2020-01-01",
+    "energy_tax_eur_kwh": 0.1,
+    "export_tax_refund_eur_kwh": 0.0,
+}
 
 #: Synthetic ids only: a pin test asserts every id starts with ``sensor.test_``.
 SOURCE_ENTITY_IDS = tuple(row[0] for row in fixture.SOURCE_STATES)
@@ -80,9 +88,20 @@ def _entry(entry_id: str, domain: str, title: str, **fields: Any) -> dict:
     }
 
 
-def config_entries_store(entry_id: str, frank_id: str) -> dict:
+def entry_options(scenario: str) -> dict[str, Any]:
+    """Synthetic entry options: ``blocked`` (tariffs unset) or ``confirmed``."""
+    if scenario == "blocked":
+        return dict(fixture.BETA58_OPTIONS_FIXTURE)
+    if scenario == "confirmed":
+        return {**fixture.BETA58_OPTIONS_FIXTURE, **CONFIRMED_TARIFF_OPTIONS}
+    raise ValueError(f"unknown scenario {scenario!r}")
+
+
+def config_entries_store(
+    entry_id: str, frank_id: str, scenario: str = "blocked"
+) -> dict:
     """The ``core.config_entries`` document with the synthetic EMS entry."""
-    merged = {**fixture.BETA58_OPTIONS_FIXTURE, "frank_entry_id": frank_id}
+    merged = {**entry_options(scenario), "frank_entry_id": frank_id}
     entries = [
         _entry(
             entry_id,
@@ -121,14 +140,14 @@ def copy_integration(config_dir: Path) -> Path:
     return target
 
 
-def seed_config_dir(config_dir: Path, port: int) -> str:
+def seed_config_dir(config_dir: Path, port: int, scenario: str = "blocked") -> str:
     """Write configuration, entries, stores and integration; return the entry id."""
     entry_id = uuid.uuid4().hex.upper()[:26]
     frank_id = uuid.uuid4().hex.upper()[:26]
     storage = config_dir / ".storage"
     storage.mkdir(parents=True, exist_ok=True)
     documents = {
-        "core.config_entries": config_entries_store(entry_id, frank_id),
+        "core.config_entries": config_entries_store(entry_id, frank_id, scenario),
         **fixture.plant_documents(entry_id),
     }
     for key, document in documents.items():

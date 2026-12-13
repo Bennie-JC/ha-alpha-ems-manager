@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.dashboard_e2e import RELEASE_CHECK_HA_VERSION, boot, seed, token
+from scripts.dashboard_e2e import RELEASE_CHECK_HA_VERSION, boot, expect, seed, token
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -100,3 +100,77 @@ def test_managed_dashboard_path_matches_the_integration() -> None:
     parsed = boot.build_parser().parse_args(["--expect-dashboard"])
     assert parsed.expect_dashboard == boot.DASHBOARD_URL_PATH
     assert boot.build_parser().parse_args([]).expect_dashboard is None
+
+
+def test_blocked_seed_leaves_tariffs_unset_and_confirmed_sets_them() -> None:
+    blocked = seed.entry_options("blocked")
+    confirmed = seed.entry_options("confirmed")
+    for key in seed.CONFIRMED_TARIFF_OPTIONS:
+        assert key not in blocked
+        assert confirmed[key] == seed.CONFIRMED_TARIFF_OPTIONS[key]
+    with pytest.raises(ValueError, match="unknown scenario"):
+        seed.entry_options("nope")
+
+
+def test_every_scenario_seed_is_synthetic() -> None:
+    for scenario in expect.SCENARIOS:
+        options = seed.entry_options(scenario)
+        entities = [v for k, v in options.items() if k.endswith("_entity")]
+        assert entities
+        assert all(e.startswith("sensor.test_") for e in entities)
+        store = seed.config_entries_store("E", "F", scenario)
+        assert store["data"]["entries"][0]["domain"] == seed.DOMAIN
+
+
+def test_boot_accepts_the_scenario() -> None:
+    args = boot.build_parser().parse_args(["--scenario", "confirmed"])
+    assert args.scenario == "confirmed"
+    assert boot.build_parser().parse_args([]).scenario == "blocked"
+
+
+@pytest.mark.parametrize("language", ["nl", "en"])
+def test_blocked_expectations_find_title_and_notice(language) -> None:
+    titles = expect._load_titles()[language]
+    page = (
+        f"{titles['card_plan_blocked']}\n"
+        f"{expect._plain(titles['plan_blocked_warning'])}\n"
+    )
+    assert expect.missing("blocked", language, page) == []
+    assert len(expect.missing("blocked", language, "empty page")) == 2
+    only_title = titles["card_plan_blocked"]
+    assert len(expect.missing("blocked", language, only_title)) == 1
+
+
+def test_blocked_state_is_asserted_per_scenario() -> None:
+    held = [{"state": expect.BLOCKED_STATE}, {"state": "on"}]
+    other = [{"state": "on"}]
+    assert expect.state_problems("blocked", held) == []
+    assert expect.state_problems("blocked", other)
+    assert expect.state_problems("confirmed", other) == []
+    assert expect.state_problems("confirmed", held)
+    page = "x"
+    assert expect.missing("blocked", "en", page, other)[-1].startswith("missing state")
+
+
+def test_state_text_comes_from_the_translations() -> None:
+    assert expect.state_text("en") != expect.state_text("nl")
+
+
+@pytest.mark.parametrize("language", ["nl", "en"])
+def test_confirmed_expectations_need_the_euro_benefit(language) -> None:
+    titles = expect._load_titles()[language]
+    card = titles["card_plan_decision"]
+    label = titles["plan_label_benefit"]
+    assert expect.missing("confirmed", language, f"{card} {label}: 1.25 EUR") == []
+    assert expect.missing("confirmed", language, f"{card} {label}:") != []
+    blocked_title = titles["card_plan_blocked"]
+    page = f"{card} {label}: 1.25 EUR {blocked_title}"
+    assert expect.missing("confirmed", language, page) != []
+
+
+def test_expectation_texts_are_nl_and_en_distinct() -> None:
+    nl = expect.expectations("blocked", "nl")["present"]
+    en = expect.expectations("blocked", "en")["present"]
+    assert nl[1] != en[1]
+    with pytest.raises(ValueError, match="unknown scenario"):
+        expect.expectations("nope", "en")
