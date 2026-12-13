@@ -55,3 +55,14 @@ ALL_ENTITY_IDS = (
     "sensor.alpha_ems_cop_forecast_error_trend",  # #910
     "select.alpha_ems_control_mode",
 )
+
+#: Registered only when outage detection is configured, so they are not part of
+#: ALL_ENTITY_IDS (which every default setup must register).
+OUTAGE_ENTITY_IDS = (
+    "sensor.alpha_ems_outage_state",
+    "sensor.alpha_ems_outage_shadow_decision",
+    "sensor.alpha_ems_outage_mode",
+    "sensor.alpha_ems_outage_autonomy",
+    "sensor.alpha_ems_outage_savings",
+    "sensor.alpha_ems_outage_status",
+)

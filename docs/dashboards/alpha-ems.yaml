@@ -1,4 +1,4 @@
-# Generic Alpha EMS dashboard (6 views). Copy the whole file into a Home Assistant
+# Generic Alpha EMS dashboard (7 views). Copy the whole file into a Home Assistant
 # dashboard in raw configuration mode.
 #
 # Line convention in the charts:
@@ -7,7 +7,8 @@
 # Entity ids are the integration defaults. If your entities were renamed, replace
 # them. Views 1-5 use custom:apexcharts-card (install it separately, for example via
 # HACS); the apexcharts options are NOT verified against a specific card version.
-# View 6 uses core cards only. Not tested in a running Home Assistant.
+# Views 6 and 7 use core cards only. View 7 needs outage management to be
+# configured, otherwise its entities do not exist. Not tested in a running Home Assistant.
 title: Alpha EMS
 views:
   - title: Now
@@ -228,3 +229,60 @@ views:
             entity: sensor.alpha_ems_throughput_today
             stat_type: state
             name: Throughput today
+  - title: Outage
+    path: outage
+    cards:
+      - type: entities
+        title: Outage mode and autonomy
+        entities:
+          - sensor.alpha_ems_outage_state
+          - sensor.alpha_ems_outage_mode
+          - sensor.alpha_ems_outage_autonomy
+          - sensor.alpha_ems_outage_savings
+      - type: horizontal-stack
+        cards:
+          - type: gauge
+            entity: sensor.alpha_ems_outage_autonomy
+            name: Autonomy (h)
+            min: 0
+            max: 48
+          - type: statistic
+            entity: sensor.alpha_ems_outage_savings
+            stat_type: state
+            name: Sheddable load
+      - type: markdown
+        title: Status per area
+        content: >-
+          {% set s = 'sensor.alpha_ems_outage_status' %}
+          Mode: {{ states(s) }}
+
+          {% for a in state_attr(s, 'areas') or [] %}
+          - {{ a.label }}: {{ a.devices }} devices, {{ a.actions }} planned actions
+          {% else %}
+          No areas selected.
+          {% endfor %}
+          {% if state_attr(s, 'truncated') %}
+
+          The list is shortened.
+          {% endif %}
+      - type: markdown
+        title: Status per device
+        content: >-
+          {% set s = 'sensor.alpha_ems_outage_status' %}
+          {% for d in state_attr(s, 'devices') or [] %}
+          - {{ d.label }}: {{ d.action }} ({{ d.reason }})
+          {% else %}
+          No devices selected.
+          {% endfor %}
+      - type: glance
+        title: Shadow decision
+        entities:
+          - entity: sensor.alpha_ems_outage_shadow_decision
+            name: Shadow mode
+      - type: markdown
+        title: Priority override
+        content: >-
+          Use the service alpha_ems_manager.outage_priority_override
+          (Developer tools, Actions) to give one device a temporary priority
+          from p0 to p4 for 60 to 86400 seconds. The override expires on its
+          own.
