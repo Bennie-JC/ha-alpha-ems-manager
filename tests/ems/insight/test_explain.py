@@ -71,6 +71,21 @@ def test_power_limit_stays_visible():
     assert e.reason_key == "discharge_high_price" and e.binding == ("ac_limit",)
 
 
+@pytest.mark.parametrize(
+    ("kw", "key"),
+    [
+        ({"charge_ac_kwh": 0.5, "pv_used_kwh": 1.0, "import_kwh": 0.8},
+         "charge_pv_surplus"),
+        ({"charge_ac_kwh": 1.0, "import_kwh": 1.0, "pv_used_kwh": 0.0},
+         "charge_cheap_vs_future"),
+        ({"charge_ac_kwh": 1.0, "pv_used_kwh": 0.4}, "charge_cheap_vs_future"),
+    ],
+)  # fmt: skip
+def test_charge_labelled_by_source(kw, key):
+    e = explain_step(plan(**kw), import_price=0.3, export_price=0.05)
+    assert e.reason_key == key
+
+
 # Keys the runner sets itself (``LiveSelector``); ``explain_step`` never returns them.
 RUNNER_PRODUCED = {"blocked_unconfirmed_tariffs"}
 
