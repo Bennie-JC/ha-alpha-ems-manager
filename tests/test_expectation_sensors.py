@@ -6,7 +6,7 @@ Synthetic data only. The sensors never recompute: each state is a field of
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -174,8 +174,12 @@ def test_tomorrow_is_an_attribute_and_the_state_covers_the_plan_remainder() -> N
         ({}, False, set()),
         ({CONF_AIRCO_PLANNING_ENABLED: True}, False, {"expected_heating_cooling"}),
         ({CONF_BOILER_PLANNING_ENABLED: True}, False, {"expected_boiler"}),
-        ({CONF_EV_CHARGER_ENTITY: "sensor.charger"}, False, {"expected_ev_need"}),
-        ({}, True, {"expected_ev_need"}),
+        (
+            {CONF_EV_CHARGER_ENTITY: "sensor.charger"},
+            False,
+            {"expected_ev_need", "expected_ev_today", "expected_ev_tomorrow"},
+        ),
+        ({}, True, {"expected_ev_need", "expected_ev_today", "expected_ev_tomorrow"}),
         (
             {CONF_AIRCO_PLANNING_ENABLED: False, CONF_BOILER_PLANNING_ENABLED: False},
             False,
@@ -578,3 +582,72 @@ def test_base_load_sensors_register_on_every_installation() -> None:
     )
     assert _value(coordinator, "expected_base_load_today") == pytest.approx(7.5)
     assert _value(coordinator, "expected_base_load_tomorrow") == pytest.approx(9.0)
+
+
+# --- expected EV today / tomorrow from the EV expectation (#1366) -------------
+
+EV_DAY = {d.key: d for d in sensor_module.EXPECTATION_EV_DAY_SENSORS}
+
+
+def _ev_coordinator(plan=None, days=None):
+    return SimpleNamespace(
+        ems_shadow=SimpleNamespace(_ev_plan=plan),
+        store=SimpleNamespace(days=days if days is not None else {}),
+    )
+
+
+@pytest.fixture
+def _pin_now(monkeypatch):
+    monkeypatch.setattr(sensor_module.dt_util, "now", lambda: NOW)
+
+
+@pytest.mark.usefixtures("_pin_now")
+def test_planned_charge_gives_tomorrow_the_planned_kwh() -> None:
+    # Plan starts 2026-06-10 00:00 local; tomorrow 08:00-10:00 at 4 kW = 8 kWh.
+    start = datetime(2026, 6, 10, 0, 0, tzinfo=TZ)
+    kw = [0.0] * N
+    for i in range(96 + 32, 96 + 40):
+        kw[i] = 4.0
+    coordinator = _ev_coordinator((start, tuple(kw)))
+    tomorrow = EV_DAY["expected_ev_tomorrow"]
+    assert tomorrow.value_fn(coordinator) == pytest.approx(8.0)
+    attrs = tomorrow.attributes_fn(coordinator)
+    assert attrs["source"] == "plan"
+    assert attrs["reason"] == "planned"
+    assert attrs["reliability_percent"] is None
+    assert EV_DAY["expected_ev_today"].value_fn(coordinator) == pytest.approx(0.0)
+
+
+@pytest.mark.usefixtures("_pin_now")
+def test_a_session_today_without_a_plan_gives_tomorrow_zero() -> None:
+    today = NOW.date()
+    days = {today: SimpleNamespace(ev_total_kwh=12.0)}
+    coordinator = _ev_coordinator(None, days)
+    assert EV_DAY["expected_ev_tomorrow"].value_fn(coordinator) == 0.0
+    attrs = EV_DAY["expected_ev_tomorrow"].attributes_fn(coordinator)
+    assert attrs["source"] == "none"
+    assert attrs["reliability_percent"] is None
+    assert EV_DAY["expected_ev_today"].value_fn(coordinator) == 0.0
+
+
+@pytest.mark.usefixtures("_pin_now")
+def test_a_reliable_weekday_pattern_shows_its_reliability() -> None:
+    tomorrow = NOW.date() + timedelta(days=1)
+    days = {
+        tomorrow - timedelta(days=7 * k): SimpleNamespace(ev_total_kwh=10.0)
+        for k in range(1, 8)
+    }
+    coordinator = _ev_coordinator(None, days)
+    sensor = EV_DAY["expected_ev_tomorrow"]
+    assert sensor.value_fn(coordinator) == pytest.approx(10.0)
+    attrs = sensor.attributes_fn(coordinator)
+    assert attrs["source"] == "pattern"
+    assert attrs["reliability_percent"] == 100
+
+
+def test_expected_ev_need_keeps_its_key_and_the_new_sensors_need_an_ev() -> None:
+    assert sensor_module.EXPECTATION_EV_SENSOR.key == "expected_ev_need"
+    without = {
+        d.key for d in sensor_module._expectation_descriptions({}, _coordinator(None))
+    }
+    assert not without & set(EV_DAY)

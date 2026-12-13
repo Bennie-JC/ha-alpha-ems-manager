@@ -229,6 +229,8 @@ EXPECTED: dict[str, dict[str, dict[str, tuple]]] = {
             "expected_boiler": ("kWh", "energy", None),
             "expected_energy_cost": ("EUR", "monetary", None),
             "expected_ev_need": ("kWh", "energy", None),
+            "expected_ev_today": ("kWh", "energy", None),
+            "expected_ev_tomorrow": ("kWh", "energy", None),
             "expected_heating_cooling": ("kWh", "energy", None),
             "expected_house_load_today": ("kWh", "energy", None),
             "expected_house_load_tomorrow": ("kWh", "energy", None),
