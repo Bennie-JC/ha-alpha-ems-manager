@@ -2932,7 +2932,7 @@ EXPECTATION_TOTAL_SENSORS: tuple[AlphaEmsSensorDescription, ...] = tuple(
             "Expected energy cost",
             "mdi:currency-eur",
             _energy_cost,
-            "EUR",
+            CURRENCY_EURO,
             SensorDeviceClass.MONETARY,
         ),
         (
