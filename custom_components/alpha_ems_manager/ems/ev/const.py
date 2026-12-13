@@ -46,7 +46,6 @@ CONF_EV_GRID_IMPORT_LIMIT_KW: Final = "ev_grid_import_limit_kw"
 # is ``ev_power_entity``; both live in the integration ``const.py``.
 CONF_EV_STATE_ENTITY: Final = "ev_state_entity"
 CONF_EV_ENERGY_ADDED_ENTITY: Final = "ev_energy_added_entity"
-CONF_EV_LABEL: Final = "ev_label"
 CONF_EV_CHARGE_SWITCH_ENTITY: Final = "ev_charge_switch_entity"
 CONF_EV_CURRENT_NUMBER_ENTITY: Final = "ev_current_number_entity"
 CONF_EV_POWER_NUMBER_ENTITY: Final = "ev_power_number_entity"

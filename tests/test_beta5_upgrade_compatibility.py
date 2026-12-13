@@ -281,6 +281,7 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         # The insight sensors (EMS next generation) are additive.
         "sensor.alpha_ems_next_action": f"{entry_id}_ng_next_action",
         "sensor.alpha_ems_decision_reason": f"{entry_id}_ng_decision_reason",
+        "sensor.alpha_ems_decision_explanation": f"{entry_id}_ng_decision_explanation",
         "sensor.alpha_ems_plan_horizon": f"{entry_id}_ng_plan_horizon",
         "sensor.alpha_ems_plan_net_cost": f"{entry_id}_ng_plan_net_cost",
         "sensor.alpha_ems_solve_time": f"{entry_id}_ng_solve_time",
