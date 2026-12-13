@@ -51,7 +51,7 @@ ervoor krijgt: het terugleverbedrag.
 
 ⚠️ Inkopen en terugleveren zijn **geen twee kanten van hetzelfde getal**. Aan de
 inkoopkant zit een vaste opslag van ongeveer € 0,129/kWh aan inkoopmarge en energiebelasting,
-en aan de teruglever­kant niet. Bij een negatieve marktprijs kost afnemen dus nog steeds
+en aan de terugleverkant niet. Bij een negatieve marktprijs kost afnemen dus nog steeds
 geld, terwijl terugleveren een negatief bedrag oplevert.
 
 ⚠️ **Deze regel is niet je meter.** Hij beantwoordt de vraag "wat zou deze installatie
@@ -168,7 +168,7 @@ Het is dus `realised_metered_export_kwh` die daarmee zou moeten kloppen.
 
 ⚠️ **Vergelijk hem niet met `realised_export_value_eur`.** Dat attribuut beantwoordt een
 andere vraag: wat een installatie als de jouwe *zonder* accu verkocht zou hebben. Het is
-het teruglever­onderdeel van de energiewaarde-som, en het komt met **geen enkele regel in
+het terugleveronderdeel van de energiewaarde-som, en het komt met **geen enkele regel in
 de Alpha-app** overeen.
 
 ### Zelfverbruik is nog niet te vergelijken
@@ -345,7 +345,7 @@ Twee optionele aannames aan de terugleverkant, beide standaard uit:
 
 De volgorde is: `ruw = marktprijs + aanpassing teruglevering + teruggave belasting`, `netto = ruw - terugleverkosten`, en met een ondergrens `teruglevering = max(netto, ondergrens)`. De ondergrens geldt voor de eindprijs na de kosten. Voorbeeld (verzonnen waarden): markt 0,05, aanpassing 0,0182 en kosten 0,01 geven 0,0582; een ondergrens van 0,07 verhoogt dat naar 0,07.
 
-**Beide opties volgen de regeldatum.** Een lege datum bij "Tariefregels vanaf" betekent automatisch: het wettelijke einde van salderen geldt, dus beide opties worden gelezen. Een ingevulde datum is een override. Vóór de regeldatum (salderen) is de terugleverprijs gelijk aan de inkoopprijs en gelden ondergrens en kosten niet.
+**Beide opties volgen de regeldatum.** De regeldatum is automatisch: het wettelijke einde van salderen geldt, dus beide opties worden gelezen. Een datum die een oudere versie heeft opgeslagen (`tariff_rules_from`) blijft gelden als override; de leverancierspagina toont hem alleen-lezen. Vóór de regeldatum (salderen) is de terugleverprijs gelijk aan de inkoopprijs en gelden ondergrens en kosten niet.
 
 Of je een ondergrens nodig hebt hangt af van je contract. De wet stelt een minimum van niet minder dan 50% van de afgesproken prijs voor geleverde elektriciteit; hoe dat voor jouw contract uitpakt, moet je zelf nagaan. De integratie gaat daar niet van uit.
 
@@ -368,9 +368,9 @@ Open **Instellingen → Apparaten en diensten → Alpha EMS Manager → Configur
 
 ## Leveranciersregister, regels voor 2027 en bevestiging
 
-Alpha EMS Manager bevat een klein register met tariefprofielen van leveranciers en een regelset voor de Nederlandse tariefregels van 2026 en 2027. Beide zijn optioneel. Een lege datum bij "Tariefregels vanaf" betekent automatisch: de regelset kiest de regels op datum en je voert zelf nooit wettelijke waarden in.
+Alpha EMS Manager bevat een klein register met tariefprofielen van leveranciers en een regelset voor de Nederlandse tariefregels van 2026 en 2027. Beide zijn optioneel. De regeldatum is automatisch (je vult hem niet in): de regelset kiest de regels op datum en je voert zelf nooit wettelijke waarden in.
 
-**Wanneer het geldt.** Het leveranciersspoor draait als een leverancier en contract zijn gekozen (`supplier_id`, `contract_id`). "Tariefregels vanaf" (`tariff_rules_from`) mag leeg blijven (automatisch) of een datum bevatten die het wettelijke einde van salderen overschrijft. Zonder leverancier worden prijzen nog steeds uit de wettelijke regels opgebouwd, nooit uit de kale marktprijs.
+**Wanneer het geldt.** Het leveranciersspoor draait als een leverancier en contract zijn gekozen (`supplier_id`, `contract_id`). De regeldatum is automatisch; een datum die een oudere versie heeft opgeslagen (`tariff_rules_from`) blijft behouden en het wettelijke einde van salderen overschrijft. Zonder leverancier worden prijzen nog steeds uit de wettelijke regels opgebouwd, nooit uit de kale marktprijs.
 
 **Energiebelasting.** Zonder eigen instelling komt de energiebelasting per datum uit de wettelijke tabel: 0,09161 EUR/kWh excl. btw in 2026 en 0,0880 vanaf 2027-01-01. Een vast bedrag boven 0 of een energiebelastingtabel overschrijft dit. Een vaste 0,0 telt als niet ingesteld en zet de belasting dus niet uit. Ontbreekt de wettelijke waarde voor een datum, dan wordt de prijs nooit met belasting 0 berekend: die intervallen houden de door de leverancier afgewerkte prijs en worden als onbevestigd gemarkeerd. Gebruikers die de energiebelasting leeg lieten, zien de inkoopprijzen met de wettelijke belasting stijgen.
 

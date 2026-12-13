@@ -14,11 +14,14 @@ from homeassistant.util import dt as dt_util
 
 from ..battery_history import samples_from_records
 from ..const import (
+    CONF_EMERGENCY_CRITICAL_LOAD_KW,
     EMS_STORE_DATA_KEY,
     SOURCE_OVERRIDE_ALTERNATIVE,
     SOURCE_OVERRIDE_AUTO,
     SOURCE_OVERRIDE_PRIMARY,
 )
+from ..ems.emergency_reserve.learned import OutageProfile, suggest_reserve
+from ..ems.emergency_reserve.runtime import targets_from_options
 from ..ems.energy.source_select import Candidate, SourceChoice, select_source
 from ..ems.forecast.battery_learn import BatteryEstimate, estimate
 from ..ems.forecast.cop_learn import fit_cop, gate_cop
@@ -88,12 +91,45 @@ def apply_cop_gate(coord: Any) -> None:
     persist_learned(coord)
 
 
+OUTAGE_PROFILE_KEY = "outage_profile"
+
+
+def refresh_learned_reserve(coord: Any) -> None:
+    """Suggest the normal emergency reserve; advisory, never raises, never saves.
+
+    The outage profile (``expected_hours`` and ``sample_count``) is read from the
+    learned container's ``extra``; without one the suggestion is the default at
+    zero confidence. The result is kept on the coordinator only.
+    """
+    try:
+        raw = coord.ems_learned.extra.get(OUTAGE_PROFILE_KEY)
+        profile = None
+        if isinstance(raw, Mapping):
+            profile = OutageProfile(
+                float(raw["expected_hours"]), int(raw["sample_count"])
+            )
+        options = entry_options(coord)
+        load = options.get(CONF_EMERGENCY_CRITICAL_LOAD_KW)
+        capacity = getattr(coord.config, "battery_capacity_kwh", None) or 0.0
+        coord.learned_reserve = suggest_reserve(
+            profile,
+            float(load) if isinstance(load, (int, float)) else 0.0,
+            targets_from_options(options),
+            1.0,
+            0.0,
+            capacity_kwh=float(capacity),
+        )
+    except Exception as err:
+        _LOGGER.debug("learned reserve skipped: %s", err)
+
+
 def schedule_battery_learning(coord: Any) -> None:
     """Start the daily battery learning job when the local date changed."""
     today = dt_util.now().date()
     if coord._battery_learn_day == today:
         return
     coord._battery_learn_day = today
+    refresh_learned_reserve(coord)
     coord.hass.async_create_task(coord.async_learn_battery())
 
 

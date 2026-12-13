@@ -34,7 +34,11 @@ def _price_day(day: date, complete: bool = True):
 class _FakeStore:
     def __init__(self, *days) -> None:
         self._days = {d.day: d for d in days}
+        self.fetched = datetime(2026, 6, 9, 20, 0, tzinfo=UTC)
         self.saves = 0
+
+    def fetched_at(self, day):
+        return self.fetched if day in self._days else None
 
     def get_day(self, day):
         return self._days.get(day)
@@ -93,6 +97,17 @@ def test_seed_from_store_before_any_fetch() -> None:
     assert len(c.price_forecasts[TODAY].intervals) == 96
     assert c.price_history
     assert len(c._day_prices[TODAY]) == 96
+
+
+def test_own_forecast_carries_the_store_fetch_time_into_the_guard() -> None:
+    from custom_components.alpha_ems_manager.ems_runner import _source_updated_at
+
+    store = _FakeStore(_price_day(TODAY), _price_day(TOMORROW))
+    c = _coordinator(store, _FakeService(store))
+    now = datetime(2026, 6, 10, 9, 0, tzinfo=MARKET_TZ)
+    own = c._with_own_prices({}, now, TODAY, MARKET_TZ)
+    assert own[TODAY].provenance.source_updated_at == store.fetched
+    assert _source_updated_at(own.values()) == store.fetched
 
 
 def test_own_engine_leads_and_replaces_frank() -> None:
@@ -277,3 +292,26 @@ def test_price_forecasts_without_frank_reports_not_configured() -> None:
     c.price_store, c.price_service = store, _FakeService(store)
     merged = c._with_own_prices(out, now, TODAY, MARKET_TZ)
     assert merged[TODAY].available and merged[TOMORROW].available
+
+
+@pytest.mark.asyncio
+async def test_timer_raises_the_price_issue_when_all_sources_are_down() -> None:
+    from custom_components.alpha_ems_manager.ems_runtime.price_notice import (
+        PriceNotice,
+    )
+
+    store = _FakeStore()
+    service = _FakeService(store)
+    service.last_status = SimpleNamespace(all_sources_down=True)
+    c = _coordinator(store, service)
+    c.ems_price_notice = PriceNotice()
+    now = datetime(2026, 6, 10, 16, 0, tzinfo=MARKET_TZ).astimezone(UTC)
+    with (
+        patch.object(
+            coord_mod.dt_util, "get_default_time_zone", return_value=MARKET_TZ
+        ),
+        patch.object(coord_mod, "async_track_point_in_utc_time"),
+        patch("custom_components.alpha_ems_manager.ems_runtime.price_notice.ir") as ir,
+    ):
+        await c._handle_own_price_timer(now)
+    assert ir.async_create_issue.call_args.args[2] == "all_prices_unavailable"

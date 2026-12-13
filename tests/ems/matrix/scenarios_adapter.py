@@ -39,6 +39,7 @@ from custom_components.alpha_ems_manager.const import (
     CONF_GRID_POWER_SIGN,
     CONF_HAS_PV,
     CONF_PV_POWER_ENTITY,
+    CONFIG_ENTRY_MINOR_VERSION,
     DEFAULT_BATTERY_MIN_SOC_PERCENT,
     DEFAULT_BATTERY_POWER_SIGN,
     DEFAULT_GRID_POWER_SIGN,
@@ -66,6 +67,9 @@ from tests.ems.discovery.scenarios.builders import (
 )
 
 from .cases import PATH_UPGRADE, Case
+
+#: Minor version a beta.61 entry carries; setup migrates it to the current one.
+BETA61_MINOR_VERSION = 5
 
 CHARGER_ENTITY = "sensor.synthetic_charger"
 _PV_POWER = "sensor.synthetic_pv_power"
@@ -258,6 +262,11 @@ async def setup_installation(
         data=data,
         options=options,
         version=base.version,
+        minor_version=(
+            BETA61_MINOR_VERSION
+            if case.path == PATH_UPGRADE
+            else CONFIG_ENTRY_MINOR_VERSION
+        ),
     )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
