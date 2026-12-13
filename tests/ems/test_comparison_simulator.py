@@ -138,6 +138,27 @@ def test_unconfirmed_registry_cost_spans_zero_to_cost() -> None:
     assert r["fixed_monthly"].high == 0.0
 
 
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "purchase_markup",
+        "feed_in_markup",
+        "feed_in_bonus",
+        "feed_in_fee_per_kwh",
+        "fixed_monthly",
+    ],
+)
+def test_missing_component_value_is_a_zero_unconfirmed_span(kind) -> None:
+    base = run(profile(comp("fixed_monthly", 5.0)))
+    r = run(profile(comp("fixed_monthly", 5.0), comp(kind, None, confirmed=False)))
+    named = by_name(r)
+    key = kind if kind != "fixed_monthly" else "fixed_monthly#2"
+    assert (named[key].low, named[key].high) == (0.0, 0.0)
+    assert named[key].status == UNCONFIRMED
+    assert r.total_low == pytest.approx(base.total_low)
+    assert r.total_high == pytest.approx(base.total_high)
+
+
 def test_negative_feed_in_markup_is_a_deduction() -> None:
     r = by_name(run(profile(comp("feed_in_markup", -0.02))))
     assert r["feed_in_markup"].low == pytest.approx(-24.0)

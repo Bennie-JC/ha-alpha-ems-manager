@@ -319,3 +319,125 @@ def test_bundled_2027_confirmed_components_only_carry_known_values():
 
 def test_bundled_data_version_is_three():
     assert load_bundled().data_version == 3
+
+
+# --- optional contract type, price source and per-component status ---------
+
+_URL = "https://example.invalid/proof"
+
+
+def _comp(**over) -> dict:
+    comp = {
+        "kind": "purchase_markup",
+        "value": 0.02,
+        "unit": "eur_per_kwh",
+        "incl_vat": True,
+        "condition": None,
+        "confirmed": True,
+        "note": None,
+    }
+    comp.update(over)
+    return comp
+
+
+def _with_comps(*comps: dict, **profile_over) -> dict:
+    doc = _doc()
+    doc["profiles"] = doc["profiles"][:1]
+    doc["profiles"][0]["components"] = list(comps)
+    doc["profiles"][0].update(profile_over)
+    return doc
+
+
+def test_schema_version_stays_one_and_legacy_document_gets_defaults():
+    from custom_components.alpha_ems_manager.ems.tariffs import registry
+
+    assert registry.SCHEMA_VERSION == 1
+    reg = load_registry(_doc())
+    for profile in reg.profiles:
+        assert profile.contract_type == "dynamic"
+        assert profile.price_source is None
+    first = reg.profiles[0].components
+    assert first[0].status == "confirmed"  # confirmed: true, no status key
+    assert first[1].status == "assumed"  # confirmed: false, no status key
+    assert first[0].source_url is None and first[0].source_date is None
+
+
+def test_new_optional_keys_load_with_the_unchanged_version_check():
+    doc = _with_comps(
+        _comp(status="confirmed", source_url=_URL, source_date="2026-11-01"),
+        _comp(kind="feed_in_fee_per_kwh", confirmed=False, status="assumed"),
+        _comp(kind="fixed_monthly", value=None, confirmed=False, status="missing"),
+        contract_type="dynamic",
+        price_source="day-ahead feed",
+    )
+    assert doc["schema_version"] == 1
+    reg = load_registry(doc)
+    profile = reg.profiles[0]
+    assert profile.price_source == "day-ahead feed"
+    confirmed, assumed, missing = profile.components
+    assert (confirmed.source_url, confirmed.source_date) == (_URL, date(2026, 11, 1))
+    assert assumed.status == "assumed" and assumed.value == 0.02
+    assert missing.status == "missing" and missing.value is None
+    assert missing.confirmed is False
+
+
+def test_fixed_contract_carries_supply_markup_and_fixed_monthly():
+    doc = _with_comps(
+        _comp(
+            kind="purchase_markup",
+            value=0.05,
+            status="confirmed",
+            source_url=_URL,
+            source_date="2026-11-01",
+        ),
+        _comp(
+            kind="fixed_monthly",
+            value=6.5,
+            unit="eur_per_month",
+            status="confirmed",
+            source_url=_URL,
+            source_date="2026-11-01",
+        ),
+        contract_type="fixed",
+    )
+    profile = load_registry(doc).profiles[0]
+    assert profile.contract_type == "fixed"
+    by_kind = {c.kind: c.value for c in profile.components}
+    assert by_kind == {"purchase_markup": 0.05, "fixed_monthly": 6.5}
+
+
+@pytest.mark.parametrize(
+    ("comp", "profile_over", "field"),
+    [
+        (_comp(status="confirmed", source_date="2026-11-01"), {}, "source_url"),
+        (_comp(status="confirmed", source_url=_URL), {}, "source_date"),
+        (_comp(status="confirmed", source_url="http://x.invalid/a"), {}, "source_url"),
+        (_comp(status="bogus"), {}, "status"),
+        (_comp(status="missing"), {}, "status"),  # contradicts confirmed: true
+        (_comp(confirmed=False, status="confirmed"), {}, "status"),
+        (_comp(confirmed=False, status="assumed", value=None), {}, "value"),
+        (_comp(), {"contract_type": "variable"}, "contract_type"),
+        (_comp(), {"price_source": 5}, "price_source"),
+    ],
+)
+def test_invalid_new_fields_are_rejected_naming_the_field(comp, profile_over, field):
+    with pytest.raises(ValueError, match=field):
+        load_registry(_with_comps(comp, **profile_over))
+
+
+def test_loader_tolerates_unknown_extra_keys_for_older_integrations():
+    doc = _with_comps(_comp(future_key=1), future_profile_key="x")
+    doc["future_top_key"] = True
+    assert load_registry(doc).profiles[0].components[0].value == 0.02
+
+
+def test_missing_component_is_not_read_as_zero_by_the_calculator():
+    from custom_components.alpha_ems_manager.ems.tariffs import calculator
+
+    profile = load_registry(
+        _with_comps(
+            _comp(value=None, confirmed=False, status="missing"),
+        )
+    ).profiles[0]
+    assert calculator._sum(profile, "purchase_markup", confirmed_only=False) == 0.0
+    assert calculator._sum(profile, "purchase_markup") == 0.0
