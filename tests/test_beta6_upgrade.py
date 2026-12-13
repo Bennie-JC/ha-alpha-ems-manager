@@ -71,10 +71,8 @@ BATTERY_ENTITIES = (PLANNED_POWER, USABLE_ENERGY)
 PHASE_ONE_TWO_ENTITIES = (
     "sensor.alpha_ems_expected_house_load_today",
     "sensor.alpha_ems_expected_house_load_tomorrow",
-    "sensor.alpha_ems_learning_confidence",
     "sensor.alpha_ems_learning_days",
     "sensor.alpha_ems_forecast_error_yesterday",
-    "sensor.alpha_ems_forecast_error_7_days",
 )
 
 DAY_ONE = NORMAL
@@ -346,13 +344,13 @@ async def test_the_forecast_evidence_is_read_back_intact(
 async def test_phase_one_and_two_still_publish_their_figures(
     hass: HomeAssistant, upgraded: MockConfigEntry
 ) -> None:
-    """The six existing sensors work exactly as they did, with no battery config."""
+    """The four surviving sensors work exactly as they did, with no battery config."""
     coordinator = upgraded.runtime_data
     seed(coordinator, history_before(DAY_ONE))
     await refresh_at(coordinator, local(DAY_ONE, 12, 5))
 
     assert hass.states.get("sensor.alpha_ems_learning_days").state == "6"
-    assert float(hass.states.get("sensor.alpha_ems_learning_confidence").state) > 0.0
+    assert hass.states.get("sensor.alpha_ems_learning_confidence") is None
     # Today is the *adapted* figure: nothing has been measured today, and half
     # the day has elapsed, so it is the remaining forty-eight intervals at
     # 0.125 kWh. Tomorrow is a whole day. Both are pinned because a battery

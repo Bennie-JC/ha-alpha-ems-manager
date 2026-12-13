@@ -882,6 +882,10 @@
       "title": "Sensor {sensor} is deprecated",
       "description": "The sensor {sensor} is deprecated and will be removed in a later release. Use {replacement} instead. It keeps working until then."
     },
+    "retired_sensor": {
+      "title": "Sensor {sensor} has been removed",
+      "description": "The sensor {sensor} no longer exists. Its history is kept, but it reports nothing new. Update any automation, card or template that uses it and use {replacement} instead."
+    },
     "deprecated_sensor_energy": {
       "title": "Sensor {sensor} is deprecated as an energy source",
       "description": "The sensor {sensor} measures DC battery throughput and is not a meter, so it should not be used as an energy source. It will be removed in a later release. Use {replacement} instead. It keeps working until then."

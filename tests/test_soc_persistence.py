@@ -309,7 +309,6 @@ async def test_recording_samples_does_not_move_the_published_figures(
         entity_id: hass.states.get(entity_id).state
         for entity_id in (
             "sensor.alpha_ems_learning_days",
-            "sensor.alpha_ems_learning_confidence",
             "sensor.alpha_ems_expected_house_load_today",
             "sensor.alpha_ems_expected_house_load_tomorrow",
         )

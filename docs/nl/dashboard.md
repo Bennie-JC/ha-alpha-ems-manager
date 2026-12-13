@@ -102,6 +102,15 @@ standaard entiteit-id's van de integratie (`sensor.alpha_ems_...`); heb je entit
 hernoemd, vervang dan de id's. Een test controleert dat elk entiteit-id in het bestand in de
 integratie bestaat.
 
+### Verwachtingskaarten
+
+De weergave **Learning** toont de centrale verwachting zoals die is, zonder templaterekenwerk:
+totaal vandaag en morgen, tot nu gemeten, resterend, netto import en export, kosten, PV,
+betrouwbaarheid en de componenten (basis, verwarmen/koelen, boiler, EV). De kaarten voor
+verwarmen/koelen, boiler en EV zijn **optioneel**: die sensoren bestaan alleen als de
+apparatuur is ingesteld, dus haal de regels weg die je niet hebt. Totaal vandaag = tot nu
+gemeten + resterend; de componenten dekken alleen het resterende plan.
+
 ### Lijnconventie
 
 - **Gemeten** waarden zijn een dikke ononderbroken lijn.

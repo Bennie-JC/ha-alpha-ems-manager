@@ -100,7 +100,10 @@ only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`,
 
 ## 2. Default-off flags
 
-- Steering defaults to `legacy_dp`; the LP path (`ems_lp`) is opt-in.
+- Steering defaults to `ems_lp`; nothing is sent until control execution is on.
+- The expectation sensors (`expected_*`, `actual_load_so_far`, `forecast_reliability`) are
+  read-only; the retired `learning_confidence` and `forecast_error_7_days` are no longer
+  created. None of this is a write site.
 - Shadow mode plans and compares only; it never reaches the adapter.
 - Outage automatic control (`outage_automatic_control`) is off by default and sits
   behind a validation gate (`ems/outage/validation_gate.py`): it can only be on when

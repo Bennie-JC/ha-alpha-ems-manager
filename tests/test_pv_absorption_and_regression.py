@@ -41,10 +41,8 @@ from .test_pv_site_selection import drive, enable_forecast
 PHASE_ONE_AND_TWO = (
     "sensor.alpha_ems_expected_house_load_today",
     "sensor.alpha_ems_expected_house_load_tomorrow",
-    "sensor.alpha_ems_learning_confidence",
     "sensor.alpha_ems_learning_days",
     "sensor.alpha_ems_forecast_error_yesterday",
-    "sensor.alpha_ems_forecast_error_7_days",
 )
 
 
@@ -451,13 +449,11 @@ async def test_the_entity_set_is_unchanged(
         "sensor.alpha_ems_expected_remaining_load",  # #1018
         "sensor.alpha_ems_export_price",  # #551
         "sensor.alpha_ems_fallback_reason",
-        "sensor.alpha_ems_forecast_error_7_days",
         "sensor.alpha_ems_forecast_error_yesterday",
         "sensor.alpha_ems_forecast_reliability",  # #1018
         "sensor.alpha_ems_grid_power",  # #553
         "sensor.alpha_ems_house_load_power",  # #553
         "sensor.alpha_ems_import_price",  # #551
-        "sensor.alpha_ems_learning_confidence",
         "sensor.alpha_ems_learning_days",
         "sensor.alpha_ems_load_forecast_error_trend",
         "sensor.alpha_ems_lp_plan_series",  # #530

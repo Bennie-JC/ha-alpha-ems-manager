@@ -154,15 +154,20 @@ def test_lp_state_is_a_valid_option_with_the_dp_outcome_unavailable():
     assert sensor_module._next_planned_action_value(coord) in ECONOMIC_ACTION_OPTIONS
 
 
-def test_legacy_dp_steering_keeps_dp_attributes_and_adds_the_meta():
+def test_without_an_lp_view_the_meta_names_no_plan_source():
+    """The DP constants are gone: no LP view means no plan source, never ``dp``."""
     coord = fake_coordinator(source="dp", view=make_view())
     assert coord.lp_plan_view() is None
     attrs = sensor_module._next_planned_action_attributes(coord)
-    assert attrs["plan_source"] == "dp" and attrs["basis"] == "dp_plan"
-    assert sensor_module._plan_meta(coord) == {
-        "plan_source": "dp",
-        "basis": "dp_plan",
-    }
+    assert attrs["plan_source"] is None and attrs["basis"] is None
+    assert sensor_module._plan_meta(coord) == {"plan_source": None, "basis": None}
+
+
+def test_the_dp_plan_source_constants_are_gone():
+    from custom_components.alpha_ems_manager import ems_plan_view
+
+    assert not hasattr(ems_plan_view, "PLAN_SOURCE_DP")
+    assert not hasattr(ems_plan_view, "PLAN_BASIS_DP")
 
 
 @pytest.mark.parametrize(
@@ -283,7 +288,7 @@ def test_economic_value_realised_attributes_are_none_without_lp_data():
         assert attrs[name] is None
 
 
-def test_economic_value_under_dp_keeps_the_dp_ledger_and_prose_basis():
+def test_economic_value_without_an_lp_view_keeps_the_prose_basis():
     from custom_components.alpha_ems_manager.ems.insight.accounting import NetReturn
 
     net = NetReturn(1.2, 0.8, -0.1, 0.9, 2.8)
@@ -291,7 +296,7 @@ def test_economic_value_under_dp_keeps_the_dp_ledger_and_prose_basis():
         _economic_value_coord(lp=False, net=net)
     )
     assert attrs["basis"] == sensor_module._ECONOMIC_VALUE_BASIS
-    assert attrs["plan_source"] == "dp"
+    assert attrs["plan_source"] is None
     assert attrs["realised_export_value_eur"] == 6.0
     assert attrs["realised_self_consumption_value_eur"] == 7.0
     assert attrs["realised_load_shifting_value_eur"] == 5.0
@@ -931,12 +936,12 @@ def test_economic_action_attributes_carry_the_lp_meta(monkeypatch):
     assert attrs["capability_action"] is None
 
 
-def test_economic_action_under_dp_is_gated_and_tagged_dp(monkeypatch):
+def test_economic_action_without_an_lp_view_is_gated_and_untagged(monkeypatch):
     coord = fake_coordinator(source="dp", view=_row_view(_row_step(0)))
     monkeypatch.setattr(sensor_module, "_plan", lambda _c: None)
     assert sensor_module._economic_action_value(coord) is None
     attrs = sensor_module._economic_action_attributes(coord)
-    assert attrs["plan_source"] == "dp"
+    assert attrs["plan_source"] is None
     assert "execution_blocked_reason" in attrs
 
 

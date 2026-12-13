@@ -7,7 +7,11 @@ from pathlib import Path
 
 import yaml
 
-from tests.entity_ids import ALL_ENTITY_IDS, OUTAGE_ENTITY_IDS
+from tests.entity_ids import (
+    ALL_ENTITY_IDS,
+    EXPECTATION_OPTIONAL_ENTITIES,
+    OUTAGE_ENTITY_IDS,
+)
 
 DASHBOARD = (
     Path(__file__).resolve().parents[1] / "docs" / "dashboards" / "alpha-ems.yaml"
@@ -33,7 +37,12 @@ def _load(text: str | None = None) -> dict:
 
 def _unknown_ids(text: str) -> set[str]:
     """Return entity ids in ``text`` (any place, also templates) not in the list."""
-    return set(ENTITY_ID.findall(text)) - (set(ALL_ENTITY_IDS) | set(OUTAGE_ENTITY_IDS))
+    known = (
+        set(ALL_ENTITY_IDS)
+        | set(OUTAGE_ENTITY_IDS)
+        | set(EXPECTATION_OPTIONAL_ENTITIES)
+    )
+    return set(ENTITY_ID.findall(text)) - known
 
 
 def _cards(node):
@@ -78,3 +87,11 @@ def test_future_charts_use_apexcharts():
     for view in views[:5]:
         types = {card["type"] for top in view["cards"] for card in _cards(top)}
         assert "custom:apexcharts-card" in types, view["title"]
+
+
+def test_optional_equipment_cards_are_marked_optional():
+    text = DASHBOARD.read_text(encoding="utf-8")
+    assert "Optional equipment" in text
+    for entity in EXPECTATION_OPTIONAL_ENTITIES:
+        assert entity in text
+        assert text.index("Optional equipment") < text.index(entity)

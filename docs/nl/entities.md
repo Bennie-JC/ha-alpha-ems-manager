@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **52 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 55 (plus maximaal drie optionele verwachtingssensoren).
+**In één zin:** Alpha EMS maakt **50 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 53 (plus maximaal drie optionele verwachtingssensoren).
 
-<!-- entity-count: 55 -->
+<!-- entity-count: 53 -->
 
 ## Waarom dit belangrijk is
 
@@ -39,10 +39,8 @@ integratie zelf niet geladen is.
 |---|---|---|
 | [Expected House Load Today](#expected-house-load-today) | kWh | voorspelling |
 | [Expected House Load Tomorrow](#expected-house-load-tomorrow) | kWh | voorspelling |
-| [Learning Confidence](#learning-confidence) | % | meting |
 | [Learning Days](#learning-days) | — | meting |
 | [Forecast Error Yesterday](#forecast-error-yesterday) | kWh | meting |
-| [Forecast Error 7 Days](#forecast-error-7-days) | % | meting |
 | [Campaign Starts Today](#campaign-starts-today) | — | uitvoering |
 | [Battery Owner](#battery-owner) | — | uitvoering |
 | [EV Charge Plan](#ev-sensoren) | tijdstip | plan |
@@ -111,25 +109,9 @@ Hetzelfde, voor morgen.
 werkdagen en weekenddagen nog samengenomen worden bij gebrek aan gegevens),
 `windows_used_days`, `intervals_tomorrow`, `confidence_percent`.
 
-### Learning Confidence
-
-`sensor.alpha_ems_learning_confidence` — **%**
-
-Hoe volwassen en betrouwbaar het leermodel is, van 0 tot 100.
-
-Het is het product van *rijpheid* (hoeveel dagen) en *kwaliteit* (hoe compleet en
-stabiel). Omdat het een vermenigvuldiging is, kunnen negentig dagen met veel gaten nooit
-hoog scoren.
-
-**Attributen:** `learned_days`, `maturity`, `coverage`, `recency`, `stability`,
-`balance`, `quality`, `measured_coverage`.
-
-**Wat is normaal?** Na 30 dagen zit de rijpheid rond 63 % — dat loopt met opzet langzaam
-op.
-
 ### Learning Days
 
-⚠️ **Verouderd.** Gebruik in plaats daarvan [Learning Confidence](#learning-confidence). De sensor blijft voorlopig bestaan en heeft een attribuut `deprecated_use`. Zie de [migratietabel](#migratie--en-vervangingstabel).
+⚠️ **Verouderd.** Gebruik in plaats daarvan `sensor.alpha_ems_load_forecast_error_trend`. De sensor blijft voorlopig bestaan en heeft een attribuut `deprecated_use`. Zie de [migratietabel](#migratie--en-vervangingstabel).
 
 `sensor.alpha_ems_learning_days` — aantal
 
@@ -142,7 +124,7 @@ Het aantal kalenderdagen met genoeg bruikbare gegevens. Een dag telt mee bij min
 
 ### Forecast Error Yesterday
 
-⚠️ **Verouderd.** Gebruik in plaats daarvan [Forecast Error 7 Days](#forecast-error-7-days). De sensor blijft voorlopig bestaan en heeft een attribuut `deprecated_use`. Zie de [migratietabel](#migratie--en-vervangingstabel).
+⚠️ **Verouderd.** Gebruik in plaats daarvan `sensor.alpha_ems_forecast_reliability`. De sensor blijft voorlopig bestaan en heeft een attribuut `deprecated_use`. Zie de [migratietabel](#migratie--en-vervangingstabel).
 
 `sensor.alpha_ems_forecast_error_yesterday` — **kWh**
 
@@ -156,20 +138,6 @@ meer voorspeld dan verbruikt.**
 **Wanneer `unknown`?** Als de dag niet vergeleken kon worden. Nul is de waarde van een
 perfecte voorspelling, niet van een ontbrekende.
 
-### Forecast Error 7 Days
-
-`sensor.alpha_ems_forecast_error_7_days` — **%**
-
-De rollende fout over zeven dagen: de opgetelde absolute fout gedeeld door het opgetelde
-werkelijke verbruik. "8 %" betekent dat het model er acht procent naast zat op de energie
-die het voorspelde.
-
-**Dit is bewust géén nauwkeurigheidscijfer.** Er is nergens een `100 − fout`, omdat dat
-getal bij een slechte week negatief wordt en uitnodigt tot vergelijken met systemen
-waarmee het niets te maken heeft.
-
-**Attributen:** `window_days` (7), `days_compared`, `intervals_compared`,
-`mae_kwh_per_interval`, `bias_kwh_per_interval`, `predicted_kwh`, `actual_kwh`.
 
 ---
 
@@ -400,7 +368,15 @@ Waarom de lader nu aan of uit staat: `charging`, `waiting`, `after_departure`,
 Deze sensoren lezen alleen de centrale energieverwachting van het plan; ze rekenen niets uit.
 Elke waarde is het deel van **vandaag** dat het plan nog moet dekken (van nu tot
 middernacht), in kWh. Het attribuut `tomorrow_kwh` geeft dezelfde waarde voor morgen.
-Basis + verwarmen/koelen + boiler + EV + overig is samen het plantotaal van de dag.
+Ze dekken alleen het resterende plan van vandaag, nooit de hele dag: basis +
+verwarmen/koelen + boiler + EV is `expected_remaining_load`, niet
+`expected_house_load_today`.
+
+**Eén bron.** Elke verwachtingssensor leest één centrale verwachting, opgebouwd uit het
+LP-plan en de geleerde modellen. Geen sensor of dashboardkaart rekent die opnieuw uit.
+
+**Stroominvariant.** `expected_house_load_today` (hele dag) = `actual_load_so_far`
+(gemeten) + `expected_remaining_load` (plan van nu tot middernacht).
 
 `sensor.alpha_ems_expected_base_load` — kWh
 
@@ -653,20 +629,26 @@ Deze negen sensoren bestaan alleen als de noodreserve in de opties aan staat. St
 
 ## Migratie- en vervangingstabel
 
-**Er wordt nog niets verwijderd.** Elke entiteit op deze pagina bestaat nog. Verouderde
+**Alleen de als *vervallen* gemarkeerde entiteiten zijn weg.** Elke andere entiteit op deze pagina bestaat nog. Verouderde
 entiteiten krijgen een reparatiemelding en een attribuut `deprecated_use`, en verdwijnen in
 een latere release.
 
 | Oude entiteit | Nieuwe plek | Gedrag van de historie |
 |---|---|---|
-| `sensor.alpha_ems_learning_days` | `sensor.alpha_ems_learning_confidence` (attribuut `learned_days`) | Zelfde `unique_id`: historie blijft tot verwijdering |
-| `sensor.alpha_ems_forecast_error_yesterday` | `sensor.alpha_ems_forecast_error_7_days` | Zelfde `unique_id`: historie blijft tot verwijdering |
+| `sensor.alpha_ems_learning_days` | `sensor.alpha_ems_load_forecast_error_trend` | Zelfde `unique_id`: historie blijft tot verwijdering |
+| `sensor.alpha_ems_forecast_error_yesterday` | `sensor.alpha_ems_forecast_reliability` | Zelfde `unique_id`: historie blijft tot verwijdering |
 | `sensor.alpha_ems_throughput_today` (ng_throughput_today) | `sensor.alpha_ems_battery_throughput` (geen energiesensor) | Zelfde `unique_id`: historie blijft tot verwijdering. De oude sensor mag niet als energiebron worden gebruikt |
+| `sensor.alpha_ems_learning_confidence` (vervallen) | `sensor.alpha_ems_load_forecast_error_trend` | **Verwijderd.** De entiteit wordt niet meer aangemaakt. Registerregel en historie blijven; een reparatiemelding noemt de vervanger zolang de regel bestaat |
+| `sensor.alpha_ems_forecast_error_7_days` (vervallen) | `sensor.alpha_ems_forecast_reliability` | **Verwijderd.** De entiteit wordt niet meer aangemaakt. Registerregel en historie blijven; een reparatiemelding noemt de vervanger zolang de regel bestaat |
 | Prijssensoren van Frank Quarter Prices | `sensor.alpha_ems_import_price` / `sensor.alpha_ems_export_price` | Zie [Migreren van Frank Quarter Prices](migration-frank-quarter-prices.md) |
 
 - Een entiteit met dezelfde `unique_id` behoudt zijn historie.
 - Na verwijdering van een verouderde entiteit blijven de langetermijnstatistieken in Home
   Assistant staan als wezen. Niets ruimt ze op.
+- **Migratie naar beta.61.** De vervallen sensoren hierboven worden vervangen door de
+  verwachtingssensoren (`expected_remaining_load`, `actual_load_so_far`,
+  `forecast_reliability`). Pas dashboards en automatiseringen aan die ze gebruikten; de
+  reparatiemelding noemt de vervanger.
 - De nieuwe entiteiten van deze release (prijzen, spiegels, planreeks, probleem,
   doorvoer) zijn toevoegingen en vervangen niets anders.
 

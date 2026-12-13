@@ -10,6 +10,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > Note: installation figures in the entries below (battery size, floor, power, derived
 > energies) are neutral example values, recomputed where the arithmetic still applies.
 
+## [1.0.0-beta.61] - 2026-12-13
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.61.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.61.md).
+
+### Sensors
+
+- **One central expectation.** The expectation sensors read a single source (the LP plan
+  and the learned models). Added: `expected_base_load`, `expected_pv`,
+  `expected_heating_cooling`, `expected_boiler`, `expected_ev_need` (remaining plan of
+  today, `tomorrow_kwh` attribute), `actual_load_so_far`, `expected_remaining_load`,
+  `expected_net_import`, `expected_net_export`, `expected_energy_cost` and
+  `forecast_reliability`. `expected_house_load_today` = `actual_load_so_far` +
+  `expected_remaining_load`.
+- **Retired:** `learning_confidence` (use `load_forecast_error_trend`) and
+  `forecast_error_7_days` (use `forecast_reliability`), with repair notices.
+
+### Documentation
+
+- The dashboard example and the NL/EN sensor, dashboard and how-it-works pages follow the
+  central expectation.
+
 ## [1.0.0-beta.60] - 2026-12-12
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.60.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.60.md).

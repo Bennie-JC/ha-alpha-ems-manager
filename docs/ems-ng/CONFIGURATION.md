@@ -11,7 +11,7 @@ An installation that has not changed any of these options behaves as before:
 
 | Option (label) | Key | Default |
 | --- | --- | --- |
-| Who steers | `steering` | `legacy_dp` ("Legacy DP planner (default)") |
+| Who steers | `steering` | `ems_lp` ("EMS LP optimizer (default)") |
 | Allow Alpha EMS to send commands | `control_execution_enabled` | off |
 | Plan EV charging | `ev_planning_enabled` | off |
 | Allow EV charger control | `ev_control_enabled` | off |
@@ -71,11 +71,11 @@ documentation) before you go on.
 
 ## 4. Switch steering
 
-**Who steers** (`steering`) has three values: `legacy_dp` (default),
-`ems_lp` ("EMS LP optimizer") and `alphaess_own`. Choose `ems_lp` to let the
+**Who steers** (`steering`) has two values: `ems_lp` (default,
+"EMS LP optimizer") and `alphaess_own`. Choose `ems_lp` to let the
 new optimizer plan the battery. This is a separate axis from the control mode:
 steering decides who plans, the control mode and the switches below decide
-whether anything is sent. You can go back to `legacy_dp` at any time.
+whether anything is sent. You can switch between them at any time.
 
 ## 5. Enable control, one at a time
 

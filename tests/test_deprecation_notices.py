@@ -6,7 +6,9 @@ import json
 from pathlib import Path
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.const import DOMAIN
 from custom_components.alpha_ems_manager.ems_runtime import (
@@ -15,9 +17,13 @@ from custom_components.alpha_ems_manager.ems_runtime import (
 )
 from custom_components.alpha_ems_manager.ems_runtime.deprecation_notices import (
     DEPRECATED_SENSORS,
+    RETIRED_SENSORS,
 )
 
 IDS = {f"deprecated_sensor_{key}" for key, _ in DEPRECATED_SENSORS}
+RETIRED_IDS = {f"deprecated_sensor_{key}" for key in RETIRED_SENSORS}
+#: What a bare installation raises: retired sensors only count while registered.
+LIVE_IDS = IDS - RETIRED_IDS
 
 
 def _ours(hass: HomeAssistant) -> dict:
@@ -31,32 +37,123 @@ def _ours(hass: HomeAssistant) -> dict:
 
 def test_the_table_names_every_deprecated_sensor() -> None:
     assert dict(DEPRECATED_SENSORS) == {
-        "learning_days": "learning_confidence",
-        "forecast_error_yesterday": "forecast_error_7d",
+        "learning_days": "forecast_error_trend_load",
+        "forecast_error_yesterday": "forecast_reliability",
         "ng_throughput_today": "battery_throughput",
+        "learning_confidence": "forecast_error_trend_load",
+        "forecast_error_7d": "forecast_reliability",
     }
+    assert {"learning_confidence", "forecast_error_7d"} == RETIRED_SENSORS
+    # No row of a still-live sensor points at a retired one.
+    live = {k: v for k, v in DEPRECATED_SENSORS if k not in RETIRED_SENSORS}
+    assert not set(live.values()) & RETIRED_SENSORS
 
 
 def issue_id_key(issue) -> str:
     return issue.issue_id.removeprefix("deprecated_sensor_")
 
 
+def _register(hass: HomeAssistant, entry_id: str, *keys: str) -> dict[str, str]:
+    registry = er.async_get(hass)
+    return {
+        key: registry.async_get_or_create(
+            "sensor", DOMAIN, f"{entry_id}_{key}", suggested_object_id=key
+        ).entity_id
+        for key in keys
+    }
+
+
 async def test_one_informational_issue_per_sensor(hass: HomeAssistant) -> None:
+    _register(hass, "e1", *RETIRED_SENSORS)
     sync_deprecation_issues(hass, "e1")
     issues = _ours(hass)
     assert set(issues) == IDS
     for issue in issues.values():
         assert issue.is_fixable is False
         assert issue.severity == ir.IssueSeverity.WARNING
+        key = issue_id_key(issue)
         expected = (
             "deprecated_sensor_energy"
-            if issue_id_key(issue) == "ng_throughput_today"
+            if key == "ng_throughput_today"
+            else "retired_sensor"
+            if key in RETIRED_SENSORS
             else "deprecated_sensor"
         )
         assert issue.translation_key == expected
+        assert (
+            issue.translation_placeholders["replacement"]
+            == dict(DEPRECATED_SENSORS)[key]
+        )
+
+
+async def test_no_issue_for_a_retired_sensor_that_is_not_registered(
+    hass: HomeAssistant,
+) -> None:
+    sync_deprecation_issues(hass, "e1")
+    assert set(_ours(hass)) == LIVE_IDS
+
+
+async def test_only_the_registered_retired_sensor_gets_an_issue(
+    hass: HomeAssistant,
+) -> None:
+    _register(hass, "e1", "learning_confidence")
+    # An entity of another config entry does not count for this one.
+    _register(hass, "other", "forecast_error_7d")
+    sync_deprecation_issues(hass, "e1")
+    assert set(_ours(hass)) == LIVE_IDS | {"deprecated_sensor_learning_confidence"}
+
+
+async def test_the_issue_goes_when_the_entity_leaves_the_registry(
+    hass: HomeAssistant,
+) -> None:
+    entities = _register(hass, "e1", "learning_confidence")
+    sync_deprecation_issues(hass, "e1")
+    assert "deprecated_sensor_learning_confidence" in _ours(hass)
+    er.async_get(hass).async_remove(entities["learning_confidence"])
+    sync_deprecation_issues(hass, "e1")
+    assert set(_ours(hass)) == LIVE_IDS
+
+
+async def test_upgrade_keeps_other_unique_ids_and_raises_the_repairs(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, source_entities: None
+) -> None:
+    """An entry that holds the old entities: repairs appear, nothing else moves."""
+    await hass.config.async_set_time_zone("Europe/Amsterdam")
+    mock_config_entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+    entry_id = mock_config_entry.entry_id
+    keys = ("learning_confidence", "forecast_error_7d", "learning_days")
+    before = {
+        key: registry.async_get_or_create(
+            "sensor",
+            DOMAIN,
+            f"{entry_id}_{key}",
+            config_entry=mock_config_entry,
+            suggested_object_id=f"alpha_ems_{key}",
+        )
+        for key in keys
+    }
+    assert await hass.config_entries.async_setup(entry_id)
+    await hass.async_block_till_done()
+    assert set(_ours(hass)) == IDS
+    for key, old in before.items():
+        kept = registry.async_get(old.entity_id)
+        assert kept is not None and kept.unique_id == f"{entry_id}_{key}"
+    # Nothing was created under a new id for the retired keys: the only entities
+    # with these unique ids are the old registry entries.
+    for key in RETIRED_SENSORS:
+        owners = [
+            e for e in registry.entities.values() if e.unique_id == f"{entry_id}_{key}"
+        ]
+        assert [e.entity_id for e in owners] == [before[key].entity_id]
+    # The live sensors of the entry are still registered next to the old entries.
+    assert registry.async_get_entity_id(
+        "sensor", DOMAIN, f"{entry_id}_expected_house_load_today"
+    )
 
 
 async def test_repeated_sync_does_not_duplicate(hass: HomeAssistant) -> None:
+    _register(hass, "e1", *RETIRED_SENSORS)
     for _ in range(3):
         sync_deprecation_issues(hass, "e1")
     registry = ir.async_get(hass)
@@ -65,6 +162,7 @@ async def test_repeated_sync_does_not_duplicate(hass: HomeAssistant) -> None:
 
 
 async def test_clear_removes_every_issue(hass: HomeAssistant) -> None:
+    _register(hass, "e1", *RETIRED_SENSORS)
     sync_deprecation_issues(hass, "e1")
     clear_deprecation_issues(hass, "e1")
     assert _ours(hass) == {}
@@ -73,7 +171,7 @@ async def test_clear_removes_every_issue(hass: HomeAssistant) -> None:
 async def test_setup_creates_and_unload_clears(
     hass: HomeAssistant, setup_integration
 ) -> None:
-    assert set(_ours(hass)) == IDS
+    assert set(_ours(hass)) == LIVE_IDS
     await hass.config_entries.async_unload(setup_integration.entry_id)
     await hass.async_block_till_done()
     assert _ours(hass) == {}
@@ -87,6 +185,10 @@ def test_both_translations_carry_the_issue_text() -> None:
         for field in (issue["title"], issue["description"]):
             assert "{sensor}" in field or "{replacement}" in field
         assert "{replacement}" in issue["description"]
+        retired = data["issues"]["retired_sensor"]
+        assert "{sensor}" in retired["title"]
+        assert "{sensor}" in retired["description"]
+        assert "{replacement}" in retired["description"]
         energy = data["issues"]["deprecated_sensor_energy"]
         assert "{sensor}" in energy["title"]
         assert "{replacement}" in energy["description"]

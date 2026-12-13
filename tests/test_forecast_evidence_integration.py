@@ -43,7 +43,6 @@ from .synthetic import flat_day
 pytestmark = pytest.mark.usefixtures("setup_integration")
 
 ERROR_YESTERDAY = "sensor.alpha_ems_forecast_error_yesterday"
-ERROR_WINDOW = "sensor.alpha_ems_forecast_error_7_days"
 
 TOMORROW = NORMAL + timedelta(days=1)
 
@@ -80,10 +79,10 @@ async def test_the_sensors_read_unknown_until_a_day_has_been_scored(
     seed(coordinator, history_before(NORMAL))
     await refresh_at(coordinator, local(NORMAL, 12, 5))
 
-    for entity_id in (ERROR_YESTERDAY, ERROR_WINDOW):
-        state = hass.states.get(entity_id)
-        assert state is not None
-        assert state.state == "unknown"
+    state = hass.states.get(ERROR_YESTERDAY)
+    assert state is not None
+    assert state.state == "unknown"
+    assert coordinator.data["forecast_error_window"].wape_percent is None
 
 
 async def test_yesterdays_error_appears_once_the_day_is_matched(
@@ -127,10 +126,9 @@ async def test_the_rolling_sensor_waits_for_a_meaningful_sample(
     assert window.intervals_compared == 96
     assert window.intervals_compared < FORECAST_MIN_INTERVALS_FOR_METRIC
     assert window.wape_percent is None
-    assert hass.states.get(ERROR_WINDOW).state == "unknown"
 
 
-async def test_the_rolling_sensor_publishes_once_the_sample_is_large_enough(
+async def test_the_rolling_window_is_computed_once_the_sample_is_large_enough(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     """Three consecutive days, each coming in well under the model.
@@ -145,28 +143,24 @@ async def test_the_rolling_sensor_publishes_once_the_sample_is_large_enough(
     coordinator = setup_integration.runtime_data
     await run_days(coordinator, count=3, measured_kwh=9.6)
 
-    state = hass.states.get(ERROR_WINDOW)
-    assert state is not None
-    assert 10.0 < float(state.state) < 30.0
-    assert state.attributes["days_compared"] == 3
-    assert state.attributes["intervals_compared"] == 288
+    window = coordinator.data["forecast_error_window"]
+    assert 10.0 < window.wape_percent < 30.0
+    assert window.days_compared == 3
+    assert window.intervals_compared == 288
     # Signed, so a persistent over-prediction is visible as such.
-    assert state.attributes["bias_kwh_per_interval"] > 0
-    assert state.attributes["mae_kwh_per_interval"] > 0
-    assert state.attributes["window_days"] == 7
+    assert window.bias_kwh > 0
+    assert window.mae_kwh > 0
 
 
-async def test_the_rolling_sensor_is_never_reported_as_an_accuracy(
+async def test_the_rolling_window_is_never_reported_as_an_accuracy(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     """It is a measurement of error, not a score out of a hundred."""
     coordinator = setup_integration.runtime_data
     await run_days(coordinator, count=3, measured_kwh=9.6)
 
-    state = hass.states.get(ERROR_WINDOW)
-    assert state is not None
-    assert "accuracy" not in str(state.attributes).lower()
-    assert state.attributes["comparison_basis"].startswith("baseline house load")
+    window = coordinator.data["forecast_error_window"]
+    assert "accuracy" not in str(window.as_dict()).lower()
 
 
 async def test_a_day_the_model_got_right_reports_a_small_error_not_a_missing_one(

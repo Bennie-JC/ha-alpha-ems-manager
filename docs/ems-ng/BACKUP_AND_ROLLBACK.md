@@ -59,6 +59,12 @@ the backup returns the entry to 2.1 anyway, which is the cleaner route.
 
 Beta.58 ignores the program-only `.ems` and `.ledger` files of the entry (`alpha_ems_manager.<entry_id>` plus that suffix), so they may stay or be deleted; if you go forward to the program build again, keeping them preserves its history.
 
+## beta.61
+
+Storage behaviour is unchanged in beta.61: the same files, the same backups and the same
+rollback steps as described for beta.60 below. beta.61 only changes sensors: it adds the
+expectation sensors and stops creating `learning_confidence` and `forecast_error_7_days`.
+
 ## Storage migration and rollback to beta.59 (beta.60)
 
 Generic guide; `<entry_id>` is the id of your config entry.
