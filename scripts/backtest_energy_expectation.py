@@ -165,6 +165,7 @@ def allow_listed(result: dict[str, Any], hashes: dict[str, str]) -> dict[str, An
     return {
         "new_label": str(result["new_label"]),
         "new_source": str(result["new_source"]),
+        "new_path_model": str(result["new_path_model"]),
         "min_days": int(result["min_days"]),
         "inputs": {
             "stats_sha256": hashes["stats"],
@@ -176,7 +177,7 @@ def allow_listed(result: dict[str, Any], hashes: dict[str, str]) -> dict[str, An
 
 def render_table(out: dict[str, Any]) -> str:
     lines = [
-        f"new path: {out['new_source']} ({out['new_label']}); "
+        f"new path: {out['new_path_model']} ({out['new_label']}); "
         f"horizons with fewer than {out['min_days']} days are hidden",
         f"stats sha256:   {out['inputs']['stats_sha256']}",
         f"mapping sha256: {out['inputs']['mapping_sha256']}",
