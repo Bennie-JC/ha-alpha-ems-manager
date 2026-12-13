@@ -19,7 +19,7 @@ from custom_components.alpha_ems_manager.ems.tariffs.registry import (
 from custom_components.alpha_ems_manager.ems.tariffs.rules import (
     CONFIRMED,
     DUTCH_RULES,
-    UNCONFIRMED,
+    MISSING,
     RuleValue,
 )
 from custom_components.alpha_ems_manager.ems.tariffs.terms import Resolution
@@ -84,7 +84,7 @@ def test_missing_energy_tax_for_the_year_of_the_date() -> None:
 
 def test_missing_vat_unconfirmed_or_without_value() -> None:
     for vat in (
-        RuleValue(0.21, UNCONFIRMED, "x"),
+        RuleValue(0.21, MISSING, "x"),
         RuleValue(None, CONFIRMED, "x"),
     ):
         rules = replace(DUTCH_RULES, vat=vat)
