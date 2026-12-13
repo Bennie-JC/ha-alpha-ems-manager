@@ -1223,7 +1223,8 @@ def _describe_components(profile: Profile, terms: UserTerms) -> str:
         else:
             mark = "confirmed" if comp.confirmed else "UNCONFIRMED"
         extra = f", needs {comp.condition}" if comp.condition else ""
-        lines.append(f"- {comp.kind}: {comp.value} {comp.unit} ({mark}{extra})")
+        shown = "missing" if comp.value is None else comp.value
+        lines.append(f"- {comp.kind}: {shown} {comp.unit} ({mark}{extra})")
     return "\n".join(lines)
 
 
