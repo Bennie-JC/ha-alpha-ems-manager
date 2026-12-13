@@ -85,8 +85,8 @@ def _entity_ids(config):
 
 
 def test_card_vocabulary_matches_the_yaml_test():
-    assert {"conditional"} == CORE_CARD_TYPES - CORE_CARDS
-    assert CORE_CARDS <= CORE_CARD_TYPES
+    # The yaml test now allows the conditional card (#1328), so the two agree.
+    assert CORE_CARD_TYPES == CORE_CARDS
 
 
 @pytest.mark.parametrize("profile", [FULL, NO_EV, PV_ONLY])
