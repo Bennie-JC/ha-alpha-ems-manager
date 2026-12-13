@@ -103,6 +103,7 @@ from .const import (
     EXECUTION_STOP_WINDOW_ENDED,
     EXECUTION_TARGET_STALE_MINUTES,
     INHIBIT_OWN_DISPATCH_RELEASING,
+    MIN_SAFETY_BUY_KWH,
     OWNERSHIP_DEGRADED,
     OWNERSHIP_FACTOR_CLAIM,
     OWNERSHIP_FACTOR_CUTOFF,
@@ -2319,6 +2320,7 @@ ADMISSION_REFUSALS: Final = (
 #: Why ``carry_forward`` declined a publication rather than simply finding none.
 CARRY_REFUSED_CAMPAIGN_FINAL: Final = "campaign_already_final"
 CARRY_REFUSED_ADMISSION_ABANDONED: Final = "admission_abandoned"
+CARRY_REFUSED_BELOW_MINIMUM: Final = "below_minimum_buy"
 
 
 @dataclass(frozen=True, slots=True)
@@ -2353,6 +2355,7 @@ def carry_forward(
     abandoned_admissions: frozenset[str] = frozenset(),
     final_campaigns: frozenset[str] = frozenset(),
     row_open: bool = False,
+    reserve_breach_active: bool = False,
 ) -> CarryOutcome:
     """Return the carried run after this refresh's publication.
 
@@ -2402,6 +2405,17 @@ def carry_forward(
             # because its horizon still contains it, which is not a reason to
             # execute it twice.
             return CarryOutcome(carried=None, refused=CARRY_REFUSED_CAMPAIGN_FINAL)
+        if (
+            candidate.intent == EXECUTION_INTENT_GRID_CHARGE
+            and candidate.battery_target_kwh < MIN_SAFETY_BUY_KWH
+            and (candidate.compelled_kwh or 0.0) <= 0.0
+            and not reserve_breach_active
+        ):
+            # A tiny *new* buy is below the planner's resolution. Exempt when the
+            # reserve is breached or the target is compelled, so no reserve
+            # guarantee is lost. Only a new run is judged here: a carried run
+            # never reaches this branch, so it is never ended by this guard.
+            return CarryOutcome(carried=None, refused=CARRY_REFUSED_BELOW_MINIMUM)
         return CarryOutcome(carried=admit(candidate, now), admitted=True)
 
     # **A dead attempt is not carried, whatever is published.** Reached only if a

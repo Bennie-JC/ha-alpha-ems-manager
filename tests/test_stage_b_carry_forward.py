@@ -21,6 +21,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from custom_components.alpha_ems_manager.alphaess_device import (
     CHARGE_FAMILY as _CHARGE_FAMILY,
 )
@@ -34,8 +36,10 @@ from custom_components.alpha_ems_manager.const import (
     EXECUTION_STOP_STAGE_A_HOLD,
     EXECUTION_STOP_STALE_PLAN,
     EXECUTION_STOP_WINDOW_ENDED,
+    MIN_SAFETY_BUY_KWH,
 )
 from custom_components.alpha_ems_manager.execution import (
+    CARRY_REFUSED_BELOW_MINIMUM,
     OwnershipEvidence,
     admit,
     affirms,
@@ -597,3 +601,73 @@ def test_a_charge_with_no_establishable_ceiling_is_refused_not_substituted() -> 
     assert not steps or all(
         step.entity_id != _CHARGE_FAMILY.activate for step in steps
     ), [step.entity_id for step in steps]
+
+
+# --- Minimum-buy admission guard (#1324) -------------------------------------
+
+
+def _tiny(**overrides) -> dict:
+    """Return a grid-charge publication below ``MIN_SAFETY_BUY_KWH``."""
+    return raw_target(battery_target_kwh=0.1, **overrides)
+
+
+def test_a_tiny_new_grid_charge_is_refused_without_breach_or_compulsion() -> None:
+    outcome = carry_forward(None, [_tiny()], OPENS)
+    assert outcome.carried is None
+    assert outcome.admitted is False
+    assert outcome.refused == CARRY_REFUSED_BELOW_MINIMUM
+
+
+@pytest.mark.parametrize("compelled", [None, 0.0])
+def test_absent_or_zero_compulsion_does_not_exempt(compelled) -> None:
+    outcome = carry_forward(None, [_tiny(compelled_kwh=compelled)], OPENS)
+    assert outcome.refused == CARRY_REFUSED_BELOW_MINIMUM
+
+
+def test_a_target_at_the_minimum_is_admitted_as_before() -> None:
+    raw = raw_target(battery_target_kwh=MIN_SAFETY_BUY_KWH)
+    outcome = carry_forward(None, [raw], OPENS)
+    assert outcome.admitted is True
+    assert outcome.carried is not None
+    assert outcome.refused is None
+
+
+def test_a_tiny_target_is_admitted_while_the_reserve_is_breached() -> None:
+    outcome = carry_forward(None, [_tiny()], OPENS, reserve_breach_active=True)
+    assert outcome.admitted is True
+    assert outcome.refused is None
+
+
+def test_a_tiny_compelled_target_is_admitted_without_a_breach() -> None:
+    outcome = carry_forward(
+        None, [_tiny(compelled_kwh=0.05)], OPENS, reserve_breach_active=False
+    )
+    assert outcome.admitted is True
+    assert outcome.refused is None
+
+
+@pytest.mark.parametrize("kwh", [0.0, 0.01, 0.1, 0.2499, 0.25, 3.0, 11.94])
+def test_a_breached_reserve_admits_every_target_size(kwh: float) -> None:
+    raw = raw_target(battery_target_kwh=kwh)
+    outcome = carry_forward(None, [raw], OPENS, reserve_breach_active=True)
+    assert outcome.admitted is True
+
+
+def test_a_carried_run_is_never_ended_by_the_minimum_guard() -> None:
+    run = carry_forward(None, [raw_target()], OPENS).carried
+    assert run is not None
+    outcome = carry_forward(run, [_tiny()], OPENS + timedelta(minutes=1))
+    assert outcome.refused != CARRY_REFUSED_BELOW_MINIMUM
+    assert outcome.carried is not None
+
+
+def test_net_export_and_hold_are_untouched_by_the_minimum_guard() -> None:
+    for intent in (EXECUTION_INTENT_NET_EXPORT, EXECUTION_INTENT_HOLD):
+        raw = raw_target(intent=intent, battery_target_kwh=0.1)
+        outcome = carry_forward(
+            None,
+            [raw],
+            OPENS,
+            executable_intents=frozenset({intent}),
+        )
+        assert outcome.refused != CARRY_REFUSED_BELOW_MINIMUM

@@ -2309,6 +2309,11 @@ ECONOMIC_FINGERPRINT_CHARS: Final = 16
 #: kilowatt-hour is not ignored, it is unrepresentable, and reserve protection
 #: cannot cost real money to defend an imaginary quantity.
 ECONOMIC_BUCKET_KWH: Final = 0.25
+#: Smallest battery target a *new* grid-charge run is admitted for, unless the
+#: reserve is breached or the target is compelled. One lattice bucket: below it
+#: the planner cannot resolve a difference. Deliberately larger than
+#: ``MIN_EXECUTABLE_QUARTER_KWH``, which is the actuator's step, not a purpose.
+MIN_SAFETY_BUY_KWH: Final = ECONOMIC_BUCKET_KWH
 
 #: Decimal places for reported money and power.
 ECONOMIC_EUR_PRECISION: Final = 4
