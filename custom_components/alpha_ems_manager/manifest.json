@@ -2,7 +2,8 @@
   "domain": "alpha_ems_manager",
   "name": "Alpha EMS Manager",
   "after_dependencies": [
-    "energy"
+    "energy",
+    "lovelace"
   ],
   "codeowners": [
     "@Bennie-JC"
