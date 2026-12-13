@@ -498,11 +498,17 @@ def last_campaign_trade_fields(coordinator: Any) -> dict[str, Any]:
 def _ng_net_return_attributes(
     field: str,
 ) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
-    key = SENSOR_NG_NET_RETURN_MONTH if field == "net_month" else SENSOR_NG_NET_RETURN_TODAY
+    key = (
+        SENSOR_NG_NET_RETURN_MONTH
+        if field == "net_month"
+        else SENSOR_NG_NET_RETURN_TODAY
+    )
     value_fn = _ng_field(f"{field}_eur")
 
     def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-        return _with_value_reason(coordinator, key, _net_return_base(coordinator), value_fn)
+        return _with_value_reason(
+            coordinator, key, _net_return_base(coordinator), value_fn
+        )
 
     def _net_return_base(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         # Campaign money is a monthly-scale figure: shown on the month sensor only.

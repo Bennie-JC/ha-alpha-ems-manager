@@ -27,6 +27,7 @@ from custom_components.alpha_ems_manager.sensor import (
     AlphaEmsSensor,
     AlphaEmsUnrecordedSensor,
 )
+from custom_components.alpha_ems_manager.sensor_provider import unavailable_reason
 
 FIRST = datetime(2030, 1, 10, 12, 0, tzinfo=UTC)
 NOW = FIRST + timedelta(minutes=7)
@@ -505,3 +506,123 @@ def test_price_sensors_are_uncertain_while_a_component_is_unconfirmed(real_resol
     attrs = attrs_of("import_price", make_coordinator(config=cfg))
     assert attrs["uncertain"] is False
     assert attrs["uncertain_components"] == []
+
+
+# --- unavailable reasons of the ledger sensors (#1322, #1327) ---------------
+
+LEDGER_KEYS = (
+    "ng_net_return_today",
+    "ng_net_return_month",
+    "battery_throughput",
+    "ng_equivalent_cycles_today",
+)
+
+
+def ledger_coordinator(
+    *,
+    insight="present",
+    throughput=2.0,
+    capacity=4.0,
+    net_today=1.5,
+    net_month=9.0,
+) -> SimpleNamespace:
+    """A coordinator with just the insight snapshot and capacity the sensors read."""
+    if insight == "present":
+        net = (
+            None
+            if throughput is None
+            else SimpleNamespace(
+                throughput_dc_kwh=throughput,
+                import_saving_eur=1.0,
+                export_gain_eur=1.0,
+                wear_eur=0.0,
+                soc_adjust_eur=0.0,
+                total_eur=2.0,
+            )
+        )
+        insight = SimpleNamespace(
+            net_today=net,
+            net_today_eur=net_today,
+            net_month_eur=net_month,
+            net_today_reset=None,
+            net_month_reset=None,
+        )
+    return SimpleNamespace(
+        insight=insight,
+        config=SimpleNamespace(battery_capacity_kwh=capacity),
+        battery_plan=None,
+    )
+
+
+@pytest.mark.parametrize("key", LEDGER_KEYS)
+def test_ledger_sensors_without_snapshot_say_no_ledger_yet(key):
+    reason = unavailable_reason(ledger_coordinator(insight=None), key)
+    assert reason["code"] == "no_ledger_yet"
+    assert reason["text"]
+
+
+@pytest.mark.parametrize(
+    ("key", "kwargs"),
+    [
+        ("ng_net_return_today", {"net_today": None}),
+        ("ng_net_return_month", {"net_month": None}),
+        ("battery_throughput", {"throughput": None}),
+        ("ng_equivalent_cycles_today", {"throughput": None}),
+    ],
+)
+def test_ledger_sensors_without_day_data_say_no_day_data(key, kwargs):
+    reason = unavailable_reason(ledger_coordinator(**kwargs), key)
+    assert reason["code"] == "no_day_data"
+
+
+def test_cycles_without_capacity_say_no_usable_capacity():
+    reason = unavailable_reason(
+        ledger_coordinator(capacity=None), "ng_equivalent_cycles_today"
+    )
+    assert reason["code"] == "no_usable_capacity"
+
+
+def test_ledger_reason_codes_exist_in_every_translation():
+    import json
+    from pathlib import Path
+
+    root = Path(sensor_module.__file__).parent / "translations"
+    for path in root.glob("*.json"):
+        options = json.loads(path.read_text(encoding="utf-8"))["selector"][
+            "unavailable_reason"
+        ]["options"]
+        for code in ("no_ledger_yet", "no_day_data", "no_usable_capacity"):
+            assert options[code], (path.name, code)
+
+
+@pytest.mark.parametrize("key", LEDGER_KEYS)
+def test_ledger_attributes_carry_the_reason_while_unknown(key):
+    attrs = description(key).attributes_fn(ledger_coordinator(insight=None))
+    assert attrs["unavailable_reason"] == "no_ledger_yet"
+    assert attrs["unavailable_reason_text"]
+
+
+@pytest.mark.parametrize("key", LEDGER_KEYS)
+def test_ledger_attributes_have_no_reason_with_a_value(key):
+    coord = ledger_coordinator()
+    assert description(key).value_fn(coord) is not None
+    attrs = description(key).attributes_fn(coord)
+    assert attrs["unavailable_reason"] is None
+    assert attrs["unavailable_reason_text"] is None
+
+
+def test_throughput_reason_keeps_cycles_and_capacity_attributes():
+    attrs = description("battery_throughput").attributes_fn(
+        ledger_coordinator(throughput=None)
+    )
+    assert attrs["unavailable_reason"] == "no_day_data"
+    assert attrs["equivalent_cycles"] is None
+    assert attrs["nominal_capacity_kwh"] == 4.0
+
+
+def test_known_keys_keep_their_reason():
+    assert (
+        unavailable_reason(make_coordinator(own_source=False), "import_price")["code"]
+        == "own_price_source_off"
+    )
+    assert unavailable_reason(make_coordinator(), "some_other_key") is None
