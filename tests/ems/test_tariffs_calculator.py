@@ -133,19 +133,40 @@ def test_confirmed_fraction_bonus_is_refused():
         calc(reg, [0.1], starts)
 
 
-def test_confirmed_fraction_markup_scales_the_market_price():
-    starts = day_starts(date(2026, 6, 1))[:2]
-    reg = registry(
-        profile(
-            [
-                {**comp("feed_in_markup", 0.5), "unit": "fraction_of_supply_tariff"},
-                comp("feed_in_markup", 0.01),
-            ]
-        )
-    )
-    t = calc(reg, [0.10, -0.20], starts)
-    assert t[0].net_feed_in == pytest.approx(0.10 * 1.5 + 0.01)
-    assert t[1].net_feed_in == pytest.approx(-0.20 * 1.5 + 0.01)
+def _floor(frac):
+    return {**comp("feed_in_markup", frac), "unit": "fraction_of_supply_tariff"}
+
+
+def _net(components, market):
+    starts = day_starts(date(2026, 6, 1))[: len(market)]
+    reg = registry(profile(components))
+    return [t.net_feed_in for t in calc(reg, market, starts)]
+
+
+def test_fraction_floor_lifts_a_price_below_it():
+    # price without the floor: 0.10 - 0.06 = 0.04 < 0.5 * 0.10 = 0.05
+    net = _net([_floor(0.5), comp("feed_in_fee_per_kwh", 0.06)], [0.10])
+    assert net == [pytest.approx(0.05)]
+
+
+def test_fraction_floor_inactive_above_it():
+    # price without the floor: 0.10 + 0.01 = 0.11 > 0.05
+    net = _net([_floor(0.5), comp("feed_in_markup", 0.01)], [0.10])
+    assert net == [pytest.approx(0.11)]
+
+
+def test_fraction_floor_does_not_apply_at_zero_or_negative_market():
+    net = _net([_floor(0.5), comp("feed_in_fee_per_kwh", 0.06)], [0.0, -0.20])
+    assert net == [pytest.approx(-0.06), pytest.approx(-0.26)]
+
+
+def test_fraction_floor_combines_with_eur_markup_and_export_floor():
+    comps = [_floor(0.5), comp("feed_in_markup", -0.08)]
+    # m=0.10: 0.02 < 0.05 -> 0.05; m=0.30: 0.22 > 0.15 -> 0.22
+    assert _net(comps, [0.10, 0.30]) == [pytest.approx(0.05), pytest.approx(0.22)]
+    starts = day_starts(date(2026, 6, 1))[:1]
+    [t] = calc(registry(profile(comps)), [0.10], starts, floor=0.07)
+    assert t.net_feed_in == pytest.approx(0.07)
 
 
 def test_unconfirmed_fraction_components_contribute_nothing():

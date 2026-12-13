@@ -337,11 +337,25 @@ def test_fraction_bonus_is_a_share_of_export_market_value() -> None:
     assert c.status == "confirmed"
 
 
-def test_fraction_markup_uses_the_same_base() -> None:
-    export_market = sum(e * m for e, m in zip(EXPORT, MARKET, strict=True))
+def test_fraction_markup_is_a_floor_on_the_feed_in_price() -> None:
+    prof = profile(
+        _unit_comp("feed_in_markup", 0.5, "fraction_of_supply_tariff"),
+        _unit_comp("feed_in_fee_per_kwh", 0.06, "eur_per_kwh"),
+    )
+    base = 0.06 * (1 + VAT)  # the simulator prices excl-VAT EUR/kWh incl. VAT
+    expected = sum(
+        e * (max(0.0, 0.5 * m - (m - base)) if m > 0 else 0.0)
+        for e, m in zip(EXPORT, MARKET, strict=True)
+    )
+    c = by_name(run(prof))["feed_in_markup"]
+    assert c.low == c.high == pytest.approx(expected)
+    assert c.status == "confirmed"
+
+
+def test_fraction_markup_floor_is_zero_when_the_price_is_above_it() -> None:
     prof = profile(_unit_comp("feed_in_markup", 0.5, "fraction_of_supply_tariff"))
     c = by_name(run(prof))["feed_in_markup"]
-    assert c.low == c.high == pytest.approx(0.5 * export_market)
+    assert c.low == c.high == 0.0
 
 
 def test_unconfirmed_fraction_bonus_spans_zero_to_amount() -> None:
@@ -363,3 +377,81 @@ def test_other_units_keep_eur_per_kwh_behaviour() -> None:
     prof = profile(_unit_comp("feed_in_bonus", 0.02, "eur_per_kwh"))
     c = by_name(run(prof))["feed_in_bonus"]
     assert c.low == pytest.approx(sum(EXPORT) * 0.02 * (1 + VAT))
+
+
+def test_calculator_and_simulator_agree_on_the_floored_feed_in_price() -> None:
+    from datetime import UTC, datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.ems.tariffs.calculator import (
+        supplier_quarter_tariffs,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.registry import (
+        load_registry,
+        profile_at,
+    )
+
+    def comp_dict(kind, value, unit):
+        return {
+            "kind": kind,
+            "value": value,
+            "unit": unit,
+            "incl_vat": True,
+            "condition": None,
+            "confirmed": True,
+            "note": None,
+        }
+
+    reg = load_registry(
+        {
+            "schema_version": 1,
+            "data_version": 1,
+            "generated_at": "2030-01-01T00:00:00+00:00",
+            "profiles": [
+                {
+                    "supplier_id": "demo",
+                    "contract_id": "dyn",
+                    "valid_from": "2030-01-01",
+                    "valid_to": None,
+                    "version": 1,
+                    "source": {
+                        "url": "https://example.invalid/t",
+                        "retrieved_at": "2030-01-01",
+                        "doc_date": None,
+                    },
+                    "resolution": "quarter",
+                    "battery_double_tax": "no",
+                    "components": [
+                        comp_dict("feed_in_markup", 0.5, "fraction_of_supply_tariff"),
+                        comp_dict("feed_in_fee_per_kwh", 0.06, "eur_per_kwh"),
+                    ],
+                }
+            ],
+        }
+    )
+    market = [0.10, 0.30, 0.0, -0.05, 0.12, 0.20]
+    export = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    tz = ZoneInfo("Europe/Amsterdam")
+    t0 = datetime(2030, 6, 1, tzinfo=UTC)
+    starts = [t0 + timedelta(minutes=15 * i) for i in range(len(market))]
+    tariffs = supplier_quarter_tariffs(
+        market, starts, reg, "demo", "dyn", tz, energy_tax_excl=0.1, vat=VAT
+    )
+    calc_income = sum(t.net_feed_in * e for t, e in zip(tariffs, export, strict=True))
+    prof = profile_at(reg, "demo", "dyn", date(2030, 6, 1))
+    res = simulate_annual_cost(
+        prof,
+        local_date=date(2030, 6, 1),
+        market=market,
+        import_kwh=[0.0] * len(market),
+        export_kwh=export,
+        years=[2030] * len(market),
+        rule_set=_rules(),
+    )
+    parts = by_name(res)
+    sim_income = (
+        parts["market_export"].low
+        + parts["feed_in_markup"].low
+        + parts["feed_in_fee_per_kwh"].low
+    )
+    assert sim_income == pytest.approx(calc_income)
