@@ -60,7 +60,7 @@ def test_all_steps_are_complete_in_both_languages() -> None:
 
 def test_new_wizard_steps_exist() -> None:
     steps = _load("en")["config"]["step"]
-    assert {"welcome", "detected", "missing", "summary", "identity"} <= set(steps)
+    assert {"welcome", "detected", "missing", "summary"} <= set(steps)
 
 
 @pytest.mark.parametrize("mutation", ["missing_step", "empty_text", "missing_key"])
@@ -73,5 +73,5 @@ def test_the_check_fails_on_a_gap(mutation: str) -> None:
         nl["welcome"]["title"] = " "
         nl["welcome"]["title"] = ""
     else:
-        del nl["identity"]["data"]["name"]
+        del nl["welcome"]["title"]
     assert completeness_problems(catalogs)

@@ -12,7 +12,6 @@ import json
 from pathlib import Path
 
 import pytest
-from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.translation import async_get_translations
@@ -26,39 +25,6 @@ from custom_components.alpha_ems_manager.const import (
 )
 
 LANGUAGES = ("en", "nl")
-
-#: The field list each config step is expected to render, in order.
-EXPECTED_CONFIG_FIELDS: dict[str, list[str]] = {
-    "identity": [
-        "name",
-        "house_load_entity",
-        "daily_house_load_entity",
-        "ev_power_entity",
-        "has_pv",
-        "use_pv_forecast",
-    ],
-    "battery": [
-        "battery_soc_entity",
-        "battery_power_entity",
-        "battery_power_sign",
-        # Phase 3. Required in the config flow so a new installation ends up with
-        # a battery that can actually be planned with.
-        "battery_capacity_kwh",
-        "battery_min_soc_percent",
-        "battery_max_charge_kw",
-        "battery_max_discharge_kw",
-    ],
-    "solar": ["pv_power_entity"],
-    # beta.48 added the optional cumulative export counter here: the one energy
-    # figure the integration can read that does not come from the power sensor
-    # beside it, and therefore the only one that can audit it. Read-only.
-    "grid": [
-        "grid_power_entity",
-        "grid_power_sign",
-        "grid_export_energy_entity",
-    ],
-    "sources": ["frank_entry_id", "solcast_entry_id"],
-}
 
 #: The options flow is a menu of three pages. All are checked, in order.
 EXPECTED_OPTIONS_MENU = (
@@ -287,15 +253,14 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
 CONFIG_ERRORS = (
     "entity_not_found",
     "invalid_power_entity",
-    "invalid_energy_entity",
-    "invalid_percentage_entity",
     "entity_not_numeric",
-    "min_soc_not_below_max",
-    "solcast_not_configured",
 )
 
 OPTIONS_ERRORS = (
-    *CONFIG_ERRORS[:-1],
+    *CONFIG_ERRORS,
+    "invalid_energy_entity",
+    "invalid_percentage_entity",
+    "min_soc_not_below_max",
     "pv_entity_required",
     "solcast_entry_required",
     "invalid_tax_table",
@@ -312,8 +277,6 @@ OPTIONS_ERRORS = (
     "ev_power_min_above_max",
 )
 
-ABORTS = ("solcast_not_configured",)
-
 
 async def bundle(hass: HomeAssistant, language: str, category: str) -> dict[str, str]:
     """Return the flattened translations Home Assistant would serve."""
@@ -323,53 +286,6 @@ async def bundle(hass: HomeAssistant, language: str, category: str) -> dict[str,
 def own_keys(payload: dict[str, str]) -> set[str]:
     """Return only this integration's keys."""
     return {key for key in payload if key.startswith(f"component.{DOMAIN}.")}
-
-
-async def rendered_config_steps(
-    hass: HomeAssistant,
-) -> dict[str, list[str]]:
-    """Walk the config flow and record the fields each step renders."""
-    from .test_config_flow import battery_step, grid_step, user_step
-
-    steps: dict[str, list[str]] = {}
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
-    assert result["step_id"] == "welcome"
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"classic_setup": True}
-    )
-    assert result["type"] is FlowResultType.FORM
-    steps["identity"] = [str(marker) for marker in result["data_schema"].schema]
-
-    payloads = [
-        user_step(use_pv_forecast=True),
-        battery_step(),
-        {"pv_power_entity": "sensor.alphaess_current_pv_production"},
-        grid_step(),
-    ]
-    for payload in payloads:
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], payload
-        )
-        assert result["type"] is FlowResultType.FORM, result
-        steps[result["step_id"]] = [
-            str(marker) for marker in result["data_schema"].schema
-        ]
-
-    return steps
-
-
-async def test_the_config_steps_render_the_documented_fields(
-    hass: HomeAssistant,
-    source_entities: None,
-    frank_config_entry: MockConfigEntry,
-    solcast_config_entry: MockConfigEntry,
-) -> None:
-    """Each step renders exactly the fields this module checks translations for."""
-    steps = await rendered_config_steps(hass)
-    assert steps == EXPECTED_CONFIG_FIELDS
 
 
 async def rendered_options_pages(
@@ -398,27 +314,6 @@ async def test_the_options_form_renders_the_documented_fields(
     pages = await rendered_options_pages(hass, setup_integration.entry_id)
 
     assert pages == EXPECTED_OPTIONS_FIELDS
-
-
-@pytest.mark.parametrize("language", LANGUAGES)
-async def test_every_config_field_has_a_label_and_a_description(
-    hass: HomeAssistant, language: str
-) -> None:
-    """No config field falls back to showing its raw key."""
-    payload = await bundle(hass, language, "config")
-
-    for step, fields in EXPECTED_CONFIG_FIELDS.items():
-        prefix = f"component.{DOMAIN}.config.step.{step}"
-        assert f"{prefix}.title" in payload, f"{step} has no title in {language}"
-        for field in fields:
-            label = payload.get(f"{prefix}.data.{field}")
-            assert label, f"{step}.{field} has no label in {language}"
-            assert label != field, f"{step}.{field} label is just the key"
-            assert label.strip() == label
-
-            description = payload.get(f"{prefix}.data_description.{field}")
-            assert description, f"{step}.{field} has no description in {language}"
-            assert description != field
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
@@ -463,11 +358,6 @@ async def test_every_error_and_abort_is_translated(
     for key in OPTIONS_ERRORS:
         message = options.get(f"component.{DOMAIN}.options.error.{key}")
         assert message, f"options error {key} missing in {language}"
-        assert message != key
-
-    for key in ABORTS:
-        message = config.get(f"component.{DOMAIN}.config.abort.{key}")
-        assert message, f"abort {key} missing in {language}"
         assert message != key
 
 

@@ -4,91 +4,7 @@
     "step": {
       "welcome": {
         "title": "Welkom bij Alpha EMS Manager",
-        "description": "Alpha EMS Manager stelt zichzelf in op basis van wat het in uw installatie vindt. Kies klassieke installatie alleen als u elke entiteit zelf wilt kiezen.",
-        "data": {
-          "classic_setup": "Klassieke installatie gebruiken"
-        },
-        "data_description": {
-          "classic_setup": "Doorloop de handmatige stappen in plaats van de begeleide installatie."
-        }
-      },
-      "identity": {
-        "title": "Alpha EMS Manager",
-        "description": "Alpha EMS Manager leert hoeveel stroom je huishouden werkelijk verbruikt. De integratie leest entiteiten die andere integraties al leveren en benadert zelf nooit een externe dienst.",
-        "data": {
-          "name": "Naam van deze instantie",
-          "house_load_entity": "Huisverbruik vermogen",
-          "daily_house_load_entity": "Dagelijks huisverbruik (validatie, optioneel)",
-          "has_pv": "Dit systeem heeft zonnepanelen",
-          "use_pv_forecast": "Gebruik een PV-voorspellingsbron",
-          "ev_power_entity": "Laadvermogen elektrische auto (optioneel)"
-        },
-        "data_description": {
-          "name": "Wordt gebruikt voor de apparaatnaam en de entiteit-id's. Laat dit op Alpha EMS staan tenzij je meerdere instanties draait.",
-          "house_load_entity": "Momentaan huishoudelijk verbruik in W of kW, los van zon, accu en net. Bij AlphaESS is dit Current House Load.",
-          "daily_house_load_entity": "Optioneel cumulatief dagtotaal in kWh, alleen als controle aan het eind van de dag. Dit wordt nooit als leerbron gebruikt.",
-          "has_pv": "Schakelt de zonneproductiebron in op de volgende schermen.",
-          "use_pv_forecast": "Vereist een geconfigureerde Solcast PV Forecast-integratie. Wanneer dit aan staat wordt de verwachte productie van de voorspelde belasting afgetrokken en vastgelegd als bewijs tegenover wat de panelen werkelijk hebben geproduceerd.",
-          "ev_power_entity": "Optioneel. Als je auto achter de huisverbruikmeter laadt, kies hier dan de vermogenssensor van de lader. Alpha EMS leert het huishoudelijk verbruik dan zonder het laden mee te tellen. Elke W- of kW-sensor werkt; er wordt geen specifiek merk verondersteld."
-        }
-      },
-      "battery": {
-        "title": "Accu",
-        "description": "Kies de accusensoren, bevestig hoe je systeem laden rapporteert en vul de grenzen van de accu zelf in. Die grenzen dienen alleen om te berekenen wat de accu zou kunnen doen; Alpha EMS stuurt de accu nooit aan.",
-        "data": {
-          "battery_soc_entity": "Laadtoestand accu",
-          "battery_power_entity": "Accuvermogen",
-          "battery_power_sign": "Tekenconventie accuvermogen",
-          "battery_capacity_kwh": "Bruikbare accucapaciteit (DC)",
-          "battery_min_soc_percent": "Minimale laadtoestand",
-          "battery_max_charge_kw": "Maximaal laadvermogen (AC)",
-          "battery_max_discharge_kw": "Maximaal ontlaadvermogen (AC)"
-        },
-        "data_description": {
-          "battery_soc_entity": "Een percentagesensor, bijvoorbeeld AlphaESS SoC Battery.",
-          "battery_power_entity": "Momentaan accuvermogen in W of kW.",
-          "battery_power_sign": "Kijk op een moment dat de accu laadt. AlphaESS rapporteert tijdens laden een negatieve waarde; dat is hier de standaard.",
-          "battery_capacity_kwh": "De bruikbare energie van de accu zelf, aan de DC-zijde, in kWh. Neem de bruikbare waarde uit het datablad van je accu en niet de uitkomst van een laad- of ontlaadtest: die is aan de AC-zijde gemeten en een paar procent lager. Dit is nergens uit een percentagesensor af te leiden en heeft daarom geen standaardwaarde. Laat het leeg en de accuplanning blijft onbeschikbaar in plaats van te gaan gokken.",
-          "battery_min_soc_percent": "De laagste laadtoestand die de planning gebruikt. Zonder noodreserve is het een harde ondergrens. Met de noodreserve aan gelden de reserveregels en is deze waarde geen absolute ondergrens. 0 % is toegestaan en betekent geen eigen reserve; dan geldt alleen de ondergrens van je omvormer zelf.",
-          "battery_max_charge_kw": "Het maximale laadvermogen van de accu, gemeten aan de AC-zijde, in kW. Meestal het vermogen van de omvormer. Geen standaardwaarde, om dezelfde reden als bij de capaciteit.",
-          "battery_max_discharge_kw": "Het maximale ontlaadvermogen van de accu, gemeten aan de AC-zijde, in kW. Meestal het vermogen van de omvormer."
-        }
-      },
-      "solar": {
-        "title": "Zonneproductie",
-        "description": "Kies de sensor die aangeeft hoeveel je panelen op dit moment opwekken.",
-        "data": {
-          "pv_power_entity": "PV-productievermogen"
-        },
-        "data_description": {
-          "pv_power_entity": "Momentane zonneproductie in W of kW. Wordt per kwartier vastgelegd voor de energiebalanscontrole en als bewijs tegenover de voorspelling; het verandert nooit de geleerde huisbelasting."
-        }
-      },
-      "grid": {
-        "title": "Netmeter",
-        "description": "Elke metingsintegratie werkt hier, zoals HomeWizard P1, DSMR of SlimmeLezer.",
-        "data": {
-          "grid_power_entity": "Netvermogen",
-          "grid_power_sign": "Tekenconventie netvermogen",
-          "grid_export_energy_entity": "Cumulatieve teruglevermeter (optioneel)"
-        },
-        "data_description": {
-          "grid_power_entity": "Momentane netuitwisseling in W of kW.",
-          "grid_power_sign": "Kijk op een moment dat je van het net afneemt. De meeste Nederlandse meters rapporteren tijdens afname een positieve waarde; dat is hier de standaard.",
-          "grid_export_energy_entity": "Een totaalteller voor teruggeleverde energie van de meter zelf, in kWh. Optioneel, en wordt alleen gebruikt om de gerapporteerde teruglevering te toetsen aan wat er fysiek over de meter ging. Heeft geen invloed op planning, handel of aansturing."
-        }
-      },
-      "sources": {
-        "title": "Prijzen en voorspelling",
-        "description": "Alpha EMS Manager leest deze integraties via Home Assistant. De API's worden nooit aangeroepen en entiteiten worden nooit gedupliceerd.",
-        "data": {
-          "frank_entry_id": "Frank Quarter Prices-instantie",
-          "solcast_entry_id": "Solcast PV Forecast-instantie"
-        },
-        "data_description": {
-          "frank_entry_id": "Optionele terugval. Door de integratie te kiezen in plaats van losse entiteiten blijft alles werken als je later een entiteit hernoemt.",
-          "solcast_entry_id": "Alleen vereist omdat je de PV-voorspelling hebt ingeschakeld."
-        }
+        "description": "Alpha EMS Manager stelt zichzelf in op basis van wat het in uw installatie vindt."
       },
       "summary": {
         "title": "Overzicht",
@@ -160,19 +76,11 @@
     "error": {
       "entity_not_found": "Die entiteit bestaat niet. Kies er een die op dit moment beschikbaar is.",
       "invalid_power_entity": "Dit moet een vermogenssensor in W of kW zijn.",
-      "invalid_energy_entity": "Dit moet een energiesensor in Wh of kWh zijn.",
-      "invalid_percentage_entity": "Dit moet een percentagesensor in % zijn.",
       "entity_not_numeric": "Die entiteit levert geen getal en kan daarom niet als meting worden gebruikt.",
-      "solcast_not_configured": "Je hebt de PV-voorspelling ingeschakeld, maar Solcast PV Forecast is niet ingesteld. Voeg die integratie eerst toe, of zet de PV-voorspelling uit.",
-      "ev_entity_same_as_house_load": "De sensor voor flexibele belasting moet een andere entiteit zijn dan de sensor voor huisbelasting. De basisbelasting is de gemeten belasting min de flexibele belasting, dus dezelfde entiteit twee keer kiezen zou die voor elk interval nul maken.",
-      "min_soc_not_below_max": "De minimale laadtoestand moet nog bruikbare energie overlaten en dus onder 100 % liggen.",
       "out_of_range": "Buiten bereik: voer een waarde binnen de toegestane limieten in.",
       "invalid_sign": "Kies een van de genoemde tekenconventies.",
       "boiler_t_min_above_t_max": "De minimale boilertemperatuur mag niet hoger zijn dan de maximale.",
       "supplier_unknown": "Er is vandaag geen meegeleverd tariefprofiel voor deze leverancier en dit contract."
-    },
-    "abort": {
-      "solcast_not_configured": "Je hebt de PV-voorspelling ingeschakeld, maar Solcast PV Forecast is niet ingesteld. Voeg die integratie eerst toe, of ga terug en zet de PV-voorspelling uit."
     }
   },
   "options": {
