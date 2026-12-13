@@ -54,6 +54,17 @@ optional `Discovered` values defaulting to `None`.
 | `price_sources` | `kind` |
 | `history` (single, no `ref`) | `recorder_available`, `days_available` |
 
+## Wizard safety step
+
+The guided setup wizard always shows a safety step, also when every item was
+detected with high confidence. It asks for battery capacity, maximum charge and
+discharge power, the grid connection limit and both sign conventions. Detected
+values are only suggested; a limit the profile does not give has no default, and
+nothing is stored until the user submits the step. Out-of-range values and
+unknown sign conventions give a field error. The confirmed values are stored as
+the same flat keys the classic setup writes, and the later missing-data step
+does not ask for them again.
+
 ## History evidence (sign conventions and units)
 
 `ems/discovery/signs.py` derives the sign conventions and unit factors from
@@ -83,3 +94,28 @@ samples as lists of `(timestamp, value)` (a `datetime` or epoch seconds).
   downgraded; a result without a value changes nothing. The written fields are
   safety-critical with source `history`, so anything below `certain` needs
   confirmation (`confirmations_needed()`).
+
+## Classifiers (grid meter, house load, PV, PV forecast)
+
+`ems/discovery/classify/` holds pure classifiers. `run_classifiers(snapshot)`
+runs every classifier in `CLASSIFIERS` and returns an `InstallationProfile`;
+later classifiers add one entry to that tuple.
+
+`classify/grid_pv.py` (`classify_grid_pv`) fills `grid_meter`, `house_load`,
+`pv` and `pv_forecast` from device_class, unit, state_class, device grouping,
+translation keys and name tokens. It reads no entity ids and uses no brand
+names, so renamed entities with identical metadata give the same result.
+
+- **Grid:** a power sensor with a grid-like name, or on a device that also has
+  import and export energy counters (`total_increasing`). Two equal candidates
+  give `uncertain` with `needs_confirmation`. The sign convention is always
+  `uncertain` with `needs_confirmation`, so `apply_sign_detection` can refine
+  it. The connection limit is never inferred (`None`).
+- **House load:** a power sensor with a load-like name that is not on the grid
+  or PV device and not another asset or a net value. Several candidates give
+  `uncertain`; no hint gives no house load.
+- **PV:** per device, a power or energy sensor with a PV-like name; forecast
+  sensors are excluded.
+- **PV forecast:** an energy sensor with a forecast-like translation key or
+  forecast-shaped attributes (`wh_period`, `forecast`); the provider is the
+  config entry domain of its device.

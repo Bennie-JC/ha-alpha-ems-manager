@@ -102,6 +102,19 @@ async def test_guided_flow_creates_an_entry_from_stub_data(
     assert result["step_id"] == "detected"
 
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "safety"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            "battery_capacity_kwh": 10.0,
+            "battery_max_charge_kw": 5.0,
+            "battery_max_discharge_kw": 5.0,
+            "grid_connection_kw": 10.0,
+            "battery_min_soc_percent": 20.0,
+            "battery_power_sign": "negative_is_charge",
+            "grid_power_sign": "positive_is_import",
+        },
+    )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "summary"
     assert "grid" in result["description_placeholders"]["detected"]

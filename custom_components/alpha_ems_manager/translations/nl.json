@@ -106,6 +106,19 @@
           "wrong_items": "Laat leeg als alles klopt."
         }
       },
+      "safety": {
+        "title": "Veiligheidslimieten",
+        "description": "Bevestig de limieten hieronder voordat je verdergaat. Gevonden waarden zijn alleen suggesties; er wordt niets opgeslagen tot je bevestigt.",
+        "data": {
+          "battery_capacity_kwh": "Batterijcapaciteit (kWh)",
+          "battery_max_charge_kw": "Maximaal laadvermogen (kW)",
+          "battery_max_discharge_kw": "Maximaal ontlaadvermogen (kW)",
+          "grid_connection_kw": "Limiet netaansluiting (kW)",
+          "battery_min_soc_percent": "Minimale laadtoestand (%)",
+          "battery_power_sign": "Tekenconventie batterijvermogen",
+          "grid_power_sign": "Tekenconventie netvermogen"
+        }
+      },
       "missing": {
         "title": "Ontbrekende gegevens",
         "description": "Deze items ontbreken, zijn onzeker of als onjuist gemarkeerd: {missing}",
@@ -126,7 +139,9 @@
       "entity_not_numeric": "Die entiteit levert geen getal en kan daarom niet als meting worden gebruikt.",
       "solcast_not_configured": "Je hebt de PV-voorspelling ingeschakeld, maar Solcast PV Forecast is niet ingesteld. Voeg die integratie eerst toe, of zet de PV-voorspelling uit.",
       "ev_entity_same_as_house_load": "De sensor voor flexibele belasting moet een andere entiteit zijn dan de sensor voor huisbelasting. De basisbelasting is de gemeten belasting min de flexibele belasting, dus dezelfde entiteit twee keer kiezen zou die voor elk interval nul maken.",
-      "min_soc_not_below_max": "De minimale laadtoestand moet nog bruikbare energie overlaten en dus onder 100 % liggen."
+      "min_soc_not_below_max": "De minimale laadtoestand moet nog bruikbare energie overlaten en dus onder 100 % liggen.",
+      "out_of_range": "Buiten bereik: voer een waarde binnen de toegestane limieten in.",
+      "invalid_sign": "Kies een van de genoemde tekenconventies."
     },
     "abort": {
       "solcast_not_configured": "Je hebt de PV-voorspelling ingeschakeld, maar Solcast PV Forecast is niet ingesteld. Voeg die integratie eerst toe, of ga terug en zet de PV-voorspelling uit."
