@@ -654,12 +654,20 @@
         "data": {
           "battery_efficiency_override": "Efficiency override (advanced)",
           "boiler_kwh_day_override": "Boiler energy override (advanced)",
-          "ev_kwh_day_override": "EV energy override (advanced)"
+          "ev_kwh_day_override": "EV energy override (advanced)",
+          "grid_power_alt_entity": "Alternative grid power sensor (advanced)",
+          "grid_source_override": "Grid power source (advanced)",
+          "pv_power_alt_entity": "Alternative PV power sensor (advanced)",
+          "pv_source_override": "PV power source (advanced)"
         },
         "data_description": {
           "battery_efficiency_override": "Optional. Forces the round-trip efficiency the planner uses, in percent (50 to 100), instead of the learned or configured value. Leave empty to use the learned value once it is reliable, otherwise the figure above.",
           "boiler_kwh_day_override": "Optional. Forces the daily boiler energy the planner uses, in kWh per day, instead of the learned value. Leave empty to use the learned value once it is reliable, otherwise a safe default.",
-          "ev_kwh_day_override": "Optional. Forces the daily EV charging energy the planner uses, in kWh per day, instead of the learned value. Leave empty to use the learned value once it is reliable, otherwise a safe default."
+          "ev_kwh_day_override": "Optional. Forces the daily EV charging energy the planner uses, in kWh per day, instead of the learned value. Leave empty to use the learned value once it is reliable, otherwise a safe default.",
+          "grid_power_alt_entity": "Optional. A second sensor measuring the same grid power. The EMS compares it with the configured sensor and, in automatic mode, only switches when it is clearly better.",
+          "grid_source_override": "Automatic follows the comparison: the configured sensor stays unless the alternative is clearly better. Primary or alternative forces that sensor.",
+          "pv_power_alt_entity": "Optional. A second sensor measuring the same PV power. The EMS compares it with the configured sensor and, in automatic mode, only switches when it is clearly better.",
+          "pv_source_override": "Automatic follows the comparison: the configured sensor stays unless the alternative is clearly better. Primary or alternative forces that sensor."
         }
       }
     }

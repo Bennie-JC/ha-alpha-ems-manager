@@ -873,6 +873,21 @@ CONF_BATTERY_EFFICIENCY_OVERRIDE: Final = "battery_efficiency_override"
 #: learned one is not reliable.
 CONF_BOILER_KWH_DAY_OVERRIDE: Final = "boiler_kwh_day_override"
 CONF_EV_KWH_DAY_OVERRIDE: Final = "ev_kwh_day_override"
+#: Advanced measurement-source selection for the grid-power and PV-power flows:
+#: one optional alternative (second candidate) sensor per flow and one source
+#: override per flow. Empty alternative means a single source and no change.
+CONF_GRID_POWER_ALT_ENTITY: Final = "grid_power_alt_entity"
+CONF_PV_POWER_ALT_ENTITY: Final = "pv_power_alt_entity"
+CONF_GRID_SOURCE_OVERRIDE: Final = "grid_source_override"
+CONF_PV_SOURCE_OVERRIDE: Final = "pv_source_override"
+SOURCE_OVERRIDE_AUTO: Final = "auto"
+SOURCE_OVERRIDE_PRIMARY: Final = "primary"
+SOURCE_OVERRIDE_ALTERNATIVE: Final = "alternative"
+SOURCE_OVERRIDES: Final = (
+    SOURCE_OVERRIDE_AUTO,
+    SOURCE_OVERRIDE_PRIMARY,
+    SOURCE_OVERRIDE_ALTERNATIVE,
+)
 #: Safe defaults (kWh/day) and the accepted range of a device demand override.
 DEFAULT_DEVICE_DEMAND_KWH_DAY: Final = {"boiler": 3.0, "ev": 5.0}
 MAX_DEVICE_DEMAND_KWH_DAY: Final = {"boiler": 50.0, "ev": 200.0}

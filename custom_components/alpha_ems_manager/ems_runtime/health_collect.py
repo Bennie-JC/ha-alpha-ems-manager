@@ -13,20 +13,22 @@ grid power depend on the installation's sign convention and get no expected
 sign. The window gets one sample per ``collect_inputs`` call, i.e. one per
 hourly health run, so the sign check can fire after about 5 hours of data.
 
-Checks whose input is not collected here (balance,
-writer conflicts, solver, safety provisions) see no value for their key and
-report nothing.
+Writer conflicts come from the finished control report
+(``control["device"]["conflicting_active"]``); safety provisions are derived
+from structure on the coordinator. Checks whose input is not collected here
+(balance, solver) see no value for their key and report nothing.
 """
 
 from __future__ import annotations
 
 import logging
 from collections import Counter, deque
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from homeassistant.util import dt as dt_util
 
+from ..alphaess_device import CONFLICTING_FAMILIES
 from ..const import (
     CONF_BATTERY_POWER_ENTITY,
     CONF_BATTERY_SOC_ENTITY,
@@ -52,9 +54,14 @@ from ..ems.health.checks_inputs import (
     UnitsAndSignsCheck,
 )
 from ..ems.health.checks_system import (
+    CONFLICTS_KEY,
     REGISTRY_REASON_KEY,
+    SAFETY_KEY,
     UNCERTAIN_TERMS_KEY,
+    SafetyProvisionsCheck,
+    SafetySnapshot,
     TariffCatalogueCheck,
+    WriterConflictsCheck,
 )
 from ..normalization import normalize_power_w, power_units_for
 from .health_notices import sync_health_issues
@@ -89,6 +96,8 @@ def build_registry() -> Registry:
     register(registry, SensorsAvailableCheck())
     register(registry, UnitsAndSignsCheck())
     register(registry, TariffCatalogueCheck())
+    register(registry, WriterConflictsCheck())
+    register(registry, SafetyProvisionsCheck())
     return registry
 
 
@@ -148,6 +157,40 @@ def _sensor_snapshots(coordinator: Any) -> tuple[SensorSnapshot, ...]:
     return tuple(out)
 
 
+def safety_snapshot(coordinator: Any) -> SafetySnapshot:
+    """Which safety provisions exist in this installation (not whether active).
+
+    - ``write_gates``: the execution gate option is readable on ``config``.
+    - ``protected_entities``: ``CONFLICTING_FAMILIES`` is non-empty.
+    - ``outage_detection``: ``outage_approval`` is a mapping.
+    - ``reserve``: the ``emergency_reserve`` attribute exists; ``None`` (feature
+      off) still counts as present.
+    """
+    config = getattr(coordinator, "config", None)
+    return SafetySnapshot(
+        write_gates=hasattr(config, "control_execution_enabled"),
+        protected_entities=bool(CONFLICTING_FAMILIES),
+        outage_detection=isinstance(
+            getattr(coordinator, "outage_approval", None), Mapping
+        ),
+        reserve=hasattr(coordinator, "emergency_reserve"),
+    )
+
+
+def _writer_conflicts(coordinator: Any) -> tuple[str, ...] | None:
+    """Foreign writers from this refresh's control report; ``None`` if unknown."""
+    report = coordinator.control_report
+    if not isinstance(report, Mapping):
+        return None
+    device = report.get("device")
+    if not isinstance(device, Mapping) or "conflicting_active" not in device:
+        return None
+    active = device["conflicting_active"]
+    if isinstance(active, str) or not isinstance(active, Iterable):
+        return None
+    return tuple(str(x) for x in active)
+
+
 def collect_inputs(coordinator: Any) -> HealthInputs:
     """Plain check inputs from coordinator state.
 
@@ -163,6 +206,16 @@ def collect_inputs(coordinator: Any) -> HealthInputs:
         values[REGISTRY_REASON_KEY] = registry_state().reason
     except Exception:  # an unreadable registry must not stop the other checks
         _LOGGER.debug("Health: tariff inputs unavailable", exc_info=True)
+    try:
+        conflicts = _writer_conflicts(coordinator)
+        if conflicts is not None:
+            values[CONFLICTS_KEY] = conflicts
+    except Exception:  # an odd report shape must not stop the other checks
+        _LOGGER.debug("Health: writer conflicts unavailable", exc_info=True)
+    try:
+        values[SAFETY_KEY] = safety_snapshot(coordinator)
+    except Exception:
+        _LOGGER.debug("Health: safety provisions unavailable", exc_info=True)
     return HealthInputs(now=now, values=values)
 
 
