@@ -221,7 +221,7 @@ async def test_unconfirmed_supplier_is_explained_after_upgrade(
     """
     entry = _entry(hass, options={**fx.OPTIONS, **fx.SUPPLIER_OPTIONS})
     assert await async_migrate_entry(hass, entry) is True
-    assert entry.options["supplier_id"] == "frank-energie"  # kept by the migration
+    assert entry.options["supplier_id"] == "test-supplier"  # kept by the migration
 
     coordinator = SimpleNamespace(
         hass=hass,

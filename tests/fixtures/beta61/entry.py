@@ -28,6 +28,6 @@ OPTIONS: dict[str, Any] = {
 }
 #: Supplier options of a beta.61 entry that never confirmed a profile version.
 SUPPLIER_OPTIONS: dict[str, Any] = {
-    "supplier_id": "frank-energie",
-    "contract_id": "dynamic",
+    "supplier_id": "test-supplier",
+    "contract_id": "test-contract",
 }
