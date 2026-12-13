@@ -14,7 +14,10 @@ import pytest
 
 from custom_components.alpha_ems_manager import ems_runner
 from custom_components.alpha_ems_manager.const import DOMAIN
-from custom_components.alpha_ems_manager.ems.tariffs.registry import load_registry
+from custom_components.alpha_ems_manager.ems.tariffs.registry import (
+    load_registry,
+    profile_at,
+)
 from custom_components.alpha_ems_manager.ems_runtime import registry_notice
 from custom_components.alpha_ems_manager.ems_runtime.registry_notice import (
     ISSUE_ID,
@@ -60,8 +63,14 @@ def _cfg(**kw):
         "supplier_id": "zonneplan",
         "contract_id": "dynamic",
         "user_terms": {
-            "confirmed_profile_version": 1,
-            "confirmed_conditions": ["daytime_positive_price"],
+            "confirmations": [
+                {
+                    "version": 1,
+                    "valid_from": "2027-01-01",
+                    "components": [],
+                    "conditions": ["daytime_positive_price"],
+                }
+            ]
         },
     }
     return SimpleNamespace(**{**base, **kw})
@@ -797,9 +806,13 @@ def _zonneplan_profile_on(day: date, confirmed_conditions=frozenset()):
     from custom_components.alpha_ems_manager.ems.tariffs import terms as terms_mod
 
     reg = load_registry(json.loads(BUNDLED.read_text(encoding="utf-8")))
+    prof = profile_at(reg, "zonneplan", "dynamic", day)
     user = terms_mod.UserTerms(
-        confirmed_conditions=frozenset(confirmed_conditions),
-        confirmed_profile_version=1,
+        confirmations=(
+            terms_mod.ProfileConfirmation(
+                1, prof.valid_from, frozenset(), frozenset(confirmed_conditions)
+            ),
+        )
     )
     res = terms_mod.resolve(reg, user, "zonneplan", "dynamic", day)
     assert res.profile is not None
@@ -845,6 +858,7 @@ def test_zonneplan_live_path_gives_compensation_and_skips_fraction_bonus(day):
     assert terms.feed_in_compensation == pytest.approx(0.02)
     rules = TariffRules(
         energy_tax=0.1,
+        purchase_margin=0.015,
         export_adjustment=terms.feed_in_compensation,
         feed_in_fee=terms.feed_in_fee_per_kwh,
     )
