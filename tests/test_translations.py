@@ -630,3 +630,54 @@ def test_plan_net_cost_text_states_sign_and_terminal_value_in_both_languages() -
         block = data["entity"]["sensor"][SENSOR_NG_PLAN_NET_COST]["state_attributes"]
         assert sign_word in block["sign"]["state"][attrs["sign"]].lower()
         assert excl_word in block["excludes"]["state"][attrs["excludes"]].lower()
+
+
+def _translations(lang: str) -> dict:
+    return json.loads(
+        (
+            Path(__file__).parent.parent
+            / "custom_components/alpha_ems_manager/translations"
+            / f"{lang}.json"
+        ).read_text()
+    )
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_outage_entities_have_a_name_in_every_language(lang: str) -> None:
+    """Every outage sensor translation_key has a non-empty name (en and nl)."""
+    from custom_components.alpha_ems_manager.ems.outage.const import (
+        OUTAGE_SENSOR_KEYS,
+    )
+    from custom_components.alpha_ems_manager.sensor import OUTAGE_SENSORS
+
+    described = {d.key: d for d in OUTAGE_SENSORS}
+    assert set(OUTAGE_SENSOR_KEYS) <= set(described)
+    sensors = _translations(lang)["entity"]["sensor"]
+    for key, description in described.items():
+        if key not in OUTAGE_SENSOR_KEYS and description.translation_key is None:
+            continue  # legacy entity with a fixed name, not translated
+        assert description.translation_key == key
+        assert sensors.get(key, {}).get("name", "").strip(), (lang, key)
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_every_service_has_texts_in_every_language(lang: str) -> None:
+    """Every service in services.yaml, the outage override included, is translated."""
+    import yaml
+
+    from custom_components.alpha_ems_manager.const import (
+        SERVICE_OUTAGE_PRIORITY_OVERRIDE,
+    )
+
+    root = Path(__file__).parent.parent / "custom_components/alpha_ems_manager"
+    services = yaml.safe_load((root / "services.yaml").read_text())
+    assert SERVICE_OUTAGE_PRIORITY_OVERRIDE in services
+    translated = _translations(lang)["services"]
+    for name, spec in services.items():
+        block = translated.get(name, {})
+        assert block.get("name", "").strip(), (lang, name)
+        assert block.get("description", "").strip(), (lang, name)
+        for field in (spec or {}).get("fields", {}):
+            text = block.get("fields", {}).get(field, {})
+            assert text.get("name", "").strip(), (lang, name, field)
+            assert text.get("description", "").strip(), (lang, name, field)
