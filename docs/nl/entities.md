@@ -368,7 +368,15 @@ Waarom de lader nu aan of uit staat: `charging`, `waiting`, `after_departure`,
 Deze sensoren lezen alleen de centrale energieverwachting van het plan; ze rekenen niets uit.
 Elke waarde is het deel van **vandaag** dat het plan nog moet dekken (van nu tot
 middernacht), in kWh. Het attribuut `tomorrow_kwh` geeft dezelfde waarde voor morgen.
-Basis + verwarmen/koelen + boiler + EV + overig is samen het plantotaal van de dag.
+Ze dekken alleen het resterende plan van vandaag, nooit de hele dag: basis +
+verwarmen/koelen + boiler + EV is `expected_remaining_load`, niet
+`expected_house_load_today`.
+
+**Eén bron.** Elke verwachtingssensor leest één centrale verwachting, opgebouwd uit het
+LP-plan en de geleerde modellen. Geen sensor of dashboardkaart rekent die opnieuw uit.
+
+**Stroominvariant.** `expected_house_load_today` (hele dag) = `actual_load_so_far`
+(gemeten) + `expected_remaining_load` (plan van nu tot middernacht).
 
 `sensor.alpha_ems_expected_base_load` — kWh
 
@@ -637,6 +645,10 @@ een latere release.
 - Een entiteit met dezelfde `unique_id` behoudt zijn historie.
 - Na verwijdering van een verouderde entiteit blijven de langetermijnstatistieken in Home
   Assistant staan als wezen. Niets ruimt ze op.
+- **Migratie naar beta.61.** De vervallen sensoren hierboven worden vervangen door de
+  verwachtingssensoren (`expected_remaining_load`, `actual_load_so_far`,
+  `forecast_reliability`). Pas dashboards en automatiseringen aan die ze gebruikten; de
+  reparatiemelding noemt de vervanger.
 - De nieuwe entiteiten van deze release (prijzen, spiegels, planreeks, probleem,
   doorvoer) zijn toevoegingen en vervangen niets anders.
 

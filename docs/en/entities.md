@@ -363,8 +363,15 @@ Why the charger is on or off now: `charging`, `waiting`, `after_departure`,
 
 These sensors only read the central energy expectation of the plan; they compute nothing.
 Each state is the part of **today** that the plan still has to cover (from now to
-midnight), in kWh. The attribute `tomorrow_kwh` gives the same figure for tomorrow. Base +
-heating/cooling + boiler + EV + other adds up to the plan's total for the day.
+midnight), in kWh. The attribute `tomorrow_kwh` gives the same figure for tomorrow. They
+cover only the remaining plan of today, never the whole day: base + heating/cooling +
+boiler + EV is `expected_remaining_load`, not `expected_house_load_today`.
+
+**Single source.** Every expectation sensor reads one central expectation, built from the
+LP plan and the learned models. No sensor or dashboard card recomputes it.
+
+**Load-flow invariant.** `expected_house_load_today` (whole day) = `actual_load_so_far`
+(measured) + `expected_remaining_load` (plan from now to midnight).
 
 `sensor.alpha_ems_expected_base_load` — kWh
 
@@ -629,6 +636,9 @@ get a repair notice and a `deprecated_use` attribute, and are removed in a later
 - An entity that keeps its `unique_id` keeps its history.
 - After a deprecated entity is removed, its long-term statistics stay in Home Assistant as
   orphans. Nothing deletes them.
+- **beta.61 migration.** The retired sensors above are replaced by the expectation sensors
+  (`expected_remaining_load`, `actual_load_so_far`, `forecast_reliability`). Update
+  dashboards and automations that used them; the repair notice names the replacement.
 - The new entities of this release (prices, mirrors, plan series, problem, throughput) are
   additions and replace nothing else.
 

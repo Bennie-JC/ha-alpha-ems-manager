@@ -17,5 +17,5 @@ The LP reads the same settings as the legacy planner:
   (`wear_dc_from_ac_option`). Over one round trip both give the same cost. The
   missed-value replay uses the same helper.
 
-Under the default steering `legacy_dp` the LP only runs in shadow and nothing
-changes.
+Under the default steering `ems_lp` the LP is the only optimizer. Nothing is sent
+to a device until control execution is switched on.
