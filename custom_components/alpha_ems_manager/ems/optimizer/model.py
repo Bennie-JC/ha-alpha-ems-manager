@@ -16,6 +16,7 @@ break-even later price of a single-band battery is
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 
@@ -93,6 +94,8 @@ class Problem:
     soc0_kwh: float
     # Grid export limit in kW; None means unlimited.
     max_export_kw: float | None = None
+    # Grid import limit in kW per step (total, all loads); None means unlimited.
+    max_import_kw: float | None = None
     # Value of the DC energy above the minimum SoC at the horizon end; None
     # means no terminal term (the end SoC is then only limited by its bounds).
     terminal: TerminalValue | None = None
@@ -267,6 +270,10 @@ def _validate(problem: Problem) -> None:
             )
     if problem.max_export_kw is not None and not problem.max_export_kw >= 0:
         raise ValueError("max_export_kw must be >= 0 or None")
+    if problem.max_import_kw is not None and not (
+        math.isfinite(problem.max_import_kw) and problem.max_import_kw >= 0
+    ):
+        raise ValueError("max_import_kw must be finite and >= 0 or None")
     if problem.max_battery_ac_kw is not None and not problem.max_battery_ac_kw >= 0:
         raise ValueError("max_battery_ac_kw must be >= 0 or None")
     b = problem.battery
@@ -384,6 +391,8 @@ def build_and_solve(
     ub[idx["curtail"]] = pv if curtail_ok else 0.0
     if problem.max_export_kw is not None:
         ub[idx["export"]] = problem.max_export_kw * dt
+    if problem.max_import_kw is not None:
+        ub[idx["import"]] = problem.max_import_kw * dt
     grid_charging = problem.allow_grid_charging and problem.grid_charge_write_path
     if not grid_charging:
         ub[idx["grid_charge"]] = 0.0
