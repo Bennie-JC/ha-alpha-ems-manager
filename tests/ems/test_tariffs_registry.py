@@ -391,8 +391,8 @@ def test_bundled_2027_confirmed_components_only_carry_known_values():
         profile = profile_at(reg, supplier, "dynamic", date(2027, 1, 1))
         assert profile is not None
         got[supplier] = {c.kind: c.value for c in profile.components}
-        # Unconfirmed components are left out, never stored as an amount.
-        assert all(c.confirmed for c in profile.components), supplier
+        # Components whose value or VAT basis is not established stay in the
+        # profile as unconfirmed (assumed) entries; see the pinned set below.
     assert got["frank-energie"] == {"feed_in_markup": 0.5}
     assert got["zonneplan"] == {"feed_in_markup": 0.02, "feed_in_bonus": 0.1}
     assert got["tibber"] == {
@@ -405,6 +405,45 @@ def test_bundled_2027_confirmed_components_only_carry_known_values():
         "feed_in_fee_per_kwh": 0.0,
     }
     assert got["nextenergy"] == {"feed_in_fee_per_kwh": 0.0}
+
+
+_SOURCED_CONFIRMED = {
+    ("frank-energie", 2027): {"feed_in_markup"},
+    ("zonneplan", 2027): {"feed_in_markup", "feed_in_bonus"},
+    ("tibber", 2026): {"feed_in_fee_per_kwh"},
+    ("tibber", 2027): {"feed_in_fee_per_kwh"},
+    ("anwb-energie", 2026): set(),
+    ("anwb-energie", 2027): {"feed_in_fee_per_kwh"},
+    ("nextenergy", 2026): set(),
+    ("nextenergy", 2027): {"feed_in_fee_per_kwh"},
+}
+
+
+@pytest.mark.parametrize(("supplier", "year"), sorted(_SOURCED_CONFIRMED))
+def test_bundled_confirmed_components_are_exactly_the_sourced_ones(supplier, year):
+    profile = profile_at(load_bundled(), supplier, "dynamic", date(year, 12, 12))
+    assert profile is not None
+    assert {c.kind for c in profile.components if c.confirmed} == (
+        _SOURCED_CONFIRMED[(supplier, year)]
+    )
+
+
+@pytest.mark.parametrize(
+    ("supplier", "year", "kind", "value"),
+    [
+        ("nextenergy", 2026, "purchase_markup", 0.021),
+        ("tibber", 2027, "purchase_markup", 0.018),
+        ("tibber", 2027, "fixed_monthly", 6.99),
+        ("anwb-energie", 2027, "purchase_markup", 0.017),
+    ],
+)
+def test_bundled_over_confirmed_terms_are_assumed_with_unchanged_value(
+    supplier, year, kind, value
+):
+    profile = profile_at(load_bundled(), supplier, "dynamic", date(year, 12, 12))
+    comp = {c.kind: c for c in profile.components}[kind]
+    assert (comp.value, comp.confirmed, comp.status) == (value, False, "assumed")
+    assert comp.note
 
 
 def test_bundled_data_version_is_six():
