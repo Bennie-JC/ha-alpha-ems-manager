@@ -104,6 +104,12 @@ views:
           - sensor.alpha_ems_minimum_soc_forecast
           - sensor.alpha_ems_plan_horizon
           - sensor.alpha_ems_plan_net_cost
+      - type: entities
+        title: EV charging
+        entities:
+          - sensor.alpha_ems_ev_charge_plan
+          - sensor.alpha_ems_ev_expected_soc_at_departure
+          - sensor.alpha_ems_ev_decision_reason
   - title: Financial
     path: financial
     cards:

@@ -148,6 +148,9 @@ from .const import (
     SENSOR_EMERGENCY_RESERVE_REASON,
     SENSOR_EMERGENCY_SOURCES,
     SENSOR_EMERGENCY_WEATHER_WARNINGS,
+    SENSOR_EV_CHARGE_PLAN,
+    SENSOR_EV_DECISION_REASON,
+    SENSOR_EV_EXPECTED_SOC_AT_DEPARTURE,
     SENSOR_EXPECTED_LOAD_TODAY,
     SENSOR_EXPECTED_LOAD_TOMORROW,
     SENSOR_EXPORT_PRICE,
@@ -176,6 +179,7 @@ from .const import (
     SENSOR_SOLAR_POWER,
 )
 from .coordinator import AlphaEmsCoordinator, grid_purchase_blocks
+from .ems.ev.plan_view import DECISION_REASONS as EV_DECISION_REASONS
 from .ems.execution.translate import (
     ACTION_CHARGE,
     ACTION_CURTAIL,
@@ -1118,6 +1122,47 @@ def _next_planned_action_attributes(
     if view is None:
         return {**_plan_meta(coordinator)}
     return {**_lp_next_action(coordinator, view)[1], **_plan_meta(coordinator)}
+
+
+def _ev_view(coordinator: AlphaEmsCoordinator) -> Any:
+    """Return the runner's EV plan view, or ``None`` without EV planning."""
+    return getattr(getattr(coordinator, "ems_shadow", None), "ev_view", None)
+
+
+def _ev_charge_plan_value(coordinator: AlphaEmsCoordinator) -> datetime | None:
+    """Return when the next planned EV charge block starts, or None (#1007)."""
+    view = _ev_view(coordinator)
+    return None if view is None else view.next_start
+
+
+def _ev_charge_plan_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Return the next block and the plan total in kWh (grid side)."""
+    view = _ev_view(coordinator)
+    if view is None:
+        return {}
+    return {
+        "next_start": None if view.next_start is None else view.next_start.isoformat(),
+        "next_kwh": view.next_kwh,
+        "planned_total_kwh": view.total_kwh,
+    }
+
+
+def _ev_expected_soc_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Return the expected EV SoC at departure in percent; unknown, never 0."""
+    view = _ev_view(coordinator)
+    return None if view is None else view.expected_soc_percent
+
+
+def _ev_decision_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Return the raw reason code behind the enum state."""
+    view = _ev_view(coordinator)
+    return {} if view is None else {"detail": view.detail}
+
+
+def _ev_decision_reason_value(coordinator: AlphaEmsCoordinator) -> str | None:
+    """Return why the EV charger is on or off now, or None without planning."""
+    view = _ev_view(coordinator)
+    return None if view is None else view.reason
 
 
 def _minimum_soc_forecast_value(coordinator: AlphaEmsCoordinator) -> datetime | None:
@@ -2266,6 +2311,35 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         device_class=SensorDeviceClass.TIMESTAMP,
         value_fn=_minimum_soc_forecast_value,
         attributes_fn=_minimum_soc_forecast_attributes,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_EV_CHARGE_PLAN,
+        name="EV Charge Plan",
+        icon="mdi:ev-station",
+        # An instant, not a measurement: no state class and no unit.
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_fn=_ev_charge_plan_value,
+        attributes_fn=_ev_charge_plan_attributes,
+        unrecorded=True,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_EV_EXPECTED_SOC_AT_DEPARTURE,
+        name="EV Expected SoC at Departure",
+        icon="mdi:battery-charging-high",
+        native_unit_of_measurement=PERCENTAGE,
+        value_fn=_ev_expected_soc_value,
+        unrecorded=True,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_EV_DECISION_REASON,
+        name="EV Decision Reason",
+        icon="mdi:help-circle-outline",
+        device_class=SensorDeviceClass.ENUM,
+        options=list(EV_DECISION_REASONS),
+        translation_key=SENSOR_EV_DECISION_REASON,
+        value_fn=_ev_decision_reason_value,
+        attributes_fn=_ev_decision_reason_attributes,
+        unrecorded=True,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_LP_PLAN_SERIES,

@@ -96,6 +96,31 @@ CONTRACT: dict[str, dict[str, object]] = {
         "state_class": None,
         "icon": "mdi:counter",
     },
+    # #1007: the EV dashboard sensors.
+    "sensor.alpha_ems_ev_charge_plan": {
+        "unique_id_suffix": "ev_charge_plan",
+        "name": "Alpha EMS EV Charge Plan",
+        "unit": None,
+        "device_class": "timestamp",
+        "state_class": None,
+        "icon": "mdi:ev-station",
+    },
+    "sensor.alpha_ems_ev_expected_soc_at_departure": {
+        "unique_id_suffix": "ev_expected_soc_at_departure",
+        "name": "Alpha EMS EV Expected SoC at Departure",
+        "unit": "%",
+        "device_class": None,
+        "state_class": None,
+        "icon": "mdi:battery-charging-high",
+    },
+    "sensor.alpha_ems_ev_decision_reason": {
+        "unique_id_suffix": "ev_decision_reason",
+        "name": "Alpha EMS EV Decision Reason",
+        "unit": None,
+        "device_class": "enum",
+        "state_class": None,
+        "icon": "mdi:help-circle-outline",
+    },
     "sensor.alpha_ems_planned_battery_power": {
         "unique_id_suffix": "battery_planned_power",
         "name": "Alpha EMS Planned Battery Power",
@@ -318,11 +343,12 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
     # problem binary sensor (#554), 41 -> 42 with the battery throughput sensor (#556).
     # 42 -> 39 with the three retired DP-tied sensors (#637), 39 -> 40 with the
     # campaign starts counter (#780), 40 -> 43 with the three forecast error trend
-    # sensors (#910; named in ``TREND_ENTITIES``, outside the phase tables).
+    # sensors (#910; named in ``TREND_ENTITIES``, outside the phase tables),
+    # 43 -> 46 with the three EV dashboard sensors (#1007).
     assert (
         len(created)
         == len(CONTRACT) + len(INSIGHT_ENTITIES) + len(TREND_ENTITIES)
-        == 43
+        == 46
     )
 
 
@@ -431,6 +457,9 @@ PHASE_EIGHT_ENTITIES = {
     # The battery owner (who controls the battery) is one enum sensor.
     "sensor.alpha_ems_battery_owner",
     "sensor.alpha_ems_campaign_starts_today",  # #780
+    "sensor.alpha_ems_ev_charge_plan",  # #1007
+    "sensor.alpha_ems_ev_expected_soc_at_departure",  # #1007
+    "sensor.alpha_ems_ev_decision_reason",  # #1007
     *BETA_THIRTY_SEVEN_ENTITIES,
 }
 
@@ -523,6 +552,9 @@ def test_the_earlier_phase_entities_are_untouched_by_phase_four(
         "sensor.alpha_ems_forecast_error_7_days": ("%", None, "measurement"),
         "sensor.alpha_ems_battery_owner": (None, "enum", None),
         "sensor.alpha_ems_campaign_starts_today": (None, None, None),
+        "sensor.alpha_ems_ev_charge_plan": (None, "timestamp", None),
+        "sensor.alpha_ems_ev_expected_soc_at_departure": ("%", None, None),
+        "sensor.alpha_ems_ev_decision_reason": (None, "enum", None),
         "sensor.alpha_ems_planned_battery_power": ("kW", None, "measurement"),
         "sensor.alpha_ems_usable_battery_energy": (
             "kWh",
