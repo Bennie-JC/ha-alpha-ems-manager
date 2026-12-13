@@ -24,6 +24,7 @@ from __future__ import annotations
 import logging
 from collections import Counter, deque
 from collections.abc import Iterable, Mapping
+from datetime import datetime
 from typing import Any
 
 from homeassistant.util import dt as dt_util
@@ -57,9 +58,12 @@ from ..ems.health.checks_system import (
     CONFLICTS_KEY,
     REGISTRY_REASON_KEY,
     SAFETY_KEY,
+    SOLVE_KEY,
     UNCERTAIN_TERMS_KEY,
     SafetyProvisionsCheck,
     SafetySnapshot,
+    SolverCheck,
+    SolveSnapshot,
     TariffCatalogueCheck,
     WriterConflictsCheck,
 )
@@ -97,6 +101,7 @@ def build_registry() -> Registry:
     register(registry, UnitsAndSignsCheck())
     register(registry, TariffCatalogueCheck())
     register(registry, WriterConflictsCheck())
+    register(registry, SolverCheck())
     register(registry, SafetyProvisionsCheck())
     return registry
 
@@ -176,6 +181,26 @@ def safety_snapshot(coordinator: Any) -> SafetySnapshot:
     )
 
 
+def solve_snapshot(coordinator: Any, now: datetime) -> SolveSnapshot | None:
+    """The last real planner run; ``None`` when idle, off or never run."""
+    shadow = getattr(coordinator, "ems_shadow", None)
+    outcome = getattr(shadow, "last_outcome", None)
+    solved_at = getattr(shadow, "last_solved_at", None)
+    if outcome is None or solved_at is None:
+        return None
+    if outcome.status in ("idle", "no_solver"):
+        return None
+    if outcome.horizon_fallback:
+        reason: str | None = "horizon_fallback"
+    else:
+        reason = None if outcome.status == "ok" else outcome.status
+    return SolveSnapshot(
+        age_s=(now - solved_at).total_seconds(),
+        duration_s=outcome.solve_ms / 1000.0,
+        fallback_reason=reason,
+    )
+
+
 def _writer_conflicts(coordinator: Any) -> tuple[str, ...] | None:
     """Foreign writers from this refresh's control report; ``None`` if unknown."""
     report = coordinator.control_report
@@ -211,6 +236,12 @@ def collect_inputs(coordinator: Any) -> HealthInputs:
             values[CONFLICTS_KEY] = conflicts
     except Exception:  # an odd report shape must not stop the other checks
         _LOGGER.debug("Health: writer conflicts unavailable", exc_info=True)
+    try:
+        solve = solve_snapshot(coordinator, now)
+        if solve is not None:
+            values[SOLVE_KEY] = solve
+    except Exception:  # an odd planner state must not stop the other checks
+        _LOGGER.debug("Health: solver state unavailable", exc_info=True)
     try:
         values[SAFETY_KEY] = safety_snapshot(coordinator)
     except Exception:
