@@ -54,7 +54,6 @@ COMPENSATION_WORDS = ("vergoeding",)
 # the decision: the note must still contain the cue that backs it.
 Key = tuple[str, str, str]  # supplier_id, valid_from, kind
 WORDING_ALLOW_LIST: dict[Key, tuple[str, str]] = {
-    ("frank-energie", "2026-01-01", "feed_in_fee_per_kwh"): ("open", ""),
     ("tibber", "2026-09-01", "feed_in_fee_per_kwh"): ("settled", "minus"),
 }
 
@@ -62,7 +61,8 @@ WORDING_ALLOW_LIST: dict[Key, tuple[str, str]] = {
 # path (registry_notice, calculator) ignores it for feed-in amounts, while
 # simulator._incl adds VAT to a value stored excl. VAT.
 FEED_IN_VAT_FLAG: dict[Key, bool] = {
-    ("frank-energie", "2026-01-01", "feed_in_fee_per_kwh"): False,
+    ("frank-energie", "2026-01-01", "feed_in_markup"): False,
+    ("frank-energie", "2026-01-01", "feed_in_bonus"): False,
     ("frank-energie", "2027-01-01", "feed_in_markup"): False,
     ("zonneplan", "2026-01-01", "feed_in_markup"): True,
     ("zonneplan", "2026-01-01", "feed_in_bonus"): False,
@@ -205,12 +205,14 @@ def test_allow_list_has_no_stale_entries():
     assert set(WORDING_ALLOW_LIST) <= present
 
 
-def test_frank_fee_is_an_open_type_question():
-    key = ("frank-energie", "2026-01-01", "feed_in_fee_per_kwh")
-    assert WORDING_ALLOW_LIST[key][0] == "open"
+def test_frank_2026_compensation_is_an_unconfirmed_markup_not_a_fee():
+    key = ("frank-energie", "2026-01-01", "feed_in_markup")
     comps = [c for p in REGISTRY.profiles for c in p.components if _key(p, c) == key]
     assert len(comps) == 1
     assert comps[0].confirmed is False
+    assert ("frank-energie", "2026-01-01", "feed_in_fee_per_kwh") not in {
+        _key(p, c) for p in REGISTRY.profiles for c in p.components
+    }
 
 
 @pytest.mark.parametrize("profile", PROFILES)
