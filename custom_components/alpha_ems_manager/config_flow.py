@@ -67,6 +67,7 @@ from .const import (
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_BOILER_CONTROL_ENABLED,
     CONF_BOILER_DEVICE,
+    CONF_BOILER_KWH_DAY_OVERRIDE,
     CONF_BOILER_PLANNING_ENABLED,
     CONF_BOILER_POWER_MAX_KW,
     CONF_BOILER_T_MAX_C,
@@ -103,6 +104,7 @@ from .const import (
     CONF_EV_CHARGER_ENTITY,
     CONF_EV_CONTROL_ENABLED,
     CONF_EV_DEPARTURE_TIME,
+    CONF_EV_KWH_DAY_OVERRIDE,
     CONF_EV_MAX_CURRENT_A,
     CONF_EV_PLANNING_ENABLED,
     CONF_EV_POWER_ENTITY,
@@ -226,6 +228,7 @@ from .const import (
     MAX_BOILER_TEMP_C,
     MAX_BOILER_VOLUME_L,
     MAX_CONTROL_EXPORT_MARGIN_PERCENT,
+    MAX_DEVICE_DEMAND_KWH_DAY,
     MAX_EV_CURRENT_A,
     MAX_EV_POWER_W,
     MAX_EV_REQUIRED_ENERGY_KWH,
@@ -421,6 +424,13 @@ _EFFICIENCY_SELECTOR = _number_selector(
     maximum=MAX_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     step=1.0,
     unit="%",
+)
+
+_BOILER_DEMAND_SELECTOR = _number_selector(
+    minimum=0, maximum=MAX_DEVICE_DEMAND_KWH_DAY["boiler"], step=0.1, unit="kWh"
+)
+_EV_DEMAND_SELECTOR = _number_selector(
+    minimum=0, maximum=MAX_DEVICE_DEMAND_KWH_DAY["ev"], step=0.1, unit="kWh"
 )
 
 #: The Phase-3 hardware facts that have no default, in form order.
@@ -1385,6 +1395,20 @@ def _battery_planning_schema(
                     "suggested_value": current(CONF_BATTERY_EFFICIENCY_OVERRIDE, None)
                 },
             ): _EFFICIENCY_SELECTOR,
+            # Advanced overrides of the learned device demand; empty = learned
+            # or default. Self-contained so the Advanced menu can absorb them.
+            vol.Optional(
+                CONF_BOILER_KWH_DAY_OVERRIDE,
+                description={
+                    "suggested_value": current(CONF_BOILER_KWH_DAY_OVERRIDE, None)
+                },
+            ): _BOILER_DEMAND_SELECTOR,
+            vol.Optional(
+                CONF_EV_KWH_DAY_OVERRIDE,
+                description={
+                    "suggested_value": current(CONF_EV_KWH_DAY_OVERRIDE, None)
+                },
+            ): _EV_DEMAND_SELECTOR,
         }
     )
 
@@ -3041,6 +3065,12 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                         merged[optional] = None
                 if CONF_BATTERY_EFFICIENCY_OVERRIDE not in user_input:
                     merged[CONF_BATTERY_EFFICIENCY_OVERRIDE] = None
+                for override in (
+                    CONF_BOILER_KWH_DAY_OVERRIDE,
+                    CONF_EV_KWH_DAY_OVERRIDE,
+                ):
+                    if override not in user_input:
+                        merged[override] = None
                 return self.async_create_entry(title="", data=merged)
 
         return self.async_show_form(

@@ -58,6 +58,7 @@ from .economic_snapshot import (
 from .ems.discovery.export import redacted_profile
 from .ems.emergency_reserve.runtime import emergency_reserve_diagnostics
 from .ems.forecast.challenger import read_gate
+from .ems.forecast.device_demand_resolve import resolve_device_demand
 from .ems.forecast.state import LearnedState
 from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.reconcile_summary import reconciliation_as_dict
@@ -88,6 +89,7 @@ from .reserve import reserve_as_dict
 from .sensor import last_campaign_trade_fields
 from .solcast_source import SolcastFacts
 from .solcast_source import discover as discover_solcast
+from .steering_status import STEERING_TEXTS_KEY, status_report
 from .storage import (
     DayRecord,
     elapsed_quarters_for,
@@ -882,6 +884,55 @@ def _battery_efficiency_report(coordinator: AlphaEmsCoordinator) -> dict[str, An
     return report
 
 
+def _device_demand_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Learned daily energy per device role, with the resolved boiler and EV value.
+
+    Each entry carries ``value``, ``source`` and ``confidence``. Shares are the
+    learner's own and never sum above 1; ``resolved`` is what an override, the
+    learned value or the default gives.
+    """
+    state = getattr(coordinator, "ems_learned", None)
+    raw = state.extra.get("device_demand") if isinstance(state, LearnedState) else None
+    learned: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    config = getattr(coordinator, "config", None)
+    overrides = {
+        "boiler": getattr(config, "boiler_kwh_day_override", None),
+        "ev": getattr(config, "ev_kwh_day_override", None),
+    }
+    devices: dict[str, Any] = {}
+    resolved: dict[str, Any] = {}
+    for role, entry in sorted(learned.items()):
+        if not isinstance(entry, dict):
+            continue
+        devices[role] = {
+            "value": entry.get("kwh_per_day"),
+            "source": "learned" if entry.get("kwh_per_day") is not None else "none",
+            "confidence": entry.get("confidence"),
+            "share_of_house_load": entry.get("share_of_house_load"),
+        }
+    for role, override in overrides.items():
+        entry = learned.get(role)
+        entry = entry if isinstance(entry, dict) else {}
+        res = resolve_device_demand(
+            role, override, entry.get("kwh_per_day"), entry.get("confidence")
+        )
+        resolved[role] = {
+            "value": round(res.value, 3),
+            "source": res.source,
+            "confidence": res.confidence,
+        }
+    shares = [
+        d["share_of_house_load"]
+        for d in devices.values()
+        if isinstance(d["share_of_house_load"], (int, float))
+    ]
+    return {
+        "devices": devices,
+        "resolved": resolved,
+        "share_sum": round(min(1.0, sum(shares)), 4),
+    }
+
+
 def _pv_site_report(
     facts: SolcastFacts | None, selected: tuple[str, ...]
 ) -> dict[str, Any]:
@@ -1325,6 +1376,7 @@ async def async_get_config_entry_diagnostics(
             # learned day than the entity showed. Reading the published value
             # makes the two incapable of disagreeing.
             "learned_days": learned_days,
+            "device_demand": _device_demand_report(coordinator),
             "retained_days": len(days_by_date),
             # Real quarter-hours, so a fall-back day contributes 100 and a
             # spring-forward day 92.
@@ -1703,6 +1755,8 @@ async def async_get_config_entry_diagnostics(
     # Outage shadow validation evidence: counts, durations, modes, safety hits.
     outage_shadow = getattr(coordinator, "outage_shadow", None)
     report["outage"] = export_summary(getattr(outage_shadow, "summary", None))
+    # Why control is not steering: the same blockers the steering_status sensor shows.
+    report["steering"] = status_report(coordinator, hass.data.get(STEERING_TEXTS_KEY))
     if ems_shadow_report is not None:
         report["ems_shadow"] = ems_shadow_report
     weather_status = getattr(getattr(coordinator, "weather", None), "status", None)

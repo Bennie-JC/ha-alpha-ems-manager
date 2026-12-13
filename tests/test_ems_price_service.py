@@ -336,3 +336,12 @@ async def test_unpublished_tomorrow_is_not_all_sources_down() -> None:
     assert not status.all_sources_down
     assert service.fallback_history == ()
     assert service.source_health[0].consecutive_failures == 1
+
+
+def test_safe_reason_scrubs_urls_from_failure_reasons() -> None:
+    service = svc.PriceService(FakeStore(), FakeClient({}), entsoe_token=TOKEN)
+    text = f"GET https://example.invalid/api?a=1&k={TOKEN} failed; http://h.invalid/x"
+    result = service._safe_reason(text)
+    assert result == "GET <url> failed; <url>"
+    assert "://" not in result and TOKEN not in result
+    assert service._safe_reason("plain failure") == "plain failure"

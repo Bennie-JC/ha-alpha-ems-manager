@@ -2,9 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **51 sensors, one binary sensor, one select and one switch** — 54 in total, plus up to three optional expectation sensors and the COP forecast error trend sensor (airco planning only).
+**In one sentence:** Alpha EMS creates **52 sensors, one binary sensor, one select and one switch** — 55 in total, plus up to three optional expectation sensors and the COP forecast error trend sensor (airco planning only).
 
-<!-- entity-count: 54 -->
+<!-- entity-count: 55 -->
 
 ## Why this matters
 
@@ -52,6 +52,7 @@ itself is not loaded.
 | [Economic Action](#economic-action) | — | execution |
 | [Next Planned Action](#next-planned-action) | — | plan |
 | [Control State](#control-state) | — | control |
+| [Steering Status](#steering-status) | — | diagnostic |
 | [Economic Value](#economic-value) | EUR | mixed |
 | [Battery Return](#battery-return) | % | measured |
 | [Minimum SoC Forecast](#plan-sensors-and-plan_source) | timestamp | plan |
@@ -342,6 +343,18 @@ What the control pipeline made of the plan.
 **This is a different question from *Economic Action*, and they may disagree.** *Economic
 Action* asks "what is economically best?", *Control State* asks "would a command be
 allowed at all right now?". So `export` beside `inhibited` is not a contradiction.
+
+### Steering Status
+
+`sensor.alpha_ems_steering_status` — diagnostic. The state is the primary reason control is
+not steering (for example `battery_mode_not_active`), or `steering` when nothing blocks.
+
+**Attributes:** `reason` and `next_step` (the primary blocker, in your language),
+`blocker_count`, and `blockers`: every blocker, primary first, each with `code`,
+`component`, `reason` and the concrete `step` that resolves it. The same list is in
+the diagnostics download under `steering`. With the default options the first step is
+usually "Set the Control Mode entity to Live". Texts are loaded when the integration
+starts, so a language change shows after a reload.
 
 ## Plan, prices and measured values
 

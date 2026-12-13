@@ -80,6 +80,7 @@ ALL_ENTITY_IDS = (
     "sensor.alpha_ems_load_forecast_error_trend",  # #910
     "sensor.alpha_ems_pv_forecast_error_trend",  # #910
     "select.alpha_ems_control_mode",
+    "sensor.alpha_ems_steering_status",  # #1119
     *sorted(EXPECTATION_ENTITIES),  # #1017
 )
 

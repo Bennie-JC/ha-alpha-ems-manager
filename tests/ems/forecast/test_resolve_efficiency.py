@@ -7,7 +7,7 @@ import pytest
 from custom_components.alpha_ems_manager.const import (
     MIN_LEARNED_EFFICIENCY_CONFIDENCE as GATE,
 )
-from custom_components.alpha_ems_manager.ems.insight.efficiency import (
+from custom_components.alpha_ems_manager.ems.forecast.efficiency_resolve import (
     resolve_efficiency,
 )
 

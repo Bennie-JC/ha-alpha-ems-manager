@@ -9,7 +9,9 @@ from datetime import datetime, tzinfo
 from typing import Any
 
 from ..const import AIRCO_LEARNED_A_MAX, AIRCO_LEARNED_A_MIN, AIRCO_THERMAL_B
+from ..ems.energy.load_flow import LoadFlow, separate
 from ..ems.forecast.cop_learn import CopSample
+from ..ems.forecast.device_demand import learn_device_demand
 from ..ems.forecast.device_roles import resolve_device_roles
 from ..ems.forecast.indoor_obs import IndoorBuffer
 from ..ems.forecast.rc_fit import fit_rc
@@ -82,6 +84,55 @@ def cop_samples(days: list[LoadDay]) -> tuple[CopSample, ...]:
     )
 
 
+#: Key of the learned per-device demand in ``LearnedState.extra``.
+DEVICE_DEMAND_KEY = "device_demand"
+
+
+def device_demand_flows(
+    records: list[DayRecord], flex: frozenset[str]
+) -> tuple[list[LoadFlow], dict[str, str]]:
+    """Per-day ``LoadFlow`` of the boiler and EV plus their role map.
+
+    The boiler counts when classified, the EV when any day has an EV sample;
+    a device without samples is left out rather than dropping every quarter.
+    """
+    names = [r for r in ("boiler",) if r in flex]
+    if any(v is not None for rec in records for v in rec.ev):
+        names.append("ev")
+    flows: list[LoadFlow] = []
+    for rec in records:
+        comps: dict[str, list[float | None]] = {}
+        for name in names:
+            series = rec.ev if name == "ev" else rec.role_kwh.get(name)
+            comps[name] = [
+                series[i] if series is not None and i < len(series) else None
+                for i in range(rec.interval_count)
+            ]
+        flows.append(separate(rec.measured[: rec.interval_count], comps))
+    return flows, {n: n for n in names}
+
+
+def teach_device_demand(
+    coord: Any, records: list[DayRecord], flex: frozenset[str]
+) -> None:
+    """Store ``{role: {kwh_per_day, share, confidence}}`` in the learned extra."""
+    flows, roles = device_demand_flows(records, flex)
+    learned = learn_device_demand(flows, roles) if flows and roles else {}
+    entry = {
+        role: {
+            "kwh_per_day": d.kwh_per_day,
+            "share_of_house_load": d.share_of_house_load,
+            "confidence": d.confidence,
+        }
+        for role, d in learned.items()
+    }
+    state = coord.ems_learned
+    if state.extra.get(DEVICE_DEMAND_KEY) != entry:
+        coord.ems_learned = dataclasses.replace(
+            state, extra={**state.extra, DEVICE_DEMAND_KEY: entry}
+        )
+
+
 def learn_rc(coord: Any) -> bool:
     """Fit the room RC model and write ``thermal["rc"]``; ``True`` when written.
 
@@ -128,6 +179,7 @@ def teach_load_models(coord: Any, now: datetime, tz: tzinfo) -> None:
         if updated != thermal:
             coord.ems_learned = dataclasses.replace(coord.ems_learned, thermal=updated)
         coord.ems_cop_samples = cop_samples(days)
+        teach_device_demand(coord, records, flex)
         apply_cop_gate(coord)
         if learn_rc(coord):
             persist_learned(coord)

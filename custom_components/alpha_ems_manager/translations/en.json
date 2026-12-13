@@ -273,7 +273,9 @@
           "battery_max_charge_kw": "Maximum charge power (AC)",
           "battery_max_discharge_kw": "Maximum discharge power (AC)",
           "battery_round_trip_efficiency_percent": "Round-trip efficiency",
-          "battery_efficiency_override": "Efficiency override (advanced)"
+          "battery_efficiency_override": "Efficiency override (advanced)",
+          "boiler_kwh_day_override": "Boiler energy override (advanced)",
+          "ev_kwh_day_override": "EV energy override (advanced)"
         },
         "data_description": {
           "battery_capacity_kwh": "The usable energy of the pack itself, on the DC side, in kWh. Take the usable figure from your battery's data sheet rather than a charge or discharge test result, which is measured on the AC side and is a few per cent smaller. Nothing can work this out from a percentage sensor, so it has no default: leave it empty and the battery planning stays unavailable rather than guessing.",
@@ -281,7 +283,9 @@
           "battery_max_charge_kw": "The most the battery can be charged at, measured on the AC side, in kW. Usually the inverter's rating. No default, for the same reason as capacity.",
           "battery_max_discharge_kw": "The most the battery can be discharged at, measured on the AC side, in kW. Usually the inverter's rating.",
           "battery_round_trip_efficiency_percent": "How much of the energy put in comes back out again, AC to AC, as a percentage. Around 90 % is typical for a home battery. Enter 90, not 0.9.",
-          "battery_efficiency_override": "Optional. Forces the round-trip efficiency the planner uses, in percent (50 to 100), instead of the learned or configured value. Leave empty to use the learned value once it is reliable, otherwise the figure above."
+          "battery_efficiency_override": "Optional. Forces the round-trip efficiency the planner uses, in percent (50 to 100), instead of the learned or configured value. Leave empty to use the learned value once it is reliable, otherwise the figure above.",
+          "boiler_kwh_day_override": "Optional. Forces the daily boiler energy the planner uses, in kWh per day, instead of the learned value. Leave empty to use the learned value once it is reliable, otherwise a safe default.",
+          "ev_kwh_day_override": "Optional. Forces the daily EV charging energy the planner uses, in kWh per day, instead of the learned value. Leave empty to use the learned value once it is reliable, otherwise a safe default."
         }
       },
       "control": {
@@ -727,6 +731,123 @@
     },
     "entry_required": {
       "message": "More than one Alpha EMS Manager entry is loaded; pass entry_id."
+    },
+    "steering_status_blocker_battery_not_planned": {
+      "message": "There is no optimizer plan yet, so there is nothing to send to the battery."
+    },
+    "steering_status_step_battery_not_planned": {
+      "message": "Wait for the next planning round, or check the Diagnostics for planner problems."
+    },
+    "steering_status_blocker_battery_execution_unavailable": {
+      "message": "This release does not ship battery commands."
+    },
+    "steering_status_blocker_battery_mode_not_active": {
+      "message": "Control Mode is not set to Live, so no commands are sent."
+    },
+    "steering_status_step_battery_mode_not_active": {
+      "message": "Set the Control Mode entity to Live."
+    },
+    "steering_status_blocker_battery_execution_not_enabled": {
+      "message": "Sending commands to the battery is not enabled in the options."
+    },
+    "steering_status_step_battery_execution_not_enabled": {
+      "message": "Enable sending commands in the control step of the integration options."
+    },
+    "steering_status_blocker_battery_dry_run": {
+      "message": "Dry run is on: commands are logged and counted but not written."
+    },
+    "steering_status_step_battery_dry_run": {
+      "message": "Turn off Dry run in the integration options."
+    },
+    "steering_status_blocker_battery_owner_not_automatic": {
+      "message": "The battery is under manual or external control, so the EMS leaves it alone."
+    },
+    "steering_status_step_battery_owner_not_automatic": {
+      "message": "Release the manual override, or wait until the external control ends."
+    },
+    "steering_status_blocker_battery_action_not_executable": {
+      "message": "The current plan step does not need a battery command."
+    },
+    "steering_status_step_battery_action_not_executable": {
+      "message": "Nothing to do: commands are sent when the plan calls for a charge, discharge or export."
+    },
+    "steering_status_blocker_ev_not_planned": {
+      "message": "There is no optimizer plan yet, so there is nothing to send to the EV charger."
+    },
+    "steering_status_step_ev_not_planned": {
+      "message": "Wait for the next planning round, or check the Diagnostics for planner problems."
+    },
+    "steering_status_blocker_ev_execution_unavailable": {
+      "message": "This release does not write to the EV charger."
+    },
+    "steering_status_blocker_ev_mode_not_active": {
+      "message": "Control Mode is not set to Live, so the EV charger is not steered."
+    },
+    "steering_status_step_ev_mode_not_active": {
+      "message": "Set the Control Mode entity to Live."
+    },
+    "steering_status_blocker_ev_control_disabled": {
+      "message": "EV control is turned off in the options."
+    },
+    "steering_status_step_ev_control_disabled": {
+      "message": "Enable EV control in the integration options."
+    },
+    "steering_status_blocker_ev_owner_not_automatic": {
+      "message": "The EV charger is under manual or external control."
+    },
+    "steering_status_step_ev_owner_not_automatic": {
+      "message": "Release the manual override, or wait until the external control ends."
+    },
+    "steering_status_blocker_boiler_not_planned": {
+      "message": "There is no optimizer plan yet, so there is nothing to send to the boiler."
+    },
+    "steering_status_step_boiler_not_planned": {
+      "message": "Wait for the next planning round, or check the Diagnostics for planner problems."
+    },
+    "steering_status_blocker_boiler_execution_unavailable": {
+      "message": "This release does not write to the boiler."
+    },
+    "steering_status_blocker_boiler_control_disabled": {
+      "message": "Boiler control is turned off in the options."
+    },
+    "steering_status_step_boiler_control_disabled": {
+      "message": "Enable boiler control in the integration options."
+    },
+    "steering_status_blocker_airco_not_planned": {
+      "message": "There is no optimizer plan yet, so there is nothing to send to the air conditioner."
+    },
+    "steering_status_step_airco_not_planned": {
+      "message": "Wait for the next planning round, or check the Diagnostics for planner problems."
+    },
+    "steering_status_blocker_airco_execution_unavailable": {
+      "message": "This release does not write to the air conditioner."
+    },
+    "steering_status_blocker_airco_control_disabled": {
+      "message": "Air conditioner control is turned off in the options."
+    },
+    "steering_status_step_airco_control_disabled": {
+      "message": "Enable air conditioner control in the integration options."
+    },
+    "steering_status_blocker_outage_shadow_forced": {
+      "message": "The outage fail-safe has forced the outage logic back to shadow."
+    },
+    "steering_status_step_outage_shadow_forced": {
+      "message": "Review the outage diagnostics, then re-approve the outage simulation."
+    },
+    "steering_status_blocker_outage_no_shadow_export": {
+      "message": "There is no outage shadow export yet to validate."
+    },
+    "steering_status_step_outage_no_shadow_export": {
+      "message": "Enable outage detection and let it run in shadow for a while."
+    },
+    "steering_status_blocker_outage_simulation_not_approved": {
+      "message": "The outage simulation has not been approved."
+    },
+    "steering_status_step_outage_simulation_not_approved": {
+      "message": "Approve the outage simulation after reviewing the shadow evidence."
+    },
+    "steering_status_step_not_available_in_release": {
+      "message": "This step is not available in this release."
     }
   },
   "entity": {
@@ -927,6 +1048,33 @@
           "sources": {
             "name": "Sources"
           }
+        }
+      },
+      "steering_status": {
+        "name": "Steering status",
+        "state": {
+          "steering": "Steering",
+          "battery_not_planned": "Battery: no plan",
+          "battery_execution_unavailable": "Battery: not in this release",
+          "battery_mode_not_active": "Battery: Control Mode not Live",
+          "battery_execution_not_enabled": "Battery: sending not enabled",
+          "battery_dry_run": "Battery: dry run",
+          "battery_owner_not_automatic": "Battery: not under automatic control",
+          "battery_action_not_executable": "Battery: nothing to send now",
+          "ev_not_planned": "EV: no plan",
+          "ev_execution_unavailable": "EV: not in this release",
+          "ev_mode_not_active": "EV: Control Mode not Live",
+          "ev_control_disabled": "EV: control off",
+          "ev_owner_not_automatic": "EV: not under automatic control",
+          "boiler_not_planned": "Boiler: no plan",
+          "boiler_execution_unavailable": "Boiler: not in this release",
+          "boiler_control_disabled": "Boiler: control off",
+          "airco_not_planned": "Air conditioner: no plan",
+          "airco_execution_unavailable": "Air conditioner: not in this release",
+          "airco_control_disabled": "Air conditioner: control off",
+          "outage_shadow_forced": "Outage: forced to shadow",
+          "outage_no_shadow_export": "Outage: no shadow data",
+          "outage_simulation_not_approved": "Outage: simulation not approved"
         }
       }
     }
