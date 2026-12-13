@@ -306,8 +306,6 @@ def test_legacy_dp_never_reads_the_option():
         "config_keymap.py",
         "ems_bridge.py",
         "ems_runner.py",
-        # The option-key table is pure data (every CONF_* key, no logic).
-        "config_keymap.py",
         # Shadow-only insight replay (ems_runtime/missed.py), never the DP.
         "missed.py",
     }
