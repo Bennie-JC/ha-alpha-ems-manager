@@ -46,7 +46,7 @@ class FakeBackend:
         self.live = config
 
 
-async def sync(hass, backend, *, version="1.0", enabled=True):
+async def sync(hass, backend, *, version="1.0", enabled=True, **extra):
     return await ds.async_sync_dashboard(
         hass,
         ENTRY,
@@ -55,6 +55,7 @@ async def sync(hass, backend, *, version="1.0", enabled=True):
         version=version,
         backend=backend,
         resolve=resolve,
+        **extra,
     )
 
 
@@ -67,7 +68,11 @@ async def test_first_run_creates_the_dashboard(hass: HomeAssistant) -> None:
     assert await sync(hass, backend) is DashboardAction.INSTALL
     assert backend.saves == [GENERATED]
     stored = await ds.dashboard_store(hass, ENTRY).async_load()
-    assert stored == {"hash": config_hash(GENERATED), "version": "1.0"}
+    assert stored == {
+        "hash": config_hash(GENERATED),
+        "version": "1.0",
+        "language": "en",
+    }
     assert issue(hass) is None
 
 
@@ -164,6 +169,143 @@ async def test_removing_the_store_leaves_the_dashboard(hass: HomeAssistant) -> N
     await ds.dashboard_store(hass, ENTRY).async_remove()
     assert await ds.dashboard_store(hass, ENTRY).async_load() is None
     assert backend.live is not None
+
+
+GENERATED_NL = build_dashboard(PROFILE, resolve, "nl")
+
+
+def view_titles(config):
+    return [view.get("title") for view in config["views"]]
+
+
+@pytest.mark.parametrize(
+    ("language", "expected"),
+    [
+        ("nl", GENERATED_NL),
+        ("nl-BE", GENERATED_NL),
+        ("en", GENERATED),
+        (None, GENERATED),
+    ],
+)
+async def test_install_uses_the_configured_language(
+    hass: HomeAssistant, language, expected
+) -> None:
+    backend = FakeBackend()
+    assert await sync(hass, backend, language=language) is DashboardAction.INSTALL
+    assert backend.saves == [expected]
+    stored = await ds.dashboard_store(hass, ENTRY).async_load()
+    assert stored["language"] == ("nl" if expected is GENERATED_NL else "en")
+    assert stored["hash"] == config_hash(expected)
+
+
+def test_nl_and_en_dashboards_differ_in_their_titles() -> None:
+    assert view_titles(GENERATED_NL) != view_titles(GENERATED)
+    assert "Plan en beslissingen" in view_titles(GENERATED_NL)
+    assert "Plan en beslissingen" not in view_titles(GENERATED)
+
+
+async def test_language_change_regenerates_an_owned_dashboard(
+    hass: HomeAssistant,
+) -> None:
+    backend = FakeBackend()
+    await sync(hass, backend, language="en")
+    assert await sync(hass, backend, language="nl") is DashboardAction.UPDATE
+    assert backend.saves == [GENERATED, GENERATED_NL]
+    stored = await ds.dashboard_store(hass, ENTRY).async_load()
+    assert stored == {
+        "hash": config_hash(GENERATED_NL),
+        "version": "1.0",
+        "language": "nl",
+    }
+    assert await sync(hass, backend, language="nl") is DashboardAction.UNCHANGED
+    assert len(backend.saves) == 2
+    assert issue(hass) is None
+
+
+async def test_language_change_never_overwrites_an_edited_dashboard(
+    hass: HomeAssistant,
+) -> None:
+    backend = FakeBackend()
+    await sync(hass, backend, language="en")
+    edited = {"title": "mine", "views": [{"title": "My own view"}]}
+    backend.live = edited
+    result = await sync(hass, backend, language="nl")
+    assert result is DashboardAction.OWNER_MODIFIED
+    assert backend.live == edited
+    assert len(backend.saves) == 1
+    assert issue(hass) is not None
+    stored = await ds.dashboard_store(hass, ENTRY).async_load()
+    assert stored["language"] == "en"
+
+
+async def test_record_without_a_language_counts_as_english(
+    hass: HomeAssistant,
+) -> None:
+    store = ds.dashboard_store(hass, ENTRY)
+    await store.async_save({"hash": config_hash(GENERATED), "version": "1.0"})
+    backend = FakeBackend(GENERATED)
+    assert await sync(hass, backend, language="en") is DashboardAction.UNCHANGED
+    assert backend.saves == []
+    assert await sync(hass, backend, language="nl") is DashboardAction.UPDATE
+    assert backend.saves == [GENERATED_NL]
+
+
+def _entry():
+    from types import SimpleNamespace
+
+    config = SimpleNamespace(
+        auto_dashboard=True,
+        has_pv=True,
+        battery_soc_entity="sensor.x",
+        ev_power_entity="",
+    )
+    return SimpleNamespace(entry_id=ENTRY, runtime_data=SimpleNamespace(config=config))
+
+
+@pytest.mark.parametrize(("configured", "passed"), [("nl", "nl"), ("en", "en")])
+async def test_run_passes_the_home_assistant_language(
+    hass: HomeAssistant, configured, passed
+) -> None:
+    from unittest.mock import AsyncMock, patch
+
+    hass.config.language = configured
+    with patch.object(ds, "async_sync_dashboard", AsyncMock()) as sync_mock:
+        await ds.async_run_dashboard_sync(hass, _entry())
+    sync_mock.assert_awaited_once()
+    assert sync_mock.await_args.kwargs["language"] == passed
+
+
+async def test_run_without_a_language_falls_back_to_english(
+    hass: HomeAssistant,
+) -> None:
+    from unittest.mock import AsyncMock, patch
+
+    hass.config.language = ""
+    with patch.object(ds, "async_sync_dashboard", AsyncMock()) as sync_mock:
+        await ds.async_run_dashboard_sync(hass, _entry())
+    assert sync_mock.await_args.kwargs["language"] == "en"
+
+
+async def test_language_listener_resyncs_only_on_a_language_change(
+    hass: HomeAssistant,
+) -> None:
+    from unittest.mock import AsyncMock, patch
+
+    from homeassistant.const import EVENT_CORE_CONFIG_UPDATE
+
+    entry = _entry()
+    with patch.object(ds, "async_run_dashboard_sync", AsyncMock()) as run_mock:
+        unsub = ds.async_track_language_change(hass, entry)
+        hass.bus.async_fire(EVENT_CORE_CONFIG_UPDATE, {"time_zone": "UTC"})
+        await hass.async_block_till_done()
+        run_mock.assert_not_awaited()
+        hass.bus.async_fire(EVENT_CORE_CONFIG_UPDATE, {"language": "nl"})
+        await hass.async_block_till_done()
+        run_mock.assert_awaited_once_with(hass, entry)
+        unsub()
+        hass.bus.async_fire(EVENT_CORE_CONFIG_UPDATE, {"language": "en"})
+        await hass.async_block_till_done()
+        assert run_mock.await_count == 1
 
 
 class _Bystander:
