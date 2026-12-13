@@ -1182,6 +1182,12 @@
       "expected_base_load": {
         "name": "Expected base load"
       },
+      "expected_base_load_today": {
+        "name": "Expected base load today without EV"
+      },
+      "expected_base_load_tomorrow": {
+        "name": "Expected base load tomorrow without EV"
+      },
       "expected_pv": {
         "name": "Expected PV"
       },

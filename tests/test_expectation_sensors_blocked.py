@@ -212,3 +212,33 @@ def test_shadow_runner_tracks_the_status_of_the_last_real_solve() -> None:
     )
     assert failed is not None and failed.status == "timeout"
     assert shadow.last_solve_status == "timeout"
+
+
+def test_base_load_sensors_ignore_the_plan_state() -> None:
+    """The without-EV sensors read the learned forecast, never the plan (#1364)."""
+    today = SimpleNamespace(forecast_total_kwh=7.5)
+    tomorrow = SimpleNamespace(available=True, total_kwh=9.25, source_days=6)
+    for kwargs in ({"view": None}, {"solve_status": "timeout"}, {"blocked": None}):
+        coord = _coordinator(**kwargs)
+        coord.today_forecast = today
+        coord.tomorrow_forecast = tomorrow
+        coord.data = {"today_baseline": SimpleNamespace(source_days=5)}
+        assert coord.lp_plan_view() is None or kwargs == {"blocked": None}
+        assert _value(coord, "expected_base_load_today") == pytest.approx(7.5)
+        assert _value(coord, "expected_base_load_tomorrow") == pytest.approx(9.25)
+        attrs = ALL_SENSORS["expected_base_load_tomorrow"].attributes_fn(coord)
+        assert attrs["includes"] == ["base"]
+        assert attrs["model_days"] == 6
+        assert attrs["base_kwh"] == pytest.approx(9.25)
+        today_attrs = ALL_SENSORS["expected_base_load_today"].attributes_fn(coord)
+        assert today_attrs["model_days"] == 5
+        assert today_attrs["source"] == "learned_baseline"
+
+
+def test_base_load_sensors_are_unknown_without_a_published_forecast() -> None:
+    coord = _coordinator()
+    coord.today_forecast = SimpleNamespace(forecast_total_kwh=None)
+    coord.tomorrow_forecast = SimpleNamespace(available=False, total_kwh=0.0)
+    assert _value(coord, "expected_base_load_today") is None
+    assert _value(coord, "expected_base_load_tomorrow") is None
+    assert ALL_SENSORS["expected_base_load_today"].attributes_fn(coord) == {}
