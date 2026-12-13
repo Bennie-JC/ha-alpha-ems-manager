@@ -95,6 +95,7 @@ def make_coordinator(market=MARKET, config=None, own_source: bool = True) -> Mag
         config=config or make_config(),
     )
     coord = MagicMock(spec=AlphaEmsCoordinator)
+    coord.price_store = state.price_store
     coord.priced_quarters.side_effect = lambda: AlphaEmsCoordinator.priced_quarters(
         state
     )
@@ -182,7 +183,9 @@ def test_an_unknown_current_quarter_is_unknown_not_zero():
 def test_own_source_off_everything_is_unknown_never_zero():
     coord = make_coordinator(own_source=False)
     assert state_of("import_price", coord) is None
-    assert attrs_of("export_price", coord) == {"known_until": None, "prices": None}
+    attrs = attrs_of("export_price", coord)
+    assert (attrs["known_until"], attrs["prices"]) == (None, None)
+    assert attrs["unavailable_reason"] == "no_price_store"
     assert attrs_of("import_price", coord)["market_eur_kwh"] is None
 
 
@@ -253,6 +256,14 @@ def test_empty_rules_date_gives_all_in_prices_not_the_market_price():
     assert imp is not None and exp is not None
     assert imp != pytest.approx(MARKET[0])
     assert imp != pytest.approx(exp)
+
+
+def test_default_install_uses_the_automatic_rules_not_the_market_price():
+    """An empty ``tariff_rules_from`` means automatic rules (#1155): all-in prices."""
+    coord = make_coordinator(config=SimpleNamespace(tariff_rules_from=""))
+    assert state_of("import_price", coord) is not None
+    assert state_of("import_price", coord) != pytest.approx(MARKET[0])
+    assert attrs_of("import_price", coord)["unavailable_reason"] is None
 
 
 def test_no_tariff_options_means_unknown_not_a_market_price(monkeypatch):

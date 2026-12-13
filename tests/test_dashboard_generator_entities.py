@@ -1,0 +1,209 @@
+"""The dashboard generator takes every entity id from the entity registry (#1145)."""
+
+from __future__ import annotations
+
+import ast
+import re
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from homeassistant.helpers import entity_registry as er
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.alpha_ems_manager import const
+from custom_components.alpha_ems_manager.dashboard import (
+    InstallationProfile,
+    build_dashboard,
+    registry_resolver,
+    resolve_entity_id,
+)
+from custom_components.alpha_ems_manager.dashboard import generator as generator_module
+from custom_components.alpha_ems_manager.ems_runtime.deprecation_notices import (
+    DEPRECATED_SENSORS,
+    RETIRED_SENSORS,
+)
+
+DOMAIN = const.DOMAIN
+ENTRY_ID = "synthetic_entry_1145"
+
+FULL = InstallationProfile(
+    has_pv=True,
+    has_battery=True,
+    has_ev=True,
+    has_heating_cooling=True,
+    has_boiler=True,
+    has_outage_management=True,
+)
+BARE = InstallationProfile(has_pv=True)
+
+
+def _requested_keys(profile: InstallationProfile) -> list[str]:
+    """Keys the generator asks for, recorded from the generator itself."""
+    seen: list[str] = []
+    build_dashboard(profile, resolve=lambda key: seen.append(key))
+    return seen
+
+
+def _register(hass, keys, *, entry_id=ENTRY_ID):
+    """Register ``keys`` for a synthetic config entry; return its entries."""
+    entry = MockConfigEntry(domain=DOMAIN, entry_id=entry_id)
+    entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+    for key in keys:
+        domain = "binary_sensor" if key == "problem" else "sensor"
+        registry.async_get_or_create(
+            domain,
+            DOMAIN,
+            f"{entry_id}_{key}",
+            config_entry=entry,
+            suggested_object_id=f"synthetic_device_{key}",
+        )
+    return er.async_entries_for_config_entry(registry, entry_id), registry
+
+
+def _entity_ids(config) -> set[str]:
+    found: set[str] = set()
+    stack = [c for v in config["views"] for s in v["sections"] for c in s["cards"]]
+    while stack:
+        card = stack.pop()
+        stack.extend(card.get("cards", []))
+        if "entity" in card:
+            found.add(card["entity"])
+        for item in card.get("entities", []):
+            found.add(item if isinstance(item, str) else item["entity"])
+    return found
+
+
+def _cards_text(config) -> str:
+    return repr(config)
+
+
+def test_resolver_matches_unique_id_and_returns_none_for_unknown():
+    entries = [
+        SimpleNamespace(unique_id=f"{ENTRY_ID}_solar_power", entity_id="sensor.a"),
+        SimpleNamespace(unique_id="other_entry_solar_power", entity_id="sensor.b"),
+    ]
+    assert resolve_entity_id(entries, ENTRY_ID, "solar_power") == "sensor.a"
+    assert resolve_entity_id(entries, ENTRY_ID, "no_such_key") is None
+    assert resolve_entity_id(entries, "other_entry", "solar_power") == "sensor.b"
+    assert resolve_entity_id([], ENTRY_ID, "solar_power") is None
+
+
+async def test_every_emitted_id_is_in_the_registry(hass):
+    keys = set(_requested_keys(FULL))
+    entries, registry = _register(hass, keys)
+    config = build_dashboard(FULL, registry_resolver(entries, ENTRY_ID))
+    ids = _entity_ids(config)
+    assert ids
+    assert ids == {e.entity_id for e in entries} & ids
+    assert all(registry.async_get(i) is not None for i in ids)
+    # The ids are the registry's, not a derivation from a name.
+    assert all(
+        i.startswith(("sensor.synthetic_device_", "binary_sensor.")) for i in ids
+    )
+
+
+async def test_absent_registry_entry_drops_its_card(hass):
+    keys = set(_requested_keys(FULL))
+    entries, _ = _register(hass, keys - {const.SENSOR_BATTERY_SOC})
+    config = build_dashboard(FULL, registry_resolver(entries, ENTRY_ID))
+    assert "sensor.synthetic_device_" + const.SENSOR_BATTERY_SOC not in _entity_ids(
+        config
+    )
+    assert not [
+        c
+        for v in config["views"]
+        for s in v["sections"]
+        for c in s["cards"]
+        if c["type"] == "gauge"
+    ]
+
+
+async def test_only_other_entry_registered_gives_empty_dashboard(hass):
+    entries, _ = _register(hass, set(_requested_keys(FULL)), entry_id="other_entry")
+    config = build_dashboard(FULL, registry_resolver(entries, ENTRY_ID))
+    assert config["views"] == []
+
+
+def test_a_generator_that_emits_an_unknown_id_is_caught():
+    entries = [
+        SimpleNamespace(unique_id=f"{ENTRY_ID}_solar_power", entity_id="sensor.real")
+    ]
+    config = build_dashboard(
+        BARE, lambda key: "sensor.invented" if key != "solar_power" else "sensor.real"
+    )
+    registry_ids = {e.entity_id for e in entries}
+    with pytest.raises(AssertionError):
+        assert _entity_ids(config) <= registry_ids
+
+
+def test_generator_source_has_no_entity_id_literal():
+    tree = ast.parse(Path(generator_module.__file__).read_text(encoding="utf-8"))
+    domains = ("sensor", "binary_sensor", "select", "switch", "number", "button")
+    pattern = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
+    bad = [
+        n.value
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Constant)
+        and isinstance(n.value, str)
+        and pattern.match(n.value)
+        and n.value.split(".")[0] in domains
+    ]
+    assert bad == []
+    # f-strings that spell a domain prefix are caught as well.
+    for n in ast.walk(tree):
+        if isinstance(n, ast.JoinedStr) and n.values:
+            first = n.values[0]
+            if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                assert not first.value.startswith(tuple(f"{d}." for d in domains))
+
+
+def test_static_scan_catches_a_literal():
+    tree = ast.parse('x = "sensor.alpha_ems_solar_power"')
+    consts = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant)]
+    assert any(re.match(r"^[a-z_]+\.[a-z0-9_]+$", c) for c in consts)
+
+
+@pytest.mark.parametrize("profile", [FULL, BARE])
+def test_no_retired_or_deprecated_key_is_requested(profile):
+    banned = set(RETIRED_SENSORS) | {key for key, _new in DEPRECATED_SENSORS}
+    assert banned
+    assert banned.isdisjoint(_requested_keys(profile))
+
+
+def test_profile_without_ev_boiler_airco_requests_none_of_them():
+    keys = set(_requested_keys(BARE))
+    for gone in (
+        const.SENSOR_EV_CHARGE_PLAN,
+        const.SENSOR_EV_EXPECTED_SOC_AT_DEPARTURE,
+        const.SENSOR_EV_DECISION_REASON,
+        const.SENSOR_EXPECTED_EV,
+        const.SENSOR_EXPECTED_BOILER,
+        const.SENSOR_EXPECTED_HEATING_COOLING,
+    ):
+        assert gone not in keys
+    config = build_dashboard(BARE, lambda key: f"sensor.x_{key}")
+    paths = [v["path"] for v in config["views"]]
+    assert "ev" not in paths
+    assert "thermal" not in paths
+    assert "_ev" not in _cards_text(config)
+    assert "boiler" not in _cards_text(config)
+    assert "heating" not in _cards_text(config)
+
+
+def test_requested_keys_are_real_integration_keys():
+    root = Path(generator_module.__file__).resolve().parents[1]
+    source = "".join(
+        (root / name).read_text(encoding="utf-8")
+        for name in (
+            "sensor.py",
+            "binary_sensor.py",
+            "const.py",
+            "ems/outage/const.py",
+        )
+    )
+    # The system status sensor (#1095) is not in the integration yet; its key
+    # resolves to nothing until it is registered.
+    for key in set(_requested_keys(FULL)) - {"system_status"}:
+        assert f'"{key}"' in source, key

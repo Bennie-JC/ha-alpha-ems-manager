@@ -116,6 +116,8 @@ async def test_guided_flow_creates_an_entry_from_stub_data(
         },
     )
     assert result["type"] is FlowResultType.FORM
+    while result["step_id"] in ("supplier", "preferences"):
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["step_id"] == "summary"
     assert "grid" in result["description_placeholders"]["detected"]
 
