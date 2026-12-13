@@ -570,6 +570,15 @@
       }
     },
     "sensor": {
+      "outage_mode": {
+        "name": "Storingsmodus"
+      },
+      "outage_autonomy": {
+        "name": "Storingsautonomie"
+      },
+      "outage_savings": {
+        "name": "Storingsbesparing"
+      },
       "ng_decision_reason": {
         "state": {
           "charge_cheap_vs_future": "Laden: de prijs is laag ten opzichte van de verwachte toekomstige waarde",

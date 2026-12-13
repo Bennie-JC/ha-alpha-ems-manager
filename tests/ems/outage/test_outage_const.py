@@ -94,3 +94,8 @@ def test_safety_limits_are_positive_and_ordered():
     assert oc.SAFETY_BOILER_MAX_OFF_S == 8 * 3600
     assert oc.SAFETY_COMPRESSOR_MIN_OFF_S > 0
     assert oc.SAFETY_COMPRESSOR_MIN_ON_S > 0
+
+
+def test_sensor_keys_are_unique_and_pinned():
+    assert oc.OUTAGE_SENSOR_KEYS == ("outage_mode", "outage_autonomy", "outage_savings")
+    assert len(set(oc.OUTAGE_SENSOR_KEYS)) == 3

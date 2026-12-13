@@ -49,6 +49,17 @@ OUTAGE_MODES: Final = (
     OUTAGE_MODE_VITAL,
 )
 
+# --- Sensor keys -----------------------------------------------------------
+# One value serves as entity key, ``translation_key`` and unique-id suffix.
+SENSOR_OUTAGE_MODE: Final = "outage_mode"
+SENSOR_OUTAGE_AUTONOMY: Final = "outage_autonomy"
+SENSOR_OUTAGE_SAVINGS: Final = "outage_savings"
+OUTAGE_SENSOR_KEYS: Final = (
+    SENSOR_OUTAGE_MODE,
+    SENSOR_OUTAGE_AUTONOMY,
+    SENSOR_OUTAGE_SAVINGS,
+)
+
 # --- Priorities ------------------------------------------------------------
 PRIORITY_P0: Final = "p0"
 PRIORITY_P1: Final = "p1"
