@@ -250,6 +250,15 @@ def test_one_fee_change_moves_sensor_and_optimizer_by_the_same_amount():
         assert more_imp[i] == pytest.approx(base_imp[i])
 
 
+def test_empty_rules_date_gives_all_in_prices_not_the_market_price():
+    coord = make_coordinator(config=SimpleNamespace(tariff_rules_from=""))
+    imp = state_of("import_price", coord)
+    exp = state_of("export_price", coord)
+    assert imp is not None and exp is not None
+    assert imp != pytest.approx(MARKET[0])
+    assert imp != pytest.approx(exp)
+
+
 def test_default_install_uses_the_automatic_rules_not_the_market_price():
     """An empty ``tariff_rules_from`` means automatic rules (#1155): all-in prices."""
     coord = make_coordinator(config=SimpleNamespace(tariff_rules_from=""))
@@ -298,7 +307,7 @@ def test_default_rules_and_a_covered_quarter_give_numeric_sensors():
 
 
 def test_a_pricing_error_gives_unknown_sensors_and_does_not_raise(monkeypatch, caplog):
-    from custom_components.alpha_ems_manager import coordinator as module
+    from custom_components.alpha_ems_manager.ems.tariffs import all_in as module
 
     def boom(*args, **kwargs):
         raise ValueError("no rules for this date")
@@ -317,7 +326,7 @@ def test_a_pricing_error_gives_unknown_sensors_and_does_not_raise(monkeypatch, c
 
 
 def test_second_call_is_cached_and_store_or_options_change_recompute(monkeypatch):
-    from custom_components.alpha_ems_manager import coordinator as module
+    from custom_components.alpha_ems_manager.ems.tariffs import all_in as module
 
     calls = []
     real = module.prices_for_quarters

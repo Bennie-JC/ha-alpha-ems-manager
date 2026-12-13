@@ -24,7 +24,7 @@ import asyncio
 import logging
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import entity_registry as er
@@ -61,6 +61,11 @@ from .ems_runtime import (
     clear_owner_issues,
     remove_retired_sensor_entries,
     sync_deprecation_issues,
+)
+from .ems_runtime.dashboard_sync import (
+    async_run_dashboard_sync,
+    clear_dashboard_issue,
+    dashboard_store,
 )
 from .ems_runtime.health_collect import run_health
 from .ems_runtime.health_notices import clear_health_issues
@@ -407,6 +412,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _flush_on_stop)
     )
     entry.async_on_unload(async_setup_registry_update(hass, entry))
+    # The dashboard needs Lovelace, which can come up after this entry on a
+    # cold start: sync now, and once more when Home Assistant has started.
+    entry.async_create_background_task(
+        hass,
+        async_run_dashboard_sync(hass, entry),
+        name=f"{DOMAIN}_dashboard_sync_{entry.entry_id}",
+    )
+    if not hass.is_running:
+
+        async def _sync_dashboard_when_started(_event: Event) -> None:
+            await async_run_dashboard_sync(hass, entry)
+
+        entry.async_on_unload(
+            hass.bus.async_listen_once(
+                EVENT_HOMEASSISTANT_STARTED, _sync_dashboard_when_started
+            )
+        )
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
     if not hass.services.has_service(DOMAIN, SERVICE_TAKE_OVER):
         async_register_services(hass)
@@ -424,6 +446,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
         await coordinator.async_shutdown()
         clear_owner_issues(hass, entry.entry_id)
         clear_health_issues(hass, entry.entry_id)
+        clear_dashboard_issue(hass, entry.entry_id)
         clear_deprecation_issues(hass, entry.entry_id)
         from .ems_runtime.registry_notice import clear_price_supplier_issue
 
@@ -478,6 +501,9 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     await LedgerStore(hass, entry.entry_id).async_remove()
     await NetReturnStore(hass, entry.entry_id).async_remove()
     await PriceStore(hass, entry.entry_id).async_remove()
+    # Only our record of the dashboard; the dashboard itself stays (it is the
+    # user's).
+    await dashboard_store(hass, entry.entry_id).async_remove()
     await async_remove_marker(hass, entry.entry_id)
 
     history = ForecastHistoryStore(hass, entry.entry_id)

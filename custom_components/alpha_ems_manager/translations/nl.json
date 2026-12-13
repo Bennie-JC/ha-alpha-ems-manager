@@ -272,14 +272,16 @@
           "battery_min_soc_percent": "Minimale laadtoestand",
           "battery_max_charge_kw": "Maximaal laadvermogen (AC)",
           "battery_max_discharge_kw": "Maximaal ontlaadvermogen (AC)",
-          "battery_round_trip_efficiency_percent": "Rendement heen en terug"
+          "battery_round_trip_efficiency_percent": "Rendement heen en terug",
+          "battery_efficiency_override": "Rendement-override (geavanceerd)"
         },
         "data_description": {
           "battery_capacity_kwh": "De bruikbare energie van de accu zelf, aan de DC-zijde, in kWh. Neem de bruikbare waarde uit het datablad van je accu en niet de uitkomst van een laad- of ontlaadtest: die is aan de AC-zijde gemeten en een paar procent lager. Dit is nergens uit een percentagesensor af te leiden en heeft daarom geen standaardwaarde. Laat het leeg en de accuplanning blijft onbeschikbaar in plaats van te gaan gokken.",
           "battery_min_soc_percent": "De laagste laadtoestand die de planning gebruikt. Zonder noodreserve is het een harde ondergrens. Met de noodreserve aan gelden de reserveregels en is deze waarde geen absolute ondergrens. 0 % is toegestaan en betekent geen eigen reserve; dan geldt alleen de ondergrens van je omvormer zelf.",
           "battery_max_charge_kw": "Het maximale laadvermogen van de accu, gemeten aan de AC-zijde, in kW. Meestal het vermogen van de omvormer. Geen standaardwaarde, om dezelfde reden als bij de capaciteit.",
           "battery_max_discharge_kw": "Het maximale ontlaadvermogen van de accu, gemeten aan de AC-zijde, in kW. Meestal het vermogen van de omvormer.",
-          "battery_round_trip_efficiency_percent": "Hoeveel van de ingestopte energie er weer uit komt, AC naar AC, in procenten. Rond 90 % is gebruikelijk voor een thuisaccu. Vul 90 in, niet 0,9."
+          "battery_round_trip_efficiency_percent": "Hoeveel van de ingestopte energie er weer uit komt, AC naar AC, in procenten. Rond 90 % is gebruikelijk voor een thuisaccu. Vul 90 in, niet 0,9.",
+          "battery_efficiency_override": "Optioneel. Forceert het rendement heen en terug dat de planner gebruikt, in procenten (50 tot 100), in plaats van de geleerde of ingestelde waarde. Leeg laten om de geleerde waarde te gebruiken zodra die betrouwbaar is, anders de waarde hierboven."
         }
       },
       "control": {
@@ -290,6 +292,7 @@
           "grid_charge_budget_kwh": "Netenergie per laadronde",
           "control_execution_enabled": "Alpha EMS mag opdrachten sturen",
           "dry_run": "Proefdraaien (geen opdrachten sturen)",
+          "auto_dashboard": "Alpha EMS-dashboard aanmaken en bijwerken",
           "alphaess_extended_allowlist": "AlphaESS uitgebreide dispatch-toelatingslijst",
           "steering": "Wie stuurt",
           "horizon_extended_enabled": "Verlengde planningshorizon (96 u)",
@@ -322,6 +325,7 @@
           "grid_charge_budget_kwh": "Een inbedrijfstellingsgrens voor hoeveel energie een laadronde van het net mag kopen, in kilowattuur. Laat het op nul staan om de grens uit te zetten -- nul betekent geen extra grens, geen laadverbod. De verwachte netbijdrage uit het plan is altijd het echte plafond; dit kan een ronde alleen eerder stoppen, en daarom is het nuttig voor een eerste ronde onder toezicht. Energie die de zon in de batterij stopt telt niet mee.",
           "control_execution_enabled": "Jouw toestemming dat Alpha EMS naar de omvormer schrijft. Een laadopdracht wordt alleen gestuurd als dit aan staat en de entiteit Control Mode op Active staat. Ontladen, terugleveren en begrenzen worden in deze versie niet uitgevoerd, wat je hier ook instelt. Zet de entiteit Control Mode op Shadow om te zien wat er gestuurd zou zijn.",
           "dry_run": "Standaard uit. Als dit aan staat, loopt het hele regelpad maar worden de opdrachten alleen gelogd en geteld; er wordt niets naar de omvormer geschreven, ook geen stop of opruiming.",
+          "auto_dashboard": "Standaard aan. Alpha EMS maakt een eigen dashboard en werkt dat bij na een upgrade, maar alleen zolang je het niet hebt aangepast. Zet dit uit om het aanmaken en bijwerken te stoppen; een bestaand dashboard blijft zoals het is.",
           "alphaess_extended_allowlist": "Standaard leeg, dan blijft alleen modus 2 actief. Kommagescheiden model|firmware-items (zoals getoond op het omvormerapparaat) die modus 1, de PV-schakelaar en curtail mogen gebruiken. Vereist ook de helper-entiteiten en een kloppende PV-schakelaar-uitlezing. Onbekend of onleesbaar betekent weigeren.",
           "steering": "De planner die bepaalt wat de batterij doet. EMS LP is de gedeelde optimizer (standaard). AlphaESS eigen modus laat de sturing aan de omvormer zelf. Dit staat los van de entiteit Control Mode, die alleen bepaalt of opdrachten gestuurd mogen worden.",
           "horizon_extended_enabled": "Plan tot vier dagen vooruit in plaats van twee, met een grove PV- en verbruiksschatting voor dag 3 en 4. Het maakt berekeningen langer; bij een time-out valt de planner terug op 48 uur. Standaard uit.",
@@ -742,39 +746,6 @@
       }
     },
     "sensor": {
-      "actual_load_so_far": {
-        "name": "Werkelijk verbruik tot nu toe"
-      },
-      "expected_remaining_load": {
-        "name": "Verwacht resterend verbruik"
-      },
-      "expected_net_import": {
-        "name": "Verwachte netto import"
-      },
-      "expected_net_export": {
-        "name": "Verwachte netto export"
-      },
-      "expected_energy_cost": {
-        "name": "Verwachte energiekosten"
-      },
-      "forecast_reliability": {
-        "name": "Betrouwbaarheid verwachting"
-      },
-      "expected_base_load": {
-        "name": "Verwachte basislast"
-      },
-      "expected_heating_cooling": {
-        "name": "Verwachte verwarming en koeling"
-      },
-      "expected_boiler": {
-        "name": "Verwachte boiler"
-      },
-      "expected_ev_need": {
-        "name": "Verwachte EV-behoefte"
-      },
-      "expected_pv": {
-        "name": "Verwachte zonne-opbrengst"
-      },
       "outage_mode": {
         "name": "Storingsmodus"
       },
@@ -802,7 +773,6 @@
         }
       },
       "control_state": {
-        "name": "Regelstatus",
         "state": {
           "off": "Uit",
           "inhibited": "Geblokkeerd",
@@ -962,6 +932,10 @@
     }
   },
   "issues": {
+    "dashboard_modified": {
+      "title": "Alpha EMS-dashboard is aangepast",
+      "description": "Het dashboard {title} (/{url_path}) is aangepast, dus Alpha EMS werkt het niet meer bij en laat jouw versie staan. Voor het nieuwe dashboard: verwijder het dashboard {title} onder Instellingen > Dashboards en laad de integratie Alpha EMS Manager opnieuw, of zet \"Alpha EMS-dashboard aanmaken en bijwerken\" uit in de opties van de integratie om deze melding te stoppen."
+    },
     "outage_failsafe": {
       "title": "Automatische storingsbesturing is teruggevallen op schaduwmodus",
       "description": "De automatische storingsbesturing kreeg een fout (reden: {reason}) en is teruggezet naar schaduwmodus. Ze blijft uit tot u haar opnieuw inschakelt: open Alpha EMS Manager, kies Configureren, ga naar de storingspagina en bevestig de goedkeuring van de privésimulatie en de automatische besturing opnieuw."
