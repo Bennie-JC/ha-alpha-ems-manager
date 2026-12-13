@@ -81,11 +81,14 @@ def terminal_from_scenarios(
     expected_load_kwh: float,
     expected_surplus_kwh: float,
     battery: BatterySpec,
+    max_high_import_eur_kwh: float | None = None,
 ) -> TerminalValue:
     """Terminal value from the expected period after the horizon.
 
     Prices are effective per-quarter prices; load is the AC load not covered
     by PV and surplus the AC PV surplus, both after the horizon.
+    ``max_high_import_eur_kwh`` optionally caps the import price behind the
+    first slope (see ``conservative_import_price``).
     """
     _validate(
         later_import_eur_kwh,
@@ -95,7 +98,12 @@ def terminal_from_scenarios(
     )
     high = math.fsum(later_import_eur_kwh) / len(later_import_eur_kwh)
     return _build(
-        high, later_export_eur_kwh, expected_load_kwh, expected_surplus_kwh, battery
+        high,
+        later_export_eur_kwh,
+        expected_load_kwh,
+        expected_surplus_kwh,
+        battery,
+        max_high_import_eur_kwh,
     )
 
 
@@ -106,6 +114,7 @@ def terminal_from_outlook(
     expected_surplus_kwh: float,
     battery: BatterySpec,
     peak_quantile: float = 0.8,
+    max_high_import_eur_kwh: float | None = None,
 ) -> TerminalValue:
     """Like ``terminal_from_scenarios``, valuing expensive later peaks.
 
@@ -113,7 +122,8 @@ def terminal_from_outlook(
     import prices (nearest rank): with ``n`` prices and ``q = peak_quantile``
     the top set holds ``k = max(1, ceil((1 - q) * n))`` prices. A short list
     (``n < 1 / (1 - q)``) or ``q = 1`` therefore uses the maximum price.
-    ``peak_quantile`` must be finite and in (0, 1].
+    ``peak_quantile`` must be finite and in (0, 1]. ``max_high_import_eur_kwh``
+    optionally caps that price (see ``conservative_import_price``).
     """
     if not (math.isfinite(peak_quantile) and 0 < peak_quantile <= 1):
         raise ValueError("peak_quantile must be finite and in (0, 1]")
@@ -133,7 +143,36 @@ def terminal_from_outlook(
         expected_load_kwh,
         expected_surplus_kwh,
         battery,
+        max_high_import_eur_kwh,
     )
+
+
+def conservative_import_price(
+    later_import_eur_kwh: Sequence[float],
+    trailing_import_eur_kwh: Sequence[float],
+    quantile: float = 0.25,
+) -> float:
+    """Capped import price behind the first terminal slope.
+
+    ``min(q(later), mean(trailing))``: the nearest-rank quantile (default the
+    25th percentile) of the later import prices, limited by the mean import
+    price of the trailing window. Stored energy is never valued above what it
+    can realistically avoid. Both inputs must be non-empty and finite.
+    """
+    if not (math.isfinite(quantile) and 0 < quantile <= 1):
+        raise ValueError("quantile must be finite and in (0, 1]")
+    if not len(later_import_eur_kwh) or not len(trailing_import_eur_kwh):
+        raise ValueError("price series must not be empty")
+    if not all(
+        math.isfinite(v) for v in (*later_import_eur_kwh, *trailing_import_eur_kwh)
+    ):
+        raise ValueError("prices must be finite")
+    ranked = sorted(later_import_eur_kwh)
+    # Round off float noise (e.g. 0.29 * 100 = 28.999999999999996).
+    rank = max(1, math.ceil(round(quantile * len(ranked), 9)))
+    q_price = ranked[rank - 1]
+    mean = math.fsum(trailing_import_eur_kwh) / len(trailing_import_eur_kwh)
+    return min(q_price, mean)
 
 
 def _validate(
@@ -154,10 +193,13 @@ def _build(
     expected_load_kwh: float,
     expected_surplus_kwh: float,
     battery: BatterySpec,
+    max_high_import_eur_kwh: float | None = None,
 ) -> TerminalValue:
     eta_c, eta_d = battery.nominal_efficiencies()
     w = battery.wear_eur_per_dc_kwh
     u = battery.usable_kwh
+    if max_high_import_eur_kwh is not None:
+        high_import_eur_kwh = min(high_import_eur_kwh, max_high_import_eur_kwh)
     s_high = high_import_eur_kwh * eta_d - w
     s_mid = min(
         s_high, math.fsum(later_export_eur_kwh) / len(later_export_eur_kwh) * eta_d - w

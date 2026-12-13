@@ -93,32 +93,24 @@ series:
 
 ## Complete dashboard file
 
-[`docs/dashboards/alpha-ems.yaml`](../dashboards/alpha-ems.yaml) is a complete dashboard with
-six views: **Now**, **Plan**, **Financial**, **Learning**, **Diagnostics** and **Plan (core
-cards only)**. Paste it into a dashboard in raw configuration mode. It uses the default
-entity ids of the integration (`sensor.alpha_ems_...`); if you renamed entities, replace the
-ids. A test checks that every entity id in the file exists in the integration.
+Alpha EMS creates and updates its own dashboard automatically (option `auto_dashboard`, on
+by default, see [configuration](configuration.md)). The dashboard only shows the equipment
+you have set up, and it is not overwritten if you edit it yourself.
 
-### Expectation cards
+[`docs/dashboards/alpha-ems.yaml`](../dashboards/alpha-ems.yaml) is a **manual export** of
+that dashboard for an installation with all equipment (PV, battery, EV, heating/cooling,
+boiler, outage management). Use it if you switch `auto_dashboard` off. Paste it into a
+dashboard in raw configuration mode. It uses the default entity ids of the integration
+(`sensor.alpha_ems_...`); if you renamed entities, replace the ids, and remove the cards
+for equipment you do not have.
 
-The **Learning** view shows the central expectation as it is, without template maths:
-total today and tomorrow, measured so far, remaining, net import and export, cost, PV,
-reliability, and the component breakdown (base, heating/cooling, boiler, EV). The
-heating/cooling, boiler and EV cards are **optional**: those sensors exist only when the
-equipment is set up, so remove the rows you do not have. Total today = measured so far +
-remaining; the components cover the remaining plan only.
-
-### Line convention
-
-- **Measured** values are a thick solid line.
-- **Forecast** values are a dashed line.
-- **Planned** values (the battery plan) are a translucent fill.
+The file is generated: do not edit it by hand. Run `python scripts/export_dashboard.py` to
+rewrite it after the generator changes; a test checks that the committed file equals the
+generator output and that every entity id in it exists in the integration.
 
 ### Requirements
 
-- Views 1 to 5 use `custom:apexcharts-card` for charts of future data (plan, prices). Install
-  it separately, for example through HACS.
-- View 6 uses core cards only, so it works without any custom card.
-- The apexcharts options in the file have not been verified against a specific card version,
-  and the dashboard has not been tested in a running Home Assistant. If a chart does not
-  render, check the card's own documentation.
+- The file uses core Lovelace cards only (entities, statistic, history-graph, gauge), so it
+  works without any custom card.
+- The dashboard has not been tested in a running Home Assistant by hand; the managed
+  dashboard is the supported route.
