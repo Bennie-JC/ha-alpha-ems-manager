@@ -938,6 +938,7 @@
         "name": "Storingsstatus"
       },
       "ng_decision_reason": {
+        "name": "Reden besluit",
         "state": {
           "charge_cheap_vs_future": "Laden: de prijs is laag ten opzichte van de verwachte toekomstige waarde",
           "charge_pv_surplus": "Laden met overtollige zonnestroom",
@@ -952,6 +953,7 @@
         }
       },
       "control_state": {
+        "name": "Regelstatus",
         "state": {
           "off": "Uit",
           "inhibited": "Geblokkeerd",
@@ -963,6 +965,7 @@
         }
       },
       "battery_owner": {
+        "name": "Batterij-eigenaar",
         "state": {
           "automatic": "Automatisch",
           "manual": "Handmatig",
@@ -971,6 +974,7 @@
         }
       },
       "ev_decision_reason": {
+        "name": "Reden besluit auto",
         "state": {
           "charging": "Laadt",
           "waiting": "Wacht op een goedkoper moment",
@@ -1007,6 +1011,7 @@
         }
       },
       "ng_next_action": {
+        "name": "Volgende actie",
         "state": {
           "charge": "Laden",
           "discharge": "Ontladen",
@@ -1015,6 +1020,7 @@
         }
       },
       "ng_active_strategy": {
+        "name": "Actieve strategie",
         "state": {
           "lp": "LP-optimalisatie",
           "dp": "Dynamic-programming-optimizer (verwijderd)",
@@ -1023,6 +1029,7 @@
         }
       },
       "ng_fallback_reason": {
+        "name": "Reden terugval",
         "state": {
           "solver_failed": "Oplosser mislukt",
           "solver_timeout": "Oplosser te traag",
@@ -1052,6 +1059,7 @@
         }
       },
       "ng_plan_net_cost": {
+        "name": "Netto plankosten",
         "state_attributes": {
           "sign": {
             "name": "Teken",
@@ -1068,6 +1076,7 @@
         }
       },
       "emergency_reserve_reason": {
+        "name": "Reden noodreserve",
         "state_attributes": {
           "level": {
             "name": "Risiconiveau"
@@ -1084,6 +1093,7 @@
         }
       },
       "emergency_weather_warnings": {
+        "name": "Noodweerwaarschuwingen",
         "state_attributes": {
           "warnings": {
             "name": "Waarschuwingen"
@@ -1091,6 +1101,7 @@
         }
       },
       "emergency_interruptions": {
+        "name": "Noodnetonderbrekingen",
         "state_attributes": {
           "interruptions": {
             "name": "Onderbrekingen"
@@ -1098,6 +1109,7 @@
         }
       },
       "emergency_next_change": {
+        "name": "Volgende wijziging noodreserve",
         "state_attributes": {
           "next_percent": {
             "name": "Volgende reserve"
@@ -1105,6 +1117,7 @@
         }
       },
       "emergency_sources": {
+        "name": "Noodbronnen in orde",
         "state_attributes": {
           "sources": {
             "name": "Bronnen"
@@ -1138,6 +1151,156 @@
           "outage_simulation_not_approved": "Stroomuitval: simulatie niet goedgekeurd",
           "outage_shadow_period": "Stroomuitval: schaduwperiode loopt"
         }
+      },
+      "expected_house_load_today": {
+        "name": "Verwacht huisverbruik vandaag"
+      },
+      "expected_house_load_tomorrow": {
+        "name": "Verwacht huisverbruik morgen"
+      },
+      "learning_days": {
+        "name": "Leerdagen"
+      },
+      "forecast_error_yesterday": {
+        "name": "Voorspellingsfout gisteren"
+      },
+      "campaign_starts_today": {
+        "name": "Campagne start vandaag"
+      },
+      "battery_planned_power": {
+        "name": "Gepland batterijvermogen"
+      },
+      "battery_usable_energy": {
+        "name": "Bruikbare batterij-energie"
+      },
+      "dynamic_battery_reserve": {
+        "name": "Dynamische batterijreserve"
+      },
+      "minimum_soc_forecast": {
+        "name": "Minimale SoC-voorspelling"
+      },
+      "ev_charge_plan": {
+        "name": "Laadplan auto"
+      },
+      "ev_expected_soc_at_departure": {
+        "name": "Verwachte SoC auto bij vertrek"
+      },
+      "lp_plan_series": {
+        "name": "LP-planreeks"
+      },
+      "import_price": {
+        "name": "Afnameprijs"
+      },
+      "export_price": {
+        "name": "Terugleverprijs"
+      },
+      "house_load_power": {
+        "name": "Huisverbruik"
+      },
+      "solar_power": {
+        "name": "Zonnevermogen"
+      },
+      "grid_power": {
+        "name": "Netvermogen"
+      },
+      "battery_power": {
+        "name": "Batterijvermogen"
+      },
+      "battery_soc": {
+        "name": "Batterij-SoC"
+      },
+      "battery_throughput": {
+        "name": "Batterijdoorvoer"
+      },
+      "economic_value": {
+        "name": "Economische waarde"
+      },
+      "battery_roi": {
+        "name": "Batterijrendement"
+      },
+      "ng_decision_explanation": {
+        "name": "Toelichting besluit"
+      },
+      "ng_plan_horizon": {
+        "name": "Planhorizon"
+      },
+      "ng_solve_time": {
+        "name": "Oplostijd"
+      },
+      "ng_net_return_today": {
+        "name": "Netto opbrengst vandaag"
+      },
+      "ng_net_return_month": {
+        "name": "Netto opbrengst deze maand"
+      },
+      "ng_start_advice_time": {
+        "name": "Startadvies"
+      },
+      "ng_equivalent_cycles_today": {
+        "name": "Equivalente cycli vandaag"
+      },
+      "forecast_error_trend_load": {
+        "name": "Trend voorspellingsfout verbruik"
+      },
+      "forecast_error_trend_pv": {
+        "name": "Trend voorspellingsfout zon"
+      },
+      "forecast_error_trend_cop": {
+        "name": "Trend voorspellingsfout COP"
+      },
+      "expected_base_load": {
+        "name": "Verwacht basisverbruik"
+      },
+      "expected_pv": {
+        "name": "Verwachte zonne-opbrengst"
+      },
+      "measured_load_so_far": {
+        "name": "Gemeten verbruik tot nu toe"
+      },
+      "actual_load_so_far": {
+        "name": "Basisverbruik tot nu toe"
+      },
+      "expected_remaining_load": {
+        "name": "Verwacht resterend verbruik"
+      },
+      "expected_net_import": {
+        "name": "Verwachte netto afname"
+      },
+      "expected_net_export": {
+        "name": "Verwachte netto teruglevering"
+      },
+      "expected_energy_cost": {
+        "name": "Verwachte energiekosten"
+      },
+      "forecast_reliability": {
+        "name": "Betrouwbaarheid voorspelling"
+      },
+      "expected_heating_cooling": {
+        "name": "Verwacht verwarmen en koelen"
+      },
+      "expected_boiler": {
+        "name": "Verwachte boiler"
+      },
+      "expected_ev_need": {
+        "name": "Verwachte laadbehoefte auto"
+      },
+      "emergency_reserve_percent": {
+        "name": "Noodreserve"
+      },
+      "emergency_reserve_kwh": {
+        "name": "Noodreserve-energie"
+      },
+      "emergency_backup_hours": {
+        "name": "Noodstroomduur"
+      },
+      "emergency_reserve_cost": {
+        "name": "Kosten noodreserve"
+      },
+      "outage_state": {
+        "name": "Storingstoestand"
+      },
+      "outage_shadow_decision": {
+        "name": "Schaduwbesluit storing"
       }
     }
   },
