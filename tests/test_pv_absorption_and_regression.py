@@ -431,6 +431,7 @@ async def test_the_entity_set_is_unchanged(
         "sensor.alpha_ems_battery_throughput",  # #556
         "sensor.alpha_ems_campaign_starts_today",  # #780
         "sensor.alpha_ems_control_state",
+        "sensor.alpha_ems_cop_forecast_error_trend",
         "sensor.alpha_ems_decision_reason",
         "sensor.alpha_ems_dynamic_battery_reserve",
         "sensor.alpha_ems_economic_action",
@@ -447,6 +448,7 @@ async def test_the_entity_set_is_unchanged(
         "sensor.alpha_ems_import_price",  # #551
         "sensor.alpha_ems_learning_confidence",
         "sensor.alpha_ems_learning_days",
+        "sensor.alpha_ems_load_forecast_error_trend",
         "sensor.alpha_ems_lp_plan_series",  # #530
         "sensor.alpha_ems_minimum_soc_forecast",  # #529
         "sensor.alpha_ems_net_return_this_month",
@@ -456,6 +458,7 @@ async def test_the_entity_set_is_unchanged(
         "sensor.alpha_ems_plan_horizon",
         "sensor.alpha_ems_plan_net_cost",
         "sensor.alpha_ems_planned_battery_power",
+        "sensor.alpha_ems_pv_forecast_error_trend",
         "sensor.alpha_ems_solar_power",  # #553
         "sensor.alpha_ems_solve_time",
         "sensor.alpha_ems_start_advice",  # #249

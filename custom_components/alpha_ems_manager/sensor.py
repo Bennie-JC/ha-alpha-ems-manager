@@ -187,6 +187,13 @@ from .ems.forecast.error_trend import MAX_WEEKS
 from .ems.forecast.error_trend import QUANTITIES as TREND_QUANTITIES
 from .ems.insight.accounting import equivalent_cycles
 from .ems.insight.explain import REASON_KEYS
+from .ems.outage.const import (
+    OUTAGE_MODE_NORMAL,
+    OUTAGE_MODES,
+    SENSOR_OUTAGE_AUTONOMY,
+    SENSOR_OUTAGE_MODE,
+    SENSOR_OUTAGE_SAVINGS,
+)
 from .ems.outage.publisher import outage_detection_configured
 from .ems.outage.report import build_report
 from .ems_bridge import MAX_STEPS, MAX_STEPS_EXTENDED, STEP_H, entry_options
@@ -2871,6 +2878,56 @@ def _shadow_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
     return None if decision is None else build_report(decision)
 
 
+def _shadow_decision(coordinator: AlphaEmsCoordinator) -> Any:
+    shadow = getattr(coordinator, "outage_shadow", None)
+    return getattr(shadow, "decision", None)
+
+
+def _outage_mode_value(coordinator: AlphaEmsCoordinator) -> str | None:
+    mode = getattr(_shadow_decision(coordinator), "mode", None)
+    return mode if mode in OUTAGE_MODES else None
+
+
+def _outage_budget(coordinator: AlphaEmsCoordinator) -> Any:
+    return getattr(_shadow_decision(coordinator), "budget", None)
+
+
+def _positive_finite(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    out = float(value)
+    return out if math.isfinite(out) and out > 0 else None
+
+
+def _outage_autonomy_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Hours the budget carries the current load; ``None`` when unknown."""
+    budget = _outage_budget(coordinator)
+    load_w = _positive_finite(getattr(budget, "load_w", None))
+    kwh = getattr(budget, "total_kwh", None)
+    if load_w is None or isinstance(kwh, bool) or not isinstance(kwh, (int, float)):
+        return None
+    if not math.isfinite(kwh) or kwh < 0:
+        return None
+    return round(kwh / (load_w / 1000.0), 1)
+
+
+def _outage_savings_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Sheddable load in W: an upper bound of what shedding can save.
+
+    Normal mode sheds nothing, so the saving is a known 0. Without a mode or
+    a sheddable-load figure the value is unknown, never 0.
+    """
+    mode = _outage_mode_value(coordinator)
+    if mode is None:
+        return None
+    if mode == OUTAGE_MODE_NORMAL:
+        return 0.0
+    sheddable = getattr(_outage_budget(coordinator), "sheddable_load_w", None)
+    if isinstance(sheddable, bool) or not isinstance(sheddable, (int, float)):
+        return None
+    return float(sheddable) if math.isfinite(sheddable) and sheddable >= 0 else None
+
+
 SENSOR_OUTAGE_STATE = "outage_state"
 SENSOR_OUTAGE_SHADOW_DECISION = "outage_shadow_decision"
 
@@ -2892,6 +2949,28 @@ OUTAGE_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         value_fn=lambda c: (_shadow_report(c) or {}).get("mode"),
         attributes_fn=lambda c: _shadow_report(c) or {},
         available_fn=lambda c: _shadow_report(c) is not None,
+    ),
+    # The next three stay available and report ``unknown`` when an input is
+    # missing, so an unknown figure is never shown as 0.
+    AlphaEmsSensorDescription(
+        key=SENSOR_OUTAGE_MODE,
+        translation_key=SENSOR_OUTAGE_MODE,
+        icon="mdi:transmission-tower-off",
+        value_fn=_outage_mode_value,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_OUTAGE_AUTONOMY,
+        translation_key=SENSOR_OUTAGE_AUTONOMY,
+        icon="mdi:battery-clock",
+        native_unit_of_measurement=UnitOfTime.HOURS,
+        value_fn=_outage_autonomy_value,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_OUTAGE_SAVINGS,
+        translation_key=SENSOR_OUTAGE_SAVINGS,
+        icon="mdi:flash-off",
+        native_unit_of_measurement=UnitOfPower.WATT,
+        value_fn=_outage_savings_value,
     ),
 )
 
