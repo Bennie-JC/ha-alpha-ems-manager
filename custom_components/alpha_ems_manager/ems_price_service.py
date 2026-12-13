@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import json
 import logging
+import re
+from collections import deque
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
@@ -120,6 +122,49 @@ class DayStatus:
     plausibility: str | None = None
 
 
+#: Maximum number of fallback events kept.
+FALLBACK_HISTORY_MAX = 20
+_URL_RE = re.compile(r"https?://\S+")
+_REASON_MAX = 160
+
+EVENT_FALLBACK = "fallback"
+EVENT_RECOVERED = "recovered"
+EVENT_ALL_DOWN = "all_down"
+
+
+class PriceProvider(Protocol):
+    """One price source: a name and a way to fetch one market day."""
+
+    name: str
+
+    async def fetch_day(
+        self, day: date, now: datetime
+    ) -> tuple[PriceDay | None, str | None, bool]:
+        """Return (day, failure reason, whether an HTTP call was made)."""
+
+
+@dataclass(frozen=True)
+class SourceHealth:
+    """Health of one source; reasons never hold a token or a URL."""
+
+    source: str
+    last_success: datetime | None = None
+    last_failure: datetime | None = None
+    last_failure_reason: str | None = None
+    consecutive_failures: int = 0
+
+
+@dataclass(frozen=True)
+class FallbackEvent:
+    """A source switch: ``fallback``, ``recovered`` or ``all_down``."""
+
+    at: datetime
+    kind: str
+    source: str | None = None
+    previous: str | None = None
+    reason: str | None = None
+
+
 @dataclass(frozen=True)
 class RefreshStatus:
     """Outcome of one refresh, safe for diagnostics (never holds a token)."""
@@ -131,6 +176,20 @@ class RefreshStatus:
     complete_days: tuple[date, ...] = ()
     next_attempt: datetime | None = None
     errors: tuple[str, ...] = field(default=())
+    all_sources_down: bool = False
+
+
+class _BoundProvider:
+    """Adapter that makes one configured source a ``PriceProvider``."""
+
+    def __init__(self, service: PriceService, name: str) -> None:
+        self.name = name
+        self._service = service
+
+    async def fetch_day(
+        self, day: date, now: datetime
+    ) -> tuple[PriceDay | None, str | None, bool]:
+        return await self._service._fetch_source(self.name, day, now)
 
 
 class PriceService:
@@ -159,6 +218,99 @@ class PriceService:
         self._failures = 0
         self._last_status: RefreshStatus | None = None
         self._last_request: dict[str, datetime] = {}
+        self._health: dict[str, SourceHealth] = {
+            name: SourceHealth(name) for name in self._order
+        }
+        self._providers: tuple[PriceProvider, ...] = tuple(
+            _BoundProvider(self, name) for name in self._order
+        )
+        self._active: str | None = None
+        self._all_down = False
+        self._history: deque[FallbackEvent] = deque(maxlen=FALLBACK_HISTORY_MAX)
+
+    @property
+    def source_health(self) -> tuple[SourceHealth, ...]:
+        """Health per configured source, in source order."""
+        return tuple(self._health[s] for s in self._order)
+
+    @property
+    def active_source(self) -> str | None:
+        """Source of the latest stored day; ``None`` before the first one."""
+        return self._active
+
+    @property
+    def fallback_history(self) -> tuple[FallbackEvent, ...]:
+        """The most recent source switches (at most 20), oldest first."""
+        return tuple(self._history)
+
+    def _safe_reason(self, text: str) -> str:
+        return _URL_RE.sub("<url>", self._clean(text))[:_REASON_MAX]
+
+    def _record_attempts(self, attempts: Sequence[Any], now: datetime) -> None:
+        for a in attempts:
+            health = self._health.get(a.source)
+            if health is None:
+                continue
+            if a.ok:
+                self._health[a.source] = SourceHealth(
+                    a.source, now, health.last_failure, health.last_failure_reason, 0
+                )
+            elif not (a.reason or "").endswith("min_interval"):  # held back, not down
+                self._health[a.source] = SourceHealth(
+                    a.source,
+                    health.last_success,
+                    now,
+                    self._safe_reason(a.reason or "failed"),
+                    health.consecutive_failures + 1,
+                )
+
+    def _record_selected(self, source: str, now: datetime) -> None:
+        primary = self._order[0]
+        previous = self._active
+        if source != previous:
+            if source != primary:
+                self._add_event(now, EVENT_FALLBACK, source, previous)
+            elif previous is not None or self._all_down:
+                self._add_event(now, EVENT_RECOVERED, source, previous)
+        elif self._all_down and source == primary:
+            self._add_event(now, EVENT_RECOVERED, source, None)
+        self._active = source
+        self._all_down = False
+
+    def _record_none(self, attempts: Sequence[Any], now: datetime) -> bool:
+        """Note a day nobody delivered; True when every source really failed."""
+        failed = {
+            a.source
+            for a in attempts
+            if not a.ok and not (a.reason or "").endswith("min_interval")
+        }
+        down = bool(self._order) and failed >= set(self._order)
+        if down and not self._all_down:
+            reasons = "; ".join(
+                f"{h.source}: {h.last_failure_reason}" for h in self.source_health
+            )
+            self._add_event(now, EVENT_ALL_DOWN, None, self._active, reasons)
+        if down:
+            self._all_down = True
+        return down
+
+    def _add_event(
+        self,
+        at: datetime,
+        kind: str,
+        source: str | None,
+        previous: str | None,
+        reason: str | None = None,
+    ) -> None:
+        self._history.append(
+            FallbackEvent(
+                at,
+                kind,
+                source,
+                previous,
+                self._safe_reason(reason) if reason else None,
+            )
+        )
 
     @property
     def sources(self) -> tuple[str, ...]:
@@ -234,8 +386,9 @@ class PriceService:
         fetched: dict[str, PriceDay | str] = {}
         calls = 0
         selection = None
-        for source in self._order:
-            price_day, reason, called = await self._fetch_source(source, day, now)
+        for provider in self._providers:
+            source = provider.name
+            price_day, reason, called = await provider.fetch_day(day, now)
             calls += int(called)
             fetched[source] = price_day if price_day is not None else reason or "?"
             selection = select_prices(day, self._fetchers(fetched))
@@ -269,9 +422,16 @@ class PriceService:
         statuses: list[DayStatus] = []
         errors: list[str] = []
         calls = 0
+        all_down = False
         for day in missing:
             selection, made = await self._select_day(day, now)
             calls += made
+            self._record_attempts(selection.attempts, now)
+            if selection.day is not None:
+                self._record_selected(selection.day.source, now)
+            # Only today's day is needed now; tomorrow is often not published yet.
+            elif day == today and self._record_none(selection.attempts, now):
+                all_down = True
             attempts = tuple(
                 (a.source, a.ok, self._clean(a.reason) if a.reason else None)
                 for a in selection.attempts
@@ -319,6 +479,7 @@ class PriceService:
                 or DEFAULT_MIN_INTERVAL_S,
             ),
             errors=tuple(self._clean(e) for e in errors),
+            all_sources_down=all_down,
         )
         return self._last_status
 

@@ -349,7 +349,7 @@ Open **Instellingen → Apparaten en diensten → Alpha EMS Manager → Configur
 
 ## Leveranciersregister, regels voor 2027 en bevestiging
 
-Alpha EMS Manager bevat een klein register met tariefprofielen van leveranciers en een regelset voor de Nederlandse tariefregels van 2026 en 2027. Beide zijn optioneel en standaard uit.
+Alpha EMS Manager bevat een klein register met tariefprofielen van leveranciers en een regelset voor de Nederlandse tariefregels van 2026 en 2027. Beide zijn optioneel. Een lege datum bij "Tariefregels vanaf" betekent automatisch: de regelset kiest de regels op datum en je voert zelf nooit wettelijke waarden in.
 
 **Wanneer het geldt.** Het leveranciersspoor draait alleen als "Tariefregels vanaf" (`tariff_rules_from`) is ingevuld **en** een leverancier en contract zijn gekozen (`supplier_id`, `contract_id`). Met een lege datum of zonder leverancier veranderen de prijzen helemaal niet.
 

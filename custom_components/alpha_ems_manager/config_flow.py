@@ -303,7 +303,11 @@ from .ems.outage.policy_schema import (
     validate_policy,
 )
 from .ems.outage.store import OutageConfigStore
-from .ems.outage.validation_gate import can_enable_auto_control
+from .ems.outage.validation_gate import (
+    can_enable_auto_control,
+    required_shadow_days,
+    shadow_day_count,
+)
 from .ems.tariffs import parse_tax_table
 from .ems.tariffs.from_options import options_from_mapping
 from .ems.tariffs.registry import Profile, Registry, profile_at
@@ -1294,8 +1298,8 @@ def _validate_tariff(user_input: dict[str, Any]) -> dict[str, str]:
     except ValueError:
         return {"base": "invalid_tax_table"}
     try:
-        # A probe date makes the parser validate the numbers even when the
-        # feature is off (empty date), so a bad tax is never stored.
+        # A probe date makes the parser validate the numbers even when the date is
+        # automatic (empty date), so a bad tax is never stored.
         options_from_mapping(
             {**user_input, CONF_TARIFF_RULES_FROM: raw_date or "2000-01-01"}
         )
@@ -2438,6 +2442,8 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     )
                 ),
                 simulation_approved=want_approved,
+                shadow_days=shadow_day_count(approval),
+                required_days=required_shadow_days(self.config_entry.options),
             ):
                 errors[CONF_OUTAGE_AUTOMATIC_CONTROL] = "auto_control_gate_closed"
             try:

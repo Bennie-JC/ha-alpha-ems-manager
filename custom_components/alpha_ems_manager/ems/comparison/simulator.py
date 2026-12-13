@@ -45,7 +45,7 @@ from ..tariffs.rules import (
     UNCONFIRMED,
     RuleSet,
     netting_active_at,
-    rules_for,
+    rules_at,
 )
 from .netting import netting_credit
 
@@ -266,7 +266,7 @@ def simulate_annual_cost(
     if vat_rule.value is None:
         raise ValueError("the rule set has no VAT rate")
     vat = vat_rule.value
-    year_rules = rules_for(local_date, rule_set)
+    year_rules = rules_at(local_date, rule_set)
     source_date = profile.source.doc_date or profile.source.retrieved_at
     imp_total = float(sum(import_kwh))
     exp_total = float(sum(export_kwh))
