@@ -440,7 +440,7 @@ async def test_a_stale_solcast_selection_does_not_block_every_submission(
     # that is no longer selectable.
     from .test_config_flow import open_options
 
-    result = await open_options(hass, mock_config_entry.entry_id)
+    result = await open_options(hass, mock_config_entry.entry_id, "solar")
     assert result["type"].value == "form"
 
     schema_keys = {str(key): key for key in result["data_schema"].schema}
@@ -461,14 +461,11 @@ async def test_the_flexible_load_may_not_be_the_house_load_entity(
     0 kWh. Nothing downstream can tell that apart from a house that used no
     energy, so it has to be refused at selection time.
     """
-    from .test_config_flow import open_options, options_payload
+    from .test_config_flow import open_options
 
-    result = await open_options(hass, setup_integration.entry_id)
+    result = await open_options(hass, setup_integration.entry_id, "ev")
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        options_payload(
-            frank_config_entry.entry_id, **{CONF_EV_POWER_ENTITY: HOUSE_LOAD}
-        ),
+        result["flow_id"], {CONF_EV_POWER_ENTITY: HOUSE_LOAD}
     )
 
     assert result["errors"] == {CONF_EV_POWER_ENTITY: "ev_entity_same_as_house_load"}

@@ -377,7 +377,7 @@ Alpha EMS Manager ships a small registry of supplier tariff profiles and a rule 
 
 Leave "confirm" off and the profile stays unconfirmed and is not applied.
 
-**When a profile changes.** If the registry gets a new version of your profile, or a component is unconfirmed, Home Assistant shows a repair issue "Supplier profile needs confirmation". Until you confirm the new version, prices **keep using the last confirmed profile** (or no profile if you never confirmed one). Open the options, go to the economics page and confirm the supplier terms to apply the new version.
+**When a profile changes.** If the registry gets a new version of your profile, or a component is unconfirmed, Home Assistant shows a repair issue "Supplier profile needs confirmation". Until you confirm the new version, prices **keep using the last confirmed profile** (or no profile if you never confirmed one). Open the options, go to the supplier and prices page and confirm the supplier terms to apply the new version.
 
 **Unconfirmed tariffs: no grid trading.** While the tariff assessment is unconfirmed (for example the energy tax or VAT is not confirmed, or no assessment exists yet right after a restart), Alpha EMS plans no grid charging or export, and the dispatcher refuses any such target on its own as a second safeguard. The battery stays in self-consumption mode, the decision reason sensor shows `blocked_unconfirmed_tariffs`, and Home Assistant shows the repair issue `tariffs_unconfirmed`, which names the missing items (never amounts). It clears by itself once the tariffs are confirmed.
 

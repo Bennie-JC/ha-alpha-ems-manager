@@ -66,6 +66,7 @@ from .ems.insight.report import insight_report
 from .ems.outage.report import export_summary
 from .ems_bridge import resolve_coordinator_efficiency
 from .ems_price_service import RefreshStatus
+from .ems_runtime.health_collect import summarize
 from .ems_runtime.registry_notice import async_load_registry, registry_health
 from .forecast import REASON_NOT_BUILT, DayForecast
 from .forecast_history import (
@@ -1259,6 +1260,7 @@ async def async_get_config_entry_diagnostics(
                 ),
             },
             "price_source": {"enabled": False},
+            "health": None,
             "installation_profile": None,
         }
 
@@ -1309,6 +1311,7 @@ async def async_get_config_entry_diagnostics(
 
     report: dict[str, Any] = {
         "price_source": _price_source_report(coordinator),
+        "health": summarize(getattr(coordinator, "health_results", None)),
         "integration": {
             "version": entry.version,
             "entry_title": entry.title,

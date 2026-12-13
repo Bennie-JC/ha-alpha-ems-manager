@@ -49,9 +49,9 @@ optional `Discovered` values defaulting to `None`.
 | `climate` (air-conditioning, heat pumps) | `kind`, `power_entity`, `climate_entity` |
 | `boilers` | `power_kw`, `capacity_l`, `entity`, `power_entity` |
 | `temperatures` | `role`, `unit`, `needs_normalisation` (plain bool) |
-| `ups` | `battery_entity` |
-| `network` | `role` |
-| `price_sources` | `kind` |
+| `ups` | `battery_entity`, `status_entity`, `runtime_entity`, `runtime_s`, `load_entity` |
+| `network` | `role`, `power_entities`, `port_count` |
+| `price_sources` | `kind`, `has_future_prices`, `history_days` |
 | `history` (single, no `ref`) | `recorder_available`, `days_available` |
 
 ## Wizard safety step
@@ -189,3 +189,11 @@ stays unchanged and keeps feeding form defaults.
   `current_temperature` (indoor) or the device being a boiler. Weather-platform
   sensors are outdoor, `likely` at most. Anything else is `other`, `uncertain`.
   `°F` sensors have `needs_normalisation = True`.
+
+### UPS, network equipment and price sources
+
+- **UPS:** a device named or tagged `ups`, or with a UPS-like status enum plus battery or runtime sensors. Runtime is read in time units and stored in seconds.
+- **Network:** a device with a switch/port grouping and PoE or port power sensors.
+- **Price sources:** sensors with a monetary device class, a `…/kWh`-like unit or price arrays in their attributes. Only candidates with future-price arrays are `likely`; plain monetary sensors (running costs) stay `uncertain`.
+- **History:** `run_classifiers(snapshot, history=HistoryAvailability({...}))` attaches the recorded days per price candidate. The mapping is a caller input; discovery does no recorder access.
+- Integration names (`nut`, `snmp`, `nordpool`, `entsoe`) are hints: they lift `uncertain` to `likely`, never to `certain`, and none of these fields is safety-critical.

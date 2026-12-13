@@ -218,3 +218,71 @@ def test_extension_prices_go_through_the_service(monkeypatch):
     snap = fill._snap(fill._view_with_supplier(20))
     assert len(snap.import_prices) > 20
     assert calls
+
+
+def test_finance_summary_quarter_prices_equal_the_service(monkeypatch):
+    """The run summary hands the finance ledger the service's prices (#1160)."""
+    from custom_components.alpha_ems_manager import ems_runner
+
+    state = make_state()
+    imp, exp = lp_series(state)
+    problem = SimpleNamespace(
+        import_price=imp,
+        export_price=exp,
+        step_h=0.25,
+        battery=SimpleNamespace(wear_eur_per_dc_kwh=0.0),
+    )
+    runner = ems_runner.ShadowRunner.__new__(ems_runner.ShadowRunner)
+    seen: dict = {}
+
+    def spy(coordinator, now, price, view, wear, quarter_prices=None):
+        seen["quarter_prices"] = quarter_prices
+        seen["price"] = price
+        return None, None
+
+    monkeypatch.setattr(runner, "_net_totals", spy, raising=False)
+    runner._set_insight(
+        SimpleNamespace(),
+        FIRST,
+        SimpleNamespace(problem=problem),
+        SimpleNamespace(plan=None, status="ok"),
+        SimpleNamespace(tz=UTC),
+    )
+    finance = seen["quarter_prices"]
+    sensors = sensor_rows(state)
+    assert len(finance) == 96
+    for k, row in enumerate(service_rows(state)):
+        f_imp, f_exp = finance[row.start]
+        assert f_imp == pytest.approx(row.import_price, abs=TOL)
+        assert f_exp == pytest.approx(row.export_price, abs=TOL)
+        assert f_imp == pytest.approx(sensors[k][2], abs=TOL)
+        assert f_exp == pytest.approx(sensors[k][3], abs=TOL)
+    assert seen["price"] == pytest.approx((imp[0], exp[0]), abs=TOL)
+
+
+def test_cost_ledger_capture_equals_the_sensors():
+    from custom_components.alpha_ems_manager.ems_insight_inputs import (
+        capture_day_prices,
+    )
+
+    state = make_state()
+    store: dict = {}
+    capture_day_prices(store, {DAY: own_forecast(state)}, UTC)
+    captured = store[DAY]
+    assert len(captured) == 96
+    for start, _market, sensor_imp, sensor_exp in sensor_rows(state):
+        imp, exp = captured[start]
+        assert imp == pytest.approx(sensor_imp, abs=TOL)
+        assert exp == pytest.approx(sensor_exp, abs=TOL)
+
+
+def test_export_basis_is_unchanged_by_the_service_path(monkeypatch):
+    from custom_components.alpha_ems_manager import coordinator as module
+
+    state = make_state()
+    priced = [i.export_basis for i in own_forecast(state).intervals]
+    monkeypatch.setattr(module, "_runner_tariff_options", lambda cfg: None)
+    unpriced = [i.export_basis for i in own_forecast(make_state()).intervals]
+    assert priced == unpriced
+    assert len(priced) == 96
+    assert all(priced)
