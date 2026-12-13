@@ -1652,6 +1652,11 @@ DOMAIN_SOLCAST: Final = "solcast_solar"
 
 SENSOR_EXPECTED_LOAD_TODAY: Final = "expected_house_load_today"
 SENSOR_EXPECTED_LOAD_TOMORROW: Final = "expected_house_load_tomorrow"
+SENSOR_EXPECTED_BASE: Final = "expected_base_load"
+SENSOR_EXPECTED_HEATING_COOLING: Final = "expected_heating_cooling"
+SENSOR_EXPECTED_BOILER: Final = "expected_boiler"
+SENSOR_EXPECTED_EV: Final = "expected_ev_need"
+SENSOR_EXPECTED_PV: Final = "expected_pv"
 SENSOR_LEARNING_CONFIDENCE: Final = "learning_confidence"
 SENSOR_LEARNING_DAYS: Final = "learning_days"
 

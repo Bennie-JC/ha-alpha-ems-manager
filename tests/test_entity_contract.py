@@ -23,6 +23,7 @@ from homeassistant.helpers import entity_registry as er
 
 from custom_components.alpha_ems_manager.const import DOMAIN
 
+from .entity_ids import EXPECTATION_ENTITIES
 from .insight_entities import INSIGHT_ENTITIES
 
 pytestmark = pytest.mark.usefixtures("setup_integration")
@@ -336,7 +337,10 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
         for entity in registry.entities.values()
         if entity.platform == DOMAIN
     }
-    assert created == set(CONTRACT) | INSIGHT_ENTITIES | TREND_ENTITIES
+    assert (
+        created
+        == set(CONTRACT) | INSIGHT_ENTITIES | TREND_ENTITIES | EXPECTATION_ENTITIES
+    )
     # 31 -> 32 with the minimum-SoC forecast sensor (#529), 32 -> 33 with the
     # LP plan series sensor (#530), 33 -> 35 with the import and export price sensors
     # (#551), 35 -> 40 with the five measured mirror sensors (#553), 40 -> 41 with the
@@ -344,12 +348,15 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
     # 42 -> 39 with the three retired DP-tied sensors (#637), 39 -> 40 with the
     # campaign starts counter (#780), 40 -> 43 with the three forecast error trend
     # sensors (#910; named in ``TREND_ENTITIES``, outside the phase tables),
-    # 43 -> 46 with the three EV dashboard sensors (#1007).
-    assert (
-        len(created)
-        == len(CONTRACT) + len(INSIGHT_ENTITIES) + len(TREND_ENTITIES)
-        == 46
+    # 43 -> 46 with the three EV dashboard sensors (#1007), 46 -> 48 with the two
+    # always-on expectation sensors (#1017; ``EXPECTATION_ENTITIES``).
+    assert len(created) == (
+        len(CONTRACT)
+        + len(INSIGHT_ENTITIES)
+        + len(TREND_ENTITIES)
+        + len(EXPECTATION_ENTITIES)
     )
+    assert len(created) == 48
 
 
 def test_trend_sensors_registry_metadata(hass: HomeAssistant) -> None:

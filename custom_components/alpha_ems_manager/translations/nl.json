@@ -646,6 +646,21 @@
       }
     },
     "sensor": {
+      "expected_base_load": {
+        "name": "Verwachte basislast"
+      },
+      "expected_heating_cooling": {
+        "name": "Verwachte verwarming en koeling"
+      },
+      "expected_boiler": {
+        "name": "Verwachte boiler"
+      },
+      "expected_ev_need": {
+        "name": "Verwachte EV-behoefte"
+      },
+      "expected_pv": {
+        "name": "Verwachte zonne-opbrengst"
+      },
       "outage_mode": {
         "name": "Storingsmodus"
       },
