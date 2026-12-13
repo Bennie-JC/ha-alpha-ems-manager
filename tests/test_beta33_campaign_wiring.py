@@ -32,6 +32,7 @@ from custom_components.alpha_ems_manager.const import (
 from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
 from custom_components.alpha_ems_manager.ems.planner.fallback import FallbackChain
 from custom_components.alpha_ems_manager.ems_runner import lp_campaign_id
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .forecast_helpers import NORMAL, history_before, local, refresh_at, seed
 from .frank_capture import synthetic_day
@@ -39,7 +40,7 @@ from .test_beta24_live_charge import sell_now_price
 from .test_control_modes import set_mode
 from .test_economic_published import allow_trading
 
-pytestmark = pytest.mark.usefixtures("control_surface")
+pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
 
 QUARTER = timedelta(minutes=15)
 EXPORT_INTENTS = frozenset({EXECUTION_INTENT_NET_EXPORT})
