@@ -200,7 +200,10 @@ How much energy the battery should be holding right now.
 
 **Attributes:** `required_reserve_soc_percent`, `configured_min_soc_percent`,
 `reserve_shortfall_kwh`, `reserve_reachable`, `replenishment_dependency_kwh`,
-`lower_bound_reason`, `intervals_evaluated`, `basis`.
+`lower_bound_reason`, `intervals_evaluated`, `basis`, `reserve_source`, `effective_floor_kwh`,
+`effective_floor_percent`, `effective_floor_source`, `emergency_floor_kwh`,
+`outage_backup_hours`, `unavailable_reason`, `unavailable_reason_text`. See
+[Emergency reserve](emergency-reserve.md) for how the reserves combine.
 
 **`replenishment_dependency_kwh` is the attribute to know:** it says how much of the
 reduction rests on sun that has not arrived yet. When it is large, the figure beside it
