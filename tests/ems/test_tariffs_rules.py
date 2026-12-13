@@ -49,11 +49,47 @@ def test_describe_lists_every_value_with_status_and_source():
         (2027, "energy_tax_eur_kwh"),
         (2027, "tax_reduction_eur_year"),
         (None, "vat"),
+        (None, "netting_end"),
     ]
     by_key = {(r["year"], r["name"]): r for r in rows}
     assert by_key[(2026, "tax_reduction_eur_year")]["value"] == 519.80
     assert by_key[(2027, "energy_tax_eur_kwh")]["status"] == "announced"
     assert by_key[(2027, "tax_reduction_eur_year")]["value"] == 519.58
+
+
+def test_none_value_is_always_missing_over_the_whole_table():
+    rows = rules.describe()
+    assert any(r["name"] == "netting_end" for r in rows)
+    for r in rows:
+        if r["value"] is None:
+            assert r["status"] == "missing", r["name"]
+        else:
+            assert r["status"] != "missing", r["name"]
+
+
+def test_confirmed_values_have_a_specific_source_url():
+    from urllib.parse import urlparse
+
+    for r in rules.describe():
+        if r["status"] == "confirmed":
+            url = urlparse(str(r["source_url"]))
+            assert url.scheme == "https" and url.netloc, r["name"]
+            assert len(url.path.strip("/")) > 3, r["name"]
+
+
+def test_netting_end_row_shows_date_status_and_source():
+    row = {r["name"]: r for r in rules.describe()}["netting_end"]
+    assert row["value"] == "2027-01-01"
+    assert row["status"] == "confirmed"
+    assert "rijksoverheid.nl" in str(row["source_url"])
+
+
+def test_unset_netting_end_row_has_no_value():
+    bare = rules.RuleSet(
+        rules.DUTCH_RULES.years, rules.DUTCH_RULES.vat, date(2027, 1, 1)
+    )
+    row = {r["name"]: r for r in rules.describe(bare)}["netting_end"]
+    assert (row["value"], row["status"]) == (None, "missing")
 
 
 def test_unconfirmed_values_have_no_invented_url():

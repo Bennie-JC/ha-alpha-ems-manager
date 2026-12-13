@@ -366,7 +366,7 @@ Leave "confirm" off and the profile stays unconfirmed and is not applied.
 | Tax reduction 519.80 EUR/year per connection | 2026 | confirmed | [Wet belastingen op milieugrondslag, art. 63(1)](https://wetten.overheid.nl/BWBR0007168/2026-01-01) |
 | Energy tax 0.0880 EUR/kWh | 2027 | announced | passed the Tweede Kamer on 2026-11-12; no official page linked |
 | Tax reduction 519.58 EUR/year | 2027 | announced | secondary sources only; no official page linked |
-| End of net metering 2027-01-01 | 2027 | confirmed | Dutch government (rijksoverheid.nl). Statuses: confirmed, announced (not final yet) or missing (not published, never 0) |
+| End of net metering 2027-01-01 | 2027 | confirmed | [Rijksoverheid: Salderingsregeling stopt in 2027](https://www.rijksoverheid.nl/themas/klimaat-milieu-en-natuur/energie-thuis/salderingsregeling). Statuses: confirmed, announced (not final yet) or missing (not published, never 0) |
 | VAT 21% | all | confirmed | [business.gov.nl](https://business.gov.nl/finance-and-taxes/vat/vat-rates-and-exemptions/) |
 
 **Energy tax and VAT are applied once.** The profile supplies the markup excluding VAT; energy tax and VAT are added once by the price builder, not a second time on top of the supplier value. On the export side from the rules date there is no energy tax or VAT on the feed-in. Negative market prices behave as described under [Export](#export) above.

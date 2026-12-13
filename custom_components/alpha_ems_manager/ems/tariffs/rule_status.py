@@ -36,9 +36,7 @@ class FieldStatus:
 def _field(name: str, rv: RuleValue, overridden: bool) -> FieldStatus:
     if overridden:
         return FieldStatus(name, OVERRIDE, rv.value, "User-configured")
-    status: FieldState = (
-        MISSING if rv.value is None and name != FIELD_NETTING_END else rv.status
-    )
+    status: FieldState = MISSING if rv.value is None else rv.status
     return FieldStatus(name, status, rv.value, rv.source)
 
 

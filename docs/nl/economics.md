@@ -375,7 +375,7 @@ Laat je "bevestigen" uit, dan blijft het profiel onbevestigd en wordt het niet t
 | Belastingvermindering 519,80 EUR/jaar per aansluiting | 2026 | bevestigd | [Wet belastingen op milieugrondslag, art. 63(1)](https://wetten.overheid.nl/BWBR0007168/2026-01-01) |
 | Energiebelasting 0,0880 EUR/kWh | 2027 | aangekondigd | door de Tweede Kamer op 2026-11-12; geen officiële pagina gelinkt |
 | Belastingvermindering 519,58 EUR/jaar | 2027 | aangekondigd | alleen secundaire bronnen; geen officiële pagina gelinkt |
-| Einde salderingsregeling 2027-01-01 | 2027 | bevestigd | Rijksoverheid (rijksoverheid.nl). Statussen: bevestigd, aangekondigd (nog niet definitief) of ontbreekt (niet gepubliceerd, nooit 0) |
+| Einde salderingsregeling 2027-01-01 | 2027 | bevestigd | [Rijksoverheid: Salderingsregeling stopt in 2027](https://www.rijksoverheid.nl/themas/klimaat-milieu-en-natuur/energie-thuis/salderingsregeling). Statussen: bevestigd, aangekondigd (nog niet definitief) of ontbreekt (niet gepubliceerd, nooit 0) |
 | Btw 21% | alle | bevestigd | [business.gov.nl](https://business.gov.nl/finance-and-taxes/vat/vat-rates-and-exemptions/) |
 
 **Energiebelasting en btw worden één keer toegepast.** Het profiel levert de opslag exclusief btw; energiebelasting en btw worden één keer door de prijsopbouw toegevoegd, niet nog eens bovenop de waarde van de leverancier. Aan de terugleverkant is er vanaf de ingangsdatum van de regels geen energiebelasting of btw op de teruglevering. Negatieve marktprijzen werken zoals beschreven onder [Export](#export) hierboven.
