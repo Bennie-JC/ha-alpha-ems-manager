@@ -15,6 +15,7 @@ from custom_components.alpha_ems_manager.ems.tariffs import (
     options_from_mapping,
     parse_tax_table,
     priced_intervals,
+    priced_intervals_checked,
     prices_for_quarters,
 )
 from custom_components.alpha_ems_manager.ems.tariffs.from_options import tax_at
@@ -385,7 +386,7 @@ def test_automatic_tax_beyond_table_does_not_raise():
 
     o = options_from_mapping({})
     assert tax_at(o, date(2040, 1, 1)) == energy_tax_at(date(2027, 6, 1))[0]
-    assert tax_at(o, date(2020, 1, 1)) == 0.0
+    assert tax_at(o, date(2020, 1, 1)) == energy_tax_at(date(2026, 1, 1))[0]
 
 
 def test_automatic_switch_at_local_midnight_over_netting_end():
@@ -406,12 +407,16 @@ def test_automatic_tax_from_table_and_user_override():
     o = options_from_mapping({})
     assert tax_at(o, date(2026, 6, 1)) == energy_tax_at(date(2026, 6, 1))[0]
     assert tax_at(o, date(2027, 6, 1)) == energy_tax_at(date(2027, 6, 1))[0]
-    assert energy_tax_unset(o) is False
+    assert energy_tax_unset(o, date(2027, 6, 1)) is False
+    assert tax_at(o, date(2026, 12, 31)) == 0.09161
+    assert tax_at(o, date(2027, 1, 1)) == 0.0880
     flat = options_from_mapping({"energy_tax_eur_kwh": 0.05})
     assert tax_at(flat, date(2027, 6, 1)) == 0.05
     table = options_from_mapping({"energy_tax_table": [["2027-01-01", 0.07]]})
     assert tax_at(table, date(2027, 6, 1)) == 0.07
-    assert tax_at(table, date(2026, 6, 1)) == 0.0
+    assert tax_at(table, date(2026, 6, 1)) == 0.09161  # before the table: statutory
+    assert table.energy_tax_override and flat.energy_tax_override
+    assert not o.energy_tax_override
 
 
 def test_priced_intervals_empty_date_is_never_bare_market():
@@ -469,15 +474,72 @@ def test_floor_and_fee_only_after_rules_from():
     assert exp[0] == pytest.approx(0.5 + 0.0182 - 0.01)
 
 
+def _missing_rules():
+    from dataclasses import replace
+
+    from custom_components.alpha_ems_manager.ems.tariffs.rules import (
+        DUTCH_RULES,
+        MISSING,
+        RuleValue,
+    )
+
+    gap = RuleValue(None, MISSING, "not published")
+    return replace(
+        DUTCH_RULES,
+        years=tuple(replace(y, energy_tax_eur_kwh=gap) for y in DUTCH_RULES.years),
+    )
+
+
 def test_energy_tax_unset_cases():
     on = {"rules_from": D}
-    assert energy_tax_unset(TariffOptions(**on))
-    assert not energy_tax_unset(TariffOptions(**on, energy_tax_eur_kwh=0.0916))
+    gap = _missing_rules()
+    day = date(2027, 6, 1)
+    assert energy_tax_unset(TariffOptions(**on), day, gap)
+    assert not energy_tax_unset(TariffOptions(**on), day)  # statutory is known
     assert not energy_tax_unset(
-        TariffOptions(**on, energy_tax_table=((date(2026, 1, 1), 0.0916),))
+        TariffOptions(**on, energy_tax_eur_kwh=0.0916), day, gap
     )
-    assert not energy_tax_unset(TariffOptions(energy_tax_eur_kwh=0.0))
-    assert not energy_tax_unset(None)
+    assert not energy_tax_unset(
+        TariffOptions(**on, energy_tax_table=((date(2026, 1, 1), 0.0916),)), day, gap
+    )
+    assert energy_tax_unset(TariffOptions(**on, energy_tax_eur_kwh=0.0), day, gap)
+    assert not energy_tax_unset(TariffOptions(), day, gap)
+    assert not energy_tax_unset(None, day, gap)
+
+
+def test_missing_statutory_tax_is_never_zero_and_keeps_fallback():
+    gap = _missing_rules()
+    o = options_from_mapping({})
+    assert tax_at(o, date(2027, 6, 1), gap) is None
+    mkt = [0.10, 0.10]
+    starts = _starts(datetime(2027, 1, 5, 10, 0, tzinfo=AMS), 2)
+    res = priced_intervals_checked(mkt, starts, o, AMS, [0.5, 0.6], [0.2, 0.3], gap)
+    assert res.unconfirmed == (True, True)
+    assert res.imports == [0.5, 0.6]
+    assert res.exports == [0.2, 0.3]
+    with pytest.raises(ValueError, match="energy tax is not known"):
+        prices_for_quarters(mkt, starts, o, AMS, gap)
+    # a user override still prices the interval and is confirmed
+    flat = options_from_mapping({"energy_tax_eur_kwh": 0.05})
+    ok = priced_intervals_checked(mkt, starts, flat, AMS, [0.5, 0.6], [0.2, 0.3], gap)
+    assert ok.unconfirmed == (False, False)
+    assert ok.imports[0] == pytest.approx((0.10 + 0.015 + 0.05) * 1.21)
+
+
+def test_priced_intervals_checked_mixed_and_holes():
+    gap = _missing_rules()
+    o = options_from_mapping({"energy_tax_table": [["2027-01-01", 0.07]]})
+    starts = _starts(datetime(2026, 12, 31, 23, 0, tzinfo=AMS), 8)
+    mkt = [0.1, None, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1]
+    fb = [9.0] * 8
+    res = priced_intervals_checked(mkt, starts, o, AMS, fb, fb, gap)
+    assert res.unconfirmed == (True, False, True, True) + (False,) * 4
+    assert res.imports[1] == 9.0
+    assert res.imports[0] == 9.0 and res.imports[4] != 9.0
+    assert priced_intervals(mkt, starts, o, AMS, fb, fb) == (
+        priced_intervals_checked(mkt, starts, o, AMS, fb, fb).imports,
+        priced_intervals_checked(mkt, starts, o, AMS, fb, fb).exports,
+    )
 
 
 def test_frank_capture_all_in_price_needs_the_energy_tax():
