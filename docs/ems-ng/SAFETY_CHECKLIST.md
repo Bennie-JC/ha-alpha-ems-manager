@@ -52,6 +52,7 @@ ems_store.py::EvWriteStore.async_remove::async_remove storage method sharing the
 ems_store.py::EvWriteStore.async_save::async_save storage writes our own last-written EV limit store; restoring it never writes to the charger
 ems_store.py::OutageApprovalStore.async_save::async_save storage writes our own outage approval flag store; no actuator effect
 ems_store.py::OutageApprovalStore.async_remove::async_remove storage method sharing the name; deletes our own outage approval flag store on entry removal
+ems_runtime/deprecation_notices.py::remove_retired_sensor_entries::async_remove storage idempotent registry cleanup at setup; removes only the retired sensor entries (exact unique id, sensor platform) of this config entry, recorder history untouched
 ems_runtime/outage_failsafe.py::async_on_failsafe_trip::async_save storage writes only the shadow_forced key of our own outage flag store; no actuator effect
 ems_runtime/outage_failsafe.py::async_clear_failsafe::async_save storage clears only the shadow_forced key of our own outage flag store, from the owner re-enable path; no actuator effect
 ems_runner.py::ShadowRunner._persist_boiler_write::async_save storage hands the last written boiler setpoint to our own boiler write-state store; no actuator effect, the boiler is not called

@@ -2,8 +2,9 @@
 
 Notification only: it creates and deletes Home Assistant repair issues and writes
 nothing to the device. The issue registry is not a write site of
-``tests/test_ems_write_sites.py``. The ``deprecated_sensor_`` id prefix is
-deliberately not counted by ``binary_sensor.alpha_ems_problem``.
+``tests/test_ems_write_sites.py``; the entity registry removal of retired
+sensors is (see ``remove_retired_sensor_entries``). The ``deprecated_sensor_`` id
+prefix is deliberately not counted by ``binary_sensor.alpha_ems_problem``.
 
 The sensor and its row in ``DEPRECATED_SENSORS`` are removed together in a later
 release, so there is one removal path. A retired sensor (``RETIRED_SENSORS``) is
@@ -44,8 +45,8 @@ DEPRECATED_SENSORS: tuple[tuple[str, str], ...] = (
 #: Sensors that are gone: no entity is created any more. Their notice is raised
 #: only when the entity registry still holds the entity (an upgrade), because an
 #: automation can still point at it; a fresh install never had it. Their
-#: ``unique_id`` is never reused, and the registry entry (with its history) is left
-#: alone.
+#: ``unique_id`` is never reused. ``remove_retired_sensor_entries`` drops the
+#: registry entry at setup; the recorder history is left alone.
 RETIRED_SENSORS = frozenset({SENSOR_LEARNING_CONFIDENCE, SENSOR_FORECAST_ERROR_WINDOW})
 
 ISSUE_ID_PREFIX = "deprecated_sensor_"
@@ -68,6 +69,21 @@ def _in_registry(hass: Any, entry_id: str, key: str) -> bool:
     return (
         registry.async_get_entity_id("sensor", DOMAIN, f"{entry_id}_{key}") is not None
     )
+
+
+def remove_retired_sensor_entries(hass: Any, entry_id: str) -> None:
+    """Remove the registry entries of the retired sensors of this config entry.
+
+    Only the exact unique id ``<entry_id>_<key>`` on the sensor platform is
+    matched, for the keys in ``RETIRED_SENSORS``. Idempotent. The recorder is not
+    called, so the history stays. Run it before ``sync_deprecation_issues`` so no
+    notice is raised for a sensor that is gone.
+    """
+    registry = er.async_get(hass)
+    for key in sorted(RETIRED_SENSORS):
+        entity_id = registry.async_get_entity_id("sensor", DOMAIN, f"{entry_id}_{key}")
+        if entity_id is not None:
+            registry.async_remove(entity_id)
 
 
 def sync_deprecation_issues(hass: Any, entry_id: str) -> None:
