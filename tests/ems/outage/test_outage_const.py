@@ -97,5 +97,10 @@ def test_safety_limits_are_positive_and_ordered():
 
 
 def test_sensor_keys_are_unique_and_pinned():
-    assert oc.OUTAGE_SENSOR_KEYS == ("outage_mode", "outage_autonomy", "outage_savings")
-    assert len(set(oc.OUTAGE_SENSOR_KEYS)) == 3
+    assert oc.OUTAGE_SENSOR_KEYS == (
+        "outage_mode",
+        "outage_autonomy",
+        "outage_savings",
+        "outage_status",
+    )
+    assert len(set(oc.OUTAGE_SENSOR_KEYS)) == 4
