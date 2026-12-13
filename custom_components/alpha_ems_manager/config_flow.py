@@ -118,8 +118,10 @@ from .const import (
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
+    CONF_GRID_POWER_ALT_ENTITY,
     CONF_GRID_POWER_ENTITY,
     CONF_GRID_POWER_SIGN,
+    CONF_GRID_SOURCE_OVERRIDE,
     CONF_HAS_PV,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONF_HOUSE_LOAD_ENTITY,
@@ -131,7 +133,9 @@ from .const import (
     CONF_OWN_PRICE_SOURCE_ORDER,
     CONF_PRICE_RETENTION_DAYS,
     CONF_PV_CURTAIL_SUPPORTED,
+    CONF_PV_POWER_ALT_ENTITY,
     CONF_PV_POWER_ENTITY,
+    CONF_PV_SOURCE_OVERRIDE,
     CONF_REGISTRY_REMOTE_UPDATE,
     CONF_SCHEDULE_CHARGE_START,
     CONF_SCHEDULE_CHARGE_STOP,
@@ -249,6 +253,8 @@ from .const import (
     MIN_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     MIN_MINIMUM_TRADE_GAIN_EUR,
     PRICE_SOURCES,
+    SOURCE_OVERRIDE_AUTO,
+    SOURCE_OVERRIDES,
     STEERING_ALPHAESS_OWN,
     STEERING_EMS_LP,
     STEERING_OPTIONS,
@@ -1395,6 +1401,8 @@ _LEARNED_OVERRIDE_KEYS: tuple[str, ...] = (
     CONF_BATTERY_EFFICIENCY_OVERRIDE,
     CONF_BOILER_KWH_DAY_OVERRIDE,
     CONF_EV_KWH_DAY_OVERRIDE,
+    CONF_GRID_POWER_ALT_ENTITY,
+    CONF_PV_POWER_ALT_ENTITY,
 )
 
 
@@ -1424,6 +1432,27 @@ def _learned_override_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
                     "suggested_value": current(CONF_EV_KWH_DAY_OVERRIDE, None)
                 },
             ): _EV_DEMAND_SELECTOR,
+            vol.Optional(
+                CONF_GRID_POWER_ALT_ENTITY,
+                description={
+                    "suggested_value": current(CONF_GRID_POWER_ALT_ENTITY, None)
+                },
+            ): _POWER_SELECTOR,
+            vol.Optional(
+                CONF_GRID_SOURCE_OVERRIDE,
+                default=current(CONF_GRID_SOURCE_OVERRIDE, None)
+                or SOURCE_OVERRIDE_AUTO,
+            ): _choice_selector(list(SOURCE_OVERRIDES)),
+            vol.Optional(
+                CONF_PV_POWER_ALT_ENTITY,
+                description={
+                    "suggested_value": current(CONF_PV_POWER_ALT_ENTITY, None)
+                },
+            ): _POWER_SELECTOR,
+            vol.Optional(
+                CONF_PV_SOURCE_OVERRIDE,
+                default=current(CONF_PV_SOURCE_OVERRIDE, None) or SOURCE_OVERRIDE_AUTO,
+            ): _choice_selector(list(SOURCE_OVERRIDES)),
         }
     )
 
