@@ -19,6 +19,28 @@ CONF_EV_MANUAL_KWH: Final = "ev_manual_kwh"
 CONF_EV_MANUAL_KM: Final = "ev_manual_km"
 CONF_EV_KWH_PER_100KM: Final = "ev_kwh_per_100km"
 CONF_EV_DEPARTURE_WEEKDAYS: Final = "ev_departure_weekdays"
+# Stored form of the weekday departures: one optional "HH:MM:SS" string per weekday
+# (Monday first). Resolution order for a day: weekday time, else the legacy
+# ``ev_departure_time`` (default departure), else no departure. Nothing is migrated:
+# stored entries without these keys keep working through the legacy key.
+CONF_EV_DEPARTURE_MON: Final = "ev_departure_mon"
+CONF_EV_DEPARTURE_TUE: Final = "ev_departure_tue"
+CONF_EV_DEPARTURE_WED: Final = "ev_departure_wed"
+CONF_EV_DEPARTURE_THU: Final = "ev_departure_thu"
+CONF_EV_DEPARTURE_FRI: Final = "ev_departure_fri"
+CONF_EV_DEPARTURE_SAT: Final = "ev_departure_sat"
+CONF_EV_DEPARTURE_SUN: Final = "ev_departure_sun"
+EV_DEPARTURE_DAY_KEYS: Final = (
+    CONF_EV_DEPARTURE_MON,
+    CONF_EV_DEPARTURE_TUE,
+    CONF_EV_DEPARTURE_WED,
+    CONF_EV_DEPARTURE_THU,
+    CONF_EV_DEPARTURE_FRI,
+    CONF_EV_DEPARTURE_SAT,
+    CONF_EV_DEPARTURE_SUN,
+)
+# Optional grid import limit in kW (consumed by later EV planning issues).
+CONF_EV_GRID_IMPORT_LIMIT_KW: Final = "ev_grid_import_limit_kw"
 # Entities of the car and the charger (all optional, no brand-specific code).
 # The cable-connected entity is ``ev_charger_entity`` and the charge-power sensor
 # is ``ev_power_entity``; both live in the integration ``const.py``.

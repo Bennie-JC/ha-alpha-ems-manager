@@ -246,14 +246,30 @@ from .const import (
     STEERING_OPTIONS,
 )
 from .ems.ev.const import (
+    CONF_EV_BATTERY_KWH,
+    CONF_EV_CHARGE_EFFICIENCY,
+    CONF_EV_CHARGE_LIMIT,
     CONF_EV_CHARGE_SWITCH_ENTITY,
     CONF_EV_CURRENT_NUMBER_ENTITY,
     CONF_EV_ENERGY_ADDED_ENTITY,
+    CONF_EV_GRID_IMPORT_LIMIT_KW,
+    CONF_EV_KWH_PER_100KM,
     CONF_EV_LABEL,
+    CONF_EV_MANUAL_KM,
+    CONF_EV_MANUAL_KWH,
+    CONF_EV_MIN_SOC,
     CONF_EV_MODE_SELECT_ENTITY,
+    CONF_EV_PHASES,
     CONF_EV_POWER_NUMBER_ENTITY,
     CONF_EV_SOC_ENTITY,
     CONF_EV_STATE_ENTITY,
+    CONF_EV_TARGET_SOC,
+    DEFAULT_EV_CHARGE_EFFICIENCY,
+    DEFAULT_EV_CHARGE_LIMIT,
+    DEFAULT_EV_MIN_SOC,
+    DEFAULT_EV_PHASES,
+    DEFAULT_EV_TARGET_SOC,
+    EV_DEPARTURE_DAY_KEYS,
 )
 from .ems.ev.detect import suggest_ev_entities
 from .ems.outage.const import (
@@ -720,6 +736,104 @@ def _ev_entity_field(
             description={"suggested_value": current(key, None) or suggestions.get(key)},
         ),
         selector.EntitySelector(selector.EntitySelectorConfig(domain=list(domains))),
+    )
+
+
+_EV_SOC_KEYS = (CONF_EV_MIN_SOC, CONF_EV_TARGET_SOC, CONF_EV_CHARGE_LIMIT)
+_EV_VEHICLE_KEYS = (
+    CONF_EV_BATTERY_KWH,
+    *_EV_SOC_KEYS,
+    CONF_EV_CHARGE_EFFICIENCY,
+    CONF_EV_PHASES,
+    *EV_DEPARTURE_DAY_KEYS,
+    CONF_EV_MANUAL_KWH,
+    CONF_EV_MANUAL_KM,
+    CONF_EV_KWH_PER_100KM,
+    CONF_EV_GRID_IMPORT_LIMIT_KW,
+)
+_EV_PERCENT_KEYS = (*_EV_SOC_KEYS, CONF_EV_CHARGE_EFFICIENCY)
+
+
+def _ev_vehicle_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
+    """Return the EV vehicle schema.
+
+    SoC, charge limit and efficiency are percent in the form and fractions in
+    storage. Optional fields (weekday times, fallback need, import limit) carry
+    only a suggested value, so leaving one empty stores nothing for it.
+    """
+
+    def pct(key: str, default: float) -> float:
+        return round(float(current(key, default)) * 100, 1)
+
+    def optional(key: str, sel: Any) -> tuple[vol.Optional, Any]:
+        return vol.Optional(key, description={"suggested_value": current(key)}), sel
+
+    percent = _number_selector(minimum=0.0, maximum=100.0, step=1, unit="%")
+    return vol.Schema(
+        {
+            vol.Required(
+                CONF_EV_BATTERY_KWH, default=current(CONF_EV_BATTERY_KWH, 60.0)
+            ): _number_selector(
+                minimum=1.0, maximum=MAX_EV_REQUIRED_ENERGY_KWH, step=0.5, unit="kWh"
+            ),
+            vol.Required(
+                CONF_EV_MIN_SOC, default=pct(CONF_EV_MIN_SOC, DEFAULT_EV_MIN_SOC)
+            ): percent,
+            vol.Required(
+                CONF_EV_TARGET_SOC,
+                default=pct(CONF_EV_TARGET_SOC, DEFAULT_EV_TARGET_SOC),
+            ): percent,
+            vol.Required(
+                CONF_EV_CHARGE_LIMIT,
+                default=pct(CONF_EV_CHARGE_LIMIT, DEFAULT_EV_CHARGE_LIMIT),
+            ): percent,
+            vol.Required(
+                CONF_EV_CHARGE_EFFICIENCY,
+                default=pct(CONF_EV_CHARGE_EFFICIENCY, DEFAULT_EV_CHARGE_EFFICIENCY),
+            ): _number_selector(minimum=50.0, maximum=100.0, step=1, unit="%"),
+            vol.Required(
+                CONF_EV_PHASES, default=str(current(CONF_EV_PHASES, DEFAULT_EV_PHASES))
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=["1", "3"], mode=selector.SelectSelectorMode.DROPDOWN
+                )
+            ),
+            **dict(
+                [
+                    optional(key, selector.TimeSelector())
+                    for key in EV_DEPARTURE_DAY_KEYS
+                ]
+                + [
+                    optional(
+                        CONF_EV_MANUAL_KWH,
+                        _number_selector(
+                            minimum=0.0,
+                            maximum=MAX_EV_REQUIRED_ENERGY_KWH,
+                            step=0.5,
+                            unit="kWh",
+                        ),
+                    ),
+                    optional(
+                        CONF_EV_MANUAL_KM,
+                        _number_selector(
+                            minimum=0.0, maximum=2000.0, step=1, unit="km"
+                        ),
+                    ),
+                    optional(
+                        CONF_EV_KWH_PER_100KM,
+                        _number_selector(
+                            minimum=5.0, maximum=60.0, step=0.5, unit="kWh/100 km"
+                        ),
+                    ),
+                    optional(
+                        CONF_EV_GRID_IMPORT_LIMIT_KW,
+                        _number_selector(
+                            minimum=0.0, maximum=100.0, step=0.1, unit="kW"
+                        ),
+                    ),
+                ]
+            ),
+        }
     )
 
 
@@ -1848,6 +1962,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 "control",
                 "economics",
                 "ev",
+                "ev_vehicle",
                 "energy",
                 "emergency",
                 "outage",
@@ -2202,6 +2317,55 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             data_schema=self.add_suggested_values_to_schema(
                 _ev_schema(current, suggest_ev_entities(self.hass.states.async_all())),
                 user_input,
+            ),
+            errors=errors,
+        )
+
+    async def async_step_ev_vehicle(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show and validate the EV vehicle and charging parameters.
+
+        No migration: stored data is never rewritten. The weekday times start
+        empty; an empty weekday falls back to the legacy default departure time
+        of the ``ev`` page. Fields left empty are removed from the options, so a
+        cleared weekday time really clears.
+        """
+        entry = self.config_entry
+
+        def current(key: str, default: Any = None) -> Any:
+            return entry.options.get(key, entry.data.get(key, default))
+
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            fields = {k: v for k, v in user_input.items() if v not in (None, "")}
+            if not (
+                fields[CONF_EV_MIN_SOC]
+                <= fields[CONF_EV_TARGET_SOC]
+                <= fields[CONF_EV_CHARGE_LIMIT]
+            ):
+                if fields[CONF_EV_MIN_SOC] > fields[CONF_EV_TARGET_SOC]:
+                    errors[CONF_EV_MIN_SOC] = "ev_min_soc_above_target"
+                else:
+                    errors[CONF_EV_TARGET_SOC] = "ev_target_soc_above_limit"
+            if fields.get(CONF_EV_MANUAL_KM) and CONF_EV_KWH_PER_100KM not in fields:
+                errors[CONF_EV_KWH_PER_100KM] = "ev_consumption_required"
+            if not errors:
+                stored = {
+                    k: v for k, v in entry.options.items() if k not in _EV_VEHICLE_KEYS
+                }
+                for key, value in fields.items():
+                    if key in _EV_PERCENT_KEYS:
+                        value = value / 100
+                    elif key == CONF_EV_PHASES:
+                        value = int(value)
+                    stored[key] = value
+                return self.async_create_entry(title="", data=stored)
+
+        return self.async_show_form(
+            step_id="ev_vehicle",
+            data_schema=self.add_suggested_values_to_schema(
+                _ev_vehicle_schema(current), user_input
             ),
             errors=errors,
         )

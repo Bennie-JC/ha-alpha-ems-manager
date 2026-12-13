@@ -68,6 +68,7 @@ EXPECTED_OPTIONS_MENU = (
     "control",
     "economics",
     "ev",
+    "ev_vehicle",
     "energy",
     "emergency",
     "outage",
@@ -206,6 +207,25 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "boiler_control_enabled",
         "boiler_device",
     ],
+    "ev_vehicle": [
+        "ev_battery_kwh",
+        "ev_min_soc",
+        "ev_target_soc",
+        "ev_charge_limit",
+        "ev_charge_efficiency",
+        "ev_phases",
+        "ev_departure_mon",
+        "ev_departure_tue",
+        "ev_departure_wed",
+        "ev_departure_thu",
+        "ev_departure_fri",
+        "ev_departure_sat",
+        "ev_departure_sun",
+        "ev_manual_kwh",
+        "ev_manual_km",
+        "ev_kwh_per_100km",
+        "ev_grid_import_limit_kw",
+    ],
     "economics": [
         "minimum_trade_gain_eur",
         # beta.18: an additional per-kWh requirement on marginal grid-caused
@@ -281,6 +301,10 @@ OPTIONS_ERRORS = (
     "invalid_outage_selection",
     "invalid_outage_policy",
     "invalid_outage_assumption",
+    "ev_min_soc_above_target",
+    "ev_target_soc_above_limit",
+    "ev_consumption_required",
+    "ev_power_min_above_max",
 )
 
 ABORTS = ("solcast_not_configured",)
