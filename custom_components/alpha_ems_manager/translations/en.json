@@ -1173,6 +1173,10 @@
       "title": "Sensor {sensor} has been removed",
       "description": "The sensor {sensor} no longer exists. Its history is kept, but it reports nothing new. Update any automation, card or template that uses it and use {replacement} instead."
     },
+    "all_prices_unavailable": {
+      "title": "All price sources are unavailable",
+      "description": "Alpha EMS cannot get today's electricity prices from any price source, and no stored prices cover the planning period. Automatic control stays off until prices are back, so the battery is not steered on old prices. Check your internet connection and the price sources in the integration options. This notice clears by itself once prices are available again."
+    },
     "weather_degraded": {
       "title": "Weather forecast degraded",
       "description": "The weather forecast is not coming from a live source. Alpha EMS tries five steps in order: 1 the primary weather entity, 2 the second weather entity, 3 the stored forecast (future part only, at most 12 h old), 4 a seasonal profile per month and hour, 5 the current temperature repeated. A source is skipped when its forecast is stale: older than 3 h (hourly) or 12 h (daily). Plans stay valid but temperature-dependent estimates are less precise. This notice clears after 3 planning rounds on a live source."
