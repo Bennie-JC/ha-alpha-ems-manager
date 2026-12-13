@@ -1969,6 +1969,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Learned EMS-NG state and its store; both are assigned at setup.
         self.ems_store: EmsLearnedStore | None = None
         self.ev_write_store: EvWriteStore | None = None
+        #: Owner approval of the outage simulation, loaded at setup.
+        self.outage_approval: dict[str, Any] = {"simulation_approved": False}
         self.boiler_write_store: BoilerWriteStore | None = None
         self.airco_write_store: AircoWriteStore | None = None
         self.ems_learned: LearnedState = LearnedState()

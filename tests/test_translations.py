@@ -94,7 +94,13 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "emergency_target_storm",
         "emergency_target_announced",
     ],
-    "outage": ["outage_areas", "outage_devices", "outage_entities"],
+    "outage": [
+        "outage_areas",
+        "outage_devices",
+        "outage_entities",
+        "outage_automatic_control",
+        "outage_private_simulation_approved",
+    ],
     "outage_priorities": [
         "outage_target",
         "outage_target_priority",
@@ -298,6 +304,7 @@ OPTIONS_ERRORS = (
     "invalid_price_source_order",
     "invalid_postcode",
     "invalid_emergency_targets",
+    "auto_control_gate_closed",
     "invalid_outage_selection",
     "invalid_outage_policy",
     "invalid_outage_assumption",

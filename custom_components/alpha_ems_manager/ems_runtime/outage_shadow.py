@@ -23,6 +23,7 @@ from typing import Any
 from ..ems.outage.budget import Budget, compute_budget
 from ..ems.outage.const import (
     CONF_OUTAGE_AREAS,
+    CONF_OUTAGE_AUTOMATIC_CONTROL,
     CONF_OUTAGE_BALANCE_PROFILE,
     CONF_OUTAGE_CONFIRM_SECONDS,
     CONF_OUTAGE_DEVICES,
@@ -48,6 +49,7 @@ from ..ems.outage.policy_schema import OutagePolicy
 from ..ems.outage.report import ShadowSummary
 from ..ems.outage.resolver import resolve_devices
 from ..ems.outage.state import OutageState, OutageStateMachine
+from ..ems.outage.validation_gate import effective_auto_control
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -73,6 +75,8 @@ class ShadowDecision:
     budget: Budget | None
     plan: Plan | None
     applied: bool = False
+    #: Effective automatic control after the validation gate.
+    auto_control: bool = False
 
 
 @dataclass
@@ -85,6 +89,12 @@ class OutageShadow:
     started_at: datetime | None = None
     decision: ShadowDecision | None = None
     summary: ShadowSummary = field(default_factory=ShadowSummary)
+
+
+def shadow_export_present(shadow: Any) -> bool:
+    """True when the shadow run has observed at least one cycle to export."""
+    summary = getattr(shadow, "summary", None)
+    return int(getattr(summary, "cycles", 0) or 0) > 0
 
 
 def _options(coord: Any) -> Mapping[str, Any]:
@@ -115,6 +125,14 @@ def evaluate(coord: Any, now: datetime, shadow: OutageShadow) -> ShadowDecision:
     """Compute one shadow decision from the coordinator's current data."""
     options = _options(coord)
     cfg = {**DEFAULTS, **options}
+    # A stored True with a closed validation gate counts as off.
+    approval = getattr(coord, "outage_approval", None)
+    cfg[CONF_OUTAGE_AUTOMATIC_CONTROL] = effective_auto_control(
+        cfg[CONF_OUTAGE_AUTOMATIC_CONTROL],
+        shadow_export_present=shadow_export_present(shadow),
+        simulation_approved=isinstance(approval, Mapping)
+        and approval.get("simulation_approved") is True,
+    )
     states = getattr(getattr(coord, "hass", None), "states", None)
     entity_map = options.get(OPT_ENTITY_MAP) or {}
     stored: dict[str, Any] = {}
@@ -198,6 +216,7 @@ def evaluate(coord: Any, now: datetime, shadow: OutageShadow) -> ShadowDecision:
         mode_reason=mode_reason,
         budget=budget,
         plan=plan,
+        auto_control=bool(cfg[CONF_OUTAGE_AUTOMATIC_CONTROL]),
     )
 
 
