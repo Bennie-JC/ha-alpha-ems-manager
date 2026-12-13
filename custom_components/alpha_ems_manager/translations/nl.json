@@ -129,6 +129,34 @@
           "battery_capacity_kwh": "Batterijcapaciteit (kWh)",
           "ev_present": "Elektrische auto aanwezig"
         }
+      },
+      "supplier": {
+        "title": "Energieleverancier",
+        "description": "Kies je leverancier en contract, of laat leeg om over te slaan. De prijscomponenten van het contract bevestig je later in de opties.",
+        "data": {
+          "supplier_choice": "Leverancier en contract"
+        },
+        "data_description": {
+          "supplier_choice": "Optioneel. Wordt opgeslagen als dezelfde leverancier en hetzelfde contract als op de economiepagina van de opties."
+        }
+      },
+      "preferences": {
+        "title": "Voorkeuren",
+        "description": "Stel je voorkeuren in. Er wordt alleen gevraagd naar apparatuur die in je installatie is gevonden.",
+        "data": {
+          "savings_vs_comfort": "Besparen of comfort",
+          "boiler_t_min_c": "Minimale boilertemperatuur (°C)",
+          "boiler_t_max_c": "Maximale boilertemperatuur (°C)",
+          "ev_departure_time": "Vertrektijd van de auto",
+          "ev_required_energy_kwh": "Te laden energie voor de auto (kWh)"
+        },
+        "data_description": {
+          "savings_vs_comfort": "0 tot 100. Vanaf 50 stuurt de optimalisatie de batterij voor besparing; eronder houdt de omvormer zijn eigen sturing.",
+          "boiler_t_min_c": "Laagste acceptabele watertemperatuur.",
+          "boiler_t_max_c": "Hoogste watertemperatuur waarop de boiler mag worden verwarmd.",
+          "ev_departure_time": "Wanneer de auto klaar moet zijn.",
+          "ev_required_energy_kwh": "Hoeveel energie de auto bij vertrek geladen moet hebben."
+        }
       }
     },
     "error": {
@@ -141,7 +169,9 @@
       "ev_entity_same_as_house_load": "De sensor voor flexibele belasting moet een andere entiteit zijn dan de sensor voor huisbelasting. De basisbelasting is de gemeten belasting min de flexibele belasting, dus dezelfde entiteit twee keer kiezen zou die voor elk interval nul maken.",
       "min_soc_not_below_max": "De minimale laadtoestand moet nog bruikbare energie overlaten en dus onder 100 % liggen.",
       "out_of_range": "Buiten bereik: voer een waarde binnen de toegestane limieten in.",
-      "invalid_sign": "Kies een van de genoemde tekenconventies."
+      "invalid_sign": "Kies een van de genoemde tekenconventies.",
+      "boiler_t_min_above_t_max": "De minimale boilertemperatuur mag niet hoger zijn dan de maximale.",
+      "supplier_unknown": "Er is vandaag geen meegeleverd tariefprofiel voor deze leverancier en dit contract."
     },
     "abort": {
       "solcast_not_configured": "Je hebt de PV-voorspelling ingeschakeld, maar Solcast PV Forecast is niet ingesteld. Voeg die integratie eerst toe, of ga terug en zet de PV-voorspelling uit."
