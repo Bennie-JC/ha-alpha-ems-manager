@@ -420,6 +420,24 @@ Dit is één van de twee toestemmingen. De andere is de entiteit **Control Mode*
 
 ⚠️ **Let op:** zet dit pas aan nadat je in *Shadow* hebt gezien wat Alpha EMS zou doen.
 
+### Alpha EMS-dashboard aanmaken en bijwerken
+
+**Wat is dit?** Alpha EMS maakt een dashboard met de naam *Alpha EMS* (`/alpha-ems`)
+en werkt het bij na een upgrade (`auto_dashboard`).
+
+**Standaard: aan.**
+
+| | |
+|---|---|
+| **UIT** | Alpha EMS maakt het dashboard niet aan en werkt het niet bij. Een bestaand dashboard blijft precies zoals het is. |
+| **AAN** | Het dashboard wordt bij de eerste start aangemaakt en na een upgrade opnieuw opgebouwd, **alleen zolang je het niet hebt aangepast**. |
+
+Heb je het dashboard aangepast, dan laat Alpha EMS jouw versie staan en toont het de
+reparatiemelding *Alpha EMS-dashboard is aangepast*. Voor het nieuwe dashboard
+verwijder je het onder *Instellingen → Dashboards* en laad je de integratie opnieuw.
+Andere dashboards worden nooit aangeraakt, en het dashboard blijft staan als je de
+integratie uitlaadt of verwijdert.
+
 ### Weerentiteiten (optioneel)
 
 **Wat is dit?** Twee optionele `weather`-entiteiten (`weather_entity` en

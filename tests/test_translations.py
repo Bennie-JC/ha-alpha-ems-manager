@@ -139,6 +139,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "battery_max_charge_kw",
         "battery_max_discharge_kw",
         "battery_round_trip_efficiency_percent",
+        "battery_efficiency_override",
     ],
     # Phase 4. Two fields, both with defaults. The execution-enable key is
     # deliberately absent: while the release barrier makes it unable to change
@@ -158,6 +159,8 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "control_execution_enabled",
         # Dry run: the send site logs the command list instead of writing.
         "dry_run",
+        # Managed dashboard install and update (default on).
+        "auto_dashboard",
         # AlphaESS extended dispatch allowlist (default empty = mode 2 only).
         "alphaess_extended_allowlist",
         # Who steers (planner choice), separate from the control mode.

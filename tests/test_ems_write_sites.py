@@ -38,6 +38,7 @@ STORE_MODULES = {
     "store.py",
     "ems_quarter_store.py",
     "ems_runtime_store.py",
+    "dashboard_sync.py",
     "storage_migration.py",
 }
 BLOCK_RE = re.compile(r"<!-- write-sites\n(.*?)-->", re.S)
