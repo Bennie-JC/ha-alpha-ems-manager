@@ -19,6 +19,7 @@ class DeviceSnap:
     manufacturer: str | None = None
     model: str | None = None
     config_entry_ids: tuple[str, ...] = ()
+    via_device_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,9 @@ class EntitySnap:
     device_class: str | None = None
     unit: str | None = None
     original_name: str | None = None
+    state_class: str | None = None
+    entity_category: str | None = None
+    translation_key: str | None = None
     disabled: bool = False
 
 
