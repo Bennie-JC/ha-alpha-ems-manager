@@ -422,6 +422,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
         clear_owner_issues(hass, entry.entry_id)
         clear_health_issues(hass, entry.entry_id)
         clear_deprecation_issues(hass, entry.entry_id)
+        from .ems_runtime.registry_notice import clear_price_supplier_issue
+
+        clear_price_supplier_issue(hass, entry.entry_id)
         # Flush before the entry goes away so a reload resumes from the last
         # finalised interval rather than from the last debounced write.
         await coordinator.async_shutdown_store()
