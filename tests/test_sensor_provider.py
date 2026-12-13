@@ -88,7 +88,9 @@ def test_missing_sources_give_none_not_exception():
     assert household_load_from_record(make_day([], [])) == HouseholdLoad()
     assert household_load_today(SimpleNamespace()) == HouseholdLoad()
     broken = SimpleNamespace(
-        store=SimpleNamespace(days=None), lp_plan_view=lambda: 1 / 0
+        store=SimpleNamespace(days=None),
+        lp_plan_view=lambda: 1 / 0,
+        display_plan_view=lambda: 1 / 0,
     )
     assert household_load_today(broken) == HouseholdLoad()
 
@@ -98,7 +100,9 @@ def test_today_uses_record_and_lp_remainder():
     day = SimpleNamespace(total_kwh=7.5, components_kwh={"ev": 2.0})
     view = SimpleNamespace(expectation=SimpleNamespace(today=day))
     coordinator = SimpleNamespace(
-        store=SimpleNamespace(days={DAY: record}), lp_plan_view=lambda: view
+        store=SimpleNamespace(days={DAY: record}),
+        lp_plan_view=lambda: view,
+        display_plan_view=lambda: view,
     )
     with patch(
         "custom_components.alpha_ems_manager.sensor_provider.dt_util.now"

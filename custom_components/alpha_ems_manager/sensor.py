@@ -681,7 +681,7 @@ def _today_value(coordinator: AlphaEmsCoordinator) -> float | None:
 
 def _expectation_day(coordinator: AlphaEmsCoordinator, day_offset: int) -> Any:
     """Return the central expectation of today (0) or tomorrow (1), else None."""
-    view = coordinator.lp_plan_view()
+    view = coordinator.display_plan_view()
     expectation = None if view is None else view.expectation
     if expectation is None:
         return None

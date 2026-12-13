@@ -86,6 +86,7 @@ def fake_coordinator(
     coord.execution_targets = tuple(targets)
     coord.data = {}
     coord.lp_plan_view.side_effect = lambda: view if source == "lp" else None
+    coord.display_plan_view.side_effect = coord.lp_plan_view.side_effect
     coord.plan_projection.return_value = {}
     return coord
 
@@ -353,6 +354,7 @@ def _roi_coord(steering: str, sealed, *, view=None, dp_total: float = 99.0):
         net_return=SimpleNamespace(sealed_days=lambda: tuple(sealed))
     )
     coord.lp_plan_view = lambda: view
+    coord.display_plan_view = coord.lp_plan_view
     coord._accounting_start = lambda today: None
     coord.lifetime_benefit = lambda today, since=None: {
         "cumulative_realised_benefit_eur": dp_total,
@@ -1046,6 +1048,7 @@ def test_today_state_does_not_drop_between_cycles(local_clock):
         ),
     )
     coord.lp_plan_view.side_effect = lambda: later
+    coord.display_plan_view.side_effect = lambda: later
     coord.today_forecast.actual_so_far_kwh = 9.5
     assert sensor_module._today_value(coord) == first
     # Without a forecast the measured part is zero, never an error.
@@ -1161,6 +1164,7 @@ def test_economic_value_sensor_state_follows_the_payload():
             "unavailable_reason": "no_finalised_days",
         },
         lp_plan_view=lambda: make_view(),
+        display_plan_view=lambda: make_view(),
         insight=None,
     )
     assert sensor_module._economic_value_value(coord) is None
