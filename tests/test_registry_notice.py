@@ -21,6 +21,7 @@ from custom_components.alpha_ems_manager.ems_runtime.registry_notice import (
     ProfileTerms,
     profile_terms_excl_vat,
     resolve_supplier,
+    resolve_timeline,
     sync_registry_issue,
 )
 
@@ -285,6 +286,20 @@ def test_a_bare_coordinator_is_a_noop(spies):
 def test_malformed_terms_fall_back_to_the_plain_path(at):
     at(date(2027, 2, 1), _registry())
     assert resolve_supplier(_cfg(user_terms={"overrides": "x"})) is None
+
+
+def test_resolve_timeline_follows_config_and_degrades_to_empty(at):
+    from datetime import UTC, datetime
+    from zoneinfo import ZoneInfo
+
+    tz = ZoneInfo("Europe/Amsterdam")
+    start = datetime(2027, 7, 1, 10, 0, tzinfo=UTC)
+    at(date(2027, 7, 1), _registry())
+    assert resolve_timeline(_cfg(), tz).at(start).profile is not None
+    bad = resolve_timeline(_cfg(user_terms={"overrides": "x"}), tz)
+    assert bad.at(start).profile is None
+    none = resolve_timeline(_cfg(supplier_id="", contract_id=""), tz)
+    assert none.at(start).profile is None
 
 
 async def test_bundled_registry_is_never_read_inside_the_event_loop(monkeypatch):
