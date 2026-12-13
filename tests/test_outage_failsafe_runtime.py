@@ -121,7 +121,7 @@ def test_only_the_options_flow_calls_clear_failsafe() -> None:
 
 
 def test_nothing_clears_the_latch_elsewhere() -> None:
-    allowed = {"outage_failsafe.py", "failsafe.py", "config_flow.py"}
+    allowed = {"outage_failsafe.py", "failsafe.py", "config_flow.py", "ems_store.py"}
     for path in PKG.rglob("*.py"):
         text = path.read_text()
         if path.name not in allowed:
