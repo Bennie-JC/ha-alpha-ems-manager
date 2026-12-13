@@ -115,7 +115,9 @@ def set_language_and_wait(
 
 
 def _check_text(scenario: str, states: list, language: str, text: str) -> list[str]:
-    return expect.missing(scenario, language, text, states)
+    return expect.missing(scenario, language, text, states) + expect.value_problems(
+        scenario, states
+    )
 
 
 def run(args: argparse.Namespace) -> int:

@@ -10,11 +10,24 @@ import importlib.util
 import re
 
 from scripts.dashboard_e2e import seed
+from tests.fixtures import beta58_seed as fixture
 
 SCENARIOS = ("blocked", "confirmed")
 BLOCKED_STATE = "blocked_unconfirmed_tariffs"
 #: The decision card renders the benefit as ``12.34 EUR`` (generator template).
 BENEFIT_PATTERN = r"-?\d+\.\d{2}\s*EUR"
+
+#: Entity ids of the checked sensors (entry title ``Test EMS`` + translated name).
+PRICE_ENTITIES = ("sensor.test_ems_import_price", "sensor.test_ems_export_price")
+SOC_ENTITY = "sensor.test_ems_battery_soc"
+UNREADABLE_STATES = ("unknown", "unavailable")
+#: The sensors show all-in prices (tax, VAT and fees on top of the seeded market
+#: price), so the range is the seeded market range widened by this margin.
+PRICE_MARGIN_EUR_KWH = 0.30
+#: Benefit in ``confirmed`` must exceed this (a rounding tolerance) and stay
+#: below ``BENEFIT_MAX_EUR`` (a sanity bound for one planning horizon).
+BENEFIT_TOLERANCE_EUR = 0.005
+BENEFIT_MAX_EUR = 100.0
 
 _TITLES_FILE = seed.INTEGRATION_SOURCE / "dashboard" / "titles.py"
 
@@ -40,6 +53,60 @@ def state_problems(scenario: str, states: list[dict]) -> list[str]:
     if scenario != "blocked" and held:
         return [f"unexpected state: {BLOCKED_STATE}"]
     return []
+
+
+def seeded_price_range() -> tuple[float, float]:
+    """Lowest and highest sensor price allowed, derived from the seeded shape."""
+    market = [seed.synthetic_price(q / 4) for q in range(96)]
+    return min(market) - PRICE_MARGIN_EUR_KWH, max(market) + PRICE_MARGIN_EUR_KWH
+
+
+def _number(value: object) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def value_problems(scenario: str, states: list[dict]) -> list[str]:
+    """Check sensor VALUES: readable, prices in the seeded range, SoC, benefit."""
+    if scenario not in SCENARIOS:
+        raise ValueError(f"unknown scenario {scenario!r}")
+    by_id = {item.get("entity_id"): item for item in states}
+    low, high = seeded_price_range()
+    reserve = float(fixture.BETA58_OPTIONS_FIXTURE["battery_min_soc_percent"])
+    problems: list[str] = []
+    for entity_id in (*PRICE_ENTITIES, SOC_ENTITY):
+        item = by_id.get(entity_id)
+        if item is None:
+            problems.append(f"missing sensor: {entity_id}")
+            continue
+        raw = item.get("state")
+        if raw in UNREADABLE_STATES:
+            problems.append(f"unreadable sensor: {entity_id} is {raw}")
+            continue
+        number = _number(raw)
+        if number is None:
+            problems.append(f"not numeric: {entity_id} is {raw!r}")
+        elif entity_id == SOC_ENTITY:
+            if number < reserve:
+                problems.append(f"soc below reserve: {number} < {reserve}")
+        elif not low <= number <= high:
+            problems.append(
+                f"price out of range: {entity_id} {number} not in {low:.3f}..{high:.3f}"
+            )
+    if scenario == "confirmed":
+        entity = explanation_entity(states)
+        if entity is not None and entity.get("state") in UNREADABLE_STATES:
+            problems.append(f"unreadable sensor: {entity['entity_id']}")
+        benefit = benefit_eur(states)
+        if benefit is None:
+            problems.append("benefit_eur is not a number")
+        elif not BENEFIT_TOLERANCE_EUR < benefit < BENEFIT_MAX_EUR:
+            problems.append(f"benefit_eur out of range: {benefit}")
+    return problems
 
 
 def view_title(key: str, language: str) -> str:
