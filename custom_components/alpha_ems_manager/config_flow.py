@@ -324,6 +324,9 @@ from .validation import (
     validate_power_entity,
 )
 
+#: Welcome-step toggle that opens the classic manual setup.
+CONF_CLASSIC_SETUP = "classic_setup"
+
 # Filtered by domain only, deliberately *not* by ``device_class``.
 #
 # Validation accepts an entity on its ``unit_of_measurement`` (see validation.py),
@@ -356,9 +359,6 @@ _BATTERY_SELECTOR = selector.EntitySelector(
 #: an implausible value being typed; ``build_limits`` stops one that arrives any
 #: other way -- a hand-edited entry, or a key carried over from a future release.
 #: A single guard at either layer alone would be a guard with a hole in it.
-CONF_CLASSIC_SETUP = "classic_setup"
-
-
 def _number_selector(
     *,
     minimum: float,
