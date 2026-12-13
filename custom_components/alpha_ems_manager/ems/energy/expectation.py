@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone, tzinfo
+from datetime import UTC, date, datetime, timedelta, tzinfo
 
 from ..optimizer.result import PlanResult
 from .load_flow import LoadFlow, assert_sums, separate
@@ -157,7 +157,7 @@ def build_expectation(
             minute=now.minute - now.minute % 15, second=0, microsecond=0
         )
     # Step in UTC: aware-datetime arithmetic is wall-clock and skips DST jumps.
-    start_utc = start.astimezone(timezone.utc)
+    start_utc = start.astimezone(UTC)
     by_day: dict[date, list[int]] = {}
     for i in range(n):
         local = (start_utc + i * QUARTER).astimezone(tz)
