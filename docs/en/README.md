@@ -15,6 +15,7 @@ Back to the [project page](../../README.md) (Dutch).
 | [How Alpha EMS works](how-it-works.md) | Buying, solar, the battery and selling |
 | [Sensors and entities](entities.md) | What every entity means |
 | [Dashboard example](dashboard.md) | Copy-paste Lovelace cards for the insight sensors |
+| [EV charging](ev-charging.md) | Planning the car with the battery, charge now, outages and safety |
 | [Emergency backup reserve](emergency-reserve.md) | Holding back battery energy for grid outages |
 | [Emergency power and safety validation](emergency-power.md) | Outage modes, the validation gate and the safety-validation guide |
 | [Economics](economics.md) | Energy value, load shifting and payback |

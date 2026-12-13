@@ -30,7 +30,7 @@ config_flow.py::AlphaEmsOptionsFlow.async_step_outage::async_save storage saves 
 config_flow.py::AlphaEmsOptionsFlow.async_step_outage_priorities::async_save storage saves the user's outage priorities in our own outage store; no actuator effect
 __init__.py::async_remove_entry::async_remove storage runs only when the user removes the config entry; deletes our own stores
 alphaess_adapter.py::async_execute::async_call service the only inverter write; capability check, executable-set check and dispatch value check refuse first; its coordinator callers (`_async_send_locked` and the refresh path `_async_dispatch`) skip it entirely while the option dry_run (default off) is on
-easee_write.py::async_write_ev_limit::async_call service legacy brand EV charger write (deprecated, used only when no generic charger entity is configured), one literal call, payload carries time_to_live (EV_WRITE_TIME_TO_LIVE_MINUTES); needs release constant EV_CONTROL_EXECUTION_AVAILABLE (shipped false), option ev_control_enabled (default off) and control mode active; refuses while the battery owner is not automatic; writes on change only; yields for 4 h when the limit was changed externally; fails closed when the limit cannot be read
+easee_write.py::async_write_ev_limit::async_call service legacy device-specific EV charger write (deprecated, superseded by the generic adapter below, used only when no generic charger entity is configured), one literal call, payload carries time_to_live (EV_WRITE_TIME_TO_LIVE_MINUTES); needs release constant EV_CONTROL_EXECUTION_AVAILABLE (shipped false), option ev_control_enabled (default off) and control mode active; refuses while the battery owner is not automatic; writes on change only; yields for 4 h when the limit was changed externally; fails closed when the limit cannot be read
 ev_adapter.py::_call_service::async_call service generic EV charger write of the configured switch, number or select entity through a fixed service table (the service domain must match the entity domain, else refused before the call); same gates as the legacy path: release constant EV_CONTROL_EXECUTION_AVAILABLE (shipped false), option ev_control_enabled (default off), control mode active and battery owner automatic; skips on a reported conflict, honours min-on and min-off times, writes on change only, yields for 4 h after an external change, fails closed when the read-back is unavailable, never retried
 boiler_write.py::async_write_boiler_setpoint::async_call service the only boiler write, one literal call to the water heater set-temperature service; needs release constant BOILER_CONTROL_EXECUTION_AVAILABLE (shipped false), option boiler_control_enabled (default off) and control mode active; writes on change only
 airco_write.py::async_write_airco_setpoint::async_call service the only airco write, one literal call to the climate set-temperature service; needs release constant AIRCO_CONTROL_EXECUTION_AVAILABLE (shipped false), option airco_control_enabled (default off) and control mode active; writes on change only; yields to an external change
@@ -114,14 +114,24 @@ only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`,
   last commanded value. Unknown or unreadable means refuse; a refusal keeps the
   mode-2-only behaviour. The gate adds no write site; diagnostics report it as
   `control.extended_dispatch_gate`.
-- The EV charger write path (`easee_write.py`) is off by default and has three
-  gates that must all hold: the release constant `EV_CONTROL_EXECUTION_AVAILABLE`
-  (shipped false), the option `ev_control_enabled` (default false) and control
-  mode `active`. It sends one literal service call, `easee.set_circuit_dynamic_limit`,
-  with the keys `device_id`, `current_p1`, `current_p2`, `current_p3`, only when
-  the limit changed. Options: `ev_charger_device` (device id of the charger, no
-  default, nothing is sent without it) and `ev_max_current_a` (default 16 A, the
-  per-phase ceiling). The owner confirms the service contract before any live use.
+- The EV charger write path is the generic adapter (`ev_adapter.py::_call_service`,
+  the single service call site). It is off by default and has four gates that must
+  all hold: the release constant `EV_CONTROL_EXECUTION_AVAILABLE` (shipped false),
+  the option `ev_control_enabled` (default false), control mode `active` and a
+  battery owner that is `automatic`. It actuates the configured switch, number or
+  select entity through a fixed service table (`switch` turn on/off, `number` set
+  value, `select` select option); the service domain must equal the entity domain,
+  else the action is refused before any call. It skips on a reported conflict,
+  honours min-on and min-off times, writes on change only, yields for 4 h after an
+  external change, fails closed when the read-back is unavailable and never retries.
+  Options: the charge switch, current number, power number and mode select entities
+  (none by default, nothing is sent without a matching entity) and `ev_max_current_a`
+  (default 16 A, the per-phase ceiling). The older device-specific path
+  (`easee_write.py`) is kept only as a deprecated fallback behind the same gates.
+  EV charging is also blocked unless the outage state is `normal` (an active charge
+  is stopped), and the charge-now switch only raises the plan target: it adds no
+  write site and every write still passes these gates. The owner confirms the
+  service contract before any live use. See `docs/en/ev-charging.md`.
 - The boiler write path (`boiler_write.py`) is off by default and has the same
   three gates: the release constant `BOILER_CONTROL_EXECUTION_AVAILABLE` (shipped
   false), the option `boiler_control_enabled` (default false) and control mode

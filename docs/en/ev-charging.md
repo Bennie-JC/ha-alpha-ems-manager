@@ -1,0 +1,149 @@
+🇳🇱 [Nederlands](../nl/ev-charging.md) | 🇬🇧 **English**
+
+# EV charging
+
+Alpha EMS can plan the charging of one electric car together with the house battery, and
+(only when you allow it) switch the charger. This page explains the setup, how the plan is
+made, how charging interacts with a grid outage, the charge-now switch and the safety
+gates. All entity ids below are examples.
+
+---
+
+## Overview
+
+EV charging is a flexible load: the planner moves it to the cheapest quarter-hours before
+the departure time, uses solar surplus where it can and never lets it starve the reserve
+the battery holds for an outage. Everything is **off by default**. Planning is a separate
+consent from control, and neither implies the other.
+
+---
+
+## Configuration
+
+Open the integration options and go to the EV pages. Nothing is stored until you save a
+page, so existing installations keep working unchanged.
+
+| Setting | Key | Meaning |
+|---|---|---|
+| Plan EV charging | `ev_planning_enabled` | Turns planning on. Off by default. |
+| Cable-connected entity | `ev_charger_entity` | Tells Alpha EMS whether the car is plugged in. |
+| Charge power sensor | `ev_power_entity` | Measured charge power, for example `sensor.charger_power`. |
+| Car SoC sensor | `ev_soc_entity` | State of charge of the car, in percent. |
+| Net battery size | `ev_battery_kwh` | Usable battery capacity in kWh. |
+| Minimum SoC | `ev_min_soc` | The charge you always want at departure (hard minimum, default 20 %). |
+| Target SoC | `ev_target_soc` | The charge you would like at departure (soft target, default 80 %). |
+| Charge limit | `ev_charge_limit` | Highest SoC the plan may charge to (default 100 %). |
+| Departure times | `ev_departure_mon` … `ev_departure_sun` | One optional time per weekday. A day without a time falls back to `ev_departure_time`, and without that there is no departure. |
+| Power limits | `ev_power_min_w`, `ev_power_max_w` | Lowest and highest charge power the charger accepts. |
+| Phases | `ev_phases` | One or three phases (default 1). |
+| Charge efficiency | `ev_charge_efficiency` | Share of grid energy that reaches the battery (default 0.9). |
+| Grid import limit | `ev_grid_import_limit_kw` | Optional ceiling for the whole house; the plan stays below it. |
+
+The charger itself is controlled through up to four entities, all optional: a charge
+switch (`ev_charge_switch_entity`), a current number (`ev_current_number_entity`), a power
+number (`ev_power_number_entity`) and a mode select (`ev_mode_select_entity`). Alpha EMS
+picks the finest control the entities allow: current, then power, then plain on/off.
+Suggestions for these entities are offered in the form; you can always change them.
+
+### Without a SoC sensor
+
+Not every car exposes its charge. Without `ev_soc_entity` you can give the energy you need
+instead: `ev_manual_kwh` (grid-side kWh to add) or `ev_manual_km` together with
+`ev_kwh_per_100km`. The plan then uses that energy as the need. If the SoC sensor exists but
+is stale, implausible or unavailable, the plan reports it (reason `soc_stale`,
+`soc_implausible` or `soc_unavailable`) and falls back to the manual need when there is one.
+
+---
+
+## How the LP decides
+
+The EV is one more load in the same linear programme (LP) that plans the battery. For every
+quarter-hour until departure the LP weighs:
+
+1. **Prices.** The import price of each quarter-hour, and the export price for solar that
+   would otherwise be sold. From 2027 the import and export terms of the tariff differ, and
+   both are part of the cost.
+2. **Solar.** Forecast surplus is the cheapest energy there is, so charging moves to it.
+3. **Losses.** The charge efficiency turns energy at the battery into energy from the grid.
+4. **Reserve first.** The emergency reserve of the house battery has priority over the car.
+5. **Departure.** The minimum SoC must be reached by departure when the power limits and the
+   grid import limit allow it.
+6. **Soft target.** Energy above the minimum, up to the target SoC, is charged only when it
+   is cheaper than the shortfall price. The car is not charged at any price just to reach
+   the target.
+
+If the limits make the minimum impossible, the plan delivers as much as fits and says so in
+the decision reason.
+
+---
+
+## Charge now
+
+`switch.alpha_ems_ev_charge_now` is a manual override. While on, the plan requires the
+target as early as it fits, or as much of it as is deliverable (reason
+`charge_now_partial`). It changes only the plan input: the same write gates apply, and
+charging stays blocked while the outage state is not `normal`. It turns itself off at the
+target SoC or when the cable is removed, and it is off after a restart.
+
+---
+
+## Outage interplay
+
+Outage management has priority over the car. EV charging is allowed only while the outage
+state is `normal`. In every other state (`suspected`, `partial`, `confirmed`, `recovering`,
+`flickering`) a start is blocked, a running charge is stopped (also while the plan is
+suspended), and the plan sees an EV load of zero. An unknown state counts as not allowed.
+When the state returns to `normal` the plan resumes by itself on the next solve. The state
+lags by one cycle, which the confirm window and the write gates absorb. Without outage
+detection nothing changes.
+
+---
+
+## Dashboard sensors
+
+Three sensors show what the plan does (see [Sensors and entities](entities.md)):
+
+- `sensor.alpha_ems_ev_charge_plan`: when the next charge block starts.
+- `sensor.alpha_ems_ev_expected_soc_at_departure`: the SoC the plan reaches at departure.
+- `sensor.alpha_ems_ev_decision_reason`: why the charger is on or off now.
+
+They are unknown while planning is off. Example cards are on the
+[dashboard page](dashboard.md).
+
+---
+
+## Robustness
+
+- **Stale or odd readings.** A reading older than 30 minutes, an impossible value or an
+  unavailable entity is not trusted; the plan reports the reason instead of guessing.
+- **Conflicts.** If the charger charges when no charge was planned, or someone changes it
+  by hand, Alpha EMS does not write over it. After an external change it yields for 4 hours.
+- **Min on and min off.** A charge block is not switched off again within 5 minutes of
+  starting, and not switched on within 2 minutes of stopping, to protect the car and relay.
+- **Writes on change only.** A value is sent only when it differs from the last one sent.
+  A failing call is logged and never retried. When the read-back is unavailable, nothing is
+  written.
+
+---
+
+## Safety: off until you enable it
+
+Planning and the validation of your entities are **read-only**: they read states and write
+nothing. Automatic control stays off until you enable it yourself. A charger command is sent
+only when all of these hold:
+
+1. the release constant for EV control is on (it ships off);
+2. the option **Allow EV charger control** (`ev_control_enabled`) is on (default off);
+3. the control mode is `active`;
+4. the battery owner is `automatic`.
+
+The command goes through one generic adapter that calls the configured switch, number or
+select entity with a fixed service table; the service domain must match the entity domain.
+See [Control and safety](control-and-safety.md) for the modes.
+
+---
+
+## Further reading
+
+[Configuration](configuration.md) · [Control and safety](control-and-safety.md) ·
+[Sensors and entities](entities.md) · [Troubleshooting](troubleshooting.md)
