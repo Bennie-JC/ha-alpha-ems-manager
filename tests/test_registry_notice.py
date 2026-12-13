@@ -562,3 +562,58 @@ def test_unconfirmed_skip_leaves_confirmed_values_numerically_unchanged():
     assert got.unconfirmed == tuple(
         sorted({c.kind for c in mixed.components if not c.confirmed})
     )
+
+
+# --- #1175: price supplier repair issue ----------------------------------------
+
+
+def _price_coord(cfg, store=True):
+    coord = _coord(cfg)
+    coord.price_store = object() if store else None
+    coord.priced_quarters_error = None
+    coord.tariff_rules_missing = False
+    return coord
+
+
+def test_price_supplier_unresolved_issue_raised_and_cleared(at, spies):
+    create, delete = spies
+    at(date(2027, 2, 1), _registry())
+    coord = _price_coord(_cfg(contract_id="no-such-contract"))
+    registry_notice.sync_price_supplier_issue(coord)
+    registry_notice.sync_price_supplier_issue(coord)
+    assert create.call_count == 1
+    assert create.call_args.args[2] == "price_supplier_unresolved_e1"
+    assert create.call_args.kwargs["translation_key"] == "price_supplier_unresolved"
+    coord.config = _cfg()
+    registry_notice.sync_price_supplier_issue(coord)
+    registry_notice.sync_price_supplier_issue(coord)
+    assert delete.call_count == 1
+    assert create.call_count == 1
+
+
+def test_no_supplier_raises_no_price_issue(at, spies):
+    create, delete = spies
+    at(date(2027, 2, 1), _registry())
+    coord = _price_coord(_cfg(supplier_id="", contract_id=""))
+    registry_notice.sync_price_supplier_issue(coord)
+    create.assert_not_called()
+    delete.assert_not_called()
+
+
+def test_beta61_state_supplier_set_empty_date_raises_no_issue(at, spies):
+    create, _ = spies
+    at(date(2027, 2, 1), _registry())
+    coord = _price_coord(_cfg(tariff_rules_from=""))
+    registry_notice.sync_price_supplier_issue(coord)
+    create.assert_not_called()
+
+
+def test_unload_clears_the_price_issue_and_state(at, spies):
+    create, delete = spies
+    at(date(2027, 2, 1), _registry())
+    coord = _price_coord(_cfg(contract_id="no-such-contract"))
+    registry_notice.sync_price_supplier_issue(coord)
+    registry_notice.clear_price_supplier_issue(coord.hass, "e1")
+    assert delete.call_args.args[2] == "price_supplier_unresolved_e1"
+    registry_notice.sync_price_supplier_issue(coord)
+    assert create.call_count == 2

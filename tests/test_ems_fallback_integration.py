@@ -31,6 +31,7 @@ from custom_components.alpha_ems_manager.execution import (
     parse_target,
     stale_marker,
 )
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .test_ems_live_steering import (
     CHARGING,
@@ -41,6 +42,8 @@ from .test_ems_live_steering import (
 )
 
 NO_SOLVER = _outcome([], status="no_solver")
+
+pytestmark = pytest.mark.usefixtures("confirmed_tariffs")
 
 
 def _run(coord):

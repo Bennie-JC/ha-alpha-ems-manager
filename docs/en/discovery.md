@@ -46,9 +46,9 @@ optional `Discovered` values defaulting to `None`.
 | `pv_forecast` | `provider` |
 | `evs` | `soc_entity`, `capacity_kwh`, `plug_entity`, `charger_ref` (plain string) |
 | `chargers` | `max_power_kw`, `phases`, `power_entity`, `switch_entity`, `current_entity`, `current_min_a`, `current_max_a`, `steerable` |
-| `climate` (air-conditioning, heat pumps) | `kind`, `power_entity` |
-| `boilers` | `power_kw`, `capacity_l` |
-| `temperatures` | `role` |
+| `climate` (air-conditioning, heat pumps) | `kind`, `power_entity`, `climate_entity` |
+| `boilers` | `power_kw`, `capacity_l`, `entity`, `power_entity` |
+| `temperatures` | `role`, `unit`, `needs_normalisation` (plain bool) |
 | `ups` | `battery_entity` |
 | `network` | `role` |
 | `price_sources` | `kind` |
@@ -171,3 +171,21 @@ PHEV or e-bike battery). A capacity from a sensor is `likely`; otherwise it is
 left unset and the user must enter it. A charger without a current control gets
 `steerable = False`. Its matching rules overlap with `ems/ev/detect.py`, which
 stays unchanged and keeps feeding form defaults.
+
+## Climate, boiler and temperature classifier
+
+`classify/thermal.py` fills `climate`, `boilers` and `temperatures`.
+
+- **Heat pump vs air-conditioning:** from name tokens and the `hvac_modes`
+  state attribute. `likely` only when they do not conflict and a power sensor
+  sits on the same device; reversible modes (heat and cool) decide nothing on
+  their own. Otherwise `uncertain` (default `air_conditioner`).
+- **Boilers:** `water_heater` entities, climate entities with boiler tokens and
+  switches with boiler tokens, grouped per device. A litre capacity sensor
+  gives `capacity_l` (`likely`).
+- **Temperatures:** `device_class=temperature` sensors in `°C` or `°F`;
+  `diagnostic` and `config` category sensors are excluded. The role comes from
+  tokens or translation key (indoor/outdoor), a match with the climate entity's
+  `current_temperature` (indoor) or the device being a boiler. Weather-platform
+  sensors are outdoor, `likely` at most. Anything else is `other`, `uncertain`.
+  `°F` sensors have `needs_normalisation = True`.

@@ -388,6 +388,8 @@ Laat je "bevestigen" uit, dan blijft het profiel onbevestigd en wordt het niet t
 
 **Als een profiel verandert.** Krijgt het register een nieuwe versie van je profiel, of is een component onbevestigd, dan toont Home Assistant een reparatiemelding "Supplier profile needs confirmation". Tot je de nieuwe versie bevestigt, **blijven de prijzen het laatst bevestigde profiel gebruiken** (of geen profiel als je nooit hebt bevestigd). Open de opties, ga naar de economiepagina en bevestig de leveranciersvoorwaarden om de nieuwe versie toe te passen.
 
+**Onbevestigde tarieven: geen nethandel.** Zolang de tariefbeoordeling onbevestigd is (bijvoorbeeld energiebelasting of btw is niet bevestigd, of er is nog geen beoordeling direct na een herstart), plant Alpha EMS geen netladen of teruglevering, en weigert de dispatcher zo'n doel zelf als tweede beveiliging. De batterij blijft in eigen verbruik, de sensor voor de beslisreden toont `blocked_unconfirmed_tariffs` en Home Assistant toont de reparatiemelding `tariffs_unconfirmed`, die de ontbrekende onderdelen noemt (nooit bedragen). De melding verdwijnt vanzelf zodra de tarieven bevestigd zijn.
+
 **Regelwaarden, status en bron.** Waarden zoals geleverd (bedragen in EUR, excl. btw). Een bronlink staat er alleen als een officiële pagina is gelezen; de overige hebben er geen.
 
 | Waarde | Jaar | Status | Bron |

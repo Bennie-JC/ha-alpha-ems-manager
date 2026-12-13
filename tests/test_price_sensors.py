@@ -96,6 +96,7 @@ def make_coordinator(market=MARKET, config=None, own_source: bool = True) -> Mag
     )
     coord = MagicMock(spec=AlphaEmsCoordinator)
     coord.price_store = state.price_store
+    coord.config = state.config
     coord.priced_quarters.side_effect = lambda: AlphaEmsCoordinator.priced_quarters(
         state
     )
@@ -185,7 +186,7 @@ def test_own_source_off_everything_is_unknown_never_zero():
     assert state_of("import_price", coord) is None
     attrs = attrs_of("export_price", coord)
     assert (attrs["known_until"], attrs["prices"]) == (None, None)
-    assert attrs["unavailable_reason"] == "no_price_store"
+    assert attrs["unavailable_reason"] == "own_price_source_off"
     assert attrs_of("import_price", coord)["market_eur_kwh"] is None
 
 
@@ -360,3 +361,70 @@ def test_a_store_without_the_current_quarter_stays_unknown():
     coord = make_coordinator(market=(None, None, 0.10, 0.08))
     assert state_of("import_price", coord) is None
     assert state_of("export_price", coord) is None
+
+
+# --- #1175: reason codes and the unresolved supplier --------------------------
+
+
+def _resolver(monkeypatch, resolves: bool):
+    from custom_components.alpha_ems_manager.ems_runtime import registry_notice
+
+    profile = SimpleNamespace(profile=object()) if resolves else None
+    monkeypatch.setattr(registry_notice, "resolve_supplier", lambda cfg: profile)
+
+
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [
+        ("source_off", "own_price_source_off"),
+        ("no_supplier", "no_supplier"),
+        ("unresolved", "supplier_unresolved"),
+        ("failed", "price_calculation_failed"),
+        ("rules", "no_tariff_rules"),
+        ("no_data", "no_price_data"),
+    ],
+)
+def test_price_unavailable_reason_codes(monkeypatch, case, expected):
+    from custom_components.alpha_ems_manager.sensor_provider import (
+        price_unavailable_reason,
+    )
+
+    supplier = "" if case == "no_supplier" else "acme"
+    _resolver(monkeypatch, case not in ("unresolved",))
+    coord = SimpleNamespace(
+        price_store=None if case == "source_off" else object(),
+        config=SimpleNamespace(supplier_id=supplier, contract_id="c"),
+        priced_quarters_error="boom" if case == "failed" else None,
+        tariff_rules_missing=case == "rules",
+    )
+    assert price_unavailable_reason(coord) == expected
+
+
+def test_unresolved_supplier_never_shows_market_price(monkeypatch):
+    _resolver(monkeypatch, False)
+    config = make_config()
+    config.supplier_id = "acme"
+    config.contract_id = "dynamic"
+    coord = make_coordinator(config=config)
+    for key in ("import_price", "export_price"):
+        assert state_of(key, coord) is None
+        attrs = attrs_of(key, coord)
+        assert attrs["unavailable_reason"] == "supplier_unresolved"
+        assert attrs["prices"] is None
+    assert attrs_of("import_price", coord)["market_eur_kwh"] is None
+
+
+def test_a_valued_price_has_no_reason(monkeypatch):
+    from custom_components.alpha_ems_manager import coordinator as module
+    from custom_components.alpha_ems_manager.ems.tariffs.from_options import (
+        options_from_config,
+    )
+
+    _resolver(monkeypatch, True)
+    monkeypatch.setattr(module, "_runner_tariff_options", options_from_config)
+    config = make_config()
+    config.supplier_id = "acme"
+    config.contract_id = "dynamic"
+    coord = make_coordinator(config=config)
+    assert state_of("import_price", coord) is not None
+    assert attrs_of("import_price", coord)["unavailable_reason"] is None

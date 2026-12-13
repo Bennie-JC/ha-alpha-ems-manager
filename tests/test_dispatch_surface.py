@@ -75,8 +75,11 @@ from custom_components.alpha_ems_manager.ems.planner.fallback import (
     choose,
 )
 from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .test_ems_live_steering import CHARGING
+
+pytestmark = pytest.mark.usefixtures("confirmed_tariffs")
 
 
 def arm(power_kw: float = -2.3, mode: int = 2) -> tuple[CommandStep, ...]:
