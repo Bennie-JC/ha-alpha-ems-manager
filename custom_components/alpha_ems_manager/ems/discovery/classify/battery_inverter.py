@@ -26,7 +26,22 @@ SOURCE_KIND = "classifier.battery_inverter"
 _POWER_TO_KW = {"w": 0.001, "kw": 1.0, "mw": 1000.0}
 _ENERGY_TO_KWH = {"wh": 0.001, "kwh": 1.0, "mwh": 1000.0}
 _INVERTER = frozenset({"inverter"})
-_NOT_HOME_BATTERY = frozenset({"ev", "ups", "vehicle", "car", "charger"})
+# Whole-word tokens of batteries that are not the home battery (EV, UPS and the
+# battery levels of personal devices such as phones and tablets).
+_NOT_HOME_BATTERY = frozenset(
+    {
+        "ev",
+        "ups",
+        "vehicle",
+        "car",
+        "charger",
+        "phone",
+        "smartphone",
+        "tablet",
+        "mobile",
+        "watch",
+    }
+)
 _CHARGE = frozenset({"charge", "charging"})
 _DISCHARGE = frozenset({"discharge", "discharging"})
 _NET = frozenset({"net", "usable", "available"})

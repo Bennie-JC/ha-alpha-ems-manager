@@ -9,6 +9,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.alpha_ems_manager.const import DOMAIN
 from custom_components.alpha_ems_manager.ems.discovery.reader import (
     async_read_snapshot,
 )
@@ -118,3 +119,16 @@ def test_reader_makes_no_write_call():
 def test_package_init_does_not_import_reader():
     init = (READER.parent / "__init__.py").read_text()
     assert "reader" not in init
+
+
+async def test_own_platform_entities_are_absent(hass):
+    ent_reg = er.async_get(hass)
+    ent_reg.async_get_or_create("sensor", DOMAIN, "own", suggested_object_id="own_soc")
+    ent_reg.async_get_or_create("sensor", "acme", "soc", suggested_object_id="soc")
+    hass.states.async_set("sensor.own_soc", "50")
+    hass.states.async_set("sensor.soc", "55")
+
+    snap = await async_read_snapshot(hass)
+
+    assert [e.entity_id for e in snap.entities] == ["sensor.soc"]
+    assert [s.entity_id for s in snap.states] == ["sensor.soc"]

@@ -79,6 +79,12 @@ def test_other_battery_like_devices_are_not_home_batteries(name):
     assert run_classifiers(ALL_SCENARIOS[name]().snapshot).batteries == ()
 
 
+def test_device_batteries_are_not_home_batteries_but_real_one_is():
+    profile = run_classifiers(ALL_SCENARIOS["device_batteries"]().snapshot)
+    (bat,) = profile.batteries
+    assert bat.soc_entity.value == "sensor.test_battery_soc"
+
+
 def test_full_scenario_links_battery_to_inverter_via_device():
     profile = run_classifiers(ALL_SCENARIOS["full"]().snapshot)
     (bat,) = profile.batteries
