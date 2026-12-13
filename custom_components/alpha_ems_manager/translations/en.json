@@ -129,6 +129,34 @@
           "battery_capacity_kwh": "Battery capacity (kWh)",
           "ev_present": "Electric vehicle present"
         }
+      },
+      "supplier": {
+        "title": "Energy supplier",
+        "description": "Choose your supplier and contract, or leave it empty to skip. You can confirm the contract's price components later in the options.",
+        "data": {
+          "supplier_choice": "Supplier and contract"
+        },
+        "data_description": {
+          "supplier_choice": "Optional. Stored as the same supplier and contract as the economics options page."
+        }
+      },
+      "preferences": {
+        "title": "Preferences",
+        "description": "Set your preferences. Only equipment found in your installation is asked about.",
+        "data": {
+          "savings_vs_comfort": "Savings versus comfort",
+          "boiler_t_min_c": "Minimum boiler temperature (°C)",
+          "boiler_t_max_c": "Maximum boiler temperature (°C)",
+          "ev_departure_time": "EV departure time",
+          "ev_required_energy_kwh": "Energy to charge the EV (kWh)"
+        },
+        "data_description": {
+          "savings_vs_comfort": "0 to 100. From 50 upwards the optimiser steers the battery for savings; below 50 the inverter keeps its own control.",
+          "boiler_t_min_c": "Lowest acceptable water temperature.",
+          "boiler_t_max_c": "Highest water temperature the boiler may be heated to.",
+          "ev_departure_time": "When the EV must be ready.",
+          "ev_required_energy_kwh": "How much energy the EV should have charged by departure."
+        }
       }
     },
     "error": {
@@ -141,7 +169,9 @@
       "ev_entity_same_as_house_load": "The flexible-load sensor must be a different entity from the house-load sensor. Baseline load is measured load minus flexible load, so selecting the same entity twice would make it zero for every interval.",
       "min_soc_not_below_max": "The minimum state of charge must leave some usable energy, so it has to be below 100 %.",
       "out_of_range": "Out of range: enter a value within the allowed limits.",
-      "invalid_sign": "Choose one of the listed sign conventions."
+      "invalid_sign": "Choose one of the listed sign conventions.",
+      "boiler_t_min_above_t_max": "The minimum boiler temperature cannot be higher than the maximum.",
+      "supplier_unknown": "No bundled tariff profile exists for this supplier and contract today."
     },
     "abort": {
       "solcast_not_configured": "You enabled the PV forecast, but Solcast PV Forecast is not set up. Add that integration first, or go back and turn the PV forecast off."
