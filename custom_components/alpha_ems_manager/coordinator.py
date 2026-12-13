@@ -138,6 +138,7 @@ from .const import (
     CONF_BATTERY_SOC_ENTITY,
     CONF_BATTERY_SUBSIDY_EUR,
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+    CONF_BOILER_KWH_DAY_OVERRIDE,
     CONF_CONTRACT_ID,
     CONF_CONTROL_EXECUTION_ENABLED,
     CONF_CONTROL_EXPORT_MARGIN_PERCENT,
@@ -146,6 +147,7 @@ from .const import (
     CONF_ENERGY_TAX_EUR_KWH,
     CONF_ENERGY_TAX_TABLE,
     CONF_ENTSOE_TOKEN,
+    CONF_EV_KWH_DAY_OVERRIDE,
     CONF_EV_POWER_ENTITY,
     CONF_EXPORT_FLOOR_EUR_KWH,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
@@ -1016,6 +1018,10 @@ class SourceConfig:
     #: Advanced override of the LP round-trip efficiency in percent; ``None`` =
     #: none (the learned value or the configured one is used).
     battery_efficiency_override_percent: float | None = None
+    #: Advanced overrides of the learned boiler and EV energy (kWh/day);
+    #: ``None`` = learned value or default.
+    boiler_kwh_day_override: float | None = None
+    ev_kwh_day_override: float | None = None
     #: Own price source (default off; read-only plumbing, no consumer yet).
     own_price_source_enabled: bool = DEFAULT_OWN_PRICE_SOURCE_ENABLED
     own_price_source_order: tuple[str, ...] = DEFAULT_OWN_PRICE_SOURCE_ORDER
@@ -1082,6 +1088,10 @@ class SourceConfig:
             battery_efficiency_override_percent=_optional_number(
                 value(CONF_BATTERY_EFFICIENCY_OVERRIDE)
             ),
+            boiler_kwh_day_override=_optional_number(
+                value(CONF_BOILER_KWH_DAY_OVERRIDE)
+            ),
+            ev_kwh_day_override=_optional_number(value(CONF_EV_KWH_DAY_OVERRIDE)),
             control_export_margin_percent=_number(
                 value(CONF_CONTROL_EXPORT_MARGIN_PERCENT),
                 DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
