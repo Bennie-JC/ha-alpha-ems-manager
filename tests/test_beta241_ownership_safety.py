@@ -62,6 +62,7 @@ from custom_components.alpha_ems_manager.const import (
     MARKER_ON,
     MARKER_UNAVAILABLE,
 )
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .test_beta24_live_charge import (
     LiveSurface,
@@ -71,7 +72,7 @@ from .test_beta24_live_charge import (
     step_once,
 )
 
-pytestmark = pytest.mark.usefixtures("control_surface")
+pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
 
 
 class DeafSurface(LiveSurface):

@@ -95,33 +95,25 @@ series:
 
 ## Volledig dashboardbestand
 
-[`docs/dashboards/alpha-ems.yaml`](../dashboards/alpha-ems.yaml) is een compleet dashboard met
-zes weergaven: **Now**, **Plan**, **Financial**, **Learning**, **Diagnostics** en **Plan
-(core cards only)**. Plak het in een dashboard in de ruwe configuratiemodus. Het gebruikt de
-standaard entiteit-id's van de integratie (`sensor.alpha_ems_...`); heb je entiteiten
-hernoemd, vervang dan de id's. Een test controleert dat elk entiteit-id in het bestand in de
-integratie bestaat.
+Alpha EMS maakt en werkt zijn eigen dashboard automatisch bij (optie `auto_dashboard`,
+standaard aan, zie [configuratie](configuration.md)). Het dashboard toont alleen de
+apparatuur die je hebt ingesteld en wordt niet overschreven als je het zelf aanpast.
 
-### Verwachtingskaarten
+[`docs/dashboards/alpha-ems.yaml`](../dashboards/alpha-ems.yaml) is een **handmatige export**
+van dat dashboard voor een installatie met alle apparatuur (PV, batterij, EV,
+verwarmen/koelen, boiler, uitvalbeheer). Gebruik het als je `auto_dashboard` uitzet. Plak
+het in een dashboard in de ruwe configuratiemodus. Het gebruikt de standaard entiteit-id's
+van de integratie (`sensor.alpha_ems_...`); heb je entiteiten hernoemd, vervang dan de
+id's, en haal de kaarten weg voor apparatuur die je niet hebt.
 
-De weergave **Learning** toont de centrale verwachting zoals die is, zonder templaterekenwerk:
-totaal vandaag en morgen, tot nu gemeten, resterend, netto import en export, kosten, PV,
-betrouwbaarheid en de componenten (basis, verwarmen/koelen, boiler, EV). De kaarten voor
-verwarmen/koelen, boiler en EV zijn **optioneel**: die sensoren bestaan alleen als de
-apparatuur is ingesteld, dus haal de regels weg die je niet hebt. Totaal vandaag = tot nu
-gemeten + resterend; de componenten dekken alleen het resterende plan.
-
-### Lijnconventie
-
-- **Gemeten** waarden zijn een dikke ononderbroken lijn.
-- **Voorspelde** waarden zijn een gestippelde lijn.
-- **Geplande** waarden (het batterijplan) zijn een doorschijnende vlakvulling.
+Het bestand wordt gegenereerd: pas het niet met de hand aan. Draai
+`python scripts/export_dashboard.py` om het opnieuw te schrijven nadat de generator is
+veranderd; een test controleert dat het vastgelegde bestand gelijk is aan de uitvoer van de
+generator en dat elk entiteit-id erin in de integratie bestaat.
 
 ### Vereisten
 
-- Weergave 1 t/m 5 gebruiken `custom:apexcharts-card` voor grafieken met toekomstige data
-  (plan, prijzen). Installeer die apart, bijvoorbeeld via HACS.
-- Weergave 6 gebruikt alleen standaardkaarten en werkt dus zonder custom kaart.
-- De apexcharts-opties in het bestand zijn niet geverifieerd tegen een specifieke
-  kaartversie en het dashboard is niet getest in een draaiende Home Assistant. Rendert een
-  grafiek niet, raadpleeg dan de documentatie van de kaart zelf.
+- Het bestand gebruikt alleen standaard Lovelace-kaarten (entities, statistic,
+  history-graph, gauge) en werkt dus zonder custom kaart.
+- Het dashboard is niet met de hand getest in een draaiende Home Assistant; het beheerde
+  dashboard is de ondersteunde route.

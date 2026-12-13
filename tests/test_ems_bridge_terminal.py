@@ -65,7 +65,7 @@ def test_trailing_window_only():
     imp[0] = 0.9
     assert _problem(_snap(imp=imp)).terminal == base
     imp = [0.30] * 192
-    imp[191] = 0.9
+    imp[96:] = [0.40] * 96
     assert _problem(_snap(imp=imp)).terminal != base
 
 
@@ -262,7 +262,9 @@ def test_extended_horizon_build_uses_scenario_terminal():
     n = 288
     sun = [0.6 if i >= n - 60 else 0.0 for i in range(n)]
     kw = {"horizon_steps": n, "load_forecast": _band([0.02] * n, 0.3)}
-    sunny = _problem(_snap(n=n, pv_forecast=_band(sun, 0.3), **kw)).terminal
+    sunny_p = _problem(_snap(n=n, pv_forecast=_band(sun, 0.3), **kw))
+    assert sunny_p.terminal_basis == "scenario_tail"
+    sunny = sunny_p.terminal
     dark = _problem(_snap(n=n, pv_forecast=_band([0.0] * n, 0.3), **kw)).terminal
     assert sunny is not None and dark is not None
     assert sunny.value(sunny.usable_kwh) < dark.value(dark.usable_kwh)
@@ -334,11 +336,98 @@ def _outlook(**kw) -> b.LaterOutlook:
     return b.LaterOutlook(**base)
 
 
-def test_outlook_raises_first_slope_with_expensive_later_peak():
-    base = _problem(_snap(n=96)).terminal
-    t = _problem(_snap(n=96, later_outlook=_outlook())).terminal
-    assert base is not None and t is not None
-    assert t.slopes_eur_kwh[0] > base.slopes_eur_kwh[0]
+def _low_outlook(**kw) -> b.LaterOutlook:
+    # Cheap later prices with a rare expensive evening peak.
+    return _outlook(import_prices=(0.20,) * 36 + (0.60,) * 12, **kw)
+
+
+def test_outlook_first_slope_is_capped_between_export_and_uncapped():
+    snap = _snap(n=96, later_outlook=_low_outlook())
+    p = _problem(snap)
+    t = p.terminal
+    assert t is not None
+    eta_d = p.battery.nominal_efficiencies()[1]
+    w = p.battery.wear_eur_per_dc_kwh
+    # cap = min(q25 later = 0.20, trailing mean = 0.30) = 0.20
+    assert t.slopes_eur_kwh[0] == pytest.approx(0.20 * eta_d - w, abs=1e-9)
+    assert t.slopes_eur_kwh[0] > p.export_price[-1] * eta_d - w
+    uncapped = b.terminal_from_outlook(
+        (0.20,) * 36 + (0.60,) * 12,
+        (0.10,) * 48,
+        3.0,
+        0.0,
+        p.battery,
+    )
+    assert t.slopes_eur_kwh[0] < uncapped.slopes_eur_kwh[0]
+
+
+def test_outlook_cap_never_exceeds_trailing_mean():
+    # q25 of the later prices (0.50) is above the trailing mean (0.30).
+    snap = _snap(n=96, later_outlook=_outlook(import_prices=(0.50,) * 48))
+    p = _problem(snap)
+    eta_d = p.battery.nominal_efficiencies()[1]
+    assert p.terminal.slopes_eur_kwh[0] == pytest.approx(
+        0.30 * eta_d - p.battery.wear_eur_per_dc_kwh, abs=1e-9
+    )
+
+
+def test_outlook_plan_keeps_energy_instead_of_exporting_at_a_low_last_hour():
+    from custom_components.alpha_ems_manager.ems.optimizer import build_and_solve
+
+    n = 96
+    imp = [0.30] * n
+    exp = [0.10] * (n - 4) + [0.02] * 4  # low last-hour export price
+    snap = _snap(
+        n=n,
+        imp=imp,
+        exp=exp,
+        soc_kwh=8.0,
+        load_forecast=_fc(n, 0.0),
+        pv_forecast=_fc(n, 0.0),
+        later_outlook=_low_outlook(),
+    )
+    sol = build_and_solve(_problem(snap))
+    bare = build_and_solve(
+        _problem(replace(snap, later_outlook=None, terminal_enabled=False))
+    )
+    # Without a terminal value the battery is emptied at the export price; with
+    # it the energy the evening peak needs (3 kWh load) stays in the battery.
+    assert sol.end_soc_kwh > bare.end_soc_kwh + 2.0
+    assert sol.end_soc_kwh >= 3.0
+
+
+def test_unconfirmed_tariffs_build_no_terminal_even_with_an_outlook():
+    snap = _snap(n=96, tariffs_confirmed=False, later_outlook=_low_outlook())
+    p = _problem(snap)
+    assert p.terminal is None
+    assert p.block_arbitrage is True
+    assert p.terminal_basis == "none_unconfirmed_tariffs"
+
+
+def test_unconfirmed_tariffs_build_no_terminal_on_every_path():
+    for kw in ({"n": 96}, {"n": 192}, {"n": 96, "terminal_enabled": False}):
+        p = _problem(_snap(tariffs_confirmed=False, **kw))
+        assert p.terminal is None
+        assert p.terminal_basis == "none_unconfirmed_tariffs"
+
+
+def test_basis_per_path():
+    assert _problem(_snap(n=96, later_outlook=_outlook())).terminal_basis == (
+        "conservative_outlook"
+    )
+    assert _problem(_snap(n=96)).terminal_basis == "horizon_tail"
+    assert _problem(_snap(n=96, terminal_enabled=False)).terminal_basis == "none"
+    # Too short a horizon (under 24 h) builds no terminal value.
+    short = _problem(_snap(n=16))
+    assert short.terminal is None and short.terminal_basis == "none"
+    bad = _problem(_snap(n=96, later_outlook=_outlook(import_prices=())))
+    assert bad.terminal is None and bad.terminal_basis == "none"
+
+
+def test_slope_equals_first_terminal_slope():
+    p = _problem(_snap(n=96))
+    assert p.terminal is not None
+    assert p.terminal.slopes_eur_kwh[0] == pytest.approx(0.27, abs=1e-9)
 
 
 def test_no_outlook_leaves_problem_unchanged():
@@ -351,10 +440,9 @@ def test_terminal_disabled_ignores_outlook():
 
 
 def test_outlook_selects_outlook_terminal_on_extended_horizon():
-    base = _problem(_snap()).terminal
-    t = _problem(_snap(later_outlook=_outlook())).terminal
-    assert base is not None and t is not None
-    assert t.slopes_eur_kwh[0] > base.slopes_eur_kwh[0]
+    p = _problem(_snap(later_outlook=_low_outlook()))
+    assert p.terminal is not None
+    assert p.terminal_basis == "conservative_outlook"
 
 
 def test_invalid_outlook_gives_no_terminal():

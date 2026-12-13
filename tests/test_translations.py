@@ -77,10 +77,17 @@ EXPECTED_OPTIONS_MENU = (
     "preferences",
     "control",
     "energy",
+    "advanced",
 )
 
 EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     "energy": ["energy_prefill_sources"],
+    # Overrides of learned values; the learned figure itself is a placeholder.
+    "advanced": [
+        "battery_efficiency_override",
+        "boiler_kwh_day_override",
+        "ev_kwh_day_override",
+    ],
     "emergency": [
         "emergency_reserve_enabled",
         "emergency_has_backup",
@@ -144,9 +151,6 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "battery_max_charge_kw",
         "battery_max_discharge_kw",
         "battery_round_trip_efficiency_percent",
-        "battery_efficiency_override",
-        "boiler_kwh_day_override",
-        "ev_kwh_day_override",
     ],
     # Phase 4. Two fields, both with defaults. The execution-enable key is
     # deliberately absent: while the release barrier makes it unable to change

@@ -59,6 +59,67 @@ the backup returns the entry to 2.1 anyway, which is the cleaner route.
 
 Beta.58 ignores the program-only `.ems` and `.ledger` files of the entry (`alpha_ems_manager.<entry_id>` plus that suffix), so they may stay or be deleted; if you go forward to the program build again, keeping them preserves its history.
 
+## beta.62
+
+beta.62 raises the config entry minor version from 2.5 to 2.7. It changes **options only**:
+`data`, unique ids and every store are untouched, so the storage notes for beta.60 below
+still apply unchanged.
+
+### Take a Home Assistant backup first
+
+Before you install beta.62, create a full Home Assistant backup (Settings > System >
+Backups). It is the only supported way back: it holds `core.config_entries` with the entry
+at its old version and options. The marker described below is a record of what changed,
+not a restore point.
+
+### The backup marker
+
+The 2.5 to 2.6 step writes one options key, `migration_backup`, before it changes anything
+else. It is written only if absent, so a rerun keeps the first marker. Fields:
+
+- `source_minor_version`: the minor version the entry had before the step (for example `5`).
+- `timestamp`: UTC time of the step, ISO 8601.
+- `dropped`: a list of `{"key": ..., "target": ...}` items, one per option key the upgrade
+  removed or moved. `target` is the new key the value went to, or `null` when the value
+  was dropped.
+
+Dropped today: `battery_throughput_cost_eur_per_kwh` when it held exactly `0.0` (the old
+untouched default; the new default of 0.005 EUR/kWh then applies), with `target` `null`.
+The 2.6 to 2.7 step moves the retired keys `ev_label` and `boiler_control_confirmed` into
+the options key `_retired_options` and adds them to `dropped` with `_retired_options` as
+`target`. The value is kept there, not lost.
+
+### Restoring
+
+1. Stop Home Assistant or restore through Settings > System > Backups.
+2. Restore the HA backup taken before the upgrade.
+3. Install beta.61 (or the beta.58 steps above for an older target) and start.
+
+Restoring `core.config_entries` returns the entry to its old minor version and options.
+
+### Downgrading to beta.61 without a restore
+
+beta.61 only runs migration steps for a minor version below its own (2.5). An entry at 2.6
+or 2.7 is a newer minor version: beta.61 does not touch it, loads it as it is and does not
+lower the version. The 2.6 entry is left untouched. What this implies:
+
+- The entry keeps `migration_backup` and `_retired_options`. beta.61 does not read them;
+  they are harmless and stay in the options.
+- A throughput cost that was dropped as `0.0` stays absent; beta.61 then uses its own
+  default for it. If you want `0.0` back, set it in the options.
+- The retired `ev_label` and `boiler_control_confirmed` are no longer under their old
+  keys. Nothing in beta.61 reads them any more, so behaviour does not change.
+- Upgrading again to beta.62 runs only the steps the entry still lacks; the existing marker
+  is kept.
+
+For a clean return to the old options, restore the HA backup instead.
+
+### Options beta.61 does not read
+
+`migration_backup` and `_retired_options` (both written by beta.62). Any option that a
+later beta.62 change adds is likewise ignored by beta.61, and it keeps the stored value
+in the entry.
+
 ## beta.61
 
 Storage behaviour is unchanged in beta.61: the same files, the same backups and the same

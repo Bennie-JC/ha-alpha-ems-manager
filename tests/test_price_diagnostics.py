@@ -300,7 +300,7 @@ async def test_the_download_survives_a_day_with_no_forecast_built(
 async def test_price_block_manual_tariff_date_is_never_missing(
     hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
 ) -> None:
-    """A manual date reports rules_from_set and never missing."""
+    """A manual date reports source override and that date."""
     import dataclasses
 
     coordinator = setup_integration.runtime_data
@@ -311,7 +311,8 @@ async def test_price_block_manual_tariff_date_is_never_missing(
 
     rules = (await download(hass, setup_integration))["tariff_rules"]
 
-    assert rules["rules_from_set"] is True
+    assert rules["rules_from"] == "2027-01-01"
+    assert rules["rules_from_source"] == "override"
 
 
 async def test_price_block_reports_tariff_rules(
@@ -324,8 +325,18 @@ async def test_price_block_reports_tariff_rules(
     price = await download(hass, setup_integration)
 
     rules = price["tariff_rules"]
-    assert set(rules) == {"rules_from_set"}
-    assert rules["rules_from_set"] is False
+    assert set(rules) == {"rules_from", "rules_from_source", "fields", "confirmed"}
+    assert rules["rules_from_source"] == "auto"
+    assert rules["rules_from"] == "2027-01-01"
+    names = {f["name"]: f for f in rules["fields"]}
+    assert set(names) == {
+        "energy_tax_eur_kwh",
+        "tax_reduction_eur_year",
+        "vat",
+        "netting_end",
+    }
+    assert all(set(f) == {"name", "status", "value"} for f in rules["fields"])
+    assert isinstance(rules["confirmed"], bool)
     reg = price["tariff_registry"]
     assert set(reg) == {
         "source",
