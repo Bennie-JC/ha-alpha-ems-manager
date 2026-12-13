@@ -3450,14 +3450,13 @@ class LiveSelector:
             if stale is not None:
                 self._own_mode(stale)
                 return ()
-            if tariffs is None or not tariffs.confirmed:
-                # Second, independent safeguard next to the LP block: never
-                # publish a grid-charge or export target on unconfirmed tariffs,
-                # whatever the plan holds. Checked before any row is built.
+            blocked = tariffs is None or not tariffs.confirmed
+            if blocked:
+                # Second, independent safeguard next to the LP block. Under the
+                # block only a reserve-recovery grid charge may be published
+                # (filtered below); no financial charge and no export target.
                 self.blocked_reason = BLOCKED_UNCONFIRMED_TARIFFS
                 self.blocked_missing = () if tariffs is None else tariffs.reasons
-                self._own_mode(BLOCKED_UNCONFIRMED_TARIFFS)
-                return ()
             simultaneous = simultaneous_battery_reason(outcome.plan)
             if simultaneous is not None:
                 # Never execute a plan that charges and discharges at once.
@@ -3484,19 +3483,32 @@ class LiveSelector:
             )
             if charge_class is PurchaseClass.PRECAUTIONARY_BLOCKED:
                 self.precautionary_blocked_count += 1
-            targets = [
-                t
-                for t in (
-                    charge_target,
-                    lp_export_target(
-                        rows,
-                        now,
-                        reserve_floor_kwh,
-                        guard.modelled_starts if guard is not None else frozenset(),
-                    ),
+            if blocked:
+                # The class comes from SoC and floor only, never from the
+                # target's ``purpose`` or ``compelled_kwh``. Export is not built.
+                targets = (
+                    [charge_target]
+                    if charge_target is not None
+                    and charge_class is PurchaseClass.RESERVE_RECOVERY
+                    else []
                 )
-                if t is not None
-            ]
+                if not targets:
+                    self._own_mode(BLOCKED_UNCONFIRMED_TARIFFS)
+                    return ()
+            else:
+                targets = [
+                    t
+                    for t in (
+                        charge_target,
+                        lp_export_target(
+                            rows,
+                            now,
+                            reserve_floor_kwh,
+                            guard.modelled_starts if guard is not None else frozenset(),
+                        ),
+                    )
+                    if t is not None
+                ]
             if not targets and skipped:
                 # Only modelled-price charge rows: no LP target, the native
                 # AlphaESS mode takes over.
