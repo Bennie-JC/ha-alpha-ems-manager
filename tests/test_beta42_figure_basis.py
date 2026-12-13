@@ -28,6 +28,7 @@ from custom_components.alpha_ems_manager.const import (
     LEDGER_BASIS_UNCLASSIFIED,
 )
 from custom_components.alpha_ems_manager.realized import _basis_map
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 
 def test_the_seventh_word_separates_a_forecast_from_a_valuation() -> None:
@@ -97,7 +98,13 @@ def test_unclassified_is_not_one_of_the_kinds_of_number() -> None:
 
 
 @pytest.fixture
-async def economic_entity(hass, setup_integration, source_entities, frank):
+async def economic_entity(
+    hass,
+    setup_integration,
+    source_entities,
+    frank,
+    confirmed_tariffs,  # noqa: F811
+):
     """Return the Economic Value attributes as an operator would read them."""
     from custom_components.alpha_ems_manager.sensor import (
         _economic_value_attributes,
