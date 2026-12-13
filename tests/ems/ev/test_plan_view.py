@@ -1,0 +1,83 @@
+"""Pure EV plan view: next block, expected SoC at departure, decision reason."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import pytest
+
+from custom_components.alpha_ems_manager.ems.ev.plan_view import (
+    DECISION_REASONS,
+    build_view,
+    decision_reason,
+    expected_soc_percent,
+)
+
+START = datetime(2027, 1, 5, 22, 0, tzinfo=UTC)
+
+
+def _view(plan, **kw):
+    args = {
+        "start": START,
+        "step_hours": 0.25,
+        "departure_step": len(plan),
+        "efficiency": 0.9,
+        "battery_kwh": 60.0,
+        "soc": 0.5,
+        "reason": "charging",
+    }
+    args.update(kw)
+    return build_view(plan, **args)
+
+
+def test_next_block_and_totals_from_a_synthetic_plan():
+    view = _view([0.0, 0.0, 4.0, 4.0, 0.0, 8.0])
+    assert view.next_start == datetime(2027, 1, 5, 22, 30, tzinfo=UTC)
+    assert view.next_kwh == 2.0
+    assert view.total_kwh == 4.0
+
+
+def test_expected_soc_after_planned_charging():
+    # 16 kW * 0.25 h * 0.9 = 3.6 kWh of 60 kWh = +6 points.
+    view = _view([16.0], soc=0.5)
+    assert view.expected_soc_percent == 56.0
+
+
+def test_expected_soc_is_capped_at_100():
+    assert expected_soc_percent([50.0] * 8, 0.25, 1.0, 10.0, 0.9) == 100.0
+
+
+@pytest.mark.parametrize(
+    ("battery", "soc"),
+    [(None, 0.5), (0, 0.5), (-5.0, 0.5), (True, 0.5), (60.0, None), (60.0, 1.5)],
+)
+def test_expected_soc_is_unknown_not_zero(battery, soc):
+    view = _view([4.0, 4.0], battery_kwh=battery, soc=soc)
+    assert view.expected_soc_percent is None
+    assert view.next_kwh == 2.0  # the plan itself stays known
+
+
+def test_empty_plan_has_no_next_block_and_keeps_the_soc():
+    view = _view([0.0, 0.0])
+    assert view.next_start is None
+    assert view.next_kwh is None
+    assert view.total_kwh == 0.0
+    assert view.expected_soc_percent == 50.0
+
+
+def test_only_steps_before_departure_count():
+    view = _view([0.0, 4.0, 4.0, 4.0], departure_step=2)
+    assert view.total_kwh == 1.0
+
+
+def test_decision_reason_mapping():
+    assert decision_reason(True, None, "capped") == ("charging", "capped")
+    assert decision_reason(False, "below_min", None) == ("waiting", "below_min")
+    assert decision_reason(False, "below_min", "capped_by_import_limit") == (
+        "capped",
+        "capped_by_import_limit",
+    )
+    assert decision_reason(False, "x", "soc_stale") == ("input_problem", "soc_stale")
+    assert decision_reason(False, None, "brand_new_code")[0] == "input_problem"
+    assert decision_reason(False, None, None) == ("input_problem", None)
+    assert len(DECISION_REASONS) <= 8

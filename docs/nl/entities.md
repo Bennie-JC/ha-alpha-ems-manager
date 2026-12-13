@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **41 sensoren, één binaire sensor en één keuze-entiteit** aan — samen 43.
+**In één zin:** Alpha EMS maakt **44 sensoren, één binaire sensor en één keuze-entiteit** aan — samen 46.
 
-<!-- entity-count: 43 -->
+<!-- entity-count: 46 -->
 
 ## Waarom dit belangrijk is
 
@@ -45,6 +45,9 @@ integratie zelf niet geladen is.
 | [Forecast Error 7 Days](#forecast-error-7-days) | % | meting |
 | [Campaign Starts Today](#campaign-starts-today) | — | uitvoering |
 | [Battery Owner](#battery-owner) | — | uitvoering |
+| [EV Charge Plan](#ev-sensoren) | tijdstip | plan |
+| [EV Expected SoC at Departure](#ev-sensoren) | % | plan |
+| [EV Decision Reason](#ev-sensoren) | — | plan |
 | [Planned Battery Power](#planned-battery-power) | kW | advies |
 | [Usable Battery Energy](#usable-battery-energy) | kWh | meting |
 | [Dynamic Battery Reserve](#dynamic-battery-reserve) | kWh | advies |
@@ -67,8 +70,8 @@ integratie zelf niet geladen is.
 | Inzichtsensoren (12, zie [hieronder](#inzichtsensoren)) | diverse | inzicht |
 | [Control Mode](#control-mode) | — | **bediening (schrijfbaar)** |
 
-De tabel telt 30 rijen. De inzichtsensoren tellen als één rij maar zijn twaalf entiteiten,
-samen 43 sensoren, één binaire sensor en één keuze-entiteit.
+De tabel telt 33 rijen. De inzichtsensoren tellen als één rij maar zijn twaalf entiteiten,
+samen 44 sensoren, één binaire sensor en één keuze-entiteit.
 
 Verouderd: [Learning Days](#learning-days), [Forecast Error Yesterday](#forecast-error-yesterday)
 en *Throughput today* bestaan nog. Zie de [migratietabel](#migratie--en-vervangingstabel).
@@ -370,6 +373,26 @@ Action* vraagt "wat is economisch het beste?", *Control State* vraagt "zou er nu
 überhaupt een commando mogen?". `export` naast `inhibited` is dus geen tegenspraak.
 
 ## Plan, prijzen en gemeten waarden
+
+### EV-sensoren
+
+Deze drie sensoren tonen wat het EV-plan doet. Ze zijn onbekend zolang EV-planning uit staat.
+
+`sensor.alpha_ems_ev_charge_plan` — tijdstip
+
+Wanneer het volgende geplande laadblok begint. **Attributen:** `next_start`, `next_kwh`
+(netenergie van dat blok) en `planned_total_kwh` (netenergie van het plan tot vertrek).
+
+`sensor.alpha_ems_ev_expected_soc_at_departure` — **%**
+
+De laadtoestand die het plan bij vertrek bereikt. Onbekend, niet 0, als de SoC van de auto
+of de accugrootte niet bekend is.
+
+`sensor.alpha_ems_ev_decision_reason` — enum
+
+Waarom de lader nu aan of uit staat: `charging`, `waiting`, `after_departure`,
+`not_connected`, `disabled`, `at_target`, `capped` of `input_problem`. Het attribuut
+`detail` bevat de ruwe redencode.
 
 ### Plansensoren en plan_source
 

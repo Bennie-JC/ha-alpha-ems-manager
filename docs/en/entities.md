@@ -2,9 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **41 sensors, one binary sensor and one select** — 43 in total.
+**In one sentence:** Alpha EMS creates **44 sensors, one binary sensor and one select** — 46 in total.
 
-<!-- entity-count: 43 -->
+<!-- entity-count: 46 -->
 
 ## Why this matters
 
@@ -45,6 +45,9 @@ itself is not loaded.
 | [Forecast Error 7 Days](#forecast-error-7-days) | % | measured |
 | [Campaign Starts Today](#campaign-starts-today) | — | execution |
 | [Battery Owner](#battery-owner) | — | execution |
+| [EV Charge Plan](#ev-sensors) | timestamp | plan |
+| [EV Expected SoC at Departure](#ev-sensors) | % | plan |
+| [EV Decision Reason](#ev-sensors) | — | plan |
 | [Planned Battery Power](#planned-battery-power) | kW | advisory |
 | [Usable Battery Energy](#usable-battery-energy) | kWh | measured |
 | [Dynamic Battery Reserve](#dynamic-battery-reserve) | kWh | advisory |
@@ -67,8 +70,8 @@ itself is not loaded.
 | Insight sensors (12, see [below](#insight-sensors)) | various | insight |
 | [Control Mode](#control-mode) | — | **control (writable)** |
 
-The overview lists 30 rows. The insight sensors count as one row but are twelve entities,
-which makes 40 sensors, one binary sensor and one select.
+The overview lists 33 rows. The insight sensors count as one row but are twelve entities,
+which makes 44 sensors, one binary sensor and one select.
 
 Deprecated: [Learning Days](#learning-days), [Forecast Error Yesterday](#forecast-error-yesterday)
 and *Throughput today* still exist. See the [migration table](#migration-and-replacement-table).
@@ -363,6 +366,26 @@ Action* asks "what is economically best?", *Control State* asks "would a command
 allowed at all right now?". So `export` beside `inhibited` is not a contradiction.
 
 ## Plan, prices and measured values
+
+### EV sensors
+
+These three sensors show what the EV plan does. They are unknown while EV planning is off.
+
+`sensor.alpha_ems_ev_charge_plan` — timestamp
+
+When the next planned charge block starts. **Attributes:** `next_start`, `next_kwh` (grid
+energy of that block) and `planned_total_kwh` (grid energy of the plan until departure).
+
+`sensor.alpha_ems_ev_expected_soc_at_departure` — **%**
+
+The state of charge the plan reaches at departure. It is unknown, not 0, when the car's
+SoC or the battery size is not known.
+
+`sensor.alpha_ems_ev_decision_reason` — enum
+
+Why the charger is on or off now: `charging`, `waiting`, `after_departure`,
+`not_connected`, `disabled`, `at_target`, `capped` or `input_problem`. The attribute
+`detail` carries the raw reason code.
 
 ### Plan sensors and plan_source
 

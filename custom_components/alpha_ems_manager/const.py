@@ -2739,6 +2739,12 @@ SENSOR_NEXT_PLANNED_ACTION: Final = "next_planned_action"
 #: ``next_planned_action``. Unknown when the plan never reaches the floor.
 SENSOR_MINIMUM_SOC_FORECAST: Final = "minimum_soc_forecast"
 
+#: Entity keys of the EV dashboard sensors (#1007): next planned charge block,
+#: expected SoC at departure and why the charger is on or off.
+SENSOR_EV_CHARGE_PLAN: Final = "ev_charge_plan"
+SENSOR_EV_EXPECTED_SOC_AT_DEPARTURE: Final = "ev_expected_soc_at_departure"
+SENSOR_EV_DECISION_REASON: Final = "ev_decision_reason"
+
 #: Entity key. The per-quarter LP plan for charts (#530); its ``quarters``
 #: attribute is too large for the recorder and is excluded from it.
 SENSOR_LP_PLAN_SERIES: Final = "lp_plan_series"

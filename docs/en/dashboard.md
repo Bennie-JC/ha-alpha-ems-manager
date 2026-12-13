@@ -31,6 +31,17 @@ entities:
   - entity: sensor.<device>_fallback_reason
 ```
 
+## EV charging
+
+```yaml
+type: entities
+title: EV charging
+entities:
+  - entity: sensor.<device>_ev_charge_plan
+  - entity: sensor.<device>_ev_expected_soc_at_departure
+  - entity: sensor.<device>_ev_decision_reason
+```
+
 ## Net return
 
 ```yaml

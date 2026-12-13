@@ -691,6 +691,18 @@
           "returning": "Terugkeren"
         }
       },
+      "ev_decision_reason": {
+        "state": {
+          "charging": "Laadt",
+          "waiting": "Wacht op een goedkoper moment",
+          "after_departure": "Na vertrek",
+          "not_connected": "Niet aangesloten",
+          "disabled": "EV-planning uit",
+          "at_target": "Al op doel",
+          "capped": "Begrensd (lader of importlimiet)",
+          "input_problem": "Ontbrekende of ongeldige invoer"
+        }
+      },
       "economic_action": {
         "name": "Economische actie",
         "state": {
