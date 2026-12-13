@@ -358,6 +358,7 @@ def test_tariff_options_empty_date_applies_the_supplier_profile(monkeypatch):
         feed_in_compensation=0.002,
         feed_in_fee_per_kwh=0.003,
         feed_in_fee_fixed_month_eur=1.5,
+        feed_in_floor_fraction=0.4,
     )
     monkeypatch.setattr(
         registry_notice,
@@ -370,6 +371,7 @@ def test_tariff_options_empty_date_applies_the_supplier_profile(monkeypatch):
     assert opts.automatic_rules is True
     assert opts.purchase_margin_eur_kwh == 0.011
     assert opts.export_adjustment_eur_kwh == 0.002
+    assert opts.export_floor_fraction_profile == 0.4
     assert opts.feed_in_fee_profile_eur_kwh == 0.003
 
 
