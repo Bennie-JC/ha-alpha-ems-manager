@@ -19,6 +19,9 @@ GROUPS: tuple[str, ...] = (GROUP_INPUTS, GROUP_SYSTEM)
 
 #: Input checks: a sensor not updated for longer than this is stale.
 STALENESS_LIMIT_S = 900
+#: Power sensors may sit at a constant value (0 at night) and not change; they
+#: are stale only when not even reported for this long.
+STALENESS_POWER_LIMIT_S = 86400
 #: Sign check: samples needed in the window, magnitude below which a sample is
 #: noise, and the share of significant samples that must point the wrong way.
 SIGN_MIN_SAMPLES = 5

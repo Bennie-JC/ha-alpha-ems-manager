@@ -155,6 +155,9 @@ async def test_options_kept_and_obsolete_keys_only_when_mapped(
     assert {(d["key"], d["target"]) for d in dropped} == {
         (key, "_retired_options") for key in RETIRED
     }
+    assert {d["key"]: d["value"] for d in dropped} == {
+        key: fx.OPTIONS[key] for key in RETIRED
+    }
     # Every other key is still there.
     assert set(options) - {"_retired_options", "migration_backup"} == {
         k for k in fx.OPTIONS if k not in RETIRED

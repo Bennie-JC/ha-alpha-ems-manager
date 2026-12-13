@@ -50,13 +50,20 @@ def assess_tariffs(
     rule_set: RuleSet = DUTCH_RULES,
     import_prices: Sequence[float] | None = None,
     export_prices: Sequence[float] | None = None,
+    supplier_configured: bool = False,
 ) -> TariffAssessment:
-    """Assess the tariffs of the window starting on ``local_date``."""
+    """Assess the tariffs of the window starting on ``local_date``.
+
+    ``supplier_configured`` means a supplier and contract are set: without a
+    resolved profile the prices are then guesses, so the result is unconfirmed.
+    """
     reasons = _statutory_status(resolution, rule_set, local_date)
     profile = resolution.profile if resolution else None
     reasons.update(
         f"unconfirmed_supplier_profile:{k}" for k in unconfirmed_kinds(profile)
     )
+    if supplier_configured and profile is None:
+        reasons.add("unconfirmed_supplier_profile")
     if options is None:
         reasons.add("no_tariff_options")
     if (

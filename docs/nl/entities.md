@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **52 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 55 (plus maximaal drie optionele verwachtingssensoren en de COP-prognosefoutentrend-sensor, alleen met airco-planning).
+**In één zin:** Alpha EMS maakt **53 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 56 (plus maximaal drie optionele verwachtingssensoren en de COP-prognosefoutentrend-sensor, alleen met airco-planning).
 
-<!-- entity-count: 55 -->
+<!-- entity-count: 56 -->
 
 ## Waarom dit belangrijk is
 
@@ -538,6 +538,7 @@ nooit `0`.
 | Solve time | `sensor.alpha_ems_solve_time` | ms | meting |
 | Active strategy | `sensor.alpha_ems_active_strategy` | — | `lp`, `native`, `off` (`dp` is een verouderde waarde die verdwijnt) |
 | System status | `sensor.alpha_ems_system_status` | — | `ok`, `warning`, `problem`: het slechtste resultaat van de installatiecontroles; attributen bevatten de aantallen en de mislukte controle-id's |
+| Battery efficiency | `sensor.alpha_ems_battery_efficiency` | % | De geleerde round-trip-efficiëntie van de batterij; attributen `configured`, `learned` en `gap_pct` (geleerd min ingesteld). Onbekend tot het geleerd is, met `unavailable_reason` als uitleg |
 | Fallback reason | `sensor.alpha_ems_fallback_reason` | — | `unknown` als er geen terugval is |
 | Net return today | `sensor.alpha_ems_net_return_today` | EUR | totaal, reset om lokale middernacht |
 | Net return this month | `sensor.alpha_ems_net_return_this_month` | EUR | totaal, reset op de eerste van de maand om lokale middernacht |

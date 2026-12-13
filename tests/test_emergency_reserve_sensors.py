@@ -212,9 +212,20 @@ async def _added(options: dict) -> list:
     )
     added: list = []
     entry = SimpleNamespace(runtime_data=coordinator)
-    await sensor_module.async_setup_entry(
-        None, entry, lambda entities: added.extend(entities)
-    )
+    # Setup reads translations through ``hass``; this test has none and does not
+    # care about the steering texts.
+    real_loader = sensor_module.async_load_steering_texts
+
+    async def _no_texts(_hass) -> None:
+        return None
+
+    sensor_module.async_load_steering_texts = _no_texts
+    try:
+        await sensor_module.async_setup_entry(
+            None, entry, lambda entities: added.extend(entities)
+        )
+    finally:
+        sensor_module.async_load_steering_texts = real_loader
     return added
 
 

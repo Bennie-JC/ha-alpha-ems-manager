@@ -61,7 +61,6 @@ from .const import (
     CONF_BATTERY_MIN_SOC_PERCENT,
     CONF_BATTERY_POWER_ENTITY,
     CONF_BATTERY_POWER_SIGN,
-    CONF_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     CONF_BATTERY_SOC_ENTITY,
     CONF_BATTERY_SUBSIDY_EUR,
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
@@ -91,6 +90,7 @@ from .const import (
     CONF_EMERGENCY_LONGITUDE,
     CONF_EMERGENCY_POSTCODE,
     CONF_EMERGENCY_RESERVE_ENABLED,
+    CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT,
     CONF_EMERGENCY_TARGET_ANNOUNCED,
     CONF_EMERGENCY_TARGET_ELEVATED,
     CONF_EMERGENCY_TARGET_NORMAL,
@@ -118,8 +118,10 @@ from .const import (
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
+    CONF_GRID_POWER_ALT_ENTITY,
     CONF_GRID_POWER_ENTITY,
     CONF_GRID_POWER_SIGN,
+    CONF_GRID_SOURCE_OVERRIDE,
     CONF_HAS_PV,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONF_HOUSE_LOAD_ENTITY,
@@ -131,7 +133,9 @@ from .const import (
     CONF_OWN_PRICE_SOURCE_ORDER,
     CONF_PRICE_RETENTION_DAYS,
     CONF_PV_CURTAIL_SUPPORTED,
+    CONF_PV_POWER_ALT_ENTITY,
     CONF_PV_POWER_ENTITY,
+    CONF_PV_SOURCE_OVERRIDE,
     CONF_REGISTRY_REMOTE_UPDATE,
     CONF_SCHEDULE_CHARGE_START,
     CONF_SCHEDULE_CHARGE_STOP,
@@ -163,7 +167,6 @@ from .const import (
     DEFAULT_AUTO_DASHBOARD,
     DEFAULT_BATTERY_MIN_SOC_PERCENT,
     DEFAULT_BATTERY_POWER_SIGN,
-    DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     DEFAULT_BOILER_CONTROL_ENABLED,
     DEFAULT_BOILER_PLANNING_ENABLED,
@@ -249,6 +252,8 @@ from .const import (
     MIN_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     MIN_MINIMUM_TRADE_GAIN_EUR,
     PRICE_SOURCES,
+    SOURCE_OVERRIDE_AUTO,
+    SOURCE_OVERRIDES,
     STEERING_ALPHAESS_OWN,
     STEERING_EMS_LP,
     STEERING_OPTIONS,
@@ -424,6 +429,10 @@ _EFFICIENCY_SELECTOR = _number_selector(
     maximum=MAX_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     step=1.0,
     unit="%",
+)
+
+_RESERVE_OVERRIDE_SELECTOR = _number_selector(
+    minimum=0.0, maximum=100.0, step=1.0, unit="%"
 )
 
 _BOILER_DEMAND_SELECTOR = _number_selector(
@@ -1348,10 +1357,6 @@ def _battery_planning_schema(
                 ): _MIN_SOC_SELECTOR,
                 vol.Required(CONF_BATTERY_MAX_CHARGE_KW): _BATTERY_POWER_SELECTOR,
                 vol.Required(CONF_BATTERY_MAX_DISCHARGE_KW): _BATTERY_POWER_SELECTOR,
-                vol.Required(
-                    CONF_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
-                    default=DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
-                ): _EFFICIENCY_SELECTOR,
             }
         )
     return vol.Schema(
@@ -1380,13 +1385,6 @@ def _battery_planning_schema(
                     "suggested_value": current(CONF_BATTERY_MAX_DISCHARGE_KW, None)
                 },
             ): _BATTERY_POWER_SELECTOR,
-            vol.Required(
-                CONF_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
-                default=current(
-                    CONF_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
-                    DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
-                ),
-            ): _EFFICIENCY_SELECTOR,
         }
     )
 
@@ -1394,7 +1392,10 @@ def _battery_planning_schema(
 _LEARNED_OVERRIDE_KEYS: tuple[str, ...] = (
     CONF_BATTERY_EFFICIENCY_OVERRIDE,
     CONF_BOILER_KWH_DAY_OVERRIDE,
+    CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT,
     CONF_EV_KWH_DAY_OVERRIDE,
+    CONF_GRID_POWER_ALT_ENTITY,
+    CONF_PV_POWER_ALT_ENTITY,
 )
 
 
@@ -1419,11 +1420,40 @@ def _learned_override_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
                 },
             ): _BOILER_DEMAND_SELECTOR,
             vol.Optional(
+                CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT,
+                description={
+                    "suggested_value": current(
+                        CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT, None
+                    )
+                },
+            ): _RESERVE_OVERRIDE_SELECTOR,
+            vol.Optional(
                 CONF_EV_KWH_DAY_OVERRIDE,
                 description={
                     "suggested_value": current(CONF_EV_KWH_DAY_OVERRIDE, None)
                 },
             ): _EV_DEMAND_SELECTOR,
+            vol.Optional(
+                CONF_GRID_POWER_ALT_ENTITY,
+                description={
+                    "suggested_value": current(CONF_GRID_POWER_ALT_ENTITY, None)
+                },
+            ): _POWER_SELECTOR,
+            vol.Optional(
+                CONF_GRID_SOURCE_OVERRIDE,
+                default=current(CONF_GRID_SOURCE_OVERRIDE, None)
+                or SOURCE_OVERRIDE_AUTO,
+            ): _choice_selector(list(SOURCE_OVERRIDES)),
+            vol.Optional(
+                CONF_PV_POWER_ALT_ENTITY,
+                description={
+                    "suggested_value": current(CONF_PV_POWER_ALT_ENTITY, None)
+                },
+            ): _POWER_SELECTOR,
+            vol.Optional(
+                CONF_PV_SOURCE_OVERRIDE,
+                default=current(CONF_PV_SOURCE_OVERRIDE, None) or SOURCE_OVERRIDE_AUTO,
+            ): _choice_selector(list(SOURCE_OVERRIDES)),
         }
     )
 

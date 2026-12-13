@@ -873,6 +873,21 @@ CONF_BATTERY_EFFICIENCY_OVERRIDE: Final = "battery_efficiency_override"
 #: learned one is not reliable.
 CONF_BOILER_KWH_DAY_OVERRIDE: Final = "boiler_kwh_day_override"
 CONF_EV_KWH_DAY_OVERRIDE: Final = "ev_kwh_day_override"
+#: Advanced measurement-source selection for the grid-power and PV-power flows:
+#: one optional alternative (second candidate) sensor per flow and one source
+#: override per flow. Empty alternative means a single source and no change.
+CONF_GRID_POWER_ALT_ENTITY: Final = "grid_power_alt_entity"
+CONF_PV_POWER_ALT_ENTITY: Final = "pv_power_alt_entity"
+CONF_GRID_SOURCE_OVERRIDE: Final = "grid_source_override"
+CONF_PV_SOURCE_OVERRIDE: Final = "pv_source_override"
+SOURCE_OVERRIDE_AUTO: Final = "auto"
+SOURCE_OVERRIDE_PRIMARY: Final = "primary"
+SOURCE_OVERRIDE_ALTERNATIVE: Final = "alternative"
+SOURCE_OVERRIDES: Final = (
+    SOURCE_OVERRIDE_AUTO,
+    SOURCE_OVERRIDE_PRIMARY,
+    SOURCE_OVERRIDE_ALTERNATIVE,
+)
 #: Safe defaults (kWh/day) and the accepted range of a device demand override.
 DEFAULT_DEVICE_DEMAND_KWH_DAY: Final = {"boiler": 3.0, "ev": 5.0}
 MAX_DEVICE_DEMAND_KWH_DAY: Final = {"boiler": 50.0, "ev": 200.0}
@@ -2848,6 +2863,8 @@ SENSOR_NG_ACTIVE_STRATEGY: Final = "ng_active_strategy"
 SENSOR_NG_FALLBACK_REASON: Final = "ng_fallback_reason"
 #: Worst result of the installation health checks (ok / warning / problem).
 SENSOR_SYSTEM_STATUS: Final = "system_status"
+#: Learned round-trip efficiency in percent, beside the configured value.
+SENSOR_BATTERY_EFFICIENCY: Final = "battery_efficiency"
 SYSTEM_STATUS_OPTIONS: Final = ("ok", "warning", "problem")
 SENSOR_NG_NET_RETURN_TODAY: Final = "ng_net_return_today"
 SENSOR_NG_NET_RETURN_MONTH: Final = "ng_net_return_month"
@@ -5729,6 +5746,10 @@ CONF_EMERGENCY_BACKUP_MAX_KW: Final = "emergency_backup_max_kw"
 DEFAULT_EMERGENCY_BACKUP_MAX_KW: Final = None
 CONF_EMERGENCY_CRITICAL_LOAD_KW: Final = "emergency_critical_load_kw"
 DEFAULT_EMERGENCY_CRITICAL_LOAD_KW: Final = None
+#: Advanced override of the everyday (normal) emergency reserve, in percent of
+#: the battery. Empty (absent) means the learned suggestion, else the configured
+#: ``CONF_EMERGENCY_TARGET_NORMAL``.
+CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT: Final = "emergency_reserve_override_percent"
 # Latitude and longitude default to the Home Assistant home location.
 CONF_EMERGENCY_LATITUDE: Final = "emergency_latitude"
 CONF_EMERGENCY_LONGITUDE: Final = "emergency_longitude"

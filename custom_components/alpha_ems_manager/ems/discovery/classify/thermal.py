@@ -27,6 +27,7 @@ SOURCE_KIND = "classifier.thermal"
 
 _HEAT_PUMP = frozenset({"heatpump", "heat_pump", "hp"})
 _AIR_CON = frozenset({"ac", "aircon", "airconditioner", "conditioner", "split"})
+_VEHICLE = frozenset({"car", "vehicle", "ev"})
 _BOILER = frozenset({"boiler", "dhw", "cylinder"})
 _OUTDOOR = frozenset({"outdoor", "outside", "exterior", "ambient"})
 _INDOOR = frozenset({"indoor", "inside", "room", "living", "bedroom"})
@@ -134,7 +135,7 @@ def classify_thermal(snapshot: RegistrySnapshot) -> dict[str, Any]:
         )
         if is_boiler:
             boiler_refs.setdefault(ref, []).append(e)
-        elif e.domain == "climate":
+        elif e.domain == "climate" and not toks & _VEHICLE:
             climates.append(e)
     boiler_devs = {r for r in boiler_refs if r in by_device}
 

@@ -26,12 +26,14 @@ from custom_components.alpha_ems_manager.ems.discovery.classify import (
 from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from . import scenarios_adapter
-from .cases import FLAGS, PATH_FRESH, Case
+from .cases import Case
 from .test_matrix import (
+    FULL_CASE,
     _dashboard_profile,
+    _drive_charge_campaign,
     _expected_views,
-    _run_shadow_cycle,
     assert_no_writes,
+    surface,  # noqa: F401
     writes,  # noqa: F401
 )
 
@@ -42,8 +44,6 @@ _ENTITY_ID = re.compile(
 )
 
 pytestmark = pytest.mark.usefixtures("confirmed_tariffs")
-
-FULL_CASE = Case(PATH_FRESH, frozenset(FLAGS))
 
 
 def write_summary(summary: dict[str, Any]) -> Path | None:
@@ -57,7 +57,12 @@ def write_summary(summary: dict[str, Any]) -> Path | None:
 
 
 async def run_proof(
-    hass: HomeAssistant, case: Case, base_entry, recorded: list[tuple[Any, ...]]
+    hass: HomeAssistant,
+    case: Case,
+    base_entry,
+    recorded: list[tuple[Any, ...]],
+    frank,
+    surface,  # noqa: F811
 ) -> tuple[dict[str, Any], Any]:
     """Walk ``case`` through the five stages; return (summary, entry)."""
     stages: list[dict[str, Any]] = []
@@ -89,7 +94,8 @@ async def run_proof(
 
     # 4. Shadow steering: decisions are computed, nothing is written.
     recorded.clear()
-    await _run_shadow_cycle(hass, entry)
+    await _drive_charge_campaign(hass, entry, frank, surface, CONTROL_MODE_SHADOW)
+    coordinator = entry.runtime_data  # the campaign reloads the entry
     assert_no_writes(recorded)
     record(
         "shadow",
@@ -111,9 +117,9 @@ async def run_proof(
 
 
 @pytest.fixture
-async def proof(hass, writes, source_entities, mock_config_entry):  # noqa: F811
+async def proof(hass, writes, source_entities, frank, surface, mock_config_entry):  # noqa: F811
     await hass.config.async_set_time_zone("Europe/Amsterdam")
-    return await run_proof(hass, FULL_CASE, mock_config_entry, writes)
+    return await run_proof(hass, FULL_CASE, mock_config_entry, writes, frank, surface)
 
 
 async def test_proof_passes_all_five_stages(proof, writes) -> None:  # noqa: F811

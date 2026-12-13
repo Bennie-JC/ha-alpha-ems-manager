@@ -145,6 +145,7 @@ from .const import (
     CONF_CONTROL_EXPORT_MARGIN_PERCENT,
     CONF_DAILY_HOUSE_LOAD_ENTITY,
     CONF_DRY_RUN,
+    CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT,
     CONF_ENERGY_TAX_EUR_KWH,
     CONF_ENERGY_TAX_TABLE,
     CONF_ENTSOE_TOKEN,
@@ -157,8 +158,10 @@ from .const import (
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
+    CONF_GRID_POWER_ALT_ENTITY,
     CONF_GRID_POWER_ENTITY,
     CONF_GRID_POWER_SIGN,
+    CONF_GRID_SOURCE_OVERRIDE,
     CONF_HAS_PV,
     CONF_HOUSE_LOAD_ENTITY,
     CONF_MAX_EXPORT_KW,
@@ -167,7 +170,9 @@ from .const import (
     CONF_OWN_PRICE_SOURCE_ENABLED,
     CONF_OWN_PRICE_SOURCE_ORDER,
     CONF_PRICE_RETENTION_DAYS,
+    CONF_PV_POWER_ALT_ENTITY,
     CONF_PV_POWER_ENTITY,
+    CONF_PV_SOURCE_OVERRIDE,
     CONF_SCHEDULE_CHARGE_START,
     CONF_SCHEDULE_CHARGE_STOP,
     CONF_SCHEDULE_DISCHARGE_START,
@@ -415,6 +420,8 @@ from .const import (
     SHORTFALL_QUARTER_EXPIRED,
     SHORTFALL_SENSOR_INCOHERENCE,
     SHORTFALL_TARGET_REACHED,
+    SOURCE_OVERRIDE_AUTO,
+    SOURCE_OVERRIDES,
     STEERING_ALPHAESS_OWN,
     STEERING_EMS_LP,
     STOP_SCOPE_ABORT,
@@ -456,6 +463,7 @@ from .economic_snapshot import (
     start_energy_at_index,
 )
 from .ems.discovery.profile import InstallationProfile
+from .ems.emergency_reserve.learned import ReserveSuggestion
 from .ems.emergency_reserve.runtime import physical_floor_percent
 from .ems.emergency_reserve.types import ReserveDecision
 from .ems.execution.external_writes import ExternalWriteTracker
@@ -527,7 +535,13 @@ from .ems_runtime import (
     quality as insight_quality,
 )
 from .ems_runtime.health_collect import run_health
+from .ems_runtime.learned import (
+    SourceResolution,
+    SourceSeries,
+    record_source_samples,
+)
 from .ems_runtime.load_models import teach_load_models
+from .ems_runtime.price_notice import PriceNotice, sync_price_issue
 from .ems_runtime.prices import update_price_history
 from .ems_runtime.roles import (
     build_role_accumulators,
@@ -878,6 +892,11 @@ _EXECUTION_SCOPE = (
 )
 
 
+def _source_override(raw: Any) -> str:
+    """Return a stored source override, ``auto`` for anything unknown."""
+    return raw if raw in SOURCE_OVERRIDES else SOURCE_OVERRIDE_AUTO
+
+
 def _optional_number(raw: Any) -> float | None:
     """Return a stored numeric option as a float, or ``None``.
 
@@ -1027,10 +1046,19 @@ class SourceConfig:
     #: Advanced override of the LP round-trip efficiency in percent; ``None`` =
     #: none (the learned value or the configured one is used).
     battery_efficiency_override_percent: float | None = None
+    #: Advanced override of the normal emergency reserve in percent; ``None`` =
+    #: the learned suggestion or the configured target.
+    emergency_reserve_override_percent: float | None = None
     #: Advanced overrides of the learned boiler and EV energy (kWh/day);
     #: ``None`` = learned value or default.
     boiler_kwh_day_override: float | None = None
     ev_kwh_day_override: float | None = None
+    #: Advanced measurement-source selection (grid and PV power): an optional
+    #: alternative sensor per flow and a source override (auto|primary|alternative).
+    grid_power_alt_entity: str | None = None
+    pv_power_alt_entity: str | None = None
+    grid_source_override: str = SOURCE_OVERRIDE_AUTO
+    pv_source_override: str = SOURCE_OVERRIDE_AUTO
     #: Own price source (default off; read-only plumbing, no consumer yet).
     own_price_source_enabled: bool = DEFAULT_OWN_PRICE_SOURCE_ENABLED
     own_price_source_order: tuple[str, ...] = DEFAULT_OWN_PRICE_SOURCE_ORDER
@@ -1099,10 +1127,17 @@ class SourceConfig:
             battery_efficiency_override_percent=_optional_number(
                 value(CONF_BATTERY_EFFICIENCY_OVERRIDE)
             ),
+            emergency_reserve_override_percent=_optional_number(
+                value(CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT)
+            ),
             boiler_kwh_day_override=_optional_number(
                 value(CONF_BOILER_KWH_DAY_OVERRIDE)
             ),
             ev_kwh_day_override=_optional_number(value(CONF_EV_KWH_DAY_OVERRIDE)),
+            grid_power_alt_entity=value(CONF_GRID_POWER_ALT_ENTITY) or None,
+            pv_power_alt_entity=value(CONF_PV_POWER_ALT_ENTITY) or None,
+            grid_source_override=_source_override(value(CONF_GRID_SOURCE_OVERRIDE)),
+            pv_source_override=_source_override(value(CONF_PV_SOURCE_OVERRIDE)),
             control_export_margin_percent=_number(
                 value(CONF_CONTROL_EXPORT_MARGIN_PERCENT),
                 DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
@@ -2036,6 +2071,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.airco_write_store: AircoWriteStore | None = None
         self.ems_learned: LearnedState = LearnedState()
         self.ems_cop_samples: tuple = ()
+        #: Memory-only candidate series and the resolved measurement source per
+        #: flow ("grid", "pv"); empty while no alternative entity is configured.
+        self.source_series: dict[str, SourceSeries] = {}
+        self.source_resolution: dict[str, SourceResolution] = {}
         self.forecast_error_trend = ErrorTrend()
         #: Migration marker document, loaded read-only at setup (None = none).
         self.storage_marker: dict[str, Any] | None = None
@@ -2060,6 +2099,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.ems_fallback_notices = FallbackNotices()
         self.weather: WeatherState = WeatherState()
         self.ems_weather_notice = WeatherNotice()
+        self.ems_price_notice = PriceNotice()
         self._lp_ran_this_refresh = False
         #: Copy of ``_lp_ran_this_refresh`` taken before it is reset, so the owner
         #: return can tell whether the last refresh was steered by the LP.
@@ -2146,6 +2186,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Learned battery model (standby, round trip, capacity); ``None`` until
         #: enough evidence exists. Read by the planner bridge, bounds applied there.
         self.learned_battery: BatteryEstimate | None = None
+        #: Advisory learned normal emergency reserve (see ``learned_reserve``).
+        self.learned_reserve: ReserveSuggestion | None = None
         #: Local day on which the learner last ran (once per local day).
         self._battery_learn_day: date | None = None
         #: Local day on which the weather error learning last ran.
@@ -3055,19 +3097,44 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Public accessor for the battery state of charge in percent (#553)."""
         return self._read_soc_percent()
 
-    def read_flows(self) -> PowerFlows:
-        """Return the current snapshot in the canonical internal convention."""
+    def read_power_w(self, entity_id: str | None) -> float | None:
+        """Public read of a source power in watts (diagnostics)."""
+        return self._read_power(entity_id)
+
+    def resolved_entity(self, flow: str) -> str | None:
+        """Return the entity the LP reads for ``flow`` ("grid" or "pv").
+
+        The configured entity unless the source selector resolved the
+        alternative (an override, or a clearly better source in auto mode).
+        """
+        resolution = self.source_resolution.get(flow)
+        if resolution is not None:
+            return resolution.entity
+        return (
+            self.config.grid_power_entity
+            if flow == "grid"
+            else self.config.pv_power_entity
+        )
+
+    def read_flows(
+        self, *, grid_entity: str | None = None, pv_entity: str | None = None
+    ) -> PowerFlows:
+        """Return the current snapshot in the canonical internal convention.
+
+        ``grid_entity`` / ``pv_entity`` substitute a candidate sensor for that
+        flow (used to score duplicate sources); default is the resolved source.
+        """
         battery_charge, battery_discharge = split_battery_power(
             self._read_power(self.config.battery_power_entity),
             self.config.battery_power_sign,
         )
         grid_import, grid_export = split_grid_power(
-            self._read_power(self.config.grid_power_entity),
+            self._read_power(grid_entity or self.resolved_entity("grid")),
             self.config.grid_power_sign,
         )
         # With no PV array the generation term is a known zero, not missing
         # data, so the balance check stays usable for PV-less installations.
-        pv = self._read_power(self.config.pv_power_entity)
+        pv = self._read_power(pv_entity or self.resolved_entity("pv"))
         if not self.config.has_pv:
             pv = 0.0
 
@@ -3205,6 +3272,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # write -- and taken after the sample so the cursor is this tick's.
         self._snapshot_open_integration()
         self._sample_balance()
+        record_source_samples(self, moment.timestamp())
         self.hass.async_create_task(self._async_physical_tick(moment))
 
     async def _async_physical_tick(self, now: datetime) -> None:
@@ -14420,6 +14488,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             apply_vat=False,
             today_available=True,
             tomorrow_available=True,
+            provenance=PriceProvenance(
+                source_updated_at=self.price_store.fetched_at(day)
+                if self.price_store
+                else None
+            ),
         )
         if not forecast.available:
             return None
@@ -14543,6 +14616,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             store.schedule_save()
         except Exception:
             _LOGGER.debug("own price refresh failed", exc_info=True)
+        try:
+            sync_price_issue(self, now)
+        except Exception:
+            _LOGGER.debug("price notice failed", exc_info=True)
         held = [
             d
             for d in store.days()
