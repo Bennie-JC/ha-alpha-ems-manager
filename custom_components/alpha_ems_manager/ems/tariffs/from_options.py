@@ -79,6 +79,7 @@ class TariffOptions:
     export_adjustment_eur_kwh: float | None = None
     feed_in_fee_profile_eur_kwh: float | None = None
     feed_in_fee_fixed_month_eur: float | None = None
+    export_floor_fraction_profile: float | None = None
     #: True when the user left the date empty: the statutory table drives it.
     automatic_rules: bool = False
     #: ``"auto"`` (statutory netting end, no date entered) or ``"override"`` (a
@@ -321,6 +322,7 @@ def _price_segments(
                 export_floor=options.export_floor_eur_kwh,
                 feed_in_fee=options.feed_in_fee_eur_kwh
                 + (options.feed_in_fee_profile_eur_kwh or 0.0),
+                export_floor_fraction=options.export_floor_fraction_profile or 0.0,
                 **extra,
             )
         else:

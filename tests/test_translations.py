@@ -47,7 +47,6 @@ EXPECTED_CONFIG_FIELDS: dict[str, list[str]] = {
         "battery_min_soc_percent",
         "battery_max_charge_kw",
         "battery_max_discharge_kw",
-        "battery_round_trip_efficiency_percent",
     ],
     "solar": ["pv_power_entity"],
     # beta.48 added the optional cumulative export counter here: the one energy
@@ -86,6 +85,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     "advanced": [
         "battery_efficiency_override",
         "boiler_kwh_day_override",
+        "emergency_reserve_override_percent",
         "ev_kwh_day_override",
         "grid_power_alt_entity",
         "grid_source_override",
@@ -154,7 +154,6 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "battery_min_soc_percent",
         "battery_max_charge_kw",
         "battery_max_discharge_kw",
-        "battery_round_trip_efficiency_percent",
     ],
     # Phase 4. Two fields, both with defaults. The execution-enable key is
     # deliberately absent: while the release barrier makes it unable to change

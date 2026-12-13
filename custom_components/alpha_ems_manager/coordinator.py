@@ -145,6 +145,7 @@ from .const import (
     CONF_CONTROL_EXPORT_MARGIN_PERCENT,
     CONF_DAILY_HOUSE_LOAD_ENTITY,
     CONF_DRY_RUN,
+    CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT,
     CONF_ENERGY_TAX_EUR_KWH,
     CONF_ENERGY_TAX_TABLE,
     CONF_ENTSOE_TOKEN,
@@ -462,6 +463,7 @@ from .economic_snapshot import (
     start_energy_at_index,
 )
 from .ems.discovery.profile import InstallationProfile
+from .ems.emergency_reserve.learned import ReserveSuggestion
 from .ems.emergency_reserve.runtime import physical_floor_percent
 from .ems.emergency_reserve.types import ReserveDecision
 from .ems.execution.external_writes import ExternalWriteTracker
@@ -1044,6 +1046,9 @@ class SourceConfig:
     #: Advanced override of the LP round-trip efficiency in percent; ``None`` =
     #: none (the learned value or the configured one is used).
     battery_efficiency_override_percent: float | None = None
+    #: Advanced override of the normal emergency reserve in percent; ``None`` =
+    #: the learned suggestion or the configured target.
+    emergency_reserve_override_percent: float | None = None
     #: Advanced overrides of the learned boiler and EV energy (kWh/day);
     #: ``None`` = learned value or default.
     boiler_kwh_day_override: float | None = None
@@ -1121,6 +1126,9 @@ class SourceConfig:
             ),
             battery_efficiency_override_percent=_optional_number(
                 value(CONF_BATTERY_EFFICIENCY_OVERRIDE)
+            ),
+            emergency_reserve_override_percent=_optional_number(
+                value(CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT)
             ),
             boiler_kwh_day_override=_optional_number(
                 value(CONF_BOILER_KWH_DAY_OVERRIDE)
@@ -2178,6 +2186,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Learned battery model (standby, round trip, capacity); ``None`` until
         #: enough evidence exists. Read by the planner bridge, bounds applied there.
         self.learned_battery: BatteryEstimate | None = None
+        #: Advisory learned normal emergency reserve (see ``learned_reserve``).
+        self.learned_reserve: ReserveSuggestion | None = None
         #: Local day on which the learner last ran (once per local day).
         self._battery_learn_day: date | None = None
         #: Local day on which the weather error learning last ran.

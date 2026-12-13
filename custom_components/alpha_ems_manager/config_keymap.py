@@ -71,6 +71,7 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "emergency_critical_load_kw",
         "emergency_dso",
         "emergency_has_backup",
+        "emergency_reserve_override_percent",
         "emergency_knmi_api_key",
         "emergency_latitude",
         "emergency_longitude",
