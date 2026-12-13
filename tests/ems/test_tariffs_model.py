@@ -89,3 +89,32 @@ def test_floor_and_fee_ignored_under_netting() -> None:
     rules = dataclasses.replace(RULES, netting=True, export_floor=0.5, feed_in_fee=0.3)
     imp, exp = quarter_prices([0.05, -0.1], rules)
     assert exp == imp
+
+
+def test_fraction_floor_beats_fee_reduced_price() -> None:
+    rules = dataclasses.replace(
+        RULES, export_adjustment=0.0, feed_in_fee=0.15, export_floor_fraction=0.5
+    )
+    assert quarter_prices([0.20], rules)[1][0] == pytest.approx(0.10)
+    no_fee = dataclasses.replace(rules, feed_in_fee=0.0)
+    assert quarter_prices([0.20], no_fee)[1][0] == pytest.approx(0.20)
+
+
+def test_fraction_floor_never_lifts_non_positive_market() -> None:
+    rules = dataclasses.replace(RULES, export_adjustment=0.0, export_floor_fraction=0.5)
+    assert quarter_prices([-0.05], rules)[1][0] == pytest.approx(-0.05)
+    assert quarter_prices([0.0], rules)[1][0] == 0.0
+
+
+def test_fraction_floor_then_absolute_floor_and_netting() -> None:
+    rules = dataclasses.replace(
+        RULES,
+        export_adjustment=0.0,
+        feed_in_fee=0.15,
+        export_floor_fraction=0.5,
+        export_floor=0.12,
+    )
+    assert quarter_prices([0.20], rules)[1][0] == pytest.approx(0.12)
+    netting = dataclasses.replace(rules, netting=True)
+    imp, exp = quarter_prices([0.20], netting)
+    assert exp == imp

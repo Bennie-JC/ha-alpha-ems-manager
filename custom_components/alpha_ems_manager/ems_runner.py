@@ -669,6 +669,7 @@ def _tariff_options(cfg: Any) -> TariffOptions | None:
         export_adjustment_eur_kwh=terms.feed_in_compensation,
         feed_in_fee_profile_eur_kwh=terms.feed_in_fee_per_kwh,
         feed_in_fee_fixed_month_eur=terms.feed_in_fee_fixed_month_eur,
+        export_floor_fraction_profile=terms.feed_in_floor_fraction,
     )
 
 
