@@ -41,6 +41,7 @@ from custom_components.alpha_ems_manager.const import (
 from custom_components.alpha_ems_manager.execution import (
     CARRY_REFUSED_BELOW_MINIMUM,
     OwnershipEvidence,
+    ReserveBreach,
     admit,
     affirms,
     carry_forward,
@@ -633,14 +634,14 @@ def test_a_target_at_the_minimum_is_admitted_as_before() -> None:
 
 
 def test_a_tiny_target_is_admitted_while_the_reserve_is_breached() -> None:
-    outcome = carry_forward(None, [_tiny()], OPENS, reserve_breach_active=True)
+    outcome = carry_forward(None, [_tiny()], OPENS, reserve_breach=ReserveBreach.YES)
     assert outcome.admitted is True
     assert outcome.refused is None
 
 
 def test_a_tiny_compelled_target_is_admitted_without_a_breach() -> None:
     outcome = carry_forward(
-        None, [_tiny(compelled_kwh=0.05)], OPENS, reserve_breach_active=False
+        None, [_tiny(compelled_kwh=0.05)], OPENS, reserve_breach=ReserveBreach.NO
     )
     assert outcome.admitted is True
     assert outcome.refused is None
@@ -649,7 +650,7 @@ def test_a_tiny_compelled_target_is_admitted_without_a_breach() -> None:
 @pytest.mark.parametrize("kwh", [0.0, 0.01, 0.1, 0.2499, 0.25, 3.0, 11.94])
 def test_a_breached_reserve_admits_every_target_size(kwh: float) -> None:
     raw = raw_target(battery_target_kwh=kwh)
-    outcome = carry_forward(None, [raw], OPENS, reserve_breach_active=True)
+    outcome = carry_forward(None, [raw], OPENS, reserve_breach=ReserveBreach.YES)
     assert outcome.admitted is True
 
 
@@ -671,3 +672,26 @@ def test_net_export_and_hold_are_untouched_by_the_minimum_guard() -> None:
             executable_intents=frozenset({intent}),
         )
         assert outcome.refused != CARRY_REFUSED_BELOW_MINIMUM
+
+
+def test_an_unknown_reserve_breach_refuses_a_tiny_new_buy() -> None:
+    outcome = carry_forward(
+        None, [_tiny()], OPENS, reserve_breach=ReserveBreach.UNKNOWN
+    )
+    assert outcome.admitted is False
+    assert outcome.refused == CARRY_REFUSED_BELOW_MINIMUM
+
+
+def test_an_unknown_reserve_breach_still_admits_a_compelled_target() -> None:
+    outcome = carry_forward(
+        None,
+        [_tiny(compelled_kwh=0.05)],
+        OPENS,
+        reserve_breach=ReserveBreach.UNKNOWN,
+    )
+    assert outcome.admitted is True
+
+
+def test_a_no_breach_refuses_a_tiny_new_buy() -> None:
+    outcome = carry_forward(None, [_tiny()], OPENS, reserve_breach=ReserveBreach.NO)
+    assert outcome.refused == CARRY_REFUSED_BELOW_MINIMUM
