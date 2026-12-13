@@ -323,7 +323,7 @@ from .ems.tariffs.from_options import options_from_mapping
 from .ems.tariffs.registry import Profile, Registry, profile_at
 from .ems.tariffs.rule_status import OVERRIDE, tariff_rule_statuses
 from .ems.tariffs.rules import CONFIRMED, DUTCH_RULES
-from .ems.tariffs.terms import UserTerms, unconfirmed_kinds
+from .ems.tariffs.terms import ProfileConfirmation, UserTerms, unconfirmed_kinds
 from .ems_runtime.outage_failsafe import async_clear_failsafe
 from .ems_runtime.outage_shadow import shadow_export_present
 from .ems_runtime.registry_notice import async_load_registry
@@ -1227,7 +1227,7 @@ def _open_kinds(profile: Profile, terms: UserTerms) -> tuple[str, ...]:
     A component the user confirmed or gave an amount is no longer open. A
     missing value (no amount in the catalogue) can only be settled by an amount.
     """
-    settled = set(terms.confirmed_components) | {k for k, _ in terms.overrides}
+    settled = set(terms.components_for(profile)) | {k for k, _ in terms.overrides}
     return tuple(k for k in unconfirmed_kinds(profile) if k not in settled)
 
 
@@ -1237,7 +1237,7 @@ def _supplier_terms_schema(profile: Profile, terms: UserTerms) -> vol.Schema:
     fields: dict[Any, Any] = {
         vol.Required(
             "confirm_profile",
-            default=terms.confirmed_profile_version == profile.version,
+            default=terms.is_confirmed(profile),
         ): selector.BooleanSelector(),
     }
     conditions = sorted({c.condition for c in profile.components if c.condition})
@@ -1245,7 +1245,7 @@ def _supplier_terms_schema(profile: Profile, terms: UserTerms) -> vol.Schema:
         fields[
             vol.Optional(
                 "confirmed_conditions",
-                default=[c for c in conditions if c in terms.confirmed_conditions],
+                default=[c for c in conditions if c in terms.conditions_for(profile)],
             )
         ] = selector.SelectSelector(
             selector.SelectSelectorConfig(options=conditions, multiple=True)
@@ -1256,7 +1256,7 @@ def _supplier_terms_schema(profile: Profile, terms: UserTerms) -> vol.Schema:
             fields[
                 vol.Optional(
                     _confirm_key(comp.kind),
-                    default=comp.kind in terms.confirmed_components,
+                    default=comp.kind in terms.components_for(profile),
                 )
             ] = selector.BooleanSelector()
         key = vol.Optional(
@@ -3147,7 +3147,13 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         if profile is None:
             return await self.async_step_supplier()
         try:
-            terms = UserTerms.from_dict(data.get(CONF_USER_TERMS) or {})
+            terms = UserTerms.from_dict(
+                data.get(CONF_USER_TERMS) or {},
+                registry=registry,
+                supplier_id=data[CONF_SUPPLIER_ID],
+                contract_id=data[CONF_CONTRACT_ID],
+                today=dt_util.now().date(),
+            )
         except ValueError:
             terms = UserTerms()
         if user_input is not None:
@@ -3158,23 +3164,33 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     if user_input.get(_override_key(comp.kind)) is not None
                 )
             )
-            data[CONF_USER_TERMS] = UserTerms(
-                overrides=overrides,
-                confirmed_components=frozenset(
-                    kind
-                    for kind in unconfirmed_kinds(profile)
-                    if user_input.get(_confirm_key(kind))
-                ),
-                slim_terugleveren=terms.slim_terugleveren,
-                smart_battery_bonus=terms.smart_battery_bonus,
-                yearly_volume_kwh=terms.yearly_volume_kwh,
-                confirmed_conditions=frozenset(
-                    user_input.get("confirmed_conditions") or ()
-                ),
-                confirmed_profile_version=(
-                    profile.version if user_input["confirm_profile"] else None
-                ),
-            ).to_dict()
+            # The confirmation is stored against this profile only (version and
+            # valid_from); other profiles keep theirs, and unticking removes it.
+            confirmation = (
+                ProfileConfirmation(
+                    version=profile.version,
+                    valid_from=profile.valid_from,
+                    components=frozenset(
+                        kind
+                        for kind in unconfirmed_kinds(profile)
+                        if user_input.get(_confirm_key(kind))
+                    ),
+                    conditions=frozenset(user_input.get("confirmed_conditions") or ()),
+                )
+                if user_input["confirm_profile"]
+                else None
+            )
+            data[CONF_USER_TERMS] = (
+                UserTerms(
+                    overrides=overrides,
+                    slim_terugleveren=terms.slim_terugleveren,
+                    smart_battery_bonus=terms.smart_battery_bonus,
+                    yearly_volume_kwh=terms.yearly_volume_kwh,
+                    confirmations=terms.confirmations,
+                )
+                .with_confirmation(profile, confirmation)
+                .to_dict()
+            )
             return self.async_create_entry(title="", data=data)
         return self.async_show_form(
             step_id="supplier_terms",

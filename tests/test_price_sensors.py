@@ -491,26 +491,25 @@ def test_price_sensors_are_uncertain_while_a_component_is_unconfirmed(real_resol
     reg = load_bundled()
     profile = profile_at(reg, "frank-energie", "dynamic", date(2026, 6, 1))
     version = profile.version
+    stamp = {"version": version, "valid_from": profile.valid_from.isoformat()}
     open_kinds = unconfirmed_kinds(
         resolve(
             reg,
-            UserTerms(confirmed_profile_version=version),
+            UserTerms.from_dict({"confirmations": [stamp]}),
             "frank-energie",
             "dynamic",
             date(2026, 6, 1),
         ).profile
     )
     assert open_kinds
-    cfg = _supplier_config(confirmed_profile_version=version)
+    cfg = _supplier_config(confirmations=[stamp])
     for key in ("import_price", "export_price"):
         attrs = attrs_of(key, make_coordinator(config=cfg))
         assert attrs["uncertain"] is True
         assert attrs["uncertain_components"] == list(open_kinds)
 
     # Confirming every open component (no amounts) clears the flag.
-    cfg = _supplier_config(
-        confirmed_profile_version=version, confirmed_components=list(open_kinds)
-    )
+    cfg = _supplier_config(confirmations=[{**stamp, "components": list(open_kinds)}])
     attrs = attrs_of("import_price", make_coordinator(config=cfg))
     assert attrs["uncertain"] is False
     assert attrs["uncertain_components"] == []
