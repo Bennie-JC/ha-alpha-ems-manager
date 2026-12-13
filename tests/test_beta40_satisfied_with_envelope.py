@@ -28,6 +28,7 @@ from custom_components.alpha_ems_manager.const import (
     SHORTFALL_ABSORBING_FREE_PV,
     TICK_STOPPED_TARGET_REACHED,
 )
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .beta40_trace import HOUSE_KW, PV_KW, SURPLUS_KW
 from .conftest import BATTERY_POWER, GRID_POWER, HOUSE_LOAD, PV_POWER, set_sensor
@@ -35,7 +36,7 @@ from .forecast_helpers import NORMAL, local
 from .test_beta24_live_charge import LiveSurface, owned_live_charge
 from .test_beta27_quarter_execution import install, quarter_at
 
-pytestmark = pytest.mark.usefixtures("control_surface")
+pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
 
 DISPATCH_POWER = "input_number.alphaess_helper_dispatch_power"
 

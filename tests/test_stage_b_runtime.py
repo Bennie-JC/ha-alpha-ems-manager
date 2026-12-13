@@ -27,6 +27,7 @@ from custom_components.alpha_ems_manager.const import (
     CONTROL_MODE_SHADOW,
     STORAGE_MINOR_VERSION,
 )
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .conftest import BATTERY_SOC, set_sensor
 from .forecast_helpers import NORMAL, history_before, local, refresh_at, seed
@@ -40,7 +41,7 @@ from .test_beta24_live_charge import (
 from .test_control_modes import set_mode
 from .test_economic_published import allow_trading
 
-pytestmark = pytest.mark.usefixtures("control_surface")
+pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
 
 
 @pytest.fixture
