@@ -15,7 +15,7 @@ from datetime import date
 from typing import Any
 
 from .registry import COMPONENT_KINDS, Component, Profile, Registry, profile_at
-from .rules import DUTCH_RULES, UNCONFIRMED, RuleSet, rules_at
+from .rules import CONFIRMED, DUTCH_RULES, RuleSet, rules_at
 
 
 def _bool(raw: Any, name: str) -> bool:
@@ -216,6 +216,6 @@ def uncertain_terms(
         year = rules_at(local_date, rule_set)
         for name in ("energy_tax_eur_kwh", "tax_reduction_eur_year"):
             rv = getattr(year, name)
-            if rv.status == UNCONFIRMED or rv.value is None:
+            if rv.status != CONFIRMED or rv.value is None:
                 names.add(name)
     return tuple(sorted(names))

@@ -4,7 +4,7 @@ Pure Python, no Home Assistant imports. Only public rule values are held here.
 
 Re-check the 2027 values (energy tax and tax reduction) against the
 Belastingdienst tables once the Eerste Kamer has voted; until then they stay
-``unconfirmed``. A value that is not known is ``None``, never 0.
+``announced``. A value that is not known is ``None``, never 0.
 """
 
 from __future__ import annotations
@@ -15,10 +15,11 @@ from datetime import date
 from itertools import pairwise
 from typing import Literal
 
-Status = Literal["confirmed", "unconfirmed"]
+Status = Literal["confirmed", "announced", "missing"]
 
 CONFIRMED: Status = "confirmed"
-UNCONFIRMED: Status = "unconfirmed"
+ANNOUNCED: Status = "announced"
+MISSING: Status = "missing"
 
 
 @dataclass(frozen=True)
@@ -56,6 +57,8 @@ class RuleSet:
     years: tuple[YearRules, ...]
     vat: RuleValue
     netting_ends: date
+    # Status and source of ``netting_ends`` (``value`` stays None: it is a date).
+    netting_end_value: RuleValue = RuleValue(None, MISSING, "not set")
 
 
 RULES_2026 = YearRules(
@@ -85,13 +88,13 @@ RULES_2027 = YearRules(
     valid_from=date(2027, 1, 1),
     energy_tax_eur_kwh=RuleValue(
         0.0880,
-        UNCONFIRMED,
+        ANNOUNCED,
         "Passed the Tweede Kamer on 2026-11-12; the Eerste Kamer has not "
         "decided. Re-check after that vote.",
     ),
     tax_reduction_eur_year=RuleValue(
         519.58,
-        UNCONFIRMED,
+        ANNOUNCED,
         "Per connection, excl. VAT; from secondary sources only.",
     ),
 )
@@ -105,6 +108,14 @@ DUTCH_RULES = RuleSet(
         "https://business.gov.nl/finance-and-taxes/vat/vat-rates-and-exemptions/",
     ),
     netting_ends=date(2027, 1, 1),
+    netting_end_value=RuleValue(
+        None,
+        CONFIRMED,
+        "End of net metering (salderingsregeling) for small consumers on "
+        "2027-01-01: Wet afschaffing salderingsregeling (Dutch government "
+        "publication; see rijksoverheid.nl).",
+        "https://www.rijksoverheid.nl/",
+    ),
 )
 
 

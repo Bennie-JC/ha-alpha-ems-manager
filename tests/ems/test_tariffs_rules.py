@@ -8,20 +8,20 @@ from custom_components.alpha_ems_manager.ems.tariffs import rules
 
 def test_energy_tax_switches_on_2027_01_01():
     assert rules.energy_tax_at(date(2026, 12, 31)) == (0.09161, "confirmed")
-    assert rules.energy_tax_at(date(2027, 1, 1)) == (0.0880, "unconfirmed")
+    assert rules.energy_tax_at(date(2027, 1, 1)) == (0.0880, "announced")
     assert rules.energy_tax_at(date(2026, 1, 1)) == (0.09161, "confirmed")
 
 
 def test_2027_values_are_unconfirmed():
     y = rules.RULES_2027
-    assert y.energy_tax_eur_kwh.status == "unconfirmed"
-    assert y.tax_reduction_eur_year.status == "unconfirmed"
+    assert y.energy_tax_eur_kwh.status == "announced"
+    assert y.tax_reduction_eur_year.status == "announced"
     assert y.tax_reduction_eur_year.value == 519.58
 
 
 def test_unconfirmed_value_stays_unconfirmed_never_zero():
     y = rules.RULES_2027.tax_reduction_eur_year
-    assert y.status == "unconfirmed" and y.value != 0
+    assert y.status == "announced" and y.value != 0
 
 
 def test_netting_end_and_vat():
@@ -52,13 +52,13 @@ def test_describe_lists_every_value_with_status_and_source():
     ]
     by_key = {(r["year"], r["name"]): r for r in rows}
     assert by_key[(2026, "tax_reduction_eur_year")]["value"] == 519.80
-    assert by_key[(2027, "energy_tax_eur_kwh")]["status"] == "unconfirmed"
+    assert by_key[(2027, "energy_tax_eur_kwh")]["status"] == "announced"
     assert by_key[(2027, "tax_reduction_eur_year")]["value"] == 519.58
 
 
 def test_unconfirmed_values_have_no_invented_url():
     for r in rules.describe():
-        if r["status"] == "unconfirmed":
+        if r["status"] == "announced":
             assert r["source_url"] is None
 
 
@@ -87,7 +87,7 @@ def test_every_confirmed_value_has_a_url():
 
 def test_source_check_flags_a_confirmed_value_without_url():
     bare = rules.RuleValue(0.05, rules.CONFIRMED, "no document")
-    year = rules.YearRules(2030, bare, rules.RuleValue(None, rules.UNCONFIRMED, ""))
+    year = rules.YearRules(2030, bare, rules.RuleValue(None, rules.ANNOUNCED, ""))
     rule_set = rules.RuleSet((year,), rules.DUTCH_RULES.vat, date(2027, 1, 1))
     assert _confirmed_without_source(rule_set) == [(2030, "energy_tax_eur_kwh")]
 
@@ -104,7 +104,7 @@ def test_2026_tax_reduction_is_pinned_to_the_law():
     assert (tr.value, tr.status) == (519.80, "confirmed")
     assert tr.source_url == "https://wetten.overheid.nl/BWBR0007168/2026-01-01"
     assert "art. 63(1)" in tr.source and "BWBR0007168" in tr.source
-    assert rules.RULES_2027.tax_reduction_eur_year.status == "unconfirmed"
+    assert rules.RULES_2027.tax_reduction_eur_year.status == "announced"
 
 
 def _reductions(rule_set):
@@ -145,7 +145,7 @@ def test_user_reduction_from_early_date_covers_every_year():
 
 
 def test_unset_energy_tax_is_none_unconfirmed_never_zero():
-    unset = rules.RuleValue(None, rules.UNCONFIRMED, "not published yet")
+    unset = rules.RuleValue(None, rules.ANNOUNCED, "not published yet")
     unset_rules = dataclasses.replace(
         rules.DUTCH_RULES,
         years=tuple(
@@ -155,7 +155,7 @@ def test_unset_energy_tax_is_none_unconfirmed_never_zero():
     )
     value, status = rules.energy_tax_at(date(2027, 6, 1), unset_rules)
     assert value is None
-    assert status == rules.UNCONFIRMED
+    assert status == rules.ANNOUNCED
 
 
 def test_every_shipped_period_has_an_explicit_ascending_valid_from():

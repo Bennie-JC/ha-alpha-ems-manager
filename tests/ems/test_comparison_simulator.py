@@ -12,6 +12,9 @@ from custom_components.alpha_ems_manager.ems.comparison import (
     netting_credit,
     simulate_annual_cost,
 )
+from custom_components.alpha_ems_manager.ems.comparison.simulator import (
+    COMPARISON_UNCONFIRMED,
+)
 from custom_components.alpha_ems_manager.ems.tariffs.calculator import (
     supplier_quarter_tariffs,
 )
@@ -23,8 +26,8 @@ from custom_components.alpha_ems_manager.ems.tariffs.registry import (
     profile_at,
 )
 from custom_components.alpha_ems_manager.ems.tariffs.rules import (
+    ANNOUNCED,
     CONFIRMED,
-    UNCONFIRMED,
     RuleSet,
     RuleValue,
     YearRules,
@@ -44,7 +47,7 @@ def _rules(
     year = YearRules(
         2030,
         RuleValue(tax, tax_status, "invented"),
-        RuleValue(reduction, CONFIRMED if reduction is not None else UNCONFIRMED, ""),
+        RuleValue(reduction, CONFIRMED if reduction is not None else ANNOUNCED, ""),
     )
     return RuleSet((year,), RuleValue(VAT, CONFIRMED, "invented"), netting_ends)
 
@@ -122,7 +125,7 @@ def test_unconfirmed_bonus_adds_nothing_to_low() -> None:
     prof = profile(comp("feed_in_bonus", 0.03, condition="slim"))
     r = run(prof)
     b = by_name(r)["feed_in_bonus"]
-    assert b.status == UNCONFIRMED
+    assert b.status == COMPARISON_UNCONFIRMED
     assert b.low == 0.0
     assert b.high == pytest.approx(1200 * 0.03)
     assert r.total_low < r.total_high
@@ -154,7 +157,7 @@ def test_missing_component_value_is_a_zero_unconfirmed_span(kind) -> None:
     named = by_name(r)
     key = kind if kind != "fixed_monthly" else "fixed_monthly#2"
     assert (named[key].low, named[key].high) == (0.0, 0.0)
-    assert named[key].status == UNCONFIRMED
+    assert named[key].status == COMPARISON_UNCONFIRMED
     assert r.total_low == pytest.approx(base.total_low)
     assert r.total_high == pytest.approx(base.total_high)
 
@@ -214,13 +217,13 @@ def test_netting_credit_is_separate_yearly_line() -> None:
 def test_range_when_unconfirmed_and_point_when_confirmed() -> None:
     r = run(
         profile(),
-        rule_set=_rules(tax_status=UNCONFIRMED),
+        rule_set=_rules(tax_status=ANNOUNCED),
     )
-    assert by_name(r)["energy_tax"].status == UNCONFIRMED
+    assert by_name(r)["energy_tax"].status == COMPARISON_UNCONFIRMED
     assert r.provisional is True
     r2 = run(
         profile(),
-        rule_set=_rules(tax_status=UNCONFIRMED),
+        rule_set=_rules(tax_status=ANNOUNCED),
         energy_tax_alt_eur_kwh=0.04,
     )
     assert r2.total_low < r2.total_high
@@ -232,7 +235,7 @@ def test_tax_reduction_unknown_is_not_counted_but_flagged() -> None:
     r = run(profile(), rule_set=_rules(reduction=None))
     c = by_name(r)["tax_reduction"]
     assert c.low == c.high == 0.0
-    assert c.status == UNCONFIRMED
+    assert c.status == COMPARISON_UNCONFIRMED
     known = by_name(run(profile(), rule_set=_rules(reduction=500.0)))
     assert known["tax_reduction"].low == pytest.approx(500 * 1.21)
 
@@ -343,12 +346,12 @@ def test_quarter_dates_length_is_checked() -> None:
 
 
 def test_unset_energy_tax_is_never_priced_as_zero() -> None:
-    unset = _rules(tax=None, tax_status=UNCONFIRMED)
+    unset = _rules(tax=None, tax_status=ANNOUNCED)
     with pytest.raises(ValueError, match="energy tax is not known"):
         run(profile(), rule_set=unset)
     r = run(profile(), rule_set=unset, energy_tax_alt_eur_kwh=0.04)
     c = by_name(r)["energy_tax"]
-    assert c.status == UNCONFIRMED
+    assert c.status == COMPARISON_UNCONFIRMED
     assert c.low == c.high == pytest.approx(-3500 * 0.04 * 1.21)
 
 
