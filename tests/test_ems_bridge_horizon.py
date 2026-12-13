@@ -147,17 +147,38 @@ async def test_option_default_and_form(
             assert setup_integration.options[key] == old
 
 
-def test_extended_load_repeats_tomorrows_last_day() -> None:
+def test_extended_load_copy_fallback_is_flagged() -> None:
     from custom_components.alpha_ems_manager import ems_runner as r
 
     values = tuple(float(i) for i in range(192))
     series = ForecastSeries(T0, T0, 15, values, values, values)
-    out = r._extended_load(series, 192, T0)
+    out, how = r._extended_load(series, 192, T0)
+    assert how == r.LOAD_EXTENSION_COPY
     assert out is not None and len(out.p50) == 384
     assert out.p50[192:288] == values[96:] == out.p50[288:]
+    # No model data (empty history) falls back the same way.
+    assert r._extended_load(series, 192, T0, None, {})[1] == r.LOAD_EXTENSION_COPY
     # A series that does not cover today and tomorrow is left alone.
-    assert r._extended_load(series, 200, T0) is series
-    assert r._extended_load(None, 192, T0) is None
+    assert r._extended_load(series, 200, T0) == (series, None)
+    assert r._extended_load(None, 192, T0) == (None, None)
+
+
+def test_extended_load_uses_the_day_type_model() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager import ems_runner as r
+
+    tz = ZoneInfo("Europe/Brussels")
+    today = datetime(2026, 6, 4, tzinfo=tz).date()
+    start = datetime(2026, 6, 4, tzinfo=tz).astimezone(UTC)
+    vals = (0.5,) * 192
+    series = ForecastSeries(T0, start, 15, vals, vals, vals)
+    hist = {today - timedelta(days=n): [1.0] * 96 for n in range(1, 10)}
+    view = SimpleNamespace(tz=tz, today=today)
+    out, how = r._extended_load(series, 192, T0, view, hist)
+    assert how == r.LOAD_EXTENSION_DAY_TYPE
+    assert out is not None and out.p50[:192] == vals
+    assert set(out.p50[192:]) == {1.0}
 
 
 # --- #620: no no_prices across midnight when only the remaining day exists ---

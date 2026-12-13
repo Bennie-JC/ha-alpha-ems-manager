@@ -103,7 +103,7 @@ from .ems.execution.translate import (
 )
 from .ems.forecast.challenger import read_gate
 from .ems.forecast.device_roles import resolve_device_roles
-from .ems.forecast.multiday import extend_days
+from .ems.forecast.multiday import extend_days, extend_load_days
 from .ems.forecast.price import PriceForecaster
 from .ems.forecast.run_profile import learn_run_profile
 from .ems.forecast.signature_roles import VARIANT_AIRCO_BASE, select_load_models
@@ -980,14 +980,61 @@ def _pv_series(
     return corrected, PV_SOURCE_CORRECTED
 
 
+LOAD_EXTENSION_DAY_TYPE = "day_type"
+LOAD_EXTENSION_COPY = "copy_fallback"
+
+
+def _base_history(
+    coordinator: Any, view: RefreshView, flex: frozenset[str]
+) -> dict[date, list[float | None]]:
+    """Base kWh per wall-clock slot of each learned 96-quarter day (EV excluded)."""
+    out: dict[date, list[float | None]] = {}
+    for record in learned_days(coordinator, before=view.today):
+        if record.interval_count != SLOTS_PER_DAY:
+            continue
+        out[record.day] = [
+            base_quarter_kwh(
+                record.measured[i],
+                record.ev[i],
+                record.ev_expected[i],
+                {
+                    r: (record.role_kwh.get(r) or [None] * SLOTS_PER_DAY)[i]
+                    for r in flex
+                },
+                flex,
+            )
+            for i in range(SLOTS_PER_DAY)
+        ]
+    return out
+
+
 def _extended_load(
-    load: ForecastSeries | None, count: int, now: datetime
-) -> ForecastSeries | None:
-    """Day +2 and +3 repeat tomorrow's last 96 quarters (crude; DST misaligns)."""
+    load: ForecastSeries | None,
+    count: int,
+    now: datetime,
+    view: RefreshView | None = None,
+    history: dict[date, list[float | None]] | None = None,
+) -> tuple[ForecastSeries | None, str | None]:
+    """Append day +2 and +3 load; the second item says how (``None`` = unchanged).
+
+    The day-type profile of the learned base days is used when it covers every
+    needed slot. Without it the old copy of tomorrow's last 96 quarters stands
+    in (crude; DST misaligns) and the source says so.
+    """
     if load is None or len(load.p50) != count or count < 96:
-        return load
+        return load, None
+    if view is not None and history:
+        try:
+            modelled = extend_load_days(
+                view.tz, now, load, view.today + timedelta(days=2), 2, history
+            )
+        except Exception:
+            _LOGGER.debug("Day-type load extension failed", exc_info=True)
+            modelled = None
+        if modelled is not None:
+            return modelled, LOAD_EXTENSION_DAY_TYPE
     tail = load.p50[-96:]
-    return _make(load.start, now, [*load.p50, *tail, *tail])
+    return _make(load.start, now, [*load.p50, *tail, *tail]), LOAD_EXTENSION_COPY
 
 
 def _extended_pv(
@@ -1117,7 +1164,12 @@ def snapshot_from_refresh(
     horizon_steps = MAX_STEPS_EXTENDED if extended else MAX_STEPS
     if extended:
         count = view.today_interval_count + tomorrow_count
-        load = _extended_load(load, count, now)
+        flex = flex_roles(resolve_device_roles(entry_options(coordinator)))
+        load, load_extension = _extended_load(
+            load, count, now, view, _base_history(coordinator, view, flex)
+        )
+        if sources is not None and load_extension is not None:
+            sources["load_extension"] = load_extension
         pv = _extended_pv(pv, view, now) if pv is not None else None
 
     by_start: dict[datetime, Any] = {}
