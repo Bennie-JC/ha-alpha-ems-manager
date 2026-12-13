@@ -475,7 +475,7 @@ voor batterijvermogen.
 De energiedoorvoer van de batterij van vandaag. Hij heeft **geen device class en geen state
 class**, dus is nooit een bron voor het Energiedashboard en wordt nooit langetermijnstatistiek.
 Hij reset met de accumulator in het geheugen. **Attributen:** `equivalent_cycles`,
-`usable_capacity_kwh`.
+`nominal_capacity_kwh`.
 
 ## Probleem (binaire sensor)
 
@@ -518,7 +518,7 @@ nooit `0`.
 | Net return today | `sensor.alpha_ems_net_return_today` | EUR | totaal, reset om lokale middernacht |
 | Net return this month | `sensor.alpha_ems_net_return_this_month` | EUR | totaal, reset op de eerste van de maand om lokale middernacht |
 | Start advice | `sensor.alpha_ems_start_advice` | tijdstip | het geadviseerde starttijdstip van een flexibele last; attributen `end`, `cost_eur`, `saving_eur`; niet beschikbaar zonder advies |
-| Equivalent cycles today | `sensor.alpha_ems_equivalent_cycles_today` | cycles | doorvoer gedeeld door bruikbare capaciteit; een benadering, geen maat voor batterijgezondheid |
+| Equivalent cycles today | `sensor.alpha_ems_equivalent_cycles_today` | cycles | doorvoer gedeeld door tweemaal de nominale capaciteit; een benadering, geen maat voor batterijgezondheid |
 | Forecastfouttrend (load, PV, COP) | `sensor.alpha_ems_load_forecast_error_trend`, `sensor.alpha_ems_pv_forecast_error_trend`, `sensor.alpha_ems_cop_forecast_error_trend` | kWh | 7-daagse MAE van de actieve voorspeller; attributen bevatten MAE en bias over 24 u / 7 d / 30 d, de weektrend (max 12 weken) en aantallen; onbekend bij te weinig data |
 
 De twee netto-rendementsensoren hebben de componenten als attributen: `import_saving_eur`,
@@ -534,10 +534,12 @@ Voor een Lovelace-voorbeeld om te kopiëren, zie [Dashboardvoorbeeld](dashboard.
 
 `sensor.alpha_ems_economic_value` — **EUR**
 
-De verwachte cash-winst van het gekozen plan ten opzichte van niets doen, over de nu
-bekende horizon.
+De gerealiseerde nettowaarde van het LP-grootboek: de som van de afgesloten dagen sinds de
+boekhoudstart, hetzelfde cijfer dat `battery_return` deelt door je netto-investering (zie
+[Economie](economics.md#één-grootboek-achter-de-financiële-sensoren)).
 
-`0.00` en `unknown` zijn verschillend: `0.00` is een geldige uitkomst.
+`0.00` en `unknown` zijn verschillend: `0.00` is een geldige uitkomst. `unknown` draagt
+`unavailable_reason` (`no_finalised_days`, `no_finalised_days_in_accounting_period`).
 
 **De vier termen die optellen tot vandaag** — zie [Economie](economics.md):
 `realised_today_eur`, `in_progress_interval_eur`, `remaining_expected_today_eur`,
@@ -557,8 +559,8 @@ vanaf nu, die je **niet** bij de vier termen mag optellen), `accounting_basis`,
 bedrag zegt of het `measured`, `attributed`, `estimated` of `unclassified` is — en dus
 welke getallen je bij elkaar mág optellen.
 
-**Wanneer `unknown`?** `plan_unavailable`, `horizon_empty`, `no_actionable_intervals` of
-`reserve_violation_outranks_money`.
+**Wanneer `unknown`?** `no_finalised_days` (nog geen afgesloten dag), `no_finalised_days_in_accounting_period`,
+of `plan_unavailable` buiten LP-sturing.
 
 ### Battery Return
 

@@ -125,16 +125,17 @@ def net_return(
 
 
 def equivalent_cycles(
-    throughput_dc_kwh: float | None, usable_kwh: float | None
+    throughput_dc_kwh: float | None, capacity_kwh: float | None
 ) -> float | None:
-    """Equivalent full cycles: throughput over twice the usable capacity.
+    """Equivalent full cycles: throughput over twice the nominal capacity.
 
     Charge and discharge both count in the throughput, so one full cycle is
-    ``2 * usable_kwh``. ``None`` when an input is missing or usable is not positive.
+    ``2 * capacity_kwh``. ``None`` when an input is missing or the capacity is
+    not positive.
     """
-    if throughput_dc_kwh is None or usable_kwh is None or usable_kwh <= 0:
+    if throughput_dc_kwh is None or capacity_kwh is None or capacity_kwh <= 0:
         return None
-    return throughput_dc_kwh / (2 * usable_kwh)
+    return throughput_dc_kwh / (2 * capacity_kwh)
 
 
 def aggregate(

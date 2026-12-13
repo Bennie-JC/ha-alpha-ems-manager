@@ -123,21 +123,23 @@ def test_interior_hole_still_truncates_and_nothing_after_it_is_filled():
     assert not any(snap.price_low_confidence)
 
 
-@pytest.mark.parametrize("case", ["no_history", "no_supplier", "no_tariff"])
-def test_no_fill_cases_behave_as_today(case, monkeypatch):
+@pytest.mark.parametrize("case", ["no_history", "no_supplier"])
+def test_no_fill_cases_behave_as_today(case):
     view = _view_with_supplier(20)
     opts = {}
     if case == "no_history":
         view = dataclasses.replace(view, price_history={})
     elif case == "no_supplier":
         view = _view_with_supplier(0)
-    else:
-        # An empty date now means the automatic rules, so options are only
-        # absent when the runner helper says so.
-        monkeypatch.setattr(ems_runner, "_tariff_options", lambda cfg: None)
     snap = _snap(view, **opts)
     assert len(snap.import_prices) == (0 if case == "no_supplier" else 20)
     assert not any(snap.price_low_confidence)
+
+
+def test_empty_rules_date_fills_with_automatic_rules():
+    snap = _snap(_view_with_supplier(20), tariff_rules_from="")
+    assert len(snap.import_prices) == MAX_STEPS
+    assert snap.import_prices != snap.export_prices
 
 
 def test_a_raising_extend_keeps_the_supplier_series_and_warns(monkeypatch, caplog):

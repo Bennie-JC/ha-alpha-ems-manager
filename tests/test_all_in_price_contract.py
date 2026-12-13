@@ -13,8 +13,9 @@ import pytest
 
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 from custom_components.alpha_ems_manager.ems.prices.types import PriceDay
-from custom_components.alpha_ems_manager.ems.tariffs import all_in
+from custom_components.alpha_ems_manager.ems.tariffs import from_options
 from custom_components.alpha_ems_manager.ems.tariffs.all_in import AllInPriceService
+from custom_components.alpha_ems_manager.ems.tariffs.rules import DUTCH_RULES
 from custom_components.alpha_ems_manager.ems_runner import (
     _tariff_options,
     _tariff_prices,
@@ -158,13 +159,14 @@ def test_a_consumer_with_its_own_variant_breaks_the_contract(monkeypatch):
     before_lp = lp_series(state)[0][0]
     before_forecast = own_forecast(state).intervals[0].import_price_eur_kwh
 
-    real = all_in.prices_for_quarters
+    # The service and the LP adapter share one core, ``_price_segments``.
+    real = from_options._price_segments
 
-    def shifted(market, starts, options, tz):
-        buy, sell = real(market, starts, options, tz)
-        return [b + 1.0 for b in buy], [s + 1.0 for s in sell]
+    def shifted(market, starts, options, tz, rules=DUTCH_RULES):
+        buy, sell, flags = real(market, starts, options, tz, rules)
+        return [b + 1.0 for b in buy], [s + 1.0 for s in sell], flags
 
-    monkeypatch.setattr(all_in, "prices_for_quarters", shifted)
+    monkeypatch.setattr(from_options, "_price_segments", shifted)
     state2 = make_state()
     assert sensor_rows(state2)[0][2] == pytest.approx(before_sensor + 1.0, abs=TOL)
     assert lp_series(state2)[0][0] == pytest.approx(before_lp + 1.0, abs=TOL)

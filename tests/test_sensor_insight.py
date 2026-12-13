@@ -282,13 +282,27 @@ def _wear_snapshot(throughput):
     return _snapshot(net_today=NetReturn(1.0, 2.0, -0.5, 0.25, 2.75, throughput))
 
 
-def test_throughput_and_cycles_from_usable_capacity() -> None:
+def _plan(capacity_kwh, usable_energy_kwh=4.0):
+    return SimpleNamespace(
+        inputs=SimpleNamespace(capacity_kwh=capacity_kwh),
+        usable_energy_kwh=usable_energy_kwh,
+    )
+
+
+def test_cycles_do_not_change_with_the_reserve() -> None:
     snap = _wear_snapshot(20.0)
-    plan = SimpleNamespace(usable_energy_kwh=5.0)
+    for usable in (2.0, 4.5):
+        cycles = _sensor("ng_equivalent_cycles_today", snap, _plan(5.0, usable))
+        assert cycles.native_value == 2.0
+
+
+def test_throughput_and_cycles_from_nominal_capacity() -> None:
+    snap = _wear_snapshot(20.0)
+    plan = _plan(5.0)
     assert _battery_throughput(snap, plan).native_value == 20.0
     cycles = _sensor("ng_equivalent_cycles_today", snap, plan)
     assert cycles.native_value == 2.0
-    assert cycles.extra_state_attributes == {"usable_capacity_kwh": 5.0}
+    assert cycles.extra_state_attributes == {"nominal_capacity_kwh": 5.0}
 
 
 def test_cycles_unknown_without_plan_but_throughput_stays() -> None:
@@ -296,12 +310,12 @@ def test_cycles_unknown_without_plan_but_throughput_stays() -> None:
     assert _battery_throughput(snap, None).native_value == 20.0
     assert _sensor("ng_equivalent_cycles_today", snap, None).native_value is None
     for usable in (None, 0.0, -1.0):
-        plan = SimpleNamespace(usable_energy_kwh=usable)
+        plan = _plan(usable)
         assert _sensor("ng_equivalent_cycles_today", snap, plan).native_value is None
 
 
 def test_wear_sensors_unavailable_without_throughput_or_snapshot() -> None:
-    plan = SimpleNamespace(usable_energy_kwh=5.0)
+    plan = _plan(5.0)
     for key in ("ng_equivalent_cycles_today", "battery_throughput"):
         make = (
             _battery_throughput
@@ -345,7 +359,7 @@ def test_daily_financial_sensors_pin_total_units_and_reset(
         "ng_equivalent_cycles_today": (SensorStateClass.TOTAL, "cycles", day),
     }
     snap = _snapshot_at(now_utc, net_today=NetReturn(0, 0, 0, 0, 0, 1.0))
-    plan = SimpleNamespace(usable_energy_kwh=3.0)
+    plan = _plan(3.0)
     for key, (state_class, unit, reset) in pinned.items():
         assert NG[key].state_class == state_class, key
         assert NG[key].native_unit_of_measurement == unit, key
@@ -354,7 +368,7 @@ def test_daily_financial_sensors_pin_total_units_and_reset(
 
 
 def test_wear_sensors_rounding_category_and_class() -> None:
-    plan = SimpleNamespace(usable_energy_kwh=3.0)
+    plan = _plan(3.0)
     snap = _wear_snapshot(1.23456)
     assert _battery_throughput(snap, plan).native_value == 1.235
     assert _sensor("ng_equivalent_cycles_today", snap, plan).native_value == 0.206
@@ -385,12 +399,12 @@ def test_battery_throughput_has_no_energy_class_and_no_state_class() -> None:
 
 def test_battery_throughput_carries_cycles() -> None:
     snap = _wear_snapshot(20.0)
-    plan = SimpleNamespace(usable_energy_kwh=5.0)
+    plan = _plan(5.0)
     new = _battery_throughput(snap, plan)
     assert new.native_value == 20.0
     assert new.extra_state_attributes == {
         "equivalent_cycles": 2.0,
-        "usable_capacity_kwh": 5.0,
+        "nominal_capacity_kwh": 5.0,
     }
     assert _battery_throughput(None, None).native_value is None
 
