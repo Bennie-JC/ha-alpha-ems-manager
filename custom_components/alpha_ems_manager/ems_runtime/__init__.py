@@ -2,6 +2,7 @@
 
 from .deprecation_notices import (
     clear_deprecation_issues,
+    remove_retired_sensor_entries,
     sync_deprecation_issues,
 )
 from .hooks import (
@@ -42,6 +43,7 @@ __all__ = [
     "record_outdoor",
     "register_finalised_quarter",
     "register_refresh",
+    "remove_retired_sensor_entries",
     "run_outage_shadow",
     "run_shadow",
     "schedule_battery_learning",

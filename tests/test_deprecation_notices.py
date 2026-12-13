@@ -13,6 +13,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.alpha_ems_manager.const import DOMAIN
 from custom_components.alpha_ems_manager.ems_runtime import (
     clear_deprecation_issues,
+    remove_retired_sensor_entries,
     sync_deprecation_issues,
 )
 from custom_components.alpha_ems_manager.ems_runtime.deprecation_notices import (
@@ -114,10 +115,10 @@ async def test_the_issue_goes_when_the_entity_leaves_the_registry(
     assert set(_ours(hass)) == LIVE_IDS
 
 
-async def test_upgrade_keeps_other_unique_ids_and_raises_the_repairs(
+async def test_upgrade_removes_retired_entries_and_keeps_the_rest(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry, source_entities: None
 ) -> None:
-    """An entry that holds the old entities: repairs appear, nothing else moves."""
+    """An entry that holds the old entities: retired ones go, the rest stays."""
     await hass.config.async_set_time_zone("Europe/Amsterdam")
     mock_config_entry.add_to_hass(hass)
     registry = er.async_get(hass)
@@ -135,21 +136,50 @@ async def test_upgrade_keeps_other_unique_ids_and_raises_the_repairs(
     }
     assert await hass.config_entries.async_setup(entry_id)
     await hass.async_block_till_done()
-    assert set(_ours(hass)) == IDS
+    # The retired entries are removed at setup, so only the live notices remain.
+    assert set(_ours(hass)) == LIVE_IDS
     for key, old in before.items():
         kept = registry.async_get(old.entity_id)
-        assert kept is not None and kept.unique_id == f"{entry_id}_{key}"
-    # Nothing was created under a new id for the retired keys: the only entities
-    # with these unique ids are the old registry entries.
-    for key in RETIRED_SENSORS:
-        owners = [
-            e for e in registry.entities.values() if e.unique_id == f"{entry_id}_{key}"
-        ]
-        assert [e.entity_id for e in owners] == [before[key].entity_id]
+        if key in RETIRED_SENSORS:
+            assert kept is None
+        else:
+            assert kept is not None and kept.unique_id == f"{entry_id}_{key}"
     # The live sensors of the entry are still registered next to the old entries.
     assert registry.async_get_entity_id(
         "sensor", DOMAIN, f"{entry_id}_expected_house_load_today"
     )
+
+
+async def test_cleanup_removes_only_this_entries_retired_sensors(
+    hass: HomeAssistant,
+) -> None:
+    registry = er.async_get(hass)
+    mine = _register(hass, "e1", *RETIRED_SENSORS)
+    other_sensor = _register(hass, "e1", "learning_days", "expected_house_load_today")
+    foreign = _register(hass, "other", *RETIRED_SENSORS)
+    # Same unique id on another platform is not ours to remove.
+    number = registry.async_get_or_create(
+        "number", DOMAIN, "e1_learning_confidence"
+    ).entity_id
+    remove_retired_sensor_entries(hass, "e1")
+    assert all(registry.async_get(e) is None for e in mine.values())
+    for entity_id in (*other_sensor.values(), *foreign.values(), number):
+        assert registry.async_get(entity_id) is not None
+    snapshot = set(registry.entities)
+    remove_retired_sensor_entries(hass, "e1")
+    assert set(registry.entities) == snapshot
+
+
+async def test_cleanup_before_sync_leaves_no_retired_issue_only_live_ones(
+    hass: HomeAssistant,
+) -> None:
+    _register(hass, "e1", *RETIRED_SENSORS, "learning_days")
+    sync_deprecation_issues(hass, "e1")
+    assert set(_ours(hass)) >= RETIRED_IDS
+    remove_retired_sensor_entries(hass, "e1")
+    sync_deprecation_issues(hass, "e1")
+    assert set(_ours(hass)) == LIVE_IDS
+    assert "deprecated_sensor_learning_days" in _ours(hass)
 
 
 async def test_repeated_sync_does_not_duplicate(hass: HomeAssistant) -> None:
