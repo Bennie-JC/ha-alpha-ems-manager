@@ -10,7 +10,7 @@ Installations come from ``scenarios_adapter`` only; data is synthetic.
 from __future__ import annotations
 
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
@@ -24,8 +24,11 @@ from custom_components.alpha_ems_manager.const import (
     CONF_BOILER_PLANNING_ENABLED,
     CONF_EV_CHARGER_ENTITY,
     CONF_PV_POWER_ENTITY,
+    CONF_STEERING,
     CONFIG_ENTRY_MINOR_VERSION,
+    CONTROL_MODE_ACTIVE,
     CONTROL_MODE_SHADOW,
+    STEERING_EMS_LP,
 )
 from custom_components.alpha_ems_manager.dashboard.generator import build_dashboard
 from custom_components.alpha_ems_manager.dashboard.profile_stub import (
@@ -41,10 +44,18 @@ from custom_components.alpha_ems_manager.ems.optimizer import Problem, solve_pla
 from custom_components.alpha_ems_manager.ems.optimizer.solver import highspy_available
 from custom_components.alpha_ems_manager.ems_runtime.health_collect import run_health
 from custom_components.alpha_ems_manager.setup_profile import set_profile_provider
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
-from .cases import PATH_UPGRADE, Case, select
+from ...forecast_helpers import NORMAL, history_before, local, refresh_at, seed
+from ...frank_capture import synthetic_day
+from ...test_beta24_live_charge import LiveSurface, charge_now_price, install_lp_targets
+from ...test_economic_published import allow_trading
+from .cases import FLAGS, PATH_FRESH, PATH_UPGRADE, Case, select
 from .conftest import case_id
 from .scenarios_adapter import BETA61_MINOR_VERSION, scenario_for, wizard_profile
+
+# Steering tests are about the plan, not the tariff safeguard (lesson 78157751).
+pytestmark = pytest.mark.usefixtures("confirmed_tariffs")
 
 #: Entity-selection keys that exist only for one kind of hardware.
 _HARDWARE_KEYS = {
@@ -135,12 +146,22 @@ def matrix_case(request: pytest.FixtureRequest) -> Case:
 
 
 @pytest.fixture
+def surface(hass: HomeAssistant, control_surface: None) -> LiveSurface:
+    """A control surface that answers writes, so a campaign can own a run."""
+    return LiveSurface(hass)
+
+
+@pytest.fixture
 def writes(hass: HomeAssistant):
     """Record every service call made through ``hass.services.async_call``."""
     recorded: list[tuple[Any, ...]] = []
 
-    async def record(_registry, domain, service, data=None, *args, **kwargs):
+    real = ServiceRegistry.async_call
+
+    async def record(registry, domain, service, data=None, *args, **kwargs):
         recorded.append((domain, service, data))
+        # The call goes on, so a surface that answers writes keeps working.
+        return await real(registry, domain, service, data, *args, **kwargs)
 
     with patch.object(ServiceRegistry, "async_call", autospec=True, side_effect=record):
         yield recorded
@@ -207,11 +228,41 @@ def _check_lp(case: Case) -> None:
         )
 
 
-async def _run_shadow_cycle(hass: HomeAssistant, entry) -> None:
+async def _drive_charge_campaign(
+    hass: HomeAssistant, entry, frank, surface, mode: str, *, quarters: int = 5
+) -> None:
+    """Drive a charge campaign on the case's own entry in ``mode``.
+
+    The situation is armed on purpose: command sending is enabled, grid charging
+    is allowed, the day has a deep trough now and a dear evening, and the LP
+    targets ask for a charge. Only the control mode differs between a run that
+    writes and a run that must not.
+    """
+    # The LP steering publishes the targets. Changing the options reloads the
+    # entry, so wait for the reload and only then take the new coordinator.
+    options = {**entry.options, CONF_STEERING: STEERING_EMS_LP}
+    hass.config_entries.async_update_entry(entry, options=options)
+    await hass.async_block_till_done(wait_background_tasks=True)
     coordinator = entry.runtime_data
-    coordinator.set_control_mode(CONTROL_MODE_SHADOW)
-    await coordinator.async_refresh()
-    await hass.async_block_till_done()
+    coordinator.set_control_mode(mode)
+    install_lp_targets(coordinator)
+    seed(coordinator, history_before(NORMAL))
+    frank.publish(today=synthetic_day(NORMAL, price_at=charge_now_price), tomorrow=None)
+    allow_trading(
+        coordinator,
+        control_execution_enabled=True,
+        allow_grid_charging=True,
+        allow_battery_export=True,
+        own_price_source_enabled=True,
+        supplier_id="frank-energie",
+        contract_id="dynamic",
+    )
+    for quarter in range(quarters):
+        moment = local(NORMAL, 10 + quarter // 4, (quarter % 4) * 15)
+        surface.at(moment)
+        await refresh_at(coordinator, moment)
+        await hass.async_block_till_done()
+        assert coordinator.control_report["mode"] == mode
 
 
 def _check_health(entry) -> None:
@@ -224,45 +275,82 @@ def _check_health(entry) -> None:
 
 
 async def _assert_case(
-    hass: HomeAssistant, entry, case: Case, writes: list[tuple[Any, ...]]
+    hass: HomeAssistant,
+    entry,
+    case: Case,
+    writes: list[tuple[Any, ...]],
+    frank,
+    surface,
 ) -> None:
     _check_setup(entry, case)
     await _check_options(hass, entry, case)
     _check_dashboard(case)
     _check_lp(case)
-    await _run_shadow_cycle(hass, entry)
+    await _drive_charge_campaign(hass, entry, frank, surface, CONTROL_MODE_SHADOW)
     assert_no_writes(writes)
     _check_health(entry)
 
 
 async def test_minimal_case(
-    hass, matrix_case, writes, source_entities, matrix_entry
+    hass, matrix_case, writes, source_entities, frank, surface, matrix_entry
 ) -> None:
-    await _assert_case(hass, matrix_entry, matrix_case, writes)
+    await _assert_case(hass, matrix_entry, matrix_case, writes, frank, surface)
 
 
 @pytest.mark.parametrize("matrix_case", select("pairwise"), ids=case_id)
 async def test_pairwise_case(
-    hass, matrix_case, writes, source_entities, matrix_entry
+    hass, matrix_case, writes, source_entities, frank, surface, matrix_entry
 ) -> None:
-    await _assert_case(hass, matrix_entry, matrix_case, writes)
+    await _assert_case(hass, matrix_entry, matrix_case, writes, frank, surface)
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("matrix_case", select("full"), ids=case_id)
 async def test_full_case(
-    hass, matrix_case, writes, source_entities, matrix_entry
+    hass, matrix_case, writes, source_entities, frank, surface, matrix_entry
 ) -> None:
-    await _assert_case(hass, matrix_entry, matrix_case, writes)
+    await _assert_case(hass, matrix_entry, matrix_case, writes, frank, surface)
 
 
-@pytest.mark.parametrize("matrix_case", [select("full")[-1]], ids=case_id)
+FULL_CASE = next(
+    c for c in select("full") if c.path == PATH_FRESH and len(c.flags) == len(FLAGS)
+)
+
+
+def _arms_in_active_mode(case: Case) -> bool:
+    """Whether the driven campaign writes in active mode: a battery with PV."""
+    return case.has("battery") and case.has("pv")
+
+
+@pytest.mark.parametrize("matrix_case", select("full"), ids=case_id)
+@pytest.mark.slow
+async def test_active_mode_arms_exactly_where_shadow_is_guarded(
+    hass, matrix_case, writes, source_entities, frank, surface, matrix_entry
+) -> None:
+    """Arming proof: the same campaign writes in active mode where it can arm.
+
+    The per-case shadow assertion is only meaningful for these cases, because
+    only the mode keeps them from writing; the others are armed by nothing.
+    """
+    await _drive_charge_campaign(
+        hass, matrix_entry, frank, surface, CONTROL_MODE_ACTIVE
+    )
+    assert bool(writes) == _arms_in_active_mode(matrix_case), writes
+    if writes:
+        with pytest.raises(AssertionError):
+            assert_no_writes(writes)
+
+
+@pytest.mark.parametrize("matrix_case", [FULL_CASE], ids=case_id)
 async def test_shadow_guard_detects_a_write(
-    hass, matrix_case, writes, source_entities, matrix_entry
+    hass, matrix_case, writes, source_entities, frank, surface, matrix_entry
 ) -> None:
     """A write inside shadow mode makes ``assert_no_writes`` fail."""
-    await _run_shadow_cycle(hass, matrix_entry)
+    await _drive_charge_campaign(
+        hass, matrix_entry, frank, surface, CONTROL_MODE_SHADOW
+    )
     assert_no_writes(writes)
+    hass.services.async_register("number", "set_value", AsyncMock())
     await hass.services.async_call(
         "number",
         "set_value",
