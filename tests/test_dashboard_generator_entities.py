@@ -207,3 +207,44 @@ def test_requested_keys_are_real_integration_keys():
     # resolves to nothing until it is registered.
     for key in set(_requested_keys(FULL)) - {"system_status"}:
         assert f'"{key}"' in source, key
+
+
+def _expectations_keys(profile: InstallationProfile) -> list[str]:
+    seen: list[str] = []
+
+    def resolve(key):
+        seen.append(key)
+        return f"sensor.{key}"
+
+    config = build_dashboard(profile, resolve=resolve)
+    view = next(v for v in config["views"] if v.get("path") == "expectations")
+    ids = [
+        i if isinstance(i, str) else i["entity"]
+        for c in view["sections"][0]["cards"]
+        for i in c.get("entities", [])
+    ]
+    return [i.removeprefix("sensor.") for i in ids]
+
+
+def test_expected_card_lists_house_ev_total_per_day_with_ev():
+    keys = _expectations_keys(FULL)
+    assert keys[:6] == [
+        const.SENSOR_EXPECTED_BASE_TODAY,
+        const.SENSOR_EXPECTED_EV_TODAY,
+        const.SENSOR_EXPECTED_LOAD_TODAY,
+        const.SENSOR_EXPECTED_BASE_TOMORROW,
+        const.SENSOR_EXPECTED_EV_TOMORROW,
+        const.SENSOR_EXPECTED_LOAD_TOMORROW,
+    ]
+
+
+def test_expected_card_has_no_ev_entries_without_ev():
+    keys = _expectations_keys(BARE)
+    assert const.SENSOR_EXPECTED_EV_TODAY not in keys
+    assert const.SENSOR_EXPECTED_EV_TOMORROW not in keys
+    assert keys[:4] == [
+        const.SENSOR_EXPECTED_BASE_TODAY,
+        const.SENSOR_EXPECTED_LOAD_TODAY,
+        const.SENSOR_EXPECTED_BASE_TOMORROW,
+        const.SENSOR_EXPECTED_LOAD_TOMORROW,
+    ]

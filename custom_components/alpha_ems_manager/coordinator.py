@@ -583,6 +583,7 @@ from .execution import (
     CarriedRun,
     ForwardAuthorisation,
     OwnershipEvidence,
+    ReserveBreach,
     action_for_intent,
     actionable_target,
     affirms,
@@ -742,6 +743,33 @@ _LP_CLASSIFICATION_BY_INTENT: dict[str, str] = {
     EXECUTION_INTENT_GRID_CHARGE: LIFECYCLE_CLASS_ECONOMIC_BUY,
     EXECUTION_INTENT_NET_EXPORT: LIFECYCLE_CLASS_ECONOMIC_EXPORT,
 }
+
+
+#: What a stop may write, by ownership. ``full``: stop then cleanup. ``stop_only``:
+#: enable-off and nothing else (the narrow emergency authority). ``none``: no
+#: dispatch write at all.
+DISPATCH_WRITE_FULL = "full"
+DISPATCH_WRITE_STOP_ONLY = "stop_only"
+DISPATCH_WRITE_NONE = "none"
+
+_DISPATCH_WRITE_REFUSED_STATES = frozenset(
+    {OWNERSHIP_FOREIGN, OWNERSHIP_UNPROVEN, OWNERSHIP_RELEASING}
+)
+
+
+def _dispatch_write_authority(ownership: str) -> str:
+    """Return how much of a dispatch stop an ownership state may write.
+
+    Only a proven own dispatch is tidied up. A degraded one (marker lost, our
+    causal record survives) gets the enable-off the emergency authority grants.
+    A foreign, unproven or releasing dispatch is never touched. No active dispatch
+    (a stale own marker) keeps the full release.
+    """
+    if ownership in _DISPATCH_WRITE_REFUSED_STATES:
+        return DISPATCH_WRITE_NONE
+    if ownership == OWNERSHIP_DEGRADED:
+        return DISPATCH_WRITE_STOP_ONLY
+    return DISPATCH_WRITE_FULL
 
 
 def _price_text(value: float | None) -> str:
@@ -2504,6 +2532,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._admission_refusal: str | None = None
         #: Why no run is carried, when a publication was declined. Diagnostics.
         self._carry_refusal: str | None = None
+        self._reserve_breach: str = "no"
         #: Why an armed dispatch is commanding nothing this refresh, if it is.
         self._hold_reason: str | None = None
         #: Whether this refresh took up a persisted claim. Diagnostics only.
@@ -2619,6 +2648,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._forward: ForwardAuthorisation | None = None
         #: Narrow emergency-stop attempts made against the current dispatch.
         self._emergency_attempts = 0
+        #: Episode key of the last refused stop write, so it logs once.
+        self._foreign_stop_logged_key: tuple[str | None, str] | None = None
         #: The bounded ring of recent physical decisions.
         self._physical_decisions: deque[dict[str, Any]] = deque(
             maxlen=MAX_PHYSICAL_DECISIONS_REPORTED
@@ -3404,6 +3435,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # dead-man twenty minutes after the arm. Neither is cleanup; both are a
         # timeout being used as one.
         if not snapshot.dispatch_active:
+            self._foreign_stop_logged_key = None
             self._note_tick(now, TICK_SKIPPED_DISPATCH_INACTIVE)
             return
         owned_now = self._ownership_now(snapshot, now) == OWNERSHIP_OWNED
@@ -8032,9 +8064,31 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         if scope not in STOP_SCOPES:  # pragma: no cover - programming error
             raise ValueError(f"unknown stop scope: {scope}")
-        landed = await self._async_send_locked(
-            plan_dispatch_stop(), now=now, verify=EXECUTION_VERIFY_DISPATCH_INACTIVE
-        )
+        # **Ownership before any write.** Every stop and release reaches here, so
+        # this is the one place that keeps a dispatch somebody else armed (or one we
+        # cannot prove is ours) untouched. The in-memory teardown below still runs.
+        ownership = self._ownership_now(snapshot, now)
+        authority = _dispatch_write_authority(ownership)
+        if authority == DISPATCH_WRITE_FULL:
+            self._foreign_stop_logged_key = None
+        elif authority == DISPATCH_WRITE_NONE:
+            key = (self._authority_run_id(), ownership)
+            if getattr(self, "_foreign_stop_logged_key", None) != key:
+                self._foreign_stop_logged_key = key
+                _LOGGER.warning(
+                    "Dispatch stop for %s skipped: the active dispatch is %s, so "
+                    "nothing is written to it",
+                    reason,
+                    ownership,
+                )
+        if authority != DISPATCH_WRITE_NONE:
+            landed = await self._async_send_locked(
+                plan_dispatch_stop(),
+                now=now,
+                verify=EXECUTION_VERIFY_DISPATCH_INACTIVE,
+            )
+        else:
+            landed = True
         if not landed:
             # Every piece of evidence is kept, so the next refresh reads the same
             # state and tries again. Clearing it would drop to ``unproven``, and an
@@ -8051,9 +8105,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # made the distinction -- it withholds the cleanup on an unverified stop
         # precisely because the two are not the same thing -- and then published
         # one word for both. ``cleanup_complete`` was a constant with no writer.
-        self._note_lifecycle(LIFECYCLE_STOPPED, now)
-        await self._async_send_locked(plan_dispatch_cleanup(), now=now, verify=None)
-        self._note_lifecycle(LIFECYCLE_CLEANUP_COMPLETE, now)
+        if authority != DISPATCH_WRITE_NONE:
+            self._note_lifecycle(LIFECYCLE_STOPPED, now)
+        if authority == DISPATCH_WRITE_FULL:
+            await self._async_send_locked(plan_dispatch_cleanup(), now=now, verify=None)
+            self._note_lifecycle(LIFECYCLE_CLEANUP_COMPLETE, now)
 
         if scope == STOP_SCOPE_ABORT:
             # One teardown, and this is the whole of it.
@@ -8063,7 +8119,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # stopped, so everything that was evidence *of that dispatch* goes.** The
             # frozen schedule is not evidence of a dispatch; it is Stage A's decision,
             # and it outlives any one arm of it.
-            self._note_release_receipt(snapshot, now)
+            if authority != DISPATCH_WRITE_NONE:
+                # No receipt when nothing was stopped: it would excuse the
+                # still-running dispatch as the tail of a release that never was.
+                self._note_release_receipt(snapshot, now)
             self._clear_execution_record()
             self._sustained_deadline = None
             self._sustained_run_id = None
@@ -10648,22 +10707,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # **Reserve breach, for the minimum-buy guard.** The device snapshot carries
         # no state of charge, so it is read from the SoC entity and converted with
         # the plan's own limits, the same way the absorption bound does. An unknown
-        # SoC is NOT a breach; a compelled target is exempt in ``carry_forward``
-        # regardless, so an unreadable pack cannot strand a compelled buy.
-        reserve_breach_active = False
+        # SoC is ``unknown``, never a breach; a compelled target is exempt in
+        # ``carry_forward`` regardless, so an unreadable pack cannot strand a compelled
+        # buy.
+        reserve_breach = ReserveBreach.NO
         if self._carried is None:
             soc_percent = self._read_soc_percent()
             plan_state = None if self.battery_plan is None else self.battery_plan.state
             floor_target = actionable_target(self.execution_targets, now)
-            if (
-                soc_percent is not None
-                and plan_state is not None
-                and floor_target is not None
-            ):
-                reserve_breach_active = (
+            if floor_target is not None:
+                if soc_percent is None or plan_state is None:
+                    reserve_breach = ReserveBreach.UNKNOWN
+                elif (
                     plan_state.limits.energy_for_soc(soc_percent)
                     <= floor_target.reserve_floor_kwh
-                )
+                ):
+                    reserve_breach = ReserveBreach.YES
+        self._reserve_breach = str(reserve_breach)
         outcome = carry_forward(
             self._carried,
             self.execution_targets,
@@ -10675,7 +10735,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # new horizon cannot describe it. Computed here because only this layer
             # can see the schedule; see :meth:`_opened_row_owns`.
             row_open=self._opened_row_owns(now, self._carried),
-            reserve_breach_active=reserve_breach_active,
+            reserve_breach=reserve_breach,
         )
         self._carried = outcome.carried
         self._carry_refusal = outcome.refused

@@ -176,6 +176,21 @@ async def test_invalid_update_is_ignored_and_bundled_stays():
     assert "candidate" not in cache.state
 
 
+async def test_duplicate_kind_and_condition_is_refused():
+    def dup(d):
+        comps = d["profiles"][0]["components"]
+        comps.append(dict(comps[0]))
+
+    raw, index = _candidate(mutate=dup)
+    session, cache = _session(raw, index), _Cache()
+    with patch.object(rs.ir, "async_create_issue") as create:
+        assert not await rs.async_check_registry_update(
+            _hass(), cache, session, lambda: NOW
+        )
+    create.assert_not_called()
+    assert "candidate" not in cache.state
+
+
 async def test_hash_mismatch_is_ignored():
     raw, _index = _candidate()
     bad = json.dumps({"data_version": 3, "sha256": "0" * 64}).encode()

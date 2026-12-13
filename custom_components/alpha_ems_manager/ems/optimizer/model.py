@@ -129,6 +129,11 @@ class Problem:
     # charging is fixed at 0 and export is capped at pv_used per step, so the
     # battery charges from PV only and only PV surplus is exported.
     block_arbitrage: bool = False
+    # Grid energy (AC kWh) the LP may charge in total under ``block_arbitrage``
+    # to recover an emergency-reserve shortfall (see ``recovery_shortfall_kwh``).
+    # 0.0 keeps the block exactly as it was; no effect without the block. It
+    # adds no objective term and no price: only a column bound and a cap row.
+    recovery_grid_charge_kwh: float = 0.0
     # Where ``terminal`` came from (insight only, ignored by the LP model):
     # conservative_outlook, horizon_tail, scenario_tail,
     # none_unconfirmed_tariffs or none.
@@ -219,6 +224,43 @@ def _total(index: dict[str, np.ndarray]) -> int:
     return int(max(a.max() for a in index.values())) + 1
 
 
+def _recovery_open(problem: Problem) -> bool:
+    """True when the unconfirmed-tariff block admits capped recovery charging."""
+    return (
+        problem.block_arbitrage
+        and problem.recovery_grid_charge_kwh > 0
+        and problem.allow_grid_charging
+        and problem.grid_charge_write_path
+    )
+
+
+def _grid_charging(problem: Problem) -> bool:
+    if not (problem.allow_grid_charging and problem.grid_charge_write_path):
+        return False
+    return not problem.block_arbitrage or _recovery_open(problem)
+
+
+def recovery_shortfall_kwh(problem: Problem) -> float:
+    """Reserve shortfall (kWh) at step 0 that grid charging may recover.
+
+    Only under the unconfirmed-tariff block with grid charging allowed and a
+    proven write path, else 0.0. Derived from the floor and the start SoC,
+    never from a price.
+    """
+    frac = problem.emergency_floor_frac
+    if (
+        not frac
+        or not problem.block_arbitrage
+        or not problem.allow_grid_charging
+        or not problem.grid_charge_write_path
+    ):
+        return 0.0
+    b = problem.battery
+    cap = b.capacity_kwh
+    want = min(max(float(frac[0]), 0.0) * cap, cap * b.max_soc_frac)
+    return max(0.0, want - float(problem.soc0_kwh))
+
+
 def _applied_floors(
     problem: Problem,
     ub: np.ndarray,
@@ -238,10 +280,12 @@ def _applied_floors(
         return None, False
     b = problem.battery
     lo, hi = b.capacity_kwh * b.min_soc_frac, b.capacity_kwh * b.max_soc_frac
-    grid_charging = (
-        problem.allow_grid_charging
-        and problem.grid_charge_write_path
-        and not problem.block_arbitrage
+    grid_charging = _grid_charging(problem)
+    # Under the block the grid may add at most the recovery budget in total.
+    budget = (
+        float(problem.recovery_grid_charge_kwh)
+        if problem.block_arbitrage
+        else float("inf")
     )
     pv_only = problem.pv_only_charge
     reach = float(problem.soc0_kwh)
@@ -255,13 +299,17 @@ def _applied_floors(
         # Without grid charging, charge_ac <= pv_used <= pv.
         # A pv_only_charge step is limited the same way.
         step_grid = grid_charging and not (pv_only is not None and pv_only[t])
-        ac_left = float("inf") if step_grid else max(float(problem.pv_kwh[t]), 0.0)
+        pv_t = max(float(problem.pv_kwh[t]), 0.0)
+        ac_left = pv_t + budget if step_grid else pv_t
+        ac_start = ac_left
         gain = 0.0
         if ("charge_ac", t) not in zeroed:
             for k, seg in enumerate(csegs):
                 take = min(float(ub[idx["charge_ac"][k, t]]), ac_left)
                 gain += take * seg.eta_charge
                 ac_left -= take
+        if step_grid:
+            budget = max(0.0, budget - max(0.0, ac_start - ac_left - pv_t))
         reach = min(hi, reach + gain)
     return tuple(out), capped
 
@@ -405,11 +453,8 @@ def build_and_solve(
         ub[idx["export"]] = problem.max_export_kw * dt
     if problem.max_import_kw is not None:
         ub[idx["import"]] = problem.max_import_kw * dt
-    grid_charging = (
-        problem.allow_grid_charging
-        and problem.grid_charge_write_path
-        and not problem.block_arbitrage
-    )
+    grid_charging = _grid_charging(problem)
+    recovery = _recovery_open(problem)
     if not grid_charging:
         ub[idx["grid_charge"]] = 0.0
     pv_only = problem.pv_only_charge
@@ -474,7 +519,7 @@ def build_and_solve(
                     cols.append(int(c))
                     vals.append(float(coef[j, t]))
         h.addRow(-load[t], -load[t], len(cols), cols, vals)
-        if problem.hurdle_eur_kwh > 0 or not grid_charging or flagged[t]:
+        if problem.hurdle_eur_kwh > 0 or not grid_charging or flagged[t] or recovery:
             # grid_charge >= charge_ac - pv_used (the part PV does not cover)
             cols = [int(idx["grid_charge"][t]), int(idx["pv_used"][t]), *ccols]
             h.addRow(0.0, inf, len(cols), cols, [1.0, 1.0] + [-1.0] * len(ccols))
@@ -512,6 +557,17 @@ def build_and_solve(
             2 + len(dcols),
             [int(idx["pv_used"][t]), int(idx["spill"][t]), *dcols],
             [1.0, -1.0] + [1.0] * len(dcols),
+        )
+
+    if recovery:
+        # Total grid energy is capped at the reserve shortfall.
+        gcols = [int(c) for c in idx["grid_charge"]]
+        h.addRow(
+            -inf,
+            float(problem.recovery_grid_charge_kwh),
+            len(gcols),
+            gcols,
+            [1.0] * len(gcols),
         )
 
     if problem.terminal is not None:
