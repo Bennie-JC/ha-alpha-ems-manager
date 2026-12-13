@@ -313,7 +313,14 @@ from .ems_runtime.outage_shadow import shadow_export_present
 from .ems_runtime.registry_notice import async_load_registry
 from .ems_store import OutageApprovalStore
 from .energy_adapter import async_read_energy_prefs
-from .setup_profile import get_profile
+from .setup_profile import (
+    CONFIDENCE_LABELS,
+    confidence_label,
+    get_profile,
+    item_id,
+    missing_items,
+    spec_for,
+)
 from .setup_wizard import WizardState, next_step, remaining_steps
 from .solcast_source import discover as discover_solcast
 from .solcast_source import read_facts
@@ -1228,7 +1235,8 @@ def _describe_components(profile: Profile, terms: UserTerms) -> str:
         else:
             mark = "confirmed" if comp.confirmed else "UNCONFIRMED"
         extra = f", needs {comp.condition}" if comp.condition else ""
-        lines.append(f"- {comp.kind}: {comp.value} {comp.unit} ({mark}{extra})")
+        shown = "missing" if comp.value is None else comp.value
+        lines.append(f"- {comp.kind}: {shown} {comp.unit} ({mark}{extra})")
     return "\n".join(lines)
 
 
@@ -1477,6 +1485,10 @@ def _valid_default(
     return vol.UNDEFINED
 
 
+#: Multi-select field of the detected step: items the user marks as wrong.
+CONF_WRONG_ITEMS = "wrong_items"
+
+
 class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
     """Guided setup for one Alpha EMS Manager instance."""
 
@@ -1498,6 +1510,8 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
         if self._wizard_state is None:
             profile = get_profile(self.hass)
             needed = {"detected"} if profile.items else set()
+            if missing_items(profile):
+                needed.add("missing")
             self._wizard_state = WizardState(
                 profile=profile, remaining=remaining_steps(needed)
             )
@@ -1532,11 +1546,59 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(step_id="welcome", data_schema=schema)
 
     # Placeholders: routed to, then forward until their own issues land.
+    def _detected_text(self) -> str:
+        """Return the profile grouped by category with a confidence wording."""
+        profile = self._wizard().profile
+        words = CONFIDENCE_LABELS.get(
+            self.hass.config.language, CONFIDENCE_LABELS["en"]
+        )
+        lines = []
+        for category in profile.categories():
+            lines.append(f"{category}:")
+            for item in profile.by_category(category):
+                label = words[confidence_label(item.confidence)]
+                lines.append(f"- {item.key}: {item.value} ({label})")
+        return "\n".join(lines)
+
     async def async_step_detected(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Placeholder for the detected-profile step."""
-        return await self._async_goto("detected")
+        """List the detected items; the user marks the wrong ones."""
+        state = self._wizard()
+        items = {(i.category, i.key): i for i in state.profile.items}
+        if not items:
+            return await self._async_goto("detected")
+        if user_input is not None:
+            wrong = set(user_input.get(CONF_WRONG_ITEMS, []))
+            state.rejected = {ck for ck in items if item_id(*ck) in wrong}
+            for ck, item in items.items():
+                if ck not in state.rejected:
+                    state.draft[spec_for(*ck).storage_key] = item.value
+            if state.rejected and "missing" not in state.remaining:
+                state.remaining = remaining_steps(set(state.remaining) | {"missing"})
+            return await self._async_goto("detected")
+        options = [
+            selector.SelectOptionDict(
+                value=item_id(*ck), label=f"{ck[0]} / {ck[1]}: {item.value}"
+            )
+            for ck, item in items.items()
+        ]
+        schema = vol.Schema(
+            {
+                vol.Optional(CONF_WRONG_ITEMS, default=[]): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=options,
+                        multiple=True,
+                        mode=selector.SelectSelectorMode.LIST,
+                    )
+                )
+            }
+        )
+        return self.async_show_form(
+            step_id="detected",
+            data_schema=schema,
+            description_placeholders={"detected": self._detected_text()},
+        )
 
     async def async_step_safety(
         self, user_input: dict[str, Any] | None = None
@@ -1547,8 +1609,47 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_missing(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Placeholder for the missing-data step."""
-        return await self._async_goto("missing")
+        """Ask only for absent, uncertain or rejected items; skip when none."""
+        state = self._wizard()
+        wanted = missing_items(state.profile, state.rejected)
+        if not wanted:
+            return await self._async_goto("missing")
+        errors: dict[str, str] = {}
+        fields = {item_id(*ck): spec_for(*ck) for ck in wanted}
+        if user_input is not None:
+            for fid, spec in fields.items():
+                if spec.kind == "power_entity" and fid in user_input:
+                    error = validate_power_entity(self.hass, user_input[fid])
+                    if error:
+                        errors[fid] = error
+            if not errors:
+                for fid, spec in fields.items():
+                    if fid in user_input:
+                        state.draft[spec.storage_key] = user_input[fid]
+                return await self._async_goto("missing")
+        schema_dict: dict[Any, Any] = {}
+        for fid, spec in fields.items():
+            if spec.kind == "boolean":
+                sel: Any = selector.BooleanSelector()
+            elif spec.kind == "power_entity":
+                sel = _POWER_SELECTOR
+            else:
+                sel = _number_selector(
+                    minimum=spec.minimum,
+                    maximum=spec.maximum,
+                    step=spec.step,
+                    unit=spec.unit,
+                )
+            schema_dict[vol.Required(fid)] = sel
+        names = ", ".join(fields)
+        return self.async_show_form(
+            step_id="missing",
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema(schema_dict), user_input
+            ),
+            errors=errors,
+            description_placeholders={"missing": names},
+        )
 
     async def async_step_supplier(
         self, user_input: dict[str, Any] | None = None

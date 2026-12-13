@@ -95,6 +95,27 @@
       "summary": {
         "title": "Summary",
         "description": "Detected categories: {detected}. Submit to create the entry."
+      },
+      "detected": {
+        "title": "Detected installation",
+        "description": "This is what was found in your installation, with how sure we are:\n{detected}\nMark the items that are wrong; you will be asked for them next.",
+        "data": {
+          "wrong_items": "Wrong items"
+        },
+        "data_description": {
+          "wrong_items": "Leave empty when everything is correct."
+        }
+      },
+      "missing": {
+        "title": "Missing information",
+        "description": "These items are absent, uncertain or marked wrong: {missing}",
+        "data": {
+          "grid_connection_kw": "Grid connection (kW)",
+          "grid_power_entity": "Grid power sensor",
+          "solar_peak_kw": "Solar peak power (kW)",
+          "battery_capacity_kwh": "Battery capacity (kWh)",
+          "ev_present": "Electric vehicle present"
+        }
       }
     },
     "error": {
