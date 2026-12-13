@@ -268,7 +268,9 @@ CONFIG_ENTRY_VERSION: Final = 2
 #: Minor 5 removes the registry entries of the three retired DP-tied sensors.
 #: Minor 6 drops a stored throughput cost of exactly 0.0 (the old default) so
 #: the new non-zero default applies; any other stored value is kept.
-CONFIG_ENTRY_MINOR_VERSION: Final = 6
+#: Minor 7 moves the retired ``ev_label`` and ``boiler_control_confirmed``
+#: options into ``options["_retired_options"]``.
+CONFIG_ENTRY_MINOR_VERSION: Final = 7
 
 #: A key that only ever existed in the v1 configuration model, used to identify
 #: a legacy entry precisely rather than by absence of the new keys.
@@ -804,16 +806,11 @@ DEFAULT_EXPORT_TAX_REFUND_EUR_KWH: Final = 0.0
 
 #: Boiler as a forecast-only load. ``boiler_forecast_enabled`` (default off) is
 #: kept for stored options but has no effect and is not offered in the options
-#: form; nothing reads it. ``boiler_control_confirmed``
-#: is RESERVED: it defaults to false, nothing reads it and it has no effect; the
-#: boiler is never steered until its control path is confirmed.
+#: form; nothing reads it.
 CONF_BOILER_FORECAST_ENABLED: Final = "boiler_forecast_enabled"
-CONF_BOILER_CONTROL_CONFIRMED: Final = "boiler_control_confirmed"
 DEFAULT_BOILER_FORECAST_ENABLED: Final = False
-DEFAULT_BOILER_CONTROL_CONFIRMED: Final = False
 #: Release gate of the boiler write path (``boiler_write.py``). Shipped False: no
-#: boiler command can be sent until a release flips it on purpose. A separate
-#: option from the reserved ``boiler_control_confirmed``, which nothing reads.
+#: boiler command can be sent until a release flips it on purpose.
 BOILER_CONTROL_EXECUTION_AVAILABLE: Final = False
 CONF_BOILER_CONTROL_ENABLED: Final = "boiler_control_enabled"
 CONF_BOILER_DEVICE: Final = "boiler_device"
