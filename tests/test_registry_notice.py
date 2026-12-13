@@ -845,6 +845,7 @@ def test_zonneplan_live_path_gives_compensation_and_skips_fraction_bonus(day):
     assert terms.feed_in_compensation == pytest.approx(0.02)
     rules = TariffRules(
         energy_tax=0.1,
+        purchase_margin=0.015,
         export_adjustment=terms.feed_in_compensation,
         feed_in_fee=terms.feed_in_fee_per_kwh,
     )

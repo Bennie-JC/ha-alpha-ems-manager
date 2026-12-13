@@ -36,7 +36,9 @@ def _snap(**kw) -> b.BridgeSnapshot:
         "prices_start": T0,
         "load_forecast": _fc(400, 0.2),
         "pv_forecast": _fc(400, 0.1),
-        "tariff": TariffRules(energy_tax=0.1),
+        "tariff": TariffRules(
+            energy_tax=0.1, purchase_margin=0.015, export_adjustment=0.0182
+        ),
     }
     base.update(kw)
     return b.BridgeSnapshot(**base)
@@ -347,7 +349,12 @@ def test_bridge_clamps_tariff_path():
     off = (NOW - T0) // timedelta(minutes=15)
     for k in (2, 5):
         market[off + k] = -0.6
-    snap = _snap(market_prices=tuple(market), tariff=TariffRules(energy_tax=0.0))
+    snap = _snap(
+        market_prices=tuple(market),
+        tariff=TariffRules(
+            energy_tax=0.0, purchase_margin=0.015, export_adjustment=0.0182
+        ),
+    )
     res = b.build_problem_inputs(snap)
     p = res.inputs.problem
     assert res.export_clamped_steps == 2
@@ -561,7 +568,15 @@ def test_resolve_coordinator_efficiency_sources():
 def test_netting_tariff_exports_sit_one_haircut_below_imports():
     market = tuple(0.1 + 0.01 * (i % 7) for i in range(400))
     on = b.build_problem_inputs(
-        _snap(market_prices=market, tariff=TariffRules(energy_tax=0.1, netting=True))
+        _snap(
+            market_prices=market,
+            tariff=TariffRules(
+                energy_tax=0.1,
+                purchase_margin=0.015,
+                export_adjustment=0.0182,
+                netting=True,
+            ),
+        )
     ).inputs.problem
     for i, e in zip(on.import_price, on.export_price, strict=True):
         assert e == pytest.approx(i - b.NETTING_EXPORT_HAIRCUT_EUR_KWH)
@@ -569,7 +584,12 @@ def test_netting_tariff_exports_sit_one_haircut_below_imports():
 
 def test_non_netting_prices_are_not_haircut():
     market = tuple(0.1 + 0.01 * (i % 7) for i in range(400))
-    snap = _snap(market_prices=market, tariff=TariffRules(energy_tax=0.1))
+    snap = _snap(
+        market_prices=market,
+        tariff=TariffRules(
+            energy_tax=0.1, purchase_margin=0.015, export_adjustment=0.0182
+        ),
+    )
     p = b.build_problem_inputs(snap).inputs.problem
     imports, exports = b.quarter_prices(market, snap.tariff)
     off = (NOW - T0) // timedelta(minutes=15)
