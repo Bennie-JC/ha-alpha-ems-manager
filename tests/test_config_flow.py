@@ -1409,6 +1409,26 @@ async def test_auto_control_is_rejected_with_too_few_shadow_days(
     )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"outage_automatic_control": "auto_control_gate_closed"}
+    assert result["description_placeholders"] == {
+        "shadow_days": "6",
+        "required_days": "7",
+    }
+
+
+async def test_outage_step_shows_the_shadow_progress(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from custom_components.alpha_ems_manager.ems_store import OutageApprovalStore
+
+    await OutageApprovalStore(hass, setup_integration.entry_id).async_save(
+        {"shadow_days": ["2026-12-01", "2026-12-02", "2026-12-02"]}
+    )
+    result = await _outage_form(hass, setup_integration.entry_id)
+    assert result["description_placeholders"] == {
+        "shadow_days": "2",
+        "required_days": "7",
+    }
+    assert not setup_integration.options.get("outage_automatic_control", False)
 
 
 async def test_approval_flag_persists_and_can_be_cleared(

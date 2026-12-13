@@ -11,7 +11,7 @@ in this release uses :data:`STEP_NOT_AVAILABLE`.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ...const import (
     AIRCO_CONTROL_EXECUTION_AVAILABLE,
@@ -53,6 +53,7 @@ BLOCKER_CONTROL_DISABLED = "control_disabled"
 BLOCKER_SHADOW_FORCED = "shadow_forced"
 BLOCKER_NO_SHADOW_EXPORT = "no_shadow_export"
 BLOCKER_NOT_APPROVED = "simulation_not_approved"
+BLOCKER_SHADOW_PERIOD = "shadow_period"
 
 
 @dataclass(frozen=True)
@@ -72,6 +73,10 @@ class SteeringFacts:
     outage_shadow_export_present: bool = False
     outage_simulation_approved: bool = False
     outage_shadow_forced: bool = False
+    #: Distinct shadow days recorded and the number the gate requires; a
+    #: required count of 0 means "not known" and raises no shadow-period blocker.
+    outage_shadow_days: int = 0
+    outage_required_days: int = 0
 
 
 @dataclass(frozen=True)
@@ -82,6 +87,8 @@ class Blocker:
     component: str
     reason_key: str
     step_key: str
+    #: Values for the ``{name}`` placeholders in the reason text.
+    params: tuple[tuple[str, int], ...] = ()
 
 
 def _b(component: str, name: str, step: str | None = None) -> Blocker:
@@ -153,6 +160,16 @@ def _outage(f: SteeringFacts) -> list[Blocker]:
         out.append(_b(COMPONENT_OUTAGE, BLOCKER_NO_SHADOW_EXPORT))
     if not f.outage_simulation_approved:
         out.append(_b(COMPONENT_OUTAGE, BLOCKER_NOT_APPROVED))
+    if f.outage_required_days > 0 and f.outage_shadow_days < f.outage_required_days:
+        out.append(
+            replace(
+                _b(COMPONENT_OUTAGE, BLOCKER_SHADOW_PERIOD),
+                params=(
+                    ("days", max(f.outage_shadow_days, 0)),
+                    ("required", f.outage_required_days),
+                ),
+            )
+        )
     return out
 
 

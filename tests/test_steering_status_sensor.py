@@ -65,7 +65,11 @@ def _all_blockers(monkeypatch):
         "AIRCO_CONTROL_EXECUTION_AVAILABLE",
     ):
         monkeypatch.setattr(sb, name, False)
-    return steering_blockers(SteeringFacts(outage_shadow_forced=True))
+    return steering_blockers(
+        SteeringFacts(
+            outage_shadow_forced=True, outage_shadow_days=3, outage_required_days=7
+        )
+    )
 
 
 def _load(language: str) -> dict[str, str]:
@@ -124,6 +128,22 @@ def test_blockers_are_listed_primary_first(monkeypatch) -> None:
     first = report["blockers"][0]
     assert "Control Mode" in first["reason"]
     assert "Live" in first["step"]
+
+
+@pytest.mark.parametrize("language", ["en", "nl"])
+def test_status_reports_the_shadow_period_progress(monkeypatch, language) -> None:
+    _release_all(monkeypatch)
+    facts = SteeringFacts(
+        **{**OPEN.__dict__, "outage_shadow_days": 3, "outage_required_days": 7}
+    )
+    monkeypatch.setattr(ss, "build_facts", lambda c: facts)
+    report = ss.status_report(SimpleNamespace(), _load(language))
+    item = report["blockers"][0]
+    assert item["code"] == "outage.shadow_period"
+    assert "3" in item["reason"] and "7" in item["reason"]
+    assert "{" not in item["reason"]
+    if language == "en":
+        assert "day 3 of 7" in item["reason"]
 
 
 @pytest.mark.parametrize("coordinator", [None, object(), SimpleNamespace(data=None)])
