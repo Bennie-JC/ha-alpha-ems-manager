@@ -137,7 +137,11 @@ def plan_steerability_problems(
     ]
     problems += [f"check_plan: {v}" for v in errors]
     # The property is about the LP plan itself, so no dwell smoothing here.
-    rows = plan_to_quarter_rows(plan, NOW, smooth_battery_states=False)
+    # Nor the PV-charge gate: PV-sourced charge stays a charge row here, because
+    # the property is whether the LP's own SoC path is reachable.
+    rows = plan_to_quarter_rows(
+        plan, NOW, smooth_battery_states=False, pv_charge_executable=True
+    )
     result = _simulate(rows, soc0_kwh)
     for row, quarter in zip(rows, result.quarters, strict=True):
         native = row.not_executable is not None or row.action not in (

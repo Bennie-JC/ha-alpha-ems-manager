@@ -16,6 +16,9 @@ import pytest
 pytest.importorskip("highspy")
 
 from custom_components.alpha_ems_manager import diagnostics
+from custom_components.alpha_ems_manager.const import (
+    CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+)
 from custom_components.alpha_ems_manager.ems.insight.missed import (
     CurtailValue,
     MissedReport,
@@ -91,7 +94,8 @@ def _run(coord: Any) -> None:
 
 
 def test_day_close_stores_the_report_object_and_diagnostics_show_it() -> None:
-    coord = _coord(_record())
+    # The expected 0.25 EUR is the wear-free value: switch the wear off explicitly.
+    coord = _coord(_record(), options={CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.0})
     coord.insight_reports["quality"] = sentinel = object()
     _run(coord)
     report = coord.insight_reports["missed"]
