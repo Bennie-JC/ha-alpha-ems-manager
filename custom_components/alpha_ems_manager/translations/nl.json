@@ -185,8 +185,7 @@
           "battery_capacity_kwh": "Bruikbare accucapaciteit (DC)",
           "battery_min_soc_percent": "Minimale laadtoestand",
           "battery_max_charge_kw": "Maximaal laadvermogen (AC)",
-          "battery_max_discharge_kw": "Maximaal ontlaadvermogen (AC)",
-          "battery_round_trip_efficiency_percent": "Rendement heen en terug"
+          "battery_max_discharge_kw": "Maximaal ontlaadvermogen (AC)"
         },
         "data_description": {
           "battery_soc_entity": "Een percentagesensor, bijvoorbeeld AlphaESS SoC Battery.",
@@ -195,8 +194,7 @@
           "battery_capacity_kwh": "De bruikbare energie van de accu zelf, aan de DC-zijde, in kWh. Neem de bruikbare waarde uit het datablad van je accu en niet de uitkomst van een laad- of ontlaadtest: die is aan de AC-zijde gemeten en een paar procent lager. Dit is nergens uit een percentagesensor af te leiden en heeft daarom geen standaardwaarde. Laat het leeg en de accuplanning blijft onbeschikbaar in plaats van te gaan gokken.",
           "battery_min_soc_percent": "De laagste laadtoestand die de planning gebruikt. Zonder noodreserve is het een harde ondergrens. Met de noodreserve aan gelden de reserveregels en is deze waarde geen absolute ondergrens. 0 % is toegestaan en betekent geen eigen reserve; dan geldt alleen de ondergrens van je omvormer zelf.",
           "battery_max_charge_kw": "Het maximale laadvermogen van de accu, gemeten aan de AC-zijde, in kW. Meestal het vermogen van de omvormer. Geen standaardwaarde, om dezelfde reden als bij de capaciteit.",
-          "battery_max_discharge_kw": "Het maximale ontlaadvermogen van de accu, gemeten aan de AC-zijde, in kW. Meestal het vermogen van de omvormer.",
-          "battery_round_trip_efficiency_percent": "Hoeveel van de ingestopte energie er weer uit komt, AC naar AC, in procenten. Rond 90 % is gebruikelijk voor een thuisaccu. Vul 90 in, niet 0,9."
+          "battery_max_discharge_kw": "Het maximale ontlaadvermogen van de accu, gemeten aan de AC-zijde, in kW. Meestal het vermogen van de omvormer."
         }
       },
       "control": {
@@ -560,6 +558,7 @@
         "data": {
           "battery_efficiency_override": "Rendement-override (geavanceerd)",
           "boiler_kwh_day_override": "Boilerenergie overschrijven (geavanceerd)",
+          "emergency_reserve_override_percent": "Override normale noodstroomreserve (geavanceerd)",
           "ev_kwh_day_override": "EV-energie overschrijven (geavanceerd)",
           "grid_power_alt_entity": "Alternatieve netvermogensensor (geavanceerd)",
           "grid_source_override": "Bron netvermogen (geavanceerd)",
@@ -569,6 +568,7 @@
         "data_description": {
           "battery_efficiency_override": "Optioneel. Forceert het rendement heen en terug dat de planner gebruikt, in procenten (50 tot 100), in plaats van de geleerde of ingestelde waarde. Leeg laten om de geleerde waarde te gebruiken zodra die betrouwbaar is, anders de waarde hierboven.",
           "boiler_kwh_day_override": "Optioneel. Forceert de dagelijkse boilerenergie die de planner gebruikt, in kWh per dag, in plaats van de geleerde waarde. Laat leeg om de geleerde waarde te gebruiken zodra die betrouwbaar is, anders een veilige standaardwaarde.",
+          "emergency_reserve_override_percent": "Optioneel. Forceert de gewone noodstroomreserve, in procenten van de batterij, in plaats van de geleerde suggestie of het ingestelde normale doel. De waarde blijft altijd tussen de batterijondergrens en het maximale laadniveau. Leeg laten om de geleerde suggestie te gebruiken zodra die betrouwbaar is, anders het ingestelde doel.",
           "ev_kwh_day_override": "Optioneel. Forceert de dagelijkse laadenergie van de EV die de planner gebruikt, in kWh per dag, in plaats van de geleerde waarde. Laat leeg om de geleerde waarde te gebruiken zodra die betrouwbaar is, anders een veilige standaardwaarde.",
           "grid_power_alt_entity": "Optioneel. Een tweede sensor die hetzelfde netvermogen meet. De EMS vergelijkt hem met de ingestelde sensor en schakelt in automatische stand alleen over als hij duidelijk beter is.",
           "grid_source_override": "Automatisch volgt de vergelijking: de ingestelde sensor blijft, tenzij het alternatief duidelijk beter is. Primair of alternatief dwingt die sensor af.",
@@ -1078,6 +1078,10 @@
     "retired_sensor": {
       "title": "Sensor {sensor} is verwijderd",
       "description": "De sensor {sensor} bestaat niet meer. De historie blijft bewaard, maar er komen geen nieuwe waarden meer. Pas automatiseringen, kaarten of templates die hem gebruiken aan en gebruik {replacement}."
+    },
+    "all_prices_unavailable": {
+      "title": "Alle prijsbronnen zijn niet beschikbaar",
+      "description": "Alpha EMS kan de stroomprijzen van vandaag bij geen enkele prijsbron ophalen en er zijn geen opgeslagen prijzen die de planperiode dekken. Automatische sturing blijft uit tot de prijzen terug zijn, zodat de batterij niet op oude prijzen wordt gestuurd. Controleer je internetverbinding en de prijsbronnen in de opties van de integratie. Deze melding verdwijnt vanzelf zodra er weer prijzen beschikbaar zijn."
     },
     "weather_degraded": {
       "title": "Weersverwachting verminderd",

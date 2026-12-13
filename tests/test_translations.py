@@ -51,6 +51,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     "advanced": [
         "battery_efficiency_override",
         "boiler_kwh_day_override",
+        "emergency_reserve_override_percent",
         "ev_kwh_day_override",
         "grid_power_alt_entity",
         "grid_source_override",
@@ -119,7 +120,6 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "battery_min_soc_percent",
         "battery_max_charge_kw",
         "battery_max_discharge_kw",
-        "battery_round_trip_efficiency_percent",
     ],
     # Phase 4. Two fields, both with defaults. The execution-enable key is
     # deliberately absent: while the release barrier makes it unable to change
@@ -629,3 +629,19 @@ def test_outage_shadow_progress_placeholders_are_in_every_language(lang: str) ->
     status = data["exceptions"]["steering_status_blocker_outage_shadow_period"]
     assert "{days}" in status["message"]
     assert "{required}" in status["message"]
+
+
+def test_all_prices_unavailable_issue_exists_in_both_languages() -> None:
+    import json
+    from pathlib import Path
+
+    for lang in ("en", "nl"):
+        data = json.loads(
+            (
+                Path(__file__).resolve().parent.parent
+                / "custom_components/alpha_ems_manager/translations"
+                / f"{lang}.json"
+            ).read_text()
+        )
+        issue = data["issues"]["all_prices_unavailable"]
+        assert issue["title"] and issue["description"]
