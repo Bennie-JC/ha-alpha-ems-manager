@@ -680,7 +680,11 @@ from .safety import (
     evaluate,
     safe_discharge_power_kw,
 )
-from .sensor_provider import REASON_SUPPLIER_UNRESOLVED, price_unavailable_reason
+from .sensor_provider import (
+    REASON_SUPPLIER_UNCONFIRMED,
+    REASON_SUPPLIER_UNRESOLVED,
+    price_unavailable_reason,
+)
 from .soc_coherence import SocCoherenceMonitor
 from .solcast_source import SolcastCapability, SolcastFacts, read_facts, read_forecast
 from .solcast_source import discover as discover_solcast
@@ -5104,11 +5108,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         options = _runner_tariff_options(self.config)
         if store is None or options is None:
             return []
-        if (
-            getattr(self.config, "supplier_id", "")
-            and price_unavailable_reason(self) == REASON_SUPPLIER_UNRESOLVED
-        ):
-            # A configured supplier that does not resolve is never priced from
+        if getattr(self.config, "supplier_id", "") and price_unavailable_reason(
+            self
+        ) in (REASON_SUPPLIER_UNRESOLVED, REASON_SUPPLIER_UNCONFIRMED):
+            # A configured supplier that does not resolve (or has no confirmed
+            # profile) is never priced from
             # the plain options: the sensors stay unknown with the reason set.
             return []
         stored_days = tuple((day, store.get_day(day)) for day in store.days())
