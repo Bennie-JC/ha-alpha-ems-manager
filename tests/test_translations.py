@@ -159,6 +159,8 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "control_execution_enabled",
         # Dry run: the send site logs the command list instead of writing.
         "dry_run",
+        # Managed dashboard install and update (default on).
+        "auto_dashboard",
         # AlphaESS extended dispatch allowlist (default empty = mode 2 only).
         "alphaess_extended_allowlist",
         # Who steers (planner choice), separate from the control mode.

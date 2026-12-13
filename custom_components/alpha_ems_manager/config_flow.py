@@ -51,6 +51,7 @@ from .const import (
     CONF_ALLOW_BATTERY_EXPORT,
     CONF_ALLOW_GRID_CHARGING,
     CONF_ALPHAESS_EXTENDED_ALLOWLIST,
+    CONF_AUTO_DASHBOARD,
     CONF_BATTERY_CAPACITY_KWH,
     CONF_BATTERY_EFFICIENCY_OVERRIDE,
     CONF_BATTERY_INVESTMENT_DATE,
@@ -157,6 +158,7 @@ from .const import (
     DEFAULT_ALLOW_BATTERY_EXPORT,
     DEFAULT_ALLOW_GRID_CHARGING,
     DEFAULT_ALPHAESS_EXTENDED_ALLOWLIST,
+    DEFAULT_AUTO_DASHBOARD,
     DEFAULT_BATTERY_MIN_SOC_PERCENT,
     DEFAULT_BATTERY_POWER_SIGN,
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
@@ -504,6 +506,10 @@ def _control_schema(
             vol.Required(
                 CONF_DRY_RUN,
                 default=bool(current(CONF_DRY_RUN, DEFAULT_DRY_RUN)),
+            ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_AUTO_DASHBOARD,
+                default=bool(current(CONF_AUTO_DASHBOARD, DEFAULT_AUTO_DASHBOARD)),
             ): selector.BooleanSelector(),
             vol.Optional(
                 CONF_ALPHAESS_EXTENDED_ALLOWLIST,
