@@ -303,7 +303,11 @@ from .ems.outage.policy_schema import (
     validate_policy,
 )
 from .ems.outage.store import OutageConfigStore
-from .ems.outage.validation_gate import can_enable_auto_control
+from .ems.outage.validation_gate import (
+    can_enable_auto_control,
+    required_shadow_days,
+    shadow_day_count,
+)
 from .ems.tariffs import parse_tax_table
 from .ems.tariffs.from_options import options_from_mapping
 from .ems.tariffs.registry import Profile, Registry, profile_at
@@ -2328,6 +2332,8 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     )
                 ),
                 simulation_approved=want_approved,
+                shadow_days=shadow_day_count(approval),
+                required_days=required_shadow_days(self.config_entry.options),
             ):
                 errors[CONF_OUTAGE_AUTOMATIC_CONTROL] = "auto_control_gate_closed"
             try:

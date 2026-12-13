@@ -130,3 +130,84 @@ def test_module_never_references_service_calls():
     source = inspect.getsource(mod)
     assert "async_call" not in source
     assert "services" not in source
+
+
+def _evidence_coord(approval, store=None):
+    coord = _coord({"outage_enabled": True})
+    coord.outage_approval = approval
+    coord.outage_approval_store = store
+    return coord
+
+
+def test_a_cycle_records_the_day_and_counts_in_memory():
+    approval = {"simulation_approved": True}
+    coord = _evidence_coord(approval)
+    mod.run_outage_shadow(coord)
+    mod.run_outage_shadow(coord)
+    assert len(approval["shadow_days"]) == 1
+    assert approval["shadow_cycles_total"] == 2
+    assert approval["shadow_safety_hits"] == 0
+    # Aggregates only: no entity ids in the evidence.
+    assert set(approval) == {
+        "simulation_approved",
+        "shadow_days",
+        "shadow_cycles_total",
+        "shadow_safety_hits",
+    }
+
+
+def test_a_new_day_is_saved_once_and_later_cycles_are_throttled():
+    store = MagicMock()
+    coord = _evidence_coord({}, store)
+    mod.run_outage_shadow(coord)
+    assert coord.hass.async_create_task.call_count == 1
+    for _ in range(mod.EVIDENCE_SAVE_EVERY_CYCLES - 1):
+        mod.run_outage_shadow(coord)
+    assert coord.hass.async_create_task.call_count == 1
+    mod.run_outage_shadow(coord)
+    assert coord.hass.async_create_task.call_count == 2
+
+
+def test_no_store_or_approval_means_no_save_and_no_crash():
+    coord = _evidence_coord({}, None)
+    mod.run_outage_shadow(coord)
+    assert coord.hass.async_create_task.call_count == 0
+    coord = _evidence_coord(None, MagicMock())
+    mod.run_outage_shadow(coord)
+    assert coord.outage_shadow.decision is not None
+    assert coord.hass.async_create_task.call_count == 0
+
+
+async def test_async_save_evidence_writes_only_the_evidence_keys():
+    from unittest.mock import AsyncMock
+
+    store = MagicMock()
+    store.async_save = AsyncMock()
+    await mod.async_save_evidence(
+        store,
+        {
+            "simulation_approved": True,
+            "shadow_days": ["2026-12-01"],
+            "shadow_cycles_total": 4,
+            "shadow_safety_hits": 1,
+        },
+    )
+    store.async_save.assert_awaited_once_with(
+        {
+            "shadow_days": ["2026-12-01"],
+            "shadow_cycles_total": 4,
+            "shadow_safety_hits": 1,
+        }
+    )
+    store.async_save.side_effect = RuntimeError("disk")
+    await mod.async_save_evidence(store, {})  # never raises
+
+
+def test_the_gate_reads_the_recorded_days():
+    base = {"simulation_approved": True}
+    base["outage_automatic_control"] = True
+    options = {"outage_enabled": True, "outage_automatic_control": True}
+    coord = _coord(options)
+    coord.outage_approval = {"simulation_approved": True, "shadow_days": ["d"] * 1}
+    mod.run_outage_shadow(coord)
+    assert coord.outage_shadow.decision.auto_control is False
