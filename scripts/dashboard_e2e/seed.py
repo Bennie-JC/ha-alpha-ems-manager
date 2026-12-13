@@ -105,6 +105,10 @@ PLAN_OPTIONS = {"own_price_source_enabled": True, "use_pv_forecast": True}
 #: Synthetic stand-in for the Solcast integration (two read-only actions).
 SOLCAST_STUB_SOURCE = Path(__file__).resolve().parent / "stub_solcast"
 SOLCAST_DOMAIN = "solcast_solar"
+#: Simulated inverter and charger (number, select, switch). Copied only; no
+#: option points at it until a scenario wires it in.
+SIM_INVERTER_STUB_SOURCE = Path(__file__).resolve().parent / "sim_inverter"
+SIM_INVERTER_DOMAIN = "sim_inverter"
 HOME_LATITUDE = 52.1
 HOME_LONGITUDE = 5.1
 #: The day-ahead market's own zone (``ems/prices/quarters.py`` ``MARKET_TZ``).
@@ -238,6 +242,14 @@ def copy_solcast_stub(config_dir: Path) -> Path:
     )
 
 
+def copy_sim_inverter_stub(config_dir: Path) -> Path:
+    """Copy the simulated inverter stub next to the integration (test config only)."""
+    return _copy_tree(
+        SIM_INVERTER_STUB_SOURCE,
+        config_dir / "custom_components" / SIM_INVERTER_DOMAIN,
+    )
+
+
 def seed_config_dir(config_dir: Path, port: int, scenario: str = "blocked") -> str:
     """Write configuration, entries, stores and integration; return the entry id."""
     entry_id = uuid.uuid4().hex.upper()[:26]
@@ -255,5 +267,6 @@ def seed_config_dir(config_dir: Path, port: int, scenario: str = "blocked") -> s
         (storage / key).write_text(json.dumps(document))
     copy_integration(config_dir)
     copy_solcast_stub(config_dir)
+    copy_sim_inverter_stub(config_dir)
     (config_dir / "configuration.yaml").write_text(configuration_yaml(port))
     return entry_id

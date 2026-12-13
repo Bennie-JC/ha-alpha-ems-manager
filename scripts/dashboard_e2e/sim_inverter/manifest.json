@@ -1,0 +1,10 @@
+{
+  "domain": "sim_inverter",
+  "name": "E2E simulated inverter and charger (synthetic)",
+  "codeowners": [],
+  "config_flow": true,
+  "documentation": "https://example.invalid/e2e-sim-inverter",
+  "iot_class": "local_push",
+  "requirements": [],
+  "version": "0.0.1"
+}
