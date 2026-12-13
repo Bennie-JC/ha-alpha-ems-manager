@@ -8,6 +8,8 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from homeassistant.core import HomeAssistant
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.const import DOMAIN
 from custom_components.alpha_ems_manager.ems.health.types import (
@@ -137,10 +139,25 @@ def test_clear_removes_every_health_issue_and_forgets_them(spies):
     assert delete.call_count == 0
 
 
-def test_async_unload_entry_calls_the_clear_helper():
-    src = (ROOT / "__init__.py").read_text(encoding="utf-8")
-    body = src.split("async def async_unload_entry", 1)[1]
-    assert "clear_health_issues(hass, entry.entry_id)" in body
+async def test_async_unload_entry_deletes_the_health_issues(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, source_entities: None
+):
+    with (
+        patch.object(health_notices.ir, "async_create_issue"),
+        patch.object(health_notices.ir, "async_delete_issue") as delete,
+    ):
+        mock_config_entry.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+        sync_health_issues(hass, mock_config_entry.entry_id, [_stale("grid")])
+        delete.reset_mock()
+        assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+        assert "health_inputs_sensors_available" in {
+            c.args[2] for c in delete.call_args_list
+        }
+        assert not hass.data[health_notices._TRACKED_KEY].get(
+            mock_config_entry.entry_id
+        )
 
 
 def _fix_keys() -> set[str]:
