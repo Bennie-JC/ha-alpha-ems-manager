@@ -7,6 +7,8 @@ from datetime import datetime, time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from custom_components.alpha_ems_manager.ems.planner import ev_inputs
 from custom_components.alpha_ems_manager.ems.planner.ev_inputs import (
     EvState,
@@ -108,3 +110,71 @@ def test_module_imports_no_homeassistant():
         elif isinstance(node, ast.ImportFrom):
             names = [node.module or ""]
         assert not any(n.startswith("homeassistant") for n in names)
+
+
+SOC_OPTS = {
+    **OPTS,
+    "ev_soc_entity": "sensor.soc",
+    "ev_battery_kwh": 50.0,
+    "ev_target_soc": 0.8,
+    "ev_min_soc": 0.3,
+    "ev_charge_efficiency": 1.0,
+}
+
+
+def test_valid_soc_drives_need_min_and_soft_target():
+    r = ev_spec_from_state(SOC_OPTS, EvState(True, soc=20.0, soc_health="ok"), NOW)
+    s = r.spec
+    assert r.reason is None and r.source == "soc"
+    assert s.soft_target_kwh == pytest.approx(30.0)  # (0.8 - 0.2) * 50
+    assert s.min_kwh == pytest.approx(5.0)  # (0.3 - 0.2) * 50
+    assert s.shortfall_cost_eur_per_kwh > 0
+
+
+def test_stale_soc_uses_manual_need_with_visible_reason():
+    opts = {**SOC_OPTS, "ev_manual_kwh": 12.0}
+    r = ev_spec_from_state(opts, EvState(True, soc=None, soc_health="stale"), NOW)
+    assert r.reason == "soc_stale" and r.source == "manual_kwh"
+    assert r.spec.soft_target_kwh == pytest.approx(12.0)
+    assert r.spec.min_kwh == 0.0
+
+
+def test_stale_or_implausible_soc_without_fallback_is_no_ev_load():
+    for health, reason in (
+        ("stale", "soc_stale"),
+        ("implausible", "soc_implausible"),
+        ("unavailable", "soc_unavailable"),
+    ):
+        r = ev_spec_from_state(SOC_OPTS, EvState(True, soc_health=health), NOW)
+        assert (r.spec, r.reason) == (None, reason)
+
+
+def test_valid_soc_wins_over_manual_need():
+    opts = {**SOC_OPTS, "ev_manual_kwh": 12.0}
+    r = ev_spec_from_state(opts, EvState(True, soc=20.0, soc_health="ok"), NOW)
+    assert r.source == "soc" and r.spec.soft_target_kwh == pytest.approx(30.0)
+
+
+def test_unknown_cable_is_no_ev_load_even_with_valid_soc():
+    r = ev_spec_from_state(SOC_OPTS, EvState(None, soc=20.0, soc_health="ok"), NOW)
+    assert (r.spec, r.reason) == (None, "state_unknown")
+
+
+def test_weekday_departure_beats_the_legacy_default():
+    # NOW is a Tuesday (weekday 1) 10:07; legacy 17:00, Tuesday 12:00.
+    opts = {**OPTS, "ev_departure_tue": "12:00:00"}
+    assert ev_spec_from_state(opts, EvState(True), NOW).spec.departure_step == 8
+    assert ev_spec_from_state(OPTS, EvState(True), NOW).spec.departure_step == 28
+
+
+def test_legacy_options_keep_the_fixed_need():
+    r = ev_spec_from_state(OPTS, EvState(True), NOW)
+    assert r.source is None and r.spec.soft_target_kwh is None
+    assert r.spec.required_kwh == 10.0
+
+
+def test_legacy_need_is_capped_by_the_import_limit():
+    opts = {**OPTS, "ev_grid_import_limit_kw": 1.0}
+    r = ev_spec_from_state(opts, EvState(True), NOW)
+    assert r.reason == "capped_by_import_limit"
+    assert r.spec.required_kwh == pytest.approx(0.9 * 28 * 0.25)

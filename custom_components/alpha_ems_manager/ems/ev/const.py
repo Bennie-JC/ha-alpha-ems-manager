@@ -100,3 +100,20 @@ DEFAULT_MIN_OFF_S: Final = 120.0
 CONFLICT_NONE: Final = "none"
 CONFLICT_UNPLANNED_CHARGING: Final = "unplanned_charging"
 CONFLICT_EXTERNAL_OVERRIDE: Final = "external_override"
+
+# Soft-target planning (ems/planner/ev_inputs.py).
+REASON_SOC_STALE: Final = "soc_stale"
+REASON_SOC_IMPLAUSIBLE: Final = "soc_implausible"
+REASON_SOC_UNAVAILABLE: Final = "soc_unavailable"
+REASON_CAPPED_BY_IMPORT_LIMIT: Final = "capped_by_import_limit"
+
+# Price (EUR per delivered kWh) of missing the soft target; high enough that the
+# LP charges before departure at any realistic import price.
+DEFAULT_EV_SHORTFALL_EUR_PER_KWH: Final = 1.0
+
+# The deliverable-energy cap (ems/ev/limits.py) uses this share of the grid import
+# limit for the charger. The household load is not subtracted, so part of the
+# limit is assumed to stay available for it. A household that alone saturates
+# the limit can still make the hard minimum infeasible; the runner then falls
+# back to its existing fallback problem.
+IMPORT_LIMIT_MARGIN: Final = 0.9

@@ -75,6 +75,8 @@ from .ems.emergency_reserve.runtime import (
     EmergencyReserveRuntime,
     physical_floor_percent,
 )
+from .ems.ev.const import HEALTH_OK
+from .ems.ev.health import assess_reading
 from .ems.execution.airco import (
     BASE_SETPOINT_MAX_C,
     BASE_SETPOINT_MIN_C,
@@ -129,7 +131,7 @@ from .ems.planner.compare import (
     summary_from_plan,
     window_summary,
 )
-from .ems.planner.ev_inputs import EvState, ev_spec_from_state
+from .ems.planner.ev_inputs import EvState, ev_spec_from_state, import_limit_kw
 from .ems.planner.fallback import (
     RECOVERY_CYCLES,
     FallbackChain,
@@ -463,22 +465,61 @@ def ev_options(coordinator: Any) -> dict[str, Any]:
     return {**(entry.data or {}), **(entry.options or {})} if entry else {}
 
 
-def read_ev_state(hass: Any, options: Mapping[str, Any]) -> EvState:
-    """Read the configured charger entity as plain values (no HA types).
+def _read_entity(
+    hass: Any, options: Mapping[str, Any], key: str, kind: str, now: datetime
+) -> tuple[float | None, str | None]:
+    """One numeric EV sensor as ``(value, health)``; ``(None, None)`` if unset."""
+    entity_id = options.get(key)
+    if not entity_id:
+        return None, None
+    state = hass.states.get(entity_id)
+    raw = getattr(state, "state", None)
+    changed = getattr(state, "last_changed", None)
+    health = assess_reading(
+        raw, changed if isinstance(changed, datetime) else None, now, kind=kind
+    )
+    if health != HEALTH_OK:
+        return None, health
+    value = float(raw)
+    unit = (getattr(state, "attributes", None) or {}).get("unit_of_measurement")
+    if kind == "power" and unit == "W":
+        value /= 1000.0
+    return value, health
+
+
+def read_ev_state(
+    hass: Any, options: Mapping[str, Any], now: datetime | None = None
+) -> EvState:
+    """Read the configured charger and car entities as plain values (no HA types).
 
     A missing entity, ``unavailable``, ``unknown`` or any state that is not a
-    known connected/disconnected word is unknown (``connected`` is None).
+    known connected/disconnected word is unknown (``connected`` is None). The
+    optional SoC, power and energy sensors carry a health (``ems.ev.health``).
     """
+    now = now or datetime.now(UTC)
+    soc, soc_health = _read_entity(hass, options, "ev_soc_entity", "soc", now)
+    power, power_health = _read_entity(hass, options, "ev_power_entity", "power", now)
+    energy, energy_health = _read_entity(
+        hass, options, "ev_energy_added_entity", "energy", now
+    )
+    extra = {
+        "soc": soc,
+        "soc_health": soc_health,
+        "power_kw": power,
+        "power_health": power_health,
+        "energy_kwh": energy,
+        "energy_health": energy_health,
+    }
     entity_id = options.get("ev_charger_entity")
     if not entity_id:
-        return EvState(None)
+        return EvState(None, **extra)
     state = hass.states.get(entity_id)
     value = str(getattr(state, "state", "") or "").strip().lower()
     if value in _EV_CONNECTED:
-        return EvState(True)
+        return EvState(True, **extra)
     if value in _EV_DISCONNECTED:
-        return EvState(False)
-    return EvState(None)
+        return EvState(False, **extra)
+    return EvState(None, **extra)
 
 
 @dataclass(frozen=True)
@@ -494,6 +535,10 @@ class EvShadow:
     reason_off: str | None
     #: Cycles with EV planning on since the runner started.
     cycles: int
+    #: Why the plan is as it is (``capped_by_import_limit``, ``soc_stale`` ...).
+    plan_reason: str | None = None
+    #: Where the energy need came from (``soc``, ``manual_kwh`` ...) or ``None``.
+    need_source: str | None = None
 
     def diagnostics(self) -> dict[str, Any]:
         return {
@@ -503,6 +548,8 @@ class EvShadow:
             "would_be_limit_a": self.intent.limit_a if self.intent.on else None,
             "reason_off": self.reason_off,
             "cycles": self.cycles,
+            "plan_reason": self.plan_reason,
+            "need_source": self.need_source,
         }
 
 
@@ -1806,6 +1853,7 @@ class ShadowRunner:
     plan_execution: PlanExecutionTrace = field(default_factory=PlanExecutionTrace)
     #: Why the last cycle had no EV (closed set, see ev_inputs.py) or ``None``.
     ev_reason: str | None = None
+    ev_source: str | None = None
     #: Shadow record of the last cycle with EV planning on; ``None`` otherwise.
     ev_shadow: EvShadow | None = None
     #: Committed-step samples (dp, lp, baseline) of the last 3 days; in memory.
@@ -1887,6 +1935,7 @@ class ShadowRunner:
         self.last_reason = result.reason
         if result.reason != OK or result.inputs is None:
             self.ev_reason = None
+            self.ev_source = None
             self.ev_shadow = None
             return None
         inputs = self._with_ev(coordinator, now, result.inputs)
@@ -2347,7 +2396,9 @@ class ShadowRunner:
             self._ev_plan = None
             reason = self.ev_reason or "state_unknown"
             off = EvIntent(False, 0.0, 0.0, now)
-            return EvShadow(off, 0.0, None, reason, self._ev_cycles)
+            return EvShadow(
+                off, 0.0, None, reason, self._ev_cycles, self.ev_reason, self.ev_source
+            )
         loads = getattr(getattr(outcome, "plan", None), "loads", None)
         if isinstance(loads, Mapping) and spec.name in loads:
             self._ev_plan = (now, tuple(float(v) for v in loads[spec.name]))
@@ -2369,14 +2420,22 @@ class ShadowRunner:
         if not intent.on:
             reason = "after_departure" if spec.departure_step == 0 else "below_min"
         limit = intent.limit_w if intent.on else None
-        return EvShadow(intent, planned, limit, reason, self._ev_cycles)
+        return EvShadow(
+            intent,
+            planned,
+            limit,
+            reason,
+            self._ev_cycles,
+            self.ev_reason,
+            self.ev_source,
+        )
 
     def _with_ev(self, coordinator: Any, now: datetime, inputs: Any) -> Any:
         """Add the EV to the problem when planned; never raises, never writes."""
         try:
             options = ev_options(coordinator)
             state = (
-                read_ev_state(coordinator.hass, options)
+                read_ev_state(coordinator.hass, options, now)
                 if options.get("ev_planning_enabled")
                 else None
             )
@@ -2390,9 +2449,13 @@ class ShadowRunner:
             self._ev_spec = None
             return inputs
         self.ev_reason = ev.reason
+        self.ev_source = ev.source
         self._ev_spec = ev.spec
         if ev.spec is None:
             return inputs
+        limit = import_limit_kw(options)
+        if limit is not None:
+            problem = replace(problem, max_import_kw=limit)
         loads = (*problem.loads, ev.spec)
         fallback = inputs.fallback_problem
         if fallback is not None:
@@ -2412,6 +2475,8 @@ class ShadowRunner:
                 if short is not None
                 else None
             )
+            if fallback is not None and limit is not None:
+                fallback = replace(fallback, max_import_kw=limit)
         return replace(
             inputs,
             problem=replace(problem, loads=loads),

@@ -84,3 +84,60 @@ def test_disabled_plan_is_identical_to_the_plan_without_ev_options():
     assert off.ems_shadow.ev_reason == "disabled"
     assert solved_off[0] == solved_none[0]
     assert solved_off[0].loads == ()
+
+
+def _entity_states(mapping):
+    def get(entity_id):
+        raw = mapping.get(entity_id)
+        return (
+            None if raw is None else SimpleNamespace(state=raw[0], last_changed=raw[1])
+        )
+
+    return get
+
+
+def test_read_ev_state_assesses_soc_health():
+    from datetime import UTC, datetime, timedelta
+
+    now = datetime(2027, 1, 5, 12, 0, tzinfo=UTC)
+    opts = {**OPTS, "ev_soc_entity": "sensor.soc"}
+    hass = MagicMock()
+    for raw, changed, health, soc in (
+        ("55", now, "ok", 55.0),
+        ("55", now - timedelta(hours=3), "stale", None),
+        ("155", now, "implausible", None),
+        ("unavailable", now, "unavailable", None),
+    ):
+        hass.states.get.side_effect = _entity_states(
+            {"binary_sensor.stub_charger": ("on", now), "sensor.soc": (raw, changed)}
+        )
+        st = ems_runner.read_ev_state(hass, opts, now)
+        assert (st.connected, st.soc_health, st.soc) == (True, health, soc)
+    assert ems_runner.read_ev_state(hass, OPTS, now).soc_health is None
+
+
+def test_import_limit_reaches_main_and_fallback_problem_only_when_set():
+    for limit, want in ((3.5, 3.5), (None, None)):
+        opts = dict(OPTS)
+        if limit is not None:
+            opts["ev_grid_import_limit_kw"] = limit
+        coord, solved = _ev_coordinator("on", opts)
+        _run(coord)
+        assert solved[0].max_import_kw == want
+        for problem in solved:
+            assert problem.max_import_kw == want
+
+
+def test_stale_soc_without_fallback_is_visible_in_the_shadow():
+    from datetime import UTC, datetime
+
+    opts = {**OPTS, "ev_soc_entity": "sensor.soc"}
+    coord, solved = _ev_coordinator("on", opts)
+    old = datetime(2020, 1, 1, tzinfo=UTC)
+    coord.hass.states.get.side_effect = _entity_states(
+        {"binary_sensor.stub_charger": ("on", old), "sensor.soc": ("50", old)}
+    )
+    _run(coord)
+    assert coord.ems_shadow.ev_reason == "soc_stale"
+    assert solved[0].loads == ()
+    assert coord.ems_shadow.ev_shadow.diagnostics()["plan_reason"] == "soc_stale"
