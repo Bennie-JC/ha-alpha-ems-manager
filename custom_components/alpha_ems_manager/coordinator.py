@@ -8031,9 +8031,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._step_battery_owner(reading=False)
         options = entry_options(self)
         record_outdoor(self, now, observed_outdoor_c(self, options))
+        role_entities_now = getattr(self, "_role_entities", {})
         airco_w = (
-            read_role_w(self.hass, self._role_entities["airco"])
-            if "airco" in self._role_entities
+            read_role_w(self.hass, role_entities_now["airco"])
+            if "airco" in role_entities_now
             else None
         )
         record_indoor(

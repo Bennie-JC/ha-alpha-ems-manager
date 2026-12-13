@@ -164,3 +164,16 @@ def test_boundary_airco_none_without_role_or_unreadable() -> None:
     rec.assert_called_once_with(rec.call_args.args[0], T0, 21.0, None)
     _, rec, _ = _boundary({"airco": ("sensor.a",)}, None)
     assert rec.call_args.args[3] is None
+
+
+def test_boundary_without_role_entities_attribute_does_not_raise() -> None:
+    coord = MagicMock(spec=coordinator_module.AlphaEmsCoordinator)
+    coord.hass = MagicMock()
+    with (
+        patch.object(coordinator_module, "record_outdoor"),
+        patch.object(coordinator_module, "record_indoor") as rec,
+        patch.object(coordinator_module, "observed_indoor_c", return_value=21.0),
+        patch.object(coordinator_module, "entry_options", return_value={}),
+    ):
+        coordinator_module.AlphaEmsCoordinator._handle_quarter_boundary(coord, T0)
+    assert rec.call_args.args[3] is None
