@@ -708,6 +708,12 @@
     "entry_required": {
       "message": "Er zijn meerdere Alpha EMS Manager-items geladen; geef entry_id op."
     },
+    "steering_status_blocker_battery_tariffs_unconfirmed": {
+      "message": "De handel is geblokkeerd omdat de energietarieven nog niet bevestigd zijn, dus de batterij wordt niet gestuurd."
+    },
+    "steering_status_step_battery_tariffs_unconfirmed": {
+      "message": "Bevestig de tarieven in de opties en wacht op de volgende planronde."
+    },
     "steering_status_blocker_battery_not_planned": {
       "message": "Er is nog geen plan van de optimizer, dus er valt niets naar de batterij te sturen."
     },
@@ -1052,6 +1058,7 @@
         "name": "Besturingsstatus",
         "state": {
           "steering": "Aan het sturen",
+          "battery_tariffs_unconfirmed": "Batterij: tarieven niet bevestigd",
           "battery_not_planned": "Batterij: geen plan",
           "battery_execution_unavailable": "Batterij: niet in deze versie",
           "battery_mode_not_active": "Batterij: Control Mode niet Live",
