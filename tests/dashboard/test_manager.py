@@ -21,6 +21,13 @@ ENTRY = "entry1"
 PROFILE = InstallationProfile(has_pv=True, has_battery=True)
 
 
+def resolve(key):
+    return f"sensor.{key}"
+
+
+GENERATED = build_dashboard(PROFILE, resolve)
+
+
 class FakeBackend:
     """One dashboard (the managed path) plus a bystander that must stay unread."""
 
@@ -47,6 +54,7 @@ async def sync(hass, backend, *, version="1.0", enabled=True):
         profile=PROFILE,
         version=version,
         backend=backend,
+        resolve=resolve,
     )
 
 
@@ -57,9 +65,9 @@ def issue(hass):
 async def test_first_run_creates_the_dashboard(hass: HomeAssistant) -> None:
     backend = FakeBackend()
     assert await sync(hass, backend) is DashboardAction.INSTALL
-    assert backend.saves == [build_dashboard(PROFILE)]
+    assert backend.saves == [GENERATED]
     stored = await ds.dashboard_store(hass, ENTRY).async_load()
-    assert stored == {"hash": config_hash(build_dashboard(PROFILE)), "version": "1.0"}
+    assert stored == {"hash": config_hash(GENERATED), "version": "1.0"}
     assert issue(hass) is None
 
 
@@ -108,7 +116,7 @@ async def test_foreign_dashboard_at_the_path_is_not_overwritten(
 
 
 async def test_own_output_without_a_record_is_adopted(hass: HomeAssistant) -> None:
-    backend = FakeBackend(build_dashboard(PROFILE))
+    backend = FakeBackend(GENERATED)
     assert await sync(hass, backend) is DashboardAction.UPDATE
     assert issue(hass) is None
 
@@ -121,7 +129,7 @@ async def test_issue_clears_once_the_dashboard_is_ours_again(
     backend.live = {"views": []}
     await sync(hass, backend)
     assert issue(hass) is not None
-    backend.live = build_dashboard(PROFILE)
+    backend.live = GENERATED
     await sync(hass, backend)
     assert issue(hass) is None
 

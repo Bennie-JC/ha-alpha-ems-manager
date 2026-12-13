@@ -16,8 +16,10 @@ belongs to the user's Home Assistant.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import Any, Protocol
 
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.storage import Store
 
@@ -28,9 +30,12 @@ from ..dashboard import (
     build_dashboard,
     config_hash,
     decide_dashboard_action,
+    registry_resolver,
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+Resolver = Callable[[str], str | None]
 
 DASHBOARD_URL_PATH = "alpha-ems"
 DASHBOARD_TITLE = "Alpha EMS"
@@ -176,6 +181,7 @@ async def async_sync_dashboard(
     profile: InstallationProfile,
     version: str,
     backend: DashboardBackend | None = None,
+    resolve: Resolver | None = None,
 ) -> DashboardAction | None:
     """Install or update the dashboard; ``None`` when nothing was decided.
 
@@ -190,7 +196,7 @@ async def async_sync_dashboard(
     try:
         live = await backend.async_load()
         live_hash = config_hash(live) if live else None
-        generated = build_dashboard(profile)
+        generated = build_dashboard(profile, resolve)
         action = decide_dashboard_action(
             stored_hash=stored.get("hash"),
             stored_version=stored.get("version"),
@@ -233,12 +239,17 @@ async def async_run_dashboard_sync(hass: Any, entry: Any) -> None:
     try:
         integration = await async_get_integration(hass, DOMAIN)
         config = entry.runtime_data.config
+        resolver = registry_resolver(
+            er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id),
+            entry.entry_id,
+        )
         await async_sync_dashboard(
             hass,
             entry.entry_id,
             enabled=bool(config.auto_dashboard),
             profile=profile_from_config(config),
             version=str(integration.version),
+            resolve=resolver,
         )
     except Exception as err:
         _LOGGER.warning("Alpha EMS dashboard sync failed: %s", err)
