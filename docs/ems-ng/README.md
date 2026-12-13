@@ -30,6 +30,8 @@ Who controls the battery (owner states, `take_over` / `release`, campaign event 
 
 Backup and rollback: [`BACKUP_AND_ROLLBACK.md`](BACKUP_AND_ROLLBACK.md).
 
+Offline check for other controllers writing the EMS entities: [`CONFLICT_CHECK.md`](CONFLICT_CHECK.md).
+
 ## Digital twin
 
 The digital twin lives in `experiments/twin/`: the privacy guard, east-west PV,
