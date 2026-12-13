@@ -2068,8 +2068,11 @@ class ShadowRunner:
             except Exception:
                 _LOGGER.debug("Plan-execution plan failed", exc_info=True)
         self._record_ev_shadow(coordinator, now, outcome)
-        if not suspended:
+        if not suspended or not ev_allowed_by_outage(_outage_state_of(coordinator)):
+            # Outage blocks the EV: its off intent must also stop a charge while
+            # the LP is suspended (confirmed or recovering).
             await self._write_ev(coordinator)
+        if not suspended:
             await self._write_boiler(coordinator, now, inputs, outcome)
             await self._write_airco(coordinator, now, inputs, outcome)
         if outcome.status == STATUS_OK and outcome.plan is not None:
