@@ -13791,7 +13791,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         corrected: this release records, and what the record *means* belongs to a
         later phase that can only answer it honestly from an unadjusted series.
         """
+        # Capture runs from whatever leads the price path (own store first, Frank
+        # only as fallback). Without a Frank entry an unavailable day carries no
+        # information, so only available days are recorded.
         if not self.config.frank_entry_id:
+            forecasts = {d: f for d, f in forecasts.items() if f.available}
+        if not forecasts:
             return
 
         days = sorted(forecasts)
