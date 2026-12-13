@@ -1,0 +1,53 @@
+"""resolve_efficiency: override, learned (confidence-gated, clamped), default."""
+
+from __future__ import annotations
+
+import pytest
+
+from custom_components.alpha_ems_manager.const import (
+    MIN_LEARNED_EFFICIENCY_CONFIDENCE as GATE,
+)
+from custom_components.alpha_ems_manager.ems.insight.efficiency import (
+    resolve_efficiency,
+)
+
+
+def test_no_data_returns_configured():
+    r = resolve_efficiency(88.0, None, None, None)
+    assert (r.value_pct, r.source) == (88.0, "default")
+
+
+@pytest.mark.parametrize("conf", [None, 0.0, GATE - 0.01, float("nan")])
+def test_low_or_missing_confidence_returns_configured(conf):
+    r = resolve_efficiency(88.0, None, 0.80, conf)
+    assert (r.value_pct, r.source) == (88.0, "default")
+
+
+def test_learned_used_at_threshold():
+    r = resolve_efficiency(88.0, None, 0.80, GATE)
+    assert r.value_pct == pytest.approx(80.0)
+    assert (r.source, r.confidence) == ("learned", GATE)
+
+
+@pytest.mark.parametrize(("learned", "expected"), [(0.2, 50.0), (1.4, 100.0)])
+def test_learned_is_clamped(learned, expected):
+    assert resolve_efficiency(88.0, None, learned, 0.9).value_pct == expected
+
+
+def test_non_finite_learned_returns_configured():
+    r = resolve_efficiency(88.0, None, float("inf"), 0.9)
+    assert r.source == "default"
+
+
+def test_override_wins_even_with_low_confidence():
+    r = resolve_efficiency(88.0, 92.0, 0.80, 0.1)
+    assert (r.value_pct, r.source) == (92.0, "override")
+
+
+@pytest.mark.parametrize(("override", "expected"), [(10.0, 50.0), (150.0, 100.0)])
+def test_override_is_clamped(override, expected):
+    assert resolve_efficiency(88.0, override, 0.8, 0.9).value_pct == expected
+
+
+def test_bool_override_is_ignored():
+    assert resolve_efficiency(88.0, True, None, None).source == "default"

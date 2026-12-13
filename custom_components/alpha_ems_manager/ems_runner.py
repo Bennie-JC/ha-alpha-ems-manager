@@ -1218,6 +1218,8 @@ def snapshot_from_refresh(
         import_prices=imports,
         export_prices=exports,
     )
+    learned = getattr(coordinator, "learned_battery", None)
+    learned_confidence = getattr(learned, "confidence", None)
     return BridgeSnapshot(
         now=now,
         tariffs_confirmed=assessment.confirmed,
@@ -1231,6 +1233,15 @@ def snapshot_from_refresh(
         battery_max_discharge_kw=cfg.battery_max_discharge_kw,
         battery_round_trip_efficiency_percent=(
             cfg.battery_round_trip_efficiency_percent
+        ),
+        battery_round_trip_learned=getattr(learned, "round_trip", None),
+        battery_round_trip_confidence=(
+            learned_confidence.get("round_trip")
+            if isinstance(learned_confidence, Mapping)
+            else None
+        ),
+        battery_efficiency_override_percent=getattr(
+            cfg, "battery_efficiency_override_percent", None
         ),
         prices_start=first if imports else None,
         load_forecast=load,

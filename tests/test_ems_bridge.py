@@ -207,10 +207,10 @@ def test_no_learned_values_gives_the_configured_spec():
 
 
 def test_learned_round_trip_equals_configured_percent():
-    assert _spec(battery_round_trip_learned=0.90) == _spec(
-        battery_round_trip_efficiency_percent=90.0
-    )
-    learned = _spec(battery_round_trip_learned=0.80)
+    assert _spec(
+        battery_round_trip_learned=0.90, battery_round_trip_confidence=0.9
+    ) == _spec(battery_round_trip_efficiency_percent=90.0)
+    learned = _spec(battery_round_trip_learned=0.80, battery_round_trip_confidence=0.9)
     assert learned.bands[0].eta_charge == pytest.approx(math.sqrt(0.8))
 
 
@@ -227,8 +227,8 @@ def test_learned_standby_and_capacity_are_used_inside_bounds():
         {"battery_standby_w": 500.0},
         {"battery_standby_w": -1.0},
         {"battery_round_trip_learned": float("nan")},
-        {"battery_round_trip_learned": 0.5},
-        {"battery_round_trip_learned": 1.0},
+        {"battery_round_trip_learned": 0.80, "battery_round_trip_confidence": 0.1},
+        {"battery_round_trip_learned": 0.80},
         {"battery_capacity_learned_kwh": 3.0},
         {"battery_capacity_learned_kwh": 20.0},
         {"battery_capacity_learned_kwh": float("inf")},
@@ -239,8 +239,15 @@ def test_out_of_range_learned_values_fall_back(kw):
 
 
 def test_snapshot_reads_learned_battery_from_the_coordinator():
-    est = SimpleNamespace(standby_w=30.0, round_trip=0.9, capacity_kwh=9.5)
-    snap = b.snapshot_from_coordinator(SimpleNamespace(learned_battery=est), NOW)
+    est = SimpleNamespace(
+        standby_w=30.0, round_trip=0.9, capacity_kwh=9.5, confidence={"round_trip": 0.7}
+    )
+    cfg = SimpleNamespace(battery_efficiency_override_percent=84.0)
+    snap = b.snapshot_from_coordinator(
+        SimpleNamespace(learned_battery=est, config=cfg), NOW
+    )
+    assert snap.battery_round_trip_confidence == 0.7
+    assert snap.battery_efficiency_override_percent == 84.0
     assert (
         snap.battery_standby_w,
         snap.battery_round_trip_learned,
@@ -427,10 +434,14 @@ def test_without_capability_the_plan_is_unchanged():
 
 def test_effective_round_trip_percent_selection():
     assert b.effective_round_trip_percent(90.0, None) == 90.0
-    assert b.effective_round_trip_percent(90.0, 0.80) == pytest.approx(80.0)
-    # Outside ROUND_TRIP_RANGE the configured value stays.
-    assert b.effective_round_trip_percent(90.0, 0.01) == 90.0
-    assert b.effective_round_trip_percent(90.0, 5.0) == 90.0
+    # No confidence, or too little: the configured value stays.
+    assert b.effective_round_trip_percent(90.0, 0.80) == 90.0
+    assert b.effective_round_trip_percent(90.0, 0.80, 0.2) == 90.0
+    assert b.effective_round_trip_percent(90.0, 0.80, 0.9) == pytest.approx(80.0)
+    # Out-of-range learned values are clamped to the accepted 50..100 range.
+    assert b.effective_round_trip_percent(90.0, 0.01, 0.9) == 50.0
+    assert b.effective_round_trip_percent(90.0, 5.0, 0.9) == 100.0
+    assert b.effective_round_trip_percent(90.0, 0.80, 0.9, 85.0) == 85.0
 
 
 def _coordinator_with_options(options):
@@ -514,3 +525,32 @@ def test_curtail_write_path_is_true_only_while_the_gate_is_open():
     live = b.build_problem_inputs(_snap(actuator_capability=opened)).inputs.problem
     assert shut.curtail_write_path is False
     assert live.curtail_write_path is True
+
+
+def test_resolve_coordinator_efficiency_sources():
+    cfg = SimpleNamespace(
+        battery_round_trip_efficiency_percent=90.0,
+        battery_efficiency_override_percent=None,
+    )
+    est = SimpleNamespace(round_trip=0.82, confidence={"round_trip": 0.8})
+    learned = b.resolve_coordinator_efficiency(
+        SimpleNamespace(config=cfg, learned_battery=est)
+    )
+    assert (learned.source, learned.confidence) == ("learned", 0.8)
+    assert learned.value_pct == pytest.approx(82.0)
+    thin = SimpleNamespace(round_trip=0.82, confidence={"round_trip": 0.1})
+    assert b.resolve_coordinator_efficiency(
+        SimpleNamespace(config=cfg, learned_battery=thin)
+    ).value_pct == pytest.approx(90.0)
+    cfg_override = SimpleNamespace(
+        battery_round_trip_efficiency_percent=90.0,
+        battery_efficiency_override_percent=70.0,
+    )
+    over = b.resolve_coordinator_efficiency(
+        SimpleNamespace(config=cfg_override, learned_battery=est)
+    )
+    assert (over.source, over.value_pct) == ("override", 70.0)
+    none = b.resolve_coordinator_efficiency(
+        SimpleNamespace(config=cfg, learned_battery=None)
+    )
+    assert (none.source, none.value_pct) == ("default", 90.0)
