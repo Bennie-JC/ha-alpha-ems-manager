@@ -1061,14 +1061,16 @@ def _battery_owner_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
 
 
 def _lp_current_step(
-    coordinator: AlphaEmsCoordinator,
+    coordinator: AlphaEmsCoordinator, *, display: bool = False
 ) -> tuple[datetime, float] | None:
     """Return (start, kW) of the LP step that contains now, or None (#532).
 
     ``k = floor((now - anchor) / step)``, clamped to the horizon: step 0 may be
     partly elapsed, so it is not used blindly. kW is positive when charging.
+    ``display`` reads :meth:`display_plan_view` (the plan the tariff block keeps
+    from steering) and is only for sensors that describe the plan.
     """
-    view = coordinator.lp_plan_view()
+    view = coordinator.display_plan_view() if display else coordinator.lp_plan_view()
     steps = () if view is None else tuple(getattr(view.plan, "steps", ()) or ())
     if view is None or not steps or view.step_h <= 0:
         return None
@@ -1098,7 +1100,7 @@ def _planned_power_value(coordinator: AlphaEmsCoordinator) -> float | None:
     plan's own and is unrelated to the configured ``battery_power_sign``. ``None``
     (``unknown``) when there is no LP plan.
     """
-    current = _lp_current_step(coordinator)
+    current = _lp_current_step(coordinator, display=True)
     if current is None:
         return None
     return _round(current[1], BATTERY_KW_PRECISION)
@@ -1106,14 +1108,17 @@ def _planned_power_value(coordinator: AlphaEmsCoordinator) -> float | None:
 
 def _planned_power_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Return the LP step's power facts, or only the conventions without a plan."""
-    current = _lp_current_step(coordinator)
+    current = _lp_current_step(coordinator, display=True)
     if current is None:
         return {
             "basis": _PLANNED_POWER_BASIS,
             "sign_convention": _SIGN_CONVENTION,
             "plan_source": PLAN_SOURCE_LP,
         }
-    return _lp_step_attributes(current, coordinator)
+    return {
+        **_lp_step_attributes(current, coordinator),
+        **_display_only_meta(coordinator),
+    }
 
 
 def _usable_energy_value(coordinator: AlphaEmsCoordinator) -> float | None:
@@ -1375,6 +1380,27 @@ def _plan_meta(coordinator: AlphaEmsCoordinator) -> dict[str, str | None]:
     return {"plan_source": None, "basis": None}
 
 
+_PLAN_DISPLAY_REASON_TARIFFS_UNCONFIRMED = "tariffs_unconfirmed"
+
+
+def _display_only_meta(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Flag a value shown from the display-only plan (tariffs unconfirmed).
+
+    Set only while the LP is not steering (``lp_plan_view()`` is None) and the
+    display view exists. Distinct from ``unavailable_reason``, which stays
+    reserved for unknown states.
+    """
+    if (
+        coordinator.lp_plan_view() is None
+        and coordinator.display_plan_view() is not None
+    ):
+        return {
+            "plan_executed": False,
+            "plan_display_reason": _PLAN_DISPLAY_REASON_TARIFFS_UNCONFIRMED,
+        }
+    return {}
+
+
 def _lp_next_target(
     coordinator: AlphaEmsCoordinator, view: LpPlanView
 ) -> dict[str, Any] | None:
@@ -1441,7 +1467,7 @@ def _lp_next_action(
 
 def _next_planned_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
     """Return the action of the nearest campaign that has not started yet."""
-    view = coordinator.lp_plan_view()
+    view = coordinator.display_plan_view()
     if view is None:
         return None
     return _lp_next_action(coordinator, view)[0]
@@ -1451,10 +1477,14 @@ def _next_planned_action_attributes(
     coordinator: AlphaEmsCoordinator,
 ) -> dict[str, Any]:
     """Return the attributes of the next planned action, from the LP plan."""
-    view = coordinator.lp_plan_view()
+    view = coordinator.display_plan_view()
     if view is None:
         return {**_plan_meta(coordinator)}
-    return {**_lp_next_action(coordinator, view)[1], **_plan_meta(coordinator)}
+    return {
+        **_lp_next_action(coordinator, view)[1],
+        **_plan_meta(coordinator),
+        **_display_only_meta(coordinator),
+    }
 
 
 def _ev_view(coordinator: AlphaEmsCoordinator) -> Any:
@@ -1541,8 +1571,8 @@ def _minimum_soc_forecast_attributes(
 
 
 def _lp_series(coordinator: AlphaEmsCoordinator) -> list[dict[str, Any]]:
-    """Return the per-quarter LP series, empty without an LP view (#530)."""
-    view = coordinator.lp_plan_view()
+    """Return the per-quarter LP series, empty without a plan view (#530)."""
+    view = coordinator.display_plan_view()
     if view is None:
         return []
     plan = coordinator.battery_plan
@@ -1562,12 +1592,13 @@ def _lp_plan_series_value(coordinator: AlphaEmsCoordinator) -> int | None:
 
 def _lp_plan_series_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Return the quarter series and what it means (#530)."""
-    view = coordinator.lp_plan_view()
+    view = coordinator.display_plan_view()
     return {
         "quarters": _lp_series(coordinator),
         "battery_kw_sign": "positive = charging, negative = discharging",
         "step_minutes": None if view is None else round(view.step_h * 60.0),
         **_plan_meta(coordinator),
+        **_display_only_meta(coordinator),
     }
 
 

@@ -5232,8 +5232,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         Same as :meth:`lp_plan_view`, and in addition the latest successfully
         solved plan while the tariff block keeps the LP from steering. The plan
-        is then not executed, so action, series and price sensors keep using
-        :meth:`lp_plan_view`. Any other fallback, or a latest solve that failed,
+        is then not executed. The planned-power, next-action and series sensors
+        describe this display-only plan (flagged ``plan_executed: false``);
+        control and the price sensors still use :meth:`lp_plan_view` and
+        ``priced_quarters``. Any other fallback, or a latest solve that failed,
         gives ``None``.
         """
         view = self.lp_plan_view()
