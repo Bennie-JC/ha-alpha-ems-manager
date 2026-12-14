@@ -88,7 +88,8 @@ def test_run_solves_a_self_consumption_plan_without_grid_charge():
     assert coord.ems_shadow.last_plan_view is not None
 
 
-def test_real_solve_has_no_grid_charge_and_no_export_beyond_pv_surplus():
+@pytest.mark.parametrize("low", [0.02, -0.05])
+def test_real_solve_has_no_grid_charge_and_no_export_beyond_pv_surplus(low):
     from custom_components.alpha_ems_manager.ems.optimizer.result import solve_plan
 
     # A wide market spread that would invite arbitrage if it were allowed.
@@ -100,7 +101,7 @@ def test_real_solve_has_no_grid_charge_and_no_export_beyond_pv_surplus():
                 f,
                 intervals=tuple(
                     dataclasses.replace(
-                        iv, market_price_eur_kwh=0.02 if iv.index % 8 < 4 else 0.5
+                        iv, market_price_eur_kwh=low if iv.index % 8 < 4 else 0.5
                     )
                     for iv in f.intervals
                 ),
@@ -111,6 +112,8 @@ def test_real_solve_has_no_grid_charge_and_no_export_beyond_pv_surplus():
     snap = _snapshot(view)
     assert snap.tariff_global_block is True
     problem = build_problem_inputs(snap).inputs.problem
+    # The placeholder never rewards grid import: no negative plan price.
+    assert min(problem.import_price) >= 0.0 and min(problem.export_price) >= 0.0
     plan = solve_plan(problem, time_limit_s=30)
     assert plan.steps
     for i, step in enumerate(plan.steps):
@@ -118,3 +121,52 @@ def test_real_solve_has_no_grid_charge_and_no_export_beyond_pv_surplus():
         assert step.grid_charge_kwh == pytest.approx(0.0, abs=1e-6)
         assert step.export_kwh <= step.pv_used_kwh + 1e-6
         assert step.export_kwh <= float(problem.pv_kwh[i]) + 1e-6
+
+
+def test_confirmed_assessment_never_gets_the_placeholder_plan(monkeypatch):
+    from custom_components.alpha_ems_manager.ems.tariffs.assessment import (
+        StepAssessment,
+        TariffAssessment,
+    )
+
+    monkeypatch.setattr(
+        ems_runner, "assess_tariffs", lambda *a, **k: TariffAssessment(True)
+    )
+    monkeypatch.setattr(
+        ems_runner,
+        "assess_tariffs_by_step",
+        lambda o, r, starts, *a, **k: StepAssessment(
+            (False,) * len(starts), ((),) * len(starts)
+        ),
+    )
+    snap = _snapshot(_market_only_view())
+    assert snap.tariffs_confirmed is True
+    assert snap.market_prices == () and snap.tariff is None
+    assert snap.prices_start is None
+    assert build_problem_inputs(snap).reason == ems_bridge.NO_PRICES
+
+
+def test_controller_does_not_execute_the_market_plan():
+    from datetime import timedelta
+
+    from custom_components.alpha_ems_manager.const import STEERING_EMS_LP
+    from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
+
+    coord = _coordinator(lambda p, s: solve_plan(p, time_limit_s=s))
+    outcome = asyncio.run(coord.ems_shadow.async_run(coord, NOW, _market_only_view()))
+    assert outcome is not None and outcome.plan is not None
+    assert coord.ems_shadow.tariff_assessment.confirmed is False
+    selector = ems_runner.LiveSelector()
+    targets = selector.select(
+        STEERING_EMS_LP,
+        outcome,
+        NOW + timedelta(minutes=1),
+        reserve_floor_kwh=0.0,
+        allow_grid_charging=True,
+        guard=coord.ems_shadow.input_guard,
+        tariffs=coord.ems_shadow.tariff_assessment,
+    )
+    # Display-only: nothing is published and the blocked reason is recorded.
+    assert targets == ()
+    assert selector.blocked_reason == "blocked_unconfirmed_tariffs"
+    assert selector.own_mode_active

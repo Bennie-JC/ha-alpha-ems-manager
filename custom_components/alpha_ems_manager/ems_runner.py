@@ -1350,7 +1350,9 @@ def snapshot_from_refresh(
             price = getattr(interval, "market_price_eur_kwh", None)
             if price is None:
                 break
-            market.append(price)
+            # Display-only plan: a negative quarter would reward grid import,
+            # so the placeholder price is floored at zero.
+            market.append(max(price, 0.0))
             at += _STEP
     supplier_steps = len(imports)
     netting_quarters, feed_in_prices = _netting_context(
@@ -1392,6 +1394,9 @@ def snapshot_from_refresh(
         export_prices=exports,
         supplier_configured=supplier_configured,
     )
+    if assessment.confirmed and by_step.confirmed:
+        # Never plan on placeholder rules once the tariffs are confirmed.
+        market = []
     learned = getattr(coordinator, "learned_battery", None)
     learned_confidence = getattr(learned, "confidence", None)
     return BridgeSnapshot(
