@@ -1810,9 +1810,12 @@ async def async_get_config_entry_diagnostics(
             "switched": gate["switched"],
         }
     report["ems_forecast_error_trend"] = forecast_error_trend_diagnostics(coordinator)
-    ev_shadow = getattr(ems_shadow, "ev_shadow", None)
-    if ev_shadow is not None:
-        report["ev_shadow"] = ev_shadow.diagnostics()
+    ev_plan = getattr(ems_shadow, "ev_plan", None)
+    if ev_plan is not None:
+        report["ev_shadow"] = ev_plan.diagnostics()
+    would_write = getattr(ems_shadow, "would_write", None)
+    if isinstance(would_write, dict) and would_write:
+        report["would_write"] = {k: dict(v) for k, v in would_write.items()}
     ev_write = getattr(ems_shadow, "ev_write", None)
     last = ev_write.last_result if isinstance(ev_write, EvWriteState) else None
     if last is not None:

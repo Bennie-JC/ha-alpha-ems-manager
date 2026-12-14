@@ -76,7 +76,7 @@ def test_lp_ev_component_equals_charge_plan_view(monkeypatch):
     monkeypatch.setattr(ems_runner, "ev_options", lambda c: {})
     runner = ems_runner.ShadowRunner()
     runner._ev_spec = spec
-    runner.ev_shadow = runner._ev_shadow(T0, SimpleNamespace(plan=plan))
+    runner.ev_plan = runner._ev_device_plan(T0, SimpleNamespace(plan=plan))
     view = runner._ev_plan_view(SimpleNamespace(), T0)
 
     assert lp_ev > 0
@@ -94,6 +94,6 @@ def test_plan_view_reads_the_lp_series_not_an_estimate(monkeypatch):
     scaled = SimpleNamespace(
         loads={k: tuple(2 * v for v in s) for k, s in plan.loads.items()}
     )
-    runner.ev_shadow = runner._ev_shadow(T0, SimpleNamespace(plan=scaled))
+    runner.ev_plan = runner._ev_device_plan(T0, SimpleNamespace(plan=scaled))
     view = runner._ev_plan_view(SimpleNamespace(), T0)
     assert view.total_kwh == pytest.approx(2 * OPTS["ev_required_energy_kwh"], abs=1e-3)

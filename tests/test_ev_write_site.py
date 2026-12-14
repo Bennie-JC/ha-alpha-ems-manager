@@ -389,7 +389,7 @@ def _coordinator(options, mode):
 
 def _runner(intent):
     runner = ems_runner.ShadowRunner()
-    runner.ev_shadow = ems_runner.EvShadow(intent, 2.0, 2000.0, None, 1)
+    runner.ev_plan = ems_runner.EvDevicePlan(intent, 2.0, 2000.0, None, 1)
     return runner
 
 
@@ -537,10 +537,15 @@ def test_translations_name_the_new_options():
 
     for lang in ("en", "nl"):
         path = COMPONENT_DIR / "translations" / f"{lang}.json"
-        step = json.loads(path.read_text("utf-8"))["options"]["step"]["ev"]
-        for key in ("ev_control_enabled", "ev_charger_device", "ev_max_current_a"):
-            assert step["data"][key]
-            assert step["data_description"][key]
+        steps = json.loads(path.read_text("utf-8"))["options"]["step"]
+        # The options moved to the control and control_targets steps.
+        for step_id, key in (
+            ("control", "ev_control_enabled"),
+            ("control_targets", "ev_charger_device"),
+            ("ev", "ev_max_current_a"),
+        ):
+            assert steps[step_id]["data"][key]
+            assert steps[step_id]["data_description"][key]
 
 
 # -- time to live and restore after a restart ---------------------------------
@@ -694,7 +699,7 @@ def test_runner_persists_the_write_and_a_restart_restores_it(released, monkeypat
             saved.append(data)
 
     runner = ems_runner.ShadowRunner()
-    runner.ev_shadow = SimpleNamespace(intent=_intent(10.0))
+    runner.ev_plan = SimpleNamespace(intent=_intent(10.0))
     coordinator = SimpleNamespace(
         hass=_hass(),
         control_mode="active",

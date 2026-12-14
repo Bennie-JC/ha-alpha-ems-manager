@@ -132,7 +132,7 @@ def test_charge_now_stays_blocked_by_outage_rule(monkeypatch, state):
     assert result.problem.loads == ()
     assert runner._ev_spec is None
     assert runner.ev_reason == "outage"
-    shadow = runner._ev_shadow(NOW, SimpleNamespace(plan=None))
+    shadow = runner._ev_device_plan(NOW, SimpleNamespace(plan=None))
     assert shadow.intent.on is False
     # The request is kept: it resumes by itself once the state is normal.
     assert coordinator.ev_charge_now is True

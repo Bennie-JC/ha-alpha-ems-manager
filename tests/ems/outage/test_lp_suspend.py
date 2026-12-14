@@ -135,7 +135,7 @@ async def test_async_run_writes_only_when_not_suspended(state, writes) -> None:
         patch.object(ShadowRunner, "_with_ev", lambda self, c, n, i: i),
         patch.object(ShadowRunner, "_share_plan_limits"),
         patch.object(ShadowRunner, "_set_insight"),
-        patch.object(ShadowRunner, "_record_ev_shadow"),
+        patch.object(ShadowRunner, "_record_device_plans"),
         patch(base + "weather_notice.sync_weather_issue"),
         patch(base + "registry_notice.async_prime_registry", new=AsyncMock()),
         patch(base + "registry_notice.sync_registry_issue"),
