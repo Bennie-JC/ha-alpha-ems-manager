@@ -16,6 +16,18 @@ changed by them.
 
 ## Steps
 
+### Programme health
+
+Run from the repository root, on the programme branch, before the release:
+
+```
+python scripts/programme_health.py
+```
+
+It runs all of `tests/ems` and every entry of `tests/guard_tests.txt`, then
+prints one line per part and a final `programme health: pass` or
+`programme health: fail`. Record only that word and the date.
+
 ### Replay of an installation snapshot
 
 Run from `experiments/twin`:

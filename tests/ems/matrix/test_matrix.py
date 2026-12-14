@@ -16,14 +16,14 @@ import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, ServiceRegistry
 
-from custom_components.alpha_ems_manager.config_flow import options_menu_steps
+from custom_components.alpha_ems_manager.config_flow import (
+    _ALWAYS_SOURCE_PAGES,
+    options_menu_steps,
+)
 from custom_components.alpha_ems_manager.const import (
     CONF_AIRCO_PLANNING_ENABLED,
-    CONF_BATTERY_POWER_ENTITY,
-    CONF_BATTERY_SOC_ENTITY,
     CONF_BOILER_PLANNING_ENABLED,
     CONF_EV_CHARGER_ENTITY,
-    CONF_PV_POWER_ENTITY,
     CONF_STEERING,
     CONFIG_ENTRY_MINOR_VERSION,
     CONTROL_MODE_ACTIVE,
@@ -77,14 +77,12 @@ def _confirmed_health_terms(monkeypatch):
     )
 
 
-#: Entity-selection keys that exist only for one kind of hardware.
-_HARDWARE_KEYS = {
-    "battery": {CONF_BATTERY_SOC_ENTITY, CONF_BATTERY_POWER_ENTITY},
-    "pv": {CONF_PV_POWER_ENTITY},
-    "ev": {CONF_EV_CHARGER_ENTITY},
-}
+#: Entity-selection keys that exist only for one kind of hardware. The grid,
+#: solar and battery pages are always listed (#1580, f69b188), so only the
+#: hardware-dependent EV page is pinned here.
+_HARDWARE_KEYS = {"ev": {CONF_EV_CHARGER_ENTITY}}
 #: Options-menu step that exists only when the hardware is present.
-_STEP_OF_FLAG = {"battery": "battery", "pv": "solar", "ev": "ev"}
+_STEP_OF_FLAG = {"ev": "ev"}
 
 
 def assert_no_writes(writes: list[tuple[Any, ...]]) -> None:
@@ -93,16 +91,15 @@ def assert_no_writes(writes: list[tuple[Any, ...]]) -> None:
 
 
 def _expected_steps(case: Case) -> list[str]:
-    categories = {"grid"}
-    for flag, category in (
-        ("pv", "solar"),
-        ("battery", "battery"),
-        ("ev", "ev"),
-    ):
-        if case.has(flag):
-            categories.add(category)
+    # #1580 made the grid, solar and battery pages unconditional.
+    categories = set(_ALWAYS_SOURCE_PAGES)
+    if case.has("ev"):
+        categories.add("ev")
     if case.has("boiler") or case.has("heat_pump"):
         categories.add("heating")
+    # A UPS case stores the emergency settings, which lists the outage pages.
+    if case.has("ups"):
+        categories.add("outage")
     return options_menu_steps(categories)
 
 

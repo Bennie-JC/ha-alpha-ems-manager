@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -62,6 +62,7 @@ class _Session:
 def _hass():
     hass = MagicMock()
     hass.async_add_executor_job = AsyncMock(side_effect=lambda f, *a: f(*a))
+    hass.config_entries.async_get_entry.return_value = None  # no auto-confirm
     return hass
 
 
@@ -335,3 +336,123 @@ def test_fetch_timeout_is_set():
 @pytest.mark.parametrize("raw", [b"", b"[]", b'{"data_version": true, "sha256": "a"}'])
 def test_bad_index_is_rejected(raw):
     assert rs._parse_index(raw) is None
+
+
+# --- auto-confirm after an accepted update (through the real call site) ------
+
+_LOAD_REGISTRY = (
+    "custom_components.alpha_ems_manager.ems_runtime.registry_notice"
+    ".async_load_registry"
+)
+
+
+def _applied_catalogue(new_markup: float):
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.ems.tariffs.registry import (
+        Component,
+        Profile,
+        Registry,
+        Source,
+    )
+
+    def comp(value, confirmed=False):
+        return Component(
+            "purchase_markup", value, "eur_per_kwh", True, None, confirmed, None
+        )
+
+    def prof(version, start, end, markup):
+        return Profile(
+            "sup",
+            "con",
+            start,
+            end,
+            version,
+            Source("https://example.invalid/a", date(2026, 1, 1), None),
+            "quarter",
+            "unknown",
+            (comp(markup),),
+        )
+
+    return Registry(
+        1,
+        3,
+        datetime(2026, 12, 1, tzinfo=UTC),
+        (
+            prof(1, date(2026, 1, 1), date(2026, 12, 1), 0.02),
+            prof(2, date(2026, 12, 1), None, new_markup),
+        ),
+    )
+
+
+async def _accepted_update(hass, new_markup: float, cache_state=None):
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import (
+        ProfileConfirmation,
+        UserTerms,
+    )
+    from custom_components.alpha_ems_manager.ems_runtime import (
+        tariff_auto_confirm as ac,
+    )
+    from custom_components.alpha_ems_manager.ems_runtime.tariff_applied import (
+        last_applied,
+    )
+
+    terms = UserTerms(
+        confirmations=(
+            ProfileConfirmation(1, date(2026, 1, 1), frozenset({"purchase_markup"})),
+        )
+    )
+    entry = MockConfigEntry(
+        domain=const.DOMAIN,
+        options={
+            const.CONF_SUPPLIER_ID: "sup",
+            const.CONF_CONTRACT_ID: "con",
+            const.CONF_USER_TERMS: terms.to_dict(),
+        },
+    )
+    entry.add_to_hass(hass)
+    cache = rs.RegistryCache(hass, entry.entry_id)
+    if cache_state:
+        await cache.async_save(cache_state)
+    raw, index = _candidate()
+    registry = _applied_catalogue(new_markup)
+    with (
+        patch.object(rs.ir, "async_create_issue"),
+        patch(REPRIME, new=AsyncMock()),
+        patch(_LOAD_REGISTRY, new=AsyncMock(return_value=registry)),
+        patch.object(
+            ac.dt_util, "now", return_value=datetime(2026, 12, 20, 9, tzinfo=UTC)
+        ),
+    ):
+        assert await rs.async_check_registry_update(
+            hass, cache, _session(raw, index), lambda: NOW
+        )
+    confirmed = [
+        c["version"] for c in entry.options[const.CONF_USER_TERMS]["confirmations"]
+    ]
+    return confirmed, last_applied(hass, entry.entry_id), cache
+
+
+async def test_accepted_update_auto_confirms_a_same_terms_period(hass):
+    confirmed, record, cache = await _accepted_update(hass, 0.02)
+    assert confirmed == [1, 2]
+    assert record is not None and record["version"] == 2
+    assert record["catalogue_data_version"] == 3
+    assert (await cache.async_load())["last_applied"] == record
+
+
+async def test_accepted_update_leaves_a_materially_different_period(hass):
+    confirmed, record, cache = await _accepted_update(hass, 0.05)
+    assert confirmed == [1]
+    assert record is None
+    assert "last_applied" not in await cache.async_load()
+
+
+async def test_candidate_save_keeps_last_applied(hass):
+    kept = {"version": 1, "applied_at": "2026-06-01T00:00:00+00:00"}
+    _, _, cache = await _accepted_update(hass, 0.05, {"last_applied": kept})
+    state = await cache.async_load()
+    assert state["last_applied"] == kept
+    assert state["candidate_version"] == 3

@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
@@ -34,7 +34,19 @@ BUNDLED = (
 )
 
 
-def _registry(v2: bool = False, confirmed: bool = True):
+def _markup_component() -> dict:
+    """A confirmed mandatory import margin of 0.0 (keeps expected prices)."""
+    return {
+        "kind": "purchase_markup",
+        "value": 0.0,
+        "unit": "eur_per_kwh",
+        "incl_vat": False,
+        "condition": None,
+        "confirmed": True,
+    }
+
+
+def _registry(v2: bool = False, confirmed: bool = True, with_markup: bool = True):
     doc = json.loads(BUNDLED.read_text(encoding="utf-8"))
     base = next(
         p
@@ -44,6 +56,11 @@ def _registry(v2: bool = False, confirmed: bool = True):
     first = copy.deepcopy(base)
     first["valid_from"] = "2027-01-01"
     first["valid_to"] = "2027-06-01" if v2 else None
+    if with_markup and not any(
+        c["kind"] == "purchase_markup" for c in first["components"]
+    ):
+        # The mandatory import margin; 0.0 keeps the expected prices below.
+        first["components"].append(_markup_component())
     for comp in first["components"]:
         comp["confirmed"] = confirmed
     profiles = [first]
@@ -123,12 +140,14 @@ def test_no_supplier_leaves_options_unchanged():
 def test_resolved_profile_sets_margin_and_adjustment(at):
     at(date(2027, 2, 1), _registry())
     opts = ems_runner._tariff_options(_cfg())
-    assert opts.purchase_margin_eur_kwh == 0.0
+    assert opts.unresolved_profile_dates == ()
+    _, margin, compensation, fee, fixed, _ = opts.profile_terms[0]
+    assert margin == 0.0
     # The 0.1 bonus is a fraction, not a flat amount: nothing added; the 0.02
     # purchase compensation is paid out; the energy tax stays the user's.
-    assert opts.export_adjustment_eur_kwh == pytest.approx(0.02)
-    assert opts.feed_in_fee_profile_eur_kwh == pytest.approx(0.0)
-    assert opts.feed_in_fee_fixed_month_eur == 0.0
+    assert compensation == pytest.approx(0.02)
+    assert fee == pytest.approx(0.0)
+    assert fixed == 0.0
     assert opts.energy_tax_eur_kwh == 0.1
 
 
@@ -136,8 +155,8 @@ def test_a_bonus_without_a_confirmed_condition_never_counts(at):
     at(date(2027, 2, 1), _registry())
     cfg = _cfg(user_terms={"confirmed_profile_version": 1})
     opts = ems_runner._tariff_options(cfg)
-    assert opts.export_adjustment_eur_kwh == pytest.approx(0.02)
-    assert opts.feed_in_fee_profile_eur_kwh == pytest.approx(0.0)
+    assert opts.profile_terms[0][2] == pytest.approx(0.02)
+    assert opts.profile_terms[0][3] == pytest.approx(0.0)
 
 
 def test_tax_and_vat_applied_once(at):
@@ -158,7 +177,8 @@ def test_tax_and_vat_applied_once(at):
 def test_unresolved_profile_keeps_the_plain_path(at):
     at(date(2027, 2, 1), _registry())
     opts = ems_runner._tariff_options(_cfg(contract_id="unknown"))
-    assert opts.purchase_margin_eur_kwh is None
+    assert opts.profile_terms == ()
+    assert opts.unresolved_profile_dates == (date(2027, 2, 1),)
 
 
 def test_unconfirmed_components_are_not_priced():
@@ -166,7 +186,7 @@ def test_unconfirmed_components_are_not_priced():
     terms = profile_terms_excl_vat(profile)
     assert dataclasses.replace(
         terms, unconfirmed=(), unconfirmed_non_blocking=()
-    ) == ProfileTerms(0.0, 0.0, 0.0, 0.0)
+    ) == ProfileTerms(None, 0.0, 0.0, 0.0, missing=("purchase_markup",))
 
 
 def test_fixed_monthly_fee_is_separate_and_never_per_kwh(at):
@@ -244,7 +264,7 @@ def test_changed_version_keeps_old_profile_and_raises_one_issue(at, spies):
     cfg = _cfg()
     res = resolve_supplier(cfg)
     assert res.needs_confirmation and res.profile.version == 1
-    assert ems_runner._tariff_options(cfg).export_adjustment_eur_kwh == 0.02
+    assert ems_runner._tariff_options(cfg).profile_terms[0][2] == 0.02
     coord = _coord(cfg)
     sync_registry_issue(coord)
     sync_registry_issue(coord)
@@ -465,6 +485,37 @@ async def test_corrupt_bundled_does_not_raise_and_resolves_none(
     assert "unreadable" in caplog.text
 
 
+def _hass_without_config() -> SimpleNamespace:
+    """No ``config`` and no ``data``: only the executor of a bare runner double."""
+
+    async def run_job(func, *args):
+        return func(*args)
+
+    return SimpleNamespace(async_add_executor_job=run_job)
+
+
+@pytest.mark.parametrize("with_config", [True, False])
+async def test_prime_without_storage_keeps_bundled_and_never_raises(
+    monkeypatch, tmp_path, caplog, with_config
+):
+    """A hass without ``data`` (no ``Store`` possible) uses the real
+    ``RegistryCache``: the prime skips the cache, keeps the bundled registry and
+    does not mark the entry checked, so a later real prime still reads it."""
+    _reset(monkeypatch)
+    monkeypatch.setattr(registry_notice, "_CACHE_CHECKED", set())
+    monkeypatch.setattr(registry_notice, "_NO_STORE_LOGGED", False)
+    hass = _ThreadHass(tmp_path / "absent.json") if with_config else None
+    hass = hass or _hass_without_config()
+    assert not hasattr(hass, "data")
+    caplog.set_level("DEBUG", logger=registry_notice.__name__)
+    await registry_notice.async_prime_registry(hass, "e1")  # first prime
+    await registry_notice.async_prime_registry(hass, "e2")  # already primed
+    assert registry_notice.registry_state().source == "bundled"
+    assert registry_notice._registry().data_version == _bundled_version()
+    assert not registry_notice._CACHE_CHECKED
+    assert caplog.text.count("bundled registry kept") == 1
+
+
 # --- tariff_registry_invalid issue and diagnostics block -------------------------
 
 
@@ -546,8 +597,9 @@ def test_unconfirmed_components_are_listed_by_kind_without_changing_prices():
     assert terms.unconfirmed
     assert list(terms.unconfirmed) == sorted(set(terms.unconfirmed))
     # prices stay numerically the same as before: skipped means 0.0 of the sum
+    assert terms.missing == ("purchase_markup",)
     assert (
-        terms.purchase_margin,
+        terms.purchase_margin or 0.0,
         terms.feed_in_compensation,
         terms.feed_in_fee_per_kwh,
         terms.feed_in_fee_fixed_month_eur,
@@ -737,12 +789,13 @@ def test_fraction_floor_reaches_the_live_export_price(at):
     prof = _profile_with(
         ("feed_in_markup", "fraction_of_supply_tariff", 0.5),
         ("feed_in_fee_per_kwh", "eur_per_kwh", 0.15),
+        ("purchase_markup", "eur_per_kwh", 0.0),
     )
     registry = _registry()
     registry = dataclasses.replace(registry, profiles=(prof,))
     at(date(2027, 2, 1), registry)
     opts = ems_runner._tariff_options(_cfg())
-    assert opts.export_floor_fraction_profile == 0.5
+    assert opts.profile_terms[0][5] == 0.5
     tz = ZoneInfo("Europe/Amsterdam")
     post = datetime(2027, 2, 1, 12, tzinfo=ZoneInfo("UTC"))
     assert prices_for_quarters([0.20], [post], opts, tz)[1] == [pytest.approx(0.10)]
@@ -1060,6 +1113,251 @@ def test_both_call_sites_pass_the_entry_id():
     import custom_components.alpha_ems_manager as pkg_init
 
     assert "async_prime_registry(hass, entry.entry_id)" in inspect.getsource(pkg_init)
-    assert "async_prime_registry(coordinator.hass, coordinator.entry.entry_id)" in (
-        inspect.getsource(ems_runner)
+    assert (
+        "async_prime_registry(coordinator.hass, _registry_entry_id(coordinator))"
+        in (inspect.getsource(ems_runner))
     )
+
+
+def test_runner_entry_id_comes_from_the_entry_and_is_none_without_one():
+    real = SimpleNamespace(entry=SimpleNamespace(entry_id="e1"))
+    assert ems_runner._registry_entry_id(real) == "e1"
+    bare = object.__new__(ems_runner.ShadowRunner)  # no ``entry`` attribute
+    assert ems_runner._registry_entry_id(bare) is None
+    assert ems_runner._registry_entry_id(SimpleNamespace(entry=None)) is None
+
+
+async def test_runner_prime_without_an_entry_loads_bundled_and_reads_no_cache(
+    cache_env,
+):
+    hass, records = cache_env
+    records["e1"] = _record(2)
+    await registry_notice.async_prime_registry(
+        hass, ems_runner._registry_entry_id(SimpleNamespace(hass=hass))
+    )
+    assert registry_notice.registry_state().source == "bundled"
+    assert registry_notice._registry().data_version == _bundled_version()
+    assert _FakeCache.loads == []
+
+
+# --- #1402: the plan window is priced per quarter -----------------------------
+
+
+def _two_year_registry(with_2027: bool = True):
+    doc = json.loads(BUNDLED.read_text(encoding="utf-8"))
+    base = next(
+        p
+        for p in doc["profiles"]
+        if p["supplier_id"] == "zonneplan" and p["valid_to"] is None
+    )
+    profiles = []
+    # Both periods share version 1; a confirmation is bound to its valid_from.
+    for start, end, markup in (
+        ("2026-01-01", "2027-01-01", 0.03),
+        ("2027-01-01", None, 0.05),
+    ):
+        if start == "2027-01-01" and not with_2027:
+            continue
+        prof = copy.deepcopy(base)
+        prof.update(version=1, valid_from=start, valid_to=end)
+        prof["components"] = [
+            c for c in prof["components"] if c["kind"] == "feed_in_markup"
+        ]
+        prof["components"][0].update(value=markup, incl_vat=False)
+        prof["components"].append(_markup_component())
+        profiles.append(prof)
+    doc["profiles"] = profiles
+    return load_registry(doc)
+
+
+def _window_view():
+    from zoneinfo import ZoneInfo
+
+    tz = ZoneInfo("Europe/Amsterdam")
+    first = datetime(2026, 12, 31, 22, 30, tzinfo=ZoneInfo("UTC"))  # 23:30 local
+    starts = [first + timedelta(minutes=15 * i) for i in range(4)]
+    by_start = {
+        t: SimpleNamespace(market_price_eur_kwh=0.10, import_price_eur_kwh=9.0)
+        for t in starts
+    }
+    return SimpleNamespace(tz=tz), first, starts, by_start
+
+
+def _two_year_cfg():
+    """Both periods confirmed, so each resolves to its own profile."""
+    confirmations = [
+        {"version": 1, "valid_from": day, "components": [], "conditions": []}
+        for day in ("2026-01-01", "2027-01-01")
+    ]
+    return _cfg(
+        tariff_rules_from="2026-01-01", user_terms={"confirmations": confirmations}
+    )
+
+
+def _price_window(cfg):
+    view, first, _starts, by_start = _window_view()
+    return ems_runner._tariff_prices(cfg, view, first, by_start, [9.0] * 4, [9.0] * 4)
+
+
+def test_runner_prices_each_quarter_with_the_profile_of_its_date(at):
+    at(date(2026, 12, 31), _two_year_registry())
+    cfg = _two_year_cfg()
+    _, exports = _price_window(cfg)
+    assert exports[:2] == [pytest.approx(0.13)] * 2
+    assert exports[2:] == [pytest.approx(0.15)] * 2
+    view, _first, starts, _ = _window_view()
+    opts = ems_runner._tariff_options(cfg, view.tz, starts)
+    assert opts.unresolved_profile_dates == ()
+    assert [row[0] for row in opts.profile_terms] == [
+        date(2026, 1, 1),
+        date(2027, 1, 1),
+    ]
+
+
+def test_runner_never_prices_missing_2027_quarters_with_2026_terms(at):
+    at(date(2026, 12, 31), _two_year_registry(with_2027=False))
+    cfg = _two_year_cfg()
+    _, exports = _price_window(cfg)
+    assert exports[:2] == [pytest.approx(0.13)] * 2
+    assert exports[2:] == [pytest.approx(0.1182)] * 2  # plain path default
+    view, _first, starts, _ = _window_view()
+    opts = ems_runner._tariff_options(cfg, view.tz, starts)
+    assert opts.unresolved_profile_dates == (date(2027, 1, 1),)
+
+
+def test_runner_single_profile_window_is_unchanged(at):
+    at(date(2027, 2, 1), _registry())
+    cfg = _cfg()
+    view, _, _, _ = _window_view()
+    from zoneinfo import ZoneInfo
+
+    starts = [datetime(2027, 2, 1, 12, tzinfo=ZoneInfo("UTC"))]
+    opts = ems_runner._tariff_options(cfg, view.tz, starts)
+    assert len(opts.profile_terms) == 1
+    assert opts.unresolved_profile_dates == ()
+    imp, exp = ems_runner.priced_intervals(
+        [0.10], starts, opts, view.tz, [None], [None]
+    )
+    assert imp == [pytest.approx((0.10 + 0.0 + 0.1) * 1.21)]
+    assert exp == [pytest.approx(0.12)]
+
+
+def _contract_history(first: str, second: str):
+    """Two zonneplan periods (2026, 2027); ``first``/``second`` set the markup.
+
+    ``"present"`` lists a confirmed purchase markup, ``"absent"`` omits the kind,
+    ``"none"`` lists it with no value (status ``missing``, the Frank 2027 case).
+    """
+    doc = json.loads(BUNDLED.read_text(encoding="utf-8"))
+    base = next(
+        p
+        for p in doc["profiles"]
+        if p["supplier_id"] == "zonneplan" and p["valid_to"] is None
+    )
+    profiles = []
+    for start, end, mode in (
+        ("2026-01-01", "2027-01-01", first),
+        ("2027-01-01", None, second),
+    ):
+        prof = copy.deepcopy(base)
+        prof.update(version=1, valid_from=start, valid_to=end)
+        prof["components"] = [
+            c for c in prof["components"] if c["kind"] != "purchase_markup"
+        ]
+        if mode == "present":
+            prof["components"].append(_markup_component())
+        elif mode == "none":
+            prof["components"].append(
+                {
+                    **_markup_component(),
+                    "value": None,
+                    "confirmed": False,
+                    "status": "missing",
+                }
+            )
+        profiles.append(prof)
+    doc["profiles"] = profiles
+    return load_registry(doc)
+
+
+def test_listed_markup_without_value_is_missing_not_zero(at):
+    registry = _contract_history("present", "none")
+    at(date(2027, 2, 1), registry)
+    terms = profile_terms_excl_vat(registry.profiles[1])
+    assert terms.missing == ("purchase_markup",)
+    assert terms.purchase_margin is None
+    assert not terms.complete
+    assert (
+        registry_notice.missing_component_reason(terms)
+        == "missing_component:purchase_markup"
+    )
+
+
+def test_kind_dropped_after_an_earlier_period_carried_it_is_missing(at):
+    registry = _contract_history("present", "absent")
+    at(date(2027, 2, 1), registry)
+    terms = profile_terms_excl_vat(registry.profiles[1])
+    assert terms.missing == ("purchase_markup",)
+    assert terms.purchase_margin is None
+    # The earlier period itself is complete.
+    assert profile_terms_excl_vat(registry.profiles[0]).missing == ()
+
+
+def test_kind_no_period_ever_carried_is_absent_by_design_and_priced(at):
+    registry = _contract_history("absent", "absent")
+    at(date(2027, 2, 1), registry)
+    terms = profile_terms_excl_vat(registry.profiles[1])
+    assert terms.missing == ()
+    assert terms.purchase_margin == 0.0
+    assert terms.complete
+
+
+def test_unconfirmed_purchase_markup_is_missing_too():
+    profile = _registry(confirmed=False).profiles[0]
+    terms = profile_terms_excl_vat(profile)
+    assert terms.missing == ("purchase_markup",)
+    assert terms.purchase_margin is None
+
+
+def test_complete_profile_has_no_missing_kind():
+    terms = profile_terms_excl_vat(_registry().profiles[0])
+    assert terms.missing == ()
+    assert terms.purchase_margin == 0.0
+    assert terms.complete
+
+
+def test_runner_gives_no_terms_and_blocks_the_date_for_a_missing_component(at):
+    at(date(2027, 2, 1), _contract_history("present", "absent"))
+    opts = ems_runner._tariff_options(_cfg())
+    assert opts.profile_terms == ()
+    assert opts.unresolved_profile_dates == (date(2027, 2, 1),)
+
+
+def test_runner_prices_a_feed_in_only_contract_with_margin_zero(at):
+    at(date(2027, 2, 1), _contract_history("absent", "absent"))
+    opts = ems_runner._tariff_options(_cfg())
+    assert len(opts.profile_terms) == 1
+    assert opts.profile_terms[0][1] == 0.0
+    assert opts.unresolved_profile_dates == ()
+
+
+def test_runner_extension_prices_each_quarter_with_its_own_profile(at, monkeypatch):
+    """The forecast extension after the supplier prices goes per quarter too."""
+    at(date(2026, 12, 31), _two_year_registry())
+    view, first, _starts, _ = _window_view()
+    view.price_history = {first: 0.10}
+
+    class _Forecaster:
+        def extend(self, **_kw):
+            return SimpleNamespace(series=SimpleNamespace(start=first, p50=[0.10] * 4))
+
+    monkeypatch.setattr(ems_runner, "PriceForecaster", _Forecaster)
+    # One supplier quarter (23:30 local); the extension adds 23:45, 00:00, 00:15.
+    _, exports = ems_runner._extend_prices(
+        _two_year_cfg(), view, first, first, {}, [0.3], [0.1], horizon_steps=4
+    )
+    assert exports == [
+        pytest.approx(0.13),
+        pytest.approx(0.15),
+        pytest.approx(0.15),
+    ]

@@ -9,6 +9,7 @@ Opt-in: without a selected supplier nothing here does anything.
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, tzinfo
 from pathlib import Path
@@ -84,6 +85,8 @@ async def async_prime_registry(
     logged, raises the invalid-registry notice and changes nothing. No network
     call happens here. A corrupt bundled file is logged and leaves the cache
     empty, so ``resolve_supplier`` returns ``None`` instead of setup failing.
+    A hass without a config directory or storage (a bare test double) skips the
+    override or the cache and keeps the bundled file; it never raises.
     """
     global _BUNDLED, _STATE
     if _BUNDLED is not None:
@@ -91,7 +94,12 @@ async def async_prime_registry(
         if entry_id is not None and entry_id not in _CACHE_CHECKED:
             await _adopt_cache(hass, entry_id)
         return
-    override = Path(hass.config.path(OVERRIDE_DIR, OVERRIDE_FILE))
+    config_path = getattr(getattr(hass, "config", None), "path", None)
+    if callable(config_path):
+        override: Path | None = Path(config_path(OVERRIDE_DIR, OVERRIDE_FILE))
+    else:  # no config directory (a bare test double): the bundled file only
+        override = None
+        _log_no_store_once()
     _CACHE_CHECKED.clear()
     try:
         _BUNDLED, _STATE = await hass.async_add_executor_job(load_effective, override)
@@ -127,6 +135,17 @@ def _evaluate_cache(
     return load_cached(record, load_bundled(), today)
 
 
+_NO_STORE_LOGGED = False
+
+
+def _log_no_store_once() -> None:
+    """Debug note, once per process, that the registry cache read was skipped."""
+    global _NO_STORE_LOGGED
+    if not _NO_STORE_LOGGED:
+        _NO_STORE_LOGGED = True
+        _LOGGER.debug("No config directory or storage on hass: bundled registry kept")
+
+
 async def _adopt_cache(hass: HomeAssistant, entry_id: str) -> None:
     """Use the entry's cached catalogue when it is valid and strictly newer."""
     global _BUNDLED, _STATE
@@ -134,7 +153,16 @@ async def _adopt_cache(hass: HomeAssistant, entry_id: str) -> None:
     if _BUNDLED is None or _STATE.source == "override":
         return  # nothing loaded, or a local override outranks any cache
     try:
-        record = await RegistryCache(hass, entry_id).async_load()
+        cache = RegistryCache(hass, entry_id)
+    except AttributeError:
+        # A hass without storage (no ``hass.data``, a bare test double) has no
+        # per-entry cache: keep the registry in force and do not mark the entry
+        # checked, so a later prime with real storage still reads its cache.
+        _CACHE_CHECKED.discard(entry_id)
+        _log_no_store_once()
+        return
+    try:
+        record = await cache.async_load()
         outcome = await hass.async_add_executor_job(
             _evaluate_cache, record, dt_util.now().date()
         )
@@ -235,8 +263,8 @@ class ProfileTerms:
     is a fixed monthly amount and is never part of a per-kWh price.
     """
 
-    purchase_margin: float = 0.0
-    feed_in_compensation: float = 0.0
+    purchase_margin: float | None = 0.0
+    feed_in_compensation: float | None = 0.0
     feed_in_fee_per_kwh: float = 0.0
     feed_in_fee_fixed_month_eur: float = 0.0
     #: Statutory export floor as a share of the market price (largest confirmed
@@ -249,6 +277,58 @@ class ProfileTerms:
     #: The part of ``unconfirmed`` that does not block trading (fixed monthly
     #: amounts, bonuses); they raise a notice only.
     unconfirmed_non_blocking: tuple[str, ...] = ()
+    #: Mandatory kinds that are absent or unconfirmed. The matching value above
+    #: is ``None`` (unknown), never 0.0; a caller must not price with such terms.
+    missing: tuple[str, ...] = ()
+
+    @property
+    def complete(self) -> bool:
+        """True when every mandatory kind is present and confirmed."""
+        return not self.missing
+
+
+#: Kinds a profile cannot be priced without: the supplier margin on imports.
+#: Other kinds are optional (a supplier may charge no feed-in fee).
+MANDATORY_KINDS: tuple[str, ...] = ("purchase_markup",)
+
+
+def missing_mandatory_kinds(
+    profile: Profile, earlier: Sequence[Profile] = ()
+) -> tuple[str, ...]:
+    """Mandatory kinds that ``profile`` should price but cannot (sorted).
+
+    A kind is missing when ``profile`` lists it unconfirmed or without a value
+    (status ``missing``), or when it is absent although an ``earlier`` profile
+    of the same supplier and contract carried it (continuity). A kind no profile
+    of the contract ever carried is absent by design (a feed-in only supplier):
+    it is not missing and prices as before.
+    """
+    listed = {c.kind: c for c in profile.components}
+    ever = {c.kind for p in earlier for c in p.components}
+    missing = []
+    for kind in MANDATORY_KINDS:
+        comp = listed.get(kind)
+        if comp is None:
+            if kind in ever:
+                missing.append(kind)
+        elif not comp.confirmed or comp.value is None or comp.status == "missing":
+            missing.append(kind)
+    return tuple(sorted(missing))
+
+
+def _earlier_profiles(profile: Profile) -> tuple[Profile, ...]:
+    """Profiles of the same supplier and contract that start before ``profile``."""
+    try:
+        registry = _registry()
+    except OSError:
+        return ()
+    return tuple(
+        p
+        for p in registry.profiles
+        if p.supplier_id == profile.supplier_id
+        and p.contract_id == profile.contract_id
+        and p.valid_from < profile.valid_from
+    )
 
 
 def profile_terms_excl_vat(profile: Profile) -> ProfileTerms:
@@ -259,6 +339,9 @@ def profile_terms_excl_vat(profile: Profile) -> ProfileTerms:
     ``incl_vat`` says. ``simulator._incl`` (comparison path) does add VAT to a
     feed-in value stored excl. VAT; that difference is known and left as is.
     Bonus gating happens in ``terms.resolve``; only confirmed components count.
+    A mandatory kind that is absent or unconfirmed is listed in ``missing`` and
+    its value is ``None``: an unknown price is never 0 (reason
+    ``missing_component:<kind>``).
     """
     vat = float(DUTCH_RULES.vat.value or 0.0)
     margin = compensation = fee = fixed = 0.0
@@ -275,15 +358,22 @@ def profile_terms_excl_vat(profile: Profile) -> ProfileTerms:
             fee += comp.value
         elif comp.kind == "feed_in_fee_fixed_month":
             fixed += comp.value
+    missing = missing_mandatory_kinds(profile, _earlier_profiles(profile))
     return ProfileTerms(
-        margin,
-        compensation,
+        None if "purchase_markup" in missing else margin,
+        None if "feed_in_markup" in missing else compensation,
         fee,
         fixed,
         markup_fraction(profile),
         unconfirmed_kinds(profile),
-        unconfirmed_kinds(profile, decision_relevant=False),
+        unconfirmed_non_blocking=unconfirmed_kinds(profile, decision_relevant=False),
+        missing=missing,
     )
+
+
+def missing_component_reason(terms: ProfileTerms) -> str | None:
+    """``missing_component:<kind>`` for the first missing kind, else ``None``."""
+    return f"missing_component:{terms.missing[0]}" if terms.missing else None
 
 
 def _state_invalid(state: RegistryState) -> bool:

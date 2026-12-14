@@ -45,6 +45,10 @@ class CommittedInputs:
     eta_discharge: float
     soc_start_kwh: float  # DC energy at slot start, common to all sources
     soc_value_eur_per_kwh: float
+    #: Net-metering context of the slot (see ``LedgerSample``); the defaults
+    #: leave a sample uncapped.
+    netting: bool = False
+    feed_in_price_eur_kwh: float | None = None
 
 
 @dataclass(frozen=True)
@@ -108,6 +112,9 @@ def _sample(
         export_kwh=step.export_kwh,
         charge_kwh=step.charge_kwh,
         discharge_kwh=step.discharge_kwh,
+        netting=i.netting,
+        export_price_eur_kwh=i.export_price_eur_kwh,
+        feed_in_price_eur_kwh=i.feed_in_price_eur_kwh,
     )
 
 
