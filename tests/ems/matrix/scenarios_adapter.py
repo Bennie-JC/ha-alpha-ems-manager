@@ -31,9 +31,7 @@ from custom_components.alpha_ems_manager.const import (
     CONF_BATTERY_POWER_SIGN,
     CONF_BATTERY_SOC_ENTITY,
     CONF_BOILER_PLANNING_ENABLED,
-    CONF_EMERGENCY_BACKUP_MAX_KW,
     CONF_EMERGENCY_CRITICAL_LOAD_KW,
-    CONF_EMERGENCY_HAS_BACKUP,
     CONF_EMERGENCY_RESERVE_ENABLED,
     CONF_EV_CHARGER_ENTITY,
     CONF_GRID_POWER_ENTITY,
@@ -189,8 +187,6 @@ def build_installation(
         settings[CONF_AIRCO_PLANNING_ENABLED] = True
     if has_ups(scenario):
         settings[CONF_EMERGENCY_RESERVE_ENABLED] = True
-        settings[CONF_EMERGENCY_HAS_BACKUP] = True
-        settings[CONF_EMERGENCY_BACKUP_MAX_KW] = 5.0
         settings[CONF_EMERGENCY_CRITICAL_LOAD_KW] = 1.0
     # Keys of an absent device must not leak in from the base payload.
     data = {k: v for k, v in base_data.items() if k not in _flag_keys(found)}

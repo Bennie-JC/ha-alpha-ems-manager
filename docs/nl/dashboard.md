@@ -46,7 +46,11 @@ entities:
 
 ## Reservegrens en reden van de beslissing
 
-De weergave "Reserve en storingen" begint met de reservegrens en de regel die deze bepaalt (het reserveniveau en de bron van het niveau uit de beslissingsuitleg), gevolgd door de sensoren van de noodreserve. De kaart "Huidige beslissing" op de planweergave eindigt met de reden van de beslissing. Meldt de beslissing nog geen waarde, dan toont de kaart een uitleg in plaats van een onbekende status. De dispatchmodus en de vernieuwing ervan maken nog geen deel uit van deze weergave.
+De weergave "Reserve en storingen" begint met de reservegrens en de regel die deze bepaalt (het reserveniveau en de bron van het niveau uit de beslissingsuitleg), gevolgd door de sensoren van de noodreserve. De kaart "Huidige beslissing" op de planweergave eindigt met de reden van de beslissing. Meldt de beslissing nog geen waarde, dan toont de kaart een uitleg in plaats van een onbekende status. De kaart "Status noodreserve" toont ook de dispatchmodus die de omvormer meldt en het tijdstip van de volgende vernieuwing van de vloerhold (de hold wordt elke 10 minuten vernieuwd zolang de EMS niet stuurt). Beide komen uit attributen van de redensensor van de noodreserve (`dispatch_mode`, `floor_hold_next_renewal`; ook `floor_hold_percent` en `floor_hold_written_at`) en zijn alleen-lezen. Is er geen vloerhold, dan zegt de kaart dat in plaats van een onbekende waarde te tonen.
+
+## Apparaten per ruimte
+
+De weergave "Apparaten per ruimte" toont de apparaten van je energiedashboard, met één sectie per ruimte (op naam gesorteerd, apparaten zonder ruimte onderaan onder "Geen ruimte"). Elk apparaat heeft een eigen kaart met de naam van het apparaat, de functie (bijvoorbeeld wasmachine of boiler) en de entiteiten. Dat zijn de entiteiten die Alpha EMS in het entiteitenregister heeft bevestigd; er wordt er niet één uit een naam afgeleid. Weet Alpha EMS niet zeker wat een apparaat is, dan toont de kaart de apparaatnaam met de opmerking "Functie onbekend of onzeker". Kies de rol in het herstelbericht *Apparaat … heeft een functie nodig* (*Instellingen → Systeem → Herstellen*); je keuze blijft bewaard en de weergave volgt na de volgende dashboardupdate. Zonder apparaten wordt de weergave niet gemaakt. De voorbeeld-YAML gebruikt algemene namen zoals "Washing machine" en "Living room".
 
 ## Nettoresultaat
 
