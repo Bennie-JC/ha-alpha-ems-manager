@@ -11,6 +11,7 @@ from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.config_flow import (
+    ADVANCED_MENU_STEPS,
     OPTIONS_CATEGORIES,
     _stored_categories,
     options_menu_steps,
@@ -33,10 +34,7 @@ ALWAYS = [
     "supplier",
     "economics",
     "preferences",
-    "control",
-    "energy",
-    "advanced",
-    "supplier_advanced",
+    "advanced_menu",
 ]
 
 
@@ -52,8 +50,22 @@ async def _menu(hass: HomeAssistant, entry_id: str) -> dict[str, Any]:
     return result
 
 
+def _expand(steps: list[str]) -> list[str]:
+    """Replace the advanced menu entry by the pages behind it."""
+    return [
+        s
+        for step in steps
+        for s in (ADVANCED_MENU_STEPS if step == "advanced_menu" else (step,))
+    ]
+
+
 async def _page(hass: HomeAssistant, entry_id: str, step: str) -> dict[str, Any]:
     result = await _menu(hass, entry_id)
+    if step in ADVANCED_MENU_STEPS:
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "advanced_menu"}
+        )
+        assert result["type"] is FlowResultType.MENU, result
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"next_step_id": step}
     )
@@ -98,12 +110,16 @@ def test_registry_is_the_device_category_skeleton() -> None:
         "outage_priorities",
         "emergency",
         "supplier",
-        "supplier_advanced",
         "economics",
         "preferences",
+        "advanced_menu",
+    }
+    assert set(ADVANCED_MENU_STEPS) == {
         "control",
         "energy",
         "advanced",
+        "supplier_advanced",
+        "control_targets",
     }
 
 
@@ -116,7 +132,7 @@ async def test_every_menu_item_opens_its_form(
     menu = await _menu(hass, setup_integration.entry_id)
     steps = menu["menu_options"]
     assert steps == [s for _c, _p, group in OPTIONS_CATEGORIES for s in group]
-    for step in steps:
+    for step in [s for s in steps if s != "advanced_menu"] + list(ADVANCED_MENU_STEPS):
         await _page(hass, setup_integration.entry_id, step)
 
 
@@ -164,7 +180,7 @@ async def test_empty_profile_still_offers_source_pages(
 ) -> None:
     set_profile_provider(lambda _hass: _profile())
     result = await _menu(hass, setup_integration.entry_id)
-    for step in (*SOURCES, "supplier", "preferences", "advanced"):
+    for step in (*SOURCES, "supplier", "preferences", "advanced_menu"):
         assert step in result["menu_options"]
 
 
@@ -213,7 +229,7 @@ async def test_every_field_is_on_exactly_one_page(
     """Walk every menu entry; no key may be rendered on two pages."""
     menu = await _menu(hass, setup_integration.entry_id)
     seen: dict[str, str] = {}
-    for step in menu["menu_options"]:
+    for step in _expand(menu["menu_options"]):
         if step == "airco":  # alias that renders the heating page
             continue
         page = await _page(hass, setup_integration.entry_id, step)
@@ -336,7 +352,8 @@ async def test_every_existing_setting_stays_reachable(
     )
 
     seen: set[str] = set()
-    for step in (await _menu(hass, setup_integration.entry_id))["menu_options"]:
+    menu_steps = (await _menu(hass, setup_integration.entry_id))["menu_options"]
+    for step in _expand(menu_steps):
         page = await _page(hass, setup_integration.entry_id, step)
         seen |= {str(m) for m in page["data_schema"].schema}
 
@@ -363,12 +380,16 @@ async def test_moved_fields_live_on_their_new_page(
     full_profile: InstallationProfile,
 ) -> None:
     pages = {}
-    for step in (await _menu(hass, setup_integration.entry_id))["menu_options"]:
+    menu_steps = (await _menu(hass, setup_integration.entry_id))["menu_options"]
+    for step in _expand(menu_steps):
         page = await _page(hass, setup_integration.entry_id, step)
         pages[step] = {str(m) for m in page["data_schema"].schema}
-    assert {"airco_heat_below_c", "boiler_volume_l", "boiler_device"} <= pages[
-        "heating"
+    assert {"airco_heat_below_c", "boiler_volume_l"} <= pages["heating"]
+    assert {"boiler_device", "airco_device", "ev_charger_device"} == pages[
+        "control_targets"
     ]
+    assert not {"boiler_device", "airco_device"} & pages["heating"]
+    assert "ev_charger_device" not in pages["ev"]
     assert {"boiler_t_min_c", "ev_departure_time"} <= pages["preferences"]
     assert "supplier_id" in pages["supplier"]
     assert "tariff_rules_from" not in pages["supplier"]

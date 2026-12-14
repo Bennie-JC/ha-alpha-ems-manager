@@ -18,6 +18,7 @@ from homeassistant.core import HomeAssistant, ServiceRegistry
 
 from custom_components.alpha_ems_manager.config_flow import (
     _ALWAYS_SOURCE_PAGES,
+    ADVANCED_MENU_STEPS,
     options_menu_steps,
 )
 from custom_components.alpha_ems_manager.const import (
@@ -100,7 +101,11 @@ def _expected_steps(case: Case) -> list[str]:
     # A UPS case stores the emergency settings, which lists the outage pages.
     if case.has("ups"):
         categories.add("outage")
-    return options_menu_steps(categories)
+    return [
+        sub
+        for step in options_menu_steps(categories)
+        for sub in (ADVANCED_MENU_STEPS if step == "advanced_menu" else (step,))
+    ]
 
 
 def _dashboard_profile(case: Case) -> DashboardProfile:
@@ -188,15 +193,32 @@ async def _option_steps(hass: HomeAssistant, entry) -> tuple[list[str], set[str]
     """Return the offered menu steps and every field key of those steps."""
     flows = hass.config_entries.options
     result = await flows.async_init(entry.entry_id)
-    steps = list(result["menu_options"])
+    top = list(result["menu_options"])
     flows.async_abort(result["flow_id"])
     keys: set[str] = set()
-    for step in steps:
+    steps: list[str] = []
+    for step in top:
         result = await flows.async_init(entry.entry_id)
-        result = await flows.async_configure(result["flow_id"], {"next_step_id": step})
-        schema = result.get("data_schema")
-        keys |= {str(k) for k in (schema.schema if schema else {})}
-        flows.async_abort(result["flow_id"])
+        group = [step]
+        if step == "advanced_menu":
+            result = await flows.async_configure(
+                result["flow_id"], {"next_step_id": step}
+            )
+            group = list(result["menu_options"])
+            flows.async_abort(result["flow_id"])
+        for sub in group:
+            steps.append(sub)
+            result = await flows.async_init(entry.entry_id)
+            if step == "advanced_menu":
+                result = await flows.async_configure(
+                    result["flow_id"], {"next_step_id": step}
+                )
+            result = await flows.async_configure(
+                result["flow_id"], {"next_step_id": sub}
+            )
+            schema = result.get("data_schema")
+            keys |= {str(k) for k in (schema.schema if schema else {})}
+            flows.async_abort(result["flow_id"])
     return steps, keys
 
 
