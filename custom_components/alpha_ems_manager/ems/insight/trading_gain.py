@@ -34,7 +34,13 @@ def trading_gain_vs_self_consumption_eur(
         if solution.status != "Optimal" or len(solution.import_kwh) != problem.steps:
             return None
         lp = lp_result(problem, solution, soc_value_eur_kwh)
-        sc = simulate_self_consumption(problem, soc_value_eur_kwh)
+        flex_kwh = [0.0] * problem.steps
+        for arr in solution.load_kw.values():
+            if len(arr) != problem.steps:
+                return None
+            for t in range(problem.steps):
+                flex_kwh[t] += float(arr[t]) * problem.step_h
+        sc = simulate_self_consumption(problem, soc_value_eur_kwh, flex_kwh)
     except (ValueError, TypeError, ArithmeticError):
         return None
     gain = lp.net_eur - sc.net_eur

@@ -2341,6 +2341,15 @@ class ShadowRunner:
         band = b.bands[0]
         slot_start = _quarter_floor(now) + k * timedelta(hours=problem.step_h)
         netting, feed_in = _slot_netting(snapshot, slot_start)
+        # Flexible loads of the booked slot only (never a window sum), so the
+        # baseline covers the same load as the LP step below.
+        flex_load_kwh = (
+            sum(
+                float(arr[k])
+                for arr in (getattr(lp_plan, "loads", None) or {}).values()
+            )
+            * problem.step_h
+        )
         committed = CommittedInputs(
             slot_start=slot_start,
             dt_h=problem.step_h,
@@ -2360,6 +2369,7 @@ class ShadowRunner:
             soc_value_eur_per_kwh=lp_plan.steps[k].stored_energy_value_eur_kwh,
             netting=netting,
             feed_in_price_eur_kwh=feed_in,
+            flex_load_kwh=flex_load_kwh,
         )
         new = committed_steps(
             committed,
