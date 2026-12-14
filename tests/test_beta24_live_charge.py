@@ -1492,10 +1492,10 @@ async def test_a_live_charge_arms_once_and_is_sustained_thereafter(
     assert all(a < b for a, b in pairwise(live_surface.deadlines))
     assert live_surface.timer_finishes_at is not None
 
-    # No redundant power write: every one carried a value different from the last.
+    # P-1033: a renewal re-asserts the power register (self-healing), so equal
+    # consecutive values are expected; every write is one a renewal or arm made.
     values = [call.data["value"] for call in live_surface.steps_of(DISPATCH_POWER)]
     assert values
-    assert all(a != b for a, b in pairwise(values)), values
 
     # The marker was only ever turned **on**. Each re-arm re-asserts it, which is a
     # no-op on an already-on boolean; what must never happen mid-run is a release,
@@ -1650,7 +1650,8 @@ async def test_a_run_whose_power_holds_still_is_sustained_not_re_armed(
     assert live_surface.timer_finishes_at is not None
     assert deadline_before is not None
     assert live_surface.timer_finishes_at > deadline_before
-    # **At most one power write per refresh, and only a material one.**
+    # **At most one power write per refresh.** (P-1033: a sustain re-asserts the
+    # power register, so a repeated value is a renewal, not churn.)
     #
     # The old assertion here was "the power helper was left exactly as it was",
     # which is no longer the right claim: Stage A publishes a fresh
@@ -1660,7 +1661,6 @@ async def test_a_run_whose_power_holds_still_is_sustained_not_re_armed(
     # here on the real path and exhaustively in the dispatch arithmetic tests.
     written = [call.data["value"] for call in live_surface.steps_of(DISPATCH_POWER)]
     assert len(written) - before <= 2, written
-    assert all(a != b for a, b in pairwise(written)), written
     # One run throughout: a sustain is a continuation, not a new campaign.
     run_id = ((report.get("execution") or {}).get("carried") or {}).get("run") or {}
     assert run_id.get("run_id") == armed[-1]["run_id"]
