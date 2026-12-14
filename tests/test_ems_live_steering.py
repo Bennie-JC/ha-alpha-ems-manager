@@ -362,6 +362,7 @@ def test_coordinator_write_call_sites_are_unchanged():
         "_async_correct_setpoint",
         "_async_emergency_self_stop",
         "_async_renew_floor_hold",
+        "_floor_enforcement_attempt",
         "_async_hold_at_zero",
         "_async_stop_dispatch",
     }
