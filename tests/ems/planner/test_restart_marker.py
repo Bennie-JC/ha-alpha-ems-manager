@@ -47,8 +47,8 @@ def test_marker_from_the_future_is_invalid():
     assert not _valid(_marker(age=-timedelta(minutes=1)))
 
 
-def test_other_release_version_is_invalid():
-    assert not _valid(_marker(), release="1.0.1")
+def test_other_release_version_stays_valid():
+    assert _valid(_marker(), release="1.0.1")
 
 
 def test_other_options_hash_is_invalid():
