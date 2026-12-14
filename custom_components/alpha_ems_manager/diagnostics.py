@@ -70,6 +70,7 @@ from .ems.forecast.state import LearnedState
 from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.report import insight_report
+from .ems.optimizer.params import provenance_report
 from .ems.outage.report import export_summary
 from .ems.tariffs.from_options import config_rule_statuses, options_from_config
 from .ems.tariffs.rule_status import OVERRIDE
@@ -1891,6 +1892,7 @@ async def async_get_config_entry_diagnostics(
         floor_source=floor.source,
         floor_confirmed=floor.confirmed,
     )
+    report["parameter_provenance"] = provenance_report(entry_options(coordinator))
     # Outage shadow validation evidence: counts, durations, modes, safety hits.
     outage_shadow = getattr(coordinator, "outage_shadow", None)
     report["outage"] = export_summary(getattr(outage_shadow, "summary", None))

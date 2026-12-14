@@ -85,6 +85,8 @@ async def test_diagnostics_report_every_documented_section(
         "steering",
         # Installation health checks: status, counts and failing check ids.
         "health",
+        # Where wear, minimum trade gain and grid margin came from (#1712).
+        "parameter_provenance",
     }
 
 
