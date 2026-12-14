@@ -26,6 +26,7 @@ import pandas as pd
 
 from .audit_classify import CLASSES, ERROR_COLUMNS, class_totals, uncertainty_by_track
 from .audit_hindsight import COST_COLUMNS
+from .audit_totals import STRATEGIES, strategy_totals
 from .ems_private_run import refuse_out
 
 JSON_NAME = "report.json"
@@ -40,9 +41,18 @@ def _num(v, nd: int = 6):
 
 
 def build_report(
-    quarters: pd.DataFrame, days: pd.DataFrame, classified: pd.DataFrame
+    quarters: pd.DataFrame,
+    days: pd.DataFrame,
+    classified: pd.DataFrame,
+    soc: pd.DataFrame | None = None,
+    soc_value_eur_kwh: float = 0.0,
 ) -> dict:
-    """Report dict: ``days``, the costly ``quarters`` and the totals per class."""
+    """Report dict: ``days``, the costly ``quarters``, the totals per class and
+    the totals per strategy (day, month, year; ``audit_totals``).
+
+    ``soc`` optionally holds the ``<strategy>_end_soc_kwh`` columns on the
+    quarters' index; they switch on the end SoC and the stored-energy correction.
+    """
     day_rows = []
     for day, r in days.iterrows():
         row = {"day": str(day), "status": r["status"], "quarters": int(r["quarters"])}
@@ -65,6 +75,9 @@ def build_report(
         "schema_version": SCHEMA_VERSION,
         "days": day_rows,
         "costly_quarters": q_rows,
+        "strategy_totals": strategy_totals(
+            quarters if soc is None else quarters.join(soc), soc_value_eur_kwh
+        ),
         "totals_per_class": class_totals(classified, quarters),
         "uncertainty_by_track": uncertainty_by_track(classified, quarters),
         "totals": {
@@ -73,6 +86,27 @@ def build_report(
             **{c: _num(ok[c].sum()) for c in COST_COLUMNS},
         },
     }
+
+
+def _totals_markdown(totals: dict, f) -> list[str]:
+    lines: list[str] = []
+    for period in ("month", "year"):
+        rows = totals.get(period)
+        if not rows:
+            continue
+        lines += ["", f"## Totals per strategy ({period})", ""]
+        lines += [
+            "| period | strategy | cost | end SoC kWh | corrected cost |",
+            "|---|---|---|---|---|",
+        ]
+        for label, entry in rows.items():
+            for name in STRATEGIES:
+                t = entry[name]
+                lines.append(
+                    f"| {label} | {name} | {f(t['cost_eur'])} | "
+                    f"{f(t.get('end_soc_kwh'))} | {f(t.get('corrected_cost_eur'))} |"
+                )
+    return lines
 
 
 def render_markdown(report: dict) -> str:
@@ -120,6 +154,7 @@ def render_markdown(report: dict) -> str:
             f"| {q['quarter_start']} | {q['class']} | "
             f"{f(q['regret_vs_hindsight_eur'])} |"
         )
+    lines += _totals_markdown(report.get("strategy_totals", {}), f)
     return "\n".join(lines) + "\n"
 
 
