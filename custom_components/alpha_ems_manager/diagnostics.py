@@ -27,8 +27,6 @@ from .const import (
     BATTERY_KW_PRECISION,
     BATTERY_MAX_SOC_PERCENT,
     CONFIG_ENTRY_VERSION,
-    ECONOMIC_MODEL_VERSION,
-    ECONOMIC_UNAVAILABLE_DP_REMOVED,
     FORECAST_MATCHER_VERSION,
     FORECAST_MAX_SNAPSHOTS_PER_TARGET,
     FORECAST_METRIC_WINDOWS,
@@ -52,9 +50,6 @@ from .const import (
 from .contract_comparison import build_comparison
 from .coordinator import AlphaEmsCoordinator
 from .easee_write import EvWriteState
-from .economic_snapshot import (
-    ECONOMIC_DECIDES_NOTHING,
-)
 from .ems.discovery.export import redacted_profile
 from .ems.emergency_reserve.runtime import (
     emergency_enabled,
@@ -65,6 +60,7 @@ from .ems.emergency_reserve.runtime import (
 )
 from .ems.forecast.challenger import read_gate
 from .ems.forecast.device_demand_resolve import resolve_device_demand
+from .ems.forecast.efficiency_resolve import rejected_learned
 from .ems.forecast.state import LearnedState
 from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.reconcile_summary import reconciliation_as_dict
@@ -714,20 +710,6 @@ def _weekly_ledger(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
         return None
 
 
-def _economic_report(coordinator: AlphaEmsCoordinator, tz: Any) -> dict[str, Any]:
-    """Report that the economic (DP) plan is no longer computed.
-
-    The section stays so the diagnostics layout is unchanged. The LP plan and its
-    ledger are published in their own sections.
-    """
-    return {
-        "available": False,
-        "unavailable_reason": ECONOMIC_UNAVAILABLE_DP_REMOVED,
-        "model_version": ECONOMIC_MODEL_VERSION,
-        "decides_nothing": ECONOMIC_DECIDES_NOTHING,
-    }
-
-
 def _pv_remaining(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Return the remaining production the optimizer is planning on.
 
@@ -928,6 +910,14 @@ def _battery_efficiency_report(coordinator: AlphaEmsCoordinator) -> dict[str, An
         if isinstance(raw, (int, float)) and math.isfinite(raw)
         else None
     )
+    learned_conf = getattr(
+        getattr(coordinator, "learned_battery", None), "confidence", None
+    )
+    rejected = rejected_learned(
+        raw, learned_conf.get("round_trip") if isinstance(learned_conf, dict) else None
+    )
+    report["learned_rejected"] = rejected[0] if rejected else None
+    report["rejected_reason"] = rejected[1] if rejected else None
     report["resolved"] = {
         "value": None if effective is None else round(effective, 2),
         "source": resolution.source,
@@ -1676,11 +1666,6 @@ async def async_get_config_entry_diagnostics(
         # projected trajectory would fall below it, and the provenance the
         # calculation deliberately does not consult. Nothing enforces it.
         "reserve": _reserve_report(coordinator),
-        # Phase 8. The least-cost way through the prices, load and production
-        # that are actually known: what the optimizer wants, what implemented
-        # actuators could achieve, what the difference costs, and why nothing is
-        # sent. Nothing here is executed.
-        "economic_plan": _economic_report(coordinator, tz),
         # Insight: plan summary, net return, forecast quality, missed value.
         # Aggregates and closed-enum strings only.
         "insight": _insight_report(coordinator),

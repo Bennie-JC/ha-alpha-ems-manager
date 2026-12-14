@@ -1325,7 +1325,12 @@
         "name": "Noodreserve-energie"
       },
       "emergency_backup_hours": {
-        "name": "Noodstroomduur"
+        "name": "Noodstroomduur",
+        "state_attributes": {
+          "available_during_outage": {
+            "name": "Beschikbaar tijdens storing"
+          }
+        }
       },
       "emergency_reserve_cost": {
         "name": "Kosten noodreserve"

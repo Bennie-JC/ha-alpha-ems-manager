@@ -51,10 +51,6 @@ async def test_diagnostics_report_every_documented_section(
         # enforces it, and the calculation reads none of the provenance beside
         # it.
         "reserve",
-        # Phase 8. The least-cost way through the known horizon: what the
-        # optimizer wants, what implemented actuators could achieve, and why
-        # nothing is sent. Nothing here is executed.
-        "economic_plan",
         "insight",
         # Neutral contract comparison report (aggregates, component status,
         # disclaimers); empty with a reason while no quarter flows are offered.

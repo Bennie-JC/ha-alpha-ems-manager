@@ -1842,21 +1842,6 @@ class EconomicOutcome:
         return bounded - free
 
 
-#: **Scoped to this module, since beta.33.** It read "no service call reaches the
-#: inverter", which was true of the whole integration when it was written and false
-#: from beta.24 on -- and it is published in diagnostics, so a user auditing safety
-#: read it as a live guarantee. What is still true, and is what the field is for,
-#: is that Stage A itself actuates nothing: the plan beside it describes what an
-#: actuator could achieve, never what was done.
-ECONOMIC_DECIDES_NOTHING: str = (
-    "Phase 8 calculates a plan. It never executes one: this module calls no "
-    "service and names no helper, and the capability plan beside the desired one "
-    "describes what implemented actuators could achieve rather than what was "
-    "done. What is actually sent, and what is standing in the way, is reported "
-    "by the control section and by execution_blocked_reason"
-)
-
-
 # ===========================================================================
 # Economic value -- beta.37, and it decides nothing
 # ===========================================================================

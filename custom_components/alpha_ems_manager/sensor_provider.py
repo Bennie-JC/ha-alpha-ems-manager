@@ -446,8 +446,11 @@ def reserve_view(coordinator: Any, plan: Any = None) -> dict[str, Any]:
     }
 
 
-def battery_efficiency(coordinator: Any) -> dict[str, float | None]:
+def battery_efficiency(coordinator: Any) -> dict[str, Any]:
     """Configured, learned and effective round-trip efficiency, in percent.
+
+    Also ``source`` of the effective value, and ``learned_rejected`` with
+    ``rejected_reason`` when the learner's raw value was rejected at its bound.
 
     Same source as the diagnostics block: ``gap_pct`` is learned minus
     configured, ``None`` while nothing is learned. Never raises.
@@ -461,11 +464,28 @@ def battery_efficiency(coordinator: Any) -> dict[str, float | None]:
     )
     learned = getattr(getattr(coordinator, "learned_battery", None), "round_trip", None)
     effective = None
+    source = None
+    rejected = None
     if isinstance(configured, (int, float)):
         try:
+            from .ems.forecast.efficiency_resolve import rejected_learned
             from .ems_bridge import resolve_coordinator_efficiency
 
-            effective = resolve_coordinator_efficiency(coordinator).value_pct
+            resolution = resolve_coordinator_efficiency(coordinator)
+            effective = resolution.value_pct
+            source = resolution.source
+            lb = getattr(coordinator, "learned_battery", None)
+            conf = getattr(lb, "confidence", None)
+            rejected = rejected_learned(
+                getattr(lb, "round_trip_raw", None),
+                conf.get("round_trip") if isinstance(conf, dict) else None,
+            )
         except Exception:
-            effective = None
-    return efficiency_consistency(configured, learned, effective)
+            effective = source = rejected = None
+    report: dict[str, Any] = dict(
+        efficiency_consistency(configured, learned, effective)
+    )
+    report["source"] = source
+    report["learned_rejected"] = rejected[0] if rejected else None
+    report["rejected_reason"] = rejected[1] if rejected else None
+    return report

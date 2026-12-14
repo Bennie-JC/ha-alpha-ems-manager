@@ -133,3 +133,64 @@ def test_full_scenario_carries_detected_sources(hass: HomeAssistant) -> None:
 def test_discovery_error_gives_no_sources(hass: HomeAssistant) -> None:
     with patch(READER, side_effect=RuntimeError("boom")):
         assert discovery_profile(hass).sources == ()
+
+
+async def test_snapshot_profile_fills_history_days_for_price_sources(
+    hass: HomeAssistant,
+) -> None:
+    from custom_components.alpha_ems_manager.ems.discovery.profile import (
+        InstallationProfile as DiscoveryProfile,
+    )
+    from custom_components.alpha_ems_manager.ems.discovery.profile import (
+        PriceSourceInfo,
+    )
+
+    base = DiscoveryProfile(price_sources=(PriceSourceInfo(ref="sensor.price"),))
+    samples = [(k * 300.0, float(k % 7)) for k in range(288)]
+    seen: dict[str, object] = {}
+
+    async def fake_read(_hass, ids):
+        seen["ids"] = list(ids)
+        return {"sensor.price": ("EUR/kWh", samples)}
+
+    class _Now:
+        @staticmethod
+        def utcnow():
+            from datetime import UTC, datetime
+
+            return datetime.fromtimestamp(288 * 300.0, UTC)
+
+    with (
+        patch(
+            "custom_components.alpha_ems_manager.ems.discovery.reader.async_read_snapshot",
+            return_value=object(),
+        ),
+        patch(
+            "custom_components.alpha_ems_manager.ems.discovery.classify.run_classifiers",
+            return_value=base,
+        ),
+        patch(
+            "custom_components.alpha_ems_manager.option_suggestions.async_read_history",
+            fake_read,
+        ),
+        patch("homeassistant.util.dt.utcnow", _Now.utcnow),
+    ):
+        days = await setup_profile._async_history_days(hass, base)
+    assert seen["ids"] == ["sensor.price"]
+    assert days == {"sensor.price": 1}
+
+
+async def test_history_failure_gives_no_days(hass: HomeAssistant) -> None:
+    from custom_components.alpha_ems_manager.ems.discovery.profile import (
+        InstallationProfile as DiscoveryProfile,
+    )
+    from custom_components.alpha_ems_manager.ems.discovery.profile import (
+        PriceSourceInfo,
+    )
+
+    base = DiscoveryProfile(price_sources=(PriceSourceInfo(ref="sensor.price"),))
+    with patch(
+        "custom_components.alpha_ems_manager.option_suggestions.async_read_history",
+        side_effect=RuntimeError("boom"),
+    ):
+        assert await setup_profile._async_history_days(hass, base) == {}
