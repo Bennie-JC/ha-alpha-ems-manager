@@ -18,7 +18,9 @@ from ..const import DOMAIN
 from ..ems.tariffs.assessment import TariffAssessment
 
 ISSUE_ID = "tariffs_unconfirmed"
+NOTICE_ISSUE_ID = "tariffs_unconfirmed_notice"
 _LAST_KEY = f"{DOMAIN}_tariffs_unconfirmed_issue_state"
+_LAST_NOTICE_KEY = f"{DOMAIN}_tariffs_unconfirmed_notice_state"
 
 #: Reason code -> item name per language (names only, no amounts).
 _NAMES: dict[str, dict[str, str]] = {
@@ -61,6 +63,7 @@ def sync_tariff_issue(coord: Any, assessment: TariffAssessment | None) -> None:
     hass = getattr(coord, "hass", None)
     if hass is None:
         return
+    _sync_notice(hass, assessment)
     unconfirmed = assessment is None or not assessment.confirmed
     reasons = () if assessment is None else assessment.reasons
     state = (True, reasons) if unconfirmed else (False, ())
@@ -80,3 +83,25 @@ def sync_tariff_issue(coord: Any, assessment: TariffAssessment | None) -> None:
         )
     else:
         ir.async_delete_issue(hass, DOMAIN, ISSUE_ID)
+
+
+def _sync_notice(hass: Any, assessment: TariffAssessment | None) -> None:
+    """Raise or delete the non-blocking notice for unconfirmed fixed amounts."""
+    notices = () if assessment is None else assessment.notices
+    previous = hass.data.get(_LAST_NOTICE_KEY, ())
+    if previous == notices:
+        return
+    hass.data[_LAST_NOTICE_KEY] = notices
+    if notices:
+        language = getattr(getattr(hass, "config", None), "language", "en") or "en"
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            NOTICE_ISSUE_ID,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=NOTICE_ISSUE_ID,
+            translation_placeholders={"missing": missing_items(notices, language)},
+        )
+    elif previous:
+        ir.async_delete_issue(hass, DOMAIN, NOTICE_ISSUE_ID)

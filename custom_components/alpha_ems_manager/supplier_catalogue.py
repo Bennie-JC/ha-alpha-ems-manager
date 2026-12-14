@@ -18,6 +18,11 @@ from .ems.tariffs.registry import Registry
 from .ems_runtime.registry_notice import async_load_registry
 
 
+def readable_name(identifier: str) -> str:
+    """Return a readable form of an id: ``_``/``-`` become spaces, title-cased."""
+    return " ".join(identifier.replace("_", " ").replace("-", " ").split()).title()
+
+
 @dataclass(frozen=True)
 class SupplierChoice:
     """One selectable supplier contract; the ids are the stored option values."""
@@ -29,6 +34,12 @@ class SupplierChoice:
     def value(self) -> str:
         """Return the single select value for this choice."""
         return f"{self.supplier_id}/{self.contract_id}"
+
+    @property
+    def label(self) -> str:
+        """Return the readable ``Supplier - Contract`` label (not stored)."""
+        supplier = readable_name(self.supplier_id)
+        return f"{supplier} - {readable_name(self.contract_id)}"
 
 
 SupplierProvider = Callable[
@@ -47,7 +58,7 @@ def choices_from_registry(
         ):
             choice = SupplierChoice(profile.supplier_id, profile.contract_id)
             seen.setdefault(choice.value, choice)
-    return tuple(sorted(seen.values(), key=lambda c: c.value))
+    return tuple(sorted(seen.values(), key=lambda c: (c.label, c.value)))
 
 
 async def _registry_provider(

@@ -210,7 +210,8 @@ def test_netting_credit_is_separate_yearly_line() -> None:
     imp_price = [(0.10 + 0.05) * 1.21] * N
     expected = netting_credit(YEARS, IMPORT, EXPORT, imp_price, MARKET)
     assert credit.low == credit.high == pytest.approx(expected)
-    assert expected == pytest.approx(1200 * (0.15 * 1.21 - 0.10))
+    # chronological cap: the first quarter has no headroom yet
+    assert expected == pytest.approx(1200 * (N - 1) / N * (0.15 * 1.21 - 0.10))
     assert active.total_low - ended.total_low == pytest.approx(expected)
 
 
@@ -293,9 +294,9 @@ def _expected_credit(years, imp, exp, mkt):
 
 
 def test_series_crossing_the_end_date_nets_only_the_earlier_quarter() -> None:
-    dates = [date(2026, 12, 31), date(2027, 1, 1)]
+    dates = [date(2026, 12, 30), date(2026, 12, 31), date(2027, 1, 1)]
     res, imp, exp, mkt = _boundary_run(dates)
-    expected = _expected_credit([2026], imp[:1], exp[:1], mkt[:1])
+    expected = _expected_credit([2026] * 2, imp[:2], exp[:2], mkt[:2])
     assert expected != 0.0
     assert by_name(res)["netting_credit"].low == pytest.approx(expected)
 

@@ -329,3 +329,37 @@ async def test_wizard_and_options_economics_store_the_same_keys(
     )
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert {k: result["data"][k] for k in classic} == classic
+
+
+async def test_supplier_step_dropdown_shows_labels_and_keeps_values(hass) -> None:
+    result = await _to_supplier(hass, "grid")
+    schema = result["data_schema"].schema
+    selector_cfg = next(
+        v for k, v in schema.items() if str(k) == "supplier_choice"
+    ).config
+    assert selector_cfg["options"] == [
+        {"value": "acme/dynamic", "label": "Acme - Dynamic"},
+        {"value": "acme/fixed", "label": "Acme - Fixed"},
+    ]
+
+
+async def test_options_supplier_dropdowns_show_labels_sorted_by_label(
+    hass, setup_integration
+) -> None:
+    from .test_config_flow import open_options
+
+    result = await open_options(hass, setup_integration.entry_id, "supplier")
+    schema = result["data_schema"].schema
+    for key in ("supplier_id", "contract_id"):
+        options = next(v for k, v in schema.items() if str(k) == key).config["options"]
+        assert options
+        for option in options:
+            assert option["label"]
+            assert (
+                option["label"]
+                == " ".join(
+                    option["value"].replace("_", " ").replace("-", " ").split()
+                ).title()
+            )
+        keys = [(o["label"], o["value"]) for o in options]
+        assert keys == sorted(keys)
