@@ -46,7 +46,7 @@ from custom_components.alpha_ems_manager.const import (
     ACTION_DISCHARGE,
     ACTION_HOLD,
     CONTROL_MIN_POWER_KW,
-    CONTROL_MODE_SHADOW,
+    CONTROL_MODE_TRIAL,
     CONTROL_POWER_STEP_KW,
     CONTROL_STATE_ELIGIBLE,
     CONTROL_STATE_INHIBITED,
@@ -768,7 +768,7 @@ def point_meter(hass, watts: float) -> None:
 
 
 async def drive_control(
-    hass, entry, *, import_w: float, mode: str = CONTROL_MODE_SHADOW
+    hass, entry, *, import_w: float, mode: str = CONTROL_MODE_TRIAL
 ) -> dict:
     """Point the meter at one absorption figure and return the control report.
 
@@ -1262,7 +1262,7 @@ async def test_no_absorption_figure_can_produce_off(
     report = await drive_control(hass, setup_integration, import_w=import_w)
 
     assert report["state"] != CONTROL_STATE_OFF
-    assert report["mode"] == CONTROL_MODE_SHADOW
+    assert report["mode"] == CONTROL_MODE_TRIAL
     assert report["state"] in (CONTROL_STATE_ELIGIBLE, CONTROL_STATE_INHIBITED)
 
 
@@ -1280,7 +1280,7 @@ async def test_no_discharge_request_leaves_the_clamp_untouched(
 
     from .test_control_modes import refresh, set_mode
 
-    await set_mode(hass, CONTROL_MODE_SHADOW)
+    await set_mode(hass, CONTROL_MODE_TRIAL)
     point_meter(hass, 2000)
     report = await refresh(hass, setup_integration)
 
@@ -1327,5 +1327,5 @@ async def test_the_clamp_never_writes_the_mode(
 
     for import_w in (2000, 400, 60):
         report = await drive_control(hass, setup_integration, import_w=import_w)
-        assert report["mode"] == CONTROL_MODE_SHADOW
-        assert setup_integration.runtime_data.control_mode == CONTROL_MODE_SHADOW
+        assert report["mode"] == CONTROL_MODE_TRIAL
+        assert setup_integration.runtime_data.control_mode == CONTROL_MODE_TRIAL
