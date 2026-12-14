@@ -43,7 +43,7 @@ def test_scenarios_with_ev_give_vehicle_and_charger():
 
 def test_scenarios_without_ev_give_none():
     for name, make in ALL_SCENARIOS.items():
-        if name in ("full", "ev_only"):
+        if name in ("full", "ev_only", "alphaess_extended"):
             continue
         out = classify_ev_charger(make().snapshot)
         assert out == {"evs": (), "chargers": ()}, name

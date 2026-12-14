@@ -51,7 +51,13 @@ def test_scenarios_with_thermal_give_expected_items():
 def test_scenarios_without_thermal_give_none():
     # Includes the inverter's diagnostic temperature sensor.
     for name, make in ALL_SCENARIOS.items():
-        if name in ("full", "heat_pump", "boiler_only", "car_climate"):
+        if name in (
+            "full",
+            "heat_pump",
+            "boiler_only",
+            "car_climate",
+            "alphaess_extended",
+        ):
             continue
         out = classify_thermal(make().snapshot)
         assert out == {"climate": (), "boilers": (), "temperatures": ()}, name
