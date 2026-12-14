@@ -10,9 +10,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > Note: installation figures in the entries below (battery size, floor, power, derived
 > energies) are neutral example values, recomputed where the arithmetic still applies.
 
-## [Unreleased] — 1.0.0-beta.64 (program in progress)
+## [1.0.0-beta.64] - 2026-12-14
 
-- Program branch for 1.0.0-beta.64: integration branch for the follow-ups after 1.0.0-beta.63. The final pull request to `main` runs the full CI.
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.64.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.64.md).
+
+- Change (#1676): the twin LP nets energy chronologically per quarter, so the twin matches the real optimizer.
+- Fix (#1677): the "no tariff profile" notice is no longer raised when the covering supplier profile is only unconfirmed.
+- Fix (#1678): every supplier terms override field shows the correct unit (EUR/month for monthly kinds).
+- Fix (#1681): `next_action` and `decision_reason` show the effective decision while the LP does not steer.
+- Change (#1682): the plan and economic sensors name the reason for the fallback state, and `steering_status` stays consistent with it.
+- Fix (#1683): `ems_fallback_lp_recovering` is no longer raised during a normal cold-start recovery.
+- Fix (#1688): with confirmed tariffs the LP starts from the measured SoC, also when it is below the minimum, and recovers to the floor with a soft, charge-only floor that does not depend on the tariff block; the recovery budget is sized independently of the tariff block.
 
 ## [1.0.0-beta.63] - 2026-12-14
 
