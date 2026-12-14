@@ -27,10 +27,7 @@ from .const import (
     BATTERY_MAX_SOC_PERCENT,
     CONFIG_ENTRY_VERSION,
     ECONOMIC_MODEL_VERSION,
-    ECONOMIC_UNAVAILABLE_HORIZON_EMPTY,
-    ECONOMIC_UNAVAILABLE_NO_PRICES,
-    ECONOMIC_UNAVAILABLE_NO_RESERVE,
-    ECONOMIC_UNAVAILABLE_NO_SOC,
+    ECONOMIC_UNAVAILABLE_DP_REMOVED,
     FORECAST_MATCHER_VERSION,
     FORECAST_MAX_SNAPSHOTS_PER_TARGET,
     FORECAST_METRIC_WINDOWS,
@@ -691,21 +688,10 @@ def _economic_report(coordinator: AlphaEmsCoordinator, tz: Any) -> dict[str, Any
     """
     return {
         "available": False,
-        "unavailable_reason": _economic_absence(coordinator, coordinator.battery_plan),
+        "unavailable_reason": ECONOMIC_UNAVAILABLE_DP_REMOVED,
         "model_version": ECONOMIC_MODEL_VERSION,
         "decides_nothing": ECONOMIC_DECIDES_NOTHING,
     }
-
-
-def _economic_absence(coordinator: AlphaEmsCoordinator, plan: Any) -> str:
-    """Return why no economic plan exists, as precisely as can be established."""
-    if plan is None or plan.state is None:
-        return ECONOMIC_UNAVAILABLE_NO_SOC
-    if plan.reserve_projection is None or not plan.reserve_projection.available:
-        return ECONOMIC_UNAVAILABLE_NO_RESERVE
-    if not coordinator.price_forecasts:
-        return ECONOMIC_UNAVAILABLE_NO_PRICES
-    return ECONOMIC_UNAVAILABLE_HORIZON_EMPTY
 
 
 def _pv_remaining(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
@@ -859,7 +845,8 @@ def _battery_report(coordinator: AlphaEmsCoordinator, tz: Any) -> dict[str, Any]
             ),
             "hardware_configured": configured,
             "controls_nothing": (
-                "Phase 3 is observation only and issues no command to the battery"
+                "this plan is informational; execution is decided by the LP path and "
+                "reserve_guard (which can hold), see the ems_shadow diagnostics section"
             ),
         }
 
