@@ -1,7 +1,7 @@
 """Sync read access to the last auto-applied supplier period (for the sensor).
 
 The record itself lives in the registry cache store (key ``last_applied``);
-``ems.tariffs.auto_confirm.async_auto_confirm`` fills this in-memory mirror at
+``ems_runtime.tariff_auto_confirm.async_auto_confirm`` fills this in-memory mirror at
 setup and after every save, so a sensor never touches the disk.
 """
 

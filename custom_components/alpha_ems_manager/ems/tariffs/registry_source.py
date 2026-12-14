@@ -246,7 +246,7 @@ async def _auto_confirm_applied(hass: HomeAssistant, entry_id: str) -> None:
     if entry is None:
         return
     from ...ems_runtime.registry_notice import async_load_registry
-    from .auto_confirm import async_auto_confirm
+    from ...ems_runtime.tariff_auto_confirm import async_auto_confirm
 
     try:
         await async_auto_confirm(hass, entry, await async_load_registry(hass))

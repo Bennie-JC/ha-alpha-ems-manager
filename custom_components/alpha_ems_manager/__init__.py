@@ -438,8 +438,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     for reason in FallbackReason:
         ir.async_delete_issue(hass, DOMAIN, f"ems_fallback_{reason.value}")
 
-    from .ems.tariffs.auto_confirm import async_auto_confirm
     from .ems_runtime.registry_notice import async_load_registry, async_prime_registry
+    from .ems_runtime.tariff_auto_confirm import async_auto_confirm
 
     await async_prime_registry(hass, entry.entry_id)
     await async_auto_confirm(hass, entry, await async_load_registry(hass))
