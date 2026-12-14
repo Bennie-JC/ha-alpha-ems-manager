@@ -762,3 +762,27 @@ def full_profile():
     set_profile_provider(lambda _hass: profile)
     yield profile
     set_profile_provider(None)
+
+
+@pytest.fixture
+def strict_service_domains(hass: HomeAssistant, monkeypatch):
+    """Opt-in guard: fail a test whose ``async_call`` reaches an unregistered service.
+
+    Request it explicitly. The offending call raises ``AssertionError`` at the call
+    site and is also listed, so a caller that swallows the error still fails the
+    test at teardown. A test that expects a violation clears the yielded list.
+    """
+    violations: list[str] = []
+    real = type(hass.services).async_call
+
+    async def guarded(self, domain, service, *args, **kwargs):
+        if self is hass.services and not self.has_service(domain, service):
+            violations.append(f"{domain}.{service}")
+            raise AssertionError(f"service call to unregistered {domain}.{service}")
+        return await real(self, domain, service, *args, **kwargs)
+
+    # ``ServiceRegistry`` has read-only attributes, so patch the class and only
+    # act for this test's ``hass``.
+    monkeypatch.setattr(type(hass.services), "async_call", guarded)
+    yield violations
+    assert not violations, f"calls to unregistered services: {violations}"
