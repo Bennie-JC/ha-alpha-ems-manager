@@ -9841,6 +9841,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             price_forecasts=price_forecasts,
             price_history=dict(self.price_history),
         )
+        # Measured, never planned: one feed per refresh, whatever the LP does.
+        self.ems_shadow.feed_net_return(self, now, shadow_view)
         # The one live-steering hook: the same publication path, new content only
         # when steering is ``ems_lp`` and the fallback chain picks the LP.
         self.execution_targets = await self._async_live_targets(

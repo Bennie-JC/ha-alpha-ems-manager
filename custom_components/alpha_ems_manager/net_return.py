@@ -181,6 +181,8 @@ class NetReturnAccumulator:
         #: Quarter prices seen so far (in memory only), so a refresh that
         #: started in an earlier quarter finds that quarter's price.
         self._known_prices: dict[datetime, tuple[float, float]] = {}
+        #: Last valid price seen, to value stored energy through an unpriced refresh.
+        self._last_price: tuple[float, float] | None = None
         self._soc_start: float | None = None
         #: True while the last ``add`` had no SoC and no SoC start exists.
         self._no_soc_source = False
@@ -453,7 +455,7 @@ class NetReturnAccumulator:
         now: datetime,
         flows: Any,
         soc_kwh: float | None,
-        price: tuple[float, float],
+        price: tuple[float, float] | None,
         tz: tzinfo,
         wear_eur_per_dc_kwh: float,
         quarter_prices: Mapping[datetime, tuple[float, float]] | None = None,
@@ -462,8 +464,15 @@ class NetReturnAccumulator:
 
         ``quarter_prices`` maps a quarter start to its ``(import, export)``
         price; a quarter missing there uses the price seen for it earlier and
-        else ``price`` (the price at this refresh).
+        else ``price`` (the price at this refresh). Without any of the three
+        the interval counts as incomplete minutes instead of being dropped; the
+        stored energy is then valued at the last price seen (else zero).
         """
+        if price is not None and all(_finite(p) for p in price):
+            self._last_price = (float(price[0]), float(price[1]))
+        else:
+            price = None
+        value_price = price or self._last_price or (0.0, 0.0)
         previous, self._last_at = self._last_at, now
         if previous is not None and self._ledger_since is None:
             self._ledger_since = previous
@@ -500,6 +509,14 @@ class NetReturnAccumulator:
                     )
             elif dt_h > 0:
                 for seg_start, seg_end in _quarter_parts(previous, now):
+                    seg_price = self._known_prices.get(_quarter_floor(seg_start), price)
+                    if seg_price is None:
+                        key = seg_start.astimezone(tz).strftime("%Y-%m-%d")
+                        self._ledger_incomplete_days.add(key)
+                        self._incomplete_minutes[key] = self._incomplete_minutes.get(
+                            key, 0.0
+                        ) + ((seg_end - seg_start).total_seconds() / 60.0)
+                        continue
                     seg_h = (seg_end - seg_start).total_seconds() / 3600.0
                     load, pv, imp, exp, chg, dis = (v / 1000.0 * seg_h for v in values)
                     self._flows.append(
@@ -515,10 +532,9 @@ class NetReturnAccumulator:
                             discharge_dc_kwh=dis,
                         )
                     )
-                    seg_price = self._known_prices.get(_quarter_floor(seg_start), price)
                     self._prices.append(seg_price)
                     self._record_ledger(seg_start, imp, exp, seg_price)
-        self._seal_finished_days(now, tz, wear_eur_per_dc_kwh, price)
+        self._seal_finished_days(now, tz, wear_eur_per_dc_kwh, value_price)
         self._drop_old_months(now, tz)
         self._trim_ledger(now)
         keep_days = {
@@ -526,7 +542,7 @@ class NetReturnAccumulator:
             for i in range(LEDGER_DAYS + 2)
         }
         self._ledger_incomplete_days &= keep_days
-        return self._totals(now, tz, wear_eur_per_dc_kwh, price)
+        return self._totals(now, tz, wear_eur_per_dc_kwh, value_price)
 
     def _drop_old_months(self, now: datetime, tz: tzinfo) -> None:
         month = now.astimezone(tz).strftime("%Y-%m")
