@@ -1750,15 +1750,6 @@ SENSOR_CAMPAIGN_STARTS_TODAY: Final = "campaign_starts_today"
 SENSOR_BATTERY_PLANNED_POWER: Final = "battery_planned_power"
 SENSOR_BATTERY_USABLE_ENERGY: Final = "battery_usable_energy"
 
-# Phase 7. One, and only one. The counterfactuals beside it -- the
-# same-interval-only requirement, the PV-blind requirement, the peak and the two
-# dependency figures -- are diagnostics, because a user acts on the requirement
-# and reads the rest only when asking why it moved. Its state is an **energy**:
-# the state of charge it implies is derived and travels as an attribute, matching
-# the rest of the project, where energy is the conserved quantity and a
-# percentage is a reading of it.
-SENSOR_DYNAMIC_RESERVE: Final = "dynamic_battery_reserve"
-
 # --- Logging ------------------------------------------------------------------
 
 #: Minimum seconds between two repetitions of the same aggregated warning.

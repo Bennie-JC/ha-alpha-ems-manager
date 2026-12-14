@@ -11,11 +11,6 @@
  },
  {
   "attributes": {},
-  "entity_id": "sensor.alpha_ems_dynamic_battery_reserve",
-  "state": "1.5"
- },
- {
-  "attributes": {},
   "entity_id": "sensor.alpha_ems_expected_net_export",
   "state": "1.5"
  },

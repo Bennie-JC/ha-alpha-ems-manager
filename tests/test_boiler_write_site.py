@@ -6,6 +6,7 @@ import ast
 import asyncio
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -28,13 +29,20 @@ from custom_components.alpha_ems_manager.ems.execution.ownership import Decision
 
 SOURCE = Path("custom_components/alpha_ems_manager/boiler_write.py")
 NOW = datetime(2026, 1, 5, 8, 0, tzinfo=UTC)
-OPTIONS = {"boiler_control_enabled": True, "boiler_device": "synthetic-device"}
+OPTIONS = {"boiler_control_enabled": True, "boiler_device": "water_heater.synthetic"}
 BASE = 45.0
 
 
 def _hass() -> MagicMock:
+    """A hass whose boiler entity follows every service call (as a real one does)."""
     hass = MagicMock()
-    hass.services.async_call = AsyncMock()
+    attrs = {"temperature": 50, "min_temp": 30, "max_temp": 75}
+    hass.states.get.return_value = SimpleNamespace(state="eco", attributes=attrs)
+
+    async def call(domain, service, data, blocking=False):
+        attrs["temperature"] = data["temperature"]
+
+    hass.services.async_call = AsyncMock(side_effect=call)
     return hass
 
 
@@ -76,7 +84,7 @@ def test_open_gate_calls_exactly_once(released):
     hass.services.async_call.assert_awaited_once_with(
         "water_heater",
         "set_temperature",
-        {"device_id": "synthetic-device", "temperature": 55.0},
+        {"entity_id": "water_heater.synthetic", "temperature": 55.0},
         blocking=True,
     )
 
@@ -143,7 +151,7 @@ def test_timeout_and_failure_are_contained(released, monkeypatch):
     state = BoilerWriteState()
     _write(_hass(), 50.0, state)
     hass = _hass()
-    hass.services.async_call.side_effect = RuntimeError("boom")
+    hass.services.async_call = AsyncMock(side_effect=RuntimeError("boom"))
     assert _write(hass, 55.0, state).status == FAILED
     assert state.last_written_c == 50.0
 
@@ -172,8 +180,6 @@ def test_exactly_one_service_call_site_with_literals():
 
 
 # --- runner call site -------------------------------------------------------
-
-from types import SimpleNamespace  # noqa: E402
 
 from custom_components.alpha_ems_manager import ems_runner  # noqa: E402
 from custom_components.alpha_ems_manager.ems.execution.ownership import (  # noqa: E402
@@ -287,3 +293,47 @@ def test_restore_tolerates_corrupt_payload(data):
     state = BoilerWriteState()
     assert not state.restore(data, NOW)
     assert state.last_written_c is None and state.last_written_at is None
+
+
+# --- capability contract and read-back --------------------------------------
+
+
+def test_missing_entity_is_capability_not_available(released):
+    hass = _hass()
+    hass.states.get.return_value = None
+    result = _write(hass, 55.0, BoilerWriteState())
+    assert (result.status, result.detail) == (SKIPPED, "capability_not_available")
+    hass.services.async_call.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("state", "attrs"),
+    [
+        ("unavailable", {"temperature": 50}),
+        ("eco", {"min_temp": 30}),
+        ("eco", {"temperature": 50, "supported_features": 2}),
+    ],
+)
+def test_no_settable_temperature_is_capability_not_available(released, state, attrs):
+    hass = _hass()
+    hass.states.get.return_value = SimpleNamespace(state=state, attributes=attrs)
+    result = _write(hass, 55.0, BoilerWriteState())
+    assert (result.status, result.detail) == (SKIPPED, "capability_not_available")
+    hass.services.async_call.assert_not_called()
+
+
+def test_value_is_clamped_to_the_device_limits(released):
+    result = _write(_hass(), 80.0, BoilerWriteState(), base_c=BASE)
+    assert result.status == INVALID  # outside the gate range: never sent
+    hass = _hass()
+    hass.states.get.return_value.attributes["max_temp"] = 55
+    result = _write(hass, 60.0, BoilerWriteState())
+    assert (result.status, result.payload["temperature"]) == (WRITTEN, 55.0)
+
+
+def test_read_back_mismatch_is_failed_and_not_recorded(released):
+    hass, state = _hass(), BoilerWriteState()
+    hass.services.async_call = AsyncMock()  # the device ignores the write
+    result = _write(hass, 55.0, state)
+    assert (result.status, result.detail) == (FAILED, "verify_failed")
+    assert state.last_written_c is None

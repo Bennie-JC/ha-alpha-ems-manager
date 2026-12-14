@@ -68,10 +68,6 @@ pack from the grid in the morning. See
 summer night with a sunny day ahead, the battery need not carry energy the sun will
 supply.
 
-⚠️ Watch `replenishment_dependency_kwh` on
-`sensor.alpha_ems_dynamic_battery_reserve`. It says how much of the reduction rests on sun
-that has not arrived. When it is large, the reserve beside it is optimistic.
-
 ---
 
 ## Absorbing free solar

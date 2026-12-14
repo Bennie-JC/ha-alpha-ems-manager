@@ -82,7 +82,6 @@ ZERO_IMPLAUSIBLE = frozenset(
     {
         "import_price",  # all-in EUR/kWh price; a zero is a failed calculation
         "export_price",  # all-in EUR/kWh price; a zero is a failed calculation
-        "dynamic_battery_reserve",  # kWh stored-energy requirement; floor is above 0
     }
 )
 

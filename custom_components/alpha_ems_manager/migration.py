@@ -14,6 +14,8 @@ from typing import Any
 from .config_keymap import RENAMED_KEYS
 from .const import (
     CONF_AIRCO_CONTROL_ENABLED,
+    CONF_AIRCO_DEVICE,
+    CONF_AIRCO_DEVICES,
     CONF_BOILER_CONTROL_ENABLED,
     CONF_CONTROL_EXECUTION_ENABLED,
     CONF_EV_CONTROL_ENABLED,
@@ -77,4 +79,18 @@ def map_permit_options(options: Mapping[str, Any]) -> dict[str, Any]:
     for flag, permit in PERMIT_FROM_FLAG.items():
         new_options.setdefault(permit, options.get(flag) is True)
     new_options.setdefault(CONF_PERMIT_PV_CURTAIL, False)
+    return new_options
+
+
+def map_airco_devices(options: Mapping[str, Any]) -> dict[str, Any]:
+    """Return ``options`` with ``airco_devices`` filled from ``airco_device``.
+
+    A non-empty single value becomes a one-entry list. The old key stays
+    readable and is not removed. A list already stored is kept, so the call is
+    idempotent. A missing or empty single value adds nothing.
+    """
+    new_options = dict(options)
+    single = options.get(CONF_AIRCO_DEVICE)
+    if isinstance(single, str) and single.strip():
+        new_options.setdefault(CONF_AIRCO_DEVICES, [single.strip()])
     return new_options

@@ -20,10 +20,14 @@ from ..const import (
     SOURCE_OVERRIDE_AUTO,
     SOURCE_OVERRIDE_PRIMARY,
 )
+from ..ems.discovery.capacity import (
+    CAPACITY_CONFIDENCE_LEARNED,
+    CAPACITY_SOURCE_LEARNED,
+)
 from ..ems.emergency_reserve.learned import OutageProfile, suggest_reserve
 from ..ems.emergency_reserve.runtime import targets_from_options
 from ..ems.energy.source_select import Candidate, SourceChoice, select_source
-from ..ems.forecast.battery_learn import BatteryEstimate, estimate
+from ..ems.forecast.battery_learn import BatteryEstimate, estimate, learn_capacity
 from ..ems.forecast.cop_learn import fit_cop, gate_cop
 from ..ems.forecast.device_roles import resolve_device_roles
 from ..ems.forecast.error_trend import (
@@ -133,14 +137,51 @@ def schedule_battery_learning(coord: Any) -> None:
     coord.hass.async_create_task(coord.async_learn_battery())
 
 
+def restore_learned_battery(coord: Any) -> None:
+    """Restore ``coord.learned_battery`` from the stored battery section.
+
+    Without this the learned model is unset after a restart until the daily
+    job re-estimates it. A missing, malformed or empty section leaves it unset;
+    never raises.
+    """
+    raw = getattr(getattr(coord, "ems_learned", None), "battery", None)
+    if not isinstance(raw, Mapping) or not raw:
+        return
+    try:
+        known = {f.name for f in dataclasses.fields(BatteryEstimate)}
+        coord.learned_battery = BatteryEstimate(
+            **{k: v for k, v in raw.items() if k in known}
+        )
+    except Exception as err:
+        _LOGGER.debug("stored battery model not restored: %s", err)
+
+
 async def learn_battery(coord: Any) -> None:
     """Estimate the battery model and persist it; never raises."""
     try:
         store = coord.hass.data.get(EMS_STORE_DATA_KEY, {}).get(coord.entry.entry_id)
         capacity = getattr(coord.config, "battery_capacity_kwh", None)
-        if store is None or not capacity or capacity <= 0:
+        if store is None:
             return
         records = all_days(coord)
+        if not capacity or capacity <= 0:
+            # No configured capacity: propose one (``likely``, never confirmed).
+            # It is shown with its source; the planner keeps getting ``None``.
+            found = await coord.hass.async_add_executor_job(
+                lambda: learn_capacity(samples_from_records(records, 1.0))
+            )
+            if found is None:
+                return
+            proposal = BatteryEstimate(
+                None,
+                None,
+                found.capacity_kwh,
+                confidence={"capacity_kwh": round(1.0 - found.spread_frac, 4)},
+                capacity_source=CAPACITY_SOURCE_LEARNED,
+                capacity_confidence=CAPACITY_CONFIDENCE_LEARNED,
+            )
+            coord.learned_battery = proposal
+            return
 
         def _learn() -> BatteryEstimate:
             return estimate(samples_from_records(records, capacity), capacity)
