@@ -33,6 +33,7 @@ SOURCES = ["battery", "grid", "solar"]
 ALWAYS = [
     "supplier",
     "economics",
+    "control_mode",
     "preferences",
     "advanced_menu",
 ]
@@ -95,6 +96,7 @@ def test_registry_is_the_device_category_skeleton() -> None:
         "airco",
         "supplier",
         "emergency_power",
+        "control_mode",
         "preferences",
         "advanced",
     ]
