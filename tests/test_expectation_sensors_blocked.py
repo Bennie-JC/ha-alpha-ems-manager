@@ -265,7 +265,6 @@ def test_control_readers_work_when_display_plan_view_raises() -> None:
     coord.display_plan_view.side_effect = AssertionError("control read it")
     assert coord.lp_plan_view() is coord.ems_shadow.last_plan_view
     assert sensor_provider._lp_today(coord) is not None
-    assert sensor_provider.reserve_view(coord)["source"] != "none"
 
 
 @pytest.mark.usefixtures("confirmed_tariffs")

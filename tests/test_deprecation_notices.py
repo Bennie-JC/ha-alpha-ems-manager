@@ -46,6 +46,7 @@ def test_the_table_names_every_deprecated_sensor() -> None:
         "ng_throughput_today": "battery_throughput",
         "learning_confidence": "forecast_error_trend_load",
         "forecast_error_7d": "forecast_reliability",
+        "dynamic_battery_reserve": "emergency_reserve_kwh",
     }
     assert {
         "learning_confidence",
@@ -53,6 +54,7 @@ def test_the_table_names_every_deprecated_sensor() -> None:
         "ng_throughput_today",
         "learning_days",
         "forecast_error_yesterday",
+        "dynamic_battery_reserve",
     } == RETIRED_SENSORS
     # No row of a still-live sensor points at a retired one.
     live = {k: v for k, v in DEPRECATED_SENSORS if k not in RETIRED_SENSORS}
@@ -336,3 +338,27 @@ async def test_the_retired_2026_sensors_are_removed_or_kept_by_reference(
     assert registry.async_get(entity_id) is None
     sync_deprecation_issues(hass, "e1")
     assert f"deprecated_sensor_{key}" not in _ours(hass)
+
+
+async def test_dynamic_battery_reserve_is_removed_once_without_a_notice(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, source_entities: None
+) -> None:
+    """The 2.9 migration drops the row, so setup raises no retired-sensor notice."""
+    await hass.config.async_set_time_zone("Europe/Amsterdam")
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, minor_version=8)
+    registry = er.async_get(hass)
+    entry_id = mock_config_entry.entry_id
+    row = registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        f"{entry_id}_dynamic_battery_reserve",
+        config_entry=mock_config_entry,
+        suggested_object_id="alpha_ems_dynamic_battery_reserve",
+    )
+    assert await hass.config_entries.async_setup(entry_id)
+    await hass.async_block_till_done()
+    assert registry.async_get(row.entity_id) is None
+    assert "deprecated_sensor_dynamic_battery_reserve" not in {
+        issue_id for (_, issue_id) in ir.async_get(hass).issues
+    }
