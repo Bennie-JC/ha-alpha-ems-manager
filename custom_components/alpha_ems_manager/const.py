@@ -823,6 +823,9 @@ CONF_PV_POWER_ENTITY: Final = "pv_power_entity"
 CONF_GRID_POWER_ENTITY: Final = "grid_power_entity"
 CONF_GRID_POWER_SIGN: Final = "grid_power_sign"
 
+#: Optional cumulative grid **import** energy counter (kWh), read-only.
+CONF_GRID_IMPORT_ENERGY_ENTITY: Final = "grid_import_energy_entity"
+
 #: Optional cumulative grid **export** energy counter. **beta.48.**
 #:
 #: The one independent physical truth this integration can reach. Every kWh it
@@ -2457,6 +2460,9 @@ ECONOMIC_UNAVAILABLE_HORIZON_EMPTY: Final = "economic_horizon_empty"
 #: four intervals long, and a wrong reason is worse than an unused one.
 ECONOMIC_UNAVAILABLE_TERMINAL_UNREACHABLE: Final = "economic_terminal_unreachable"
 
+#: The DP economic plan was removed; the section only reports this fixed reason.
+ECONOMIC_UNAVAILABLE_DP_REMOVED: Final = "dp_removed"
+
 ECONOMIC_UNAVAILABLE_REASONS: Final = (
     ECONOMIC_UNAVAILABLE_LIMITS,
     ECONOMIC_UNAVAILABLE_NO_SOC,
@@ -2464,6 +2470,7 @@ ECONOMIC_UNAVAILABLE_REASONS: Final = (
     ECONOMIC_UNAVAILABLE_NO_RESERVE,
     ECONOMIC_UNAVAILABLE_HORIZON_EMPTY,
     ECONOMIC_UNAVAILABLE_TERMINAL_UNREACHABLE,
+    ECONOMIC_UNAVAILABLE_DP_REMOVED,
 )
 
 #: Why the action the optimiser wants cannot be carried out.

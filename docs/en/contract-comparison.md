@@ -52,7 +52,7 @@ Top level fields:
 | `basis` | Present when quarters were found: `days` (number of days used) and `flows` (a description of the input) |
 | `contracts` | One entry per contract |
 | `truncated` | `true` when more contracts were given than the report holds |
-| `unavailable_reason` | Only when `contracts` is empty: `no_supplier_selected` (no supplier or contract chosen), `terms_invalid` (your stored terms cannot be read), `own_profile_unavailable` (no profile of your contract applies on the reference date), `invalid_inputs` (the stored flows could not be read) or `no_flow_data` |
+| `unavailable_reason` | Only when `contracts` is empty: `no_supplier_selected` (no supplier or contract chosen), `terms_invalid` (your stored terms cannot be read), `own_profile_unavailable` (no profile of your contract applies on the reference date), `supplier_profile_unconfirmed` (the applicable profile version is not confirmed and a component is unknown or decision-relevant; `unknown_kinds` lists them), `invalid_inputs` (the stored flows could not be read) or `no_flow_data` |
 
 Fields per contract:
 

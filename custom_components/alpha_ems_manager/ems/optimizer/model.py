@@ -126,10 +126,10 @@ class Problem:
     # never becomes an LP floor (``_applied_floors`` ignores it). None falls
     # back to ``emergency_floor_frac``.
     recovery_floor_frac: tuple[float, ...] | None = None
-    # Measured start SoC before it was clamped into the battery window (the LP
-    # needs ``soc0_kwh`` inside it). Only ``recovery_shortfall_kwh`` reads it, so
-    # a pack below the minimum still has a shortfall. None uses ``soc0_kwh``.
-    measured_soc0_kwh: float | None = None
+    # Measured start SoC before the clamp into [min, max] that ``soc0_kwh``
+    # carries; used only to size ``recovery_shortfall_kwh``. None (or a
+    # non-finite value) falls back to ``soc0_kwh``. Never read by the LP.
+    recovery_soc0_kwh: float | None = None
     # One flag per step: True charges from PV only in that step (grid_charge
     # fixed at 0, so charge_ac <= pv_used). None means no step is restricted.
     pv_only_charge: Sequence[bool] | None = None
@@ -270,11 +270,10 @@ def recovery_shortfall_kwh(problem: Problem) -> float:
     b = problem.battery
     cap = b.capacity_kwh
     want = min(max(float(frac[0]), 0.0) * cap, cap * b.max_soc_frac)
-    measured = problem.measured_soc0_kwh
-    soc = float(
-        problem.soc0_kwh if measured is None else min(measured, problem.soc0_kwh)
-    )
-    return max(0.0, want - soc)
+    soc = problem.recovery_soc0_kwh
+    if soc is None or not math.isfinite(soc):
+        soc = problem.soc0_kwh
+    return max(0.0, want - float(soc))
 
 
 def _applied_floors(
@@ -590,13 +589,14 @@ def build_and_solve(
             [1.0] * len(gcols),
         )
 
-    if recovery and problem.measured_soc0_kwh is not None:
+    measured = problem.recovery_soc0_kwh
+    if recovery and measured is not None and math.isfinite(measured):
         # The pack is physically below the minimum SoC (``soc0_kwh`` was clamped
         # up to it): the LP would see no need to charge. Require the gap to be
         # charged from the first step on, within the recovery cap and the power
         # the step can take. Never a SoC floor; no effect at or above the minimum.
         gap = min(
-            max(0.0, soc_lo - float(problem.measured_soc0_kwh)),
+            max(0.0, soc_lo - float(measured)),
             float(problem.recovery_grid_charge_kwh),
         )
         ccols0 = [int(c) for c in idx["charge_ac"][:, 0]]

@@ -79,3 +79,20 @@ def test_lp_result_is_identical_without_block():
     a, b = solve_plan(base), solve_plan(other)
     assert a.steps == b.steps
     assert a.objective_eur == b.objective_eur
+
+
+def test_recovery_soc0_sizes_the_budget_but_not_the_lp():
+    base = _shortfall_problem(recovery_floor_frac=(0.2,) * N)
+    base = dataclasses.replace(base, soc0_kwh=2.0)  # clamped LP start
+    assert m.recovery_shortfall_kwh(base) == 0.0
+    measured = dataclasses.replace(base, recovery_soc0_kwh=1.0)
+    assert m.recovery_shortfall_kwh(measured) == pytest.approx(1.0)
+    nan = dataclasses.replace(base, recovery_soc0_kwh=float("nan"))
+    assert m.recovery_shortfall_kwh(nan) == 0.0
+    unblocked = dataclasses.replace(
+        base, block_arbitrage=False, allow_grid_charging=True
+    )
+    other = dataclasses.replace(unblocked, recovery_soc0_kwh=1.0)
+    a, b = solve_plan(unblocked), solve_plan(other)
+    assert a.steps == b.steps
+    assert a.objective_eur == b.objective_eur

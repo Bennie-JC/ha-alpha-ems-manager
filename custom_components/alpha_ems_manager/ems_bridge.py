@@ -647,7 +647,7 @@ def _make_problem(
         battery=battery,
         inverter=InverterSpec(max_ac_kw=ac, curtail_supported=_curtail_allowed(snap)),
         soc0_kwh=soc,
-        measured_soc0_kwh=snap.soc_kwh if _fin(snap.soc_kwh) else None,
+        recovery_soc0_kwh=snap.soc_kwh,
         hurdle_eur_kwh=hurdle,
         allow_grid_charging=snap.allow_grid_charging,
         block_arbitrage=not snap.tariffs_confirmed,

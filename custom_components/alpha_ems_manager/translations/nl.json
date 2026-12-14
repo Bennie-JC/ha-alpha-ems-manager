@@ -145,6 +145,7 @@
           "daily_house_load_entity": "Dagelijks huisverbruik (validatie, optioneel)",
           "grid_power_entity": "Netvermogen",
           "grid_power_sign": "Tekenconventie netvermogen",
+          "grid_import_energy_entity": "Cumulatieve afnamemeter (optioneel)",
           "grid_export_energy_entity": "Cumulatieve teruglevermeter (optioneel)",
           "frank_entry_id": "Frank Quarter Prices-instantie"
         },
@@ -153,6 +154,7 @@
           "daily_house_load_entity": "Optioneel cumulatief dagtotaal in kWh, alleen als controle aan het eind van de dag.",
           "grid_power_entity": "Momentane netuitwisseling in W of kW.",
           "grid_power_sign": "De meeste Nederlandse meters rapporteren tijdens afname een positieve waarde.",
+          "grid_import_energy_entity": "Een totaalteller voor afgenomen energie van de meter zelf, in kWh. Optioneel en alleen-lezen; wordt alleen gebruikt voor de jaarlijkse saldering. Heeft geen invloed op planning, handel of aansturing.",
           "grid_export_energy_entity": "Een totaalteller voor teruggeleverde energie van de meter zelf, in kWh. Optioneel, en wordt alleen gebruikt om de gerapporteerde teruglevering te toetsen aan wat er fysiek over de meter ging. Heeft geen invloed op planning, handel of aansturing.",
           "frank_entry_id": "Optioneel. Frank Quarter Prices is alleen een terugvalbron voor prijzen; laat dit leeg om alleen de ingebouwde prijsmotor te gebruiken."
         }
@@ -261,32 +263,38 @@
       },
       "supplier_terms": {
         "title": "Bevestig je leveranciersvoorwaarden",
-        "description": "Profiel {supplier} (bron: {source}). Controleer elk onderdeel hieronder met je eigen contract. Onderdelen met UNCONFIRMED worden nooit stilzwijgend toegepast: bevestig het profiel zoals getoond, of vul je eigen waarde in.\n\n{components}\n\nNog open: {open}. Bevestig elk onderdeel hieronder of vul een bedrag in; tot dan telt het als 0 in de prijs.",
+        "description": "Profiel {supplier} (bron: {source}). Controleer elk onderdeel hieronder met je eigen contract. Elke regel toont het bedrag, de eenheid en of btw is inbegrepen. Onderdelen met \"graag bevestigen\" worden nooit stilzwijgend toegepast: bevestig het profiel zoals getoond, of vul je eigen waarde in.\n\n{components_summary}\n\nNog open: {open}. Bevestig elk onderdeel hieronder of vul een bedrag in; tot dan telt het als 0 in de prijs.",
         "data": {
           "confirm_profile": "Ik heb deze onderdelen gecontroleerd en bevestig ze",
           "confirmed_conditions": "Bonusvoorwaarden die voor mij gelden",
-          "confirm_purchase_markup": "Bevestig inkoopopslag",
-          "confirm_feed_in_markup": "Bevestig terugleveropslag",
-          "confirm_feed_in_fee_per_kwh": "Bevestig terugleverkosten per kWh",
-          "confirm_feed_in_fee_fixed_month": "Bevestig vaste terugleverkosten per maand",
-          "confirm_feed_in_bonus": "Bevestig terugleverbonus",
-          "confirm_fixed_monthly": "Bevestig vast maandbedrag",
-          "override_purchase_markup": "Jouw eigen waarde voor inkoopopslag (optioneel)",
-          "override_feed_in_markup": "Jouw eigen waarde voor terugleveropslag (optioneel)",
-          "override_feed_in_fee_per_kwh": "Jouw eigen waarde voor terugleverkosten per kWh (optioneel)",
-          "override_feed_in_fee_fixed_month": "Jouw eigen waarde voor vaste terugleverkosten per maand (optioneel)",
-          "override_feed_in_bonus": "Jouw eigen waarde voor terugleverbonus (optioneel)",
-          "override_fixed_monthly": "Jouw eigen waarde voor vast maandbedrag (optioneel)"
+          "confirm_purchase_markup": "Bevestig inkoopopslag (EUR/kWh - btw-basis zoals hierboven vermeld)",
+          "confirm_feed_in_markup": "Bevestig terugleveropslag (EUR/kWh - btw-basis zoals hierboven vermeld)",
+          "confirm_feed_in_fee_per_kwh": "Bevestig terugleverkosten per kWh (EUR/kWh - btw-basis zoals hierboven vermeld)",
+          "confirm_feed_in_fee_fixed_month": "Bevestig vaste terugleverkosten per maand (EUR/maand - btw-basis zoals hierboven vermeld)",
+          "confirm_feed_in_bonus": "Bevestig terugleverbonus (% of EUR/kWh - btw-basis zoals hierboven vermeld)",
+          "confirm_fixed_monthly": "Bevestig vast maandbedrag (EUR/maand - btw-basis zoals hierboven vermeld)",
+          "override_purchase_markup": "Jouw eigen inkoopopslag (EUR/kWh - btw-basis zoals hierboven vermeld, optioneel)",
+          "override_feed_in_markup": "Jouw eigen terugleveropslag (EUR/kWh - btw-basis zoals hierboven vermeld, optioneel)",
+          "override_feed_in_fee_per_kwh": "Jouw eigen terugleverkosten per kWh (EUR/kWh - btw-basis zoals hierboven vermeld, optioneel)",
+          "override_feed_in_fee_fixed_month": "Jouw eigen vaste terugleverkosten per maand (EUR/maand - btw-basis zoals hierboven vermeld, optioneel)",
+          "override_feed_in_bonus": "Jouw eigen terugleverbonus (% of EUR/kWh - btw-basis zoals hierboven vermeld, optioneel)",
+          "override_fixed_monthly": "Jouw eigen vast maandbedrag (EUR/maand - btw-basis zoals hierboven vermeld, optioneel)"
         },
         "data_description": {
           "confirm_profile": "Laat uit om het profiel onbevestigd te laten.",
           "confirmed_conditions": "Alleen bevestigde bonusvoorwaarden tellen mee.",
-          "confirm_purchase_markup": "Bevestig de waarde uit de catalogus zoals die is, of vul hieronder een bedrag in.",
-          "confirm_feed_in_markup": "Bevestig de waarde uit de catalogus zoals die is, of vul hieronder een bedrag in.",
-          "confirm_feed_in_fee_per_kwh": "Bevestig de waarde uit de catalogus zoals die is, of vul hieronder een bedrag in.",
-          "confirm_feed_in_fee_fixed_month": "Bevestig de waarde uit de catalogus zoals die is, of vul hieronder een bedrag in.",
-          "confirm_feed_in_bonus": "Bevestig de waarde uit de catalogus zoals die is, of vul hieronder een bedrag in.",
-          "confirm_fixed_monthly": "Bevestig de waarde uit de catalogus zoals die is, of vul hieronder een bedrag in."
+          "confirm_purchase_markup": "De opslag die de leverancier bovenop de marktprijs rekent voor elke kWh die je inkoopt. Bevestig de waarde uit de catalogus zoals die is, of vul hieronder je eigen bedrag in.",
+          "confirm_feed_in_markup": "Het bedrag dat de leverancier je bovenop de marktprijs betaalt voor elke kWh die je teruglevert. Bevestig de waarde uit de catalogus zoals die is, of vul hieronder je eigen bedrag in.",
+          "confirm_feed_in_fee_per_kwh": "Een kostenpost: het bedrag dat jij betaalt voor elke kWh die je teruglevert. Het wordt van je terugleververgoeding afgetrokken. Bevestig de waarde uit de catalogus zoals die is, of vul hieronder je eigen bedrag in.",
+          "confirm_feed_in_fee_fixed_month": "Een kostenpost: een vast bedrag per maand voor terugleveren, ongeacht het volume. Bevestig de waarde uit de catalogus zoals die is, of vul hieronder je eigen bedrag in.",
+          "confirm_feed_in_bonus": "Extra vergoeding voor teruglevering die alleen meetelt als de bonusvoorwaarden voor jou gelden. Bevestig de waarde uit de catalogus zoals die is, of vul hieronder je eigen bedrag in.",
+          "confirm_fixed_monthly": "Een kostenpost: het vaste bedrag dat je elke maand aan de leverancier betaalt, ongeacht verbruik. Bevestig de waarde uit de catalogus zoals die is, of vul hieronder je eigen bedrag in.",
+          "override_purchase_markup": "De opslag die de leverancier bovenop de marktprijs rekent voor elke kWh die je inkoopt. Laat leeg om de waarde uit de catalogus te houden.",
+          "override_feed_in_markup": "Het bedrag dat de leverancier je bovenop de marktprijs betaalt voor elke kWh die je teruglevert. Laat leeg om de waarde uit de catalogus te houden.",
+          "override_feed_in_fee_per_kwh": "Een kostenpost: het bedrag dat jij betaalt voor elke kWh die je teruglevert. Het wordt van je terugleververgoeding afgetrokken. Laat leeg om de waarde uit de catalogus te houden.",
+          "override_feed_in_fee_fixed_month": "Een kostenpost: een vast bedrag per maand voor terugleveren, ongeacht het volume. Laat leeg om de waarde uit de catalogus te houden.",
+          "override_feed_in_bonus": "Extra vergoeding voor teruglevering die alleen meetelt als de bonusvoorwaarden voor jou gelden. Laat leeg om de waarde uit de catalogus te houden.",
+          "override_fixed_monthly": "Een kostenpost: het vaste bedrag dat je elke maand aan de leverancier betaalt, ongeacht verbruik. Laat leeg om de waarde uit de catalogus te houden."
         }
       },
       "ev": {
@@ -1371,6 +1379,10 @@
     "tariffs_unconfirmed": {
       "description": "Alpha EMS kan deze tariefonderdelen niet bevestigen: {missing}. Tot ze bevestigd zijn blijft de batterij in eigen verbruik en wordt er niet van het net geladen of teruggeleverd, noch gepland noch uitgevoerd. Dit geldt ook kort na een herstart, tot de eerste planningsronde. Open Alpha EMS Manager, kies Configureren, ga naar de economiepagina en vul de onderdelen aan. Staat bij een onderdeel leveranciersvoorwaarden, dan heeft de leverancier die voor die periode nog niet gepubliceerd: de handel blijft voor die kwartieren geblokkeerd tot ze gepubliceerd en bevestigd zijn, terwijl het eigen verbruik doorgaat. Deze melding verdwijnt zodra de tarieven bevestigd zijn.",
       "title": "Tarieven zijn niet bevestigd: geen netshandel"
+    },
+    "tariffs_unconfirmed_notice": {
+      "description": "Alpha EMS kan deze leveranciersvoorwaarden niet bevestigen: {missing}. Ze hebben geen invloed op de handel, dus de planning loopt door, maar ze zitten niet in getoonde kosten en tellen niet als 0 mee. Open Alpha EMS Manager, kies Configureren, ga naar de economiepagina en bevestig ze. Deze melding verdwijnt zodra ze bevestigd zijn.",
+      "title": "Sommige leveranciersvoorwaarden zijn niet bevestigd"
     }
   },
   "services": {

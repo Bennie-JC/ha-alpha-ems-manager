@@ -24,6 +24,9 @@ class TariffAssessment:
 
     confirmed: bool
     reasons: tuple[str, ...] = ()
+    #: Non-blocking notices (unconfirmed fixed monthly amounts and bonuses).
+    #: They never make the assessment unconfirmed and are never a 0 amount.
+    notices: tuple[str, ...] = ()
 
 
 def _statutory_status(
@@ -84,7 +87,12 @@ def assess_tariffs(
     reasons = _statutory_status(resolution, rule_set, window_dates, options)
     profile = resolution.profile if resolution else None
     reasons.update(
-        f"unconfirmed_supplier_profile:{k}" for k in unconfirmed_kinds(profile)
+        f"unconfirmed_supplier_profile:{k}"
+        for k in unconfirmed_kinds(profile, decision_relevant=True)
+    )
+    notices = tuple(
+        f"unconfirmed_supplier_profile:{k}"
+        for k in unconfirmed_kinds(profile, decision_relevant=False)
     )
     if supplier_configured and profile is None:
         reasons.add("unconfirmed_supplier_profile")
@@ -102,4 +110,4 @@ def assess_tariffs(
         ]
         if pairs and all(i == e for i, e in pairs):
             reasons.add("import_equals_export")
-    return TariffAssessment(not reasons, tuple(sorted(reasons)))
+    return TariffAssessment(not reasons, tuple(sorted(reasons)), notices)
