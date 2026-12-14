@@ -111,3 +111,90 @@ def assess_tariffs(
         if pairs and all(i == e for i, e in pairs):
             reasons.add("import_equals_export")
     return TariffAssessment(not reasons, tuple(sorted(reasons)), notices)
+
+
+@dataclass(frozen=True)
+class StepAssessment:
+    """Per-quarter tariff verdict: which steps are blocked and why.
+
+    ``blocked`` and ``step_reasons`` have one entry per price step.
+    ``global_reasons`` hold the window-wide codes (``missing_vat``,
+    ``no_tariff_options``, ``import_equals_export``); they are not step-bound.
+    """
+
+    blocked: tuple[bool, ...]
+    step_reasons: tuple[tuple[str, ...], ...]
+    global_reasons: tuple[str, ...] = ()
+
+    @property
+    def confirmed(self) -> bool:
+        """True only when no step is blocked and no global reason exists."""
+        return not self.global_reasons and not any(self.blocked)
+
+    @property
+    def reasons(self) -> tuple[str, ...]:
+        """All reason codes, sorted and without duplicates."""
+        merged = set(self.global_reasons)
+        for step in self.step_reasons:
+            merged.update(step)
+        return tuple(sorted(merged))
+
+
+def assess_tariffs_by_step(
+    options: TariffOptions | None,
+    resolutions: Sequence[Resolution],
+    starts: Sequence[datetime],
+    tz: tzinfo,
+    rule_set: RuleSet = DUTCH_RULES,
+    import_prices: Sequence[float] | None = None,
+    export_prices: Sequence[float] | None = None,
+    supplier_configured: bool = False,
+) -> StepAssessment:
+    """Assess every price step on its own (``resolutions`` aligned with ``starts``).
+
+    A step is blocked by ``no_profile_for_date`` (supplier configured but no
+    profile valid on its local date), ``unconfirmed_supplier_profile:<kind>``
+    or ``missing_energy_tax``. Window-wide reasons stay global.
+    """
+    if len(resolutions) != len(starts):
+        raise ValueError("resolutions and starts must have the same length")
+    days = [t.astimezone(tz).date() for t in starts]
+    step_reasons: list[tuple[str, ...]] = []
+    for resolution, day in zip(resolutions, days, strict=True):
+        reasons: set[str] = set()
+        profile = resolution.profile if resolution else None
+        if profile is None:
+            if supplier_configured:
+                reasons.add("no_profile_for_date")
+        else:
+            reasons.update(
+                f"unconfirmed_supplier_profile:{k}"
+                for k in unconfirmed_kinds(profile, decision_relevant=True)
+            )
+        reasons.update(
+            _statutory_status(resolution, rule_set, [day], options) - {"missing_vat"}
+        )
+        step_reasons.append(tuple(sorted(reasons)))
+    global_reasons: set[str] = set()
+    vat = rule_set.vat
+    if vat.status != CONFIRMED or vat.value is None:
+        global_reasons.add("missing_vat")
+    if options is None:
+        global_reasons.add("no_tariff_options")
+    if (
+        import_prices
+        and export_prices
+        and len(import_prices) == len(export_prices) == len(starts)
+    ):
+        pairs = [
+            (i, e)
+            for i, e, d in zip(import_prices, export_prices, days, strict=True)
+            if not netting_active_at(d, rule_set)
+        ]
+        if pairs and all(i == e for i, e in pairs):
+            global_reasons.add("import_equals_export")
+    return StepAssessment(
+        tuple(bool(r) for r in step_reasons),
+        tuple(step_reasons),
+        tuple(sorted(global_reasons)),
+    )

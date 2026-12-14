@@ -131,6 +131,33 @@ def load_cached(
     return result.registry, RegistryState(source="cached")
 
 
+def load_cached(
+    record: dict[str, Any], bundled: Registry, today: date
+) -> tuple[Registry, RegistryState] | str:
+    """Re-validate the stored candidate; the registry and its state, or a reason code.
+
+    Pure apart from hashing and parsing: call it in the executor. The stored
+    text is checked against the stored sha256, the schema and the plausibility
+    limits, and must carry a ``data_version`` higher than the bundled one. A
+    record without stored text (written before applying existed) counts as
+    absent.
+    """
+    raw_text = record.get("candidate_raw")
+    digest = record.get("candidate_sha256")
+    if not isinstance(raw_text, str) or not isinstance(digest, str):
+        return CACHE_ABSENT
+    try:
+        raw = raw_text.encode("utf-8")
+    except UnicodeError:
+        return CACHE_CORRUPT
+    result = validate_update(raw, digest, bundled, (), today)
+    if not result.accepted:
+        return _VALIDATION_TO_CACHE.get(result.reason or "", CACHE_REJECTED)
+    if record.get("candidate_version") != result.registry.data_version:
+        return CACHE_CORRUPT
+    return result.registry, RegistryState(source="cached")
+
+
 async def _get_bytes(
     session: aiohttp.ClientSession, url: str, max_bytes: int
 ) -> bytes | None:
