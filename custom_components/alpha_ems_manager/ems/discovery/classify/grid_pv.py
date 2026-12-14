@@ -13,7 +13,13 @@ from typing import Any
 
 from ..confidence import Confidence, Discovered, Source, combine, discovered
 from ..grouping import add_pseudo_devices, is_pseudo_id
-from ..profile import GridMeterInfo, HouseLoadInfo, PvForecastInfo, PvInfo
+from ..profile import (
+    GridMeterInfo,
+    HouseLoadInfo,
+    PvBalanceReady,
+    PvForecastInfo,
+    PvInfo,
+)
 from ..scoring import Candidate, Evidence, best_candidate
 from ..snapshot import DeviceSnap, EntitySnap, RegistrySnapshot
 from ..vocab import (
@@ -68,6 +74,7 @@ SOURCE_KIND = "classifier.grid_pv"
 _PV_STRING = re.compile(r"^(pv|mppt)\d+$")
 # Per-phase sensors: "l1", "phase 2", "fase 3".
 _PHASE_TOKEN = re.compile(r"^(l|ph|phase|fase)[123]$")
+_DEVICELESS = "deviceless"
 _DIRECTIONS = ("signed", "import", "export")
 
 
@@ -131,6 +138,9 @@ class _View:
             if e.device_id:
                 self.by_device.setdefault(e.device_id, []).append(e)
         self.pseudo_devices = add_pseudo_devices(self.by_device, self.entities)
+        self.pseudo_members = {
+            i for g in self.pseudo_devices.values() for i in g.entity_ids
+        }
 
     def device_tokens(self, device_id: str | None) -> frozenset[str]:
         d: DeviceSnap | None = self.devices.get(device_id or "")
@@ -348,32 +358,81 @@ def _grid(view: _View) -> tuple[GridMeterInfo | None, str | None]:
     return info, device_id
 
 
+def _is_string(toks: frozenset[str]) -> bool:
+    """A per-string sensor: ``pv1``/``mppt2``, or a PV word with a number."""
+    if any(_PV_STRING.match(t) for t in toks) or toks & {"mppt", "string"}:
+        return True
+    return bool(toks & _PV) and any(t.isdigit() for t in toks)
+
+
+def _pv_power(view: _View, device_id: str, ents: list[EntitySnap]):
+    """Power sensors of one device split into (totals, strings).
+
+    Forecast entities never count. On a device-less group a sensor needs its
+    own PV or inverter evidence; on a device the PV word is enough.
+    """
+    deviceless = device_id == _DEVICELESS or is_pseudo_id(device_id)
+    totals: list[EntitySnap] = []
+    strings: list[EntitySnap] = []
+    for e in ents:
+        if not _is_power(e) or view.is_forecast(e):
+            continue
+        toks = _entity_tokens(e)
+        if not _is_pv_token_set(toks):
+            if not (deviceless and toks & _INVERTER):
+                continue
+            if toks & (_GRID | _IMPORT | _EXPORT | _LOAD):
+                continue
+        (strings if _is_string(toks) else totals).append(e)
+    return totals, strings
+
+
 def _pv(view: _View, skip_devices: set[str]) -> tuple[PvInfo, ...]:
+    groups = dict(view.by_device)
+    pooled = [
+        e
+        for e in view.entities
+        if not e.device_id and e.entity_id not in view.pseudo_members
+    ]
+    if pooled:
+        groups[_DEVICELESS] = pooled
     out: list[PvInfo] = []
-    for device_id, ents in sorted(view.by_device.items()):
-        if device_id in skip_devices or is_pseudo_id(device_id):
-            continue  # weak grouping is not consumed yet
-        pv_ents = [
+    for device_id, ents in sorted(groups.items()):
+        if device_id in skip_devices:
+            continue
+        totals, strings = _pv_power(view, device_id, ents)
+        energy = [
             e
             for e in ents
-            if (_is_power(e) or _is_energy(e))
+            if _is_energy(e)
             and _is_pv_token_set(_entity_tokens(e))
             and not view.is_forecast(e)
         ]
-        power = [e for e in pv_ents if _is_power(e)]
-        if not pv_ents:
+        if not (totals or strings or energy):
             continue
         inverter = bool(view.device_tokens(device_id) & _INVERTER)
-        if power:
-            e = power[0]
-            conf = Confidence.LIKELY
-            ambiguous = len(power) > 1 and not inverter
-            if ambiguous:
-                conf = Confidence.UNCERTAIN
-            field = _found(e.entity_id, conf, _src(e), confirm=ambiguous)
-        else:
-            field = None
-        out.append(PvInfo(ref=device_id, power_entity=field))
+        total = totals[0] if totals else None
+        string_ids = tuple(e.entity_id for e in strings)
+        # Never both: the total wins; several strings alone are summed by the
+        # consumer, a single string stands in as the power sensor.
+        chosen = total or (strings[0] if len(strings) == 1 else None)
+        field = None
+        if chosen is not None:
+            ambiguous = len(totals) > 1 and not inverter
+            conf = Confidence.UNCERTAIN if ambiguous else Confidence.LIKELY
+            field = _found(chosen.entity_id, conf, _src(chosen), confirm=ambiguous)
+        marker = (
+            PvBalanceReady(total.entity_id, string_ids) if total and strings else None
+        )
+        out.append(
+            PvInfo(
+                ref=device_id,
+                power_entity=field,
+                total_ref=total.entity_id if total else None,
+                string_refs=string_ids,
+                balance_ready=marker,
+            )
+        )
     return tuple(out)
 
 

@@ -130,7 +130,7 @@ def _convert(found: Any) -> InstallationProfile:
         peak = _sum_found(found.pv, "peak_kwp")
         if peak is not None:
             items.append(_item("solar", "peak_kw", peak))
-        elif any(p.power_entity is not None for p in found.pv):
+        elif any(p.power_entity is not None or p.string_refs for p in found.pv):
             items.append(_present("solar"))
     if found.batteries:
         capacity = _sum_found(found.batteries, "capacity_kwh_net")
