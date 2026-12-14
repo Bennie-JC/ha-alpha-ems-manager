@@ -1171,11 +1171,17 @@
     "steering_status_blocker_battery_recovery_timed_out": {
       "message": "Het herstel na de terugval is verlopen, dus er wordt niets naar de batterij gestuurd."
     },
+    "steering_status_blocker_battery_recovery_timed_out_cause": {
+      "message": "Het herstel na de terugval is verlopen ({ok_solves} geslaagde berekeningen, {reloads} herladingen, laatste fout: {last_failure}), dus er wordt niets naar de batterij gestuurd."
+    },
     "steering_status_step_battery_recovery_timed_out": {
       "message": "Controleer de laadtoestand en de reserve van de batterij; de volgende planningsronde probeert het opnieuw."
     },
     "steering_status_blocker_ev_recovery_timed_out": {
       "message": "Het herstel na de terugval is verlopen, dus er wordt niets naar de EV-lader gestuurd."
+    },
+    "steering_status_blocker_ev_recovery_timed_out_cause": {
+      "message": "Het herstel na de terugval is verlopen ({ok_solves} geslaagde berekeningen, {reloads} herladingen, laatste fout: {last_failure}), dus er wordt niets naar de EV-lader gestuurd."
     },
     "steering_status_step_ev_recovery_timed_out": {
       "message": "Controleer de laadtoestand en de reserve van de batterij; de volgende planningsronde probeert het opnieuw."
@@ -1183,17 +1189,26 @@
     "steering_status_blocker_boiler_recovery_timed_out": {
       "message": "Het herstel na de terugval is verlopen, dus er wordt niets naar de boiler gestuurd."
     },
+    "steering_status_blocker_boiler_recovery_timed_out_cause": {
+      "message": "Het herstel na de terugval is verlopen ({ok_solves} geslaagde berekeningen, {reloads} herladingen, laatste fout: {last_failure}), dus er wordt niets naar de boiler gestuurd."
+    },
     "steering_status_step_boiler_recovery_timed_out": {
       "message": "Controleer de laadtoestand en de reserve van de batterij; de volgende planningsronde probeert het opnieuw."
     },
     "steering_status_blocker_airco_recovery_timed_out": {
       "message": "Het herstel na de terugval is verlopen, dus er wordt niets naar de airco gestuurd."
     },
+    "steering_status_blocker_airco_recovery_timed_out_cause": {
+      "message": "Het herstel na de terugval is verlopen ({ok_solves} geslaagde berekeningen, {reloads} herladingen, laatste fout: {last_failure}), dus er wordt niets naar de airco gestuurd."
+    },
     "steering_status_step_airco_recovery_timed_out": {
       "message": "Controleer de laadtoestand en de reserve van de batterij; de volgende planningsronde probeert het opnieuw."
     },
     "steering_status_blocker_pv_recovery_timed_out": {
       "message": "Het herstel na de terugval is verlopen, dus er wordt niets naar de PV-begrenzing gestuurd."
+    },
+    "steering_status_blocker_pv_recovery_timed_out_cause": {
+      "message": "Het herstel na de terugval is verlopen ({ok_solves} geslaagde berekeningen, {reloads} herladingen, laatste fout: {last_failure}), dus er wordt niets naar de PV-begrenzing gestuurd."
     },
     "steering_status_step_pv_recovery_timed_out": {
       "message": "Controleer de laadtoestand en de reserve van de batterij; de volgende planningsronde probeert het opnieuw."

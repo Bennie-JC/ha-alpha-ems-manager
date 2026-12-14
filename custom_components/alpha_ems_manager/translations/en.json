@@ -1171,11 +1171,17 @@
     "steering_status_blocker_battery_recovery_timed_out": {
       "message": "Recovery after the fallback timed out, so nothing is sent to the battery."
     },
+    "steering_status_blocker_battery_recovery_timed_out_cause": {
+      "message": "Recovery after the fallback timed out ({ok_solves} successful solves, {reloads} reloads, last failure: {last_failure}), so nothing is sent to the battery."
+    },
     "steering_status_step_battery_recovery_timed_out": {
       "message": "Check the battery state of charge and the reserve; the next planning round tries again."
     },
     "steering_status_blocker_ev_recovery_timed_out": {
       "message": "Recovery after the fallback timed out, so nothing is sent to the EV charger."
+    },
+    "steering_status_blocker_ev_recovery_timed_out_cause": {
+      "message": "Recovery after the fallback timed out ({ok_solves} successful solves, {reloads} reloads, last failure: {last_failure}), so nothing is sent to the EV charger."
     },
     "steering_status_step_ev_recovery_timed_out": {
       "message": "Check the battery state of charge and the reserve; the next planning round tries again."
@@ -1183,17 +1189,26 @@
     "steering_status_blocker_boiler_recovery_timed_out": {
       "message": "Recovery after the fallback timed out, so nothing is sent to the boiler."
     },
+    "steering_status_blocker_boiler_recovery_timed_out_cause": {
+      "message": "Recovery after the fallback timed out ({ok_solves} successful solves, {reloads} reloads, last failure: {last_failure}), so nothing is sent to the boiler."
+    },
     "steering_status_step_boiler_recovery_timed_out": {
       "message": "Check the battery state of charge and the reserve; the next planning round tries again."
     },
     "steering_status_blocker_airco_recovery_timed_out": {
       "message": "Recovery after the fallback timed out, so nothing is sent to the air conditioner."
     },
+    "steering_status_blocker_airco_recovery_timed_out_cause": {
+      "message": "Recovery after the fallback timed out ({ok_solves} successful solves, {reloads} reloads, last failure: {last_failure}), so nothing is sent to the air conditioner."
+    },
     "steering_status_step_airco_recovery_timed_out": {
       "message": "Check the battery state of charge and the reserve; the next planning round tries again."
     },
     "steering_status_blocker_pv_recovery_timed_out": {
       "message": "Recovery after the fallback timed out, so nothing is sent to PV curtailment."
+    },
+    "steering_status_blocker_pv_recovery_timed_out_cause": {
+      "message": "Recovery after the fallback timed out ({ok_solves} successful solves, {reloads} reloads, last failure: {last_failure}), so nothing is sent to PV curtailment."
     },
     "steering_status_step_pv_recovery_timed_out": {
       "message": "Check the battery state of charge and the reserve; the next planning round tries again."

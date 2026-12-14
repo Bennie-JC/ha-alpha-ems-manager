@@ -85,6 +85,9 @@ class SteeringFacts:
     lp_recovering: bool = False
     #: The recovery expired (fallback reason ``recovery_timeout``).
     lp_recovery_timed_out: bool = False
+    #: Cause of the expired recovery as text placeholders (``ok_solves``,
+    #: ``reloads``, ``last_failure``); empty when any of them is unknown.
+    recovery_cause: tuple[tuple[str, int | str], ...] = ()
     #: Trading is blocked because the tariffs are unconfirmed (own mode).
     blocked_unconfirmed_tariffs: bool = False
     battery_owner_automatic: bool = False
@@ -111,7 +114,7 @@ class Blocker:
     reason_key: str
     step_key: str
     #: Values for the ``{name}`` placeholders in the reason text.
-    params: tuple[tuple[str, int], ...] = ()
+    params: tuple[tuple[str, int | str], ...] = ()
 
 
 def _b(component: str, name: str, step: str | None = None) -> Blocker:
@@ -124,6 +127,19 @@ def _b(component: str, name: str, step: str | None = None) -> Blocker:
     )
 
 
+def timed_out_blocker(
+    component: str, cause: tuple[tuple[str, int | str], ...] = ()
+) -> Blocker:
+    """Return the expired-recovery blocker; it names the cause when it is known.
+
+    Without a complete cause the generic text is kept, so it is never blank.
+    """
+    blocker = _b(component, BLOCKER_RECOVERY_TIMED_OUT)
+    if not cause:
+        return blocker
+    return replace(blocker, reason_key=f"{blocker.reason_key}_cause", params=cause)
+
+
 def _not_available(component: str, name: str) -> Blocker:
     return _b(component, name, STEP_NOT_AVAILABLE)
 
@@ -134,7 +150,7 @@ def _battery(f: SteeringFacts) -> list[Blocker]:
         # The block, not the missing plan view, is the cause.
         out.append(_b(COMPONENT_BATTERY, BLOCKER_TARIFFS_UNCONFIRMED))
     elif f.lp_recovery_timed_out:
-        out.append(_b(COMPONENT_BATTERY, BLOCKER_RECOVERY_TIMED_OUT))
+        out.append(timed_out_blocker(COMPONENT_BATTERY, f.recovery_cause))
     elif f.lp_recovering:
         out.append(_b(COMPONENT_BATTERY, BLOCKER_RECOVERING))
     elif not f.lp_plan_exists:
@@ -157,7 +173,7 @@ def _battery(f: SteeringFacts) -> list[Blocker]:
 def _ev(f: SteeringFacts) -> list[Blocker]:
     out: list[Blocker] = []
     if f.lp_recovery_timed_out:
-        out.append(_b(COMPONENT_EV, BLOCKER_RECOVERY_TIMED_OUT))
+        out.append(timed_out_blocker(COMPONENT_EV, f.recovery_cause))
     elif f.lp_recovering:
         out.append(_b(COMPONENT_EV, BLOCKER_RECOVERING))
     elif not f.lp_plan_exists:
@@ -174,7 +190,7 @@ def _ev(f: SteeringFacts) -> list[Blocker]:
 def _simple(component: str, enabled: bool, f: SteeringFacts) -> list[Blocker]:
     out: list[Blocker] = []
     if f.lp_recovery_timed_out:
-        out.append(_b(component, BLOCKER_RECOVERY_TIMED_OUT))
+        out.append(timed_out_blocker(component, f.recovery_cause))
     elif f.lp_recovering:
         out.append(_b(component, BLOCKER_RECOVERING))
     elif not f.lp_plan_exists:

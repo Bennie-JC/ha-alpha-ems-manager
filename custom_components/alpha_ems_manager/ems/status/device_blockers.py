@@ -41,6 +41,7 @@ from .steering_blockers import (
     COMPONENT_PV,
     Blocker,
     _b,
+    timed_out_blocker,
 )
 
 #: Shown in ``blocker_code`` when nothing blocks the device.
@@ -104,6 +105,8 @@ class DeviceFacts:
     lp_plan_exists: bool = False
     lp_recovering: bool = False
     lp_recovery_timed_out: bool = False
+    #: See ``SteeringFacts.recovery_cause``.
+    recovery_cause: tuple[tuple[str, int | str], ...] = ()
     tariffs_confirmed: bool = True
     #: ``verify_failed``, ``conflict``, ``cooldown``, ``foreign_dispatch`` or a
     #: capability code, taken from the last write outcome; None when it was fine.
@@ -138,6 +141,8 @@ def device_blocker(f: DeviceFacts) -> Blocker | None:
         if f.last_code == BLOCKER_VERIFY_FAILED:
             name = BLOCKER_VERIFY_FAILED
         elif f.lp_recovery_timed_out:
+            if BLOCKER_RECOVERY_TIMED_OUT in DEVICE_CODES.get(f.component, ()):
+                return timed_out_blocker(f.component, f.recovery_cause)
             name = BLOCKER_RECOVERY_TIMED_OUT
         elif f.lp_recovering:
             name = BLOCKER_RECOVERING

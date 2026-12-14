@@ -133,6 +133,31 @@ def _flag(options: dict[str, Any], key: str, default: bool) -> bool:
     return options.get(key, default) is True
 
 
+def _cause_params(live: Any) -> tuple[tuple[str, int | str], ...]:
+    """Return the cause placeholders of the open recovery, or ``()`` if unknown.
+
+    All three fields must be present: a half-known cause shows the generic text.
+    """
+    cause = getattr(live, "recovery_cause", None)
+    solves = getattr(cause, "ok_solves", None)
+    reloads = getattr(cause, "reloads", None)
+    failure = getattr(cause, "last_failure", None)
+    if (
+        not isinstance(solves, int)
+        or isinstance(solves, bool)
+        or not isinstance(reloads, int)
+        or isinstance(reloads, bool)
+        or not isinstance(failure, str)
+        or not failure.strip()
+    ):
+        return ()
+    return (
+        ("ok_solves", solves),
+        ("reloads", reloads),
+        ("last_failure", failure.strip()),
+    )
+
+
 def build_facts(coordinator: Any) -> SteeringFacts:
     """Build the facts from the coordinator and options; never raises."""
     try:
@@ -158,6 +183,9 @@ def build_facts(coordinator: Any) -> SteeringFacts:
             lp_plan_exists=plan is not None,
             lp_recovering=own_reason in _RECOVERING_REASONS,
             lp_recovery_timed_out=own_reason == _RECOVERY_TIMEOUT_REASON,
+            recovery_cause=(
+                _cause_params(live) if own_reason == _RECOVERY_TIMEOUT_REASON else ()
+            ),
             blocked_unconfirmed_tariffs=getattr(
                 getattr(coordinator, "ems_live", None), "blocked_reason", None
             )
@@ -276,6 +304,7 @@ def _device_entries(
             lp_plan_exists=facts.lp_plan_exists,
             lp_recovering=facts.lp_recovering,
             lp_recovery_timed_out=facts.lp_recovery_timed_out,
+            recovery_cause=facts.recovery_cause,
             tariffs_confirmed=tariffs_ok if component == COMPONENT_BATTERY else True,
             last_code=_last_code(result),
             written=written_at is not None,
@@ -386,7 +415,10 @@ def device_report(
                 "blocker_text": (
                     ""
                     if blocker is None
-                    else texts.get(text_key(blocker.reason_key), blocker.reason_key)
+                    else _fill(
+                        texts.get(text_key(blocker.reason_key), blocker.reason_key),
+                        blocker,
+                    )
                 ),
                 "next_step": (
                     ""
