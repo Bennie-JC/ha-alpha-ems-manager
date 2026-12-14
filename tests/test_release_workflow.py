@@ -133,8 +133,30 @@ def test_no_zip_asset_and_recovery_are_documented():
 def test_only_setup_python_and_standard_library():
     wf, _ = _real()
     uses = [s["uses"] for s in _job(wf)["steps"] if "uses" in s]
-    assert uses == ["actions/checkout@v5", "actions/setup-python@v6"]
-    assert "pip " not in RELEASE.read_text()
+    assert uses == [
+        "actions/checkout@v5",
+        "actions/setup-python@v6",
+        "actions/upload-artifact@v4",
+    ]
+    pips = re.findall(r"pip [^\n]*", RELEASE.read_text())
+    assert pips == ["pip install -r requirements-test.txt"]
+
+
+def test_dashboard_is_exported_as_artifact_and_release_assets():
+    wf, _ = _real()
+    names = _names(wf)
+    assert names.index("Dashboard export") < names.index(TAG)
+    export = _step(wf, "Dashboard export")["run"]
+    assert "scripts/export_dashboard.py --check --json dist/alpha-ems.json" in export
+    assert "docs/dashboards/alpha-ems.yaml dist/alpha-ems.yaml" in export
+    upload = _step(wf, "Dashboard artifact")
+    assert upload["uses"] == "actions/upload-artifact@v4"
+    paths = upload["with"]["path"].split()
+    assert paths == ["dist/alpha-ems.yaml", "dist/alpha-ems.json"]
+    assert names.index(RELEASE_STEP) < names.index("Release assets")
+    assets = _step(wf, "Release assets")["run"]
+    for needle in ("uploads.github.com", "releases/tags/", "alpha-ems.*", "!= 201"):
+        assert needle in assets
 
 
 def _mutated(fn) -> tuple[dict, str]:
