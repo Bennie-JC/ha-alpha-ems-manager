@@ -73,6 +73,7 @@ from .const import (
     PurchaseClass,
 )
 from .easee_write import EvWriteState, async_write_ev_limit
+from .ems.emergency_reserve.recovery_status import recovery_status
 from .ems.emergency_reserve.runtime import (
     EmergencyReserveRuntime,
     physical_floor_percent,
@@ -165,7 +166,11 @@ from .ems.planner.fallback import (
 from .ems.planner.loop import PlannerLoop, PlannerOutcome
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
 from .ems.tariffs.all_in import AllInPriceService
-from .ems.tariffs.assessment import TariffAssessment, assess_tariffs
+from .ems.tariffs.assessment import (
+    TariffAssessment,
+    assess_tariffs,
+    assess_tariffs_by_step,
+)
 from .ems.tariffs.from_options import (
     TariffOptions,
     config_rule_statuses,
@@ -217,9 +222,11 @@ def _warn_tariff_fields(cfg: Any, now: datetime, tz: tzinfo) -> None:
     today = now.astimezone(tz).date()
     if _tariff_fields_warned_on == today:
         return
+    from .ems_runtime.registry_notice import effective_rules
+
     open_fields = [
         f"{f.name} ({f.status})"
-        for f in config_rule_statuses(cfg, today)
+        for f in config_rule_statuses(cfg, today, effective_rules())
         if f.status in ("missing", "announced")
     ]
     if not open_fields:
@@ -755,7 +762,11 @@ def _extend_prices(
         starts = [first + _STEP * i for i in range(n, horizon_steps)]
         offset = (first - series.start) // _STEP
         market = [series.p50[offset + i] for i in range(n, horizon_steps)]
-        return AllInPriceService.prices(market, starts, opts, view.tz)
+        from .ems_runtime.registry_notice import effective_rules
+
+        return AllInPriceService.prices(
+            market, starts, opts, view.tz, effective_rules()
+        )
     except Exception as err:
         _LOGGER.warning(
             "EMS price extension failed, keeping supplier prices (%s: %s)",
@@ -783,7 +794,11 @@ def _tariff_prices(
     if opts is None:
         return imports, exports
     market = [by_start[at].market_price_eur_kwh for at in starts]
-    return priced_intervals(market, starts, opts, view.tz, imports, exports)
+    from .ems_runtime.registry_notice import effective_rules
+
+    return priced_intervals(
+        market, starts, opts, view.tz, imports, exports, effective_rules()
+    )
 
 
 def _netting_context(
@@ -1320,27 +1335,45 @@ def snapshot_from_refresh(
     )
     imports, exports = imports + add_imp, exports + add_exp
 
-    from .ems_runtime.registry_notice import resolve_supplier
+    from .ems_runtime.registry_notice import (
+        effective_rules,
+        resolve_supplier,
+        resolve_timeline,
+    )
 
     plan_starts = [first + _STEP * i for i in range(len(imports))]
+    supplier_configured = bool(
+        getattr(cfg, "supplier_id", "") and getattr(cfg, "contract_id", "")
+    )
     assessment = assess_tariffs(
         _tariff_options(cfg, view.tz, plan_starts),
         resolve_supplier(cfg),
         local_date=now.astimezone(view.tz).date(),
+        rule_set=effective_rules(),
         import_prices=imports,
         export_prices=exports,
         starts=plan_starts,
         tz=view.tz,
-        supplier_configured=bool(
-            getattr(cfg, "supplier_id", "") and getattr(cfg, "contract_id", "")
-        ),
+        supplier_configured=supplier_configured,
+    )
+    by_step = assess_tariffs_by_step(
+        _tariff_options(cfg),
+        resolve_timeline(cfg, view.tz).resolutions(plan_starts),
+        plan_starts,
+        view.tz,
+        rule_set=effective_rules(),
+        import_prices=imports,
+        export_prices=exports,
+        supplier_configured=supplier_configured,
     )
     learned = getattr(coordinator, "learned_battery", None)
     learned_confidence = getattr(learned, "confidence", None)
     return BridgeSnapshot(
         now=now,
-        tariffs_confirmed=assessment.confirmed,
-        tariff_reasons=assessment.reasons,
+        tariffs_confirmed=assessment.confirmed and by_step.confirmed,
+        tariff_reasons=tuple(sorted({*assessment.reasons, *by_step.reasons})),
+        tariff_blocked_steps=by_step.blocked,
+        tariff_global_block=not assessment.confirmed,
         soc_kwh=soc,
         battery_capacity_kwh=cfg.battery_capacity_kwh,
         battery_min_soc_percent=physical_floor_percent(
@@ -1947,6 +1980,7 @@ _FALLBACK_REASON_MAP = {
     "no_solver": "no_solver",
     "selector_error": "selector_error",
     "runner_error": "runner_error",
+    "lp_simultaneous_battery": "solver_failed",
 }
 
 
@@ -2119,6 +2153,16 @@ def lp_suspended_now(coordinator: Any) -> bool:
         return False
 
 
+def _registry_entry_id(coordinator: Any) -> str | None:
+    """Entry id whose registry cache the prime may read; ``None`` without an entry.
+
+    A real coordinator always has its config entry. Without one (a bare test
+    double) the prime still loads the override or bundled registry, it only skips
+    the per-entry cache, exactly as before cached updates existed.
+    """
+    return getattr(getattr(coordinator, "entry", None), "entry_id", None)
+
+
 @dataclass
 class ShadowRunner:
     """Holds the planner loop, the last outcome and the solve timings."""
@@ -2165,6 +2209,10 @@ class ShadowRunner:
     #: Tariff assessment of the last run (read from the snapshot, never
     #: recomputed); ``None`` until a run happened, which the selector refuses.
     tariff_assessment: TariffAssessment | None = None
+    #: Start SoC before the LP clamp of the last run (recovery bookkeeping only).
+    measured_soc_kwh: float | None = None
+    #: Reserve-recovery status of the last run (diagnostics only).
+    recovery_status: dict[str, Any] | None = None
     #: Where the shadow count of non-steerable quarters is read from (the live
     #: selector); ``None`` leaves it out of the diagnostics.
     non_steerable_source: Any = None
@@ -2236,7 +2284,7 @@ class ShadowRunner:
             sync_registry_issue,
         )
 
-        await async_prime_registry(coordinator.hass)
+        await async_prime_registry(coordinator.hass, _registry_entry_id(coordinator))
         sync_registry_issue(coordinator)
         sync_price_supplier_issue(coordinator)
         source = sources.get("load")
@@ -2266,6 +2314,8 @@ class ShadowRunner:
             _LOGGER.debug("tariff notice failed", exc_info=True)
         result = build_problem_inputs(snapshot)
         self.last_reason = result.reason
+        self.measured_soc_kwh = None
+        self.recovery_status = None
         if result.reason != OK or result.inputs is None:
             self.ev_reason = None
             self.ev_source = None
@@ -2276,7 +2326,11 @@ class ShadowRunner:
         inputs = await self._emergency.async_prepare(
             coordinator, entry_options(coordinator), now, inputs
         )
+        self.recovery_status = recovery_status(inputs.problem)
         self._share_plan_limits(result.inputs.problem)
+        self.measured_soc_kwh = getattr(
+            result.inputs.problem, "recovery_soc0_kwh", None
+        )
         outcome = await coordinator.hass.async_add_executor_job(
             self.loop.step, now, inputs
         )
@@ -3002,6 +3056,7 @@ class ShadowRunner:
             "last_input_reason": self.last_reason,
             "plan_execution": self.plan_execution.summary(),
             "non_steerable": self._non_steerable_block(),
+            "reserve_recovery": self.recovery_status,
         }
 
     def _share_plan_limits(self, problem: Any) -> None:
@@ -3274,11 +3329,19 @@ class FallbackNotices:
     ``update`` returns the reasons to raise and the reasons to delete. A reason is
     raised once however many cycles it lasts and all are deleted after the LP has
     steered for ``NOTICE_CLEAR_CYCLES`` consecutive cycles.
+
+    When the own-mode reason changes while another reason is raised, the old
+    notice is replaced by the new one so one state shows one notice. The change
+    is held for one cycle: a different reason must be seen on two consecutive
+    cycles before it replaces the raised one, so two reasons that alternate
+    every cycle keep the first notice and never clear and re-raise.
     """
 
     def __init__(self) -> None:
         self.raised: set[str] = set()
         self._lp_cycles = 0
+        #: A reason seen for the first cycle that differs from the raised one.
+        self._pending: str | None = None
 
     def update(
         self,
@@ -3290,16 +3353,24 @@ class FallbackNotices:
         delete: tuple[str, ...] = ()
         if own_mode and reason:
             self._lp_cycles = 0
-            if reason not in self.raised:
-                self.raised.add(reason)
-                create = (reason,)
-        elif lp_steering:
-            self._lp_cycles += 1
-            if self._lp_cycles >= NOTICE_CLEAR_CYCLES and self.raised:
+            if reason in self.raised:
+                self._pending = None
+            elif not self.raised or self._pending == reason:
                 delete = tuple(sorted(self.raised))
-                self.raised.clear()
+                self.raised = {reason}
+                self._pending = None
+                create = (reason,)
+            else:
+                self._pending = reason
         else:
-            self._lp_cycles = 0
+            self._pending = None
+            if lp_steering:
+                self._lp_cycles += 1
+                if self._lp_cycles >= NOTICE_CLEAR_CYCLES and self.raised:
+                    delete = tuple(sorted(self.raised))
+                    self.raised.clear()
+            else:
+                self._lp_cycles = 0
         return create, delete
 
 
@@ -3314,7 +3385,10 @@ def _commanded_kw(plan: Any, anchor: datetime, now: datetime) -> float | None:
 
 
 def _first_charge_start_soc(
-    plan: Any, rows: Iterable[RowSpec], anchor: datetime
+    plan: Any,
+    rows: Iterable[RowSpec],
+    anchor: datetime,
+    measured_soc_kwh: float | None = None,
 ) -> float | None:
     """Start SoC (kWh) of the first executable charge row, ``None`` if unknown.
 
@@ -3322,6 +3396,9 @@ def _first_charge_start_soc(
     ``i`` is the previous step's value. For the very first step the start is
     the end SoC less the AC energy charged: an underestimate (conversion losses),
     which can only enlarge the shortfall and so never blocks a needed buy.
+    ``measured_soc_kwh`` is the SoC before the LP clamped it into its window; for
+    the very first step it replaces the derived start when it is lower, so a pack
+    below the minimum keeps its real shortfall.
     """
     try:
         first = next(
@@ -3333,7 +3410,10 @@ def _first_charge_start_soc(
         step = plan.steps[index]
         if index > 0:
             return float(plan.steps[index - 1].soc_kwh)
-        return float(step.soc_kwh - step.charge_ac_kwh + step.discharge_ac_kwh)
+        derived = float(step.soc_kwh - step.charge_ac_kwh + step.discharge_ac_kwh)
+        if measured_soc_kwh is not None and math.isfinite(measured_soc_kwh):
+            return min(derived, float(measured_soc_kwh))
+        return derived
     except Exception:
         return None
 
@@ -3480,6 +3560,7 @@ class LiveSelector:
         allow_grid_charging: bool = True,
         guard: InputGuard | None = None,
         tariffs: TariffAssessment | None = None,
+        measured_soc_kwh: float | None = None,
     ) -> tuple[dict[str, Any], ...]:
         """Run ``_select`` and log one INFO line when the chosen source changed."""
         try:
@@ -3493,6 +3574,7 @@ class LiveSelector:
                 allow_grid_charging,
                 guard,
                 tariffs,
+                measured_soc_kwh,
             )
         finally:
             self._log_source_change()
@@ -3524,6 +3606,7 @@ class LiveSelector:
         allow_grid_charging: bool = True,
         guard: InputGuard | None = None,
         tariffs: TariffAssessment | None = None,
+        measured_soc_kwh: float | None = None,
     ) -> tuple[dict[str, Any], ...]:
         """Return the targets to publish; none, in own mode, on any doubt.
 
@@ -3589,7 +3672,7 @@ class LiveSelector:
                 rows,
                 now,
                 reserve_floor_kwh,
-                _first_charge_start_soc(outcome.plan, rows, anchor),
+                _first_charge_start_soc(outcome.plan, rows, anchor, measured_soc_kwh),
             )
             if charge_class is PurchaseClass.PRECAUTIONARY_BLOCKED:
                 self.precautionary_blocked_count += 1

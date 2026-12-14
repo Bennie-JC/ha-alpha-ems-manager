@@ -80,5 +80,5 @@ def test_module_never_assigns_to_an_attribute():
 
 def test_manifest_declares_energy_as_after_dependency():
     manifest = json.loads((SOURCE.parent / "manifest.json").read_text("utf-8"))
-    assert manifest["after_dependencies"] == ["energy", "lovelace"]
+    assert manifest["after_dependencies"] == ["energy", "lovelace", "recorder"]
     assert "dependencies" not in manifest

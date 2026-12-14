@@ -252,3 +252,91 @@ def add_ups(b: Builder, key: str = "ups") -> str:
         state="100",
     )
     return dev
+
+
+def _synthetic_market_price_ev_snapshot() -> RegistrySnapshot:
+    """Invented ids only: price entity, EV, charger, boiler and airco."""
+    b = Builder()
+    price_dev = b.device("market", "Test market", domain="generic_prices")
+    b.entity(
+        "sensor.test_market_price",
+        device_id=price_dev,
+        category=None,
+        unit="EUR/kWh",
+        state="0.21",
+    )
+    b.states[-1] = StateSnap(
+        "sensor.test_market_price",
+        "0.21",
+        (
+            ("unit_of_measurement", "EUR/kWh"),
+            ("prices", [{"start": "2026-01-01T00:00:00", "value": 0.2}]),
+        ),
+    )
+    ev = b.device("car", "Test car", model="Model E")
+    b.entity(
+        "sensor.test_car_soc",
+        device_id=ev,
+        category=None,
+        device_class="battery",
+        unit="%",
+        state_class="measurement",
+        translation_key="ev_state_of_charge",
+        state="40",
+    )
+    b.entity(
+        "binary_sensor.test_car_plug",
+        device_id=ev,
+        category=None,
+        device_class="plug",
+        state="on",
+    )
+    charger = b.device("wallbox", "Test wallbox", model="Model Y")
+    b.entity(
+        "sensor.test_wallbox_power",
+        device_id=charger,
+        category=None,
+        device_class="power",
+        unit="W",
+        state_class="measurement",
+        translation_key="charger_power",
+    )
+    boiler = b.device("boiler", "Test boiler", model="Model B")
+    b.entity(
+        "water_heater.test_boiler",
+        device_id=boiler,
+        category=None,
+        translation_key="boiler",
+        state="eco",
+    )
+    b.entity(
+        "sensor.test_boiler_power",
+        device_id=boiler,
+        category=None,
+        device_class="power",
+        unit="W",
+        state_class="measurement",
+    )
+    airco = b.device("airco", "Test airco", model="Model A")
+    b.entity(
+        "climate.test_airco",
+        device_id=airco,
+        category=None,
+        translation_key="airco",
+        state="cool",
+    )
+    b.states[-1] = StateSnap(
+        "climate.test_airco", "cool", (("hvac_modes", ["off", "cool", "heat"]),)
+    )
+    b.entity(
+        "sensor.test_airco_power",
+        device_id=airco,
+        category=None,
+        device_class="power",
+        unit="W",
+        state_class="measurement",
+    )
+    return b.build("synthetic_market_price_ev").snapshot
+
+
+SYNTHETIC_MARKET_PRICE_EV_SNAPSHOT = _synthetic_market_price_ev_snapshot()

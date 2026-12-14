@@ -197,6 +197,12 @@ class BridgeSnapshot:
     # names the unconfirmed inputs (no amounts).
     tariffs_confirmed: bool = True
     tariff_reasons: tuple[str, ...] = ()
+    # Aligned with ``import_prices``: True for a quarter whose own tariff is not
+    # confirmed (e.g. no profile for its date). Empty (default) means "derive
+    # from ``tariffs_confirmed``". ``tariff_global_block`` is True when a reason
+    # that covers every quarter (not just the flagged ones) also holds.
+    tariff_blocked_steps: tuple[bool, ...] = ()
+    tariff_global_block: bool = False
     minimum_trade_gain_eur: float = 0.0
     grid_charge_margin_eur_per_kwh: float = 0.0
     battery_throughput_cost_eur_per_kwh: float = 0.0
@@ -643,6 +649,7 @@ def _make_problem(
             cap.executable_row_kinds
         ):
             cap_fields["pv_only_charge"] = (True,) * steps
+    block_all, block_steps = _arbitrage_block(snap, steps)
     return Problem(
         steps=steps,
         step_h=STEP_H,
@@ -656,13 +663,31 @@ def _make_problem(
         recovery_soc0_kwh=snap.soc_kwh,
         hurdle_eur_kwh=hurdle,
         allow_grid_charging=snap.allow_grid_charging,
-        block_arbitrage=not snap.tariffs_confirmed,
+        block_arbitrage=block_all,
+        block_arbitrage_steps=block_steps,
         max_export_kw=snap.max_export_kw,
         loads=tuple(x for x in (airco, boiler) if x is not None),
         terminal=terminal,
         terminal_basis=terminal_basis,
         **cap_fields,
     )
+
+
+def _arbitrage_block(
+    snap: BridgeSnapshot, steps: int
+) -> tuple[bool, tuple[bool, ...] | None]:
+    """(global flag, per-step mask) for ``Problem``.
+
+    The global flag is set for global reasons only: unconfirmed tariffs without
+    a usable per-step mask (missing, wrong length or all clear), or a reason
+    that covers every quarter. Otherwise the blocked quarters alone are masked.
+    """
+    if snap.tariffs_confirmed:
+        return False, None
+    mask = tuple(bool(x) for x in snap.tariff_blocked_steps)
+    if snap.tariff_global_block or len(mask) != steps or not any(mask):
+        return True, None
+    return False, mask
 
 
 def _boiler_load(boiler: BoilerInputs | None, steps: int) -> BoilerBufferLoad | None:

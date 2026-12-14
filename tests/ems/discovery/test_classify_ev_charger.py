@@ -171,3 +171,22 @@ def test_dutch_charger_names_classify_as_charger():
 
 def test_unrelated_dutch_name_is_not_a_charger():
     assert _dutch_charger("Woonkamer lamp").chargers == ()
+
+
+def test_synthetic_market_price_snapshot_baseline():
+    from custom_components.alpha_ems_manager.ems.discovery import Confidence
+    from custom_components.alpha_ems_manager.ems.discovery.classify import (
+        run_classifiers,
+    )
+    from tests.ems.discovery.scenarios.builders import (
+        SYNTHETIC_MARKET_PRICE_EV_SNAPSHOT,
+    )
+
+    profile = run_classifiers(SYNTHETIC_MARKET_PRICE_EV_SNAPSHOT)
+    (ev,) = profile.evs
+    (charger,) = profile.chargers
+    assert ev.soc_entity.value == "sensor.test_car_soc"
+    assert ev.plug_entity.value == "binary_sensor.test_car_plug"
+    assert charger.power_entity.value == "sensor.test_wallbox_power"
+    assert ev.soc_entity.confidence is Confidence.LIKELY
+    assert charger.power_entity.confidence is Confidence.LIKELY

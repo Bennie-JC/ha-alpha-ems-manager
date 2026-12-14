@@ -20,6 +20,7 @@ from custom_components.alpha_ems_manager.ems.planner.committed import (
     committed_steps,
 )
 from custom_components.alpha_ems_manager.ems_ledger_store import LedgerStore
+from custom_components.alpha_ems_manager.ems_runtime import registry_notice
 from custom_components.alpha_ems_manager.ems_runtime.ledger import feed_weekly_ledger
 
 from .test_ems_runner_committed import SLOT
@@ -305,13 +306,20 @@ def _run_with_netting(**snapshot_fields: Any) -> Any:
     def wrapped(*a: Any, **k: Any) -> Any:
         return dataclasses.replace(real(*a, **k), **snapshot_fields)
 
+    async def no_prime(*a: Any, **k: Any) -> None:
+        # The stub hass has no ``data``; the registry cache is not under test.
+        return None
+
     coord = _coordinator(_lp_solver)
     original = ems_runner.snapshot_from_refresh
+    original_prime = registry_notice.async_prime_registry
     ems_runner.snapshot_from_refresh = wrapped
+    registry_notice.async_prime_registry = no_prime
     try:
         asyncio.run(coord.ems_shadow.async_run(coord, NOW, _view()))
     finally:
         ems_runner.snapshot_from_refresh = original
+        registry_notice.async_prime_registry = original_prime
     return {s.sample.source: s.sample for s in coord.ems_shadow.committed_samples}
 
 

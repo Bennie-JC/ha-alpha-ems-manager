@@ -137,6 +137,7 @@ REASON_OWN_PRICE_SOURCE_OFF = "own_price_source_off"
 REASON_NO_SUPPLIER = "no_supplier"
 REASON_SUPPLIER_UNRESOLVED = "supplier_unresolved"
 REASON_SUPPLIER_UNCONFIRMED = "supplier_unconfirmed"
+REASON_TARIFFS_UNCONFIRMED = "tariffs_unconfirmed"
 REASON_NO_PRICE_DATA = "no_price_data"
 REASON_NO_TARIFF_RULES = "no_tariff_rules"
 REASON_PRICE_CALCULATION_FAILED = "price_calculation_failed"
@@ -164,6 +165,11 @@ UNAVAILABLE_REASONS: dict[str, str] = {
         "The supplier profile has not been confirmed yet, so there is no price "
         "profile to use. Confirm the supplier terms on the economics page of the "
         "options."
+    ),
+    REASON_TARIFFS_UNCONFIRMED: (
+        "The supplier terms have not been confirmed yet, so this financial value "
+        "cannot be calculated. Confirm the supplier terms on the economics page "
+        "of the options."
     ),
     REASON_NO_PRICE_DATA: "No day-ahead prices have been stored yet.",
     REASON_NO_TARIFF_RULES: (
@@ -197,6 +203,12 @@ PRICE_KEYS = frozenset({"import_price", "export_price"})
 #: Net-return sensor keys, and the battery throughput and cycles keys, that
 #: ``unavailable_reason`` explains from the insight snapshot.
 NET_RETURN_KEYS = frozenset({"ng_net_return_today", "ng_net_return_month"})
+#: Financial sensors that stay unknown while the supplier terms are unconfirmed.
+#: The allow-list: the only keys that may carry ``tariffs_unconfirmed``.
+EXPECTED_ENERGY_COST_KEY = "expected_energy_cost"
+TARIFF_DEPENDENT_KEYS = frozenset(
+    {EXPECTED_ENERGY_COST_KEY, "ng_net_return_today", "ng_net_return_month"}
+)
 THROUGHPUT_KEY = "battery_throughput"
 CYCLES_KEY = "ng_equivalent_cycles_today"
 
@@ -285,7 +297,20 @@ def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
     if key == DYNAMIC_RESERVE_KEY:
         code = reserve_view(coordinator)["unavailable_reason"]
         return None if code is None else reason_payload(code)
-    if key in NET_RETURN_KEYS or key in (THROUGHPUT_KEY, CYCLES_KEY):
+    if key == EXPECTED_ENERGY_COST_KEY:
+        if price_unavailable_reason(coordinator) == REASON_SUPPLIER_UNCONFIRMED:
+            return reason_payload(REASON_TARIFFS_UNCONFIRMED)
+        return None
+    if key in NET_RETURN_KEYS:
+        snapshot = getattr(coordinator, "insight", None)
+        if (
+            snapshot is not None
+            and getattr(snapshot, "net_today", None) is not None
+            and price_unavailable_reason(coordinator) == REASON_SUPPLIER_UNCONFIRMED
+        ):
+            return reason_payload(REASON_TARIFFS_UNCONFIRMED)
+        return reason_payload(_ledger_reason(coordinator, key))
+    if key in (THROUGHPUT_KEY, CYCLES_KEY):
         return reason_payload(_ledger_reason(coordinator, key))
     if key not in PRICE_KEYS:
         return None

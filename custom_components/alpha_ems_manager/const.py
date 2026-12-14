@@ -271,7 +271,8 @@ CONFIG_ENTRY_VERSION: Final = 2
 #: the new non-zero default applies; any other stored value is kept.
 #: Minor 7 moves the retired ``ev_label`` and ``boiler_control_confirmed``
 #: options into ``options["_retired_options"]``.
-CONFIG_ENTRY_MINOR_VERSION: Final = 7
+#: Minor 8 fills source sensors that were never stored from discovery.
+CONFIG_ENTRY_MINOR_VERSION: Final = 8
 
 #: A key that only ever existed in the v1 configuration model, used to identify
 #: a legacy entry precisely rather than by absence of the new keys.
@@ -822,6 +823,9 @@ CONF_PV_POWER_ENTITY: Final = "pv_power_entity"
 
 CONF_GRID_POWER_ENTITY: Final = "grid_power_entity"
 CONF_GRID_POWER_SIGN: Final = "grid_power_sign"
+
+#: Optional cumulative grid **import** energy counter (kWh), read-only.
+CONF_GRID_IMPORT_ENERGY_ENTITY: Final = "grid_import_energy_entity"
 
 #: Optional cumulative grid **export** energy counter. **beta.48.**
 #:
@@ -2896,6 +2900,7 @@ SENSOR_NG_NET_RETURN_MONTH: Final = "ng_net_return_month"
 SENSOR_NG_START_ADVICE_TIME: Final = "ng_start_advice_time"
 SENSOR_NG_THROUGHPUT_TODAY: Final = "ng_throughput_today"
 SENSOR_NG_EQUIVALENT_CYCLES_TODAY: Final = "ng_equivalent_cycles_today"
+SENSOR_NG_TARIFFS_UPDATED: Final = "ng_tariffs_updated"
 
 #: The four values of the insight ``Action``. Its own tuple on purpose:
 #: ``ECONOMIC_ACTION_OPTIONS`` has a larger vocabulary and stays untouched.
@@ -2915,6 +2920,7 @@ NG_FALLBACK_REASON_OPTIONS: Final = (
     "steering_own",
     "no_solver",
     "runner_error",
+    "blocked_unconfirmed_tariffs",
     "unknown_fallback",
 )
 

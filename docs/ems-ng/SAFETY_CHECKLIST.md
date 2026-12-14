@@ -28,6 +28,7 @@ __init__.py::_migrate_2_4_to_2_5::async_remove storage one-off registry cleanup 
 __init__.py::_migrate_2_4_to_2_5::async_update_entry config one-off minor-version bump after the registry cleanup; touches nothing else
 __init__.py::_migrate_2_5_to_2_6::async_update_entry config one-off options schema migration at setup; writes the backup marker, applies the key mapping, sets the default battery throughput cost when absent, bumps the minor version; touches options only
 __init__.py::_migrate_2_6_to_2_7::async_update_entry config one-off options migration at setup; moves two retired option keys into _retired_options, touches options only
+__init__.py::_migrate_2_7_to_2_8::async_update_entry config one-off options migration at setup; adds discovered source sensors for keys never stored and records them in the backup marker, touches options only
 config_flow.py::AlphaEmsOptionsFlow.async_step_outage::async_save storage saves the user's outage target policy in our own outage store; no actuator effect
 config_flow.py::AlphaEmsOptionsFlow.async_step_outage_priorities::async_save storage saves the user's outage priorities in our own outage store; no actuator effect
 __init__.py::async_remove_entry::async_remove storage runs only when the user removes the config entry; deletes our own stores
@@ -56,7 +57,7 @@ ems_store.py::EvWriteStore.async_remove::async_remove storage method sharing the
 ems_store.py::EvWriteStore.async_save::async_save storage writes our own last-written EV limit store; restoring it never writes to the charger
 ems_store.py::OutageApprovalStore.async_save::async_save storage writes our own outage approval flag store; no actuator effect
 ems_store.py::OutageApprovalStore.async_remove::async_remove storage method sharing the name; deletes our own outage approval flag store on entry removal
-ems_runtime/deprecation_notices.py::remove_retired_sensor_entries::async_remove storage idempotent registry cleanup at setup; removes only the retired sensor entries (exact unique id, sensor platform) of this config entry, recorder history untouched
+ems_runtime/deprecation_notices.py::remove_retired_sensor_entries::async_remove storage idempotent registry cleanup at setup; removes only the retired sensor entries (exact unique id, sensor platform) of this config entry that no automation, script, scene or generated dashboard references, recorder history untouched
 ems_runtime/outage_failsafe.py::async_on_failsafe_trip::async_save storage writes only the shadow_forced key of our own outage flag store; no actuator effect
 ems_runtime/outage_failsafe.py::async_clear_failsafe::async_save storage clears only the shadow_forced key of our own outage flag store, from the owner re-enable path; no actuator effect
 ems_runtime/outage_shadow.py::async_save_evidence::async_save storage writes only the shadow evidence keys (days, cycle count, safety hit count) of our own outage flag store; no actuator effect
@@ -69,6 +70,8 @@ ems_store.py::AircoWriteStore.async_save::async_save storage writes our own last
 ems_store.py::EmsLearnedStore.async_save::async_delay_save storage delayed write of our own learned-state store
 ems/tariffs/registry_source.py::async_check_registry_update::async_save storage hands the last attempt day and a validated candidate to our own registry-cache store; the candidate is never applied, no actuator effect
 ems/tariffs/registry_source.py::RegistryCache.async_save::async_save storage writes our own registry-cache store (last attempt day, validated candidate); never applied, no actuator effect
+ems/tariffs/registry_source.py::RegistryCache.async_set_last_applied::async_save storage merges the last auto-applied supplier period into our own registry-cache store; informational record for a sensor, no actuator effect
+ems_runtime/tariff_auto_confirm.py::async_auto_confirm::async_update_entry config adds the confirmation of a new period whose terms are unchanged (classify_update says same_terms) to the stored user terms; touches the user_terms option only, no actuator effect, idempotent so the reload it triggers happens once
 ems/outage/store.py::OutageConfigStore.async_save::async_save storage writes our own outage-configuration store (validated policy); no actuator effect
 ems/outage/store.py::OutageConfigStore.async_save_register::async_save storage writes the outage recovery register rows; no actuator effect
 config_flow.py::AlphaEmsOptionsFlow.async_step_outage::async_save storage options step saves the owner outage configuration to our own outage store; no actuator effect

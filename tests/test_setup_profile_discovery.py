@@ -14,6 +14,9 @@ from custom_components.alpha_ems_manager.ems.discovery.reader import (
     async_read_snapshot,
     read_snapshot,
 )
+from custom_components.alpha_ems_manager.option_suggestions import (
+    detected_source_entities,
+)
 from custom_components.alpha_ems_manager.setup_profile import (
     DISCOVERY_SOURCE,
     STUB_SOURCE,
@@ -116,3 +119,17 @@ async def test_snapshot_profile_discovery_error_gives_empty_profile(
     ):
         profile = await setup_profile.async_discovery_snapshot_profile(hass)
     assert profile == DiscoveryProfile()
+
+
+def test_full_scenario_carries_detected_sources(hass: HomeAssistant) -> None:
+    snapshot = ALL_SCENARIOS["full"]().snapshot
+    expected = detected_source_entities(run_classifiers(snapshot))
+    assert expected
+    with patch(READER, return_value=snapshot):
+        profile = discovery_profile(hass)
+    assert dict(profile.sources) == expected
+
+
+def test_discovery_error_gives_no_sources(hass: HomeAssistant) -> None:
+    with patch(READER, side_effect=RuntimeError("boom")):
+        assert discovery_profile(hass).sources == ()
