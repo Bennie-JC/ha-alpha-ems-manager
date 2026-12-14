@@ -13,6 +13,7 @@ from custom_components.alpha_ems_manager.supplier_catalogue import (
     SupplierChoice,
     choices_from_registry,
     readable_name,
+    terms_for_choice,
 )
 
 _REGISTRY = (
@@ -58,3 +59,72 @@ def test_choices_are_sorted_by_label_then_value() -> None:
     )
     keys = [(c.label, c.value) for c in choices]
     assert keys == sorted(keys)
+
+
+def _registry(valid_to: str | None = "2027-01-01", confirmed: bool = True):
+    def comp(kind, value, ok):
+        return {
+            "kind": kind,
+            "value": value,
+            "unit": "eur_per_kwh",
+            "incl_vat": True,
+            "condition": None,
+            "confirmed": ok,
+            "source_url": "https://example.com/p",
+            "source_date": "2026-06-01",
+            "note": "n",
+        }
+
+    data = json.loads(_REGISTRY.read_text())
+    profile = {
+        "supplier_id": "acme",
+        "contract_id": "dyn",
+        "valid_from": "2026-01-01",
+        "valid_to": valid_to,
+        "version": 1,
+        "source": {"url": "https://example.com", "retrieved_at": "2026-06-01"},
+        "resolution": "quarter",
+        "battery_double_tax": "unknown",
+        "components": [
+            comp("purchase_markup", 0.02, confirmed),
+            {**comp("feed_in_markup", None, False), "status": "missing"},
+        ],
+    }
+    data["profiles"] = [profile]
+    return load_registry(data)
+
+
+def test_terms_list_the_four_terms_with_validity_dates() -> None:
+    terms = terms_for_choice(_registry(), "acme", "dyn", date(2026, 6, 1))
+    assert [t.term for t in terms] == [
+        "purchase_markup",
+        "feed_in_markup",
+        "vat",
+        "energy_tax",
+    ]
+    markup = terms[0]
+    assert (markup.value, markup.valid_from, markup.valid_to) == (
+        0.02,
+        date(2026, 1, 1),
+        date(2027, 1, 1),
+    )
+    assert terms[3].valid_from is not None
+
+
+def test_a_missing_value_is_unconfirmed_and_never_zero() -> None:
+    compensation = terms_for_choice(_registry(), "acme", "dyn", date(2026, 6, 1))[1]
+    assert compensation.value is None
+    assert compensation.unconfirmed is True
+
+
+def test_the_confirmed_flag_follows_the_catalogue_component() -> None:
+    on = terms_for_choice(_registry(), "acme", "dyn", date(2026, 6, 1))[0]
+    off = terms_for_choice(_registry(confirmed=False), "acme", "dyn", date(2026, 6, 1))[
+        0
+    ]
+    assert (on.unconfirmed, off.unconfirmed) == (False, True)
+
+
+def test_an_expired_or_unknown_profile_has_no_terms() -> None:
+    assert terms_for_choice(_registry(), "acme", "dyn", date(2027, 1, 1)) == ()
+    assert terms_for_choice(_registry(), "acme", "nope", date(2026, 6, 1)) == ()

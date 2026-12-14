@@ -18,6 +18,13 @@ default steering from the legacy DP to the EMS LP.
 - The evidence comes from the weekly shadow ledger and the solve-time
   statistics in the diagnostics download. The figures stay with the director.
 
+## Programme health
+
+The programme branch has no CI. Before approving a merge into it, reviewers run
+`python scripts/programme_health.py` on the programme branch. It runs
+`tests/ems` and the guard tests of `tests/guard_tests.txt`, and ends with
+`programme health: pass` or `programme health: fail`. Record only that word.
+
 ## Gates
 
 Each gate has a result line and a sign-off line. Fill them in outside the

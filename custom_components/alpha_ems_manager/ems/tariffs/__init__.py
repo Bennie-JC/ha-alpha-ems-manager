@@ -1,6 +1,11 @@
 """EMS-NG tariffs subpackage."""
 
-from .assessment import TariffAssessment, assess_tariffs
+from .assessment import (
+    StepAssessment,
+    TariffAssessment,
+    assess_tariffs,
+    assess_tariffs_by_step,
+)
 from .from_options import (
     PricedIntervals,
     TariffOptions,
@@ -30,10 +35,12 @@ __all__ = [
     "Profile",
     "Registry",
     "Source",
+    "StepAssessment",
     "TariffAssessment",
     "TariffOptions",
     "TariffRules",
     "assess_tariffs",
+    "assess_tariffs_by_step",
     "breakeven_later_price",
     "energy_tax_unset",
     "load_registry",
