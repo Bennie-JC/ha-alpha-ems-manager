@@ -169,6 +169,13 @@ Controleer het beheerde dashboard voor een release tegen een echte Home Assistan
 - `python scripts/dashboard_registry_check.py --export <export.json> --dashboard <dashboard>`
   vergelijkt het dashboard met een export van register en statussen. Het meldt elke
   dashboard-entiteit die ontbreekt of niet beschikbaar is en schrijft nooit iets weg.
+- `python scripts/verify_dashboard_entities.py <states.json> --prefix <prefix>` is de
+  controle na installatie en na herstart: elke dashboard-entiteit moet bestaan en mag niet
+  `unknown` of `unavailable` zijn, tenzij er een toegestane `unavailable_reason` bij staat.
+  Gebruik `--prefix` als de entiteit-id's niet met `alpha_ems_` beginnen. De
+  restart-cycle-harnas (`python -m scripts.restart_cycle.run`) draait dezelfde controle na
+  elke herstart en legt alleen de aantallen per klasse vast in zijn resultaat-JSON, nooit
+  een entiteit-id of een status.
 
 De export voor het tweede hulpmiddel komt uit een echte installatie en is privé: bewaar
 hem buiten de repository en leg hem nooit vast.

@@ -163,6 +163,12 @@ Before a release, check the managed dashboard against a real Home Assistant:
 - `python scripts/dashboard_registry_check.py --export <export.json> --dashboard <dashboard>`
   compares the dashboard with a registry and state export. It reports every dashboard
   entity that is missing or unavailable, and it never writes.
+- `python scripts/verify_dashboard_entities.py <states.json> --prefix <prefix>` is the
+  post-install and post-restart check: every dashboard entity must exist and must not be
+  `unknown` or `unavailable` unless it carries a listed `unavailable_reason`. Use
+  `--prefix` when the entity ids do not start with `alpha_ems_`. The restart-cycle harness
+  (`python -m scripts.restart_cycle.run`) runs the same check after each restart and
+  records only the class counts in its result JSON, never an entity id or a state.
 
 The export for the second tool comes from a real installation and is private: keep it
 outside the repository and never commit it.
