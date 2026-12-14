@@ -663,7 +663,9 @@ def _tariff_options(
     starts; ``tz`` the local zone): ``profile_terms`` holds one row per distinct
     resolved profile (its margin, feed-in compensation and fees replace the
     default terms for the quarters it covers) and ``unresolved_profile_dates``
-    lists the local dates with no profile. Those dates are priced on the plain
+    lists the local dates with no profile or with a profile that lacks a
+    mandatory component (``missing_component:<kind>``). Those dates are priced
+    on the plain
     path, never with another period's profile. Without ``starts`` the window is
     the current instant. The energy tax stays the user's own option and is
     applied once by the shared price builder.
@@ -681,13 +683,24 @@ def _tariff_options(
         window = [now if now.tzinfo is not None else now.replace(tzinfo=tz)]
     timeline = resolve_timeline(cfg, tz)
     rows: dict[date, tuple[date, float, float, float, float, float]] = {}
+    incomplete: set[date] = set()
     unresolved: set[date] = set()
     for start, resolution in zip(window, timeline.resolutions(window), strict=True):
         profile = resolution.profile
-        if profile is None:
+        if profile is None or profile.valid_from in incomplete:
             unresolved.add(timeline.local_date(start))
         elif profile.valid_from not in rows:
             terms = profile_terms_excl_vat(profile)
+            if (
+                terms.missing
+                or terms.purchase_margin is None
+                or terms.feed_in_compensation is None
+            ):
+                # A mandatory component is missing: no terms for these
+                # quarters (never margin 0), and the date blocks trading.
+                incomplete.add(profile.valid_from)
+                unresolved.add(timeline.local_date(start))
+                continue
             rows[profile.valid_from] = (
                 profile.valid_from,
                 terms.purchase_margin,
@@ -1264,25 +1277,25 @@ def snapshot_from_refresh(
         resolve_timeline,
     )
 
-    starts = [first + _STEP * i for i in range(len(imports))]
+    plan_starts = [first + _STEP * i for i in range(len(imports))]
     supplier_configured = bool(
         getattr(cfg, "supplier_id", "") and getattr(cfg, "contract_id", "")
     )
     assessment = assess_tariffs(
-        _tariff_options(cfg),
+        _tariff_options(cfg, view.tz, plan_starts),
         resolve_supplier(cfg),
         local_date=now.astimezone(view.tz).date(),
         rule_set=effective_rules(),
         import_prices=imports,
         export_prices=exports,
-        starts=starts,
+        starts=plan_starts,
         tz=view.tz,
         supplier_configured=supplier_configured,
     )
     by_step = assess_tariffs_by_step(
         _tariff_options(cfg),
-        resolve_timeline(cfg, view.tz).resolutions(starts),
-        starts,
+        resolve_timeline(cfg, view.tz).resolutions(plan_starts),
+        plan_starts,
         view.tz,
         rule_set=effective_rules(),
         import_prices=imports,
