@@ -933,9 +933,7 @@ def test_selection_gets_the_write_floor_not_the_raw_minimum():
         state=SimpleNamespace(
             limits=SimpleNamespace(energy_for_soc=lambda pct: 10.0 * pct / 100.0)
         ),
-        reserve=SimpleNamespace(
-            write_floor_percent=40.0, rounded_write_floor_percent=40
-        ),
+        reserve=SimpleNamespace(rounded_write_floor_percent=40.0),
     )
     out = asyncio.run(coord._async_live_targets(NOW, MagicMock()))
     assert out[0]["reserve_floor_kwh"] == pytest.approx(4.0)
@@ -1375,10 +1373,7 @@ def _run_restored(raw, state="off", mutate=None):
             state=SimpleNamespace(
                 limits=SimpleNamespace(energy_for_soc=lambda p: p / 10.0)
             ),
-            reserve=SimpleNamespace(
-                write_floor_percent=floors[state],
-                rounded_write_floor_percent=floors[state],
-            ),
+            reserve=SimpleNamespace(rounded_write_floor_percent=floors[state]),
         )
     }
     if state != "off":
@@ -1648,3 +1643,39 @@ def test_the_selector_is_fed_the_floor_of_the_current_step(status):
     out = asyncio.run(coord._async_live_targets(NOW, MagicMock()))
     expected = 1.0 if not status or status["floor_kwh"] is None else 4.0
     assert out[0]["reserve_floor_kwh"] == pytest.approx(expected)
+
+
+# --- recovery start survives reloads and the deadline fires (issue #1782) ----
+
+
+@pytest.mark.parametrize("floor", [None, 0.0, 3.0])
+def test_selector_reaches_recovery_timeout_through_the_clock(floor) -> None:
+    selector = ems_runner.LiveSelector()
+    selector.arm_restart(False)
+    kw = {} if floor is None else {"reserve_floor_kwh": floor}
+    failed = _outcome([_step(0, 0.5)], status="timeout")
+    limit = timedelta(minutes=ems_runner.PLAN_CYCLE_MINUTES * 12)
+    selector.select(STEERING_EMS_LP, failed, NOW, tariffs=CONFIRMED, **kw)
+    assert selector.reason != "recovery_timeout"
+    assert selector.recovery_cause is not None
+    selector.select(STEERING_EMS_LP, CHARGING, NOW + limit, tariffs=CONFIRMED, **kw)
+    assert selector.reason == "recovery_timeout"
+    assert selector.source == ems_runner.SOURCE_OWN
+
+
+def test_rearmed_selector_keeps_the_start_and_counts_reloads() -> None:
+    limit = timedelta(minutes=ems_runner.PLAN_CYCLE_MINUTES * 12)
+    failed = _outcome([_step(0, 0.5)], status="timeout")
+    first = ems_runner.LiveSelector()
+    first.arm_restart(False)
+    first.select(STEERING_EMS_LP, failed, NOW, tariffs=CONFIRMED)
+    record = (first.chain.recovery_started_at, first.chain.reloads)
+    second = ems_runner.LiveSelector()
+    second.arm_restart(False, record)
+    third = ems_runner.LiveSelector()
+    third.arm_restart(False, (second.chain.recovery_started_at, 1))
+    assert third.chain.recovery_started_at == NOW
+    assert (second.chain.reloads, third.chain.reloads) == (1, 2)
+    third.select(STEERING_EMS_LP, CHARGING, NOW + limit, tariffs=CONFIRMED)
+    assert third.reason == "recovery_timeout"
+    assert third.recovery_cause.reloads == 2

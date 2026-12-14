@@ -12,6 +12,12 @@ from scripts.restart_cycle.versions import Completed, RestartCycleError
 V = "1.0.0-beta.63"
 
 
+@pytest.fixture(autouse=True)
+def _no_real_core(monkeypatch):
+    """The scenario tests have no Home Assistant: the six checks are stubbed."""
+    monkeypatch.setattr(scenarios, "post_restart_checks", lambda *a: None)
+
+
 class FakeGit:
     """Injected command runner: records calls, answers from a script."""
 

@@ -35,7 +35,19 @@ views:
         -%}
 
         {% if b is number %}**Benefit (estimate):** {{ ''%.2f'' | format(b) }} EUR{%
-        endif %}'
+        endif %}
+
+
+        **Recovery mode:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
+        ''recovery_mode'') | default(''-'', true) }}
+
+
+        **Reserve level:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
+        ''reserve_level'') | default(''-'', true) }}
+
+
+        **Level source:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
+        ''level_source'') | default(''-'', true) }}'
   - type: grid
     cards:
     - type: markdown
