@@ -165,7 +165,11 @@ from .ems.planner.fallback import (
 from .ems.planner.loop import PlannerLoop, PlannerOutcome
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
 from .ems.tariffs.all_in import AllInPriceService
-from .ems.tariffs.assessment import TariffAssessment, assess_tariffs
+from .ems.tariffs.assessment import (
+    TariffAssessment,
+    assess_tariffs,
+    assess_tariffs_by_step,
+)
 from .ems.tariffs.from_options import (
     TariffOptions,
     config_rule_statuses,
@@ -647,34 +651,55 @@ def _day_values(forecast: Any) -> list[float | None] | None:
     return values or None
 
 
-def _tariff_options(cfg: Any) -> TariffOptions | None:
+def _tariff_options(
+    cfg: Any,
+    tz: tzinfo | None = None,
+    starts: Iterable[datetime] | None = None,
+) -> TariffOptions | None:
     """The tariff options of the config (automatic rules when no date is set).
 
-    With no ``supplier_id`` this is the plain option path. With a
-    supplier whose profile resolves, the profile's terms replace the default
-    margin and feed-in terms (compensation and per-kWh fee
-    kept apart); the energy tax stays the user's own option and is applied once
-    by the shared price builder.
+    With no ``supplier_id`` this is the plain option path. With a supplier the
+    profile is resolved per quarter of the window (``starts``, UTC quarter
+    starts; ``tz`` the local zone): ``profile_terms`` holds one row per distinct
+    resolved profile (its margin, feed-in compensation and fees replace the
+    default terms for the quarters it covers) and ``unresolved_profile_dates``
+    lists the local dates with no profile. Those dates are priced on the plain
+    path, never with another period's profile. Without ``starts`` the window is
+    the current instant. The energy tax stays the user's own option and is
+    applied once by the shared price builder.
     """
     base = options_from_config(cfg)
     if base is None or not getattr(cfg, "supplier_id", ""):
         return base
-    from .ems_runtime.registry_notice import (
-        profile_terms_excl_vat,
-        resolve_supplier,
-    )
+    from .ems_runtime.registry_notice import profile_terms_excl_vat, resolve_timeline
 
-    resolution = resolve_supplier(cfg)
-    if resolution is None or resolution.profile is None:
-        return base
-    terms = profile_terms_excl_vat(resolution.profile)
+    if tz is None:
+        tz = dt_util.DEFAULT_TIME_ZONE
+    window = list(starts) if starts is not None else []
+    if not window:
+        now = dt_util.now()
+        window = [now if now.tzinfo is not None else now.replace(tzinfo=tz)]
+    timeline = resolve_timeline(cfg, tz)
+    rows: dict[date, tuple[date, float, float, float, float, float]] = {}
+    unresolved: set[date] = set()
+    for start, resolution in zip(window, timeline.resolutions(window), strict=True):
+        profile = resolution.profile
+        if profile is None:
+            unresolved.add(timeline.local_date(start))
+        elif profile.valid_from not in rows:
+            terms = profile_terms_excl_vat(profile)
+            rows[profile.valid_from] = (
+                profile.valid_from,
+                terms.purchase_margin,
+                terms.feed_in_compensation,
+                terms.feed_in_fee_per_kwh,
+                terms.feed_in_fee_fixed_month_eur,
+                terms.feed_in_floor_fraction,
+            )
     return replace(
         base,
-        purchase_margin_eur_kwh=terms.purchase_margin,
-        export_adjustment_eur_kwh=terms.feed_in_compensation,
-        feed_in_fee_profile_eur_kwh=terms.feed_in_fee_per_kwh,
-        feed_in_fee_fixed_month_eur=terms.feed_in_fee_fixed_month_eur,
-        export_floor_fraction_profile=terms.feed_in_floor_fraction,
+        profile_terms=tuple(rows[k] for k in sorted(rows)),
+        unresolved_profile_dates=tuple(sorted(unresolved)),
     )
 
 
@@ -698,7 +723,8 @@ def _extend_prices(
     n = len(imports)
     if not imports or n >= horizon_steps or not view.price_history:
         return [], []
-    opts = _tariff_options(cfg)
+    ext_starts = [first + _STEP * i for i in range(n, horizon_steps)]
+    opts = _tariff_options(cfg, view.tz, ext_starts)
     if opts is None:
         return [], []
     gap = first + _STEP * n
@@ -747,10 +773,10 @@ def _tariff_prices(
     Opt-in: unset options return the finished prices untouched. An interval
     without a market price keeps its finished price.
     """
-    opts = _tariff_options(cfg)
+    starts = [first + _STEP * i for i in range(len(imports))]
+    opts = _tariff_options(cfg, view.tz, starts)
     if opts is None:
         return imports, exports
-    starts = [first + _STEP * i for i in range(len(imports))]
     market = [by_start[at].market_price_eur_kwh for at in starts]
     from .ems_runtime.registry_notice import effective_rules
 
@@ -1232,8 +1258,16 @@ def snapshot_from_refresh(
     )
     imports, exports = imports + add_imp, exports + add_exp
 
-    from .ems_runtime.registry_notice import effective_rules, resolve_supplier
+    from .ems_runtime.registry_notice import (
+        effective_rules,
+        resolve_supplier,
+        resolve_timeline,
+    )
 
+    starts = [first + _STEP * i for i in range(len(imports))]
+    supplier_configured = bool(
+        getattr(cfg, "supplier_id", "") and getattr(cfg, "contract_id", "")
+    )
     assessment = assess_tariffs(
         _tariff_options(cfg),
         resolve_supplier(cfg),
@@ -1241,18 +1275,27 @@ def snapshot_from_refresh(
         rule_set=effective_rules(),
         import_prices=imports,
         export_prices=exports,
-        starts=[first + _STEP * i for i in range(len(imports))],
+        starts=starts,
         tz=view.tz,
-        supplier_configured=bool(
-            getattr(cfg, "supplier_id", "") and getattr(cfg, "contract_id", "")
-        ),
+        supplier_configured=supplier_configured,
+    )
+    by_step = assess_tariffs_by_step(
+        _tariff_options(cfg),
+        resolve_timeline(cfg, view.tz).resolutions(starts),
+        starts,
+        view.tz,
+        rule_set=effective_rules(),
+        import_prices=imports,
+        export_prices=exports,
+        supplier_configured=supplier_configured,
     )
     learned = getattr(coordinator, "learned_battery", None)
     learned_confidence = getattr(learned, "confidence", None)
     return BridgeSnapshot(
         now=now,
-        tariffs_confirmed=assessment.confirmed,
-        tariff_reasons=assessment.reasons,
+        tariffs_confirmed=assessment.confirmed and by_step.confirmed,
+        tariff_reasons=tuple(sorted({*assessment.reasons, *by_step.reasons})),
+        tariff_blocked_steps=by_step.blocked,
         soc_kwh=soc,
         battery_capacity_kwh=cfg.battery_capacity_kwh,
         battery_min_soc_percent=physical_floor_percent(

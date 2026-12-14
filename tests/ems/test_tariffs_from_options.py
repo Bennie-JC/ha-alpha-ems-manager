@@ -715,3 +715,49 @@ def test_profile_floor_fraction_applies_after_rules_date_only():
     pre = _starts(datetime(2026, 12, 31, 23, 45, tzinfo=AMS), 1)
     imp, exp = prices_for_quarters([0.20], pre, opts, AMS)
     assert exp == imp
+
+
+# --- per-quarter supplier profile terms (#1402) ----------------------------------
+
+ROW_2026 = (date(2026, 1, 1), 0.01, 0.02, 0.0, 0.0, 0.0)
+ROW_2027 = (date(2027, 1, 1), 0.03, 0.05, 0.0, 0.0, 0.0)
+
+
+def _profile_opts(**kw) -> TariffOptions:
+    return TariffOptions(rules_from=date(2026, 1, 1), energy_tax_eur_kwh=0.10, **kw)
+
+
+def test_window_crossing_the_year_uses_each_quarters_own_terms():
+    opts = _profile_opts(profile_terms=(ROW_2026, ROW_2027))
+    s = _starts(datetime(2026, 12, 31, 23, 30, tzinfo=AMS), 4)
+    imp, exp = prices_for_quarters([0.10] * 4, s, opts, AMS)
+    assert imp[:2] == [pytest.approx((0.10 + 0.01 + 0.10) * 1.21)] * 2
+    assert imp[2:] == [pytest.approx((0.10 + 0.03 + 0.10) * 1.21)] * 2
+    assert exp[:2] == [pytest.approx(0.12)] * 2
+    assert exp[2:] == [pytest.approx(0.15)] * 2
+
+
+def test_unresolved_date_uses_the_plain_path_never_another_years_terms():
+    day = date(2027, 1, 1)
+    opts = _profile_opts(profile_terms=(ROW_2026,), unresolved_profile_dates=(day,))
+    s = _starts(datetime(2026, 12, 31, 23, 45, tzinfo=AMS), 2)
+    imp, exp = prices_for_quarters([0.10] * 2, s, opts, AMS)
+    assert imp[0] == pytest.approx((0.10 + 0.01 + 0.10) * 1.21)
+    assert imp[1] == pytest.approx(0.26015)  # default margin, not 0.03
+    assert exp[0] == pytest.approx(0.12)
+    assert exp[1] == pytest.approx(0.1182)  # default adjustment, not 0.05/0.02
+
+
+def test_profile_change_splits_a_segment_with_equal_rules():
+    opts = _profile_opts(profile_terms=(ROW_2026, ROW_2027))
+    s = _starts(datetime(2026, 12, 31, 12, tzinfo=AMS), 96 * 2)
+    imp, _ = prices_for_quarters([0.10] * len(s), s, opts, AMS)
+    assert len(set(imp)) == 2
+
+
+def test_empty_profile_terms_equal_the_plain_path():
+    s = _starts(datetime(2026, 12, 31, 23, 0, tzinfo=AMS), 8)
+    plain = prices_for_quarters([0.10] * 8, s, _opts(), AMS)
+    assert plain == prices_for_quarters(
+        [0.10] * 8, s, _opts(profile_terms=(), unresolved_profile_dates=()), AMS
+    )
