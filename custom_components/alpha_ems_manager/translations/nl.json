@@ -702,6 +702,7 @@
         "own_price_source_off": "De eigen prijsbron staat uit, dus er zijn geen prijzen om te tonen.",
         "supplier_unresolved": "De ingestelde leverancier en het contract kunnen niet worden omgezet naar een prijsprofiel. Controleer de leverancier in de opties voor leverancier en prijzen.",
         "no_learned_efficiency": "De round-trip-efficiëntie van de batterij is nog niet geleerd; alleen de ingestelde waarde is bekend.",
+        "learned_rejected": "De geleerde efficiëntie wordt niet door het plan gebruikt, wegens lage betrouwbaarheid of een handmatige override.",
         "supplier_unconfirmed": "Het leveranciersprofiel is nog niet bevestigd, dus er is geen prijsprofiel om te gebruiken. Bevestig de leveranciersvoorwaarden op de economiepagina van de opties.",
         "tariffs_unconfirmed": "De leveranciersvoorwaarden zijn nog niet bevestigd, dus deze financiële waarde kan niet worden berekend. Bevestig de leveranciersvoorwaarden op de economiepagina van de opties.",
         "no_ledger_yet": "De energieboekhouding heeft nog geen resultaat opgeleverd, dus er is geen waarde om te tonen.",

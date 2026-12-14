@@ -389,8 +389,11 @@ def _system_status_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
 
 
 def _battery_efficiency_value(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Effective round-trip efficiency in percent, the value the LP uses."""
-    return battery_efficiency(coordinator)["effective_pct"]
+    """Learned round-trip efficiency in percent, only while the plan applies it."""
+    report = battery_efficiency(coordinator)
+    if report["applied_source"] == "learned":
+        return report["learned_pct"]
+    return None
 
 
 def _battery_efficiency_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
@@ -401,12 +404,15 @@ def _battery_efficiency_attributes(coordinator: AlphaEmsCoordinator) -> dict[str
         "learned": report["learned_pct"],
         "gap_pct": report["gap_pct"],
         "source": report["source"],
+        "applied_pct": report["applied_pct"],
+        "applied_source": report["applied_source"],
+        "confidence": report["confidence"],
         "learned_rejected": report["learned_rejected"],
         "rejected_reason": report["rejected_reason"],
     }
     reason = (
         unavailable_reason(coordinator, SENSOR_BATTERY_EFFICIENCY)
-        if report["learned_pct"] is None
+        if report["applied_source"] != "learned"
         else None
     )
     attrs["unavailable_reason"] = reason["code"] if reason else None
