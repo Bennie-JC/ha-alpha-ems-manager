@@ -55,7 +55,10 @@ def test_lp_beats_self_consumption(request, year, battery, scenario, which, room
     check_balance(lp, battery)
     assert lp.summary["total_cost_eur"] <= base.summary["total_cost_eur"] + 1e-6
     assert lp.summary["total_cost_eur"] < base.summary["total_cost_eur"] - 0.05
-    assert lp_strat.diagnostics["statuses"] <= {"Optimal", "Time limit reached"}
+    # The chronological MIP of a 2026 week may stop at its time limit with a feasible
+    # plan (the assertions above still hold); every other case must reach Optimal.
+    allowed = {"Optimal", "Time limit reached"} if scenario == "2026" else {"Optimal"}
+    assert lp_strat.diagnostics["statuses"] <= allowed
     none = simulate(frame, tariff, battery, NoBattery())
     assert lp.summary["total_cost_eur"] < none.summary["total_cost_eur"]
 

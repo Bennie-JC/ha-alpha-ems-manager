@@ -57,25 +57,39 @@ def test_yearly_cap_credit_is_optimistic(week, battery):
 
 def test_strategy_follows_chronological_flag(winter_week, battery):
     tariff = TariffParams.scenario("2026")
+    frame = _short(winter_week)
     strat = PerfectForesightLP(
-        winter_week, tariff, battery, chronological_netting=True, time_limit_s=120
+        frame, tariff, battery, chronological_netting=True, time_limit_s=600
     )
-    res = simulate(winter_week, tariff, battery, strat)
+    res = simulate(frame, tariff, battery, strat)
     assert strat.diagnostics["statuses"] == {"Optimal"}
     assert strat.diagnostics["netting_credit_eur"] >= 0.0
     assert res.summary["total_cost_eur"] < 1e3
 
 
+def _short(frame):
+    """Two days: small enough for the MIP to reach Optimal well inside the limit."""
+    return frame.iloc[: 2 * 96]
+
+
+def _solve_optimal(frame, tariff, battery, room=0.0, chrono=True):
+    info = _solve(frame, tariff, battery, room, chrono, time_limit_s=600)[2]
+    # a time-limited solve would make the objective comparison load dependent
+    assert info["status"] == "Optimal"
+    return info
+
+
 def test_starting_room_zero_nets_less_than_positive_room(winter_week, battery):
-    low = _solve(winter_week, TariffParams.scenario("2026"), battery, 0.0)[2]
-    high = _solve(winter_week, TariffParams.scenario("2026"), battery, 30.0)[2]
+    frame, tariff = _short(winter_week), TariffParams.scenario("2026")
+    low = _solve_optimal(frame, tariff, battery, 0.0)
+    high = _solve_optimal(frame, tariff, battery, 30.0)
     assert high["objective"] <= low["objective"] + 0.01  # MIP gap 1e-4
 
 
 def test_chronological_is_never_more_optimistic_than_yearly_cap(winter_week, battery):
-    tariff = TariffParams.scenario("2026")
-    yearly = _solve(winter_week, tariff, battery, chrono=False)[2]
-    chrono = _solve(winter_week, tariff, battery, chrono=True)[2]
+    frame, tariff = _short(winter_week), TariffParams.scenario("2026")
+    yearly = _solve_optimal(frame, tariff, battery, chrono=False)
+    chrono = _solve_optimal(frame, tariff, battery, chrono=True)
     assert chrono["objective"] >= yearly["objective"] - 0.01  # MIP gap 1e-4
 
 
