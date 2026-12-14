@@ -22,6 +22,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_POWER,
     device_cutoff_percent,
 )
+from custom_components.alpha_ems_manager.battery import BatteryReserve
 from custom_components.alpha_ems_manager.const import FLOOR_HOLD_RENEW_MINUTES
 
 from .test_floor_enforcement_own_mode import (
@@ -118,37 +119,59 @@ async def test_no_plan_row_and_fallback_hold_at_the_floor(
 
 
 @pytest.mark.parametrize(("reserve", "floor"), _STATES)
-async def test_a_real_outage_lowers_the_cutoff_and_never_caps_discharge(
+async def test_a_real_outage_uses_the_reserve_within_max_discharge(
     hass: HomeAssistant, reserve, floor
 ) -> None:
     """The hold does not block the emergency path.
 
-    During a confirmed outage the cutoff falls to the protection floor, so the
-    reserve above it is usable. The hold never writes a discharge power: the
-    power register stays 0 (no cap or forced discharge above ``max_discharge_kw``
-    is ever written) and only volatile dispatch registers are touched.
+    Model (fake, opt-in): with the grid down the inverter serves the house load
+    from the battery in every mode, never above ``max_discharge_kw``, and a
+    dispatch cutoff stops it. The hold only lowers the cutoff to the protection
+    floor on a confirmed outage; it never writes a discharge power itself.
+    The house load here exceeds ``max_discharge_kw`` to prove the cap.
     """
     fake = _fake(hass)
-    fake.house_load_kw = 1.0
+    fake.soc = 60.0
+    fake.house_load_kw = 4.0
+    fake.max_discharge_kw = MAX_DISCHARGE_KW
     fake.cutoff_enforced = True
     coord = _coordinator(hass, reserve)
     await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
     protection = device_cutoff_percent(reserve.configured_min_soc_percent)
-    from custom_components.alpha_ems_manager.battery import BatteryReserve
-
     outage = BatteryReserve(
         configured_min_soc_percent=reserve.configured_min_soc_percent,
         effective_min_soc_percent=reserve.configured_min_soc_percent,
         source=const.RESERVE_CONFIGURED,
         discharge_floor_percent=None,
     )
+    # The grid is up: the hold keeps the battery at the cutoff, nothing drains.
+    fake.advance(10)
+    assert fake.soc == 60.0
+    # The outage is confirmed: the protection floor replaces the level floor.
+    fake.off_grid = True
     coord.data = {"battery_plan": SimpleNamespace(reserve=outage)}
-    await coord._async_renew_floor_hold(NOW + timedelta(minutes=1), _snapshot(hass))
+    minute, step = 1, 10
+    max_step_percent = MAX_DISCHARGE_KW * step / 60 / fake.battery_capacity_kwh * 100
+    await coord._async_renew_floor_hold(
+        NOW + timedelta(minutes=minute), _snapshot(hass)
+    )
     assert fake.read_back()[DISPATCH_CUTOFF_SOC] == float(protection)
-    assert protection <= floor
+    lowest = fake.soc
+    for _ in range(30):
+        before = fake.soc
+        fake.advance(step)
+        minute += step
+        assert before - fake.soc <= max_step_percent + 1e-9
+        assert fake.soc >= protection
+        lowest = min(lowest, fake.soc)
+        await coord._async_renew_floor_hold(
+            NOW + timedelta(minutes=minute), _snapshot(hass)
+        )
+    # The reserve was used: down to the protection floor, below the level floor.
+    assert lowest == pytest.approx(float(protection))
+    assert lowest <= floor
+    assert fake.inverter_mode() == "dispatch"
     assert all(
-        value <= MAX_DISCHARGE_KW
-        for entity, value in fake.write_log
-        if entity == DISPATCH_POWER
+        value == 0.0 for entity, value in fake.write_log if entity == DISPATCH_POWER
     )
     assert {entity for entity, _ in fake.write_log} <= _DISPATCH_ENTITIES

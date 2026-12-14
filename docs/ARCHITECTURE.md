@@ -3978,7 +3978,7 @@ the off and trial modes nothing is written at all.
 | Missing plan row or fallback | volatile | `_async_enforce_floor_hold` | Holds at the floor; the reserve plan does not need an LP result. |
 | HA or communication lost | volatile | device dead-man | **No persistent safety net exists.** The dispatch expires after its duration and the inverter returns to self-consumption. The only protection is the renewed hold up to that expiry. What the vendor does after that is unconfirmed. |
 | Contact returns after expiry | volatile | `_async_renew_floor_hold` | The whole hold is written again at once. |
-| Confirmed real outage | volatile | `_async_renew_floor_hold` | The cutoff falls to the protection floor so the reserve is usable; the hold never writes a discharge power. |
+| Confirmed real outage | volatile | `_async_renew_floor_hold` | The cutoff falls to the protection floor. In the fake (which models an islanded inverter serving the house load in every mode, capped at `max_discharge_kw`) the reserve is then used down to that floor and not below. The hold never writes a discharge power. Real-inverter behaviour is unconfirmed. |
 
 The scenarios are in `tests/test_emergency_dispatch_scenarios.py`, parametrised
 over reserve off, on-not-raised and on-raised.

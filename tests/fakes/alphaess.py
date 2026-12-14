@@ -64,6 +64,10 @@ class FakeAlphaEss(FakeDevice):
         self.house_load_kw = 0.0
         self.battery_capacity_kwh = 10.0
         self.cutoff_enforced = False
+        # Opt-in outage model: with the grid down the inverter serves the house
+        # load from the battery in every mode, never above ``max_discharge_kw``.
+        self.off_grid = False
+        self.max_discharge_kw: float | None = None
         self.elapsed_minutes = 0.0
         self._armed = False
         self._bind(hass)
@@ -166,9 +170,13 @@ class FakeAlphaEss(FakeDevice):
         if self._armed:
             dispatch_minutes = min(minutes, max(0.0, duration - self.elapsed_minutes))
         power = float(self.registers[DISPATCH_POWER])
-        kwh = (
-            power * dispatch_minutes + self.house_load_kw * (minutes - dispatch_minutes)
-        ) / 60.0
+        load = self.house_load_kw
+        if self.off_grid:
+            power = max(power, load)
+            if self.max_discharge_kw is not None:
+                power = min(power, self.max_discharge_kw)
+                load = min(load, self.max_discharge_kw)
+        kwh = (power * dispatch_minutes + load * (minutes - dispatch_minutes)) / 60.0
         new = self.soc - kwh / self.battery_capacity_kwh * 100.0
         if self.cutoff_enforced and kwh > 0:
             floor = float(self.registers[DISPATCH_CUTOFF_SOC])
