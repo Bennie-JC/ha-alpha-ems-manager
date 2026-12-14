@@ -173,12 +173,10 @@ from .const import (
     SENSOR_EXPECTED_PV,
     SENSOR_EXPECTED_REMAINING_LOAD,
     SENSOR_EXPORT_PRICE,
-    SENSOR_FORECAST_ERROR_YESTERDAY,
     SENSOR_FORECAST_RELIABILITY,
     SENSOR_GRID_POWER,
     SENSOR_HOUSE_LOAD_POWER,
     SENSOR_IMPORT_PRICE,
-    SENSOR_LEARNING_DAYS,
     SENSOR_LP_PLAN_SERIES,
     SENSOR_MEASURED_LOAD_SO_FAR,
     SENSOR_MINIMUM_SOC_FORECAST,
@@ -239,7 +237,6 @@ from .ems_plan_view import (
     iso_utc,
     lp_series_rows,
 )
-from .ems_runtime.deprecation_notices import deprecated_use
 from .ems_runtime.health_collect import summarize
 from .ems_runtime.tariff_applied import last_applied
 from .plan import BatteryPlan
@@ -315,7 +312,6 @@ _DISPLAY_PRECISION: dict[str, int] = {
         (
             "expected_house_load_today",
             "expected_house_load_tomorrow",
-            "forecast_error_yesterday",
             "expected_base_load",
             "expected_pv",
             "measured_load_so_far",
@@ -973,98 +969,6 @@ def _tomorrow_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         **source,
         **_lp_load_attributes(coordinator, 1),
     }
-
-
-def _days_value(coordinator: AlphaEmsCoordinator) -> int | None:
-    """Return the number of calendar days that count as learned."""
-    confidence = coordinator.confidence
-    return None if confidence is None else confidence.learned_days
-
-
-def _days_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-    """Return retention and rejection context for the learned-day count."""
-    oldest, newest = coordinator.store.span
-    return {
-        "retained_days": len(coordinator.store.days),
-        "retained_intervals": coordinator.store.retained_intervals,
-        "history_start": None if oldest is None else oldest.isoformat(),
-        "history_end": None if newest is None else newest.isoformat(),
-        "rejected_quarters": coordinator.rejected_quarters,
-        "flexible_load_configured": coordinator.ev_configured,
-        "intervals_without_flexible_data": coordinator.invalid_ev_quarters,
-        # ``open_quarter_coverage`` deliberately absent. Attributes are captured
-        # when the coordinator writes state, and it only writes at the quarter
-        # tick plus five seconds -- by which point the open quarter is five
-        # seconds old and its coverage is always about 0.0. The number was true
-        # and useless, and reads as a fault. Diagnostics keep it, because that
-        # payload is built on demand and the figure means something there.
-        "last_rejected_reason": coordinator.last_rejected_reason,
-    }
-
-
-#: Repeated on both Phase-2 sensors, because the single most likely misreading
-#: of either number is that it compares whole days against whole days.
-_COMPARISON_BASIS: str = (
-    "baseline house load (measured minus any configured flexible load), "
-    "compared only on intervals where both a prediction and a trustworthy "
-    "measurement exist"
-)
-
-
-def _forecast_error_yesterday_value(
-    coordinator: AlphaEmsCoordinator,
-) -> float | None:
-    """Return yesterday's signed day-level forecast error in kWh.
-
-    Positive means the model predicted more than the house went on to use.
-    ``None`` whenever there is nothing honest to report: the day was never
-    matched, it carries a flag that makes the two sides incomparable, or no
-    interval of it resolved. Zero here would mean a perfect forecast, so
-    "no data" must never be allowed to render as one.
-    """
-    facts = (coordinator.data or {}).get("forecast_yesterday_error")
-    if not facts:
-        return None
-    return facts.get("signed_error_kwh")
-
-
-def _forecast_error_yesterday_attributes(
-    coordinator: AlphaEmsCoordinator,
-) -> dict[str, Any]:
-    """Return the small attribute set behind yesterday's error."""
-    facts = (coordinator.data or {}).get("forecast_yesterday_error")
-    if not facts:
-        return {"comparison_basis": _COMPARISON_BASIS, "intervals_compared": None}
-    return {
-        "absolute_error_kwh": facts.get("absolute_error_kwh"),
-        "error_percent": facts.get("error_percent"),
-        "predicted_kwh": facts.get("predicted_kwh"),
-        "actual_kwh": facts.get("actual_kwh"),
-        "mae_kwh_per_interval": facts.get("mae_kwh_per_interval"),
-        # How much of the day could actually be scored. A day with an outage
-        # compares fewer intervals, and the totals above are over those
-        # intervals only -- never a whole-day prediction against a part-day
-        # measurement.
-        "intervals_compared": facts.get("intervals_compared"),
-        "intervals_in_day": facts.get("intervals_in_day"),
-        "horizon_days": facts.get("horizon_days"),
-        "comparison_basis": _COMPARISON_BASIS,
-    }
-
-
-def _with_deprecated_use(
-    sensor_key: str,
-    attributes_fn: Callable[[AlphaEmsCoordinator], dict[str, Any]],
-) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
-    """Return ``attributes_fn`` plus ``deprecated_use`` naming the replacement."""
-
-    def _attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-        return {
-            **attributes_fn(coordinator),
-            "deprecated_use": deprecated_use(sensor_key),
-        }
-
-    return _attributes
 
 
 # -- Phase 3: the battery decision -------------------------------------------
@@ -2711,27 +2615,6 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         value_fn=_tomorrow_value,
         attributes_fn=_tomorrow_attributes,
         unrecorded=True,
-    ),
-    AlphaEmsSensorDescription(
-        key=SENSOR_LEARNING_DAYS,
-        name="Learning Days",
-        icon="mdi:calendar-check",
-        state_class=SensorStateClass.MEASUREMENT,
-        value_fn=_days_value,
-        attributes_fn=_with_deprecated_use(SENSOR_LEARNING_DAYS, _days_attributes),
-    ),
-    AlphaEmsSensorDescription(
-        key=SENSOR_FORECAST_ERROR_YESTERDAY,
-        name="Forecast Error Yesterday",
-        icon="mdi:delta",
-        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
-        # No device class: this is a signed difference, not consumption, and
-        # SensorDeviceClass.ENERGY would offer it to the Energy dashboard.
-        state_class=SensorStateClass.MEASUREMENT,
-        value_fn=_forecast_error_yesterday_value,
-        attributes_fn=_with_deprecated_use(
-            SENSOR_FORECAST_ERROR_YESTERDAY, _forecast_error_yesterday_attributes
-        ),
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_BATTERY_EFFICIENCY,
