@@ -126,6 +126,10 @@ class Problem:
     # never becomes an LP floor (``_applied_floors`` ignores it). None falls
     # back to ``emergency_floor_frac``.
     recovery_floor_frac: tuple[float, ...] | None = None
+    # Measured start SoC before it was clamped into the battery window (the LP
+    # needs ``soc0_kwh`` inside it). Only ``recovery_shortfall_kwh`` reads it, so
+    # a pack below the minimum still has a shortfall. None uses ``soc0_kwh``.
+    measured_soc0_kwh: float | None = None
     # One flag per step: True charges from PV only in that step (grid_charge
     # fixed at 0, so charge_ac <= pv_used). None means no step is restricted.
     pv_only_charge: Sequence[bool] | None = None
@@ -266,7 +270,11 @@ def recovery_shortfall_kwh(problem: Problem) -> float:
     b = problem.battery
     cap = b.capacity_kwh
     want = min(max(float(frac[0]), 0.0) * cap, cap * b.max_soc_frac)
-    return max(0.0, want - float(problem.soc0_kwh))
+    measured = problem.measured_soc0_kwh
+    soc = float(
+        problem.soc0_kwh if measured is None else min(measured, problem.soc0_kwh)
+    )
+    return max(0.0, want - soc)
 
 
 def _applied_floors(
@@ -581,6 +589,20 @@ def build_and_solve(
             gcols,
             [1.0] * len(gcols),
         )
+
+    if recovery and problem.measured_soc0_kwh is not None:
+        # The pack is physically below the minimum SoC (``soc0_kwh`` was clamped
+        # up to it): the LP would see no need to charge. Require the gap to be
+        # charged from the first step on, within the recovery cap and the power
+        # the step can take. Never a SoC floor; no effect at or above the minimum.
+        gap = min(
+            max(0.0, soc_lo - float(problem.measured_soc0_kwh)),
+            float(problem.recovery_grid_charge_kwh),
+        )
+        ccols0 = [int(c) for c in idx["charge_ac"][:, 0]]
+        gap = min(gap, float(sum(ub[c] for c in ccols0)))
+        if gap > 1e-9:
+            h.addRow(gap, inf, len(ccols0), ccols0, [1.0] * len(ccols0))
 
     if problem.terminal is not None:
         # v <= a_i + s_i * (soc_end - soc_lo) for every segment i

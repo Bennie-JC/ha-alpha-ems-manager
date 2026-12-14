@@ -1,0 +1,139 @@
+"""End to end: empty battery plus unconfirmed tariffs gives a bounded recovery.
+
+Synthetic install: 20 kWh battery, no emergency reserve, 10 % configured minimum
+SoC, state of charge at 5 %, grid charging allowed, tariff options unset (the
+supplier profile stays unconfirmed). The chain under test is the runner cycle
+(``ShadowRunner.async_run``), the live selector's blocked branch and the
+admission of the published target. Expected: one charge-only reserve-recovery
+target, bounded by the shortfall to the configured minimum; no export and no
+financial charge.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+from datetime import timedelta
+from types import SimpleNamespace
+
+import pytest
+
+from custom_components.alpha_ems_manager import ems_runner
+from custom_components.alpha_ems_manager.const import STEERING_EMS_LP
+from custom_components.alpha_ems_manager.execution import (
+    EXECUTION_INTENT_GRID_CHARGE,
+    admit_plan,
+    carry_forward,
+    parse_target,
+)
+from tests.test_ems_shadow_runner import CONFIG_FIELDS, _coordinator, _view
+from tests.test_ems_shadow_runner import NOW as RUNNER_NOW
+
+pytest.importorskip("highspy")
+
+from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
+
+CAPACITY = 20.0
+MIN_KWH = 2.0  # 10 % of 20 kWh
+SOC_KWH = 1.0  # 5 %
+SHORTFALL = MIN_KWH - SOC_KWH
+REASON = "blocked_unconfirmed_tariffs"
+
+
+def _coord():
+    coord = _coordinator(lambda p, s: solve_plan(p, time_limit_s=s))
+    coord.config = SimpleNamespace(
+        **{**CONFIG_FIELDS, "battery_capacity_kwh": CAPACITY}
+    )
+    return coord
+
+
+def _view_at(soc_kwh):
+    plan = SimpleNamespace(state=SimpleNamespace(energy_kwh=soc_kwh))
+    return dataclasses.replace(_view(), plan=plan)
+
+
+def _cycle(coord, view):
+    """Runner cycle, then the selector call with the production arguments."""
+    outcome = asyncio.run(coord.ems_shadow.async_run(coord, RUNNER_NOW, view))
+    assert outcome is not None and outcome.plan is not None
+    selector = ems_runner.LiveSelector()
+    now = RUNNER_NOW + timedelta(minutes=1)
+    targets = selector.select(
+        STEERING_EMS_LP,
+        outcome,
+        now,
+        reserve_floor_kwh=MIN_KWH,  # shadow._write_floor_kwh without a battery plan
+        measured_soc_kwh=getattr(coord.ems_shadow, "measured_soc_kwh", None),
+        allow_grid_charging=True,
+        guard=coord.ems_shadow.input_guard,
+        tariffs=coord.ems_shadow.tariff_assessment,
+    )
+    return outcome, selector, targets, now
+
+
+def test_empty_battery_unconfirmed_tariffs_yield_a_bounded_recovery_command():
+    coord = _coord()
+    outcome, selector, targets, now = _cycle(coord, _view_at(SOC_KWH))
+    assert coord.ems_shadow.tariff_assessment.confirmed is False
+    # The budget reached the LP although the emergency reserve is off.
+    assert coord.ems_shadow.last_outcome is outcome
+    assert sum(s.grid_charge_kwh for s in outcome.plan.steps) > 0.0
+    # The runner publishes exactly one reserve-recovery charge, nothing else.
+    assert selector.blocked_reason == REASON
+    assert selector.source == "lp" and not selector.own_mode_active
+    assert len(targets) == 1
+    target = targets[0]
+    assert target["purchase_class"] == "reserve_recovery"
+    assert target["charge_source"] == "grid"
+    assert target["purpose"] != "export"
+    assert 0.0 < target["battery_target_kwh"] <= SHORTFALL + 1e-6
+    # Admission accepts it and the carried run is a grid charge.
+    parsed = parse_target(target)
+    assert parsed is not None and parsed.intent == EXECUTION_INTENT_GRID_CHARGE
+    carry = carry_forward(None, targets, now)
+    assert carry.carried is not None
+    assert carry.refused is None
+    admitted = admit_plan(parsed, run=carry.carried, now=now)
+    assert admitted is not None
+    assert admitted.intent == EXECUTION_INTENT_GRID_CHARGE
+    assert admitted.rows
+    assert sum(r.battery_kwh for r in admitted.rows) <= SHORTFALL + 1e-6
+    for row in admitted.rows:
+        assert row.grid_export_target_kwh == 0.0
+        assert row.grid_export_caused_kwh == 0.0
+        assert row.grid_authorised_kwh <= SHORTFALL + 1e-6
+
+
+def test_battery_at_the_minimum_publishes_no_recovery():
+    coord = _coord()
+    outcome = asyncio.run(
+        coord.ems_shadow.async_run(coord, RUNNER_NOW, _view_at(MIN_KWH + 3.0))
+    )
+    selector = ems_runner.LiveSelector()
+    targets = selector.select(
+        STEERING_EMS_LP,
+        outcome,
+        RUNNER_NOW + timedelta(minutes=1),
+        reserve_floor_kwh=MIN_KWH,
+        guard=coord.ems_shadow.input_guard,
+        tariffs=coord.ems_shadow.tariff_assessment,
+    )
+    assert targets == ()
+    assert selector.reason == REASON
+
+
+def test_the_bridge_keeps_the_measured_soc_next_to_the_clamped_start():
+    coord = _coord()
+    asyncio.run(coord.ems_shadow.async_run(coord, RUNNER_NOW, _view_at(SOC_KWH)))
+    assert getattr(coord.ems_shadow, "measured_soc_kwh", None) == pytest.approx(SOC_KWH)
+    asyncio.run(coord.ems_shadow.async_run(coord, RUNNER_NOW, _view_at(7.0)))
+    assert getattr(coord.ems_shadow, "measured_soc_kwh", None) == pytest.approx(7.0)
+
+
+def test_a_pack_inside_its_window_is_not_forced_to_charge():
+    coord = _coord()
+    outcome = asyncio.run(
+        coord.ems_shadow.async_run(coord, RUNNER_NOW, _view_at(MIN_KWH + 3.0))
+    )
+    assert sum(s.grid_charge_kwh for s in outcome.plan.steps) == pytest.approx(0.0)
