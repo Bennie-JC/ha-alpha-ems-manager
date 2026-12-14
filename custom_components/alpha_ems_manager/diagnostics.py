@@ -1657,10 +1657,6 @@ async def async_get_config_entry_diagnostics(
         # projected trajectory would fall below it, and the provenance the
         # calculation deliberately does not consult. Nothing enforces it.
         "reserve": _reserve_report(coordinator),
-        # Phase 8. The least-cost way through the prices, load and production
-        # that are actually known: what the optimizer wants, what implemented
-        # actuators could achieve, what the difference costs, and why nothing is
-        # sent. Nothing here is executed.
         # Insight: plan summary, net return, forecast quality, missed value.
         # Aggregates and closed-enum strings only.
         "insight": _insight_report(coordinator),
