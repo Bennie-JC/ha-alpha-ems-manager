@@ -177,6 +177,8 @@ class PriceSourceInfo:
     has_future_prices: bool = False
     # Recorded days for this entity; set only when history was supplied.
     history_days: D[int] | None = None
+    # "import" or "export" when the name says so; None when it does not.
+    direction: D[str] | None = None
 
 
 @dataclass(frozen=True)

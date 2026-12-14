@@ -245,7 +245,7 @@ class BatteryPlan:
 
     @property
     def usable_energy_kwh(self) -> float | None:
-        """Return AC energy deliverable above the reserve, or ``None``.
+        """Return AC energy deliverable above the rounded write floor, or ``None``.
 
         The **deliverable** figure, one boundary crossing below the raw DC energy
         above the floor, because that is what the house could actually receive.
@@ -257,7 +257,7 @@ class BatteryPlan:
         """
         if self.state is None:
             return None
-        return self.state.deliverable_energy_kwh
+        return self.state.deliverable_dischargeable_kwh
 
     @property
     def coverage_hours(self) -> float | None:
@@ -609,6 +609,7 @@ def plan_as_dict(plan: BatteryPlan, tz: Any = None) -> dict[str, Any]:
             "configured_min_soc_percent": plan.reserve.configured_min_soc_percent,
             "effective_min_soc_percent": plan.reserve.effective_min_soc_percent,
             "discharge_floor_percent": plan.reserve.write_floor_percent,
+            "rounded_write_floor_percent": plan.reserve.rounded_write_floor_percent,
             "source": plan.reserve.source,
             "raised_above_configured": plan.reserve.raised_above_configured,
             "rule": (

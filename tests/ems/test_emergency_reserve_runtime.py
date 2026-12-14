@@ -38,7 +38,7 @@ ON = {
     CONF_EMERGENCY_TARGET_NORMAL: 0.3,
 }
 
-STALE = {"emergency_has_backup": False, "emergency_backup_max_kw": 1.0}
+STALE = {"emergency_backup_max_kw": 1.0}
 
 
 def _fc(v: float) -> ForecastSeries:
@@ -530,7 +530,6 @@ async def test_diagnostics_section_has_no_private_values(monkeypatch):
     section = rt.emergency_reserve_diagnostics(coord.emergency_reserve, NOW)
     assert set(section) == {
         "enabled",
-        "has_backup",
         "level",
         "reason",
         "percent",
