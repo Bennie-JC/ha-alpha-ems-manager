@@ -12,7 +12,7 @@
       },
       "detected": {
         "title": "Gedetecteerde installatie",
-        "description": "Dit is gevonden in uw installatie, met hoe zeker dat is:\n{detected}\nMarkeer wat niet klopt; daar wordt hierna naar gevraagd.",
+        "description": "Dit is gevonden in uw installatie, met hoe zeker dat is:\n{detected}\nWat zeker is, wordt zonder vraag overgenomen. Markeer wat bij \"graag bevestigen\" niet klopt; daar wordt hierna naar gevraagd.",
         "data": {
           "wrong_items": "Onjuiste items"
         },

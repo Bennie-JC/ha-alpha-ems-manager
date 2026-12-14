@@ -986,3 +986,19 @@ def test_en_and_nl_json_have_identical_key_sets() -> None:
     dutch = _leaf_keys(_translation_file("nl"))
     assert english - dutch == set(), "missing in nl"
     assert dutch - english == set(), "missing in en"
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_detected_step_explains_that_certain_roles_are_not_asked(lang: str) -> None:
+    import json
+    import pathlib
+
+    from custom_components.alpha_ems_manager.setup_profile import ORIGIN_LABELS
+
+    root = pathlib.Path(__file__).parents[1] / "custom_components/alpha_ems_manager"
+    step = json.loads((root / f"translations/{lang}.json").read_text())["config"][
+        "step"
+    ]["detected"]
+    assert "{detected}" in step["description"]
+    assert ORIGIN_LABELS[lang]["asked"] in step["description"]
+    assert set(ORIGIN_LABELS["en"]) == set(ORIGIN_LABELS["nl"])

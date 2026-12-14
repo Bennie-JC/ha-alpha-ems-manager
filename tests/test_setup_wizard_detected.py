@@ -16,6 +16,7 @@ from custom_components.alpha_ems_manager.setup_profile import (
     InstallationProfile,
     ProfileItem,
     confidence_label,
+    item_is_asked,
     missing_items,
     required_missing_items,
     set_profile_provider,
@@ -37,9 +38,12 @@ def _profile(
     *,
     skip: str | None = None,
     sources: tuple[tuple[str, str], ...] = _GRID_SOURCE,
+    by_key: dict[str, float] | None = None,
 ):
     items = tuple(
-        ProfileItem(i.category, i.key, i.value, confidence, "test")
+        ProfileItem(
+            i.category, i.key, i.value, (by_key or {}).get(i.key, confidence), "test"
+        )
         for i in stub_profile().items
         if i.key != skip
     )
@@ -105,7 +109,8 @@ async def test_detected_step_lists_items_grouped_with_confidence(
     assert result["step_id"] == "detected"
     text = result["description_placeholders"]["detected"]
     assert text.index("grid:") < text.index("solar:") < text.index("battery:")
-    assert "capacity_kwh: 10.0 (high)" in text
+    assert "capacity_kwh: 10.0 (high, found, please confirm)" in text
+    assert "present: True (high, found)" in text
     assert "0.9" not in text
 
 
@@ -124,7 +129,7 @@ async def test_everything_accepted_skips_missing_and_fills_draft(
 
 
 async def test_rejected_item_moves_to_missing_step(hass: HomeAssistant) -> None:
-    result = await _to_detected(hass, _profile(0.9))
+    result = await _to_detected(hass, _profile(0.9, by_key={"present": 0.3}))
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"wrong_items": ["battery_capacity_kwh", "ev_present"]}
     )
@@ -165,7 +170,7 @@ async def test_an_undetected_grid_meter_is_asked_and_only_that_one(
 async def test_rejected_value_is_not_kept_when_missing_answer_differs(
     hass: HomeAssistant,
 ) -> None:
-    result = await _to_detected(hass, _profile(0.9))
+    result = await _to_detected(hass, _profile(0.9, by_key={"present": 0.3}))
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"wrong_items": ["ev_present"]}
     )
@@ -177,3 +182,70 @@ async def test_rejected_value_is_not_kept_when_missing_answer_differs(
         result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["data"]["ev_planning_enabled"] is False
+
+
+@pytest.mark.parametrize(
+    ("confidence", "safety_critical", "asked"),
+    [
+        (1.0, False, False),
+        (1.0, True, False),
+        (0.7, False, False),
+        (0.7, True, True),
+        (0.3, False, True),
+        (0.3, True, True),
+    ],
+)
+def test_only_uncertain_roles_and_unsure_safety_roles_are_asked(
+    confidence: float, safety_critical: bool, asked: bool
+) -> None:
+    item = ProfileItem(
+        "ev", "present", True, confidence, "test", safety_critical=safety_critical
+    )
+    assert item_is_asked(item) is asked
+
+
+def test_battery_capacity_and_grid_meter_count_as_safety_critical() -> None:
+    for category, key in (
+        ("battery", "capacity_kwh"),
+        ("grid", "power_entity"),
+        ("grid", "connection_kw"),
+    ):
+        assert item_is_asked(ProfileItem(category, key, 1.0, 0.7, "test"))
+        assert not item_is_asked(ProfileItem(category, key, 1.0, 1.0, "test"))
+
+
+async def test_the_step_lists_only_the_roles_to_ask(hass: HomeAssistant) -> None:
+    profile = _profile(
+        1.0, by_key={"capacity_kwh": 0.7, "peak_kw": 0.7, "present": 0.3}
+    )
+    result = await _to_detected(hass, profile)
+    assert result["step_id"] == "detected"
+    options = result["data_schema"].schema["wrong_items"].config["options"]
+    assert [o["value"] for o in options] == ["battery_capacity_kwh", "ev_present"]
+    text = result["description_placeholders"]["detected"]
+    assert "capacity_kwh: 10.0 (medium, found, please confirm)" in text
+    assert "connection_kw: 10.0 (high, found)" in text
+
+
+async def test_the_step_is_skipped_when_every_role_is_reliable(
+    hass: HomeAssistant,
+) -> None:
+    result = await _to_detected(hass, _profile(1.0))
+    assert result["step_id"] == "safety"
+    assert result["data_schema"] is not None
+
+
+async def test_skipped_roles_are_still_accepted_into_the_draft(
+    hass: HomeAssistant,
+) -> None:
+    result = await _to_detected(hass, _profile(0.7, by_key={"capacity_kwh": 1.0}))
+    # Likely non-safety roles are skipped and the certain capacity too.
+    assert result["step_id"] == "detected"  # grid connection is likely + safety
+    options = result["data_schema"].schema["wrong_items"].config["options"]
+    assert [o["value"] for o in options] == ["grid_connection_kw"]
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await _confirm_safety(hass, result)
+    while result["step_id"] != "summary":
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["data"]["pv_peak_kw"] == 5.0
