@@ -431,7 +431,6 @@ async def test_the_entity_set_is_unchanged(
         "sensor.alpha_ems_control_state",
         "sensor.alpha_ems_decision_explanation",  # #1190
         "sensor.alpha_ems_decision_reason",
-        "sensor.alpha_ems_dynamic_battery_reserve",
         "sensor.alpha_ems_economic_action",
         "sensor.alpha_ems_economic_value",
         "sensor.alpha_ems_equivalent_cycles_today",  # #247

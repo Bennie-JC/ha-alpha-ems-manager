@@ -41,10 +41,6 @@ from .const import (
     MIN_DAY_COMPLETENESS,
     MIN_QUARTER_COVERAGE,
     PRICE_MAPPING_VERSION,
-    PV_REMAINING_CROSS_CHECK_FLOOR_KWH,
-    PV_REMAINING_CROSS_CHECK_FRACTION,
-    RESERVE_REPLENISHMENT_ASSUMPTION,
-    RESERVE_UNAVAILABLE_FORECAST,
     SLOTS_PER_DAY,
     STORAGE_VERSION,
 )
@@ -98,7 +94,6 @@ from .plan import plan_as_dict
 from .policy import DEFAULT_POLICY, SHIPPED_POLICIES
 from .price_forecast import PriceForecast
 from .pv_forecast import PvForecast, pv_error_metrics
-from .reserve import reserve_as_dict
 from .sensor import last_campaign_trade_fields
 from .solcast_source import SolcastFacts
 from .solcast_source import discover as discover_solcast
@@ -713,46 +708,6 @@ def _weekly_ledger(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
         return None
 
 
-def _pv_remaining(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-    """Return the remaining production the optimizer is planning on.
-
-    Summed over the horizon's own demands up to the end of the civil day, so it
-    is exactly the figure in use rather than a re-derivation of it. The tolerance
-    is the looser of a tenth and half a kilowatt-hour: a purely proportional test
-    would cry wolf at dusk, when a few hundred watt-hours remain and a rounding
-    difference is a large fraction of them.
-    """
-    plan = coordinator.battery_plan
-    if plan is None or plan.reserve_projection is None or plan.target_day is None:
-        return {"kwh": None, "intervals": 0, "tolerance_kwh": None}
-    count = expected_quarters_for(plan.target_day, dt_util.get_default_time_zone())
-    remaining = [
-        demand
-        for demand in plan.reserve_projection.demands
-        if demand.index < count and demand.pv_kwh is not None
-    ]
-    total = sum(demand.pv_kwh or 0.0 for demand in remaining)
-    return {
-        "kwh": round(total, 3),
-        "intervals": len(remaining),
-        "tolerance_kwh": round(
-            max(
-                total * PV_REMAINING_CROSS_CHECK_FRACTION,
-                PV_REMAINING_CROSS_CHECK_FLOOR_KWH,
-            ),
-            3,
-        ),
-        "rule": (
-            "the sum of the remaining quarter forecasts this plan was built on. "
-            "compare it against the production source's own remaining-today "
-            "figure: a difference beyond tolerance_kwh points at the site "
-            "selection or the interval mapping, not at either forecast. the "
-            "quarter series stays authoritative because an aggregate cannot say "
-            "when the production arrives"
-        ),
-    }
-
-
 def _max_feed_percent(coordinator: AlphaEmsCoordinator) -> float | None:
     """Return the inverter's own feed-in limit, as already read for Phase 4."""
     report = coordinator.control_report or {}
@@ -764,73 +719,6 @@ def _max_feed_percent(coordinator: AlphaEmsCoordinator) -> float | None:
 def _round_kw(value: float | None) -> float | None:
     """Round a power for reporting, preserving ``None``."""
     return None if value is None else round(value, BATTERY_KW_PRECISION)
-
-
-def _reserve_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-    """Summarise the Phase-7 requirement, and everything it rests on.
-
-    A dict rather than a list entry, deliberately: the eighteen-section ceiling
-    the payload is held to counts top-level *sections*, and Phases 5 and 6 both
-    grew by a key for the same reason.
-
-    Bounded by construction. ``reserve_as_dict`` publishes counts, totals, edges
-    and status only -- never the per-interval requirement, which would be a
-    hundred and ninety-two values against a sixteen-entry ceiling.
-    """
-    plan = coordinator.battery_plan
-    if plan is None or plan.reserve_projection is None:
-        return {
-            "available": False,
-            "unavailable_reason": RESERVE_UNAVAILABLE_FORECAST,
-            "note": (
-                "no reserve was calculated this refresh: the battery plan is "
-                "absent, so there were no limits and no horizon to walk. "
-                "Learning, both forecasts and every published sensor other than "
-                "Dynamic Battery Reserve are unaffected"
-            ),
-            "decides_nothing": (
-                "Phase 7 calculates a requirement. It never enforces it, never "
-                "charges or discharges because of it, and never consults a price"
-            ),
-        }
-
-    data = coordinator.data or {}
-    absorption = data.get("pv_absorption") or {}
-    window = coordinator.last_record.window
-
-    return reserve_as_dict(
-        plan.reserve_projection,
-        same_interval_only=plan.reserve_same_interval_only,
-        pv_blind=plan.reserve_pv_blind,
-        state=plan.state,
-        comparison=plan.reserve_comparison,
-        provenance={
-            "replenishment_assumption": RESERVE_REPLENISHMENT_ASSUMPTION,
-            # Recorded, and read by nothing. The live installation flipped this
-            # from true to false inside fifteen minutes because a dispatch began,
-            # while the load and production forecasts did not move at all -- so a
-            # requirement that consulted it would have jumped for no physical
-            # reason, and yesterday's requirement would not be reproducible.
-            "pv_absorption_modelled": absorption.get("modelled"),
-            "pv_absorption_reason": absorption.get("reason"),
-            # Also read by nothing. Reported because the requirement carries no
-            # margin for forecast error, and a *negative* bias means the load
-            # model is under-predicting, which biases the requirement low. Naming
-            # the direction is Phase 7's obligation; correcting for it is Phase 9.
-            # Read through the window's own reporting form rather than rounded
-            # again here, so this figure and the one in ``forecast_history``
-            # cannot drift to different precisions.
-            "forecast_bias_kwh_per_interval": window.as_dict()["bias_kwh_per_interval"],
-            "forecast_days_compared": window.days_compared,
-            "forecast_basis": (
-                "required_reserve_kwh is a point estimate over the published "
-                "load and production forecasts. No forecast-error margin is "
-                "applied. Where the measured load bias above is negative the "
-                "load model is under-predicting, so the requirement may be "
-                "biased low. Nothing here is consumed by the calculation"
-            ),
-        },
-    )
 
 
 def _battery_report(coordinator: AlphaEmsCoordinator, tz: Any) -> dict[str, Any]:
@@ -1691,11 +1579,6 @@ async def async_get_config_entry_diagnostics(
         "battery_capacity": _battery_capacity_report(coordinator),
         # The normal emergency reserve: value, source and confidence.
         "emergency_reserve_normal": _learned_reserve_report(coordinator),
-        # Phase 7. How much stored energy the forecast says must remain
-        # available, the two counterfactuals it is bracketed by, where the
-        # projected trajectory would fall below it, and the provenance the
-        # calculation deliberately does not consult. Nothing enforces it.
-        "reserve": _reserve_report(coordinator),
         # Insight: plan summary, net return, forecast quality, missed value.
         # Aggregates and closed-enum strings only.
         "insight": _insight_report(coordinator),
@@ -1725,17 +1608,6 @@ async def async_get_config_entry_diagnostics(
         },
         "pv": {
             "enabled": config.use_pv_forecast,
-            # What the optimizer thinks is still to come today, summed from the
-            # same per-quarter forecast it plans on.
-            #
-            # Published to be *compared*, not consumed. The source has its own
-            # remaining-today entity, and if the two disagree materially the fault
-            # is in the mapping or the site selection rather than in either
-            # forecast -- which is a question a reader can only answer if this
-            # figure is visible. The quarter-level series stays authoritative: an
-            # aggregate cannot say *when* production arrives, and when is most of
-            # what the optimizer needs to know.
-            "remaining_today": _pv_remaining(coordinator),
             # Probed **now**, not read from the last refresh. The two are not the
             # same thing, and printing a stale capability beside live source
             # readings is what made the beta.9 defect look like a contradiction:

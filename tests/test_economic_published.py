@@ -83,7 +83,6 @@ CORE_ATTRIBUTES = {
 UNCHANGED = (
     "sensor.alpha_ems_planned_battery_power",
     "sensor.alpha_ems_usable_battery_energy",
-    "sensor.alpha_ems_dynamic_battery_reserve",
     "sensor.alpha_ems_control_state",
 )
 

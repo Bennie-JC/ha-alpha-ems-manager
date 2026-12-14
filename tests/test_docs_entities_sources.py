@@ -8,14 +8,13 @@ from pathlib import Path
 
 import pytest
 
-from .planning_sensor_registry import NO_PLAN_SOURCE, PLANNING_SENSORS
+from .planning_sensor_registry import PLANNING_SENSORS
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = (
     ("docs/en/entities.md", "## Plan and execution"),
     ("docs/nl/entities.md", "## Plan en uitvoering"),
 )
-NO_SOURCE_PHRASE = "no plan_source"
 
 
 def _section(root: Path, rel: str, heading: str) -> str:
@@ -37,11 +36,7 @@ def check_docs(root: Path) -> list[str]:
             if line.lstrip().startswith("|")
         ]
         for key in PLANNING_SENSORS:
-            needed = (
-                (NO_SOURCE_PHRASE,)
-                if key in NO_PLAN_SOURCE
-                else ("plan_source", "basis")
-            )
+            needed = ("plan_source", "basis")
             if not any(
                 f"`{key}`" in row and all(n in row for n in needed) for row in rows
             ):
@@ -72,16 +67,3 @@ def test_check_fails_when_a_key_is_stripped(tmp_path: Path, copy_index: int) -> 
     )
     problems = check_docs(tmp_path)
     assert problems and all(key in p and rel in p for p in problems)
-
-
-def test_no_plan_source_key_needs_the_phrase(tmp_path: Path) -> None:
-    for rel, _ in DOCS:
-        target = tmp_path / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(ROOT / rel, target)
-    path = tmp_path / DOCS[0][0]
-    path.write_text(
-        path.read_text(encoding="utf-8").replace(NO_SOURCE_PHRASE, "x"),
-        encoding="utf-8",
-    )
-    assert any("dynamic_battery_reserve" in p for p in check_docs(tmp_path))

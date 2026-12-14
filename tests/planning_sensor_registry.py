@@ -67,14 +67,4 @@ PLANNING_SENSORS: dict[str, dict[str, tuple[str, ...]]] = {
         ),
         "dp_only_attributes": ("requested_mode",),
     },
-    # The reserve is not plan-sourced: it publishes no plan_source at all. Unlike
-    # the issue table, ``basis`` is not DP-only here: the reserve publishes its own
-    # (non-LP) basis, which the guard checks separately.
-    "dynamic_battery_reserve": {
-        "lp_attributes": (),
-        "dp_only_attributes": ("plan_source",),
-    },
 }
-
-#: Sensors that deliberately publish no ``plan_source``.
-NO_PLAN_SOURCE = {"dynamic_battery_reserve"}

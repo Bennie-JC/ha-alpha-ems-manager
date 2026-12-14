@@ -518,3 +518,171 @@ def test_the_hold_ends_with_the_resting_cleanup_once_no_floor_applies() -> None:
     assert sent[0] == ((DISPATCH_ENABLE, "turn_off"),)
     assert sent[1] == tuple((s.entity_id, s.service) for s in plan_dispatch_cleanup())
     assert coord._floor_hold is None
+
+
+# -- the PV curtail actuator --------------------------------------------------
+
+from custom_components.alpha_ems_manager.ems.execution.actuator import (  # noqa: E402
+    STATUS_DENIED,
+    STATUS_FALLBACK,
+    STATUS_VERIFIED,
+    run_actuation,
+)
+from custom_components.alpha_ems_manager.ems.execution.permission import (  # noqa: E402
+    PermissionSafety,
+)
+from tests.fakes import FakePvLimit  # noqa: E402
+
+
+def _no_sleep(_seconds: float) -> None:
+    return None
+
+
+def _pv_actuator(hass, pv: FakePvLimit):
+    """Actuator over the fake number entity; the fake services run on hass.loop."""
+
+    def read() -> float | None:
+        state = hass.states.get(pv.entity_id)
+        return float(state.state) if state else None
+
+    def write(value: float) -> None:
+        pv.manual_change(pv.entity_id, value)
+        pv.calls.append(("number", "set_value", {"value": value}))
+
+    return adapter.PvCurtailActuator(read, write, 0.0, 5000.0)
+
+
+# Reserve states: normal (above floor), raised floor (still above), below floor.
+RESERVE_STATES = {
+    "normal": PermissionSafety(reserve_floor_kwh=3.0, soc_kwh=6.0),
+    "raised": PermissionSafety(reserve_floor_kwh=6.0, reserve_raised=True, soc_kwh=6.5),
+    "below_floor": PermissionSafety(
+        reserve_floor_kwh=6.0, reserve_raised=True, soc_kwh=5.0
+    ),
+}
+
+
+def _open_gate(monkeypatch) -> adapter.GateResult:
+    monkeypatch.setattr(adapter, "ALPHAESS_EXTENDED_DISPATCH_AVAILABLE", True)
+    return adapter.extended_dispatch_gate(_gate_snapshot(), ALLOW, True)
+
+
+@pytest.mark.parametrize("state", list(RESERVE_STATES))
+def test_curtail_permission_follows_the_reserve_floor(monkeypatch, state) -> None:
+    gate = _open_gate(monkeypatch)
+    assert gate.open
+    perm = adapter.pv_curtail_permission(
+        "active", True, "automatic", RESERVE_STATES[state], gate
+    )
+    assert perm.allowed is (state != "below_floor")
+    if state == "below_floor":
+        assert perm.blocker_code == "safety_reserve"
+
+
+@pytest.mark.parametrize(
+    ("mode", "permit", "blocker"),
+    [
+        ("trial", True, "mode_trial"),
+        ("off", True, "mode_off"),
+        ("active", False, "not_permitted"),
+    ],
+)
+def test_no_curtail_in_trial_off_or_without_permit(
+    monkeypatch, mode, permit, blocker
+) -> None:
+    gate = _open_gate(monkeypatch)
+    perm = adapter.pv_curtail_permission(
+        mode, permit, "automatic", RESERVE_STATES["normal"], gate
+    )
+    assert (perm.allowed, perm.blocker_code) == (False, blocker)
+
+
+@pytest.mark.parametrize(
+    "allow",
+    [frozenset(), adapter.parse_extended_allowlist("other|9.9.9")],
+)
+def test_a_model_off_the_allowlist_is_capability_not_available(
+    monkeypatch, allow
+) -> None:
+    monkeypatch.setattr(adapter, "ALPHAESS_EXTENDED_DISPATCH_AVAILABLE", True)
+    gate = adapter.extended_dispatch_gate(_gate_snapshot(), allow, True)
+    perm = adapter.pv_curtail_permission(
+        "active", True, "automatic", RESERVE_STATES["normal"], gate
+    )
+    assert (perm.allowed, perm.blocker_code) == (False, "capability_not_available")
+
+
+def test_the_shipped_closed_gate_refuses_curtail() -> None:
+    gate = adapter.extended_dispatch_gate(_gate_snapshot(), ALLOW, True)
+    perm = adapter.pv_curtail_permission(
+        "active", True, "automatic", RESERVE_STATES["normal"], gate
+    )
+    assert perm.blocker_code == "capability_not_available"
+
+
+async def test_curtail_is_written_verified_and_restored(hass, monkeypatch) -> None:
+    gate = _open_gate(monkeypatch)
+    pv = FakePvLimit(hass)
+    act = _pv_actuator(hass, pv)
+    perm = adapter.pv_curtail_permission(
+        "active", True, "automatic", RESERVE_STATES["normal"], gate
+    )
+    result = run_actuation(
+        act, adapter.PvCurtailIntent(1200.0), perm, tolerance=0.5, clock=_no_sleep
+    )
+    assert result.status == STATUS_VERIFIED and result.wrote and result.verified
+    assert float(hass.states.get(pv.entity_id).state) == 1200.0
+    act.restore()
+    assert float(hass.states.get(pv.entity_id).state) == 5000.0
+
+
+async def test_a_limit_that_does_not_land_falls_back_to_the_previous(
+    hass, monkeypatch
+) -> None:
+    gate = _open_gate(monkeypatch)
+    pv = FakePvLimit(hass)
+    base_write = _pv_actuator(hass, pv)._write
+    writes: list[float] = []
+
+    def write(value: float) -> None:
+        writes.append(value)
+        if value != 5000.0:  # the curtail write is ignored, the restore lands
+            return
+        base_write(value)
+
+    act = adapter.PvCurtailActuator(
+        lambda: float(hass.states.get(pv.entity_id).state), write, 0.0, 5000.0
+    )
+    perm = adapter.pv_curtail_permission(
+        "active", True, "automatic", RESERVE_STATES["normal"], gate
+    )
+    result = run_actuation(act, adapter.PvCurtailIntent(1200.0), perm, clock=_no_sleep)
+    assert result.status == STATUS_FALLBACK and result.reason == "verify_failed"
+    assert writes == [1200.0, 1200.0, 5000.0]
+    assert float(hass.states.get(pv.entity_id).state) == 5000.0
+
+
+async def test_a_denied_permission_writes_nothing(hass) -> None:
+    pv = FakePvLimit(hass)
+    act = _pv_actuator(hass, pv)
+    perm = adapter.pv_curtail_permission(
+        "trial",
+        True,
+        "automatic",
+        RESERVE_STATES["normal"],
+        adapter.GateResult(True, "open"),
+    )
+    result = run_actuation(act, adapter.PvCurtailIntent(0.0), perm, clock=_no_sleep)
+    assert result.status == STATUS_DENIED and not result.wrote
+    assert pv.calls == []
+
+
+async def test_the_limit_is_clamped_into_the_device_range(hass, monkeypatch) -> None:
+    gate = _open_gate(monkeypatch)
+    pv = FakePvLimit(hass)
+    act = _pv_actuator(hass, pv)
+    perm = adapter.pv_curtail_permission(
+        "active", True, "automatic", RESERVE_STATES["normal"], gate
+    )
+    run_actuation(act, adapter.PvCurtailIntent(-50.0), perm, clock=_no_sleep)
+    assert float(hass.states.get(pv.entity_id).state) == 0.0

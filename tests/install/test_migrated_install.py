@@ -205,3 +205,16 @@ async def test_old_flags_map_once_to_permits(hass: HomeAssistant, combo: int) ->
         assert entry.options[key] is flags[key]
     assert entry.options["permit_pv_curtail"] is False
     assert entry.options["outage_automatic_control"] is True
+
+
+def test_map_airco_devices_gives_a_one_entry_list_and_keeps_the_old_key() -> None:
+    from custom_components.alpha_ems_manager.migration import map_airco_devices
+
+    out = map_airco_devices({"airco_device": " climate.living "})
+    assert out["airco_devices"] == ["climate.living"]
+    assert out["airco_device"] == " climate.living "
+    assert map_airco_devices(out) == out
+    kept = {"airco_device": "climate.a", "airco_devices": ["climate.b", "climate.c"]}
+    assert map_airco_devices(kept) == kept
+    assert "airco_devices" not in map_airco_devices({"airco_device": "  "})
+    assert "airco_devices" not in map_airco_devices({})

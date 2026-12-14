@@ -350,10 +350,10 @@
       },
       "energy": {
         "title": "Energy dashboard",
-        "description": "Classify the devices of your Home Assistant energy dashboard. Devices by number:\n{devices}\n\nWithout an energy dashboard configuration there is nothing to classify and nothing is saved.",
+        "description": "Classify the devices of your Home Assistant energy dashboard. Devices in order (the fields below follow the same order):\n{devices}\n\nWithout an energy dashboard configuration there is nothing to classify and nothing is saved.",
         "data": {
           "energy_prefill_sources": "Fill empty sources from the energy dashboard",
-          "device_role": "Role of this device"
+          "device_role": "Function of the device with the same number in the list above"
         },
         "data_description": {
           "energy_prefill_sources": "Off by default. When on, the grid, PV and battery power sensors of the energy dashboard are stored in source fields that are still empty. Existing values are never replaced."
@@ -1192,9 +1192,6 @@
       },
       "battery_usable_energy": {
         "name": "Usable Battery Energy"
-      },
-      "dynamic_battery_reserve": {
-        "name": "Dynamic Battery Reserve"
       },
       "minimum_soc_forecast": {
         "name": "Minimum SoC Forecast"

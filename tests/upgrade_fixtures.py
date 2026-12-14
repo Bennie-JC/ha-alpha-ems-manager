@@ -28,7 +28,6 @@ KNOWN_OPTIONAL_SENSOR_KEYS: frozenset[str] = frozenset(
     {
         # No solved plan after the first cycle of a synthetic install.
         "battery_planned_power",
-        "dynamic_battery_reserve",
         "economic_action",
         "next_planned_action",
         "minimum_soc_forecast",
