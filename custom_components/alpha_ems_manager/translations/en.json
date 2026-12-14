@@ -1126,6 +1126,7 @@
       "ng_fallback_reason": {
         "name": "Fallback reason",
         "state": {
+          "none": "No fallback",
           "solver_failed": "Solver failed",
           "solver_timeout": "Solver timed out",
           "inputs_missing": "Inputs missing",
@@ -1222,6 +1223,15 @@
         "state_attributes": {
           "next_percent": {
             "name": "Next reserve"
+          },
+          "status": {
+            "name": "Status"
+          },
+          "reason": {
+            "name": "Reason"
+          },
+          "horizon_end": {
+            "name": "Horizon end"
           }
         }
       },
@@ -1324,7 +1334,18 @@
         "name": "Battery Return"
       },
       "ng_decision_explanation": {
-        "name": "Decision explanation"
+        "name": "Decision explanation",
+        "state_attributes": {
+          "recovery_mode": {
+            "name": "Recovery mode"
+          },
+          "reserve_level": {
+            "name": "Reserve level"
+          },
+          "level_source": {
+            "name": "Level source"
+          }
+        }
       },
       "ng_plan_horizon": {
         "name": "Plan horizon"
