@@ -40,6 +40,7 @@ from .const import (
 from .ems.assets.airco import AircoLoad
 from .ems.assets.battery import BatterySpec, EfficiencyBand
 from .ems.assets.boiler_buffer import BoilerBufferLoad
+from .ems.assets.ev import EvCharger
 from .ems.assets.pv import InverterSpec
 from .ems.emergency_reserve.runtime import physical_floor_percent
 from .ems.emergency_reserve.types import RiskLevel
@@ -937,15 +938,28 @@ class JointProblemBuilder:
 
     def solve(self, *, time_limit_s: float | None = None) -> PlanResult:
         """Solve the joint problem; the plan carries one intent per load."""
-        problem = self.build()
-        plan = solve_plan(problem, time_limit_s=time_limit_s)
-        kinds = {x.spec.name: "load" for x in problem.loads}
-        kinds.update({d.load.spec.name: d.kind for d in self._devices})
-        intents = {
-            name: DeviceIntent(name, kinds.get(name, "load"), kw)
-            for name, kw in plan.loads.items()
-        }
-        return replace(plan, intents=intents)
+        return solve_joint(self.build(), time_limit_s=time_limit_s)
+
+
+def _load_kind(load: Any) -> str:
+    if isinstance(load, AircoLoad):
+        return "airco"
+    if isinstance(load, BoilerBufferLoad):
+        return "boiler"
+    if isinstance(load, EvCharger):
+        return "ev"
+    return "load"
+
+
+def solve_joint(problem: Problem, *, time_limit_s: float | None = None) -> PlanResult:
+    """Solve ``problem`` and attach one ``DeviceIntent`` per planned load."""
+    plan = solve_plan(problem, time_limit_s=time_limit_s)
+    kinds = {x.spec.name: _load_kind(x) for x in problem.loads}
+    intents = {
+        name: DeviceIntent(name, kinds.get(name, "load"), kw)
+        for name, kw in plan.loads.items()
+    }
+    return replace(plan, intents=intents)
 
 
 def _curtail_allowed(snap: BridgeSnapshot) -> bool:

@@ -144,7 +144,6 @@ from .ems.optimizer.result import (
     ObjectiveBreakdown,
     PlanResult,
     StepPlan,
-    solve_plan,
 )
 from .ems.outage import const as outage_const
 from .ems.outage.const import CONF_OUTAGE_AUTOMATIC_CONTROL
@@ -218,6 +217,7 @@ from .ems_bridge import (
     LaterOutlook,
     build_problem_inputs,
     entry_options,
+    solve_joint,
 )
 from .ems_history import (
     add_back_flexible,
@@ -471,6 +471,19 @@ def airco_planning_state(coordinator: Any, options: Mapping[str, Any]) -> str:
     if observed_indoor_c(coordinator, options) is None:
         return "no_indoor_signal"
     return "active"
+
+
+def _airco_units(
+    airco: AircoInputs | None, options: Mapping[str, Any]
+) -> tuple[AircoInputs, ...]:
+    """One ``AircoInputs`` per configured airco unit (shared room readings).
+
+    Fewer than two units keeps the single-airco path (``()``).
+    """
+    if airco is None:
+        return ()
+    count = len(dict.fromkeys(read_airco_devices(options)))
+    return (airco,) * count if count > 1 else ()
 
 
 def airco_from_options(
@@ -1448,6 +1461,13 @@ def snapshot_from_refresh(
         market = []
     learned = getattr(coordinator, "learned_battery", None)
     learned_confidence = getattr(learned, "confidence", None)
+    airco = airco_from_options(
+        coordinator,
+        options,
+        horizon_steps,
+        now=now,
+        weather=getattr(coordinator, "weather", None),
+    )
     return BridgeSnapshot(
         now=now,
         tariffs_confirmed=assessment.confirmed and by_step.confirmed,
@@ -1494,13 +1514,8 @@ def snapshot_from_refresh(
         ),
         pv_curtail_supported=options.get(CONF_PV_CURTAIL_SUPPORTED, False) is True,
         steering=str(parse_steering(options.get(CONF_STEERING))),
-        airco=airco_from_options(
-            coordinator,
-            options,
-            horizon_steps,
-            now=now,
-            weather=getattr(coordinator, "weather", None),
-        ),
+        airco=airco,
+        aircos=_airco_units(airco, options),
         boiler=boiler_from_options(coordinator, options, horizon_steps),
         later_outlook=_later_outlook(view, load, imports, exports, extended),
         horizon_steps=horizon_steps,
@@ -1740,7 +1755,7 @@ class ShadowRunner:
 
     loop: PlannerLoop = field(
         default_factory=lambda: PlannerLoop(
-            lambda p, s: solve_plan(p, time_limit_s=s), 10.0
+            lambda p, s: solve_joint(p, time_limit_s=s), 10.0
         )
     )
     timings: SolveTimings = field(default_factory=SolveTimings)
