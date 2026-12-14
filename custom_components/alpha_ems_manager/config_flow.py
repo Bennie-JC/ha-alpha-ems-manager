@@ -346,9 +346,11 @@ from .option_provenance import (
 )
 from .setup_profile import (
     CONFIDENCE_LABELS,
+    ORIGIN_LABELS,
     confidence_label,
     get_profile,
     item_id,
+    item_is_asked,
     required_missing_items,
     spec_for,
 )
@@ -2292,12 +2294,16 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
         words = CONFIDENCE_LABELS.get(
             self.hass.config.language, CONFIDENCE_LABELS["en"]
         )
+        origins = ORIGIN_LABELS.get(self.hass.config.language, ORIGIN_LABELS["en"])
         lines = []
         for category in profile.categories():
             lines.append(f"{category}:")
             for item in profile.by_category(category):
                 label = words[confidence_label(item.confidence)]
-                lines.append(f"- {item.key}: {item.value} ({label})")
+                parts = [label, origins.get(item.origin, item.origin)]
+                if item_is_asked(item):
+                    parts.append(origins["asked"])
+                lines.append(f"- {item.key}: {item.value} ({', '.join(parts)})")
         return "\n".join(lines)
 
     async def async_step_detected(
@@ -2308,9 +2314,12 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
         items = {(i.category, i.key): i for i in state.profile.items}
         if not items:
             return await self._async_goto("detected")
-        if user_input is not None:
-            wrong = set(user_input.get(CONF_WRONG_ITEMS, []))
-            state.rejected = {ck for ck in items if item_id(*ck) in wrong}
+        # Only roles the automatic recognition is not sure about are asked; the
+        # rest is accepted without a question and stays listed in the text.
+        asked = {ck: i for ck, i in items.items() if item_is_asked(i)}
+        if user_input is not None or not asked:
+            wrong = set((user_input or {}).get(CONF_WRONG_ITEMS, []))
+            state.rejected = {ck for ck in asked if item_id(*ck) in wrong}
             for ck, item in items.items():
                 if ck not in state.rejected:
                     state.draft[spec_for(*ck).storage_key] = item.value
@@ -2321,7 +2330,7 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
             selector.SelectOptionDict(
                 value=item_id(*ck), label=f"{ck[0]} / {ck[1]}: {item.value}"
             )
-            for ck, item in items.items()
+            for ck, item in asked.items()
         ]
         schema = vol.Schema(
             {

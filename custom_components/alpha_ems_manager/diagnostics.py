@@ -1247,7 +1247,7 @@ async def _comparison_report(
 def _installation_profile(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
     """Redacted installation profile, or None while no workstream has set one."""
     profile = getattr(coordinator, "installation_profile", None)
-    return None if profile is None else redacted_profile(profile)
+    return None if profile is None else redacted_profile(profile, with_evidence=True)
 
 
 async def async_get_config_entry_diagnostics(

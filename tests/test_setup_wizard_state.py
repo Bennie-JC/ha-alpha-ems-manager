@@ -67,6 +67,8 @@ def test_stub_is_synthetic_and_has_the_agreed_fields() -> None:
         "value",
         "confidence",
         "source",
+        "safety_critical",
+        "origin",
     }
     with pytest.raises(dataclasses.FrozenInstanceError):
         profile.items = ()  # type: ignore[misc]

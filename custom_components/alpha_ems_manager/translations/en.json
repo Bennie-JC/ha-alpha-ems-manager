@@ -12,7 +12,7 @@
       },
       "detected": {
         "title": "Detected installation",
-        "description": "This is what was found in your installation, with how sure we are:\n{detected}\nMark the items that are wrong; you will be asked for them next.",
+        "description": "This is what was found in your installation, with how sure we are:\n{detected}\nItems that are certain are accepted without asking. Mark the items marked \"please confirm\" that are wrong; you will be asked for them next.",
         "data": {
           "wrong_items": "Wrong items"
         },
