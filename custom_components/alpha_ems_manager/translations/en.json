@@ -926,7 +926,7 @@
         "name": "Control Mode",
         "state": {
           "off": "Off",
-          "shadow": "Shadow",
+          "trial": "Trial",
           "active": "Live"
         }
       }

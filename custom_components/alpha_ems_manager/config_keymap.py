@@ -61,6 +61,7 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "boiler_volume_l",
         "contract_id",
         "control_execution_enabled",
+        "control_mode",
         "control_export_margin_percent",
         "control_horizon_minutes",
         "daily_house_load_entity",
