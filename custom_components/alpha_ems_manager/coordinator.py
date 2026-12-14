@@ -170,6 +170,7 @@ from .const import (
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
     CONF_OWN_PRICE_SOURCE_ENABLED,
     CONF_OWN_PRICE_SOURCE_ORDER,
+    CONF_PERMIT_BATTERY,
     CONF_PRICE_RETENTION_DAYS,
     CONF_PV_POWER_ALT_ENTITY,
     CONF_PV_POWER_ENTITY,
@@ -268,6 +269,7 @@ from .const import (
     EXECUTION_VERIFY_MARKER_ON,
     EXECUTION_VERIFY_NO_FAMILY_ACTIVE,
     EXECUTION_WITHDRAWAL_STOP_REASONS,
+    FLOOR_ENFORCE_BACKOFF,
     FLOOR_ENFORCE_BUSY,
     FLOOR_ENFORCE_FAILED,
     FLOOR_ENFORCE_HELD,
@@ -474,6 +476,14 @@ from .economic_snapshot import (
     start_energy_at_index,
 )
 from .ems.discovery.profile import InstallationProfile
+from .ems.emergency_reserve.enforcement_status import (
+    BLOCK_COMMAND_FAILED,
+    BLOCK_ENTITY_UNAVAILABLE,
+    BLOCK_READBACK_MISMATCH,
+    ReserveEnforcementStatus,
+    attempt_due,
+    next_status,
+)
 from .ems.emergency_reserve.learned import ReserveSuggestion
 from .ems.emergency_reserve.runtime import (
     effective_discharge_floor_percent,
@@ -571,6 +581,7 @@ from .ems_runtime.price_notice import PriceNotice, sync_price_issue
 from .ems_runtime.price_options import resolve_price_options
 from .ems_runtime.prices import update_price_history
 from .ems_runtime.registry_notice import effective_rules
+from .ems_runtime.reserve_enforcement_notice import sync_reserve_enforcement_issue
 from .ems_runtime.roles import (
     build_role_accumulators,
     pair_role_quarter,
@@ -1200,10 +1211,14 @@ class SourceConfig:
                 value(CONF_GRID_CHARGE_BUDGET_KWH),
                 DEFAULT_GRID_CHARGE_BUDGET_KWH,
             ),
+            # ``permit_battery`` wins when present; the old key is the fallback.
             control_execution_enabled=bool(
                 value(
-                    CONF_CONTROL_EXECUTION_ENABLED,
-                    DEFAULT_CONTROL_EXECUTION_ENABLED,
+                    CONF_PERMIT_BATTERY,
+                    value(
+                        CONF_CONTROL_EXECUTION_ENABLED,
+                        DEFAULT_CONTROL_EXECUTION_ENABLED,
+                    ),
                 )
             ),
             # One resolver feeds the planner and the diagnostics block, so the
@@ -1968,6 +1983,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     #: ``device_function_results``.
     device_functions: Mapping[str, DeviceFunction] | None = None
 
+    #: Class defaults so a coordinator built without ``__init__`` sees them too;
+    #: ``__init__`` assigns the same values per instance.
+    reserve_enforcement: ReserveEnforcementStatus = ReserveEnforcementStatus()
+    _reserve_enforcement_tried: datetime | None = None
+    _send_failure: str | None = None
+
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Initialise the coordinator for ``entry``."""
         super().__init__(
@@ -1982,6 +2003,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.entry = entry
         #: Emergency reserve decision; set by the wiring, ``None`` while off.
         self.emergency_reserve: ReserveDecision | None = None
+        #: Retry state, block reason and repair notice of the reserve floor
+        #: enforcement (read by the sensor attributes and diagnostics).
+        self.reserve_enforcement = ReserveEnforcementStatus()
+        self._reserve_enforcement_tried: datetime | None = None
+        #: Why the last send of the floor hold did not land (``None`` when it did).
+        self._send_failure: str | None = None
         #: The inverter time-schedule options. An options change reloads the entry,
         #: so building them here covers setup and every options update.
         self._schedule_options: dict[str, Any] = {
@@ -7834,6 +7861,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 ", ".join(str(step.service) for step in steps),
             )
             return True
+        self._send_failure = None
         try:
             await async_execute(
                 self.hass,
@@ -7843,9 +7871,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         except (ControlExecutionUnavailable, ControlActionNotPermitted):
             _LOGGER.warning("A Dispatch write was refused at the send site")
+            self._send_failure = BLOCK_COMMAND_FAILED
             return False
         except Exception:
             _LOGGER.exception("A Dispatch write could not be sent")
+            self._send_failure = BLOCK_COMMAND_FAILED
             return False
         self._last_control_write = now
         if verify is None:
@@ -8159,9 +8189,37 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         renewal owns it. Retry and block reasons are not decided here; the caller
         gets the result of this attempt.
         """
+        if not attempt_due(
+            self.reserve_enforcement, self._reserve_enforcement_tried, now
+        ):
+            return FLOOR_ENFORCE_BACKOFF
         result = await self._floor_enforcement_attempt(now, snapshot)
         self._floor_enforcement = (result, now)
+        self._note_reserve_enforcement(result, now)
         return result
+
+    @callback
+    def _note_reserve_enforcement(self, result: str, now: datetime) -> None:
+        """Fold one attempt into :attr:`reserve_enforcement` and the notice.
+
+        Only an attempt that wrote counts as a success or a failure. Off and
+        trial clear a stale failure; every other refusal to attempt (no own mode,
+        a run in progress, no floor) leaves the status as it was.
+        """
+        if result in (FLOOR_ENFORCE_WRITTEN, FLOOR_ENFORCE_HELD):
+            new = next_status(self.reserve_enforcement, True, None)
+        elif result == FLOOR_ENFORCE_FAILED:
+            new = next_status(self.reserve_enforcement, False, self._send_failure)
+            self._reserve_enforcement_tried = now
+        elif result == FLOOR_ENFORCE_NOT_LIVE:
+            new = ReserveEnforcementStatus()
+        else:
+            return
+        if result != FLOOR_ENFORCE_FAILED:
+            self._reserve_enforcement_tried = None
+        if new != self.reserve_enforcement:
+            self.reserve_enforcement = new
+            sync_reserve_enforcement_issue(self.hass, new)
 
     async def _floor_enforcement_attempt(self, now: datetime, snapshot: Any) -> str:
         if self.control_mode != CONTROL_MODE_ACTIVE:
@@ -15149,12 +15207,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # cutoff is the rounded active floor, which is what was written.
             floor = self._floor_hold_percent()
             cutoff = snapshot.dispatch_cutoff_percent
-            return (
+            landed = (
                 floor is not None
                 and snapshot.dispatch_enabled is True
                 and cutoff is not None
                 and abs(cutoff - floor) < 0.5
             )
+            if not landed:
+                self._send_failure = (
+                    BLOCK_ENTITY_UNAVAILABLE
+                    if snapshot.dispatch_enabled is None or cutoff is None
+                    else BLOCK_READBACK_MISMATCH
+                )
+            return landed
         return False  # pragma: no cover - an unknown check fails closed
 
     async def _async_dispatch(

@@ -50,7 +50,6 @@ from custom_components.alpha_ems_manager.alphaess_device import (
 )
 from custom_components.alpha_ems_manager.const import (
     ACTION_CHARGE,
-    CONTROL_MODE_SHADOW,
     CONTROL_REFUSE_MARKER_NOT_VERIFIED,
     CONTROL_REFUSE_STOP_NOT_VERIFIED,
     EXECUTION_STOP_SWITCHED_TO_SHADOW,
@@ -378,7 +377,7 @@ async def test_an_unverified_stop_withholds_cleanup_and_keeps_the_evidence(
     coordinator = await owned_live_charge(hass, config_data, frank, deaf_surface)
     deaf_surface.deaf.add(DISPATCH_ENABLE)
 
-    await set_mode(hass, CONTROL_MODE_SHADOW)
+    await set_mode(hass, "trial")
     report = await step_once(hass, coordinator, deaf_surface)
 
     written = sent_entities(deaf_surface)
@@ -415,7 +414,7 @@ async def test_a_verified_stop_completes_and_releases_the_marker_last(
 
     coordinator = await owned_live_charge(hass, config_data, frank, deaf_surface)
     deaf_surface.deaf.add(DISPATCH_ENABLE)
-    await set_mode(hass, CONTROL_MODE_SHADOW)
+    await set_mode(hass, "trial")
     await step_once(hass, coordinator, deaf_surface)
     assert coordinator.store.execution_record is not None
 
