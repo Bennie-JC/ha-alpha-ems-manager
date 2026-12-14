@@ -451,7 +451,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     run_health(coordinator)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    remove_retired_sensor_entries(hass, entry.entry_id)
+    await remove_retired_sensor_entries(hass, entry.entry_id)
     sync_deprecation_issues(hass, entry.entry_id)
 
     # Listeners and timers are registered after the platforms exist, and every

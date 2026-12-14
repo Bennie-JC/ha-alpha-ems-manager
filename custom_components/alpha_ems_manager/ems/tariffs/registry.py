@@ -60,6 +60,12 @@ Every kind has one direction, defined in ``KIND_DIRECTION`` (read it with
 - ``supplier_cost``: margin charged per imported kWh (adds to the import price).
 - ``fixed_cost``: a fixed EUR/month charge.
 
+An optional top-level ``statutory_rules`` list holds dated statutory values, one
+entry per year: ``year``, ``valid_from`` (default 1 January), ``energy_tax_eur_kwh``,
+``tax_reduction_eur_year``, ``status`` (``confirmed`` | ``announced``; confirmed
+needs an https ``source_url`` and a ``source_date``) and an optional ``note``.
+Files without the block load as before and the constants in ``rules.py`` apply.
+
 Component values are stored as positive magnitudes; the direction carries the
 sign. The loader rejects a negative value and the same (kind, condition) pair
 twice in one profile.
@@ -129,6 +135,7 @@ def feed_in_sign(kind: str) -> int:
 
 CONTRACT_TYPES = frozenset({"dynamic", "fixed"})
 COMPONENT_STATUSES = frozenset({"confirmed", "missing", "assumed"})
+STATUTORY_STATUSES = frozenset({"confirmed", "announced"})
 RESOLUTIONS = frozenset({"hour", "quarter"})
 DOUBLE_TAX_VALUES = frozenset({"yes", "no", "unknown"})
 
@@ -187,12 +194,27 @@ class LegalRate:
 
 
 @dataclass(frozen=True, slots=True)
+class StatutoryYear:
+    """Dated statutory energy tax and tax reduction for one year."""
+
+    year: int
+    valid_from: date
+    energy_tax_eur_kwh: float  # EUR/kWh excl. VAT
+    tax_reduction_eur_year: float  # EUR per connection and year
+    status: str  # "confirmed" | "announced"
+    source_url: str | None
+    source_date: date | None
+    note: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Registry:
     schema_version: int
     data_version: int
     generated_at: datetime
     profiles: tuple[Profile, ...]
     legal_rates: tuple[LegalRate, ...] = ()
+    statutory_rules: tuple[StatutoryYear, ...] = ()
 
 
 def _mapping(raw: Any, field: str) -> Mapping[str, Any]:
@@ -417,6 +439,69 @@ def _check_legal_rate_overlaps(rates: Sequence[LegalRate]) -> None:
                 )
 
 
+def _statutory_year(raw: Any, field: str) -> StatutoryYear:
+    data = _mapping(raw, field)
+    year = _int(data.get("year"), f"{field}.year")
+    status = _choice(data.get("status"), f"{field}.status", STATUTORY_STATUSES)
+    url_raw = data.get("source_url")
+    source_url = None
+    if url_raw is not None:
+        source_url = _str(url_raw, f"{field}.source_url")
+        if not source_url.startswith("https://") or len(source_url) <= 8:
+            raise ValueError(
+                f"{field}.source_url must be an https URL, got {source_url!r}"
+            )
+    date_raw = data.get("source_date")
+    source_date = None if date_raw is None else _date(date_raw, f"{field}.source_date")
+    if status == "confirmed":
+        if source_url is None:
+            raise ValueError(f"{field}.source_url is required for a confirmed status")
+        if source_date is None:
+            raise ValueError(f"{field}.source_date is required for a confirmed status")
+    valid_from_raw = data.get("valid_from")
+    valid_from = (
+        date(year, 1, 1)
+        if valid_from_raw is None
+        else _date(valid_from_raw, f"{field}.valid_from")
+    )
+    tax = _number(data.get("energy_tax_eur_kwh"), f"{field}.energy_tax_eur_kwh")
+    reduction = _number(
+        data.get("tax_reduction_eur_year"), f"{field}.tax_reduction_eur_year"
+    )
+    for name, value in (
+        ("energy_tax_eur_kwh", tax),
+        ("tax_reduction_eur_year", reduction),
+    ):
+        if value < 0:
+            raise ValueError(f"{field}.{name} must not be negative, got {value!r}")
+    return StatutoryYear(
+        year=year,
+        valid_from=valid_from,
+        energy_tax_eur_kwh=tax,
+        tax_reduction_eur_year=reduction,
+        status=status,
+        source_url=source_url,
+        source_date=source_date,
+        note=_opt_str(data.get("note"), f"{field}.note"),
+    )
+
+
+def _statutory_rules(raw: Any) -> tuple[StatutoryYear, ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, Sequence) or isinstance(raw, str | bytes):
+        raise ValueError(f"statutory_rules must be a list, got {raw!r}")
+    years = tuple(
+        _statutory_year(y, f"statutory_rules[{i}]") for i, y in enumerate(raw)
+    )
+    seen: set[int] = set()
+    for y in years:
+        if y.year in seen:
+            raise ValueError(f"statutory_rules repeats year {y.year}")
+        seen.add(y.year)
+    return tuple(sorted(years, key=lambda y: y.valid_from))
+
+
 def _check_overlaps(profiles: Sequence[Profile]) -> None:
     by_contract: dict[tuple[str, str], list[Profile]] = {}
     for profile in profiles:
@@ -466,12 +551,14 @@ def load_registry(document: Any) -> Registry:
             _legal_rate(r, f"legal_rates[{i}]") for i, r in enumerate(rates_raw)
         )
         _check_legal_rate_overlaps(legal_rates)
+    statutory = _statutory_rules(data.get("statutory_rules"))
     return Registry(
         schema_version=schema_version,
         data_version=_int(data.get("data_version"), "data_version"),
         generated_at=generated_at,
         profiles=profiles,
         legal_rates=legal_rates,
+        statutory_rules=statutory,
     )
 
 
