@@ -146,9 +146,7 @@
           "battery": "Accu",
           "grid": "Net en meter",
           "solar": "Zon",
-          "ev": "EV: lader",
-          "ev_vehicle": "EV: auto en laden",
-          "heating": "Boiler",
+          "ev": "EV",
           "airco": "Airco",
           "supplier": "Leverancier en tarief",
           "economics": "Leverancier: handel en economie",
@@ -156,7 +154,8 @@
           "emergency": "Noodstroom: reserve",
           "control_mode": "Regelmodus en toestemmingen",
           "preferences": "Voorkeuren",
-          "advanced_menu": "Geavanceerd"
+          "advanced_menu": "Geavanceerd",
+          "boiler": "Boiler"
         }
       },
       "grid": {
@@ -319,32 +318,60 @@
         "data": {
           "ev_power_entity": "Laadvermogen auto (optioneel)",
           "ev_planning_enabled": "EV-laden plannen",
-          "ev_charger_entity": "Laderentiteit",
           "ev_power_min_w": "Minimaal laadvermogen",
           "ev_power_max_w": "Maximaal laadvermogen",
           "ev_max_current_a": "Maximale laadstroom",
           "ev_soc_entity": "Accuniveau-sensor",
           "ev_state_entity": "Laadstatus-sensor",
           "ev_energy_added_entity": "Sensor toegevoegde energie",
-          "ev_charge_switch_entity": "Laadschakelaar",
-          "ev_current_number_entity": "Laadstroom-nummer",
-          "ev_power_number_entity": "Laadvermogen-nummer",
-          "ev_mode_select_entity": "Laadmodus-keuze"
+          "ev_departure_time": "Standaard vertrektijd (werkdagen)",
+          "ev_required_energy_kwh": "Benodigde energie",
+          "ev_battery_kwh": "Netto accucapaciteit",
+          "ev_min_soc": "Minimaal laadniveau",
+          "ev_target_soc": "Doellaadniveau",
+          "ev_charge_limit": "Laadlimiet van de auto",
+          "ev_charge_efficiency": "Laadrendement",
+          "ev_phases": "Aantal fasen",
+          "ev_departure_mon": "Vertrek maandag",
+          "ev_departure_tue": "Vertrek dinsdag",
+          "ev_departure_wed": "Vertrek woensdag",
+          "ev_departure_thu": "Vertrek donderdag",
+          "ev_departure_fri": "Vertrek vrijdag",
+          "ev_departure_sat": "Vertrek zaterdag",
+          "ev_departure_sun": "Vertrek zondag",
+          "ev_manual_kwh": "Handmatige energiebehoefte",
+          "ev_manual_km": "Handmatige afstandsbehoefte",
+          "ev_kwh_per_100km": "Verbruik",
+          "ev_grid_import_limit_kw": "Netafnamelimiet"
         },
         "data_description": {
           "ev_power_entity": "Optionele flexibele belasting. Het geleerde verbruik sluit het laden van de auto uit wanneer dit is ingesteld.",
           "ev_planning_enabled": "Standaard uit. Indien aan wordt EV-laden meegenomen in de planning.",
-          "ev_charger_entity": "De entiteit die je EV-lader bestuurt of weergeeft. Optioneel.",
           "ev_power_min_w": "Het laagste vermogen in W waarmee de lader kan laden.",
           "ev_power_max_w": "Het hoogste vermogen in W dat de lader kan leveren.",
           "ev_max_current_a": "Het maximum in A per fase van elke stroom die naar de lader wordt gestuurd.",
           "ev_soc_entity": "Optioneel. De sensor met de laadtoestand van de auto in %.",
           "ev_state_entity": "Optioneel. De sensor die aangeeft of de auto laadt.",
           "ev_energy_added_entity": "Optioneel. De sensor met de energie die in de huidige sessie is toegevoegd, in kWh.",
-          "ev_charge_switch_entity": "Optioneel. Een schakelaar die het laden start en stopt, voor de generieke adapter.",
-          "ev_current_number_entity": "Optioneel. Een number-entiteit die de laadstroom instelt, voor de generieke adapter.",
-          "ev_power_number_entity": "Optioneel. Een number-entiteit die het laadvermogen instelt, voor de generieke adapter.",
-          "ev_mode_select_entity": "Optioneel. Een select-entiteit die de laadmodus van de lader instelt, voor de generieke adapter."
+          "ev_departure_time": "Het tijdstip waarop de auto geladen moet zijn.",
+          "ev_required_energy_kwh": "De energie in kWh die de auto nodig heeft op het vertrekmoment.",
+          "ev_battery_kwh": "Bruikbare (netto) accucapaciteit van de auto, in kWh.",
+          "ev_min_soc": "Plan de accu nooit onder dit laadniveau, in %.",
+          "ev_target_soc": "Het laadniveau dat bij vertrek bereikt moet zijn, in %.",
+          "ev_charge_limit": "Het maximum waartoe de auto zelf laadt, in %.",
+          "ev_charge_efficiency": "Deel van de energie uit het net dat in de accu terechtkomt, in %.",
+          "ev_phases": "Het aantal fasen waarmee geladen wordt: 1 of 3.",
+          "ev_departure_mon": "Optioneel. Laat leeg om de standaard vertrektijd te gebruiken.",
+          "ev_departure_tue": "Optioneel. Laat leeg om de standaard vertrektijd te gebruiken.",
+          "ev_departure_wed": "Optioneel. Laat leeg om de standaard vertrektijd te gebruiken.",
+          "ev_departure_thu": "Optioneel. Laat leeg om de standaard vertrektijd te gebruiken.",
+          "ev_departure_fri": "Optioneel. Laat leeg om de standaard vertrektijd te gebruiken.",
+          "ev_departure_sat": "Optioneel. Laat leeg om de standaard vertrektijd te gebruiken.",
+          "ev_departure_sun": "Optioneel. Laat leeg om de standaard vertrektijd te gebruiken.",
+          "ev_manual_kwh": "Optioneel. Energie die de auto nodig heeft, alleen gebruikt zonder laadniveausensor.",
+          "ev_manual_km": "Optioneel. Te rijden afstand, alleen gebruikt zonder laadniveausensor. Vereist het verbruik.",
+          "ev_kwh_per_100km": "Optioneel. Het verbruik van de auto, nodig bij een afstand.",
+          "ev_grid_import_limit_kw": "Optioneel. De maximale netafname in kW tijdens het laden."
         }
       },
       "energy": {
@@ -404,8 +431,6 @@
         "data": {
           "emergency_reserve_enabled": "Noodreserve inschakelen",
           "emergency_reserve_override_percent": "Override normale noodstroomreserve",
-          "emergency_has_backup": "Accu heeft back-up-uitgang (EPS)",
-          "emergency_backup_max_kw": "Maximaal back-upvermogen",
           "emergency_critical_load_kw": "Kritieke belasting",
           "emergency_latitude": "Breedtegraad",
           "emergency_longitude": "Lengtegraad",
@@ -427,8 +452,6 @@
         "data_description": {
           "emergency_reserve_enabled": "Standaard uit. Als dit aan staat, vervangt de automatische noodreserve de handmatige minimumreserve.",
           "emergency_reserve_override_percent": "Optioneel. Forceert de gewone noodstroomreserve, in procenten. Leeg laten voor het geleerde of ingestelde doel.",
-          "emergency_has_backup": "Zet aan als je systeem het huis tijdens een storing van stroom kan voorzien.",
-          "emergency_backup_max_kw": "Het maximale vermogen in kW van de back-up-uitgang. Optioneel.",
           "emergency_critical_load_kw": "De belasting in kW die je tijdens een storing wilt blijven voeden. Optioneel.",
           "emergency_latitude": "Standaard de thuislocatie van Home Assistant.",
           "emergency_longitude": "Standaard de thuislocatie van Home Assistant.",
@@ -470,100 +493,16 @@
           "outage_min_dwell_minutes": "Minimale tijd voor het wisselen van modus. Standaard 20 minuten."
         }
       },
-      "ev_vehicle": {
-        "title": "EV-voertuig en laden",
-        "description": "Voertuig- en laadparameters. Laadniveaus zijn in %. Vertrektijden per weekdag zijn optioneel.\n\n{origins}",
-        "data": {
-          "ev_battery_kwh": "Netto accucapaciteit",
-          "ev_min_soc": "Minimaal laadniveau",
-          "ev_target_soc": "Doellaadniveau",
-          "ev_charge_limit": "Laadlimiet van de auto",
-          "ev_charge_efficiency": "Laadrendement",
-          "ev_phases": "Aantal fasen",
-          "ev_departure_mon": "Vertrek maandag",
-          "ev_departure_tue": "Vertrek dinsdag",
-          "ev_departure_wed": "Vertrek woensdag",
-          "ev_departure_thu": "Vertrek donderdag",
-          "ev_departure_fri": "Vertrek vrijdag",
-          "ev_departure_sat": "Vertrek zaterdag",
-          "ev_departure_sun": "Vertrek zondag",
-          "ev_manual_kwh": "Handmatige energiebehoefte",
-          "ev_manual_km": "Handmatige afstandsbehoefte",
-          "ev_kwh_per_100km": "Verbruik",
-          "ev_grid_import_limit_kw": "Netafnamelimiet"
-        },
-        "data_description": {
-          "ev_battery_kwh": "Bruikbare (netto) accucapaciteit van de auto, in kWh.",
-          "ev_min_soc": "Plan de accu nooit onder dit laadniveau, in %.",
-          "ev_target_soc": "Het laadniveau dat bij vertrek bereikt moet zijn, in %.",
-          "ev_charge_limit": "Het maximum waartoe de auto zelf laadt, in %.",
-          "ev_charge_efficiency": "Deel van de energie uit het net dat in de accu terechtkomt, in %.",
-          "ev_phases": "Het aantal fasen waarmee geladen wordt: 1 of 3.",
-          "ev_departure_mon": "Optioneel. Laat leeg om de standaard vertrektijd te gebruiken.",
-          "ev_departure_tue": "Optioneel. Laat leeg om de standaard vertrektijd te gebruiken.",
-          "ev_departure_wed": "Optioneel. Laat leeg om de standaard vertrektijd te gebruiken.",
-          "ev_departure_thu": "Optioneel. Laat leeg om de standaard vertrektijd te gebruiken.",
-          "ev_departure_fri": "Optioneel. Laat leeg om de standaard vertrektijd te gebruiken.",
-          "ev_departure_sat": "Optioneel. Laat leeg om de standaard vertrektijd te gebruiken.",
-          "ev_departure_sun": "Optioneel. Laat leeg om de standaard vertrektijd te gebruiken.",
-          "ev_manual_kwh": "Optioneel. Energie die de auto nodig heeft, alleen gebruikt zonder laadniveausensor.",
-          "ev_manual_km": "Optioneel. Te rijden afstand, alleen gebruikt zonder laadniveausensor. Vereist het verbruik.",
-          "ev_kwh_per_100km": "Optioneel. Het verbruik van de auto, nodig bij een afstand.",
-          "ev_grid_import_limit_kw": "Optioneel. De maximale netafname in kW tijdens het laden."
-        }
-      },
-      "heating": {
-        "title": "Verwarming, koeling en warm water",
-        "description": "Airco-, boiler- en weerinstellingen voor de planning van verwarming, koeling en warm water.\n\n{origins}",
-        "data": {
-          "airco_planning_enabled": "Airco plannen (schaduw)",
-          "airco_outdoor_temperature_entity": "Buitentemperatuur-entiteit airco",
-          "airco_indoor_temperature_entity": "Binnentemperatuur-entiteit airco",
-          "airco_power_max_kw": "Maximaal elektrisch vermogen airco",
-          "airco_heat_below_c": "Verwarmen onder buitentemperatuur",
-          "airco_cool_above_c": "Koelen boven buitentemperatuur",
-          "weather_load_enabled": "Weergestuurd huisverbruik (schaduw)",
-          "weather_entity": "Weerentiteit (optioneel)",
-          "weather_fallback_entity": "Tweede weerentiteit (optioneel)",
-          "boiler_planning_enabled": "Boiler plannen (schaduw)",
-          "boiler_power_max_kw": "Maximaal elektrisch vermogen boiler",
-          "boiler_volume_l": "Boilerinhoud",
-          "boiler_temperature_entity": "Boilertemperatuur-entiteit"
-        },
-        "data_description": {
-          "airco_planning_enabled": "Standaard uit. Voegt de airco toe aan het plan; er wordt niets gestuurd. Vereist een lokale buitentemperatuur-entiteit.",
-          "airco_outdoor_temperature_entity": "Een lokale sensor- of weer-entiteit met de buitentemperatuur. Lokaal gelezen, geen externe dienst. Standaard leeg.",
-          "airco_indoor_temperature_entity": "Binnentemperatuursensor. Nodig voor airco-planning: zonder leesbare waarde wordt de airco niet gepland.",
-          "airco_power_max_kw": "Maximaal elektrisch vermogen van de airco in kW (0,5 tot 10, standaard 2,0).",
-          "airco_heat_below_c": "De airco verwarmt als de buitentemperatuur onder deze waarde ligt (standaard 14 °C).",
-          "airco_cool_above_c": "De airco koelt boven deze buitentemperatuur (standaard 18 °C). Niet onder de verwarmwaarde; daartussen staat hij uit.",
-          "weather_load_enabled": "Standaard uit. Gebruikt weersverwachting en geleerde temperatuursignatuur als huisverbruik. Valt terug op geleerd.",
-          "weather_entity": "Primaire weerentiteit voor de temperatuur. Voorspellingen ouder dan 3 u (uurlijks) of 12 u (dagelijks) vervallen.",
-          "weather_fallback_entity": "Optionele tweede weerentiteit, gebruikt als de primaire geen bruikbare voorspelling heeft. Anders de laatst opgeslagen.",
-          "boiler_planning_enabled": "Standaard uit. Bereidt de boilerinvoer voor het plan voor; er wordt niets gestuurd. Waarden zijn ruwe schattingen.",
-          "boiler_power_max_kw": "Maximaal elektrisch vermogen van het boilerelement in kW (0,5 tot 10, standaard 2,0; een ruwe schatting).",
-          "boiler_volume_l": "Inhoud van het vat in liter (50 tot 1000, standaard 200; een ruwe schatting).",
-          "boiler_temperature_entity": "Optionele lokale vattemperatuursensor. Nodig voor boilerplanning: zonder bruikbare meting wordt de boiler niet gepland."
-        }
-      },
       "preferences": {
         "title": "Voorkeuren",
         "description": "Je voorkeuren voor comfort en besparing. Er wordt alleen gevraagd naar apparatuur die in je installatie is gevonden.\n\n{origins}",
         "data": {
           "savings_vs_comfort": "Besparen of comfort",
-          "steering": "Wie stuurt",
-          "boiler_t_min_c": "Minimale boilertemperatuur",
-          "boiler_t_max_c": "Maximale boilertemperatuur",
-          "ev_departure_time": "Standaard vertrektijd (werkdagen)",
-          "ev_required_energy_kwh": "Benodigde energie"
+          "steering": "Wie stuurt"
         },
         "data_description": {
           "savings_vs_comfort": "0 tot 100. Vanaf 50 stuurt de optimalisatie de batterij voor besparing; eronder houdt de omvormer zijn eigen sturing.",
-          "steering": "De planner die bepaalt wat de batterij doet. EMS LP is de gedeelde optimizer (standaard); AlphaESS eigen: de omvormer.",
-          "boiler_t_min_c": "Laagste acceptabele vattemperatuur in °C (30 tot 85, standaard 45; een ruwe schatting).",
-          "boiler_t_max_c": "Hoogste vattemperatuur in °C (30 tot 85, standaard 65; ruwe schatting). Minimaal 60 °C en niet onder het minimum.",
-          "ev_departure_time": "Het tijdstip waarop de auto geladen moet zijn.",
-          "ev_required_energy_kwh": "De energie in kWh die de auto nodig heeft op het vertrekmoment."
+          "steering": "De planner die bepaalt wat de batterij doet. EMS LP is de gedeelde optimizer (standaard); AlphaESS eigen: de omvormer."
         }
       },
       "supplier": {
@@ -661,12 +600,22 @@
         "data": {
           "airco_device": "Airco-apparaat",
           "boiler_device": "Boilerapparaat",
-          "ev_charger_device": "Laderapparaat"
+          "ev_charger_device": "Laderapparaat",
+          "ev_charger_entity": "Laderentiteit",
+          "ev_charge_switch_entity": "Laadschakelaar",
+          "ev_current_number_entity": "Laadstroom-nummer",
+          "ev_power_number_entity": "Laadvermogen-nummer",
+          "ev_mode_select_entity": "Laadmodus-keuze"
         },
         "data_description": {
           "airco_device": "Het airco-apparaat (met een climate-entiteit) dat het setpoint ontvangt. Optioneel; zonder wordt niets verstuurd.",
           "boiler_device": "Het water_heater-apparaat van de boiler. Optioneel; deze release verstuurt niets.",
-          "ev_charger_device": "Het Easee-laderapparaat dat de dynamische circuitlimiet ontvangt. Optioneel; zonder wordt niets verstuurd."
+          "ev_charger_device": "Het Easee-laderapparaat dat de dynamische circuitlimiet ontvangt. Optioneel; zonder wordt niets verstuurd.",
+          "ev_charger_entity": "De entiteit die je EV-lader bestuurt of weergeeft. Optioneel.",
+          "ev_charge_switch_entity": "Optioneel. Een schakelaar die het laden start en stopt, voor de generieke adapter.",
+          "ev_current_number_entity": "Optioneel. Een number-entiteit die de laadstroom instelt, voor de generieke adapter.",
+          "ev_power_number_entity": "Optioneel. Een number-entiteit die het laadvermogen instelt, voor de generieke adapter.",
+          "ev_mode_select_entity": "Optioneel. Een select-entiteit die de laadmodus van de lader instelt, voor de generieke adapter."
         }
       },
       "control_mode": {
@@ -689,6 +638,52 @@
           "permit_airco": "Standaard uit. Staat opdrachten aan de airco-apparaten toe.",
           "permit_pv_curtail": "Standaard uit. Staat PV-begrenzingsopdrachten toe.",
           "airco_devices": "De airco-apparaten (met een climate-entiteit) die een setpoint mogen krijgen. Optioneel; zonder wordt niets verstuurd."
+        }
+      },
+      "boiler": {
+        "title": "Boiler",
+        "description": "Planningsinvoer en temperaturen van de boiler. Vanaf deze pagina wordt niets naar de boiler gestuurd.\n\n{origins}",
+        "data": {
+          "boiler_planning_enabled": "Boiler plannen (schaduw)",
+          "boiler_power_max_kw": "Maximaal elektrisch vermogen boiler",
+          "boiler_volume_l": "Boilerinhoud",
+          "boiler_temperature_entity": "Boilertemperatuur-entiteit",
+          "boiler_t_min_c": "Minimale boilertemperatuur",
+          "boiler_t_max_c": "Maximale boilertemperatuur"
+        },
+        "data_description": {
+          "boiler_planning_enabled": "Standaard uit. Bereidt de boilerinvoer voor het plan voor; er wordt niets gestuurd. Waarden zijn ruwe schattingen.",
+          "boiler_power_max_kw": "Maximaal elektrisch vermogen van het boilerelement in kW (0,5 tot 10, standaard 2,0; een ruwe schatting).",
+          "boiler_volume_l": "Inhoud van het vat in liter (50 tot 1000, standaard 200; een ruwe schatting).",
+          "boiler_temperature_entity": "Optionele lokale vattemperatuursensor. Nodig voor boilerplanning: zonder bruikbare meting wordt de boiler niet gepland.",
+          "boiler_t_min_c": "Laagste acceptabele vattemperatuur in °C (30 tot 85, standaard 45; een ruwe schatting).",
+          "boiler_t_max_c": "Hoogste vattemperatuur in °C (30 tot 85, standaard 65; ruwe schatting). Minimaal 60 °C en niet onder het minimum."
+        }
+      },
+      "airco": {
+        "title": "Airco",
+        "description": "Planningsinvoer van de airco en de weerinstellingen. Vanaf deze pagina wordt niets naar de airco gestuurd.\n\n{origins}",
+        "data": {
+          "airco_planning_enabled": "Airco plannen (schaduw)",
+          "airco_outdoor_temperature_entity": "Buitentemperatuur-entiteit airco",
+          "airco_indoor_temperature_entity": "Binnentemperatuur-entiteit airco",
+          "airco_power_max_kw": "Maximaal elektrisch vermogen airco",
+          "airco_heat_below_c": "Verwarmen onder buitentemperatuur",
+          "airco_cool_above_c": "Koelen boven buitentemperatuur",
+          "weather_load_enabled": "Weergestuurd huisverbruik (schaduw)",
+          "weather_entity": "Weerentiteit (optioneel)",
+          "weather_fallback_entity": "Tweede weerentiteit (optioneel)"
+        },
+        "data_description": {
+          "airco_planning_enabled": "Standaard uit. Voegt de airco toe aan het plan; er wordt niets gestuurd. Vereist een lokale buitentemperatuur-entiteit.",
+          "airco_outdoor_temperature_entity": "Een lokale sensor- of weer-entiteit met de buitentemperatuur. Lokaal gelezen, geen externe dienst. Standaard leeg.",
+          "airco_indoor_temperature_entity": "Binnentemperatuursensor. Nodig voor airco-planning: zonder leesbare waarde wordt de airco niet gepland.",
+          "airco_power_max_kw": "Maximaal elektrisch vermogen van de airco in kW (0,5 tot 10, standaard 2,0).",
+          "airco_heat_below_c": "De airco verwarmt als de buitentemperatuur onder deze waarde ligt (standaard 14 °C).",
+          "airco_cool_above_c": "De airco koelt boven deze buitentemperatuur (standaard 18 °C). Niet onder de verwarmwaarde; daartussen staat hij uit.",
+          "weather_load_enabled": "Standaard uit. Gebruikt weersverwachting en geleerde temperatuursignatuur als huisverbruik. Valt terug op geleerd.",
+          "weather_entity": "Primaire weerentiteit voor de temperatuur. Voorspellingen ouder dan 3 u (uurlijks) of 12 u (dagelijks) vervallen.",
+          "weather_fallback_entity": "Optionele tweede weerentiteit, gebruikt als de primaire geen bruikbare voorspelling heeft. Anders de laatst opgeslagen."
         }
       }
     }

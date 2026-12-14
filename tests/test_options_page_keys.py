@@ -9,9 +9,13 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+import voluptuous as vol
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+pytestmark = pytest.mark.usefixtures("full_profile")
 
 BASIS_KEYS: dict[str, tuple[str, ...]] = {
     "battery": (
@@ -36,7 +40,76 @@ BASIS_KEYS: dict[str, tuple[str, ...]] = {
         "solcast_entry_id",
         "selected_solcast_site_ids",
     ),
+    # One page per device: planning inputs and the vehicle, no write targets.
+    "ev": (
+        "ev_power_entity",
+        "ev_planning_enabled",
+        "ev_departure_time",
+        "ev_required_energy_kwh",
+        "ev_power_min_w",
+        "ev_power_max_w",
+        "ev_max_current_a",
+        "ev_soc_entity",
+        "ev_state_entity",
+        "ev_energy_added_entity",
+        "ev_battery_kwh",
+        "ev_min_soc",
+        "ev_target_soc",
+        "ev_charge_limit",
+        "ev_charge_efficiency",
+        "ev_phases",
+        "ev_departure_mon",
+        "ev_departure_tue",
+        "ev_departure_wed",
+        "ev_departure_thu",
+        "ev_departure_fri",
+        "ev_departure_sat",
+        "ev_departure_sun",
+        "ev_manual_kwh",
+        "ev_manual_km",
+        "ev_kwh_per_100km",
+        "ev_grid_import_limit_kw",
+    ),
+    "boiler": (
+        "boiler_planning_enabled",
+        "boiler_power_max_kw",
+        "boiler_volume_l",
+        "boiler_temperature_entity",
+        "boiler_t_min_c",
+        "boiler_t_max_c",
+    ),
+    "airco": (
+        "airco_planning_enabled",
+        "airco_outdoor_temperature_entity",
+        "airco_indoor_temperature_entity",
+        "airco_power_max_kw",
+        "airco_heat_below_c",
+        "airco_cool_above_c",
+        "weather_load_enabled",
+        "weather_entity",
+        "weather_fallback_entity",
+    ),
+    "preferences": ("savings_vs_comfort",),
 }
+
+#: Keys no basis page may show: the per-device control switches and every write
+#: target of the devices. They stay stored; write targets are edited on the
+#: advanced control targets page.
+FORBIDDEN_BASIS_KEYS: frozenset[str] = frozenset(
+    {
+        "ev_control_enabled",
+        "boiler_control_enabled",
+        "airco_control_enabled",
+        "ev_charger_entity",
+        "ev_charger_device",
+        "ev_charge_switch_entity",
+        "ev_current_number_entity",
+        "ev_power_number_entity",
+        "ev_mode_select_entity",
+        "boiler_device",
+        "airco_device",
+    }
+)
 
 #: Technical keys that belong to the Advanced page, with the page they came from.
 ADVANCED_KEYS: dict[str, tuple[str, ...]] = {
@@ -54,7 +127,12 @@ ADVANCED_KEYS: dict[str, tuple[str, ...]] = {
     ),
     # Write targets: the devices the EMS commands (control targets page).
     "control_targets": (
+        "ev_charger_entity",
         "ev_charger_device",
+        "ev_charge_switch_entity",
+        "ev_current_number_entity",
+        "ev_power_number_entity",
+        "ev_mode_select_entity",
         "boiler_device",
         "airco_device",
     ),
@@ -243,3 +321,84 @@ async def test_control_targets_are_prefilled_from_discovery(
     }
     assert values["airco_device"] == "dev_discovered"
     assert values["boiler_device"] == "dev_stored"
+
+
+async def test_no_forbidden_key_is_on_any_basis_page(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    for page in BASIS_KEYS:
+        keys = await _page_keys(hass, setup_integration.entry_id, page)
+        assert not set(keys) & FORBIDDEN_BASIS_KEYS, page
+
+
+def test_the_forbidden_keys_are_the_write_site_keys() -> None:
+    assert set(ADVANCED_KEYS["control_targets"]) <= FORBIDDEN_BASIS_KEYS
+    assert not FORBIDDEN_BASIS_KEYS & set(_all(BASIS_KEYS))
+
+
+async def test_each_device_has_exactly_one_basis_page(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await hass.config_entries.options.async_init(setup_integration.entry_id)
+    for device in ("ev", "boiler", "airco"):
+        assert device in result["menu_options"]
+    for old in ("ev_vehicle", "heating"):
+        assert old not in result["menu_options"]
+    prefixed = {
+        device: {k for k in _all(BASIS_KEYS) if k.startswith(f"{device}_")}
+        for device in ("ev", "boiler", "airco")
+    }
+    for device, keys in prefixed.items():
+        assert keys <= set(BASIS_KEYS[device]), device
+
+
+async def test_old_step_ids_still_open(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await hass.config_entries.options.async_init(setup_integration.entry_id)
+    flow = hass.config_entries.options._progress[result["flow_id"]]
+    # The hidden old ids are no menu entries; the flow still answers them.
+    for old, new in (("ev_vehicle", "ev"), ("heating", "boiler")):
+        shown = await getattr(flow, f"async_step_{old}")()
+        assert shown["type"] is FlowResultType.FORM
+        assert shown["step_id"] == new
+
+
+async def test_stored_values_survive_a_save_of_each_device_page(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    stored: dict[str, Any] = {
+        "ev_control_enabled": True,
+        "boiler_control_enabled": True,
+        "airco_control_enabled": True,
+        "ev_charger_entity": "sensor.synthetic_charger",
+        "ev_charger_device": "synthetic_ev_device",
+        "ev_charge_switch_entity": "switch.synthetic_charge",
+        "ev_current_number_entity": "number.synthetic_current",
+        "ev_power_number_entity": "number.synthetic_power",
+        "ev_mode_select_entity": "select.synthetic_mode",
+        "boiler_device": "synthetic_boiler_device",
+        "airco_device": "synthetic_airco_device",
+        "future_option": "keep",
+    }
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, **stored}
+    )
+    for page in ("ev", "boiler", "airco", "preferences"):
+        result = await hass.config_entries.options.async_init(
+            setup_integration.entry_id
+        )
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": page}
+        )
+        payload = {
+            str(m): m.default()
+            for m in result["data_schema"].schema
+            if m.default is not vol.UNDEFINED
+        }
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], payload
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY, (page, result)
+        for key, value in stored.items():
+            assert setup_integration.options[key] == value, (page, key)
