@@ -6,6 +6,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -271,3 +272,29 @@ def test_unused_daily_section_leaves_the_saved_document_unchanged(
 def test_unusable_daily_section_loads_empty() -> None:
     assert NetReturnStore._read_daily("junk") == {}
     assert NetReturnStore._read_daily({"days": {"d": 3}}) == {"days": {}}
+
+
+def test_a_save_is_scheduled_only_when_the_document_changed(
+    hass: HomeAssistant,
+) -> None:
+    """A changed value schedules exactly one save; an unchanged one none."""
+    store = NetReturnStore(hass, ENTRY_ID)
+    base = {"version": 1, "month": "2031-05", "flows": [], "last_at": "a"}
+    with patch.object(store._store, "async_delay_save") as delay:
+        store.schedule_save(base)
+        assert delay.call_count == 1
+        store.schedule_save(dict(base))
+        assert delay.call_count == 1  # unchanged
+        # The counters that move on every refresh do not schedule on their own.
+        store.schedule_save({**base, "last_at": "b", "incomplete_minutes": {"d": 1}})
+        assert delay.call_count == 1
+        # A durable change does, and exactly once.
+        changed = {**base, "flows": [[1, 2]]}
+        store.schedule_save(changed)
+        store.schedule_save(dict(changed))
+        assert delay.call_count == 2
+        # A sealed daily row is durable too.
+        store.seal_daily_day("2031-05-01", {"total_eur": 1.0})
+        store.schedule_save(dict(changed))
+        store.schedule_save(dict(changed))
+        assert delay.call_count == 3

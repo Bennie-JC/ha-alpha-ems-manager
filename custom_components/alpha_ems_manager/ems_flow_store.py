@@ -33,6 +33,13 @@ NET_RETURN_STORAGE_VERSION = 1
 #: Seconds a save is delayed so one refresh cycle never writes twice.
 NET_RETURN_SAVE_DELAY = 60
 
+#: Counters that advance on every refresh even when no flow, price or sealed
+#: day changed (the last sample time and the minutes without a price). They
+#: alone never schedule a save; they are written along with the next durable
+#: change and on unload.
+_VOLATILE = ("last_at", "incomplete_minutes")
+_VOLATILE_LEDGER = ("incomplete_days", "since")
+
 
 class NetReturnStore:
     """Load, save and remove the accumulator document of one config entry."""
@@ -46,6 +53,9 @@ class NetReturnStore:
         self._document: dict[str, Any] | None = None
         self._loaded: dict[str, Any] | None = None
         self._daily: dict[str, Any] = {}
+        #: JSON of the payload last handed to the storage layer; ``None`` until
+        #: the first save is scheduled, so the first document always goes out.
+        self._scheduled: str | None = None
 
     @property
     def loaded(self) -> dict[str, Any] | None:
@@ -140,8 +150,18 @@ class NetReturnStore:
         self._daily["weeks"] = _round_floats(dict(weeks))
 
     def schedule_save(self, document: dict[str, Any]) -> None:
-        """Remember ``document`` and schedule a delayed save of it."""
+        """Remember ``document``; schedule a delayed save only when it changed.
+
+        The persisted content (document plus the daily section, without the
+        counters in ``_VOLATILE``) is compared with what was last scheduled, so
+        a refresh that changed nothing durable never touches storage. The
+        newest document is still written in full by ``async_flush`` on unload.
+        """
         self._document = document
+        payload = self._fingerprint()
+        if payload == self._scheduled:
+            return
+        self._scheduled = payload
         self._store.async_delay_save(self._data_to_save, NET_RETURN_SAVE_DELAY)
 
     async def async_flush(self) -> None:
@@ -153,7 +173,20 @@ class NetReturnStore:
         """Delete the stored file and forget the held document."""
         self._document = None
         self._loaded = None
+        self._scheduled = None
         await self._store.async_remove()
+
+    def _fingerprint(self) -> str:
+        """JSON of the durable content: the payload without the volatile counters."""
+        data = self._data_to_save()
+        for key in _VOLATILE:
+            data.pop(key, None)
+        ledger = data.get("trade_ledger")
+        if isinstance(ledger, dict):
+            data["trade_ledger"] = {
+                k: v for k, v in ledger.items() if k not in _VOLATILE_LEDGER
+            }
+        return json.dumps(data, sort_keys=True, default=str)
 
     def _data_to_save(self) -> dict[str, Any]:
         data = dict(self._document or {})
