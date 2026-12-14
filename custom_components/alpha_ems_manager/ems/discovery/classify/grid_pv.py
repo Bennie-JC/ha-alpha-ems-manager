@@ -14,57 +14,57 @@ from typing import Any
 from ..confidence import Confidence, Discovered, Source, combine, discovered
 from ..profile import GridMeterInfo, HouseLoadInfo, PvForecastInfo, PvInfo
 from ..snapshot import DeviceSnap, EntitySnap, RegistrySnapshot
+from ..vocab import (
+    DAILY as _DAILY,
+)
+from ..vocab import (
+    ENERGY_UNITS as _ENERGY_UNITS,
+)
+from ..vocab import (
+    EXPORT as _EXPORT,
+)
+from ..vocab import (
+    FORECAST as _FORECAST,
+)
+from ..vocab import (
+    FORECAST_ATTRS as _FORECAST_ATTRS,
+)
+from ..vocab import (
+    GRID as _GRID,
+)
+from ..vocab import (
+    IMPORT as _IMPORT,
+)
+from ..vocab import (
+    INVERTER as _INVERTER,
+)
+from ..vocab import (
+    LOAD as _LOAD,
+)
+from ..vocab import (
+    METER as _METER,
+)
+from ..vocab import (
+    OTHER_ASSET as _OTHER_ASSET,
+)
+from ..vocab import (
+    POWER_UNITS as _POWER_UNITS,
+)
+from ..vocab import (
+    PV as _PV,
+)
+from ..vocab import (
+    tokenize,
+)
 
 SOURCE_KIND = "classifier.grid_pv"
 
-_POWER_UNITS = frozenset({"w", "kw", "mw"})
-_ENERGY_UNITS = frozenset({"wh", "kwh", "mwh"})
-_GRID = frozenset({"grid", "mains", "utility"})
-_IMPORT = frozenset({"import", "imported", "consumed", "purchase", "purchased"})
-_EXPORT = frozenset(
-    {"export", "exported", "feedin", "feed", "returned", "injection", "sold"}
-)
-_PV = frozenset({"pv", "solar", "photovoltaic", "panel", "panels"})
-_FORECAST = frozenset({"forecast", "estimate", "estimated", "predicted", "prediction"})
-_LOAD = frozenset({"house", "home", "household", "load", "consumption"})
-_INVERTER = frozenset({"inverter"})
-# Name tokens that signal a counter that resets every day.
-_DAILY = frozenset({"daily", "today", "day"})
-# A dedicated grid meter (P1 / smart meter) beats grid power read from an inverter.
-_METER = frozenset({"meter", "p1", "dsmr", "smartmeter", "slimme", "kwhmeter"})
 # PV string tokens of hybrid inverters, e.g. "pv1" or "mppt2".
 _PV_STRING = re.compile(r"^(pv|mppt)\d+$")
-# Tokens of power sensors that belong to some other asset or are net values.
-_OTHER_ASSET = frozenset(
-    {
-        "battery",
-        "charger",
-        "laadpaal",
-        "laadstation",
-        "laadpunt",
-        "ev",
-        "boiler",
-        "heater",
-        "heat",
-        "pump",
-        "climate",
-        "ac",
-        "ups",
-        "net",
-        "netto",
-    }
-)
-_FORECAST_ATTRS = frozenset(
-    {"wh_period", "wh_hours", "forecast", "forecasts", "watts", "detailedforecast"}
-)
 
 
 def _tokens(*texts: str | None) -> frozenset[str]:
-    out: set[str] = set()
-    for text in texts:
-        if text:
-            out.update(t for t in re.split(r"[^a-z0-9]+", text.lower()) if t)
-    return frozenset(out)
+    return tokenize(*texts)
 
 
 def _is_pv_token_set(toks: frozenset[str]) -> bool:

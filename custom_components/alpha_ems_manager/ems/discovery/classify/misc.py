@@ -19,42 +19,46 @@ from typing import Any
 from ..confidence import Confidence, Discovered, Source, discovered
 from ..profile import NetworkInfo, PriceSourceInfo, UpsInfo
 from ..snapshot import DeviceSnap, EntitySnap, RegistrySnapshot
+from ..vocab import (
+    FUTURE_KEYS as _FUTURE_KEYS,
+)
+from ..vocab import (
+    NETWORK_PLATFORMS,
+    PRICE_PLATFORMS,
+    UPS_PLATFORMS,
+)
+from ..vocab import (
+    POE as _POE,
+)
+from ..vocab import (
+    PORT as _PORT,
+)
+from ..vocab import (
+    RUNTIME as _RUNTIME,
+)
+from ..vocab import (
+    STATUS as _STATUS,
+)
+from ..vocab import (
+    SWITCH as _SWITCH,
+)
+from ..vocab import (
+    UPS as _UPS,
+)
+from ..vocab import (
+    UPS_LOAD as _LOAD,
+)
+from ..vocab import (
+    UPS_OPTIONS as _UPS_OPTIONS,
+)
 from .battery_inverter import _number
 from .grid_pv import _POWER_UNITS, _dev_class, _entity_tokens, _tokens, _unit
 
 SOURCE_KIND = "classifier.misc"
 
-# Integration-domain hints (generic protocol names, no vendors).
-UPS_PLATFORMS = frozenset({"nut"})
-NETWORK_PLATFORMS = frozenset({"snmp"})
-PRICE_PLATFORMS = frozenset({"nordpool", "entsoe"})
-
-_UPS = frozenset({"ups"})
-_RUNTIME = frozenset({"runtime", "remaining", "autonomy"})
-_LOAD = frozenset({"load"})
-_STATUS = frozenset({"status", "state"})
-_UPS_OPTIONS = frozenset(
-    {"online", "on_battery", "onbattery", "ol", "ob", "low_battery", "lb", "bypass"}
-)
 _TIME_TO_S = {"s": 1.0, "sec": 1.0, "min": 60.0, "m": 60.0, "h": 3600.0}
 
-_SWITCH = frozenset({"switch"})
-_POE = frozenset({"poe"})
-_PORT = frozenset({"port", "ports"})
-
 _PRICE_UNIT = re.compile(r"^(eur|€|ct|cent|usd|\$|gbp|£|[a-z]{3})/\s*(kwh|mwh)$")
-_FUTURE_KEYS = frozenset(
-    {
-        "raw_today",
-        "raw_tomorrow",
-        "today",
-        "tomorrow",
-        "prices",
-        "price_forecast",
-        "forecast",
-        "future_prices",
-    }
-)
 
 
 class HistoryAvailability:

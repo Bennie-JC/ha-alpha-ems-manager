@@ -20,18 +20,25 @@ from typing import Any
 from ..confidence import Confidence, Discovered, Source, discovered
 from ..profile import ChargerInfo, EvInfo
 from ..snapshot import DeviceSnap, EntitySnap, RegistrySnapshot
+from ..vocab import (
+    CAPACITY as _CAPACITY,
+)
+from ..vocab import (
+    CHARGER as _CHARGER,
+)
+from ..vocab import (
+    NOT_CAR as _NOT_CAR,
+)
+from ..vocab import (
+    PLUG as _PLUG,
+)
+from ..vocab import (
+    VEHICLE as _VEHICLE,
+)
 from .battery_inverter import _ENERGY_TO_KWH, _number
 from .grid_pv import _POWER_UNITS, _dev_class, _entity_tokens, _tokens, _unit
 
 SOURCE_KIND = "classifier.ev_charger"
-
-_VEHICLE = frozenset({"ev", "vehicle", "car"})
-_CHARGER = frozenset(
-    {"charger", "wallbox", "evse", "laadpaal", "laadstation", "laadpunt"}
-)
-_NOT_CAR = frozenset({"bike", "ebike", "scooter", "ups", "mower"})
-_PLUG = frozenset({"plug", "plugged", "cable", "connected"})
-_CAPACITY = frozenset({"capacity"})
 
 
 def _src(device_id: str) -> Source:
