@@ -621,8 +621,10 @@ def test_the_floor_is_reached_at_or_below_and_never_by_crossing() -> None:
 
 
 def test_a_pack_already_on_its_floor_reports_the_head_and_zero_minutes() -> None:
+    # Exactly ON the floor. A start below it follows recovery semantics instead
+    # (#1689, tests/test_ems_plan_view_below_floor.py).
     projection = _fake_coordinator(
-        _lp_view((1.5, 1.5), soc0=1.5), floor=2.0
+        _lp_view((2.0, 2.0), soc0=2.0), floor=2.0
     ).plan_projection(HEAD)
 
     assert projection["reserve_floor_reached_at"] == HEAD.isoformat()
