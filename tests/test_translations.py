@@ -45,7 +45,6 @@ EXPECTED_OPTIONS_MENU = (
     "battery",
     "ev",
     "ev_vehicle",
-    "outage",
     "outage_priorities",
     "emergency",
     "heating",
@@ -65,7 +64,6 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     "advanced": [
         "battery_efficiency_override",
         "boiler_kwh_day_override",
-        "emergency_reserve_override_percent",
         "ev_kwh_day_override",
         "grid_power_alt_entity",
         "grid_source_override",
@@ -86,6 +84,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     ],
     "emergency": [
         "emergency_reserve_enabled",
+        "emergency_reserve_override_percent",
         "emergency_has_backup",
         "emergency_backup_max_kw",
         "emergency_critical_load_kw",
@@ -100,8 +99,6 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "emergency_target_elevated",
         "emergency_target_storm",
         "emergency_target_announced",
-    ],
-    "outage": [
         "outage_areas",
         "outage_devices",
         "outage_entities",
@@ -109,9 +106,6 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "outage_private_simulation_approved",
     ],
     "outage_priorities": [
-        "outage_target",
-        "outage_target_priority",
-        "outage_target_actions",
         "outage_balance_profile",
         "outage_phase_limit_kw",
         "outage_voltage_threshold_v",
@@ -389,17 +383,13 @@ async def test_the_outage_dropdown_choices_are_translated(
 ) -> None:
     """Every outage dropdown choice shows prose, not its internal value."""
     from custom_components.alpha_ems_manager.ems.outage.const import (
-        OUTAGE_ACTIONS,
         OUTAGE_BALANCE_PROFILES,
-        OUTAGE_PRIORITIES,
         OUTAGE_PROTECTED_BASE,
         OUTAGE_PROTECTED_OPTIONAL,
     )
 
     selectors = await bundle(hass, language, "selector")
     expected = {
-        "outage_target_priority": OUTAGE_PRIORITIES,
-        "outage_target_actions": OUTAGE_ACTIONS,
         "outage_balance_profile": OUTAGE_BALANCE_PROFILES,
         "outage_protected_extra": (*OUTAGE_PROTECTED_BASE, *OUTAGE_PROTECTED_OPTIONAL),
     }
@@ -647,9 +637,9 @@ pytestmark = pytest.mark.usefixtures("full_profile")
 
 @pytest.mark.parametrize("lang", ["en", "nl"])
 def test_outage_shadow_progress_placeholders_are_in_every_language(lang: str) -> None:
-    """The outage step and its gate error carry the day counters, or the form breaks."""
+    """The emergency-power step and its gate error carry the day counters."""
     data = _translations(lang)
-    step = data["options"]["step"]["outage"]["description"]
+    step = data["options"]["step"]["emergency"]["description"]
     error = data["options"]["error"]["auto_control_gate_closed"]
     for text in (step, error):
         assert "{shadow_days}" in text

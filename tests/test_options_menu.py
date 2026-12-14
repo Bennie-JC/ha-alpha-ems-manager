@@ -31,12 +31,12 @@ from custom_components.alpha_ems_manager.setup_profile import (
 SOURCES = ["battery", "grid", "solar"]
 ALWAYS = [
     "supplier",
-    "supplier_advanced",
     "economics",
     "preferences",
     "control",
     "energy",
     "advanced",
+    "supplier_advanced",
 ]
 
 
@@ -95,7 +95,6 @@ def test_registry_is_the_device_category_skeleton() -> None:
         "ev",
         "ev_vehicle",
         "heating",
-        "outage",
         "outage_priorities",
         "emergency",
         "supplier",
@@ -129,9 +128,8 @@ def test_menu_steps_follow_the_profile() -> None:
     assert [
         s for s in options_menu_steps(["outage"]) if "outage" in s or s == "emergency"
     ] == [
-        "outage",
-        "outage_priorities",
         "emergency",
+        "outage_priorities",
     ]
 
 

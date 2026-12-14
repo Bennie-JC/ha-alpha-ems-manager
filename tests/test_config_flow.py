@@ -7,6 +7,7 @@ device class, missing entity, non-numeric state.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 import pytest
@@ -1010,10 +1011,18 @@ async def test_emergency_step_rejects_out_of_range_targets(
         )
 
 
+_OUTAGE_SELECTION_KEYS = {
+    "outage_areas",
+    "outage_devices",
+    "outage_entities",
+    "outage_private_simulation_approved",
+}
+
+
 async def _outage_form(hass: HomeAssistant, entry_id: str) -> dict[str, Any]:
     result = await hass.config_entries.options.async_init(entry_id)
     return await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "outage"}
+        result["flow_id"], {"next_step_id": "emergency"}
     )
 
 
@@ -1022,16 +1031,18 @@ async def test_outage_step_renders_with_no_default_selection(
 ) -> None:
     result = await _outage_form(hass, setup_integration.entry_id)
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "outage"
+    assert result["step_id"] == "emergency"
     markers = list(result["data_schema"].schema)
-    assert [str(m) for m in markers] == [
+    names = [str(m) for m in markers]
+    assert names[-5:] == [
         "outage_areas",
         "outage_devices",
         "outage_entities",
         "outage_automatic_control",
         "outage_private_simulation_approved",
     ]
-    selection = markers[:3]
+    assert "emergency_reserve_enabled" in names
+    selection = markers[-5:-2]
     assert all(m.default is vol.UNDEFINED for m in selection)
     assert all(not (m.description or {}).get("suggested_value") for m in selection)
 
@@ -1045,7 +1056,10 @@ async def test_outage_step_empty_submit_stores_empty_configuration(
     result = await _outage_form(hass, setup_integration.entry_id)
     result = await hass.config_entries.options.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert dict(result["data"]) == before
+    # The merged page also saves its defaulted emergency fields; no outage
+    # selection key ever lands in the options.
+    assert before.items() <= dict(result["data"]).items()
+    assert not {k for k in result["data"] if k in _OUTAGE_SELECTION_KEYS}
     policy = await OutageConfigStore(hass, setup_integration.entry_id).async_load()
     assert policy.targets == ()
 
@@ -1141,7 +1155,7 @@ async def test_outage_priorities_default_profile_is_intelligent(
     assert defaults["outage_min_dwell_minutes"] == 20
 
 
-async def test_outage_priorities_store_target_profile_and_assumptions(
+async def test_outage_priorities_store_profile_and_assumptions(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     from custom_components.alpha_ems_manager.ems.outage.store import OutageConfigStore
@@ -1152,9 +1166,6 @@ async def test_outage_priorities_store_target_profile_and_assumptions(
         setup_integration.entry_id,
         {
             **_PRIORITIES_FORM,
-            "outage_target": "device:dev1",
-            "outage_target_priority": "p1",
-            "outage_target_actions": ["limit", "off"],
             "outage_balance_profile": "max_autonomy",
             "outage_duration_p50_hours": 6,
         },
@@ -1163,33 +1174,16 @@ async def test_outage_priorities_store_target_profile_and_assumptions(
     policy = await OutageConfigStore(hass, setup_integration.entry_id).async_load()
     assert policy.balance_profile == "max_autonomy"
     (target,) = policy.targets
-    assert (target.priority, target.allowed_actions) == (
-        "p1",
-        frozenset({"limit", "off"}),
-    )
+    assert (target.priority, target.allowed_actions) == ("p2", frozenset())
     assert setup_integration.options["outage_duration_p50_hours"] == 6.0
 
 
-async def test_outage_priorities_reject_p0_with_off(
+async def test_outage_priorities_page_has_no_per_target_fields(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
-    from custom_components.alpha_ems_manager.ems.outage.store import OutageConfigStore
-
-    await _store_one_target(hass, setup_integration.entry_id)
-    result = await _priorities_form(
-        hass,
-        setup_integration.entry_id,
-        {
-            **_PRIORITIES_FORM,
-            "outage_target": "device:dev1",
-            "outage_target_priority": "p0",
-            "outage_target_actions": ["off"],
-        },
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "invalid_outage_policy"}
-    policy = await OutageConfigStore(hass, setup_integration.entry_id).async_load()
-    assert policy.targets[0].priority == "p2"
+    result = await _priorities_form(hass, setup_integration.entry_id)
+    keys = {str(m) for m in result["data_schema"].schema}
+    assert not {k for k in keys if k.startswith("outage_target")}
 
 
 @pytest.mark.parametrize(
@@ -1612,3 +1606,92 @@ async def test_ev_legacy_detector_fills_only_what_discovery_left_empty(
     )
     assert got[CONF_EV_POWER_ENTITY] == "sensor.garage_wallbox_power"
     assert CONF_EV_POWER_ENTITY not in setup_integration.options
+
+
+_RESERVE_STATES = [
+    pytest.param(False, 60.0, id="reserve-off"),
+    pytest.param(True, 20.0, id="reserve-on-not-raised"),
+    pytest.param(True, 60.0, id="reserve-on-raised"),
+]
+
+
+@pytest.mark.parametrize(("enabled", "override"), _RESERVE_STATES)
+async def test_merged_emergency_page_keeps_reserve_values_and_floor(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+    enabled: bool,
+    override: float,
+) -> None:
+    """Saving the merged page changes neither stored reserve value nor floor.
+
+    The effective floor comes from the runtime reading the saved options; with
+    the reserve on and raised the higher floor wins.
+    """
+    from custom_components.alpha_ems_manager.ems.emergency_reserve import (
+        runtime as rt,
+    )
+
+    from .ems import test_emergency_reserve_runtime as rtt
+
+    original = {
+        **setup_integration.options,
+        "emergency_reserve_enabled": enabled,
+        "emergency_reserve_override_percent": override,
+        "emergency_target_normal": 0.3,
+        "emergency_target_winter": 0.65,
+        "emergency_target_elevated": 0.7,
+        "emergency_target_storm": 0.8,
+        "emergency_target_announced": 1.0,
+    }
+    hass.config_entries.async_update_entry(setup_integration, options=original)
+
+    async def floors(options: Mapping[str, Any]) -> tuple[Any, ...]:
+        rtt._use(monkeypatch, rtt._Source())
+        coord = rtt._coord(dict(options))
+        out = await rt.EmergencyReserveRuntime().async_prepare(
+            coord, dict(options), rtt.NOW, rtt._inputs(min_soc=40.0)
+        )
+        problem = out.problem
+        return (
+            problem.emergency_floor_frac,
+            problem.recovery_floor_frac,
+            problem.recovery_grid_charge_kwh,
+        )
+
+    before = await floors(original)
+    result = await _emergency_form(hass, setup_integration.entry_id)
+    # The browser posts the suggested value back; an emptied field clears it.
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            "emergency_reserve_enabled": enabled,
+            "emergency_reserve_override_percent": override,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    saved = dict(result["data"])
+    assert saved["emergency_reserve_enabled"] is enabled
+    assert saved["emergency_reserve_override_percent"] == override
+    assert await floors(saved) == before
+    if enabled and override > 40.0:
+        # Raised: the reserve floor (60 %) beats the 40 % minimum SoC.
+        assert max(before[0]) == pytest.approx(0.6)
+    elif enabled:
+        assert before[0] is None or max(before[0]) == pytest.approx(0.4)
+
+
+async def test_merged_emergency_page_holds_the_override_and_advanced_does_not(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    emergency = await _emergency_form(hass, setup_integration.entry_id)
+    assert "emergency_reserve_override_percent" in {
+        str(m) for m in emergency["data_schema"].schema
+    }
+    result = await hass.config_entries.options.async_init(setup_integration.entry_id)
+    advanced = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "advanced"}
+    )
+    assert "emergency_reserve_override_percent" not in {
+        str(m) for m in advanced["data_schema"].schema
+    }

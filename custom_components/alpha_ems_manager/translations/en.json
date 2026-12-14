@@ -153,7 +153,6 @@
           "supplier": "Supplier and tariff",
           "supplier_advanced": "Supplier: statutory values",
           "economics": "Supplier: trading and economics",
-          "outage": "Emergency power: outage",
           "outage_priorities": "Emergency power: priorities",
           "emergency": "Emergency power: reserve",
           "preferences": "Preferences",
@@ -360,10 +359,11 @@
         }
       },
       "emergency": {
-        "title": "Emergency backup reserve",
-        "description": "Optional. When enabled, the manual minimum reserve (minimum state of charge on the Battery planning page) is replaced by the automatic emergency reserve, which follows the risk level. The physical safety limits of the battery stay in force. Location, postcode and API key stay on this installation.",
+        "title": "Emergency power",
+        "description": "Optional. When enabled, the manual minimum reserve (minimum state of charge on the Battery planning page) is replaced by the automatic emergency reserve, which follows the risk level. The physical safety limits of the battery stay in force. Location, postcode and API key stay on this installation. Choose the areas, devices and entities that take part in outage management. Nothing is selected by default, and anything not selected is never controlled. Shadow period: day {shadow_days} of {required_days} recorded. Automatic control stays unavailable until the required number of days is reached.",
         "data": {
           "emergency_reserve_enabled": "Enable the emergency reserve",
+          "emergency_reserve_override_percent": "Normal emergency reserve override",
           "emergency_has_backup": "Battery has backup (EPS) output",
           "emergency_backup_max_kw": "Backup maximum power",
           "emergency_critical_load_kw": "Critical load",
@@ -377,10 +377,16 @@
           "emergency_target_winter": "Target: winter",
           "emergency_target_elevated": "Target: elevated risk",
           "emergency_target_storm": "Target: storm",
-          "emergency_target_announced": "Target: announced interruption"
+          "emergency_target_announced": "Target: announced interruption",
+          "outage_areas": "Areas",
+          "outage_devices": "Devices",
+          "outage_entities": "Entities",
+          "outage_automatic_control": "Automatic control",
+          "outage_private_simulation_approved": "Private simulation approved"
         },
         "data_description": {
           "emergency_reserve_enabled": "Off by default. When on, the automatic emergency reserve replaces the manual minimum reserve.",
+          "emergency_reserve_override_percent": "Optional. Forces the everyday emergency reserve, in percent of the battery, instead of the learned suggestion or the configured normal target. It is still kept between the battery floor and the maximum charge level. Leave empty to use the learned suggestion once it is reliable, otherwise the configured target.",
           "emergency_has_backup": "Turn on if your system can power the house during an outage.",
           "emergency_backup_max_kw": "The most power, in kW, the backup output can deliver. Optional.",
           "emergency_critical_load_kw": "The load, in kW, you want to keep running during an outage. Optional.",
@@ -394,20 +400,7 @@
           "emergency_target_winter": "Reserve in % in winter.",
           "emergency_target_elevated": "Reserve in % at elevated risk.",
           "emergency_target_storm": "Reserve in % when a storm is expected.",
-          "emergency_target_announced": "Reserve in % before an announced interruption. Targets may not decrease in this order."
-        }
-      },
-      "outage": {
-        "title": "Outage management",
-        "description": "Choose the areas, devices and entities that take part in outage management. Nothing is selected by default, and anything not selected is never controlled. Shadow period: day {shadow_days} of {required_days} recorded. Automatic control stays unavailable until the required number of days is reached.",
-        "data": {
-          "outage_areas": "Areas",
-          "outage_devices": "Devices",
-          "outage_entities": "Entities",
-          "outage_automatic_control": "Automatic control",
-          "outage_private_simulation_approved": "Private simulation approved"
-        },
-        "data_description": {
+          "emergency_target_announced": "Reserve in % before an announced interruption. Targets may not decrease in this order.",
           "outage_areas": "Areas whose devices may be considered. Selecting an area never selects its devices.",
           "outage_devices": "Devices that take part in outage management.",
           "outage_entities": "Individual entities that take part in outage management.",
@@ -417,11 +410,8 @@
       },
       "outage_priorities": {
         "title": "Outage priorities and assumptions",
-        "description": "Set the priority and allowed actions of one selected target at a time, choose the balance profile and tune the assumptions. P0 can never be switched off. Protected categories can be added but never removed.",
+        "description": "Choose the balance profile and tune the outage assumptions. Protected categories can be added but never removed.",
         "data": {
-          "outage_target": "Target",
-          "outage_target_priority": "Priority",
-          "outage_target_actions": "Allowed actions",
           "outage_balance_profile": "Balance profile",
           "outage_phase_limit_kw": "Limit per phase (kW)",
           "outage_voltage_threshold_v": "Outage voltage threshold (V)",
@@ -431,10 +421,7 @@
           "outage_protected_extra": "Protected categories"
         },
         "data_description": {
-          "outage_target": "Leave empty to change only the profile and assumptions.",
-          "outage_target_actions": "Leave empty to never act on this target.",
           "outage_protected_extra": "Base categories are always protected. Extra categories can only be added.",
-          "outage_target_priority": "P0 is the most critical, P4 the first to be reduced.",
           "outage_balance_profile": "Shifts the assumed outage duration. The default is intelligent.",
           "outage_phase_limit_kw": "Maximum load per phase while on backup power. Default 3.3 kW.",
           "outage_voltage_threshold_v": "Below this phase voltage the grid counts as down. Default 150 V.",
@@ -589,7 +576,6 @@
         "data": {
           "battery_efficiency_override": "Efficiency override (advanced)",
           "boiler_kwh_day_override": "Boiler energy override (advanced)",
-          "emergency_reserve_override_percent": "Normal emergency reserve override (advanced)",
           "ev_kwh_day_override": "EV energy override (advanced)",
           "grid_power_alt_entity": "Alternative grid power sensor (advanced)",
           "grid_source_override": "Grid power source (advanced)",
@@ -609,7 +595,6 @@
         "data_description": {
           "battery_efficiency_override": "Optional. Forces the round-trip efficiency the planner uses, in percent (50 to 100), instead of the learned or configured value. Leave empty to use the learned value once it is reliable, otherwise the figure above.",
           "boiler_kwh_day_override": "Optional. Forces the daily boiler energy the planner uses, in kWh per day, instead of the learned value. Leave empty to use the learned value once it is reliable, otherwise a safe default.",
-          "emergency_reserve_override_percent": "Optional. Forces the everyday emergency reserve, in percent of the battery, instead of the learned suggestion or the configured normal target. It is still kept between the battery floor and the maximum charge level. Leave empty to use the learned suggestion once it is reliable, otherwise the configured target.",
           "ev_kwh_day_override": "Optional. Forces the daily EV charging energy the planner uses, in kWh per day, instead of the learned value. Leave empty to use the learned value once it is reliable, otherwise a safe default.",
           "grid_power_alt_entity": "Optional. A second sensor measuring the same grid power. The EMS compares it with the configured sensor and, in automatic mode, only switches when it is clearly better.",
           "grid_source_override": "Automatic follows the comparison: the configured sensor stays unless the alternative is clearly better. Primary or alternative forces that sensor.",
@@ -668,22 +653,6 @@
         "coteq": "Coteq",
         "rendo": "Rendo",
         "other": "Other"
-      }
-    },
-    "outage_target_priority": {
-      "options": {
-        "p0": "P0 - Critical (never switched off)",
-        "p1": "P1 - Essential",
-        "p2": "P2 - Important",
-        "p3": "P3 - Comfort",
-        "p4": "P4 - Optional (reduced first)"
-      }
-    },
-    "outage_target_actions": {
-      "options": {
-        "limit": "Limit power",
-        "pause": "Pause",
-        "off": "Switch off"
       }
     },
     "outage_balance_profile": {
