@@ -198,3 +198,30 @@ class FirstActionGate:
             "purchase_class_ok": self.purchase_class_ok,
             "passed": self.passed,
         }
+
+
+#: A stored recovery start older than this many recovery limits is stale.
+RECOVERY_STALE_FACTOR = 3
+
+
+def recovery_record_valid(
+    raw: Any, now: datetime, max_age: timedelta
+) -> tuple[datetime, int] | None:
+    """The stored recovery start and reload count, or None; never raises.
+
+    Missing, malformed, future-dated and stale records count as a cold start.
+    """
+    try:
+        if not isinstance(raw, Mapping):
+            return None
+        started = datetime.fromisoformat(raw["started_at"])
+        reloads = raw.get("reloads", 0)
+        if isinstance(reloads, bool) or not isinstance(reloads, int) or reloads < 0:
+            return None
+        if started.tzinfo is None or now.tzinfo is None:
+            return None
+        if not timedelta(0) <= now - started <= max_age:
+            return None
+        return started, reloads
+    except Exception:
+        return None

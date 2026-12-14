@@ -213,3 +213,104 @@ def test_plan_snapshot_max_age_equals_lp_stale_minutes():
 
     assert const.PLAN_SNAPSHOT_MAX_AGE_MINUTES == 30
     assert const.PLAN_SNAPSHOT_MAX_AGE_MINUTES == ems_runner.LP_STALE_MINUTES
+
+
+# --- recovery record (issue #1782) -------------------------------------------
+
+from custom_components.alpha_ems_manager.ems.planner.restart_marker import (  # noqa: E402
+    RECOVERY_STALE_FACTOR,
+    recovery_record_valid,
+)
+
+_MAX_AGE = RECOVERY_STALE_FACTOR * 12 * CYCLE
+
+
+def test_recovery_record_valid_and_ignored_cases() -> None:
+    ok = {"started_at": (NOW - timedelta(minutes=30)).isoformat(), "reloads": 2}
+    assert recovery_record_valid(ok, NOW, _MAX_AGE) == (NOW - timedelta(minutes=30), 2)
+    stale = {"started_at": (NOW - _MAX_AGE - CYCLE).isoformat(), "reloads": 1}
+    future = {"started_at": (NOW + CYCLE).isoformat(), "reloads": 1}
+    naive = {"started_at": "2027-01-05T09:00:00", "reloads": 1}
+    for bad in (
+        None,
+        "x",
+        {},
+        stale,
+        future,
+        naive,
+        {"started_at": "garbage", "reloads": 1},
+        {"started_at": ok["started_at"], "reloads": -1},
+        {"started_at": ok["started_at"], "reloads": "2"},
+        {"started_at": ok["started_at"], "reloads": True},
+    ):
+        assert recovery_record_valid(bad, NOW, _MAX_AGE) is None
+
+
+class _FakeStore:
+    data: dict | None = None
+    fail = False
+
+    def __init__(self, *a, **k) -> None:
+        pass
+
+    async def async_load(self):
+        if _FakeStore.fail:
+            raise OSError("boom")
+        return _FakeStore.data
+
+    async def async_save(self, data) -> None:
+        if _FakeStore.fail:
+            raise OSError("boom")
+        _FakeStore.data = data
+
+
+async def test_store_recovery_roundtrip_survives_marker_writes(monkeypatch) -> None:
+    from custom_components.alpha_ems_manager import ems_restart_marker_store as m
+
+    monkeypatch.setattr(m, "Store", _FakeStore)
+    _FakeStore.data, _FakeStore.fail = None, False
+    store = m.RestartMarkerStore(None, "e1")
+    assert await store.async_load_recovery() is None
+    rec = {"started_at": NOW.isoformat(), "reloads": 1}
+    await store.async_save_recovery(rec)
+    await store.async_save_marker(_marker())
+    assert _FakeStore.data["recovery"] == rec
+    assert "last_ok_at" in _FakeStore.data
+    await store.async_save_recovery(None)
+    assert "recovery" not in _FakeStore.data
+    assert "last_ok_at" in _FakeStore.data
+    _FakeStore.fail = True
+    assert await store.async_load_recovery() is None
+    await store.async_save_recovery(rec)  # never raises
+    _FakeStore.fail = False
+
+
+async def test_save_recovery_opens_throttles_and_clears() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.ems_runtime import shadow
+
+    saved: list = []
+
+    class Store:
+        async def async_save_recovery(self, rec) -> None:
+            saved.append(rec)
+
+    chain = FallbackChain(cycle_minutes=15)
+    coord = SimpleNamespace(
+        _restart_marker_store=Store(), ems_live=SimpleNamespace(chain=chain)
+    )
+    await shadow._save_recovery(coord, NOW)
+    assert saved == []
+    chain.recovery_started_at = NOW
+    await shadow._save_recovery(coord, NOW)
+    await shadow._save_recovery(coord, NOW)
+    assert saved == [{"started_at": NOW.isoformat(), "reloads": 0}]
+    chain.reloads = 1
+    await shadow._save_recovery(coord, NOW + timedelta(seconds=10))  # throttled
+    assert len(saved) == 1
+    await shadow._save_recovery(coord, NOW + timedelta(minutes=2))
+    assert saved[-1]["reloads"] == 1
+    chain.recovery_started_at = None
+    await shadow._save_recovery(coord, NOW + timedelta(minutes=3))
+    assert saved[-1] is None
