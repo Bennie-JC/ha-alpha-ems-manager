@@ -1769,3 +1769,35 @@ async def test_value_origin_is_never_written_for_unsubmitted_keys(
     assert record["steering"] == "auto"
     assert {k for k, v in record.items() if v == "user"} <= page_keys
     assert record == {**record, "steering": "auto"}
+
+
+async def test_discovered_entry_shows_as_automatically_found_until_saved(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A suggested, never-stored value is 'automatically found' until saved."""
+    for entry in hass.config_entries.async_entries(DOMAIN_FRANK):
+        await hass.config_entries.async_remove(entry.entry_id)
+    found = MockConfigEntry(domain=DOMAIN_FRANK, title="Frank", unique_id="u0")
+    found.add_to_hass(hass)
+    data = {k: v for k, v in setup_integration.data.items() if k != CONF_FRANK_ENTRY_ID}
+    options = {
+        k: v for k, v in setup_integration.options.items() if k != CONF_FRANK_ENTRY_ID
+    }
+    hass.config_entries.async_update_entry(
+        setup_integration, data=data, options=options
+    )
+
+    result = await open_options(hass, setup_integration.entry_id, "grid")
+    assert _sources_suggestion(result, CONF_FRANK_ENTRY_ID) == found.entry_id
+    shown = result["description_placeholders"]["origins"]
+    assert f"automatically found: {CONF_FRANK_ENTRY_ID}" in shown
+    assert len(shown) <= 120
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], grid_page_payload(found.entry_id)
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["value_origin"][CONF_FRANK_ENTRY_ID] == "user"
+    result = await open_options(hass, setup_integration.entry_id, "grid")
+    assert "set by you: " in result["description_placeholders"]["origins"]
