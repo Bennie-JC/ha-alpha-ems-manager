@@ -974,3 +974,52 @@ async def test_installation_profile_is_the_redacted_export(
 
     assert payload["installation_profile"] == redacted_profile(profile)
     assert "sensor.test_grid" not in repr(payload["installation_profile"])
+
+
+async def test_diagnostics_do_not_leak_registry_names(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Area, device and entity names of the snapshot never reach diagnostics."""
+    import json
+
+    from custom_components.alpha_ems_manager.ems.discovery import (
+        AreaSnap,
+        DeviceSnap,
+        EntitySnap,
+        RegistrySnapshot,
+    )
+    from custom_components.alpha_ems_manager.ems.discovery.classify import (
+        run_classifiers,
+    )
+
+    names = ("Zorbulon Area", "Quuxfrob Gadget", "Wibblesnarf Entity")
+    snapshot = RegistrySnapshot(
+        devices=(
+            DeviceSnap(
+                device_id="dev1",
+                name="Quuxfrob Raw",
+                name_by_user=names[1],
+                area_id="zorb",
+            ),
+        ),
+        entities=(
+            EntitySnap(
+                entity_id="sensor.wibble_power",
+                platform="acme",
+                device_id="dev1",
+                device_class="power",
+                unit="W",
+                area_id="zorb",
+                name=names[2],
+            ),
+        ),
+        areas=(AreaSnap(area_id="zorb", name=names[0]),),
+    )
+    setup_integration.runtime_data.installation_profile = run_classifiers(snapshot)
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    dumped = json.dumps(payload, default=str)
+    for name in names:
+        assert name not in dumped
+    assert "Quuxfrob" not in dumped

@@ -54,6 +54,7 @@ from .signs import (
     unit_factor,
 )
 from .snapshot import (
+    AreaSnap,
     ConfigEntrySnap,
     DeviceSnap,
     EntitySnap,
@@ -64,6 +65,7 @@ from .snapshot import (
 __all__ = [
     "PROFILE_SCHEMA_VERSION",
     "SAFETY_CRITICAL_FIELDS",
+    "AreaSnap",
     "BatteryInfo",
     "BoilerInfo",
     "ChargerInfo",

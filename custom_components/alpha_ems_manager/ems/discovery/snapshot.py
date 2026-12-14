@@ -13,6 +13,12 @@ class ConfigEntrySnap:
 
 
 @dataclass(frozen=True)
+class AreaSnap:
+    area_id: str
+    name: str = ""
+
+
+@dataclass(frozen=True)
 class DeviceSnap:
     device_id: str
     name: str = ""
@@ -21,6 +27,8 @@ class DeviceSnap:
     config_entry_ids: tuple[str, ...] = ()
     sw_version: str | None = None
     via_device_id: str | None = None
+    name_by_user: str | None = None
+    area_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -40,6 +48,8 @@ class EntitySnap:
     hidden: bool = False
     # Registry capabilities as sorted (key, value) pairs (hashable).
     capabilities: tuple[tuple[str, object], ...] = ()
+    area_id: str | None = None
+    name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -56,3 +66,4 @@ class RegistrySnapshot:
     devices: tuple[DeviceSnap, ...] = ()
     entities: tuple[EntitySnap, ...] = ()
     states: tuple[StateSnap, ...] = ()
+    areas: tuple[AreaSnap, ...] = ()

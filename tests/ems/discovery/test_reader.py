@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -94,6 +95,64 @@ async def test_snapshot_from_synthetic_registries(hass):
     assert [s.entity_id for s in snap.states] == ["sensor.soc"]
     assert snap.states[0].state == "55"
     assert snap.states[0].attributes == (("unit_of_measurement", "%"),)
+
+
+async def test_snapshot_carries_areas_and_user_given_names(hass):
+    entry = MockConfigEntry(domain="acme", title="Acme")
+    entry.add_to_hass(hass)
+    area_reg = ar.async_get(hass)
+    kitchen = area_reg.async_create("Kitchen")
+    garage = area_reg.async_create("Garage")
+    dev_reg = dr.async_get(hass)
+    in_kitchen = dev_reg.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={("acme", "a")},
+        name="Raw A",
+    )
+    dev_reg.async_update_device(
+        in_kitchen.id, name_by_user="Fridge", area_id=kitchen.id
+    )
+    no_area = dev_reg.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={("acme", "b")},
+        name="Raw B",
+    )
+    ent_reg = er.async_get(hass)
+    ent_reg.async_get_or_create(
+        "sensor",
+        "acme",
+        "ov",
+        suggested_object_id="ov",
+        config_entry=entry,
+        device_id=in_kitchen.id,
+    )
+    ent_reg.async_update_entity("sensor.ov", area_id=garage.id, name="Override")
+    ent_reg.async_get_or_create(
+        "sensor",
+        "acme",
+        "plain",
+        suggested_object_id="plain",
+        config_entry=entry,
+        device_id=no_area.id,
+    )
+
+    snap = await async_read_snapshot(hass)
+
+    devs = {d.device_id: d for d in snap.devices}
+    assert devs[in_kitchen.id].area_id == kitchen.id
+    assert devs[in_kitchen.id].name_by_user == "Fridge"
+    assert devs[in_kitchen.id].name == "Fridge"  # merged name unchanged
+    assert devs[no_area.id].area_id is None
+    assert devs[no_area.id].name_by_user is None
+    ents = {e.entity_id: e for e in snap.entities}
+    assert (ents["sensor.ov"].area_id, ents["sensor.ov"].name) == (
+        garage.id,
+        "Override",
+    )
+    assert (ents["sensor.plain"].area_id, ents["sensor.plain"].name) == (None, None)
+    expected = sorted([(kitchen.id, "Kitchen"), (garage.id, "Garage")])
+    assert [(a.area_id, a.name) for a in snap.areas] == expected
+    hash(snap)
 
 
 async def test_empty_registries(hass):
