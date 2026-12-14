@@ -272,6 +272,9 @@ def test_changed_version_keeps_old_profile_and_raises_one_issue(at, spies):
     args, kwargs = create.call_args
     assert args[1:] == (DOMAIN, ISSUE_ID)
     assert kwargs["translation_key"] == "supplier_profile"
+    ph = kwargs["translation_placeholders"]
+    assert {"compensation", "costs", "conditional_bonus"} <= set(ph)
+    assert "feed_in_markup" in ph["compensation"] or ph["compensation"] == "-"
     delete.assert_not_called()
 
 
@@ -1361,3 +1364,58 @@ def test_runner_extension_prices_each_quarter_with_its_own_profile(at, monkeypat
         pytest.approx(0.15),
         pytest.approx(0.15),
     ]
+
+
+def _bundled_groups(supplier, day):
+    from custom_components.alpha_ems_manager.ems.tariffs.registry import (
+        load_bundled,
+        profile_at,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import UserTerms
+
+    profile = profile_at(load_bundled(), supplier, "dynamic", day)
+    terms = UserTerms.from_dict({})
+    return (
+        registry_notice.profile_term_groups(profile, terms),
+        registry_notice.term_group_texts(profile, terms),
+    )
+
+
+def test_frank_2026_groups_compensation_and_unconfirmed_bonus():
+    groups, texts = _bundled_groups("frank-energie", date(2026, 6, 1))
+    assert [(e["kind"], e["value"]) for e in groups["compensation"]] == [
+        ("feed_in_markup", 0.0182)
+    ]
+    (bonus,) = groups["conditional_bonus"]
+    assert bonus["condition"] == "frank_panel_control_daytime"
+    assert bonus["value"] == 0.15 and bonus["status"] == "unconfirmed"
+    assert all(e["kind"] != "feed_in_markup" for e in groups["costs"])
+    assert "feed_in_markup 0.0182" in texts["compensation"]
+    assert "feed_in_markup" not in texts["costs"]
+    assert "15%" in texts["conditional_bonus"]
+    assert "frank_panel_control_daytime" in texts["conditional_bonus"]
+    assert "(unconfirmed)" in texts["conditional_bonus"]
+
+
+def test_tibber_2026_lists_the_feed_in_fee_under_costs():
+    groups, texts = _bundled_groups("tibber", date(2026, 10, 1))
+    fee = [e for e in groups["costs"] if e["kind"] == "feed_in_fee_per_kwh"]
+    assert [(e["value"], e["status"]) for e in fee] == [(0.018, "confirmed")]
+    assert groups["compensation"] == [] and groups["conditional_bonus"] == []
+    assert "feed_in_fee_per_kwh 0.018" in texts["costs"]
+    assert texts["compensation"] == "-" and texts["conditional_bonus"] == "-"
+
+
+def test_groups_none_without_profile_and_health_carries_them(at):
+    assert registry_notice.profile_term_groups(None, None) is None
+    registry = _registry(confirmed=False)
+    at(date(2027, 1, 5), registry)
+    with (
+        _with_state("bundled", None),
+        patch.object(registry_notice, "_BUNDLED", registry),
+    ):
+        cur = registry_notice.registry_health(_cfg(), date(2027, 1, 5))[
+            "profile_fields"
+        ]["current"]
+    assert set(cur["groups"]) == {"compensation", "costs", "conditional_bonus"}
+    assert [e["kind"] for e in cur["groups"]["conditional_bonus"]] == ["feed_in_bonus"]
