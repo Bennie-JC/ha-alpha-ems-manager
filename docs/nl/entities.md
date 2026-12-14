@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **53 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 56 (plus maximaal drie optionele verwachtingssensoren en de COP-prognosefoutentrend-sensor, alleen met airco-planning).
+**In één zin:** Alpha EMS maakt **56 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 59 (plus maximaal drie optionele verwachtingssensoren en de COP-prognosefoutentrend-sensor, alleen met airco-planning).
 
-<!-- entity-count: 56 -->
+<!-- entity-count: 59 -->
 
 ## Waarom dit belangrijk is
 
@@ -395,6 +395,18 @@ LP-plan en de geleerde modellen. Geen sensor of dashboardkaart rekent die opnieu
 `sensor.alpha_ems_expected_base_load` — kWh
 
 De last die geen gepland flexibel apparaat is.
+
+`sensor.alpha_ems_expected_base_load_today_without_ev` — kWh
+
+De verwachte basislast van vandaag zonder EV-laden.
+
+`sensor.alpha_ems_expected_base_load_tomorrow_without_ev` — kWh
+
+De verwachte basislast van morgen zonder EV-laden.
+
+`sensor.alpha_ems_tariffs_updated` — tijdstempel (diagnostisch)
+
+Wanneer de laatste leveranciersperiode automatisch is toegepast; leeg zolang er geen is. De attributen noemen de geldende periode en id's, nooit een bedrag.
 
 `sensor.alpha_ems_expected_pv` — kWh
 

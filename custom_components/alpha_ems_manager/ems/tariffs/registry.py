@@ -69,6 +69,13 @@ Files without the block load as before and the constants in ``rules.py`` apply.
 Component values are stored as positive magnitudes; the direction carries the
 sign. The loader rejects a negative value and the same (kind, condition) pair
 twice in one profile.
+
+Schema 2 adds an optional ``legal_rates`` list (kinds ``energy_tax``,
+``tax_credit``, ``vat``, ``netting``): each entry has ``value``,
+``valid_from``, optional exclusive ``valid_to``, ``source_url`` (https),
+``retrieved_at`` and ``status`` (``confirmed`` or ``announced``). A confirmed
+entry needs the url and the retrieval date; periods of one kind must not
+overlap. Schema 1 documents (no section) still load.
 """
 
 from __future__ import annotations
@@ -83,6 +90,10 @@ from pathlib import Path
 from typing import Any
 
 SCHEMA_VERSION = 1
+#: Schema versions the loader accepts. Version 2 only adds the optional
+#: ``legal_rates`` section; the shipped and remote data stay on version 1.
+SUPPORTED_SCHEMA_VERSIONS = frozenset({1, 2})
+LEGAL_RATES_MIN_SCHEMA = 2
 BUNDLED_PATH = Path(__file__).parent / "data" / "registry.json"
 
 COMPONENT_KINDS = frozenset(
@@ -105,6 +116,9 @@ KIND_DIRECTION: dict[str, str] = {
 }
 _FEED_IN_SIGN = {"compensation": 1, "conditional_bonus": 1, "cost": -1}
 _FEED_IN_KINDS = {k for k, d in KIND_DIRECTION.items() if d in _FEED_IN_SIGN}
+
+LEGAL_RATE_KINDS = frozenset({"energy_tax", "tax_credit", "vat", "netting"})
+LEGAL_RATE_STATUSES = frozenset({"confirmed", "announced"})
 
 FEED_IN_PER_KWH_KINDS = frozenset(k for k in KIND_DIRECTION if k in _FEED_IN_KINDS)
 
@@ -163,6 +177,23 @@ class Profile:
 
 
 @dataclass(frozen=True, slots=True)
+class LegalRate:
+    """One statutory rate with its validity window and source.
+
+    ``valid_to`` is exclusive, like ``Profile.valid_to``; None is open-ended.
+    A confirmed rate always carries ``source_url`` and ``retrieved_at``.
+    """
+
+    kind: str
+    value: float
+    valid_from: date
+    valid_to: date | None
+    source_url: str | None
+    retrieved_at: date | None
+    status: str
+
+
+@dataclass(frozen=True, slots=True)
 class StatutoryYear:
     """Dated statutory energy tax and tax reduction for one year."""
 
@@ -182,6 +213,7 @@ class Registry:
     data_version: int
     generated_at: datetime
     profiles: tuple[Profile, ...]
+    legal_rates: tuple[LegalRate, ...] = ()
     statutory_rules: tuple[StatutoryYear, ...] = ()
 
 
@@ -357,6 +389,56 @@ def _profile(raw: Any, field: str) -> Profile:
     )
 
 
+def _legal_rate(raw: Any, field: str) -> LegalRate:
+    data = _mapping(raw, field)
+    status = _choice(data.get("status"), f"{field}.status", LEGAL_RATE_STATUSES)
+    url_raw = data.get("source_url")
+    url = None if url_raw is None else _str(url_raw, f"{field}.source_url")
+    if url is not None and (
+        not url.startswith("https://") or len(url) <= len("https://")
+    ):
+        raise ValueError(f"{field}.source_url must be an https URL, got {url!r}")
+    retrieved_raw = data.get("retrieved_at")
+    retrieved = (
+        None if retrieved_raw is None else _date(retrieved_raw, f"{field}.retrieved_at")
+    )
+    if status == "confirmed" and (url is None or retrieved is None):
+        raise ValueError(f"{field} is confirmed and needs source_url and retrieved_at")
+    valid_from = _date(data.get("valid_from"), f"{field}.valid_from")
+    valid_to_raw = data.get("valid_to")
+    valid_to = (
+        None if valid_to_raw is None else _date(valid_to_raw, f"{field}.valid_to")
+    )
+    if valid_to is not None and valid_to <= valid_from:
+        raise ValueError(f"{field}.valid_to must be after valid_from")
+    value = _number(data.get("value"), f"{field}.value")
+    if value < 0:
+        raise ValueError(f"{field}.value must not be negative, got {value!r}")
+    return LegalRate(
+        kind=_choice(data.get("kind"), f"{field}.kind", LEGAL_RATE_KINDS),
+        value=value,
+        valid_from=valid_from,
+        valid_to=valid_to,
+        source_url=url,
+        retrieved_at=retrieved,
+        status=status,
+    )
+
+
+def _check_legal_rate_overlaps(rates: Sequence[LegalRate]) -> None:
+    by_kind: dict[str, list[LegalRate]] = {}
+    for rate in rates:
+        by_kind.setdefault(rate.kind, []).append(rate)
+    for kind, group in by_kind.items():
+        ordered = sorted(group, key=lambda r: r.valid_from)
+        for prev, cur in pairwise(ordered):
+            if prev.valid_to is None or prev.valid_to > cur.valid_from:
+                raise ValueError(
+                    f"legal_rates validity windows overlap for {kind} "
+                    f"at {cur.valid_from.isoformat()}"
+                )
+
+
 def _statutory_year(raw: Any, field: str) -> StatutoryYear:
     data = _mapping(raw, field)
     year = _int(data.get("year"), f"{field}.year")
@@ -439,10 +521,10 @@ def load_registry(document: Any) -> Registry:
     """Validate a parsed JSON document and return a frozen ``Registry``."""
     data = _mapping(document, "registry")
     schema_version = _int(data.get("schema_version"), "schema_version")
-    if schema_version != SCHEMA_VERSION:
+    if schema_version not in SUPPORTED_SCHEMA_VERSIONS:
         raise ValueError(
             f"schema_version {schema_version!r} is not supported "
-            f"(expected {SCHEMA_VERSION})"
+            f"(expected one of {sorted(SUPPORTED_SCHEMA_VERSIONS)})"
         )
     generated_raw = _str(data.get("generated_at"), "generated_at")
     try:
@@ -456,12 +538,26 @@ def load_registry(document: Any) -> Registry:
         raise ValueError(f"profiles must be a list, got {profiles_raw!r}")
     profiles = tuple(_profile(p, f"profiles[{i}]") for i, p in enumerate(profiles_raw))
     _check_overlaps(profiles)
+    legal_rates: tuple[LegalRate, ...] = ()
+    if "legal_rates" in data:
+        if schema_version < LEGAL_RATES_MIN_SCHEMA:
+            raise ValueError(
+                f"legal_rates needs schema_version >= {LEGAL_RATES_MIN_SCHEMA}"
+            )
+        rates_raw = data["legal_rates"]
+        if not isinstance(rates_raw, Sequence) or isinstance(rates_raw, str | bytes):
+            raise ValueError(f"legal_rates must be a list, got {rates_raw!r}")
+        legal_rates = tuple(
+            _legal_rate(r, f"legal_rates[{i}]") for i, r in enumerate(rates_raw)
+        )
+        _check_legal_rate_overlaps(legal_rates)
     statutory = _statutory_rules(data.get("statutory_rules"))
     return Registry(
         schema_version=schema_version,
         data_version=_int(data.get("data_version"), "data_version"),
         generated_at=generated_at,
         profiles=profiles,
+        legal_rates=legal_rates,
         statutory_rules=statutory,
     )
 
@@ -490,7 +586,7 @@ def load_bundled(path: Path | None = None) -> Registry:
 class RegistryState:
     """Which registry is in use; ``reason`` is a short code, never file content."""
 
-    source: str  # "override" | "bundled" | "none"
+    source: str  # "override" | "cached" | "bundled" | "none"
     reason: str | None = None
 
 

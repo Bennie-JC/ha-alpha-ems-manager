@@ -158,6 +158,7 @@ from .const import (
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
+    CONF_GRID_IMPORT_ENERGY_ENTITY,
     CONF_GRID_POWER_ALT_ENTITY,
     CONF_GRID_POWER_ENTITY,
     CONF_GRID_POWER_SIGN,
@@ -551,6 +552,7 @@ from .ems_runtime.load_models import teach_load_models
 from .ems_runtime.price_notice import PriceNotice, sync_price_issue
 from .ems_runtime.price_options import resolve_price_options
 from .ems_runtime.prices import update_price_history
+from .ems_runtime.registry_notice import effective_rules
 from .ems_runtime.roles import (
     build_role_accumulators,
     pair_role_quarter,
@@ -998,6 +1000,7 @@ class SourceConfig:
     grid_power_entity: str | None
     #: Optional cumulative export counter, read only by the beta.48 audit.
     grid_export_energy_entity: str | None
+    grid_import_energy_entity: str | None
     grid_power_sign: str
     frank_entry_id: str | None
     use_pv_forecast: bool
@@ -1142,6 +1145,7 @@ class SourceConfig:
             pv_power_entity=value(CONF_PV_POWER_ENTITY),
             grid_power_entity=value(CONF_GRID_POWER_ENTITY),
             grid_export_energy_entity=value(CONF_GRID_EXPORT_ENERGY_ENTITY),
+            grid_import_energy_entity=value(CONF_GRID_IMPORT_ENERGY_ENTITY),
             grid_power_sign=value(CONF_GRID_POWER_SIGN, DEFAULT_GRID_POWER_SIGN),
             frank_entry_id=value(CONF_FRANK_ENTRY_ID),
             use_pv_forecast=bool(value(CONF_USE_PV_FORECAST, False)),
@@ -1979,7 +1983,7 @@ def _price_stored_days(
     starts = [start for start, _ in quarters]
     market = [price for _, price in quarters]
     rows = AllInPriceService.quarters(
-        market, starts, options, dt_util.get_default_time_zone()
+        market, starts, options, dt_util.get_default_time_zone(), effective_rules()
     )
     return [(r.start, r.market, r.import_price, r.export_price) for r in rows]
 
@@ -5134,7 +5138,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         Reads the own price store and prices it with ``AllInPriceService`` and
         the runner's ``_tariff_options`` (supplier profile included), the pair the
-        LP uses. Empty, so the sensors are unknown, only when there is no store,
+        LP uses. A quarter whose local date has no resolved supplier profile
+        keeps its market price but no all-in price. Empty, so the sensors are
+        unknown, only when there is no store,
         no tariff options, pricing raised (the reason is kept in
         ``priced_quarters_error`` and logged once), or the store is empty; a
         market price is never shown as an all-in price. The sensors additionally
@@ -5148,9 +5154,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if store is None:
             return []
         stored_days = tuple((day, store.get_day(day)) for day in store.days())
+        tz = dt_util.get_default_time_zone()
         options = _runner_tariff_options(
             self.config,
-            dt_util.get_default_time_zone(),
+            tz,
             [
                 start
                 for _, stored in stored_days
@@ -5167,7 +5174,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # profile) is never priced from
             # the plain options: the sensors stay unknown with the reason set.
             return []
-        key = (stored_days, options)
+        key = (stored_days, options, effective_rules())
         cached = getattr(self, "_priced_quarters_cache", None)
         if cached is not None and cached[0] == key:
             return cached[1]
@@ -5180,6 +5187,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             rows = []
         else:
             self.priced_quarters_error = None
+        if options.unresolved_profile_dates:
+            # A quarter whose date has no supplier profile is never shown with a
+            # plain-option price: its all-in prices stay unknown (#1402).
+            unresolved = frozenset(options.unresolved_profile_dates)
+            rows = [
+                (start, market, None, None)
+                if start.astimezone(tz).date() in unresolved
+                else (start, market, imp, exp)
+                for start, market, imp, exp in rows
+            ]
         self._priced_quarters_cache = (key, rows)
         return rows
 
@@ -9386,7 +9403,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _sync_tariff_rules_issue(self, today: date) -> None:
         """Track unconfirmed tariff rules; raise or clear the repair issue."""
         self.tariff_rules_missing = tariff_rules_missing(
-            getattr(self.config, "tariff_rules_from", ""), today
+            getattr(self.config, "tariff_rules_from", ""), today, effective_rules()
         )
         sync_tariff_rules_issue(self.hass, self.tariff_rules_missing)
 
@@ -13748,6 +13765,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 dt_util.get_default_time_zone(),
                 [i.import_price_eur_kwh for i in placed],
                 [i.export_price_eur_kwh for i in placed],
+                effective_rules(),
             )
             for interval, b, s in zip(placed, priced_buy, priced_sell, strict=True):
                 buy[interval.index] = b
@@ -14676,6 +14694,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 [i.start_utc for i in usable],
                 options,
                 tz,
+                effective_rules(),
             )
         except ValueError:
             return forecast

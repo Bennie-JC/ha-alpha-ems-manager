@@ -20,6 +20,7 @@ from custom_components.alpha_ems_manager.ems.tariffs.registry import (
     BUNDLED_PATH,
     COMPONENT_KINDS,
     KIND_DIRECTION,
+    LegalRate,
     direction_of,
     feed_in_sign,
     load_bundled,
@@ -79,7 +80,7 @@ def _mut(fn):
         ),
         (lambda d: d["profiles"][0].update(valid_from="2026-13-01"), "valid_from"),
         (lambda d: d["profiles"][0].update(valid_to="2025-01-01"), "valid_to"),
-        (lambda d: d.update(schema_version=2), "schema_version"),
+        (lambda d: d.update(schema_version=3), "schema_version"),
         (
             lambda d: d["profiles"][0]["source"].update(url="http://example.invalid"),
             "url",
@@ -518,8 +519,8 @@ def test_bundled_over_confirmed_terms_are_assumed_with_unchanged_value(
     assert comp.note
 
 
-def test_bundled_data_version_is_eight():
-    assert load_bundled().data_version == 8
+def test_bundled_data_version_is_nine():
+    assert load_bundled().data_version == 9
 
 
 # --- optional contract type, price source and per-component status ---------
@@ -689,3 +690,138 @@ def test_bundled_frank_2027_lists_missing_terms_never_as_zero():
     # the 2026 profile is a different version and keeps its values
     p26 = profile_at(reg, "frank-energie", "dynamic", date(2026, 6, 1))
     assert {c.kind: c for c in p26.components}["fixed_monthly"].value == 7.0
+
+
+def _rate(**over):
+    base = {
+        "kind": "energy_tax",
+        "value": 0.05,
+        "valid_from": "2026-01-01",
+        "valid_to": "2027-01-01",
+        "source_url": "https://example.invalid/rates",
+        "retrieved_at": "2026-12-01",
+        "status": "confirmed",
+    }
+    base.update(over)
+    return base
+
+
+def _v2(*rates):
+    doc = _doc()
+    doc["schema_version"] = 2
+    doc["legal_rates"] = list(rates)
+    return doc
+
+
+def test_schema_1_without_section_loads_with_no_legal_rates():
+    reg = load_registry(_doc())
+    assert reg.schema_version == 1
+    assert reg.legal_rates == ()
+
+
+def test_schema_2_without_section_loads():
+    doc = _doc()
+    doc["schema_version"] = 2
+    assert load_registry(doc).legal_rates == ()
+
+
+def test_schema_2_legal_rates_load_into_typed_structure():
+    reg = load_registry(
+        _v2(
+            _rate(),
+            _rate(
+                value=0.088,
+                valid_from="2027-01-01",
+                valid_to=None,
+                status="announced",
+                source_url=None,
+                retrieved_at=None,
+            ),
+            _rate(kind="vat", value=0.21, valid_to=None),
+        )
+    )
+    assert reg.schema_version == 2
+    first = reg.legal_rates[0]
+    assert isinstance(first, LegalRate)
+    assert (first.kind, first.value, first.valid_from) == (
+        "energy_tax",
+        0.05,
+        date(2026, 1, 1),
+    )
+    assert first.retrieved_at == date(2026, 12, 1)
+    assert reg.legal_rates[1].status == "announced"
+    assert reg.legal_rates[1].valid_to is None
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        first.value = 1.0  # type: ignore[misc]
+
+
+def test_legal_rates_need_schema_2():
+    doc = _v2(_rate())
+    doc["schema_version"] = 1
+    with pytest.raises(ValueError, match="legal_rates needs schema_version"):
+        load_registry(doc)
+
+
+@pytest.mark.parametrize(
+    ("rate", "match"),
+    [
+        (_rate(source_url=None), "source_url"),
+        (_rate(retrieved_at=None), "retrieved_at"),
+        (_rate(source_url="http://example.invalid/x"), "https"),
+        (_rate(kind="gas_tax"), "kind"),
+        (_rate(status="draft"), "status"),
+        (_rate(value=-0.01), "negative"),
+        (_rate(value="0.05"), "value"),
+        (_rate(valid_from="2026-13-01"), "valid_from"),
+        (_rate(valid_to="2025-01-01"), "valid_to"),
+    ],
+)
+def test_invalid_legal_rate_is_rejected(rate, match):
+    with pytest.raises(ValueError, match=match):
+        load_registry(_v2(rate))
+
+
+def test_announced_rate_may_omit_source_and_retrieval_date():
+    reg = load_registry(
+        _v2(_rate(status="announced", source_url=None, retrieved_at=None))
+    )
+    assert reg.legal_rates[0].source_url is None
+
+
+def test_overlapping_legal_rates_of_one_kind_are_rejected():
+    with pytest.raises(ValueError, match="legal_rates validity windows overlap"):
+        load_registry(_v2(_rate(), _rate(valid_from="2026-06-01", valid_to=None)))
+
+
+def test_open_ended_legal_rate_followed_by_another_overlaps():
+    with pytest.raises(ValueError, match="overlap"):
+        load_registry(
+            _v2(
+                _rate(valid_to=None),
+                _rate(valid_from="2027-01-01", valid_to="2028-01-01"),
+            )
+        )
+
+
+def test_adjacent_and_other_kind_legal_rates_do_not_overlap():
+    reg = load_registry(
+        _v2(
+            _rate(),
+            _rate(valid_from="2027-01-01", valid_to=None),
+            _rate(kind="vat", value=0.21),
+        )
+    )
+    assert len(reg.legal_rates) == 3
+
+
+def test_legal_rates_must_be_a_list():
+    doc = _v2()
+    doc["legal_rates"] = "none"
+    with pytest.raises(ValueError, match="legal_rates must be a list"):
+        load_registry(doc)
+
+
+def test_shipped_registry_stays_schema_1_without_legal_rates():
+    reg = load_bundled()
+    assert reg.schema_version == 1
+    assert reg.legal_rates == ()

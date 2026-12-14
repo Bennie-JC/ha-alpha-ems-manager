@@ -14,6 +14,7 @@ from custom_components.alpha_ems_manager.ems.tariffs.registry import (
 )
 from custom_components.alpha_ems_manager.ems.tariffs.terms import (
     ProfileConfirmation,
+    ProfileOverrides,
     UserTerms,
     field_status,
     resolve,
@@ -95,7 +96,9 @@ def test_confirmation_of_each_profile_is_independent(registry):
 def test_round_trip_is_stable(registry):
     p26, p27 = _profiles(registry)
     terms = UserTerms(
-        overrides=(("purchase_markup", 0.01),),
+        profile_overrides=(
+            ProfileOverrides(p26.version, p26.valid_from, (("purchase_markup", 0.01),)),
+        ),
         confirmations=(
             _confirm(p26, {"purchase_markup"}, {"c"}),
             _confirm(p27, set(), set()),
@@ -188,3 +191,121 @@ def test_resolve_supplier_migrates_legacy_through_the_runtime_path(registry):
         with _on(D27):
             res = registry_notice.resolve_supplier(cfg)
         assert res.needs_confirmation
+
+
+def test_unconfirmed_2027_quarter_is_blocked_not_assessed_via_2026(registry):
+    """The profile valid on the step decides; a confirmed 2026 one never covers 2027."""
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.ems.tariffs.assessment import (
+        assess_tariffs_by_step,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.from_options import (
+        TariffOptions,
+    )
+
+    p26, p27 = _profiles(registry)
+    kinds26 = {c.kind for c in p26.components}
+    terms = UserTerms(confirmations=(_confirm(p26, components=kinds26),))
+    r26 = resolve(registry, terms, SUPPLIER, CONTRACT, D26)
+    r27 = resolve(registry, terms, SUPPLIER, CONTRACT, D27)
+    assert r27.profile is not None and r27.profile.valid_from == p26.valid_from
+    assert r27.pending is not None and r27.pending.valid_from == p27.valid_from
+    assert r26.pending is None
+    # the user's own energy tax keeps a statutory gap from masking the block
+    opts = TariffOptions(
+        rules_from=date(2026, 1, 1), energy_tax_table=((date(2026, 1, 1), 0.1),)
+    )
+    tz = ZoneInfo("Europe/Amsterdam")
+    starts = [
+        datetime(2026, 6, 1, 12, 0, tzinfo=tz),
+        datetime(2027, 6, 1, 12, 0, tzinfo=tz),
+    ]
+    out = assess_tariffs_by_step(opts, [r26, r27], starts, tz, supplier_configured=True)
+    assert out.blocked == (False, True)
+    assert "unconfirmed_supplier_profile:purchase_markup" in out.step_reasons[1]
+    assert out.step_reasons[0] == ()
+
+
+def test_pending_without_decision_relevant_gap_still_blocks_generically():
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.ems.tariffs.assessment import (
+        assess_tariffs_by_step,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import Resolution
+
+    tz = ZoneInfo("Europe/Amsterdam")
+    # reuse a real profile, keep only non-blocking components as the pending one
+    reg = load_bundled()
+    p27 = profile_at(reg, SUPPLIER, CONTRACT, D27)
+    assert p27 is not None
+    from dataclasses import replace
+
+    pending = replace(
+        p27,
+        components=tuple(c for c in p27.components if c.kind == "fixed_monthly"),
+    )
+    res = Resolution(None, True, ("x",), pending)
+    out = assess_tariffs_by_step(
+        None, [res], [datetime(2027, 6, 1, 12, tzinfo=tz)], tz, supplier_configured=True
+    )
+    assert "unconfirmed_supplier_profile" in out.step_reasons[0]
+
+
+# --- overrides are scoped to one profile ------------------------------------
+
+
+def test_override_of_one_profile_does_not_reach_the_next(registry):
+    p26, p27 = _profiles(registry)
+    terms = UserTerms().with_overrides(p26, (("purchase_markup", 0.01),))
+    assert dict(terms.overrides_for(p26)) == {"purchase_markup": 0.01}
+    assert terms.overrides_for(p27) == ()
+    assert terms.overrides_for(None) == ()
+    rows27 = {r["kind"]: r for r in field_status(p27, terms)["fields"]}
+    assert rows27["purchase_markup"]["source"] == "catalogue"
+    rows26 = {r["kind"]: r for r in field_status(p26, terms)["fields"]}
+    assert rows26["purchase_markup"] == {
+        "kind": "purchase_markup",
+        "status": "confirmed",
+        "source": "override",
+    }
+
+
+def test_with_overrides_keeps_other_profiles_and_removes_on_empty(registry):
+    p26, p27 = _profiles(registry)
+    terms = UserTerms().with_overrides(p26, (("purchase_markup", 0.01),))
+    terms = terms.with_overrides(p27, (("fixed_monthly", 4.0),))
+    terms = terms.with_overrides(p27, (("fixed_monthly", 5.0),))
+    assert dict(terms.overrides_for(p26)) == {"purchase_markup": 0.01}
+    assert dict(terms.overrides_for(p27)) == {"fixed_monthly": 5.0}
+    cleared = terms.with_overrides(p26, ())
+    assert cleared.overrides_for(p26) == ()
+    assert dict(cleared.overrides_for(p27)) == {"fixed_monthly": 5.0}
+
+
+def test_flat_overrides_migrate_to_the_profile_valid_today(registry):
+    p26, p27 = _profiles(registry)
+    flat = {"overrides": {"purchase_markup": 0.01}}
+    terms = UserTerms.from_dict(
+        flat, registry=registry, supplier_id=SUPPLIER, contract_id=CONTRACT, today=D26
+    )
+    assert dict(terms.overrides_for(p26)) == {"purchase_markup": 0.01}
+    assert terms.overrides_for(p27) == ()
+    assert "overrides" not in terms.to_dict()
+    assert UserTerms.from_dict(terms.to_dict()) == terms
+
+
+def test_flat_overrides_without_a_profile_are_dropped(registry):
+    flat = {"overrides": {"purchase_markup": 0.01}}
+    assert UserTerms.from_dict(flat).profile_overrides == ()
+    unknown = UserTerms.from_dict(
+        flat, registry=registry, supplier_id="nope", contract_id="x", today=D26
+    )
+    assert unknown.profile_overrides == ()
+
+
+def test_duplicate_profile_overrides_are_rejected():
+    raw = {"version": 1, "valid_from": "2026-01-01", "values": {}}
+    with pytest.raises(ValueError, match="duplicate"):
+        UserTerms.from_dict({"profile_overrides": [raw, raw]})

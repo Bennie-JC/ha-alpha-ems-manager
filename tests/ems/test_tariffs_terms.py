@@ -12,6 +12,7 @@ import pytest
 from custom_components.alpha_ems_manager.ems.tariffs.registry import load_registry
 from custom_components.alpha_ems_manager.ems.tariffs.terms import (
     ProfileConfirmation,
+    ProfileOverrides,
     UserTerms,
     field_status,
     resolve,
@@ -72,13 +73,14 @@ START27 = date(2027, 1, 1)
 
 
 def _terms(
-    version=1, valid_from=START26, components=(), conditions=(), **kw
+    version=1, valid_from=START26, components=(), conditions=(), overrides=(), **kw
 ) -> UserTerms:
-    """Terms with one confirmation of the profile (version, valid_from)."""
+    """Terms with one confirmation (and overrides) of (version, valid_from)."""
     conf = ProfileConfirmation(
         version, valid_from, frozenset(components), frozenset(conditions)
     )
-    return UserTerms(confirmations=(conf,), **kw)
+    scoped = (ProfileOverrides(version, valid_from, overrides),) if overrides else ()
+    return UserTerms(confirmations=(conf,), profile_overrides=scoped, **kw)
 
 
 D27 = date(2027, 6, 1)
@@ -105,22 +107,25 @@ def test_new_version_needs_confirmation_and_keeps_old():
 
 def test_fallback_to_old_profile_never_counts_as_confirmed_tariffs():
     """The old-profile fallback keeps a profile but the assessment blocks."""
+    from datetime import UTC, datetime
+    from zoneinfo import ZoneInfo
+
     from custom_components.alpha_ems_manager.ems.tariffs import (
         TariffOptions,
-        assess_tariffs,
+        assess_tariffs_by_step,
     )
 
     res = resolve(_registry(V1, V2), _terms(), "s", "c", D27)
     assert res.profile is not None and res.needs_confirmation
-    out = assess_tariffs(
+    out = assess_tariffs_by_step(
         TariffOptions(energy_tax_eur_kwh=0.1),
-        res,
-        D27,
+        [res],
+        [datetime(2027, 6, 1, 10, 0, tzinfo=UTC)],
+        ZoneInfo("Europe/Amsterdam"),
         supplier_configured=True,
-        resolutions=[res],
     )
     assert out.confirmed is False
-    assert "profile_needs_confirmation:2027-06-01" in out.reasons
+    assert "profile_needs_confirmation" in out.reasons
 
 
 def test_new_version_old_gone_gives_none():
@@ -165,7 +170,9 @@ def test_override_counts_as_confirmed_and_replaces_value():
 
 def test_round_trip():
     terms = UserTerms(
-        overrides=(("purchase_markup", -0.01),),
+        profile_overrides=(
+            ProfileOverrides(3, date(2026, 1, 1), (("purchase_markup", -0.01),)),
+        ),
         slim_terugleveren=True,
         smart_battery_bonus=True,
         yearly_volume_kwh=3200.0,
@@ -295,7 +302,7 @@ def test_field_status_reports_each_state_without_amounts():
 
 
 def test_field_status_override_confirms_only_its_own_field():
-    rows = _rows(UserTerms(overrides=(("fixed_monthly", 4.0),)))
+    rows = _rows(_terms(overrides=(("fixed_monthly", 4.0),)))
     assert rows["fixed_monthly"] == ("confirmed", "override")
     assert rows["feed_in_markup"] == ("missing", "catalogue")
     assert rows["feed_in_bonus"] == ("unconfirmed", "catalogue")

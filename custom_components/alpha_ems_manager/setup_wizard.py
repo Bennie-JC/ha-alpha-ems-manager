@@ -14,6 +14,7 @@ STEP_ORDER: tuple[str, ...] = (
     "safety",
     "missing",
     "supplier",
+    "supplier_terms",
     "preferences",
     "summary",
 )

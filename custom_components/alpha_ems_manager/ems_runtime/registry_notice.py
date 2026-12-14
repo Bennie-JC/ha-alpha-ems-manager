@@ -9,6 +9,7 @@ Opt-in: without a selected supplier nothing here does anything.
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, tzinfo
 from pathlib import Path
@@ -25,10 +26,18 @@ from ..ems.tariffs.registry import (
     Registry,
     RegistryState,
     direction_of,
+    load_bundled,
     load_effective,
     profile_at,
 )
-from ..ems.tariffs.rules import DUTCH_RULES
+from ..ems.tariffs.registry_source import (
+    CACHE_ABSENT,
+    CACHE_INVALID_REASONS,
+    CACHE_SILENT_REASONS,
+    RegistryCache,
+    load_cached,
+)
+from ..ems.tariffs.rules import DUTCH_RULES, RuleSet, rules_from_registry
 from ..ems.tariffs.terms import (
     Resolution,
     UserTerms,
@@ -44,6 +53,7 @@ _LAST_KEY = f"{DOMAIN}_registry_issue_state"
 INVALID_ISSUE_ID = "tariff_registry_invalid"
 _LAST_INVALID_KEY = f"{DOMAIN}_registry_invalid_issue_state"
 _INVALID_OVERRIDE_REASONS = frozenset({"override_unreadable", "override_invalid"})
+_INVALID_REASONS = _INVALID_OVERRIDE_REASONS | CACHE_INVALID_REASONS
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -60,17 +70,37 @@ def registry_state() -> RegistryState:
     return _STATE
 
 
-async def async_prime_registry(hass: HomeAssistant) -> None:
+#: Entries whose registry cache was read since the last full prime. The runner
+#: primes on every refresh; this keeps the cache read to once per entry.
+_CACHE_CHECKED: set[str] = set()
+
+
+async def async_prime_registry(
+    hass: HomeAssistant, entry_id: str | None = None
+) -> None:
     """Load the effective registry in the executor; the event loop never reads it.
 
-    An optional local override replaces the bundled file when it passes the strict
-    validation. A corrupt bundled file is logged and leaves the cache empty, so
-    ``resolve_supplier`` returns ``None`` instead of setup failing.
+    Preference order: a valid local override, a valid cached update of ``entry_id``
+    (only with a higher ``data_version``), the bundled file. An invalid cache is
+    logged, raises the invalid-registry notice and changes nothing. No network
+    call happens here. A corrupt bundled file is logged and leaves the cache
+    empty, so ``resolve_supplier`` returns ``None`` instead of setup failing.
+    A hass without a config directory or storage (a bare test double) skips the
+    override or the cache and keeps the bundled file; it never raises.
     """
     global _BUNDLED, _STATE
     if _BUNDLED is not None:
+        # Already primed: another entry may still hold a higher cached version.
+        if entry_id is not None and entry_id not in _CACHE_CHECKED:
+            await _adopt_cache(hass, entry_id)
         return
-    override = Path(hass.config.path(OVERRIDE_DIR, OVERRIDE_FILE))
+    config_path = getattr(getattr(hass, "config", None), "path", None)
+    if callable(config_path):
+        override: Path | None = Path(config_path(OVERRIDE_DIR, OVERRIDE_FILE))
+    else:  # no config directory (a bare test double): the bundled file only
+        override = None
+        _log_no_store_once()
+    _CACHE_CHECKED.clear()
     try:
         _BUNDLED, _STATE = await hass.async_add_executor_job(load_effective, override)
     except (ValueError, OSError) as err:
@@ -79,6 +109,76 @@ async def async_prime_registry(hass: HomeAssistant) -> None:
     else:
         if _STATE.reason is not None:
             _LOGGER.warning("Registry override ignored: %s", _STATE.reason)
+        if entry_id is not None:
+            await _adopt_cache(hass, entry_id)
+
+
+async def async_reprime_registry(hass: HomeAssistant, entry_id: str) -> None:
+    """Apply the cached update of ``entry_id`` now, without a restart.
+
+    Same loading and ``data_version`` rule as the first prime, but it runs even
+    when a registry is already in force. The registry is swapped only on success;
+    an invalid or not-newer cache leaves the one in force untouched.
+    """
+    if _BUNDLED is None:
+        await async_prime_registry(hass, entry_id)
+        return
+    await _adopt_cache(hass, entry_id)
+
+
+def _evaluate_cache(
+    record: dict[str, Any], today: date
+) -> tuple[Registry, RegistryState] | str:
+    """Executor job: re-validate a cache record against the bundled file."""
+    if not isinstance(record.get("candidate_raw"), str):
+        return CACHE_ABSENT
+    return load_cached(record, load_bundled(), today)
+
+
+_NO_STORE_LOGGED = False
+
+
+def _log_no_store_once() -> None:
+    """Debug note, once per process, that the registry cache read was skipped."""
+    global _NO_STORE_LOGGED
+    if not _NO_STORE_LOGGED:
+        _NO_STORE_LOGGED = True
+        _LOGGER.debug("No config directory or storage on hass: bundled registry kept")
+
+
+async def _adopt_cache(hass: HomeAssistant, entry_id: str) -> None:
+    """Use the entry's cached catalogue when it is valid and strictly newer."""
+    global _BUNDLED, _STATE
+    _CACHE_CHECKED.add(entry_id)
+    if _BUNDLED is None or _STATE.source == "override":
+        return  # nothing loaded, or a local override outranks any cache
+    try:
+        cache = RegistryCache(hass, entry_id)
+    except AttributeError:
+        # A hass without storage (no ``hass.data``, a bare test double) has no
+        # per-entry cache: keep the registry in force and do not mark the entry
+        # checked, so a later prime with real storage still reads its cache.
+        _CACHE_CHECKED.discard(entry_id)
+        _log_no_store_once()
+        return
+    try:
+        record = await cache.async_load()
+        outcome = await hass.async_add_executor_job(
+            _evaluate_cache, record, dt_util.now().date()
+        )
+    except (ValueError, OSError) as err:
+        _LOGGER.warning("Registry cache could not be read: %s", err)
+        return
+    if isinstance(outcome, str):
+        if outcome in CACHE_SILENT_REASONS:
+            return
+        _LOGGER.warning("Cached registry update ignored: %s", outcome)
+        if _STATE.reason not in _INVALID_OVERRIDE_REASONS:
+            _STATE = RegistryState(source=_STATE.source, reason=outcome)
+        return
+    registry, state = outcome
+    if registry.data_version > _BUNDLED.data_version:
+        _BUNDLED, _STATE = registry, state
 
 
 async def async_load_registry(hass: HomeAssistant) -> Registry:
@@ -88,6 +188,15 @@ async def async_load_registry(hass: HomeAssistant) -> Registry:
     """
     await async_prime_registry(hass)
     return _registry()
+
+
+def effective_rules() -> RuleSet:
+    """The statutory rule set: registry ``statutory_rules`` over the constants.
+
+    Never touches the disk. Before the registry is loaded, or when it carries no
+    block, this is ``DUTCH_RULES`` itself.
+    """
+    return rules_from_registry(_BUNDLED, DUTCH_RULES)
 
 
 def _registry() -> Registry:
@@ -165,12 +274,12 @@ class ProfileTerms:
     # Kinds of the components skipped because they are unconfirmed. They add
     # nothing to the values above (no amount is invented); this makes the skip
     # visible: a value above that lacks such a kind is unknown, not a 0.
-    #: Mandatory kinds that are absent or unconfirmed. The matching value above
-    #: is ``None`` (unknown), never 0.0; a caller must not price with such terms.
-    missing: tuple[str, ...] = ()
     #: The part of ``unconfirmed`` that does not block trading (fixed monthly
     #: amounts, bonuses); they raise a notice only.
     unconfirmed_non_blocking: tuple[str, ...] = ()
+    #: Mandatory kinds that are absent or unconfirmed. The matching value above
+    #: is ``None`` (unknown), never 0.0; a caller must not price with such terms.
+    missing: tuple[str, ...] = ()
 
     @property
     def complete(self) -> bool:
@@ -183,10 +292,43 @@ class ProfileTerms:
 MANDATORY_KINDS: tuple[str, ...] = ("purchase_markup",)
 
 
-def missing_mandatory_kinds(profile: Profile) -> tuple[str, ...]:
-    """Mandatory kinds of ``profile`` that are absent or unconfirmed (sorted)."""
-    confirmed = {c.kind for c in profile.components if c.confirmed}
-    return tuple(sorted(k for k in MANDATORY_KINDS if k not in confirmed))
+def missing_mandatory_kinds(
+    profile: Profile, earlier: Sequence[Profile] = ()
+) -> tuple[str, ...]:
+    """Mandatory kinds that ``profile`` should price but cannot (sorted).
+
+    A kind is missing when ``profile`` lists it unconfirmed or without a value
+    (status ``missing``), or when it is absent although an ``earlier`` profile
+    of the same supplier and contract carried it (continuity). A kind no profile
+    of the contract ever carried is absent by design (a feed-in only supplier):
+    it is not missing and prices as before.
+    """
+    listed = {c.kind: c for c in profile.components}
+    ever = {c.kind for p in earlier for c in p.components}
+    missing = []
+    for kind in MANDATORY_KINDS:
+        comp = listed.get(kind)
+        if comp is None:
+            if kind in ever:
+                missing.append(kind)
+        elif not comp.confirmed or comp.value is None or comp.status == "missing":
+            missing.append(kind)
+    return tuple(sorted(missing))
+
+
+def _earlier_profiles(profile: Profile) -> tuple[Profile, ...]:
+    """Profiles of the same supplier and contract that start before ``profile``."""
+    try:
+        registry = _registry()
+    except OSError:
+        return ()
+    return tuple(
+        p
+        for p in registry.profiles
+        if p.supplier_id == profile.supplier_id
+        and p.contract_id == profile.contract_id
+        and p.valid_from < profile.valid_from
+    )
 
 
 def profile_terms_excl_vat(profile: Profile) -> ProfileTerms:
@@ -216,7 +358,7 @@ def profile_terms_excl_vat(profile: Profile) -> ProfileTerms:
             fee += comp.value
         elif comp.kind == "feed_in_fee_fixed_month":
             fixed += comp.value
-    missing = missing_mandatory_kinds(profile)
+    missing = missing_mandatory_kinds(profile, _earlier_profiles(profile))
     return ProfileTerms(
         None if "purchase_markup" in missing else margin,
         None if "feed_in_markup" in missing else compensation,
@@ -224,8 +366,8 @@ def profile_terms_excl_vat(profile: Profile) -> ProfileTerms:
         fixed,
         markup_fraction(profile),
         unconfirmed_kinds(profile),
-        missing,
-        unconfirmed_kinds(profile, decision_relevant=False),
+        unconfirmed_non_blocking=unconfirmed_kinds(profile, decision_relevant=False),
+        missing=missing,
     )
 
 
@@ -243,7 +385,7 @@ def _state_invalid(state: RegistryState) -> bool:
     """
     if state.source == "none":
         return state.reason != "not_loaded"
-    return state.reason in _INVALID_OVERRIDE_REASONS
+    return state.reason in _INVALID_REASONS
 
 
 def _profile_fields(
@@ -290,7 +432,7 @@ def registry_health(cfg: Any, today: date) -> dict[str, Any]:
         and profile.valid_to is not None
         and profile.valid_to <= today
     )
-    uncertain = list(uncertain_terms(resolution, local_date=today))
+    uncertain = list(uncertain_terms(resolution, effective_rules(), today))
     if supplier and contract and profile is None:
         uncertain.append("unconfirmed_supplier_profile")
     return {
@@ -358,7 +500,8 @@ def sync_registry_issue(coord: Any) -> None:
             hass,
             DOMAIN,
             ISSUE_ID,
-            is_fixable=False,
+            is_fixable=True,
+            data={"entry_id": entry_id},
             severity=ir.IssueSeverity.WARNING,
             translation_key=key,
             translation_placeholders={

@@ -7,7 +7,9 @@ installed) is migrated by Home Assistant and set up. Everything here is invented
 from __future__ import annotations
 
 import logging
+from unittest.mock import patch
 
+import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -22,6 +24,11 @@ from custom_components.alpha_ems_manager.const import (
     SELECT_CONTROL_MODE,
     SENSOR_CONTROL_STATE,
 )
+from custom_components.alpha_ems_manager.ems.discovery.classify import run_classifiers
+from custom_components.alpha_ems_manager.option_suggestions import (
+    detected_source_entities,
+)
+from tests.ems.discovery.scenarios import ALL_SCENARIOS
 from tests.fixtures.beta59.entry import DATA_WITH_FRANK, ENTRY_ID, FRANK_ENTRY_ID
 
 from ..conftest import (
@@ -94,7 +101,7 @@ async def test_migrated_beta59_entry_loads_without_errors(
 
     assert entry.state is ConfigEntryState.LOADED
     assert (entry.version, entry.minor_version) == (2, CONFIG_ENTRY_MINOR_VERSION)
-    assert CONFIG_ENTRY_MINOR_VERSION == 7
+    assert CONFIG_ENTRY_MINOR_VERSION == 8
     assert entry.data["frank_entry_id"] == FRANK_ENTRY_ID
     after = {e.unique_id: e.entity_id for e in registry.entities.values()}
     for unique_id, entity_id in before.items():
@@ -111,3 +118,60 @@ async def test_migration_alone_raises_the_fqp_notice(hass: HomeAssistant) -> Non
     assert await async_migrate_entry(hass, entry)
     assert (entry.version, entry.minor_version) == (2, CONFIG_ENTRY_MINOR_VERSION)
     assert ir.async_get(hass).async_get_issue(DOMAIN, "fqp_no_longer_needed")
+
+
+READER = "custom_components.alpha_ems_manager.ems.discovery.reader.read_snapshot"
+FIXTURES = ("alphaess_standard", "alphaess_extended")
+OWN_PV = "sensor.test_own_pv_power"
+
+
+@pytest.mark.parametrize("name", FIXTURES)
+async def test_upgrade_over_a_fixture_keeps_options_and_fills_sources(
+    hass: HomeAssistant, name: str, caplog
+) -> None:
+    """A minor 7 entry keeps what it stores and gains only the missing sources."""
+    snapshot = ALL_SCENARIOS[name]().snapshot
+    for st in snapshot.states:
+        hass.states.async_set(st.entity_id, st.state, dict(st.attributes))
+    hass.states.async_set(
+        OWN_PV, "2500", {"unit_of_measurement": "W", "device_class": "power"}
+    )
+    detected = detected_source_entities(run_classifiers(snapshot))
+    assert detected["pv_power_entity"] != OWN_PV
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Test Home",
+        entry_id=ENTRY_ID,
+        data={
+            "battery_capacity_kwh": 10.0,
+            "battery_max_charge_kw": 5.0,
+            "battery_max_discharge_kw": 5.0,
+            "battery_power_sign": "positive_charges",
+            "grid_power_sign": "positive_imports",
+            "has_pv": True,
+            "use_pv_forecast": False,
+        },
+        options={"control_horizon_minutes": 45, "pv_power_entity": OWN_PV},
+        version=CONFIG_ENTRY_VERSION,
+        minor_version=7,
+    )
+    entry.add_to_hass(hass)
+    with patch(READER, return_value=snapshot), caplog.at_level(logging.DEBUG):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.minor_version == CONFIG_ENTRY_MINOR_VERSION
+    assert entry.options["control_horizon_minutes"] == 45
+    assert entry.options["pv_power_entity"] == OWN_PV
+    for key, entity_id in detected.items():
+        if key != "pv_power_entity":
+            assert entry.options[key] == entity_id
+    assert entry.options["migration_backup"]["filled"] == {
+        k: v for k, v in detected.items() if k != "pv_power_entity"
+    }
+    assert not any("confirm" in key for key in entry.options)
+    assert "user_terms" not in entry.options and "user_terms" not in entry.data
+    errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert not errors, [r.getMessage() for r in errors]

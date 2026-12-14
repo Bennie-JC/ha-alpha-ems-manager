@@ -15,6 +15,10 @@ counts, the ground truth for classifier tests). Names are synthetic only.
 * ``scenario_device_batteries`` - a real home battery plus phone, tablet and
   watch battery levels (only the home battery counts)
 * ``scenario_car_climate`` - a real air conditioner plus a car climate
+* ``scenario_alphaess_standard`` - a generic hybrid-inverter install: inverter,
+  PV, battery, grid meter and house load, invented ids only
+* ``scenario_alphaess_extended`` - the standard set plus an extra EV charger
+  and a boiler (synthetic additions only)
 * ``scenario_noisy``       - duplicate sensors, unknown units, a unit with a
   differing case (``KW``/``wh``) and a disabled entity
 """
@@ -136,6 +140,50 @@ def scenario_car_climate() -> Scenario:
     return b.build("car_climate")
 
 
+def _add_alphaess_standard(b: Builder) -> None:
+    """The generic hybrid-inverter entity set shared by both install fixtures."""
+    inv = add_inverter(b, hybrid=True)
+    add_pv(b, inv)
+    add_battery(b, inv)
+    add_grid_meter(b)
+    house = b.device("house", "Test house")
+    b.entity(
+        "sensor.test_house_power",
+        device_id=house,
+        category=None,
+        device_class="power",
+        unit="W",
+        state_class="measurement",
+        translation_key="house_load",
+        state="900",
+    )
+    b.entity(
+        "sensor.test_house_energy_today",
+        device_id=house,
+        category=None,
+        device_class="energy",
+        unit="kWh",
+        state_class="total",
+        state="4.2",
+    )
+
+
+def scenario_alphaess_standard() -> Scenario:
+    """A standard install: inverter, PV, battery and grid meter."""
+    b = Builder()
+    _add_alphaess_standard(b)
+    return b.build("alphaess_standard")
+
+
+def scenario_alphaess_extended() -> Scenario:
+    """The standard install plus a synthetic EV charger and boiler."""
+    b = Builder()
+    _add_alphaess_standard(b)
+    add_ev(b)
+    add_climate(b, "boiler", boiler=True)
+    return b.build("alphaess_extended")
+
+
 def scenario_noisy() -> Scenario:
     """Ambiguous input: duplicates, unknown units, differing unit case."""
     b = Builder()
@@ -202,6 +250,8 @@ ALL_SCENARIOS: dict[str, Callable[[], Scenario]] = {
         scenario_ups_only,
         scenario_device_batteries,
         scenario_car_climate,
+        scenario_alphaess_standard,
+        scenario_alphaess_extended,
         scenario_noisy,
     )
 }

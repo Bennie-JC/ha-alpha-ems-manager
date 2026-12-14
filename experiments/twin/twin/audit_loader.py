@@ -9,6 +9,8 @@ columns and keys are ignored; the required ones below are strict.
 ``history.csv``      state changes (irregular)
     ``time``, ``battery_soc_pct``, ``price_eur_kwh``
 ``diagnostics.json`` ``{"records": [{"time", "decision", "target_w"}, ...]}``
+                     optional per record: ``import_eur_kwh_used``,
+                     ``export_eur_kwh_used`` (the prices the EMS used)
 ``states.json``      ``{"states": {<key>: <value>, ...}}``; only the number of
                      keys is reported (values are never copied anywhere).
 
@@ -44,6 +46,8 @@ STATISTICS_COLUMNS = ("pv_kwh", "load_kwh", "grid_import_kwh", "grid_export_kwh"
 HISTORY_COLUMNS = ("battery_soc_pct", "price_eur_kwh")
 DIAGNOSTICS_COLUMNS = ("decision", "target_w")
 FRAME_COLUMNS = STATISTICS_COLUMNS + HISTORY_COLUMNS + DIAGNOSTICS_COLUMNS
+# Prices the EMS used; carried into the frame only when the diagnostics hold them.
+OPTIONAL_DIAGNOSTICS_COLUMNS = ("import_eur_kwh_used", "export_eur_kwh_used")
 
 
 def _quarters(values, name: str) -> pd.DatetimeIndex:
@@ -96,7 +100,10 @@ def _read_diagnostics(path: Path) -> pd.DataFrame:
     if df.empty:
         df = pd.DataFrame(columns=["time", *DIAGNOSTICS_COLUMNS])
     _need(df.columns, ("time", *DIAGNOSTICS_COLUMNS), path.name)
-    df = df[["time", *DIAGNOSTICS_COLUMNS]].copy()
+    extra = [c for c in OPTIONAL_DIAGNOSTICS_COLUMNS if c in df.columns]
+    df = df[["time", *DIAGNOSTICS_COLUMNS, *extra]].copy()
+    for c in extra:
+        df[c] = pd.to_numeric(df[c], errors="coerce")
     df.index = _quarters(df.pop("time"), path.name)
     return df
 
@@ -132,7 +139,11 @@ def load_snapshot_dir(data: Path) -> tuple[pd.DataFrame, dict]:
     full = pd.date_range(stats.index.min(), stats.index.max(), freq=QUARTER, tz="UTC")
     frame = pd.concat(
         [stats.reindex(full), hist.reindex(full), diag.reindex(full)], axis=1
-    )[list(FRAME_COLUMNS)]
+    )
+    frame = frame[
+        list(FRAME_COLUMNS)
+        + [c for c in OPTIONAL_DIAGNOSTICS_COLUMNS if c in frame.columns]
+    ]
     frame.index = frame.index.tz_convert(TZ)
     frame.index.name = "quarter_start"
 

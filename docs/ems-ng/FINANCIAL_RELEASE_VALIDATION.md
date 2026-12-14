@@ -42,7 +42,10 @@ Run the netting tests for the year with netting (2026) and the year without it
 
 Replay recorded market and load data through the planner and compare cost with
 the expected tariffs. The data comes from outside the repository and never
-enters it. This step is planned.
+enters it. The entry point is `experiments/twin/twin/replay_private_run.py`,
+run as a module (`python -m twin.replay_private_run`, see
+`RELEASE_VALIDATION_BETA63.md`). The CI gate workflow stays planned: the
+programme branch has no CI.
 
 ### 5. Dashboard verify
 
@@ -56,7 +59,7 @@ unsupported unit).
 evidence-review | built | tests/test_registry_source.py
 sign-and-type | built | tests/ems/test_registry_sign_and_type.py
 net-metering | built | tests/ems/test_comparison_netting.py, tests/ems/test_tariffs_automatic_rules.py
-replay-harness | planned | scripts/replay_harness.py
+replay-harness | built | experiments/twin/twin/replay_private_run.py
 dashboard-verify | built | scripts/dashboard_registry_check.py
 workflow-gate | planned | .github/workflows/financial-release-gate.yml
 ```

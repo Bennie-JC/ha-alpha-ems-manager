@@ -113,15 +113,17 @@ def test_one_issue_over_five_cycles_deleted_after_three_lp_cycles(issues):
     # notice needs 3 LP cycles of its own.
     coord.ems_shadow.async_run = AsyncMock(return_value=CHARGING)
     sources = []
-    for _ in range(8):
+    for _ in range(12):
         _run(coord)
         sources.append(coord.ems_live.source)
-        if delete.called:
+        if sources[-1] == "lp" and delete.call_count >= 2:
             break
-    assert sources[-1] == "lp" and delete.called
-    # Both notices clear together: the failure and the recovery streak after it.
-    cleared = {c.args[2] for c in delete.call_args_list}
-    assert cleared == {"ems_fallback_no_solver", "ems_fallback_lp_recovering"}
+    assert sources[-1] == "lp"
+    # One state shows one notice: the recovery reason replaced the failure
+    # notice, and the LP streak then cleared the recovery notice.
+    cleared = [c.args[2] for c in delete.call_args_list]
+    assert cleared == ["ems_fallback_no_solver", "ems_fallback_lp_recovering"]
+    assert create.call_count == 2
 
 
 @pytest.mark.parametrize("mode", [CONTROL_MODE_OFF, CONTROL_MODE_SHADOW])
@@ -475,9 +477,17 @@ def _pv_only_coordinator(sent, *, stop_lands=True):
 
     from custom_components.alpha_ems_manager.const import (
         EXECUTION_INTENT_PV_ONLY_CHARGE,
+        OWNERSHIP_OWNED,
     )
 
     coord = object.__new__(coord_mod.AlphaEmsCoordinator)
+    # Neither a carried quarter nor a carried run: the claim record answers.
+    coord._quarter = None
+    coord._carried = None
+    coord._plan = None
+    coord._release_receipt = None
+    # The stop writes only a dispatch proven ours; ownership is not under test here.
+    coord._ownership_now = MagicMock(return_value=OWNERSHIP_OWNED)
     # The record as an older release wrote it: the intent, and no action.
     coord.store = SimpleNamespace(
         execution_record={"intent": EXECUTION_INTENT_PV_ONLY_CHARGE, "action": None}
@@ -712,6 +722,115 @@ def test_sweep_runs_after_the_registry_prime_and_before_the_first_refresh():
         if isinstance(n, ast.AsyncFunctionDef) and n.name == "async_setup_entry"
     )
     src = ast.unparse(setup)
-    prime = src.index("await async_prime_registry(hass)")
+    prime = src.index("await async_prime_registry(hass, entry.entry_id)")
     sweep = src.index("sweep_fallback_issues(hass)")
     assert prime < sweep < src.index("async_config_entry_first_refresh")
+
+
+def _published(reason: str) -> str | None:
+    live = SimpleNamespace(chosen="alphaess_own", reason=reason)
+    return ems_runner.strategy_fields(live)[1]
+
+
+def test_every_own_mode_reason_is_published_not_unknown_fallback():
+    """Pin all ``_own_mode`` call sites and every reason they can pass."""
+    import inspect
+
+    from custom_components.alpha_ems_manager.const import NG_FALLBACK_REASON_OPTIONS
+    from custom_components.alpha_ems_manager.ems.execution.translate import (
+        SIMULTANEOUS_BATTERY,
+    )
+    from custom_components.alpha_ems_manager.ems.planner.fallback import (
+        FallbackReason,
+    )
+
+    tree = ast.parse(inspect.getsource(ems_runner))
+    args = sorted(
+        ast.unparse(n.args[0])
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Attribute)
+        and n.func.attr == "_own_mode"
+    )
+    # A new call site fails here until its reason is added below and mapped.
+    assert args == sorted(
+        [
+            "str(choice.reason)",
+            "str(FallbackReason.LP_MISSING)",
+            "stale",
+            "simultaneous",
+            "BLOCKED_UNCONFIRMED_TARIFFS",
+            "'modelled_prices_only'",
+            "'selector_error'",
+        ]
+    )
+    # ``lp_ok`` is a steering state: the selector never passes it to _own_mode.
+    selector = {str(r) for r in FallbackReason} - {str(FallbackReason.LP_OK)}
+    reasons = selector | {
+        str(FallbackReason.LP_MISSING),
+        "stale_prices",
+        "stale_pv_forecast",
+        SIMULTANEOUS_BATTERY,
+        ems_runner.BLOCKED_UNCONFIRMED_TARIFFS,
+        "modelled_prices_only",
+        "selector_error",
+    }
+    for reason in sorted(reasons):
+        published = _published(reason)
+        assert published in NG_FALLBACK_REASON_OPTIONS, reason
+        assert published != "unknown_fallback", reason
+    assert _published("blocked_unconfirmed_tariffs") == "blocked_unconfirmed_tariffs"
+
+
+def test_a_changed_reason_replaces_the_old_notice_after_one_held_cycle():
+    notices = ems_runner.FallbackNotices()
+    assert notices.update(True, "solver_failed", False) == (("solver_failed",), ())
+    # First cycle of the new reason: held, nothing changes yet.
+    assert notices.update(True, "inputs_missing", False) == ((), ())
+    # Second consecutive cycle: the old notice is deleted, the new one raised.
+    assert notices.update(True, "inputs_missing", False) == (
+        ("inputs_missing",),
+        ("solver_failed",),
+    )
+    assert notices.raised == {"inputs_missing"}
+
+
+def test_the_same_reason_repeated_neither_creates_nor_deletes():
+    notices = ems_runner.FallbackNotices()
+    notices.update(True, "solver_failed", False)
+    for _ in range(4):
+        assert notices.update(True, "solver_failed", False) == ((), ())
+
+
+def test_alternating_reasons_show_exactly_one_notice_without_churn():
+    notices = ems_runner.FallbackNotices()
+    created: list[str] = []
+    deleted: list[str] = []
+    for cycle in range(10):
+        reason = "solver_failed" if cycle % 2 == 0 else "inputs_missing"
+        create, delete = notices.update(True, reason, False)
+        created.extend(create)
+        deleted.extend(delete)
+    assert created == ["solver_failed"]
+    assert deleted == []
+    assert notices.raised == {"solver_failed"}
+
+
+def test_a_held_reason_is_forgotten_by_an_lp_cycle():
+    notices = ems_runner.FallbackNotices()
+    notices.update(True, "solver_failed", False)
+    notices.update(True, "inputs_missing", False)
+    notices.update(False, None, True)
+    # The earlier sighting no longer counts: held again, not replaced.
+    assert notices.update(True, "inputs_missing", False) == ((), ())
+
+
+def test_three_lp_cycles_still_clear_the_raised_notice_after_a_swap():
+    notices = ems_runner.FallbackNotices()
+    notices.update(True, "solver_failed", False)
+    notices.update(True, "inputs_missing", False)
+    notices.update(True, "inputs_missing", False)
+    assert notices.update(False, None, True) == ((), ())
+    assert notices.update(False, None, True) == ((), ())
+    assert notices.update(False, None, True) == ((), ("inputs_missing",))
+    assert notices.raised == set()

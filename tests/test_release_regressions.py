@@ -421,6 +421,7 @@ async def test_the_options_flow_still_opens_normally(
         "emergency",
         "heating",
         "supplier",
+        "supplier_advanced",
         "economics",
         "preferences",
         "control",

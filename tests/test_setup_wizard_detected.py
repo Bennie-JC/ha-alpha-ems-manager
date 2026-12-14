@@ -17,6 +17,7 @@ from custom_components.alpha_ems_manager.setup_profile import (
     ProfileItem,
     confidence_label,
     missing_items,
+    required_missing_items,
     set_profile_provider,
     stub_profile,
 )
@@ -28,13 +29,21 @@ def _restore_provider():
     set_profile_provider(None)
 
 
-def _profile(confidence: float = 0.9, *, skip: str | None = None):
+_GRID_SOURCE = (("grid_power_entity", "sensor.det_grid"),)
+
+
+def _profile(
+    confidence: float = 0.9,
+    *,
+    skip: str | None = None,
+    sources: tuple[tuple[str, str], ...] = _GRID_SOURCE,
+):
     items = tuple(
         ProfileItem(i.category, i.key, i.value, confidence, "test")
         for i in stub_profile().items
         if i.key != skip
     )
-    return InstallationProfile(items)
+    return InstallationProfile(items, sources=sources)
 
 
 async def _to_detected(hass: HomeAssistant, profile: InstallationProfile):
@@ -74,6 +83,19 @@ def test_missing_items_absent_uncertain_and_rejected() -> None:
     assert missing_items(_profile(0.9, skip="peak_kw")) == [("solar", "peak_kw")]
     assert ("grid", "connection_kw") in missing_items(_profile(0.1))
     assert missing_items(_profile(0.9), {("ev", "present")}) == [("ev", "present")]
+
+
+def test_required_missing_items_only_asks_what_has_no_safe_default() -> None:
+    grid = ("grid", "power_entity")
+    assert required_missing_items(_profile(0.9)) == []
+    # Solar peak and EV presence default safely and are not asked.
+    assert required_missing_items(_profile(0.9, skip="peak_kw")) == []
+    assert required_missing_items(_profile(0.1)) == []
+    assert required_missing_items(_profile(0.9, sources=())) == [grid]
+    # A rejected item is always asked again.
+    assert required_missing_items(_profile(0.9), {("ev", "present")}) == [
+        ("ev", "present")
+    ]
 
 
 async def test_detected_step_lists_items_grouped_with_confidence(
@@ -121,12 +143,23 @@ async def test_rejected_item_moves_to_missing_step(hass: HomeAssistant) -> None:
     assert result["data"]["pv_peak_kw"] == 5.0
 
 
-async def test_absent_item_is_asked_and_only_that_one(hass: HomeAssistant) -> None:
+async def test_absent_item_with_a_safe_default_is_not_asked(
+    hass: HomeAssistant,
+) -> None:
     result = await _to_detected(hass, _profile(0.9, skip="peak_kw"))
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     result = await _confirm_safety(hass, result)
+    assert result["step_id"] == "supplier"
+
+
+async def test_an_undetected_grid_meter_is_asked_and_only_that_one(
+    hass: HomeAssistant,
+) -> None:
+    result = await _to_detected(hass, _profile(0.9, sources=()))
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await _confirm_safety(hass, result)
     assert result["step_id"] == "missing"
-    assert list(result["data_schema"].schema) == ["solar_peak_kw"]
+    assert list(result["data_schema"].schema) == ["grid_power_entity"]
 
 
 async def test_rejected_value_is_not_kept_when_missing_answer_differs(
