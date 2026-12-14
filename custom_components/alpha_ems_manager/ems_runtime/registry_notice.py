@@ -20,7 +20,6 @@ from homeassistant.util import dt as dt_util
 
 from ..const import DOMAIN
 from ..ems.tariffs.calculator import FRACTION_UNIT, markup_fraction
-from ..ems.tariffs.model import TariffRules
 from ..ems.tariffs.registry import (
     Profile,
     Registry,
@@ -29,6 +28,7 @@ from ..ems.tariffs.registry import (
     load_effective,
     profile_at,
 )
+from ..ems.tariffs.rules import DUTCH_RULES
 from ..ems.tariffs.terms import (
     Resolution,
     UserTerms,
@@ -176,7 +176,7 @@ def profile_terms_excl_vat(profile: Profile) -> ProfileTerms:
     feed-in value stored excl. VAT; that difference is known and left as is.
     Bonus gating happens in ``terms.resolve``; only confirmed components count.
     """
-    vat = TariffRules(energy_tax=0.0).vat
+    vat = float(DUTCH_RULES.vat.value or 0.0)
     margin = compensation = fee = fixed = 0.0
     for comp in profile.components:
         if not comp.confirmed:

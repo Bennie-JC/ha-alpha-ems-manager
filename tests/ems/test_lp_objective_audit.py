@@ -40,7 +40,9 @@ HALF = N // 2
 LOW, HIGH = 0.10, 0.1225
 MARKET = [LOW] * HALF + [HIGH] * HALF
 
-RULES = TariffRules(energy_tax=0.10, purchase_margin=0.02, vat=0.21)
+RULES = TariffRules(
+    energy_tax=0.10, purchase_margin=0.02, export_adjustment=0.0182, vat=0.21
+)
 NO_TAX_VAT = replace(RULES, energy_tax=0.0, vat=0.0)
 
 

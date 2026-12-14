@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from ..confidence import Confidence, Discovered, Source, discovered
+from ..confidence import Confidence, Discovered, Source, combine, discovered
 from ..profile import GridMeterInfo, HouseLoadInfo, PvForecastInfo, PvInfo
 from ..snapshot import DeviceSnap, EntitySnap, RegistrySnapshot
 
@@ -137,6 +137,26 @@ def _found(value: str, conf: Confidence, src: Source, *, confirm: bool = False):
     return discovered(value, conf, src, needs_confirmation=confirm)
 
 
+def _export_counter(
+    view: _View, device_id: str | None, conf: Confidence
+) -> Discovered[str] | None:
+    """The one export counter on the grid device, else None (never guessed)."""
+    if not device_id:
+        return None
+    cands = [
+        e
+        for e in view.by_device.get(device_id, [])
+        if _is_counter(e)
+        and _entity_tokens(e) & _EXPORT
+        and not _entity_tokens(e) & _IMPORT
+    ]
+    if len(cands) != 1:
+        return None
+    e = cands[0]
+    # Name tokens are a weak hint: never better than the grid power match.
+    return _found(e.entity_id, combine(conf, Confidence.LIKELY), _src(e))
+
+
 def _grid(view: _View) -> tuple[GridMeterInfo | None, str | None]:
     best: tuple[int, EntitySnap, Confidence] | None = None
     tied = False
@@ -180,6 +200,7 @@ def _grid(view: _View) -> tuple[GridMeterInfo | None, str | None]:
         power_entity=_found(e.entity_id, conf, src, confirm=tied),
         connection_limit_kw=limit,
         sign_convention=sign,
+        export_energy_entity=None if tied else _export_counter(view, e.device_id, conf),
     )
     return info, e.device_id
 

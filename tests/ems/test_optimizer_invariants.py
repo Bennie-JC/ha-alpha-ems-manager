@@ -32,7 +32,8 @@ def _day_problem(seed: int, days: int = 1, *, wear: float = 0.0, **kw) -> Proble
     n = syn.STEPS_PER_DAY * days
     battery = BatterySpec(wear_eur_per_dc_kwh=wear)
     imp, exp = quarter_prices(
-        syn.prices(seed, days, **kw), TariffRules(energy_tax=0.10)
+        syn.prices(seed, days, **kw),
+        TariffRules(energy_tax=0.10, purchase_margin=0.015, export_adjustment=0.0182),
     )
     return Problem(
         steps=n,
@@ -91,7 +92,10 @@ def test_terminal_value_monotone() -> None:
 @pytest.mark.parametrize("seed", range(5))
 def test_tariff_sanity(seed: int) -> None:
     market = syn.prices(seed, 2, negative_midday=-0.04)
-    imp, exp = quarter_prices(market, TariffRules(energy_tax=0.10))
+    imp, exp = quarter_prices(
+        market,
+        TariffRules(energy_tax=0.10, purchase_margin=0.015, export_adjustment=0.0182),
+    )
     assert len(imp) == len(exp) == len(market)
     assert all(i >= e for i, e in zip(imp, exp, strict=True))
     assert min(exp) < 0  # negative market prices are not clamped
@@ -102,7 +106,8 @@ def test_sunny_days_keep_room_before_negative_window() -> None:
     n = syn.STEPS_PER_DAY * days
     battery = BatterySpec(wear_eur_per_dc_kwh=0.01)
     imp, exp = quarter_prices(
-        syn.prices(5, days, negative_midday=-0.08), TariffRules(energy_tax=0.10)
+        syn.prices(5, days, negative_midday=-0.08),
+        TariffRules(energy_tax=0.10, purchase_margin=0.015, export_adjustment=0.0182),
     )
     p = Problem(
         steps=n,

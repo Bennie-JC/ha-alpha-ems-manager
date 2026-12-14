@@ -28,7 +28,7 @@ from custom_components.alpha_ems_manager.ems.optimizer.terminal import (
 from custom_components.alpha_ems_manager.ems.tariffs.model import TariffRules
 
 TZ = ZoneInfo("Europe/Amsterdam")
-RULES = TariffRules(energy_tax=0.10)
+RULES = TariffRules(energy_tax=0.10, purchase_margin=0.015, export_adjustment=0.0182)
 BAT = BatterySpec(
     capacity_kwh=10.0,
     min_soc_frac=0.0,
