@@ -14,7 +14,6 @@ from custom_components.alpha_ems_manager.ems.discovery.own import build_own_cont
 from custom_components.alpha_ems_manager.ems.discovery.scoring import (
     BALANCE_MIN_COVERAGE,
     BALANCE_RESIDUAL_MAX_FRAC,
-    BALANCE_SIGN_MARGIN,
 )
 from custom_components.alpha_ems_manager.ems.discovery.signs import (
     DISCHARGE_POSITIVE,
