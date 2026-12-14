@@ -216,6 +216,7 @@ from .ems_bridge import (
     BridgeSnapshot,
     JointProblemBuilder,
     LaterOutlook,
+    baseline_battery_spec,
     build_problem_inputs,
     entry_options,
     ev_phase_indices,
@@ -2276,6 +2277,7 @@ class ShadowRunner:
                 view.tz,
                 _configured_wear_dc(coordinator),
                 quarter_prices,
+                lambda: baseline_battery_spec(coordinator, now),
             )
             if self.net_return.no_soc_source and not self.soc_source_warned:
                 self.soc_source_warned = True

@@ -70,6 +70,7 @@ from .const import (
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_BOILER_CONTROL_ENABLED,
     CONF_BOILER_DEVICE,
+    CONF_BOILER_INVESTMENT_EUR,
     CONF_BOILER_KWH_DAY_OVERRIDE,
     CONF_BOILER_PLANNING_ENABLED,
     CONF_BOILER_POWER_MAX_KW,
@@ -128,6 +129,7 @@ from .const import (
     CONF_GRID_POWER_SIGN,
     CONF_GRID_SOURCE_OVERRIDE,
     CONF_HAS_PV,
+    CONF_HEAT_PUMP_INVESTMENT_EUR,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONF_HOUSE_LOAD_ENTITY,
     CONF_MAX_EXPORT_KW,
@@ -143,6 +145,7 @@ from .const import (
     CONF_PERMIT_PV_CURTAIL,
     CONF_PRICE_RETENTION_DAYS,
     CONF_PV_CURTAIL_SUPPORTED,
+    CONF_PV_INVESTMENT_EUR,
     CONF_PV_POWER_ALT_ENTITY,
     CONF_PV_POWER_ENTITY,
     CONF_PV_SOURCE_OVERRIDE,
@@ -1133,6 +1136,24 @@ def _economics_schema(
                     "suggested_value": current(CONF_BATTERY_INVESTMENT_DATE, None)
                 },
             ): selector.DateSelector(),
+            # Optional invested amounts of the other devices. No default: empty
+            # means unknown and nothing is stored (never 0).
+            vol.Optional(
+                CONF_BOILER_INVESTMENT_EUR,
+                description={
+                    "suggested_value": current(CONF_BOILER_INVESTMENT_EUR, None)
+                },
+            ): _INVESTMENT_SELECTOR,
+            vol.Optional(
+                CONF_PV_INVESTMENT_EUR,
+                description={"suggested_value": current(CONF_PV_INVESTMENT_EUR, None)},
+            ): _INVESTMENT_SELECTOR,
+            vol.Optional(
+                CONF_HEAT_PUMP_INVESTMENT_EUR,
+                description={
+                    "suggested_value": current(CONF_HEAT_PUMP_INVESTMENT_EUR, None)
+                },
+            ): _INVESTMENT_SELECTOR,
             # Tariff options. The rules date is not a field: the rules are
             # automatic, a stored ``tariff_rules_from`` stays an override and is
             # shown read-only in the page description.
@@ -3832,6 +3853,14 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             if CONF_MAX_EXPORT_KW not in user_input:
                 # Cleared field: no export limit.
                 data.pop(CONF_MAX_EXPORT_KW, None)
+            for key in (
+                CONF_BOILER_INVESTMENT_EUR,
+                CONF_PV_INVESTMENT_EUR,
+                CONF_HEAT_PUMP_INVESTMENT_EUR,
+            ):
+                if key not in user_input:
+                    # Cleared field: unknown, never a stored 0.
+                    data.pop(key, None)
             return self.async_create_entry(title="", data=data)
         return self.async_show_form(
             step_id="economics",

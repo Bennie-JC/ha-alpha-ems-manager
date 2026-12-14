@@ -264,7 +264,10 @@
           "battery_investment_eur": "Investering batterij (bruto)",
           "battery_subsidy_eur": "Ontvangen subsidie",
           "other_one_time_credit_eur": "Overige eenmalige vergoeding",
-          "battery_investment_date": "Aankoopdatum"
+          "battery_investment_date": "Aankoopdatum",
+          "boiler_investment_eur": "Investering boiler",
+          "pv_investment_eur": "Investering zonnepanelen",
+          "heat_pump_investment_eur": "Investering warmtepomp of airco"
         },
         "data_description": {
           "max_export_kw": "Optioneel maximaal terugleververmogen op de meter, in kW. Leeg laten voor geen limiet.",
@@ -273,7 +276,10 @@
           "battery_investment_eur": "Wat de batterij kostte, in euro, voor subsidie. Optioneel; leeg is niet nul. Beïnvloedt nooit de aansturing.",
           "battery_subsidy_eur": "Ontvangen subsidie of korting, in euro. Wordt van de investering afgetrokken.",
           "other_one_time_credit_eur": "Elke andere eenmalige vergoeding, in euro, zoals inruil. Wordt als de subsidie afgetrokken.",
-          "battery_investment_date": "Wanneer de batterij is gekocht. Alleen gebruikt om te melden welke periode het totaal dekt; hiaten worden nooit geschat."
+          "battery_investment_date": "Wanneer de batterij is gekocht. Alleen gebruikt om te melden welke periode het totaal dekt; hiaten worden nooit geschat.",
+          "boiler_investment_eur": "Wat de slimme boiler kostte, in euro. Optioneel; leeg is onbekend, niet nul. Geen invloed op aansturing.",
+          "pv_investment_eur": "Wat de zonnepanelen kostten, in euro. Optioneel; leeg is onbekend, niet nul. Geen invloed op aansturing.",
+          "heat_pump_investment_eur": "Wat de warmtepomp of airco kostte, in euro. Optioneel; leeg is onbekend, niet nul. Geen invloed op aansturing."
         }
       },
       "supplier_terms": {
@@ -767,6 +773,7 @@
         "no_day_data": "De boekhouding heeft nog geen gegevens voor deze periode, dus er is geen waarde om te tonen.",
         "no_soc_source": "De laadtoestand of capaciteit van de batterij is niet beschikbaar, dus het nettorendement kan nog niet worden bijgehouden.",
         "no_usable_capacity": "De batterijcapaciteit is niet bekend, dus equivalente cycli kunnen niet worden berekend.",
+        "no_self_consumption_baseline": "De batterij kon niet worden beschreven toen de dagen werden afgesloten, dus gewoon eigen verbruik kan niet uit de gemeten stromen worden nagebouwd.",
         "no_flows_yet": "Er zijn nog geen energiestromen gemeten.",
         "not_configured": "Dit is niet ingesteld, dus er is geen waarde om te tonen.",
         "no_deferrable_device": "Er is geen uitstelbaar apparaat ingesteld, dus er valt niets te plannen.",
@@ -1327,6 +1334,30 @@
       },
       "battery_roi": {
         "name": "Batterijrendement"
+      },
+      "net_return_after_wear": {
+        "name": "Netto opbrengst na slijtage"
+      },
+      "payback_total": {
+        "name": "Terugverdientijd totaal"
+      },
+      "payback_battery": {
+        "name": "Terugverdientijd batterij"
+      },
+      "payback_boiler": {
+        "name": "Terugverdientijd boiler"
+      },
+      "payback_pv": {
+        "name": "Terugverdientijd zonnepanelen"
+      },
+      "payback_heat_pump": {
+        "name": "Terugverdientijd warmtepomp"
+      },
+      "savings_vs_no_battery": {
+        "name": "Besparing ten opzichte van geen batterij"
+      },
+      "savings_vs_self_consumption": {
+        "name": "Besparing ten opzichte van eigen verbruik"
       },
       "ng_decision_explanation": {
         "name": "Toelichting besluit",

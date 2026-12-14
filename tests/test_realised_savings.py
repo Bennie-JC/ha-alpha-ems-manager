@@ -1,0 +1,282 @@
+"""Realised savings sensors: sealed days of the measured ledger, never a plan.
+
+All data is synthetic. The figures are derived by hand in the comments.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from custom_components.alpha_ems_manager.data_provider.reasons import (
+    REASON_CODES,
+    REASON_NO_DAY_DATA,
+    REASON_NO_LEDGER_YET,
+    REASON_NO_SELF_CONSUMPTION_BASELINE,
+    REASON_NO_SOC_SOURCE,
+)
+from custom_components.alpha_ems_manager.data_provider.types import Kind
+from custom_components.alpha_ems_manager.ems.assets.battery import (
+    BatterySpec,
+    EfficiencyBand,
+)
+from custom_components.alpha_ems_manager.ems.insight.accounting import StepFlow
+from custom_components.alpha_ems_manager.ems.insight.baseline import (
+    self_consumption_net_return,
+    self_consumption_realised_by_day,
+    simulate_self_consumption_flows,
+)
+from custom_components.alpha_ems_manager.net_return import (
+    NetReturnAccumulator,
+    SealedDay,
+)
+from custom_components.alpha_ems_manager.normalization import PowerFlows
+from custom_components.alpha_ems_manager.sensor import SENSORS
+from custom_components.alpha_ems_manager.sensor_provider import (
+    SAVINGS_NO_BATTERY_KEY,
+    SAVINGS_SELF_CONSUMPTION_KEY,
+    UNAVAILABLE_REASONS,
+    realised_savings,
+    unavailable_reason,
+)
+
+TZ = ZoneInfo("Europe/Amsterdam")
+SENSOR_BY_KEY = {d.key: d for d in SENSORS}
+T0 = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
+SPEC = BatterySpec(
+    capacity_kwh=10.0,
+    min_soc_frac=0.1,
+    max_soc_frac=0.95,
+    max_charge_kw=5.0,
+    max_discharge_kw=5.0,
+    bands=(EfficiencyBand(5.0, 0.9, 0.9),),
+)
+WEAR = 0.1  # EUR per DC kWh discharged
+
+
+def _flow(load, pv, imp=0.0, exp=0.0, soc_end=5.0, dt_h=1.0, start=T0):
+    return StepFlow(start, dt_h, load, pv, imp, exp, 0.0, soc_end)
+
+
+def _day(date, imp, exp, wear, sc=None, complete=True):
+    return SealedDay(date, imp, exp, wear, 0.0, imp + exp + wear, 96, 0.0, complete, sc)
+
+
+def _coordinator(days, *, plan=None, no_soc=False):
+    accumulator = SimpleNamespace(sealed_days=lambda: tuple(days), no_soc_source=no_soc)
+    return SimpleNamespace(
+        ems_shadow=SimpleNamespace(net_return=accumulator, last_plan_view=plan),
+        lp_plan_view=lambda: plan,
+    )
+
+
+# --- the baseline, by hand ---------------------------------------------------
+
+
+def test_discharge_step_includes_conversion_loss_and_wear():
+    # Load 2 kWh, no PV, SoC 5 kWh, eta 0.9: DC out = 2 / 0.9 = 2.2222 kWh.
+    flows = [_flow(load=2.0, pv=0.0)]
+    sim = simulate_self_consumption_flows(flows, SPEC, 5.0)[0]
+    assert sim.grid_import_kwh == pytest.approx(0.0)
+    assert sim.discharge_dc_kwh == pytest.approx(2.0 / 0.9)
+    assert sim.soc_end_kwh == pytest.approx(5.0 - 2.0 / 0.9)
+    net = self_consumption_net_return(flows, [(0.30, 0.10)], SPEC, 5.0, WEAR)
+    # Import saving 0.30 * 2 = 0.60; wear -0.1 * 2.2222 = -0.2222.
+    assert net.import_saving_eur == pytest.approx(0.6)
+    assert net.wear_eur == pytest.approx(-WEAR * 2.0 / 0.9)
+    assert net.realized_eur == pytest.approx(0.6 - WEAR * 2.0 / 0.9)
+
+
+def test_surplus_step_charges_and_never_trades():
+    # PV 3, load 1: surplus 2 kWh is stored (SoC 5 -> 6.8), nothing exported.
+    flows = [_flow(load=1.0, pv=3.0)]
+    sim = simulate_self_consumption_flows(flows, SPEC, 5.0)[0]
+    assert sim.grid_export_kwh == pytest.approx(0.0)
+    assert sim.soc_end_kwh == pytest.approx(5.0 + 2.0 * 0.9)
+    net = self_consumption_net_return(flows, [(0.30, 0.10)], SPEC, 5.0, WEAR)
+    # The baseline would export 2 kWh at 0.10: the stored energy costs 0.20.
+    assert net.export_gain_eur == pytest.approx(-0.2)
+    assert net.wear_eur == pytest.approx(0.0)
+
+
+def test_full_battery_exports_the_surplus_and_empty_battery_imports():
+    sim = simulate_self_consumption_flows([_flow(1.0, 3.0), _flow(2.0, 0.0)], SPEC, 9.5)
+    assert sim[0].grid_export_kwh == pytest.approx(2.0)
+    assert sim[0].soc_end_kwh == pytest.approx(9.5)
+    empty = simulate_self_consumption_flows([_flow(2.0, 0.0)], SPEC, 1.0)[0]
+    assert empty.grid_import_kwh == pytest.approx(2.0)
+    assert empty.discharge_dc_kwh == pytest.approx(0.0)
+
+
+def test_realised_by_day_chains_the_measured_soc():
+    day2 = T0 + timedelta(days=1)
+    flows = [
+        _flow(2.0, 0.0, soc_end=4.0, start=T0),
+        _flow(2.0, 0.0, soc_end=3.0, start=day2),
+    ]
+    prices = [(0.30, 0.10)] * 2
+    by_day = self_consumption_realised_by_day(flows, prices, SPEC, 5.0, WEAR, TZ)
+    assert set(by_day) == {"2026-03-10", "2026-03-11"}
+    # Day 2 starts from the measured SoC 4.0, not from the simulated 2.78.
+    expected = 0.6 - WEAR * 2.0 / 0.9
+    assert by_day["2026-03-10"] == pytest.approx(expected)
+    assert by_day["2026-03-11"] == pytest.approx(expected)
+
+
+# --- the readings --------------------------------------------------------------
+
+
+def test_savings_values_by_hand():
+    days = [
+        _day("2026-03-01", 3.0, 1.0, -0.5, sc=2.0),
+        _day("2026-03-02", 2.0, 0.5, -0.25, sc=1.0),
+    ]
+    coord = _coordinator(days)
+    no_battery = realised_savings(coord, SAVINGS_NO_BATTERY_KEY)
+    # Import saving plus export gain, gross of wear.
+    assert no_battery.kind is Kind.REALISED
+    assert no_battery.value == pytest.approx(6.5)
+    assert no_battery.period == "2026-03-01/2026-03-02"
+    plain = realised_savings(coord, SAVINGS_SELF_CONSUMPTION_KEY)
+    # (3.5 + 2.25) system after wear, minus 3.0 plain self-consumption.
+    assert plain.value == pytest.approx(5.75 - 3.0)
+    assert plain.basis == "self_consumption"
+
+
+def test_self_consumption_counts_only_days_with_a_baseline_on_both_sides():
+    days = [
+        _day("2026-03-01", 3.0, 1.0, -0.5, sc=None),
+        _day("2026-03-02", 2.0, 0.5, -0.25, sc=1.0),
+    ]
+    plain = realised_savings(_coordinator(days), SAVINGS_SELF_CONSUMPTION_KEY)
+    assert plain.value == pytest.approx((2.0 + 0.5 - 0.25) - 1.0)
+
+
+@pytest.mark.parametrize("key", [SAVINGS_NO_BATTERY_KEY, SAVINGS_SELF_CONSUMPTION_KEY])
+def test_output_is_the_same_with_and_without_a_plan(key):
+    days = [_day("2026-03-01", 3.0, 1.0, -0.5, sc=2.0)]
+    plan = SimpleNamespace(steps=[object()])
+    with_plan = realised_savings(_coordinator(days, plan=plan), key)
+    without_plan = realised_savings(_coordinator(days, plan=None), key)
+    assert with_plan == without_plan
+    deleted = _coordinator(days)
+    del deleted.lp_plan_view
+    del deleted.ems_shadow.last_plan_view
+    assert realised_savings(deleted, key) == with_plan
+
+
+@pytest.mark.parametrize("key", [SAVINGS_NO_BATTERY_KEY, SAVINGS_SELF_CONSUMPTION_KEY])
+@pytest.mark.parametrize("sealed", [0, 1, 3])
+def test_no_history_gives_none_with_a_reason_and_history_gives_a_value(key, sealed):
+    days = [_day(f"2026-03-0{i + 1}", 1.0, 0.5, -0.1, sc=0.5) for i in range(sealed)]
+    coord = _coordinator(days)
+    result = realised_savings(coord, key)
+    sensor = SENSOR_BY_KEY[key]
+    attrs = sensor.attributes_fn(coord)
+    if sealed == 0:
+        assert result.value is None
+        assert result.reason == REASON_NO_DAY_DATA
+        assert sensor.value_fn(coord) is None
+        assert attrs["unavailable_reason"] == REASON_NO_DAY_DATA
+        assert attrs["unavailable_reason_text"]
+    else:
+        assert result.value is not None and result.reason is None
+        assert sensor.value_fn(coord) is not None
+        assert attrs["unavailable_reason"] is None
+        assert attrs["sealed_days"] == sealed
+        assert attrs["period"] == result.period
+        assert attrs["basis"] == result.basis
+
+
+def test_sealed_days_without_any_baseline_explain_themselves():
+    coord = _coordinator([_day("2026-03-01", 1.0, 0.5, -0.1, sc=None)])
+    plain = realised_savings(coord, SAVINGS_SELF_CONSUMPTION_KEY)
+    assert plain.value is None
+    assert plain.reason == REASON_NO_SELF_CONSUMPTION_BASELINE
+    # The other figure does not depend on the baseline.
+    assert realised_savings(coord, SAVINGS_NO_BATTERY_KEY).value is not None
+    assert unavailable_reason(coord, SAVINGS_SELF_CONSUMPTION_KEY)["code"] == (
+        REASON_NO_SELF_CONSUMPTION_BASELINE
+    )
+
+
+def test_reason_for_a_missing_soc_source_and_a_missing_ledger():
+    assert (
+        realised_savings(_coordinator([], no_soc=True), SAVINGS_NO_BATTERY_KEY).reason
+        == REASON_NO_SOC_SOURCE
+    )
+    bare = SimpleNamespace()
+    assert realised_savings(bare, SAVINGS_NO_BATTERY_KEY).reason == REASON_NO_LEDGER_YET
+    assert SENSOR_BY_KEY[SAVINGS_NO_BATTERY_KEY].value_fn(bare) is None
+
+
+def test_every_new_reason_has_a_text_and_is_in_the_catalogue():
+    assert REASON_NO_SELF_CONSUMPTION_BASELINE in REASON_CODES
+    assert UNAVAILABLE_REASONS[REASON_NO_SELF_CONSUMPTION_BASELINE]
+
+
+def test_incomplete_days_are_published():
+    days = [_day("2026-03-01", 1.0, 0.5, -0.1, sc=0.5, complete=False)]
+    attrs = SENSOR_BY_KEY[SAVINGS_NO_BATTERY_KEY].attributes_fn(_coordinator(days))
+    assert attrs["incomplete_days"] == 1
+
+
+# --- sealing and persistence -----------------------------------------------------
+
+
+def test_sealed_day_round_trips_with_and_without_a_baseline():
+    day = _day("2026-03-01", 3.0, 1.0, -0.5, sc=2.0)
+    assert SealedDay.from_dict(day.to_dict()) == day
+    old = _day("2026-03-01", 3.0, 1.0, -0.5, sc=None)
+    assert "self_consumption_realized_eur" not in old.to_dict()
+    assert SealedDay.from_dict(old.to_dict()).self_consumption_realized_eur is None
+    bad = {**day.to_dict(), "self_consumption_realized_eur": float("nan")}
+    with pytest.raises(ValueError, match="not finite"):
+        SealedDay.from_dict(bad)
+
+
+def _feed(accumulator, battery_fn):
+    """Two days of synthetic flows, one refresh per quarter, evening discharge."""
+    now = datetime(2026, 3, 10, 22, 0, tzinfo=UTC)
+    price = (0.30, 0.10)
+    accumulator.add(now, _power(0, 0), 5.0, price, TZ, WEAR, None, battery_fn)
+    for _ in range(4 * 30):
+        now += timedelta(minutes=15)
+        accumulator.add(
+            now, _power(2000.0, 2000.0), 5.0, price, TZ, WEAR, None, battery_fn
+        )
+    return now
+
+
+def _power(load_w, import_w):
+    return PowerFlows(
+        house_load_w=load_w,
+        pv_w=0.0,
+        battery_charge_w=0.0,
+        battery_discharge_w=0.0,
+        grid_import_w=import_w,
+        grid_export_w=0.0,
+    )
+
+
+def test_sealing_stores_the_baseline_when_a_battery_is_known():
+    accumulator = NetReturnAccumulator()
+    _feed(accumulator, lambda: SPEC)
+    sealed = accumulator.sealed_days()
+    assert sealed
+    assert all(day.self_consumption_realized_eur is not None for day in sealed)
+    # The system imported everything (no battery use); plain self-consumption
+    # discharged the battery for the load, so it earned more than the system.
+    assert all(day.self_consumption_realized_eur > day.realized_eur for day in sealed)
+
+
+@pytest.mark.parametrize("battery_fn", [None, lambda: None, lambda: 1 / 0])
+def test_sealing_without_a_usable_battery_stores_no_baseline(battery_fn):
+    accumulator = NetReturnAccumulator()
+    _feed(accumulator, battery_fn)
+    sealed = accumulator.sealed_days()
+    assert sealed
+    assert all(day.self_consumption_realized_eur is None for day in sealed)

@@ -240,6 +240,9 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "battery_subsidy_eur",
         "other_one_time_credit_eur",
         "battery_investment_date",
+        "boiler_investment_eur",
+        "pv_investment_eur",
+        "heat_pump_investment_eur",
     ],
     # Boiler and airco: one page each, planning inputs only.
     "boiler": [

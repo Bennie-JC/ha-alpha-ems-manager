@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
+from .ems.assets.battery import BatterySpec
 from .ems.insight.accounting import (
     NetReturn,
     StepFlow,
@@ -21,6 +22,7 @@ from .ems.insight.accounting import (
     step_flow_from_dict,
     step_flow_to_dict,
 )
+from .ems.insight.baseline import self_consumption_realised_by_day
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -82,6 +84,11 @@ class SealedDay:
     ``complete``. ``complete`` is ``False`` when ``incomplete_minutes > 0``:
     the day then misses flows that could not be integrated. A day is sealed
     once, with the wear rate and stored-energy value of the sealing refresh.
+
+    ``self_consumption_realized_eur`` (optional, absent in older documents) is
+    the realised return, after wear, of plain self-consumption over the same
+    measured flows (``ems.insight.baseline``); ``None`` when the battery could
+    not be described at sealing time. It is never replaced by a guess.
     """
 
     date: str
@@ -93,6 +100,7 @@ class SealedDay:
     steps: int
     incomplete_minutes: float
     complete: bool
+    self_consumption_realized_eur: float | None = None
 
     @property
     def realized_eur(self) -> float:
@@ -100,7 +108,13 @@ class SealedDay:
         return self.import_saving_eur + self.export_gain_eur + self.wear_eur
 
     def to_dict(self) -> dict[str, Any]:
+        extra = (
+            {}
+            if self.self_consumption_realized_eur is None
+            else {"self_consumption_realized_eur": self.self_consumption_realized_eur}
+        )
         return {
+            **extra,
             "date": self.date,
             "import_saving_eur": self.import_saving_eur,
             "export_gain_eur": self.export_gain_eur,
@@ -137,7 +151,17 @@ class SealedDay:
             raise ValueError("sealed day steps is not valid")
         if not isinstance(complete, bool) or numbers[5] < 0:
             raise ValueError("sealed day completeness is not valid")
-        return cls(day, *numbers[:5], steps, numbers[5], complete)
+        baseline = data.get("self_consumption_realized_eur")
+        if baseline is not None and not _finite(baseline):
+            raise ValueError("sealed day self-consumption return is not finite")
+        return cls(
+            day,
+            *numbers[:5],
+            steps,
+            numbers[5],
+            complete,
+            None if baseline is None else float(baseline),
+        )
 
 
 #: Days of per-quarter flows kept for the campaign trade result.
@@ -393,8 +417,33 @@ class NetReturnAccumulator:
         ordered = [by_date[k] for k in sorted(by_date)]
         return ordered[-SEALED_DAYS_KEPT:]
 
+    def _self_consumption_by_day(
+        self,
+        battery_fn: Callable[[], BatterySpec | None] | None,
+        wear: float,
+        tz: tzinfo,
+    ) -> dict[str, float]:
+        """Plain-self-consumption return per local day; empty without a battery."""
+        if battery_fn is None or self._soc_start is None:
+            return {}
+        try:
+            battery = battery_fn()
+            if battery is None:
+                return {}
+            return self_consumption_realised_by_day(
+                self._flows, self._prices, battery, self._soc_start, wear, tz
+            )
+        except Exception:
+            _LOGGER.debug("Self-consumption baseline failed", exc_info=True)
+            return {}
+
     def _seal_finished_days(
-        self, now: datetime, tz: tzinfo, wear: float, price: tuple[float, float]
+        self,
+        now: datetime,
+        tz: tzinfo,
+        wear: float,
+        price: tuple[float, float],
+        battery_fn: Callable[[], BatterySpec | None] | None = None,
     ) -> None:
         """Seal each unsealed day before today that the flows still hold."""
         today = now.astimezone(tz).strftime("%Y-%m-%d")
@@ -413,6 +462,7 @@ class NetReturnAccumulator:
             tz,
             "day",
         )
+        baseline = self._self_consumption_by_day(battery_fn, wear, tz)
         new = []
         for key, period in days.items():
             if key >= today or key in sealed:
@@ -430,6 +480,7 @@ class NetReturnAccumulator:
                     period.steps,
                     missing,
                     missing <= 0,
+                    baseline.get(key),
                 )
             )
         if new:
@@ -464,6 +515,7 @@ class NetReturnAccumulator:
         tz: tzinfo,
         wear_eur_per_dc_kwh: float,
         quarter_prices: Mapping[datetime, tuple[float, float]] | None = None,
+        baseline_battery: Callable[[], BatterySpec | None] | None = None,
     ) -> tuple[float | None, float | None]:
         """Record one refresh and return ``(today_eur, month_eur)``.
 
@@ -539,7 +591,9 @@ class NetReturnAccumulator:
                     )
                     self._prices.append(seg_price)
                     self._record_ledger(seg_start, imp, exp, seg_price)
-        self._seal_finished_days(now, tz, wear_eur_per_dc_kwh, value_price)
+        self._seal_finished_days(
+            now, tz, wear_eur_per_dc_kwh, value_price, baseline_battery
+        )
         self._drop_old_months(now, tz)
         self._trim_ledger(now)
         keep_days = {

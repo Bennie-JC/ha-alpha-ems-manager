@@ -408,3 +408,20 @@ async def test_newer_minor_version_is_left_untouched(hass: HomeAssistant) -> Non
     assert await async_migrate_entry(hass, entry) is True
     assert entry.minor_version == 9
     assert entry.options["ev_label"] == "Car"
+
+
+async def test_migration_adds_no_investment_amounts(hass: HomeAssistant) -> None:
+    """Add-only: old keys stay, none of the per-device amounts is written."""
+    options = {**OPTIONS, "battery_investment_eur": 5000.0}
+    entry = _entry(hass, options=options)
+    assert await async_migrate_entry(hass, entry) is True
+    for key in OPTIONS:
+        assert entry.options[key] == OPTIONS[key]
+    assert entry.options["battery_investment_eur"] == 5000.0
+    for key in (
+        "boiler_investment_eur",
+        "pv_investment_eur",
+        "heat_pump_investment_eur",
+    ):
+        assert key not in entry.options
+        assert key not in entry.data

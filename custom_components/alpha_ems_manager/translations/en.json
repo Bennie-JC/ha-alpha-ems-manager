@@ -264,7 +264,10 @@
           "battery_investment_eur": "Battery investment (gross)",
           "battery_subsidy_eur": "Subsidy received",
           "other_one_time_credit_eur": "Other one-time credit",
-          "battery_investment_date": "Purchase date"
+          "battery_investment_date": "Purchase date",
+          "boiler_investment_eur": "Boiler investment",
+          "pv_investment_eur": "Solar panels investment",
+          "heat_pump_investment_eur": "Heat pump or air conditioner investment"
         },
         "data_description": {
           "max_export_kw": "Optional maximum export power at the meter, in kW. Leave empty for no limit.",
@@ -273,7 +276,10 @@
           "battery_investment_eur": "What the battery cost, in euros, before subsidy. Optional; empty is not zero. It never influences dispatch.",
           "battery_subsidy_eur": "Subsidy or rebate received, in euros. Subtracted from the investment.",
           "other_one_time_credit_eur": "Any other one-time credit, in euros, such as a trade-in. Subtracted like the subsidy.",
-          "battery_investment_date": "When the battery was bought. Only used to state what period the cumulative figure covers; gaps are never estimated."
+          "battery_investment_date": "When the battery was bought. Only used to state what period the cumulative figure covers; gaps are never estimated.",
+          "boiler_investment_eur": "What the smart boiler cost, in euros. Optional; empty means unknown, not zero. No effect on dispatch.",
+          "pv_investment_eur": "What the solar panels cost, in euros. Optional; empty means unknown, not zero. No effect on dispatch.",
+          "heat_pump_investment_eur": "What the heat pump or air conditioner cost, in euros. Optional; empty means unknown, not zero. No effect on dispatch."
         }
       },
       "supplier_terms": {
@@ -767,6 +773,7 @@
         "no_day_data": "The ledger has no data for this period yet, so there is no value to show.",
         "no_soc_source": "The battery state of charge or capacity is not available, so the net return cannot be accounted yet.",
         "no_usable_capacity": "The battery capacity is not known, so equivalent cycles cannot be calculated.",
+        "no_self_consumption_baseline": "The battery could not be described when the days were sealed, so plain self-consumption cannot be rebuilt from the measured flows.",
         "no_flows_yet": "No energy flows have been measured yet.",
         "not_configured": "This is not configured, so there is no value to show.",
         "no_deferrable_device": "No deferrable device is set up, so there is nothing to plan.",
@@ -1327,6 +1334,30 @@
       },
       "battery_roi": {
         "name": "Battery Return"
+      },
+      "net_return_after_wear": {
+        "name": "Net return after wear"
+      },
+      "payback_total": {
+        "name": "Payback total"
+      },
+      "payback_battery": {
+        "name": "Payback battery"
+      },
+      "payback_boiler": {
+        "name": "Payback boiler"
+      },
+      "payback_pv": {
+        "name": "Payback solar panels"
+      },
+      "payback_heat_pump": {
+        "name": "Payback heat pump"
+      },
+      "savings_vs_no_battery": {
+        "name": "Savings versus no battery"
+      },
+      "savings_vs_self_consumption": {
+        "name": "Savings versus self-consumption"
       },
       "ng_decision_explanation": {
         "name": "Decision explanation",
