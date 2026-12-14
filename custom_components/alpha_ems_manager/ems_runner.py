@@ -3176,11 +3176,19 @@ class FallbackNotices:
     ``update`` returns the reasons to raise and the reasons to delete. A reason is
     raised once however many cycles it lasts and all are deleted after the LP has
     steered for ``NOTICE_CLEAR_CYCLES`` consecutive cycles.
+
+    When the own-mode reason changes while another reason is raised, the old
+    notice is replaced by the new one so one state shows one notice. The change
+    is held for one cycle: a different reason must be seen on two consecutive
+    cycles before it replaces the raised one, so two reasons that alternate
+    every cycle keep the first notice and never clear and re-raise.
     """
 
     def __init__(self) -> None:
         self.raised: set[str] = set()
         self._lp_cycles = 0
+        #: A reason seen for the first cycle that differs from the raised one.
+        self._pending: str | None = None
 
     def update(
         self,
@@ -3192,16 +3200,24 @@ class FallbackNotices:
         delete: tuple[str, ...] = ()
         if own_mode and reason:
             self._lp_cycles = 0
-            if reason not in self.raised:
-                self.raised.add(reason)
-                create = (reason,)
-        elif lp_steering:
-            self._lp_cycles += 1
-            if self._lp_cycles >= NOTICE_CLEAR_CYCLES and self.raised:
+            if reason in self.raised:
+                self._pending = None
+            elif not self.raised or self._pending == reason:
                 delete = tuple(sorted(self.raised))
-                self.raised.clear()
+                self.raised = {reason}
+                self._pending = None
+                create = (reason,)
+            else:
+                self._pending = reason
         else:
-            self._lp_cycles = 0
+            self._pending = None
+            if lp_steering:
+                self._lp_cycles += 1
+                if self._lp_cycles >= NOTICE_CLEAR_CYCLES and self.raised:
+                    delete = tuple(sorted(self.raised))
+                    self.raised.clear()
+            else:
+                self._lp_cycles = 0
         return create, delete
 
 
