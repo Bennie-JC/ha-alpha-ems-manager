@@ -1407,3 +1407,123 @@ async def test_a_corrupt_approval_file_reads_as_not_approved(
 
 
 pytestmark = pytest.mark.usefixtures("full_profile")
+
+
+GRID_REQUIRED_ENTITY_KEYS = (
+    CONF_HOUSE_LOAD_ENTITY,
+    CONF_GRID_POWER_ENTITY,
+    CONF_BATTERY_SOC_ENTITY,
+    CONF_BATTERY_POWER_ENTITY,
+)
+
+
+def _assert_grid_form_errors(result: dict[str, Any], *expected: str) -> None:
+    """A rejected grid submission is a form whose errors sit on rendered fields."""
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "grid"
+    errors = result["errors"]
+    rendered = {str(marker) for marker in result["data_schema"].schema}
+    assert set(errors) <= rendered | {"base"}
+    for key in expected:
+        assert key in errors
+    for value in errors.values():
+        assert value  # never an empty message
+
+
+@pytest.mark.parametrize(
+    ("page", "key"),
+    [
+        ("grid", CONF_HOUSE_LOAD_ENTITY),
+        ("grid", CONF_GRID_POWER_ENTITY),
+        ("battery", CONF_BATTERY_SOC_ENTITY),
+        ("battery", CONF_BATTERY_POWER_ENTITY),
+    ],
+)
+@pytest.mark.parametrize("cleared", ["omitted", "empty", "none"])
+async def test_clearing_a_required_entity_is_reported_on_that_field(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    frank_config_entry: MockConfigEntry,
+    page: str,
+    key: str,
+    cleared: str,
+) -> None:
+    """A cleared required entity is reported on its own field, never a bare 400.
+
+    Issue #1717 hypothesis A is PROVEN: ``vol.Required(..., default=current(...))``
+    made the schema default ``None`` when nothing is stored, so a cleared field
+    failed with "Entity None is neither a valid entity ID ..." on a default the
+    user never typed. The defaults are dropped (``suggested_value`` still
+    pre-fills), so the rejection now names the field the user cleared.
+    """
+    assert await hass.config_entries.async_unload(setup_integration.entry_id)
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        data={
+            k: v
+            for k, v in setup_integration.data.items()
+            if k not in GRID_REQUIRED_ENTITY_KEYS
+        },
+        options={
+            k: v
+            for k, v in setup_integration.options.items()
+            if k not in GRID_REQUIRED_ENTITY_KEYS
+        },
+    )
+    result = await open_options(hass, setup_integration.entry_id, page)
+    markers = {str(m): m for m in result["data_schema"].schema}
+    assert isinstance(markers[key], vol.Required)
+    assert markers[key].default is vol.UNDEFINED
+
+    full = options_payload(frank_config_entry.entry_id)
+    payload = {k: v for k, v in full.items() if k in SOURCE_PAGES[page]}
+    if page == "battery":
+        payload = battery_options_payload(**payload)
+    if cleared == "omitted":
+        payload.pop(key)
+    else:
+        payload[key] = "" if cleared == "empty" else None
+    schema_errors: dict[str, str] | None = None
+    try:
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], payload
+        )
+    except InvalidData as err:
+        schema_errors = dict(err.schema_errors)
+    if schema_errors is not None:
+        # The frontend renders schema errors on the field they are keyed to.
+        assert schema_errors.get(key), schema_errors
+        assert set(schema_errors) <= set(markers)
+        return
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == page
+    assert result["errors"].get(key)
+    assert set(result["errors"]) <= set(markers) | {"base"}
+
+
+async def test_grid_page_invalid_and_duplicate_entities_show_field_errors(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    frank_config_entry: MockConfigEntry,
+) -> None:
+    """Unknown entities and one entity chosen twice stay form errors."""
+    result = await open_options(hass, setup_integration.entry_id, "grid")
+    payload = grid_page_payload(
+        frank_config_entry.entry_id,
+        **{CONF_GRID_POWER_ENTITY: "sensor.test_missing"},
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], payload
+    )
+    _assert_grid_form_errors(result, CONF_GRID_POWER_ENTITY)
+
+    payload = grid_page_payload(
+        frank_config_entry.entry_id,
+        **{CONF_GRID_POWER_ENTITY: payload[CONF_HOUSE_LOAD_ENTITY]},
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], payload
+    )
+    assert result["type"] in (FlowResultType.FORM, FlowResultType.CREATE_ENTRY)
+    if result["type"] is FlowResultType.FORM:
+        _assert_grid_form_errors(result)

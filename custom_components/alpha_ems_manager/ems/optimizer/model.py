@@ -17,7 +17,7 @@ break-even later price of a single-band battery is
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 import numpy as np
@@ -73,6 +73,26 @@ def clamp_exports(
 
 
 @dataclass(frozen=True)
+class ComfortRequirement:
+    """Energy a load must (hard) or should (soft) take in steps ``[0, end_step)``.
+
+    ``hard_min_kwh`` is a safety floor (e.g. boiler legionella, frost
+    protection): it is a hard row, never relaxed, so an unreachable floor
+    makes the solve fail instead of being traded against price.
+    ``soft_min_kwh`` is comfort: a shortfall is allowed but costs
+    ``slack_eur_per_kwh`` per missing kWh and is reported as
+    ``comfort_slack_kwh`` per load. Several requirements on one load add up in
+    that report.
+    """
+
+    load: str
+    end_step: int
+    hard_min_kwh: float = 0.0
+    soft_min_kwh: float = 0.0
+    slack_eur_per_kwh: float = 1.0
+
+
+@dataclass(frozen=True)
 class Problem:
     """Inputs of one optimisation run (energies in kWh per step, prices in EUR/kWh).
 
@@ -96,6 +116,21 @@ class Problem:
     max_export_kw: float | None = None
     # Grid import limit in kW per step (total, all loads); None means unlimited.
     max_import_kw: float | None = None
+    # Per-phase limit in kW (amps x voltage), one value per phase; None means
+    # no per-phase rows. For every phase and step the summed load power plus
+    # the household base load must stay within it (the base load alone never
+    # makes the row infeasible: the room for loads is then 0).
+    phase_limit_kw: Sequence[float] | None = None
+    # Household base load in kW per phase and step, shape (phases, steps). None
+    # (unknown phases) charges the whole ``load_kwh`` forecast to every phase,
+    # i.e. conservatively the heaviest phase.
+    phase_base_kw: Sequence[Sequence[float]] | None = None
+    # Phases (0-based) each load draws on; its power is split equally over
+    # them. A load missing here is charged in full to every phase.
+    load_phases: Mapping[str, Sequence[int]] | None = None
+    # Hard and soft comfort energy requirements per load (see
+    # ``ComfortRequirement``); empty means none.
+    comfort: Sequence[ComfortRequirement] = ()
     # Value of the DC energy above the minimum SoC at the horizon end; None
     # means no terminal term (the end SoC is then only limited by its bounds).
     terminal: TerminalValue | None = None
@@ -191,6 +226,8 @@ class RawSolution:
     # Shortfall (kWh) left at the end of the recovery window; 0.0 when the
     # floor is reached or no window applies.
     recovery_slack_kwh: float = 0.0
+    # Unmet soft comfort energy (kWh) per load name; empty without requirements.
+    comfort_slack_kwh: dict[str, float] = field(default_factory=dict)
 
 
 def _index(problem: Problem) -> dict[str, np.ndarray]:
@@ -214,6 +251,8 @@ def _index(problem: Problem) -> dict[str, np.ndarray]:
         idx[_load_key(load)] = start + np.arange(k)
         start += k
     idx["recovery_slack"] = np.array([start])  # soft-floor slack, fixed 0 if unused
+    start += 1
+    idx["comfort_slack"] = start + np.arange(len(problem.comfort))
     return idx
 
 
@@ -237,7 +276,7 @@ def _load_coeffs(load: LoadModule, n: int) -> np.ndarray:
 
 
 def _total(index: dict[str, np.ndarray]) -> int:
-    return int(max(a.max() for a in index.values())) + 1
+    return int(max(a.max() for a in index.values() if a.size)) + 1
 
 
 def _recovery_open(problem: Problem) -> bool:
@@ -473,6 +512,45 @@ def _validate(problem: Problem) -> None:
             raise ValueError(f"load {name!r}: variables and bounds differ in length")
         if len(load.contribution_kwh([0.0] * k)) != n:
             raise ValueError(f"load {name!r}: contribution must have length {n}")
+    _validate_phases_and_comfort(problem, names)
+
+
+def _validate_phases_and_comfort(problem: Problem, names: set[str]) -> None:
+    n = problem.steps
+    limits = problem.phase_limit_kw
+    if limits is not None:
+        if not len(limits):
+            raise ValueError("phase_limit_kw must not be empty")
+        if not all(math.isfinite(v) and v >= 0 for v in limits):
+            raise ValueError("phase_limit_kw values must be finite and >= 0")
+        base = problem.phase_base_kw
+        if base is not None:
+            if len(base) != len(limits) or any(len(row) != n for row in base):
+                raise ValueError(f"phase_base_kw must have shape ({len(limits)}, {n})")
+            if not all(math.isfinite(v) and v >= 0 for row in base for v in row):
+                raise ValueError("phase_base_kw values must be finite and >= 0")
+        for name, phases in (problem.load_phases or {}).items():
+            if name not in names:
+                raise ValueError(f"load_phases names unknown load {name!r}")
+            if not phases or any(
+                isinstance(p, bool)
+                or not isinstance(p, int)
+                or not 0 <= p < len(limits)
+                for p in phases
+            ):
+                raise ValueError(f"load_phases[{name!r}] must list valid phases")
+    for req in problem.comfort:
+        if req.load not in names:
+            raise ValueError(f"comfort names unknown load {req.load!r}")
+        if not 1 <= req.end_step <= n:
+            raise ValueError(f"comfort end_step must lie within [1, {n}]")
+        for label, v in (
+            ("hard_min_kwh", req.hard_min_kwh),
+            ("soft_min_kwh", req.soft_min_kwh),
+            ("slack_eur_per_kwh", req.slack_eur_per_kwh),
+        ):
+            if not (math.isfinite(v) and v >= 0):
+                raise ValueError(f"comfort {label} must be finite and >= 0")
 
 
 def _objective(problem: Problem, index: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
@@ -503,6 +581,66 @@ def _objective(problem: Problem, index: dict[str, np.ndarray]) -> dict[str, np.n
         "margin": margin,
         "terminal": terminal,
     }
+
+
+def _add_phase_rows(h, problem: Problem, idx: dict, load_coeffs: list) -> None:
+    """Per phase and step: load power + household base load <= phase limit."""
+    limits = problem.phase_limit_kw
+    if limits is None:
+        return
+    n, dt = problem.steps, problem.step_h
+    base_all = np.asarray(problem.load_kwh, dtype=float) / dt
+    phases_of = problem.load_phases or {}
+    for p, limit in enumerate(limits):
+        if problem.phase_base_kw is None:
+            base = base_all
+        else:
+            base = np.asarray(problem.phase_base_kw[p], dtype=float)
+        for t in range(n):
+            cols: list[int] = []
+            vals: list[float] = []
+            for mod, coef in zip(problem.loads, load_coeffs, strict=True):
+                on = phases_of.get(mod.spec.name)
+                if on is None:
+                    share = 1.0
+                elif p in on:
+                    share = 1.0 / len(set(on))
+                else:
+                    continue
+                for j, c in enumerate(idx[_load_key(mod)]):
+                    if coef[j, t] != 0.0:
+                        cols.append(int(c))
+                        vals.append(float(coef[j, t]) / dt * share)
+            if cols:
+                room = max(0.0, float(limit) - float(base[t]))
+                h.addRow(-float("inf"), room, len(cols), cols, vals)
+
+
+def _add_comfort_rows(h, problem: Problem, idx: dict, load_coeffs: list) -> None:
+    """Hard energy floors and soft ones with a priced slack column."""
+    by_name = {
+        mod.spec.name: (mod, coef)
+        for mod, coef in zip(problem.loads, load_coeffs, strict=True)
+    }
+    for k, req in enumerate(problem.comfort):
+        mod, coef = by_name[req.load]
+        weights = coef[:, : req.end_step].sum(axis=1)
+        cols = [
+            int(c)
+            for c, w in zip(idx[_load_key(mod)], weights, strict=True)
+            if w != 0.0
+        ]
+        vals = [float(w) for w in weights if w != 0.0]
+        if req.hard_min_kwh > 0:
+            h.addRow(req.hard_min_kwh, float("inf"), len(cols), cols, vals)
+        if req.soft_min_kwh > 0:
+            h.addRow(
+                req.soft_min_kwh,
+                float("inf"),
+                len(cols) + 1,
+                [*cols, int(idx["comfort_slack"][k])],
+                [*vals, 1.0],
+            )
 
 
 def _model_status(h) -> str:
@@ -614,6 +752,9 @@ def build_and_solve(
             cost[idx[_load_key(load)]] += np.asarray(price(n), dtype=float)
 
     cost[idx["recovery_slack"]] = slack_price
+    for k, req in enumerate(problem.comfort):
+        cost[idx["comfort_slack"][k]] = req.slack_eur_per_kwh
+        ub[idx["comfort_slack"][k]] = inf if req.soft_min_kwh > 0 else 0.0
 
     h = highspy.Highs()
     h.setOptionValue("output_flag", False)
@@ -748,6 +889,8 @@ def build_and_solve(
                 [int(c) for c in row.columns],
                 list(row.coeffs),
             )
+    _add_phase_rows(h, problem, idx, load_coeffs)
+    _add_comfort_rows(h, problem, idx, load_coeffs)
     h.run()
     status = _model_status(h)
     if status == "Time limit reached":
@@ -761,6 +904,10 @@ def build_and_solve(
     discharge = x[idx["discharge_ac"]].sum(axis=0)
     both = (charge > 1e-6) & (discharge > 1e-6)
     slack_kwh = float(x[idx["recovery_slack"]][0])
+    comfort_slack: dict[str, float] = {}
+    for k, req in enumerate(problem.comfort):
+        value = float(x[idx["comfort_slack"][k]])
+        comfort_slack[req.load] = comfort_slack.get(req.load, 0.0) + value
     # The slack penalty is a modelling device, not a plan cost.
     objective = float(h.getInfo().objective_function_value) - slack_price * slack_kwh
     if both.any() and len(_zeroed) < _MAX_EXCLUSION_PASSES * n:
@@ -805,4 +952,5 @@ def build_and_solve(
         emergency_floor_kwh=floors,
         emergency_floor_capped=floor_capped,
         recovery_slack_kwh=slack_kwh,
+        comfort_slack_kwh=comfort_slack,
     )

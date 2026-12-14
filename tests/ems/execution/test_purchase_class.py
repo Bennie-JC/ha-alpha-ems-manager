@@ -11,7 +11,10 @@ import pytest
 from custom_components.alpha_ems_manager.const import (
     ECONOMIC_REASON_RESERVE_RECOVERY,
     MIN_SAFETY_BUY_KWH,
+    RESERVE_REASON_ALIASES,
+    RESERVE_REASONS,
     PurchaseClass,
+    canonical_reserve_reason,
 )
 from custom_components.alpha_ems_manager.ems.execution import purchase_class
 from custom_components.alpha_ems_manager.ems.execution.purchase_class import (
@@ -69,6 +72,14 @@ def test_non_finite_floor_is_financial():
 
 def test_recovery_reuses_the_economic_reason():
     assert PurchaseClass.RESERVE_RECOVERY == ECONOMIC_REASON_RESERVE_RECOVERY
+
+
+def test_one_vocabulary_and_old_names_alias_to_it():
+    assert PurchaseClass.RESERVE_RECOVERY == "reserve_recovery_buy"
+    assert PurchaseClass.PRECAUTIONARY_BLOCKED == "precautionary_buy_blocked"
+    assert canonical_reserve_reason("reserve_recovery") == "reserve_recovery_buy"
+    assert RESERVE_REASON_ALIASES["precautionary_blocked"] in RESERVE_REASONS
+    assert canonical_reserve_reason("financial") == "financial"
 
 
 def test_module_reads_no_price_layer():

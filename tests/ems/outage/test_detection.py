@@ -12,7 +12,6 @@ from custom_components.alpha_ems_manager.ems.outage.detection import (
 )
 from custom_components.alpha_ems_manager.ems.outage.detection import (
     evaluate_phase_voltages,
-    evaluate_ups_bypass,
     evaluate_work_mode,
 )
 
@@ -42,7 +41,6 @@ def test_one_phase_low_is_bad_and_listed():
 )
 def test_unavailable_or_stale_is_unknown_never_bad(reading):
     assert evaluate_phase_voltages({"l1": reading}, 150, 60).state is S.UNKNOWN
-    assert evaluate_ups_bypass(reading, 150, 60) is S.UNKNOWN
     assert evaluate_phase_voltages({}, 150, 60).state is S.UNKNOWN
 
 
@@ -71,9 +69,3 @@ def test_work_mode():
     assert evaluate_work_mode(R("unavailable", 1), ["backup"]) is S.UNKNOWN
     assert evaluate_work_mode(None) is S.UNKNOWN
     assert evaluate_work_mode(R(None, 1)) is S.UNKNOWN
-
-
-def test_ups_bypass():
-    assert evaluate_ups_bypass(R(0, 1), 150) is S.BAD
-    assert evaluate_ups_bypass(R(230, 1), 150) is S.GOOD
-    assert evaluate_ups_bypass(None) is S.UNKNOWN

@@ -51,10 +51,6 @@ async def test_diagnostics_report_every_documented_section(
         # enforces it, and the calculation reads none of the provenance beside
         # it.
         "reserve",
-        # Phase 8. The least-cost way through the known horizon: what the
-        # optimizer wants, what implemented actuators could achieve, and why
-        # nothing is sent. Nothing here is executed.
-        "economic_plan",
         "insight",
         # Neutral contract comparison report (aggregates, component status,
         # disclaimers); empty with a reason while no quarter flows are offered.
@@ -891,6 +887,16 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert wired["protection_floor_percent"] == 12.0
     assert wired["write_floor_percent"] == 37.0
     assert wired["reserve_source"] == "last_good"
+    assert wired["floor_source"] == "default"
+    assert wired["floor_confirmed"] is False
+    hass.states.async_set(
+        "number.alphaess_discharge_cutoff_soc", "10", {"unit_of_measurement": "%"}
+    )
+    read = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "emergency_reserve"
+    ]
+    assert read["floor_source"] == "inverter_register"
+    assert read["floor_confirmed"] is True
 
 
 async def test_the_control_block_reports_the_extended_dispatch_gate(
@@ -974,3 +980,52 @@ async def test_installation_profile_is_the_redacted_export(
 
     assert payload["installation_profile"] == redacted_profile(profile)
     assert "sensor.test_grid" not in repr(payload["installation_profile"])
+
+
+async def test_diagnostics_do_not_leak_registry_names(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Area, device and entity names of the snapshot never reach diagnostics."""
+    import json
+
+    from custom_components.alpha_ems_manager.ems.discovery import (
+        AreaSnap,
+        DeviceSnap,
+        EntitySnap,
+        RegistrySnapshot,
+    )
+    from custom_components.alpha_ems_manager.ems.discovery.classify import (
+        run_classifiers,
+    )
+
+    names = ("Zorbulon Area", "Quuxfrob Gadget", "Wibblesnarf Entity")
+    snapshot = RegistrySnapshot(
+        devices=(
+            DeviceSnap(
+                device_id="dev1",
+                name="Quuxfrob Raw",
+                name_by_user=names[1],
+                area_id="zorb",
+            ),
+        ),
+        entities=(
+            EntitySnap(
+                entity_id="sensor.wibble_power",
+                platform="acme",
+                device_id="dev1",
+                device_class="power",
+                unit="W",
+                area_id="zorb",
+                name=names[2],
+            ),
+        ),
+        areas=(AreaSnap(area_id="zorb", name=names[0]),),
+    )
+    setup_integration.runtime_data.installation_profile = run_classifiers(snapshot)
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    dumped = json.dumps(payload, default=str)
+    for name in names:
+        assert name not in dumped
+    assert "Quuxfrob" not in dumped

@@ -11,7 +11,6 @@ from custom_components.alpha_ems_manager.ems.outage.const import (
     CONF_OUTAGE_CONFIRM_SECONDS,
     CONF_OUTAGE_DETECT_INVERTER_WORK_MODE,
     CONF_OUTAGE_DETECT_PHASE_VOLTAGES,
-    CONF_OUTAGE_DETECT_UPS_BYPASS,
 )
 from custom_components.alpha_ems_manager.ems.outage.publisher import (
     OutagePublisher,
@@ -39,7 +38,7 @@ class _States:
 def _grid(states: _States, volts: str, at: datetime) -> None:
     for entity in PHASES:
         states.set(entity, volts, at)
-    states.set("sensor.ups", volts, at)
+    states.set("sensor.mode", "grid" if volts != "0" else "backup", at)
 
 
 def _coordinator(options: dict, states: _States) -> AlphaEmsCoordinator:
@@ -52,7 +51,7 @@ def _coordinator(options: dict, states: _States) -> AlphaEmsCoordinator:
 
 OPTIONS = {
     CONF_OUTAGE_DETECT_PHASE_VOLTAGES: PHASES,
-    CONF_OUTAGE_DETECT_UPS_BYPASS: "sensor.ups",
+    CONF_OUTAGE_DETECT_INVERTER_WORK_MODE: "sensor.mode",
     CONF_OUTAGE_CONFIRM_SECONDS: 30,
 }
 
@@ -60,7 +59,7 @@ OPTIONS = {
 def test_not_configured_publishes_none() -> None:
     coordinator = _coordinator({}, _States())
     assert coordinator._publish_outage(T0) is None
-    assert not outage_detection_configured({CONF_OUTAGE_DETECT_UPS_BYPASS: ""})
+    assert not outage_detection_configured({"outage_detect_ups_bypass": "sensor.ups"})
 
 
 def test_follows_the_state_machine_with_an_injected_clock() -> None:
@@ -79,7 +78,7 @@ def test_follows_the_state_machine_with_an_injected_clock() -> None:
     assert "confirmed" in seen
     assert seen[3] == "recovering"
     assert seen[-1] == "normal"
-    assert set(outage["sources"]) == {"phase_voltages", "ups_bypass"}
+    assert set(outage["sources"]) == {"phase_voltages", "work_mode"}
     assert isinstance(outage["since"], datetime)
 
 
@@ -126,7 +125,7 @@ def test_confirmed_state_reaches_the_plan_floor(monkeypatch) -> None:
         mod, "resolve_coordinator_efficiency", lambda c: SimpleNamespace(value_pct=90)
     )
     monkeypatch.setattr(mod, "load_forecast_from", lambda *a, **k: None)
-    monkeypatch.setattr(mod, "physical_floor_percent", lambda v, o: v)
+    monkeypatch.setattr(mod, "physical_floor_percent", lambda v, o, d=None: v)
 
     def floor_at(now, volts):
         _grid(states, volts, now)

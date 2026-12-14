@@ -57,6 +57,7 @@ from .const import (
     DEFAULT_BOILER_T_MAX_C,
     DEFAULT_BOILER_T_MIN_C,
     DEFAULT_BOILER_VOLUME_L,
+    ECONOMIC_REASON_RESERVE_RECOVERY,
     EMS_MAX_PRICE_AGE_MINUTES,
     EMS_MAX_PV_FORECAST_AGE_MINUTES,
     EXECUTION_INTENT_NET_EXPORT,
@@ -68,8 +69,11 @@ from .const import (
     MIN_BOILER_VOLUME_L,
     MIN_CHARGE_CAMPAIGN_KWH,
     NG_FALLBACK_REASON_OPTIONS,
+    RESERVE_REASONS,
     PurchaseClass,
+    canonical_reserve_reason,
 )
+from .discharge_cutoff_read import read_discharge_cutoff_percent
 from .easee_write import EvWriteState, async_write_ev_limit
 from .ems.emergency_reserve.recovery_status import recovery_status
 from .ems.emergency_reserve.runtime import (
@@ -906,7 +910,9 @@ def _recovery_plan_block(
     last = next((st for st in reversed(steps) if st is not None), None)
     return {
         "recovery_steps": n,
-        "current_reason_key": None if first is None else "reserve_recovery_buy",
+        "current_reason_key": None
+        if first is None
+        else ECONOMIC_REASON_RESERVE_RECOVERY,
         "remaining_budget_kwh": 0.0 if last is None else float(last.remaining_kwh),
     }
 
@@ -1442,7 +1448,9 @@ def snapshot_from_refresh(
         soc_kwh=soc,
         battery_capacity_kwh=cfg.battery_capacity_kwh,
         battery_min_soc_percent=physical_floor_percent(
-            cfg.battery_min_soc_percent, entry_options(coordinator)
+            cfg.battery_min_soc_percent,
+            entry_options(coordinator),
+            read_discharge_cutoff_percent(getattr(coordinator, "hass", None)),
         ),
         battery_max_charge_kw=cfg.battery_max_charge_kw,
         battery_max_discharge_kw=cfg.battery_max_discharge_kw,
@@ -3214,7 +3222,13 @@ class ShadowRunner:
 
     def _purchase_class_counts(self) -> dict[str, int] | None:
         counts = getattr(self.non_steerable_source, "purchase_class_counts", None)
-        return None if counts is None else dict(counts)
+        if counts is None:
+            return None
+        merged: dict[str, int] = {}
+        for name, count in counts.items():
+            key = canonical_reserve_reason(str(name))
+            merged[key] = merged.get(key, 0) + int(count)
+        return merged
 
     def _non_steerable_block(self) -> dict[str, Any] | None:
         stats = getattr(self.non_steerable_source, "non_steerable", None)
@@ -3345,6 +3359,13 @@ def _rows_from(now: datetime, rows: Iterable[RowSpec]) -> tuple[RowSpec, ...]:
     return tuple(r for r in rows if r.end > now)
 
 
+def _has_reason(target: Mapping[str, Any]) -> bool:
+    """A grid-charge target is published only with a canonical reason."""
+    if target.get("intent") != LP_INTENT:
+        return True
+    return target.get("reason") in RESERVE_REASONS
+
+
 def _empty_purchase_counts() -> dict[str, int]:
     """Zeroed per-class counters (diagnostics only)."""
     return {str(c): 0 for c in PurchaseClass}
@@ -3410,6 +3431,7 @@ def lp_target_classified(
         "quarter_schedule": schedule,
         "plan_source": SOURCE_LP,
         "purchase_class": str(purchase_class),
+        "reason": str(purchase_class),
     }
     return target, purchase_class
 
@@ -3908,6 +3930,7 @@ class LiveSelector:
                     )
                     if t is not None
                 ]
+            targets = [t for t in targets if _has_reason(t)]
             if not targets and skipped:
                 # Only modelled-price charge rows: no LP target, the native
                 # AlphaESS mode takes over.

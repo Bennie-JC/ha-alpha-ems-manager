@@ -3864,7 +3864,6 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             {
                 vol.Required(
                     CONF_HOUSE_LOAD_ENTITY,
-                    default=current(CONF_HOUSE_LOAD_ENTITY),
                     description={
                         "suggested_value": current(CONF_HOUSE_LOAD_ENTITY)
                         or hints.get(CONF_HOUSE_LOAD_ENTITY)
@@ -3883,7 +3882,6 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 ): _POWER_SELECTOR,
                 vol.Required(
                     CONF_BATTERY_SOC_ENTITY,
-                    default=current(CONF_BATTERY_SOC_ENTITY),
                     description={
                         "suggested_value": current(CONF_BATTERY_SOC_ENTITY)
                         or hints.get(CONF_BATTERY_SOC_ENTITY)
@@ -3891,7 +3889,6 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 ): _BATTERY_SELECTOR,
                 vol.Required(
                     CONF_BATTERY_POWER_ENTITY,
-                    default=current(CONF_BATTERY_POWER_ENTITY),
                     description={
                         "suggested_value": current(CONF_BATTERY_POWER_ENTITY)
                         or hints.get(CONF_BATTERY_POWER_ENTITY)
@@ -3915,7 +3912,6 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 ): _POWER_SELECTOR,
                 vol.Required(
                     CONF_GRID_POWER_ENTITY,
-                    default=current(CONF_GRID_POWER_ENTITY),
                     description={
                         "suggested_value": current(CONF_GRID_POWER_ENTITY)
                         or hints.get(CONF_GRID_POWER_ENTITY)

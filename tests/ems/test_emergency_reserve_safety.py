@@ -23,7 +23,6 @@ from custom_components.alpha_ems_manager.alphaess_device import (
 )
 from custom_components.alpha_ems_manager.const import (
     ACTION_DISCHARGE,
-    CONF_EMERGENCY_HAS_BACKUP,
     CONF_EMERGENCY_RESERVE_ENABLED,
     CONF_EMERGENCY_TARGET_ANNOUNCED,
     CONF_EMERGENCY_TARGET_NORMAL,
@@ -61,7 +60,6 @@ NORMAL = 0.3
 MAX_AGE = timedelta(hours=6)
 ON = {
     CONF_EMERGENCY_RESERVE_ENABLED: True,
-    CONF_EMERGENCY_HAS_BACKUP: True,
     CONF_EMERGENCY_TARGET_NORMAL: NORMAL,
 }
 
@@ -541,7 +539,7 @@ async def test_feature_off_plan_is_identical_to_the_baseline(monkeypatch):
     monkeypatch.setattr(rt, "build_sources", lambda *a: called.append(a) or ())
     inputs = _inputs(min_soc=20.0)
     baseline = dataclasses.replace(inputs.problem)
-    options = {CONF_EMERGENCY_RESERVE_ENABLED: False, CONF_EMERGENCY_HAS_BACKUP: True}
+    options = {CONF_EMERGENCY_RESERVE_ENABLED: False}
     coord = _coord(options)
     out = await rt.EmergencyReserveRuntime().async_prepare(coord, options, NOW, inputs)
     # Identical to the baseline apart from exactly the min-SoC recovery fields.
@@ -582,7 +580,7 @@ async def test_feature_off_min_soc_recovery_budget_under_the_tariff_block(
         grid_charge_write_path=True,
     )
     inputs = dataclasses.replace(inputs, problem=blocked, fallback_problem=None)
-    options = {CONF_EMERGENCY_RESERVE_ENABLED: False, CONF_EMERGENCY_HAS_BACKUP: True}
+    options = {CONF_EMERGENCY_RESERVE_ENABLED: False}
     coord = _coord(options)
     out = await rt.EmergencyReserveRuntime().async_prepare(coord, options, NOW, inputs)
 

@@ -16,11 +16,14 @@ import json
 from typing import Any
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from ...const import DOMAIN
+from . import own
 from .snapshot import (
+    AreaSnap,
     ConfigEntrySnap,
     DeviceSnap,
     EntitySnap,
@@ -51,6 +54,10 @@ def _pairs(mapping: Any) -> tuple[tuple[str, object], ...]:
     )
 
 
+def _opt_str(value: Any) -> str | None:
+    return None if value is None else str(value)
+
+
 def _config_entries(hass: HomeAssistant) -> tuple[ConfigEntrySnap, ...]:
     return tuple(
         ConfigEntrySnap(
@@ -60,6 +67,18 @@ def _config_entries(hass: HomeAssistant) -> tuple[ConfigEntrySnap, ...]:
         )
         for entry in hass.config_entries.async_entries()
     )
+
+
+def _areas(hass: HomeAssistant) -> tuple[AreaSnap, ...]:
+    registry = ar.async_get(hass)
+    out = [
+        AreaSnap(
+            area_id=str(area.id),
+            name=str(getattr(area, "name", "") or ""),
+        )
+        for area in registry.areas.values()
+    ]
+    return tuple(sorted(out, key=lambda a: a.area_id))
 
 
 def _devices(hass: HomeAssistant) -> tuple[DeviceSnap, ...]:
@@ -76,18 +95,31 @@ def _devices(hass: HomeAssistant) -> tuple[DeviceSnap, ...]:
                 config_entry_ids=tuple(sorted(getattr(dev, "config_entries", ()))),
                 sw_version=getattr(dev, "sw_version", None),
                 via_device_id=getattr(dev, "via_device_id", None),
+                area_id=_opt_str(getattr(dev, "area_id", None)),
+                hw_version=getattr(dev, "hw_version", None),
+                entry_type=_enum_value(getattr(dev, "entry_type", None)),
+                name_by_user=getattr(dev, "name_by_user", None),
             )
         )
     return tuple(sorted(out, key=lambda d: d.device_id))
 
 
-def _entities(hass: HomeAssistant) -> tuple[EntitySnap, ...]:
+def build_own_context(hass: HomeAssistant) -> own.OwnContext:
+    """Own-entity context for this integration (entry ids plus const values)."""
+    return own.build_own_context(
+        entry.entry_id for entry in hass.config_entries.async_entries(DOMAIN)
+    )
+
+
+def _entities(
+    hass: HomeAssistant, own_context: own.OwnContext
+) -> tuple[EntitySnap, ...]:
     registry = er.async_get(hass)
     out = []
     for ent in registry.entities.values():
         if getattr(ent, "disabled_by", None) is not None:
             continue
-        if str(getattr(ent, "platform", "") or "") == DOMAIN:
+        if own.is_own_entity(ent, own_context):
             # Never offer this integration's own entities as candidates.
             continue
         original_dc = _enum_value(getattr(ent, "original_device_class", None))
@@ -111,6 +143,11 @@ def _entities(hass: HomeAssistant) -> tuple[EntitySnap, ...]:
                 hidden=getattr(ent, "hidden_by", None) is not None,
                 config_entry_id=getattr(ent, "config_entry_id", None),
                 capabilities=_pairs(getattr(ent, "capabilities", None)),
+                area_id=_opt_str(getattr(ent, "area_id", None)),
+                unique_id=_opt_str(getattr(ent, "unique_id", None)),
+                config_entry_id=_opt_str(getattr(ent, "config_entry_id", None)),
+                has_entity_name=getattr(ent, "has_entity_name", None),
+                name=getattr(ent, "name", None),
             )
         )
     return tuple(sorted(out, key=lambda e: e.entity_id))
@@ -137,20 +174,26 @@ def read_snapshot(hass: HomeAssistant) -> RegistrySnapshot:
     States are kept only for entities that survive the disabled filter, plus
     entities that have a state but no registry entry (YAML entities).
     """
-    entities = _entities(hass)
+    own_context = build_own_context(hass)
+    entities = _entities(hass, own_context)
     registry = er.async_get(hass)
     disabled = {
         eid
         for eid, ent in registry.entities.items()
         if getattr(ent, "disabled_by", None) is not None
-        or str(getattr(ent, "platform", "") or "") == DOMAIN
+        or own.is_own_entity(ent, own_context)
     }
-    wanted = {s.entity_id for s in hass.states.async_all()} - disabled
+    wanted = {
+        s.entity_id
+        for s in hass.states.async_all()
+        if not own.is_own_entity(s, own_context)
+    } - disabled
     return RegistrySnapshot(
         config_entries=_config_entries(hass),
         devices=_devices(hass),
         entities=entities,
         states=_states(hass, wanted),
+        areas=_areas(hass),
     )
 
 

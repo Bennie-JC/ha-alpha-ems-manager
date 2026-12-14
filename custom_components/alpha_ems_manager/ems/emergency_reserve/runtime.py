@@ -15,11 +15,9 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from ...const import (
-    CONF_EMERGENCY_BACKUP_MAX_KW,
     CONF_EMERGENCY_CALENDAR_ENTITY,
     CONF_EMERGENCY_CRITICAL_LOAD_KW,
     CONF_EMERGENCY_DSO,
-    CONF_EMERGENCY_HAS_BACKUP,
     CONF_EMERGENCY_KNMI_API_KEY,
     CONF_EMERGENCY_LATITUDE,
     CONF_EMERGENCY_LONGITUDE,
@@ -32,9 +30,7 @@ from ...const import (
     CONF_EMERGENCY_TARGET_STORM,
     CONF_EMERGENCY_TARGET_WINTER,
     CONTROL_CUTOFF_MIN_PERCENT,
-    DEFAULT_EMERGENCY_BACKUP_MAX_KW,
     DEFAULT_EMERGENCY_CRITICAL_LOAD_KW,
-    DEFAULT_EMERGENCY_HAS_BACKUP,
     DEFAULT_EMERGENCY_RESERVE_ENABLED,
     DEFAULT_EMERGENCY_TARGET_ANNOUNCED,
     DEFAULT_EMERGENCY_TARGET_ELEVATED,
@@ -45,6 +41,7 @@ from ...const import (
 )
 from ..optimizer.model import Problem, build_and_solve, recovery_shortfall_kwh
 from ..planner.loop import PlannerInputs, PlannerOutcome
+from ..reserve_model import EmergencyState, build_reserve_snapshot
 from .cost import reserve_cost
 from .duration import backup_hours, expected_backup_load_kw
 from .risk import assess_risk
@@ -81,19 +78,55 @@ def emergency_enabled(options: Mapping[str, Any] | None) -> bool:
     )
 
 
-def physical_floor_percent(
-    configured_min_soc_percent: float, options: Mapping[str, Any] | None
-) -> float:
+#: Floor sources: the inverter's own register, or the safe default.
+FLOOR_SOURCE_INVERTER_REGISTER = "inverter_register"
+FLOOR_SOURCE_DEFAULT = "default"
+
+
+@dataclasses.dataclass(frozen=True)
+class PhysicalFloor:
+    """The physical floor with where it came from."""
+
+    percent: float
+    #: ``inverter_register`` or ``default``.
+    source: str
+    #: False when the device limit could not be read (source ``default``).
+    confirmed: bool
+
+
+def physical_floor(
+    configured_min_soc_percent: float,
+    options: Mapping[str, Any] | None,
+    device_limit_percent: float | None = None,
+) -> PhysicalFloor:
     """The physical SoC floor in percent that the LP and the inverter use.
 
-    Feature off: the configured minimum, exactly as before. Feature on: the
-    configured minimum stays the protection floor (never below the device
-    cutoff); the reserve is an economic floor on top of it. The discharge
-    cutoff written to the inverter always comes from here.
+    The configured minimum is the economic layer's desired minimum, not a
+    physical value. The physical floor is the inverter's own discharge cutoff
+    (never below the absolute minimum ``CONTROL_CUTOFF_MIN_PERCENT``); the
+    configured minimum still applies when it is higher. A missing or unreadable
+    device limit (``None``) gives source ``default``, unconfirmed, and the
+    behaviour from before: the configured minimum, kept at or above the
+    absolute minimum while the emergency reserve is on.
     """
-    if emergency_enabled(options):
-        return max(configured_min_soc_percent, float(CONTROL_CUTOFF_MIN_PERCENT))
-    return configured_min_soc_percent
+    configured = configured_min_soc_percent
+    if device_limit_percent is None:
+        if emergency_enabled(options):
+            configured = max(configured, float(CONTROL_CUTOFF_MIN_PERCENT))
+        return PhysicalFloor(configured, FLOOR_SOURCE_DEFAULT, False)
+    device = max(float(device_limit_percent), float(CONTROL_CUTOFF_MIN_PERCENT))
+    return PhysicalFloor(max(configured, device), FLOOR_SOURCE_INVERTER_REGISTER, True)
+
+
+def physical_floor_percent(
+    configured_min_soc_percent: float,
+    options: Mapping[str, Any] | None,
+    device_limit_percent: float | None = None,
+) -> float:
+    """The physical SoC floor in percent (see :func:`physical_floor`)."""
+    return physical_floor(
+        configured_min_soc_percent, options, device_limit_percent
+    ).percent
 
 
 def effective_discharge_floor_percent(
@@ -388,12 +421,6 @@ class EmergencyReserveRuntime:
             _LOGGER.warning("Emergency reserve skipped for this cycle", exc_info=True)
             self._floors = ()
             self.reserve_source = None
-            has_backup = (
-                options.get(CONF_EMERGENCY_HAS_BACKUP, DEFAULT_EMERGENCY_HAS_BACKUP)
-                is True
-            )
-            if not has_backup:
-                return inputs
             try:
                 return self._degraded(options, now, inputs)
             except Exception:
@@ -487,12 +514,10 @@ class EmergencyReserveRuntime:
     ) -> PlannerInputs:
         problem = inputs.problem
         battery = problem.battery
-        has_backup = (
-            options.get(CONF_EMERGENCY_HAS_BACKUP, DEFAULT_EMERGENCY_HAS_BACKUP) is True
-        )
-        backup_max = _number(
-            options.get(CONF_EMERGENCY_BACKUP_MAX_KW), DEFAULT_EMERGENCY_BACKUP_MAX_KW
-        )
+        # The backup and UPS options are retired: the automatic path always
+        # sizes with a backup output and no power cap.
+        has_backup = True
+        backup_max = None
         critical = _number(
             options.get(CONF_EMERGENCY_CRITICAL_LOAD_KW),
             DEFAULT_EMERGENCY_CRITICAL_LOAD_KW,
@@ -541,6 +566,17 @@ class EmergencyReserveRuntime:
             has_backup=has_backup,
             backup_max_kw=backup_max,
         )
+        snapshot = build_reserve_snapshot(
+            physical_floor_percent=battery.min_soc_frac * 100.0,
+            emergency_state=(
+                EmergencyState.ON_RAISED if raised else EmergencyState.ON_NOT_RAISED
+            ),
+            soc_percent=soc_frac * 100.0,
+            capacity_kwh=battery.capacity_kwh,
+            discharge_efficiency=eta,
+            critical_load_kw=critical,
+            backup_max_kw=backup_max,
+        )
         change_at, change_frac = _next_change(starts, floors)
         window_end = assessment.window_end
         if change_at is None and window_end is not None and window_end > now:
@@ -558,6 +594,8 @@ class EmergencyReserveRuntime:
             next_change_frac=change_frac,
             cost_eur=None if previous is None else previous.cost_eur,
             sources=reports,
+            outage_available_kwh=snapshot.outage.available_kwh,
+            outage_hours=snapshot.outage.hours,
         )
         if not raised:
             return inputs
@@ -609,6 +647,8 @@ def emergency_reserve_diagnostics(
     reserve_source: str | None = None,
     protection_floor_percent: float | None = None,
     write_floor_percent: float | None = None,
+    floor_source: str | None = None,
+    floor_confirmed: bool | None = None,
 ) -> dict[str, Any]:
     """The diagnostics section: no postcode, key, coordinates or entity ids."""
     if decision is None:
@@ -652,4 +692,6 @@ def emergency_reserve_diagnostics(
         "reserve_source": reserve_source,
         "protection_floor_percent": protection_floor_percent,
         "write_floor_percent": write_floor_percent,
+        "floor_source": floor_source,
+        "floor_confirmed": floor_confirmed,
     }

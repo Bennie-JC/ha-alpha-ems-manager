@@ -77,6 +77,7 @@ from .const import (
     MARKER_UNAVAILABLE,
     MAX_CONTROL_EVENTS_REPORTED,
 )
+from .discharge_cutoff_read import read_discharge_cutoff_percent  # noqa: F401
 from .ems.execution.schedule_window import schedule_window_active
 from .execution import instant_of
 from .normalization import parse_numeric
