@@ -483,7 +483,7 @@ from .ems.outage.publisher import OutagePublisher, outage_detection_configured
 from .ems.outage.state import OutageState
 from .ems.prices.blocks import price_day_to_blocks
 from .ems.prices.quarters import market_day_quarters
-from .ems.tariffs import options_from_config, priced_intervals
+from .ems.tariffs import priced_intervals
 from .ems.tariffs.all_in import AllInPriceService
 from .ems.tariffs.from_options import tariff_rules_missing
 from .ems_bridge import entry_options, resolve_coordinator_efficiency
@@ -550,6 +550,7 @@ from .ems_runtime.learned import (
 )
 from .ems_runtime.load_models import teach_load_models
 from .ems_runtime.price_notice import PriceNotice, sync_price_issue
+from .ems_runtime.price_options import resolve_price_options
 from .ems_runtime.prices import update_price_history
 from .ems_runtime.registry_notice import effective_rules
 from .ems_runtime.roles import (
@@ -5137,7 +5138,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         Reads the own price store and prices it with ``AllInPriceService`` and
         the runner's ``_tariff_options`` (supplier profile included), the pair the
-        LP uses. Empty, so the sensors are unknown, only when there is no store,
+        LP uses. A quarter whose local date has no resolved supplier profile
+        keeps its market price but no all-in price. Empty, so the sensors are
+        unknown, only when there is no store,
         no tariff options, pricing raised (the reason is kept in
         ``priced_quarters_error`` and logged once), or the store is empty; a
         market price is never shown as an all-in price. The sensors additionally
@@ -5151,9 +5154,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if store is None:
             return []
         stored_days = tuple((day, store.get_day(day)) for day in store.days())
+        tz = dt_util.get_default_time_zone()
         options = _runner_tariff_options(
             self.config,
-            dt_util.get_default_time_zone(),
+            tz,
             [
                 start
                 for _, stored in stored_days
@@ -5183,8 +5187,43 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             rows = []
         else:
             self.priced_quarters_error = None
+        if options.unresolved_profile_dates:
+            # A quarter whose date has no supplier profile is never shown with a
+            # plain-option price: its all-in prices stay unknown (#1402).
+            unresolved = frozenset(options.unresolved_profile_dates)
+            rows = [
+                (start, market, None, None)
+                if start.astimezone(tz).date() in unresolved
+                else (start, market, imp, exp)
+                for start, market, imp, exp in rows
+            ]
         self._priced_quarters_cache = (key, rows)
         return rows
+
+    @callback
+    def price_rows_unconfirmed(self) -> bool:
+        """Return True when :meth:`display_price_rows` shows market prices (#1618)."""
+        return (
+            price_unavailable_reason(self) == REASON_SUPPLIER_UNCONFIRMED
+            and not self.priced_quarters()
+            and bool(self.market_quarters())
+        )
+
+    @callback
+    def display_price_rows(
+        self,
+    ) -> list[tuple[datetime, float | None, float | None, float | None]]:
+        """Return the rows the price sensors show (#1618).
+
+        :meth:`priced_quarters` unchanged, except while the supplier is
+        unconfirmed and it is empty: then the stored market prices as
+        ``(start, market, market, market)``, flagged by
+        :meth:`price_rows_unconfirmed`. Never planning input.
+        """
+        rows = self.priced_quarters()
+        if rows or not self.price_rows_unconfirmed():
+            return rows
+        return [(start, m, m, m) for start, m in self.market_quarters()]
 
     @callback
     def market_quarters(self) -> list[tuple[datetime, float]]:
@@ -5218,8 +5257,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         Same as :meth:`lp_plan_view`, and in addition the latest successfully
         solved plan while the tariff block keeps the LP from steering. The plan
-        is then not executed, so action, series and price sensors keep using
-        :meth:`lp_plan_view`. Any other fallback, or a latest solve that failed,
+        is then not executed. The planned-power, next-action and series sensors
+        describe this display-only plan (flagged ``plan_executed: false``);
+        control and the price sensors still use :meth:`lp_plan_view` and
+        ``priced_quarters``. Any other fallback, or a latest solve that failed,
         gives ``None``.
         """
         view = self.lp_plan_view()
@@ -13743,7 +13784,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             priced_buy, priced_sell = priced_intervals(
                 [i.market_price_eur_kwh for i in placed],
                 [i.start_utc for i in placed],
-                options_from_config(self.config),
+                resolve_price_options(
+                    self.config,
+                    [i.start_utc for i in placed],
+                    dt_util.get_default_time_zone(),
+                ),
                 dt_util.get_default_time_zone(),
                 [i.import_price_eur_kwh for i in placed],
                 [i.export_price_eur_kwh for i in placed],

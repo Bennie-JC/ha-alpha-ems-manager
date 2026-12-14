@@ -41,6 +41,7 @@ from tests.test_ems_shadow_runner import NOW, _coordinator
 PRIMARY = "weather.test_primary"
 SECONDARY = "weather.test_secondary"
 OUTDOOR = "sensor.test_outdoor"
+INDOOR = "sensor.test_indoor"
 HOURLY, DAILY = 3, 1  # supported_features: forecast_hourly | forecast_daily
 STEPS = ("primary", "second", "stored", "seasonal", "current")
 STEP_NUMBER = {name: i for i, name in enumerate(STEPS, start=1)}
@@ -51,6 +52,7 @@ OPTIONS = {
     "weather_fallback_entity": SECONDARY,
     "airco_planning_enabled": True,
     "airco_outdoor_temperature_entity": OUTDOOR,
+    "airco_indoor_temperature_entity": INDOOR,
 }
 
 
@@ -91,6 +93,7 @@ class Script:
             supports_response=SupportsResponse.ONLY,
         )
         hass.states.async_set(OUTDOOR, "6.0")
+        hass.states.async_set(INDOOR, "21.0")
 
     async def _handle(self, call: ServiceCall) -> dict:
         entity = call.data["entity_id"]

@@ -73,6 +73,7 @@ from .ems.tariffs.rule_status import OVERRIDE
 from .ems.tariffs.rules import CONFIRMED
 from .ems_bridge import entry_options, resolve_coordinator_efficiency
 from .ems_price_service import RefreshStatus
+from .ems_runner import airco_planning_state, boiler_planning_state
 from .ems_runtime.health_collect import summarize
 from .ems_runtime.registry_notice import (
     async_load_registry,
@@ -668,9 +669,23 @@ def _insight_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         trading_gain=get("trading_gain"),
     )
     block["weekly_ledger"] = _weekly_ledger(coordinator)
+    block["year_totals"] = _year_totals(coordinator)
     block |= last_campaign_trade_fields(coordinator)
     block["reconciliation"] = reconciliation_as_dict(get("reconciliation"))
     return block
+
+
+def _year_totals(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
+    """Return the last year-to-date grid totals with source and flag, or ``None``."""
+    totals = getattr(getattr(coordinator, "ems_shadow", None), "year_totals", None)
+    if totals is None:
+        return None
+    return {
+        "source": totals.source,
+        "partial_year": totals.partial_year,
+        "import_kwh": totals.import_kwh,
+        "export_kwh": totals.export_kwh,
+    }
 
 
 def _weekly_ledger(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
@@ -1001,6 +1016,13 @@ def _device_demand_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         "devices": devices,
         "resolved": resolved,
         "share_sum": round(min(1.0, sum(shares)), 4),
+        # Why a device is or is not planned: ``no_temperature_signal`` means
+        # planning is on but no real tank reading exists; airco states are
+        # off, no_outdoor_signal, no_indoor_signal and active.
+        "planning_state": {
+            "boiler": boiler_planning_state(coordinator, entry_options(coordinator)),
+            "airco": airco_planning_state(coordinator, entry_options(coordinator)),
+        },
     }
 
 
@@ -1823,8 +1845,20 @@ async def async_get_config_entry_diagnostics(
         },
     }
     # No postcode, key, coordinates or entity ids: levels, numbers, source health.
+    battery_plan = (coordinator.data or {}).get("battery_plan")
+    plan_reserve = getattr(battery_plan, "reserve", None)
     report["emergency_reserve"] = emergency_reserve_diagnostics(
-        getattr(coordinator, "emergency_reserve", None), dt_util.utcnow()
+        getattr(coordinator, "emergency_reserve", None),
+        dt_util.utcnow(),
+        reserve_source=getattr(
+            getattr(getattr(coordinator, "ems_shadow", None), "_emergency", None),
+            "reserve_source",
+            None,
+        ),
+        protection_floor_percent=getattr(
+            plan_reserve, "configured_min_soc_percent", None
+        ),
+        write_floor_percent=getattr(plan_reserve, "write_floor_percent", None),
     )
     # Outage shadow validation evidence: counts, durations, modes, safety hits.
     outage_shadow = getattr(coordinator, "outage_shadow", None)

@@ -271,7 +271,8 @@ CONFIG_ENTRY_VERSION: Final = 2
 #: the new non-zero default applies; any other stored value is kept.
 #: Minor 7 moves the retired ``ev_label`` and ``boiler_control_confirmed``
 #: options into ``options["_retired_options"]``.
-CONFIG_ENTRY_MINOR_VERSION: Final = 7
+#: Minor 8 fills source sensors that were never stored from discovery.
+CONFIG_ENTRY_MINOR_VERSION: Final = 8
 
 #: A key that only ever existed in the v1 configuration model, used to identify
 #: a legacy entry precisely rather than by absence of the new keys.
@@ -1182,8 +1183,6 @@ DEFAULT_AIRCO_HEAT_BELOW_C: Final = 14.0
 DEFAULT_AIRCO_COOL_ABOVE_C: Final = 18.0
 MIN_AIRCO_POWER_MAX_KW: Final = 0.5
 MAX_AIRCO_POWER_MAX_KW: Final = 10.0
-#: Indoor start temperature when no indoor entity is readable (band midpoint).
-AIRCO_DEFAULT_START_TEMP_C: Final = 22.0
 #: Rough synthetic thermal constants of the airco model (T[t+1] = A*T[t] +
 #: B*q - B*q_cool + C*T_out). An estimate, not calibrated: real values need
 #: calibration outside git.
@@ -1223,7 +1222,6 @@ BOILER_LOSS_PER_STEP: Final = 0.002
 BOILER_AMBIENT_C: Final = 15.0
 #: Thermal energy drawn per day, spread evenly over the 96 quarters of a day.
 BOILER_DAILY_DRAW_KWH_TH: Final = 4.0
-BOILER_DEFAULT_START_TEMP_C: Final = 55.0
 #: Accepted range of a boiler temperature entity reading.
 BOILER_TEMP_RANGE_C: Final = (0.0, 100.0)
 STEERING_OPTIONS: Final = (
@@ -2899,6 +2897,7 @@ SENSOR_NG_NET_RETURN_MONTH: Final = "ng_net_return_month"
 SENSOR_NG_START_ADVICE_TIME: Final = "ng_start_advice_time"
 SENSOR_NG_THROUGHPUT_TODAY: Final = "ng_throughput_today"
 SENSOR_NG_EQUIVALENT_CYCLES_TODAY: Final = "ng_equivalent_cycles_today"
+SENSOR_NG_TARIFFS_UPDATED: Final = "ng_tariffs_updated"
 
 #: The four values of the insight ``Action``. Its own tuple on purpose:
 #: ``ECONOMIC_ACTION_OPTIONS`` has a larger vocabulary and stays untouched.
@@ -2918,6 +2917,7 @@ NG_FALLBACK_REASON_OPTIONS: Final = (
     "steering_own",
     "no_solver",
     "runner_error",
+    "blocked_unconfirmed_tariffs",
     "unknown_fallback",
 )
 

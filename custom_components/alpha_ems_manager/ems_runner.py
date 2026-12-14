@@ -11,7 +11,7 @@ import hashlib
 import logging
 import math
 from collections import deque
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
@@ -22,13 +22,11 @@ from homeassistant.util import dt as dt_util
 from .airco_write import AircoWriteState, async_write_airco_setpoint
 from .boiler_write import BoilerWriteState, async_write_boiler_setpoint
 from .const import (
-    AIRCO_DEFAULT_START_TEMP_C,
     AIRCO_LEARNED_A_MAX,
     AIRCO_LEARNED_A_MIN,
     AIRCO_OUTDOOR_RANGE_C,
     BOILER_AMBIENT_C,
     BOILER_DAILY_DRAW_KWH_TH,
-    BOILER_DEFAULT_START_TEMP_C,
     BOILER_LEGIONELLA_MIN_C,
     BOILER_LOSS_PER_STEP,
     BOILER_TEMP_RANGE_C,
@@ -73,6 +71,7 @@ from .const import (
     PurchaseClass,
 )
 from .easee_write import EvWriteState, async_write_ev_limit
+from .ems.emergency_reserve.recovery_status import recovery_status
 from .ems.emergency_reserve.runtime import (
     EmergencyReserveRuntime,
     physical_floor_percent,
@@ -165,12 +164,25 @@ from .ems.planner.fallback import (
 from .ems.planner.loop import PlannerLoop, PlannerOutcome
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
 from .ems.tariffs.all_in import AllInPriceService
-from .ems.tariffs.assessment import TariffAssessment, assess_tariffs
+from .ems.tariffs.assessment import (
+    TariffAssessment,
+    assess_tariffs,
+    assess_tariffs_by_step,
+)
 from .ems.tariffs.from_options import (
     TariffOptions,
     config_rule_statuses,
-    options_from_config,
+    options_from_config,  # noqa: F401  (re-exported for callers and tests)
     priced_intervals,
+    priced_intervals_checked,
+)
+from .ems.tariffs.model import TariffRules
+from .ems.tariffs.rules import DUTCH_RULES, netting_active_at
+from .ems.tariffs.year_totals import (
+    StatPoint,
+    YearTotals,
+    resolve_year_totals,
+    year_start_utc,
 )
 from .ems_bridge import (
     MAX_STEPS,
@@ -194,16 +206,20 @@ from .ems_history import (
     remember_issued,
     role_quarter_means,
 )
+from .ems_ledger_store import NettingYtd
 from .ems_plan_view import LpPlanView, build_plan_view
 from .ev_adapter import EvAdapterState, async_write_ev, ev_capabilities
 from .storage import interval_start_utc
 from .storage_reader import learned_days
 from .weather_select import learned_sigma_table, select_inputs
+from .year_stats import async_read_year_points
 
 _LOGGER = logging.getLogger(__name__)
 
 _airco_unreadable_logged = False
+_airco_no_indoor_logged = False
 _boiler_invalid_logged = False
+_boiler_no_signal_logged = False
 
 #: Local date of the last tariff-fields warning (one per day).
 _tariff_fields_warned_on: date | None = None
@@ -265,18 +281,19 @@ def _boiler_number(value: Any, lo: float, hi: float) -> float | None:
     return number if math.isfinite(number) and lo <= number <= hi else None
 
 
-def boiler_from_options(
-    coordinator: Any, options: Mapping[str, Any], horizon_steps: int = MAX_STEPS
-) -> BoilerInputs | None:
-    """Boiler buffer inputs; ``None`` when off or any option value is invalid.
+BOILER_STATE_OFF = "off"
+BOILER_STATE_INVALID_OPTIONS = "invalid_options"
+BOILER_STATE_NO_SIGNAL = "no_temperature_signal"
+BOILER_STATE_ACTIVE = "active"
 
-    Never raises. An invalid value logs one INFO line per process (no entity
-    id). The temperature entity is optional: unreadable means the default
-    start temperature.
-    """
-    global _boiler_invalid_logged
+
+def _boiler_build(
+    coordinator: Any, options: Mapping[str, Any], horizon_steps: int
+) -> tuple[str, BoilerInputs | None]:
+    """Planning state and, only when ``active``, the buffer inputs. Never raises."""
+    global _boiler_invalid_logged, _boiler_no_signal_logged
     if options.get(CONF_BOILER_PLANNING_ENABLED, False) is not True:
-        return None
+        return BOILER_STATE_OFF, None
     power = _boiler_number(
         options.get(CONF_BOILER_POWER_MAX_KW, DEFAULT_BOILER_POWER_MAX_KW),
         MIN_BOILER_POWER_MAX_KW,
@@ -308,24 +325,48 @@ def boiler_from_options(
         if not _boiler_invalid_logged:
             _boiler_invalid_logged = True
             _LOGGER.info("Boiler planning is on but its options are invalid")
-        return None
+        return BOILER_STATE_INVALID_OPTIONS, None
     start = _temperature(
         coordinator,
         options.get(CONF_BOILER_TEMPERATURE_ENTITY),
         bounds=BOILER_TEMP_RANGE_C,
     )
-    return BoilerInputs(
+    if start is None:
+        if not _boiler_no_signal_logged:
+            _boiler_no_signal_logged = True
+            _LOGGER.info("Boiler planning is on but no temperature reading exists")
+        return BOILER_STATE_NO_SIGNAL, None
+    return BOILER_STATE_ACTIVE, BoilerInputs(
         power_max_kw=power,
         volume_l=volume,
         t_min_c=t_min,
         t_max_c=t_max,
-        start_temp_c=BOILER_DEFAULT_START_TEMP_C if start is None else start,
+        start_temp_c=start,
         loss_per_step=BOILER_LOSS_PER_STEP,
         t_amb_c=(BOILER_AMBIENT_C,) * horizon_steps,
         draw_kwh_th=(BOILER_DAILY_DRAW_KWH_TH / 96,) * horizon_steps,
         legionella_min_c=BOILER_LEGIONELLA_MIN_C,
         legionella_by_step=None,
     )
+
+
+def boiler_planning_state(coordinator: Any, options: Mapping[str, Any]) -> str:
+    """Why boiler planning is on or off (off, invalid_options, ...)."""
+    return _boiler_build(coordinator, options, 1)[0]
+
+
+def boiler_from_options(
+    coordinator: Any, options: Mapping[str, Any], horizon_steps: int = MAX_STEPS
+) -> BoilerInputs | None:
+    """Boiler buffer inputs; ``None`` unless planning is on, the options are valid
+    and a real temperature reading exists.
+
+    Never raises. An invalid value or a missing reading logs one INFO line per
+    process (no entity id). The temperature entity is required for planning:
+    there is no default start temperature, so an unreadable sensor means no LP
+    boiler load and no write intent.
+    """
+    return _boiler_build(coordinator, options, horizon_steps)[1]
 
 
 def observed_outdoor_c(coordinator: Any, options: Mapping[str, Any]) -> float | None:
@@ -386,6 +427,20 @@ def learned_airco_params(
     return abc, modes[0], modes[1]
 
 
+def airco_planning_state(coordinator: Any, options: Mapping[str, Any]) -> str:
+    """Why airco planning is on or off (off, no_outdoor_signal, ...)."""
+    if options.get(CONF_AIRCO_PLANNING_ENABLED, False) is not True:
+        return "off"
+    if (
+        _temperature(coordinator, options.get(CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY))
+        is None
+    ):
+        return "no_outdoor_signal"
+    if observed_indoor_c(coordinator, options) is None:
+        return "no_indoor_signal"
+    return "active"
+
+
 def airco_from_options(
     coordinator: Any,
     options: Mapping[str, Any],
@@ -394,7 +449,11 @@ def airco_from_options(
     now: datetime | None = None,
     weather: Any = None,
 ) -> AircoInputs | None:
-    """Local airco inputs; ``None`` when off or the outdoor reading is unusable.
+    """Local airco inputs; ``None`` when off or a real reading is missing.
+
+    Both the outdoor and the indoor temperature must be readable: there is no
+    default indoor start temperature, so an unreadable indoor sensor means no
+    LP airco load and no write intent.
 
     The outdoor series is the one current reading repeated for every horizon
     step, unless ``weather`` (the runtime weather state) and ``now`` are given
@@ -402,7 +461,7 @@ def airco_from_options(
     repeated reading and ``weather.status`` is updated. No network. An unreadable
     outdoor entity logs one INFO line per process, without the entity id.
     """
-    global _airco_unreadable_logged
+    global _airco_unreadable_logged, _airco_no_indoor_logged
     if options.get(CONF_AIRCO_PLANNING_ENABLED, False) is not True:
         return None
     outdoor = _temperature(
@@ -418,6 +477,13 @@ def airco_from_options(
     indoor = _temperature(
         coordinator, options.get(CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY)
     )
+    if indoor is None:
+        if not _airco_no_indoor_logged:
+            _airco_no_indoor_logged = True
+            _LOGGER.info(
+                "Airco planning is on but the indoor temperature is unreadable"
+            )
+        return None
     thermal = getattr(getattr(coordinator, "ems_learned", None), "thermal", None)
     abc, cop_heating, cop_cooling = learned_airco_params(thermal)
     t_out_c = (outdoor,) * horizon_steps
@@ -438,7 +504,7 @@ def airco_from_options(
             _LOGGER.debug("Weather selection failed", exc_info=True)
     return AircoInputs(
         t_out_c=t_out_c,
-        start_temp_c=AIRCO_DEFAULT_START_TEMP_C if indoor is None else indoor,
+        start_temp_c=indoor,
         power_max_kw=float(
             options.get(CONF_AIRCO_POWER_MAX_KW, DEFAULT_AIRCO_POWER_MAX_KW)
         ),
@@ -455,6 +521,12 @@ def airco_from_options(
 
 
 _STEP = timedelta(minutes=15)
+
+# Neutral placeholder (import = export = market). Never a supplier assumption:
+# used only for the display-only plan while tariffs are unconfirmed.
+_UNCONFIRMED_PLACEHOLDER_RULES = TariffRules(
+    energy_tax=0.0, purchase_margin=0.0, export_adjustment=0.0, vat=0.0
+)
 LOAD_SOURCE_LEARNED = "learned"
 LOAD_SOURCE_LEGACY = "legacy"
 LOAD_SOURCE_WEATHER = "weather"
@@ -652,64 +724,11 @@ def _tariff_options(
     tz: tzinfo | None = None,
     starts: Iterable[datetime] | None = None,
 ) -> TariffOptions | None:
-    """The tariff options of the config (automatic rules when no date is set).
+    """Thin wrapper of :func:`resolve_price_options` (argument order kept)."""
+    # Lazy: the ems_runtime package imports this module at load time.
+    from .ems_runtime.price_options import resolve_price_options
 
-    With no ``supplier_id`` this is the plain option path. With a supplier the
-    profile is resolved per quarter of the window (``starts``, UTC quarter
-    starts; ``tz`` the local zone): ``profile_terms`` holds one row per distinct
-    resolved profile (its margin, feed-in compensation and fees replace the
-    default terms for the quarters it covers) and ``unresolved_profile_dates``
-    lists the local dates with no profile or with a profile that lacks a
-    mandatory component (``missing_component:<kind>``). Those dates are priced
-    on the plain
-    path, never with another period's profile. Without ``starts`` the window is
-    the current instant. The energy tax stays the user's own option and is
-    applied once by the shared price builder.
-    """
-    base = options_from_config(cfg)
-    if base is None or not getattr(cfg, "supplier_id", ""):
-        return base
-    from .ems_runtime.registry_notice import profile_terms_excl_vat, resolve_timeline
-
-    if tz is None:
-        tz = dt_util.DEFAULT_TIME_ZONE
-    window = list(starts) if starts is not None else []
-    if not window:
-        now = dt_util.now()
-        window = [now if now.tzinfo is not None else now.replace(tzinfo=tz)]
-    timeline = resolve_timeline(cfg, tz)
-    rows: dict[date, tuple[date, float, float, float, float, float]] = {}
-    incomplete: set[date] = set()
-    unresolved: set[date] = set()
-    for start, resolution in zip(window, timeline.resolutions(window), strict=True):
-        profile = resolution.profile
-        if profile is None or profile.valid_from in incomplete:
-            unresolved.add(timeline.local_date(start))
-        elif profile.valid_from not in rows:
-            terms = profile_terms_excl_vat(profile)
-            if (
-                terms.missing
-                or terms.purchase_margin is None
-                or terms.feed_in_compensation is None
-            ):
-                # A mandatory component is missing: no terms for these
-                # quarters (never margin 0), and the date blocks trading.
-                incomplete.add(profile.valid_from)
-                unresolved.add(timeline.local_date(start))
-                continue
-            rows[profile.valid_from] = (
-                profile.valid_from,
-                terms.purchase_margin,
-                terms.feed_in_compensation,
-                terms.feed_in_fee_per_kwh,
-                terms.feed_in_fee_fixed_month_eur,
-                terms.feed_in_floor_fraction,
-            )
-    return replace(
-        base,
-        profile_terms=tuple(rows[k] for k in sorted(rows)),
-        unresolved_profile_dates=tuple(sorted(unresolved)),
-    )
+    return resolve_price_options(cfg, starts, tz)
 
 
 def _extend_prices(
@@ -792,6 +811,64 @@ def _tariff_prices(
     return priced_intervals(
         market, starts, opts, view.tz, imports, exports, effective_rules()
     )
+
+
+def _netting_context(
+    cfg: Any,
+    view: RefreshView,
+    first: datetime,
+    by_start: dict[datetime, Any],
+    steps: int,
+) -> tuple[tuple[bool, ...], tuple[float | None, ...]]:
+    """Per supplier quarter: is it priced under net metering, and its feed-in price.
+
+    The feed-in price is the export price the same quarter would have outside
+    net metering (the options with the rules switch moved before every quarter).
+    It is ``None`` for a quarter that is not netted or whose price is unknown;
+    nothing netted at all gives two empty tuples.
+    """
+    starts = [first + _STEP * i for i in range(steps)]
+    opts = _tariff_options(cfg, view.tz, starts)
+    if opts is None or opts.rules_from is None:
+        return (), ()
+    switch = opts.rules_from
+    flags = tuple(
+        (local := at.astimezone(view.tz).date()) < switch
+        and netting_active_at(local, DUTCH_RULES)
+        for at in starts
+    )
+    if not any(flags):
+        return (), ()
+    market = [by_start[at].market_price_eur_kwh for at in starts]
+    outside = priced_intervals_checked(
+        market,
+        starts,
+        replace(opts, rules_from=date.min),
+        view.tz,
+        [None] * steps,
+        [None] * steps,
+    )
+    feed_in = tuple(
+        price if flag and not bad else None
+        for price, flag, bad in zip(
+            outside.exports, flags, outside.unconfirmed, strict=True
+        )
+    )
+    return flags, feed_in
+
+
+def _slot_netting(snapshot: Any, slot_start: datetime) -> tuple[bool, float | None]:
+    """Net-metering flag and feed-in price of one quarter of the snapshot."""
+    start = getattr(snapshot, "prices_start", None)
+    flags = getattr(snapshot, "netting_quarters", ())
+    if start is None or not flags:
+        return False, None
+    index = round((slot_start - start) / _STEP)
+    if not 0 <= index < len(flags) or not flags[index]:
+        return False, None
+    feed_in = getattr(snapshot, "feed_in_prices", ())
+    price = feed_in[index] if index < len(feed_in) else None
+    return True, price if _finite(price) else None
 
 
 def _quarter_floor(now: datetime) -> datetime:
@@ -1188,10 +1265,13 @@ def snapshot_from_refresh(
     now: datetime,
     view: RefreshView,
     sources: dict[str, str] | None = None,
+    year_points: tuple[Sequence[StatPoint], Sequence[StatPoint]] = ((), ()),
 ) -> BridgeSnapshot:
     """Map the refresh's own results to a snapshot; reads only.
 
     ``sources``, when given, receives the chosen ``"load"`` and ``"pv"`` sources.
+    ``year_points`` are the import and export meter statistics read by the
+    caller; empty points resolve the year totals from the ledger counters.
     """
     cfg = coordinator.config
     _warn_tariff_fields(cfg, now, view.tz)
@@ -1261,7 +1341,23 @@ def snapshot_from_refresh(
         at += _STEP
     if imports:
         imports, exports = _tariff_prices(cfg, view, first, by_start, imports, exports)
+    market: list[float] = []
+    if not imports:
+        # No all-in price (supplier unconfirmed): plan on market prices with the
+        # neutral placeholder rules; the tariff block keeps the plan display-only.
+        at = first
+        while (interval := by_start.get(at)) is not None:
+            price = getattr(interval, "market_price_eur_kwh", None)
+            if price is None:
+                break
+            # Display-only plan: a negative quarter would reward grid import,
+            # so the placeholder price is floored at zero.
+            market.append(max(price, 0.0))
+            at += _STEP
     supplier_steps = len(imports)
+    netting_quarters, feed_in_prices = _netting_context(
+        cfg, view, first, by_start, supplier_steps
+    )
     add_imp, add_exp = _extend_prices(
         cfg, view, now, first, by_start, imports, exports, horizon_steps
     )
@@ -1274,6 +1370,9 @@ def snapshot_from_refresh(
     )
 
     plan_starts = [first + _STEP * i for i in range(len(imports))]
+    supplier_configured = bool(
+        getattr(cfg, "supplier_id", "") and getattr(cfg, "contract_id", "")
+    )
     assessment = assess_tariffs(
         _tariff_options(cfg, view.tz, plan_starts),
         resolve_supplier(cfg),
@@ -1283,17 +1382,29 @@ def snapshot_from_refresh(
         export_prices=exports,
         starts=plan_starts,
         tz=view.tz,
-        supplier_configured=bool(
-            getattr(cfg, "supplier_id", "") and getattr(cfg, "contract_id", "")
-        ),
-        resolutions=resolve_timeline(cfg, view.tz).resolutions(plan_starts),
+        supplier_configured=supplier_configured,
     )
+    by_step = assess_tariffs_by_step(
+        _tariff_options(cfg),
+        resolve_timeline(cfg, view.tz).resolutions(plan_starts),
+        plan_starts,
+        view.tz,
+        rule_set=effective_rules(),
+        import_prices=imports,
+        export_prices=exports,
+        supplier_configured=supplier_configured,
+    )
+    if assessment.confirmed and by_step.confirmed:
+        # Never plan on placeholder rules once the tariffs are confirmed.
+        market = []
     learned = getattr(coordinator, "learned_battery", None)
     learned_confidence = getattr(learned, "confidence", None)
     return BridgeSnapshot(
         now=now,
-        tariffs_confirmed=assessment.confirmed,
-        tariff_reasons=assessment.reasons,
+        tariffs_confirmed=assessment.confirmed and by_step.confirmed,
+        tariff_reasons=tuple(sorted({*assessment.reasons, *by_step.reasons})),
+        tariff_blocked_steps=by_step.blocked,
+        tariff_global_block=not assessment.confirmed,
         soc_kwh=soc,
         battery_capacity_kwh=cfg.battery_capacity_kwh,
         battery_min_soc_percent=physical_floor_percent(
@@ -1313,11 +1424,23 @@ def snapshot_from_refresh(
         battery_efficiency_override_percent=getattr(
             cfg, "battery_efficiency_override_percent", None
         ),
-        prices_start=first if imports else None,
+        prices_start=first if (imports or market) else None,
+        market_prices=tuple(market),
+        tariff=_UNCONFIRMED_PLACEHOLDER_RULES if market else None,
         load_forecast=load,
         pv_forecast=pv,
-        import_prices=tuple(imports),
-        export_prices=tuple(exports),
+        # None selects the bridge's market + tariff path (empty would be final).
+        import_prices=tuple(imports) if imports or not market else None,
+        export_prices=tuple(exports) if imports or not market else None,
+        netting_quarters=netting_quarters,
+        feed_in_prices=feed_in_prices,
+        year_totals=resolve_year_totals(
+            year_points[0],
+            year_points[1],
+            getattr(getattr(coordinator, "ledger", None), "netting_ytd", NettingYtd()),
+            now,
+            view.tz,
+        ),
         pv_curtail_supported=options.get(CONF_PV_CURTAIL_SUPPORTED, False) is True,
         steering=str(parse_steering(options.get(CONF_STEERING))),
         airco=airco_from_options(
@@ -1898,6 +2021,7 @@ _FALLBACK_REASON_MAP = {
     "no_solver": "no_solver",
     "selector_error": "selector_error",
     "runner_error": "runner_error",
+    "lp_simultaneous_battery": "solver_failed",
 }
 
 
@@ -2070,6 +2194,16 @@ def lp_suspended_now(coordinator: Any) -> bool:
         return False
 
 
+def _registry_entry_id(coordinator: Any) -> str | None:
+    """Entry id whose registry cache the prime may read; ``None`` without an entry.
+
+    A real coordinator always has its config entry. Without one (a bare test
+    double) the prime still loads the override or bundled registry, it only skips
+    the per-entry cache, exactly as before cached updates existed.
+    """
+    return getattr(getattr(coordinator, "entry", None), "entry_id", None)
+
+
 @dataclass
 class ShadowRunner:
     """Holds the planner loop, the last outcome and the solve timings."""
@@ -2111,11 +2245,17 @@ class ShadowRunner:
     #: ``{filled_quarters, total_quarters, source}`` of the last run, ``source``
     #: being ``supplier`` or ``local_forecast``; ``None`` before any run.
     price_fill: dict[str, Any] | None = None
+    #: Year-to-date grid totals of the last cycle (source and partial flag).
+    year_totals: YearTotals | None = None
     #: Input ages and modelled quarters of the last run, read by ``LiveSelector``.
     input_guard: InputGuard | None = None
     #: Tariff assessment of the last run (read from the snapshot, never
     #: recomputed); ``None`` until a run happened, which the selector refuses.
     tariff_assessment: TariffAssessment | None = None
+    #: Start SoC before the LP clamp of the last run (recovery bookkeeping only).
+    measured_soc_kwh: float | None = None
+    #: Reserve-recovery status of the last run (diagnostics only).
+    recovery_status: dict[str, Any] | None = None
     #: Where the shadow count of non-steerable quarters is read from (the live
     #: selector); ``None`` leaves it out of the diagnostics.
     non_steerable_source: Any = None
@@ -2177,18 +2317,37 @@ class ShadowRunner:
         self.sync_suspension(coordinator)
         suspended = self.suspended
         sources: dict[str, str] = {}
-        snapshot = snapshot_from_refresh(coordinator, now, view, sources)
+        cfg = coordinator.config
+        year_points = await async_read_year_points(
+            coordinator.hass,
+            getattr(cfg, "grid_import_energy_entity", None),
+            getattr(cfg, "grid_export_energy_entity", None),
+            year_start_utc(now, view.tz) - timedelta(hours=1),
+            now,
+        )
+        snapshot = snapshot_from_refresh(coordinator, now, view, sources, year_points)
+        self.year_totals = snapshot.year_totals
         from .ems_runtime.weather_notice import sync_weather_issue
 
         sync_weather_issue(coordinator)
         from .ems_runtime.registry_notice import (
             async_prime_registry,
+            sync_future_period_issue,
             sync_price_supplier_issue,
             sync_registry_issue,
         )
 
-        await async_prime_registry(coordinator.hass)
+        await async_prime_registry(coordinator.hass, _registry_entry_id(coordinator))
         sync_registry_issue(coordinator)
+        extended = (
+            entry_options(coordinator).get(CONF_HORIZON_EXTENDED_ENABLED, False) is True
+        )
+        sync_future_period_issue(
+            coordinator,
+            now,
+            view.tz,
+            MAX_STEPS_EXTENDED if extended else MAX_STEPS,
+        )
         sync_price_supplier_issue(coordinator)
         source = sources.get("load")
         if source != self.load_source:
@@ -2217,6 +2376,8 @@ class ShadowRunner:
             _LOGGER.debug("tariff notice failed", exc_info=True)
         result = build_problem_inputs(snapshot)
         self.last_reason = result.reason
+        self.measured_soc_kwh = None
+        self.recovery_status = None
         if result.reason != OK or result.inputs is None:
             self.ev_reason = None
             self.ev_source = None
@@ -2227,7 +2388,11 @@ class ShadowRunner:
         inputs = await self._emergency.async_prepare(
             coordinator, entry_options(coordinator), now, inputs
         )
+        self.recovery_status = recovery_status(inputs.problem)
         self._share_plan_limits(result.inputs.problem)
+        self.measured_soc_kwh = getattr(
+            result.inputs.problem, "recovery_soc0_kwh", None
+        )
         outcome = await coordinator.hass.async_add_executor_job(
             self.loop.step, now, inputs
         )
@@ -2261,7 +2426,7 @@ class ShadowRunner:
             self.timings.record(outcome.solve_ms, status)
         if outcome.status == STATUS_OK and outcome.plan is not None:
             try:
-                self._record_committed(inputs, outcome.plan, now, view)
+                self._record_committed(inputs, outcome.plan, now, view, snapshot)
             except Exception:
                 _LOGGER.debug("Committed-step samples failed", exc_info=True)
         if outcome.status == STATUS_OK and outcome.plan is not None:
@@ -2487,7 +2652,12 @@ class ShadowRunner:
             return None, None
 
     def _record_committed(
-        self, inputs: Any, lp_plan: Any, now: datetime, view: RefreshView
+        self,
+        inputs: Any,
+        lp_plan: Any,
+        now: datetime,
+        view: RefreshView,
+        snapshot: Any = None,
     ) -> None:
         """Keep the committed-step samples of this run; never writes.
 
@@ -2498,8 +2668,10 @@ class ShadowRunner:
         k = 1
         b = problem.battery
         band = b.bands[0]
+        slot_start = _quarter_floor(now) + k * timedelta(hours=problem.step_h)
+        netting, feed_in = _slot_netting(snapshot, slot_start)
         committed = CommittedInputs(
-            slot_start=_quarter_floor(now) + k * timedelta(hours=problem.step_h),
+            slot_start=slot_start,
             dt_h=problem.step_h,
             load_kwh=problem.load_kwh[k],
             pv_kwh=problem.pv_kwh[k],
@@ -2515,6 +2687,8 @@ class ShadowRunner:
             eta_discharge=band.eta_discharge,
             soc_start_kwh=problem.soc0_kwh if k == 0 else lp_plan.steps[k - 1].soc_kwh,
             soc_value_eur_per_kwh=lp_plan.steps[k].stored_energy_value_eur_kwh,
+            netting=netting,
+            feed_in_price_eur_kwh=feed_in,
         )
         new = committed_steps(
             committed,
@@ -2944,6 +3118,9 @@ class ShadowRunner:
             "last_input_reason": self.last_reason,
             "plan_execution": self.plan_execution.summary(),
             "non_steerable": self._non_steerable_block(),
+            "reserve_recovery": self.recovery_status,
+            "purchase_class_counts": self._purchase_class_counts(),
+            "reserve_source": self._emergency.reserve_source,
         }
 
     def _share_plan_limits(self, problem: Any) -> None:
@@ -2962,6 +3139,10 @@ class ShadowRunner:
                 target.plan_limits = capability.plan_limits()
         except Exception:  # pragma: no cover - measurement must not affect the run
             _LOGGER.debug("plan limits for the shadow count failed", exc_info=True)
+
+    def _purchase_class_counts(self) -> dict[str, int] | None:
+        counts = getattr(self.non_steerable_source, "purchase_class_counts", None)
+        return None if counts is None else dict(counts)
 
     def _non_steerable_block(self) -> dict[str, Any] | None:
         stats = getattr(self.non_steerable_source, "non_steerable", None)
@@ -3092,6 +3273,11 @@ def _rows_from(now: datetime, rows: Iterable[RowSpec]) -> tuple[RowSpec, ...]:
     return tuple(r for r in rows if r.end > now)
 
 
+def _empty_purchase_counts() -> dict[str, int]:
+    """Zeroed per-class counters (diagnostics only)."""
+    return {str(c): 0 for c in PurchaseClass}
+
+
 def lp_target(
     rows: Iterable[RowSpec],
     now: datetime,
@@ -3216,11 +3402,19 @@ class FallbackNotices:
     ``update`` returns the reasons to raise and the reasons to delete. A reason is
     raised once however many cycles it lasts and all are deleted after the LP has
     steered for ``NOTICE_CLEAR_CYCLES`` consecutive cycles.
+
+    When the own-mode reason changes while another reason is raised, the old
+    notice is replaced by the new one so one state shows one notice. The change
+    is held for one cycle: a different reason must be seen on two consecutive
+    cycles before it replaces the raised one, so two reasons that alternate
+    every cycle keep the first notice and never clear and re-raise.
     """
 
     def __init__(self) -> None:
         self.raised: set[str] = set()
         self._lp_cycles = 0
+        #: A reason seen for the first cycle that differs from the raised one.
+        self._pending: str | None = None
 
     def update(
         self,
@@ -3232,16 +3426,24 @@ class FallbackNotices:
         delete: tuple[str, ...] = ()
         if own_mode and reason:
             self._lp_cycles = 0
-            if reason not in self.raised:
-                self.raised.add(reason)
-                create = (reason,)
-        elif lp_steering:
-            self._lp_cycles += 1
-            if self._lp_cycles >= NOTICE_CLEAR_CYCLES and self.raised:
+            if reason in self.raised:
+                self._pending = None
+            elif not self.raised or self._pending == reason:
                 delete = tuple(sorted(self.raised))
-                self.raised.clear()
+                self.raised = {reason}
+                self._pending = None
+                create = (reason,)
+            else:
+                self._pending = reason
         else:
-            self._lp_cycles = 0
+            self._pending = None
+            if lp_steering:
+                self._lp_cycles += 1
+                if self._lp_cycles >= NOTICE_CLEAR_CYCLES and self.raised:
+                    delete = tuple(sorted(self.raised))
+                    self.raised.clear()
+            else:
+                self._lp_cycles = 0
         return create, delete
 
 
@@ -3256,7 +3458,10 @@ def _commanded_kw(plan: Any, anchor: datetime, now: datetime) -> float | None:
 
 
 def _first_charge_start_soc(
-    plan: Any, rows: Iterable[RowSpec], anchor: datetime
+    plan: Any,
+    rows: Iterable[RowSpec],
+    anchor: datetime,
+    measured_soc_kwh: float | None = None,
 ) -> float | None:
     """Start SoC (kWh) of the first executable charge row, ``None`` if unknown.
 
@@ -3264,6 +3469,9 @@ def _first_charge_start_soc(
     ``i`` is the previous step's value. For the very first step the start is
     the end SoC less the AC energy charged: an underestimate (conversion losses),
     which can only enlarge the shortfall and so never blocks a needed buy.
+    ``measured_soc_kwh`` is the SoC before the LP clamped it into its window; for
+    the very first step it replaces the derived start when it is lower, so a pack
+    below the minimum keeps its real shortfall.
     """
     try:
         first = next(
@@ -3275,7 +3483,10 @@ def _first_charge_start_soc(
         step = plan.steps[index]
         if index > 0:
             return float(plan.steps[index - 1].soc_kwh)
-        return float(step.soc_kwh - step.charge_ac_kwh + step.discharge_ac_kwh)
+        derived = float(step.soc_kwh - step.charge_ac_kwh + step.discharge_ac_kwh)
+        if measured_soc_kwh is not None and math.isfinite(measured_soc_kwh):
+            return min(derived, float(measured_soc_kwh))
+        return derived
     except Exception:
         return None
 
@@ -3309,6 +3520,8 @@ class LiveSelector:
         #: Grid-charge targets of the last ``select`` withheld as a tiny
         #: precautionary buy with the reserve already met.
         self.precautionary_blocked_count: int = 0
+        #: Grid-charge selections of the last ``select`` by purchase class.
+        self.purchase_class_counts: dict[str, int] = _empty_purchase_counts()
         #: Battery power (kW, charge positive) of the LP step of the last
         #: ``select``; ``None`` unless the LP was chosen. Diagnostics only.
         self.commanded_battery_kw: float | None = None
@@ -3422,6 +3635,7 @@ class LiveSelector:
         allow_grid_charging: bool = True,
         guard: InputGuard | None = None,
         tariffs: TariffAssessment | None = None,
+        measured_soc_kwh: float | None = None,
     ) -> tuple[dict[str, Any], ...]:
         """Run ``_select`` and log one INFO line when the chosen source changed."""
         try:
@@ -3435,6 +3649,7 @@ class LiveSelector:
                 allow_grid_charging,
                 guard,
                 tariffs,
+                measured_soc_kwh,
             )
         finally:
             self._log_source_change()
@@ -3466,6 +3681,7 @@ class LiveSelector:
         allow_grid_charging: bool = True,
         guard: InputGuard | None = None,
         tariffs: TariffAssessment | None = None,
+        measured_soc_kwh: float | None = None,
     ) -> tuple[dict[str, Any], ...]:
         """Return the targets to publish; none, in own mode, on any doubt.
 
@@ -3479,6 +3695,7 @@ class LiveSelector:
         self.own_mode_active = False
         self.skipped_modelled_quarters = 0
         self.precautionary_blocked_count = 0
+        self.purchase_class_counts = _empty_purchase_counts()
         self.commanded_battery_kw = None
         try:
             mode = parse_steering(steering)
@@ -3531,8 +3748,10 @@ class LiveSelector:
                 rows,
                 now,
                 reserve_floor_kwh,
-                _first_charge_start_soc(outcome.plan, rows, anchor),
+                _first_charge_start_soc(outcome.plan, rows, anchor, measured_soc_kwh),
             )
+            if charge_class is not None:
+                self.purchase_class_counts[str(charge_class)] += 1
             if charge_class is PurchaseClass.PRECAUTIONARY_BLOCKED:
                 self.precautionary_blocked_count += 1
             if blocked:

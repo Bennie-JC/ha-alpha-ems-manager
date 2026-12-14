@@ -195,6 +195,7 @@ from .const import (
     SENSOR_NG_PLAN_NET_COST,
     SENSOR_NG_SOLVE_TIME,
     SENSOR_NG_START_ADVICE_TIME,
+    SENSOR_NG_TARIFFS_UPDATED,
     SENSOR_SOLAR_POWER,
     SENSOR_SYSTEM_STATUS,
     SYSTEM_STATUS_OPTIONS,
@@ -240,6 +241,7 @@ from .ems_plan_view import (
 )
 from .ems_runtime.deprecation_notices import deprecated_use
 from .ems_runtime.health_collect import summarize
+from .ems_runtime.tariff_applied import last_applied
 from .plan import BatteryPlan
 from .realized import _basis_map
 from .reserve import RESERVE_BASIS, shortfall
@@ -565,6 +567,30 @@ def _ng_start_advice_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, A
     }
 
 
+def _ng_tariffs_updated(coordinator: AlphaEmsCoordinator) -> datetime | None:
+    """When the last supplier period was auto-applied, or ``None`` before any."""
+    record = last_applied(coordinator.hass, coordinator.entry.entry_id)
+    try:
+        return datetime.fromisoformat(record["applied_at"]) if record else None
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _ng_tariffs_updated_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Effective period and ids of the last applied period; never an amount."""
+    record = last_applied(coordinator.hass, coordinator.entry.entry_id)
+    if record is None:
+        return {}
+    return {
+        "effective_from": record.get("valid_from"),
+        "effective_to": record.get("valid_to"),
+        "supplier_id": record.get("supplier_id"),
+        "contract_id": record.get("contract_id"),
+        "profile_version": record.get("version"),
+        "catalogue_data_version": record.get("catalogue_data_version"),
+    }
+
+
 def _ng_throughput_today(coordinator: AlphaEmsCoordinator) -> float | None:
     """Today's DC throughput in kWh, or ``None`` without a snapshot."""
     snapshot = _insight(coordinator)
@@ -734,6 +760,54 @@ def _expectation_day(coordinator: AlphaEmsCoordinator, day_offset: int) -> Any:
     if expectation is None:
         return None
     return expectation.today if day_offset == 0 else expectation.tomorrow
+
+
+@dataclass(frozen=True)
+class _ForecastDay:
+    """A forecast-only day: load and PV forecasts, no plan, no cost."""
+
+    base_kwh: float
+    total_kwh: float
+    pv_kwh: float
+    net_import_kwh: float
+    components_kwh: dict[str, float]
+    cost_eur: float | None = None
+
+
+def _forecast_only_day(coordinator: AlphaEmsCoordinator, day_offset: int) -> Any:
+    """Expectation of a day from the load and PV forecasts alone, else None.
+
+    Independent of the plan and of tariff confirmation. Today covers the part
+    still to come (as the plan expectation does), tomorrow the whole day. No
+    battery contribution and no cost are claimed.
+    """
+    data = coordinator.data or {}
+    if day_offset == 0:
+        load = coordinator.today_forecast
+        base = None if load is None else load.forecast_remaining_kwh
+        pv = data.get("pv_today")
+        start = data.get("elapsed_intervals")
+    else:
+        load = coordinator.tomorrow_forecast
+        base = load.total_kwh if load is not None and load.available else None
+        pv = data.get("pv_tomorrow")
+        start = 0
+    if base is None:
+        return None
+    pv_kwh = 0.0
+    if pv is not None and getattr(pv, "available", False):
+        first = start if isinstance(start, int) and start > 0 else 0
+        pv_kwh = sum(v for v in pv.intervals[first:] if v is not None)
+    base = max(0.0, base)
+    return _ForecastDay(base, base, pv_kwh, base - pv_kwh, {})
+
+
+def _expectation_day_or_forecast(coordinator: AlphaEmsCoordinator, day_offset: int):
+    """The plan expectation of a day, else the forecast-only day."""
+    day = _expectation_day(coordinator, day_offset)
+    if day is not None:
+        return day
+    return _forecast_only_day(coordinator, day_offset)
 
 
 def _legacy_source_attributes(
@@ -1035,14 +1109,16 @@ def _battery_owner_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
 
 
 def _lp_current_step(
-    coordinator: AlphaEmsCoordinator,
+    coordinator: AlphaEmsCoordinator, *, display: bool = False
 ) -> tuple[datetime, float] | None:
     """Return (start, kW) of the LP step that contains now, or None (#532).
 
     ``k = floor((now - anchor) / step)``, clamped to the horizon: step 0 may be
     partly elapsed, so it is not used blindly. kW is positive when charging.
+    ``display`` reads :meth:`display_plan_view` (the plan the tariff block keeps
+    from steering) and is only for sensors that describe the plan.
     """
-    view = coordinator.lp_plan_view()
+    view = coordinator.display_plan_view() if display else coordinator.lp_plan_view()
     steps = () if view is None else tuple(getattr(view.plan, "steps", ()) or ())
     if view is None or not steps or view.step_h <= 0:
         return None
@@ -1072,7 +1148,7 @@ def _planned_power_value(coordinator: AlphaEmsCoordinator) -> float | None:
     plan's own and is unrelated to the configured ``battery_power_sign``. ``None``
     (``unknown``) when there is no LP plan.
     """
-    current = _lp_current_step(coordinator)
+    current = _lp_current_step(coordinator, display=True)
     if current is None:
         return None
     return _round(current[1], BATTERY_KW_PRECISION)
@@ -1080,14 +1156,17 @@ def _planned_power_value(coordinator: AlphaEmsCoordinator) -> float | None:
 
 def _planned_power_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Return the LP step's power facts, or only the conventions without a plan."""
-    current = _lp_current_step(coordinator)
+    current = _lp_current_step(coordinator, display=True)
     if current is None:
         return {
             "basis": _PLANNED_POWER_BASIS,
             "sign_convention": _SIGN_CONVENTION,
             "plan_source": PLAN_SOURCE_LP,
         }
-    return _lp_step_attributes(current, coordinator)
+    return {
+        **_lp_step_attributes(current, coordinator),
+        **_display_only_meta(coordinator),
+    }
 
 
 def _usable_energy_value(coordinator: AlphaEmsCoordinator) -> float | None:
@@ -1349,6 +1428,27 @@ def _plan_meta(coordinator: AlphaEmsCoordinator) -> dict[str, str | None]:
     return {"plan_source": None, "basis": None}
 
 
+_PLAN_DISPLAY_REASON_TARIFFS_UNCONFIRMED = "tariffs_unconfirmed"
+
+
+def _display_only_meta(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Flag a value shown from the display-only plan (tariffs unconfirmed).
+
+    Set only while the LP is not steering (``lp_plan_view()`` is None) and the
+    display view exists. Distinct from ``unavailable_reason``, which stays
+    reserved for unknown states.
+    """
+    if (
+        coordinator.lp_plan_view() is None
+        and coordinator.display_plan_view() is not None
+    ):
+        return {
+            "plan_executed": False,
+            "plan_display_reason": _PLAN_DISPLAY_REASON_TARIFFS_UNCONFIRMED,
+        }
+    return {}
+
+
 def _lp_next_target(
     coordinator: AlphaEmsCoordinator, view: LpPlanView
 ) -> dict[str, Any] | None:
@@ -1415,7 +1515,7 @@ def _lp_next_action(
 
 def _next_planned_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
     """Return the action of the nearest campaign that has not started yet."""
-    view = coordinator.lp_plan_view()
+    view = coordinator.display_plan_view()
     if view is None:
         return None
     return _lp_next_action(coordinator, view)[0]
@@ -1425,10 +1525,14 @@ def _next_planned_action_attributes(
     coordinator: AlphaEmsCoordinator,
 ) -> dict[str, Any]:
     """Return the attributes of the next planned action, from the LP plan."""
-    view = coordinator.lp_plan_view()
+    view = coordinator.display_plan_view()
     if view is None:
         return {**_plan_meta(coordinator)}
-    return {**_lp_next_action(coordinator, view)[1], **_plan_meta(coordinator)}
+    return {
+        **_lp_next_action(coordinator, view)[1],
+        **_plan_meta(coordinator),
+        **_display_only_meta(coordinator),
+    }
 
 
 def _ev_view(coordinator: AlphaEmsCoordinator) -> Any:
@@ -1515,8 +1619,8 @@ def _minimum_soc_forecast_attributes(
 
 
 def _lp_series(coordinator: AlphaEmsCoordinator) -> list[dict[str, Any]]:
-    """Return the per-quarter LP series, empty without an LP view (#530)."""
-    view = coordinator.lp_plan_view()
+    """Return the per-quarter LP series, empty without a plan view (#530)."""
+    view = coordinator.display_plan_view()
     if view is None:
         return []
     plan = coordinator.battery_plan
@@ -1536,12 +1640,13 @@ def _lp_plan_series_value(coordinator: AlphaEmsCoordinator) -> int | None:
 
 def _lp_plan_series_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Return the quarter series and what it means (#530)."""
-    view = coordinator.lp_plan_view()
+    view = coordinator.display_plan_view()
     return {
         "quarters": _lp_series(coordinator),
         "battery_kw_sign": "positive = charging, negative = discharging",
         "step_minutes": None if view is None else round(view.step_h * 60.0),
         **_plan_meta(coordinator),
+        **_display_only_meta(coordinator),
     }
 
 
@@ -1550,6 +1655,9 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 #: Columns of ``AlphaEmsCoordinator.priced_quarters``.
 _IMPORT_COL = 2
+PRICE_SOURCE_PUBLISHED = "published"
+PRICE_SOURCE_MIXED = "mixed"
+PRICE_SOURCE_LOCAL_FORECAST = "local_forecast"
 _EXPORT_COL = 3
 
 
@@ -1559,7 +1667,7 @@ def _price_rows(
     """Return the priced quarters from the current one on, in start order (#551)."""
     now = dt_util.utcnow().astimezone(UTC)
     floor = now - (now - _EPOCH) % _PRICE_STEP
-    return [r for r in coordinator.priced_quarters() if r[0] >= floor]
+    return [r for r in coordinator.display_price_rows() if r[0] >= floor]
 
 
 def _round_price(value: float | None) -> float | None:
@@ -1577,17 +1685,37 @@ def _price_value(coordinator: AlphaEmsCoordinator, column: int) -> float | None:
     return _round_price(rows[0][column])
 
 
+def _price_source_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Return ``price_source`` and ``forecast_quarters`` of the planning horizon.
+
+    Read from the bridge snapshot's fill record: quarters beyond the supplier's
+    published prices are local forecast. Scalars only (#1422).
+    """
+    fill = getattr(getattr(coordinator, "ems_shadow", None), "price_fill", None)
+    total = int(fill.get("total_quarters") or 0) if isinstance(fill, dict) else 0
+    filled = int(fill.get("filled_quarters") or 0) if total else 0
+    if total == 0 or filled >= total:
+        source = PRICE_SOURCE_LOCAL_FORECAST
+    elif filled == 0:
+        source = PRICE_SOURCE_PUBLISHED
+    else:
+        source = PRICE_SOURCE_MIXED
+    return {"price_source": source, "forecast_quarters": filled}
+
+
 def _price_attributes(coordinator: AlphaEmsCoordinator, column: int) -> dict[str, Any]:
     """Return ``known_until`` and ``prices`` for the current and future quarters."""
+    source = _price_source_attributes(coordinator)
     rows = _price_rows(coordinator)
     known = [r[0] for r in rows if r[column] is not None]
     if not known:
-        return {"known_until": None, "prices": None}
+        return {"known_until": None, "prices": None, **source}
     first = rows[0][0]
     by_start = {r[0]: r[column] for r in rows}
     count = int((known[-1] - first) / _PRICE_STEP) + 1
     until = (known[-1] + _PRICE_STEP).isoformat()
     return {
+        **source,
         "known_until": until,
         "prices": {
             "start": first.isoformat(),
@@ -1641,6 +1769,9 @@ def _with_reason(
         reason = unavailable_reason(coordinator, key)
     _write_reason(attrs, reason)
     open_kinds = unconfirmed_components(coordinator)
+    unconfirmed = coordinator.price_rows_unconfirmed()
+    attrs["unconfirmed"] = unconfirmed
+    attrs["price_basis"] = "market" if unconfirmed else "all_in"
     attrs["uncertain"] = bool(open_kinds)
     attrs["uncertain_components"] = list(open_kinds)
     return attrs
@@ -2994,6 +3125,15 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         available_fn=_ng_start_advice_available,
     ),
     AlphaEmsSensorDescription(
+        key=SENSOR_NG_TARIFFS_UPDATED,
+        name="Tariffs updated",
+        icon="mdi:update",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_ng_tariffs_updated,
+        attributes_fn=_ng_tariffs_updated_attributes,
+    ),
+    AlphaEmsSensorDescription(
         key=SENSOR_NG_EQUIVALENT_CYCLES_TODAY,
         name="Equivalent cycles today",
         icon="mdi:battery-sync-outline",
@@ -3127,7 +3267,7 @@ def _expectation_field(
     """
 
     def value(coordinator: AlphaEmsCoordinator) -> float | None:
-        day = _expectation_day(coordinator, 0)
+        day = _expectation_day_or_forecast(coordinator, 0)
         if day is None:
             return None
         if component is None:
@@ -3144,7 +3284,7 @@ def _expectation_attributes(
     """Say what the state covers and give tomorrow's figure beside it."""
 
     def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-        tomorrow = _expectation_day(coordinator, 1)
+        tomorrow = _expectation_day_or_forecast(coordinator, 1)
         if tomorrow is None:
             return {}
         if component is None:
@@ -3323,18 +3463,25 @@ def _has_pv(coordinator: AlphaEmsCoordinator) -> bool:
     return bool(getattr(config, "has_pv", False))
 
 
-def _net_import(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Net import of the plan today; unknown without PV (no import claim)."""
+def _net_day(coordinator: AlphaEmsCoordinator) -> Any:
     day = _expectation_day(coordinator, 0)
-    if day is None or not _has_pv(coordinator):
+    if day is None:
+        return _forecast_only_day(coordinator, 0)
+    return day if _has_pv(coordinator) else None
+
+
+def _net_import(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Net import today; a plan needs PV, the forecast-only day does not."""
+    day = _net_day(coordinator)
+    if day is None:
         return None
     return _round(max(0.0, day.net_import_kwh))
 
 
 def _net_export(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Net export of the plan today; unknown without PV (no export claim)."""
-    day = _expectation_day(coordinator, 0)
-    if day is None or not _has_pv(coordinator):
+    """Net export today; a plan needs PV, the forecast-only day does not."""
+    day = _net_day(coordinator)
+    if day is None:
         return None
     return _round(max(0.0, -day.net_import_kwh))
 
@@ -3360,7 +3507,14 @@ def _forecast_reliability(coordinator: AlphaEmsCoordinator) -> float | None:
     return round(max(0.0, min(100.0, 100.0 - abs(bias))), 1)
 
 
+def _energy_cost_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    return _with_value_reason(
+        coordinator, SENSOR_EXPECTED_ENERGY_COST, {}, _energy_cost
+    )
+
+
 _PLAIN_ATTRIBUTES: dict[str, Callable[[AlphaEmsCoordinator], dict[str, Any]]] = {
+    SENSOR_EXPECTED_ENERGY_COST: _energy_cost_attributes,
     SENSOR_ACTUAL_LOAD_SO_FAR: _base_load_attributes,
     SENSOR_MEASURED_LOAD_SO_FAR: _measured_attributes,
 }

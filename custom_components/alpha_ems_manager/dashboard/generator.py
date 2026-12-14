@@ -234,6 +234,23 @@ def registry_resolver(registry_entries: Iterable[Any], entry_id: str) -> Resolve
     return resolve
 
 
+def _price_source_card(
+    e: Callable[[str], str | None], t: TitleLookup
+) -> dict[str, Any] | None:
+    """A note shown only while the horizon holds forecast quarters (#1422)."""
+    price = e(const.SENSOR_IMPORT_PRICE)
+    if price is None:
+        return None
+    note = t("card_price_source_note")
+    return {
+        "type": "markdown",
+        "content": (
+            f"{{% if state_attr('{price}', 'forecast_quarters') | int(0) > 0 %}}"
+            f"{note}{{% endif %}}"
+        ),
+    }
+
+
 def _entities(ids: list[str], title: str) -> dict[str, Any] | None:
     return {"type": "entities", "title": title, "entities": ids} if ids else None
 
@@ -450,6 +467,7 @@ def build_dashboard(
                     ),
                     t("card_prices_start_advice"),
                 ),
+                _price_source_card(e, t),
                 _history(
                     keys(const.SENSOR_IMPORT_PRICE, const.SENSOR_EXPORT_PRICE),
                     t("card_prices"),

@@ -15,6 +15,7 @@ from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.const import (
@@ -43,9 +44,12 @@ from custom_components.alpha_ems_manager.const import (
     DEFAULT_BATTERY_POWER_SIGN,
     DEFAULT_GRID_POWER_SIGN,
     DOMAIN,
+    DOMAIN_FRANK,
+    DOMAIN_SOLCAST,
     SIGN_BATTERY_POSITIVE_IS_CHARGE,
     SIGN_GRID_NEGATIVE_IS_IMPORT,
 )
+from custom_components.alpha_ems_manager.ems.tariffs.registry import load_bundled
 
 from .conftest import (
     BATTERY_POWER,
@@ -148,6 +152,17 @@ async def submit_sources(
 # -- guided setup ------------------------------------------------------------
 
 
+SAFETY_INPUT: dict[str, Any] = {
+    CONF_BATTERY_CAPACITY_KWH: 10.0,
+    CONF_BATTERY_MAX_CHARGE_KW: 5.0,
+    CONF_BATTERY_MAX_DISCHARGE_KW: 5.0,
+    "grid_connection_kw": 10.0,
+    CONF_BATTERY_MIN_SOC_PERCENT: DEFAULT_BATTERY_MIN_SOC_PERCENT,
+    CONF_BATTERY_POWER_SIGN: DEFAULT_BATTERY_POWER_SIGN,
+    CONF_GRID_POWER_SIGN: DEFAULT_GRID_POWER_SIGN,
+}
+
+
 async def _guided_setup(hass: HomeAssistant) -> dict[str, Any]:
     """Run the guided flow up to its summary step."""
     flow = hass.config_entries.flow
@@ -155,10 +170,11 @@ async def _guided_setup(hass: HomeAssistant) -> dict[str, Any]:
     assert result["step_id"] == "welcome"
     assert not result["data_schema"].schema
     result = await flow.async_configure(result["flow_id"], {})
+    hass.states.async_set("sensor.grid_power", "100", {"unit_of_measurement": "W"})
     while result["step_id"] != "summary":
         payload: dict[str, Any] = {}
         if result["step_id"] == "missing":
-            payload = {"solar_peak_kw": 5.0}
+            payload = {"grid_power_entity": "sensor.grid_power"}
         if result["step_id"] == "safety":
             payload = {
                 CONF_BATTERY_CAPACITY_KWH: 10.0,
@@ -180,6 +196,201 @@ async def test_the_guided_setup_creates_the_entry(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Alpha EMS"
     assert result["data"][CONF_BATTERY_CAPACITY_KWH] == 10.0
+
+
+async def test_the_summary_stores_detected_sources(hass: HomeAssistant) -> None:
+    """Accepted detected sensors reach the entry data; the draft still wins."""
+    from custom_components.alpha_ems_manager.setup_profile import (
+        InstallationProfile as WizardProfile,
+    )
+    from custom_components.alpha_ems_manager.setup_profile import (
+        set_profile_provider,
+    )
+
+    sources = (
+        ("battery_soc_entity", "sensor.det_soc"),
+        ("pv_power_entity", "sensor.det_pv"),
+        ("grid_power_entity", "sensor.det_grid"),
+    )
+    set_profile_provider(lambda _hass: WizardProfile(sources=sources))
+    try:
+        flow = hass.config_entries.flow
+        result = await flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+        result = await flow.async_configure(result["flow_id"], {})
+        while result["step_id"] != "summary":
+            payload: dict[str, Any] = {}
+            assert result["step_id"] != "missing"
+            if result["step_id"] == "safety":
+                payload = {
+                    CONF_BATTERY_CAPACITY_KWH: 10.0,
+                    CONF_BATTERY_MAX_CHARGE_KW: 5.0,
+                    CONF_BATTERY_MAX_DISCHARGE_KW: 5.0,
+                    "grid_connection_kw": 10.0,
+                    CONF_BATTERY_MIN_SOC_PERCENT: DEFAULT_BATTERY_MIN_SOC_PERCENT,
+                    CONF_BATTERY_POWER_SIGN: DEFAULT_BATTERY_POWER_SIGN,
+                    CONF_GRID_POWER_SIGN: DEFAULT_GRID_POWER_SIGN,
+                }
+            result = await flow.async_configure(result["flow_id"], payload)
+        result = await flow.async_configure(result["flow_id"], {})
+    finally:
+        set_profile_provider(None)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["battery_soc_entity"] == "sensor.det_soc"
+    assert result["data"]["pv_power_entity"] == "sensor.det_pv"
+
+
+async def test_a_complete_detection_skips_the_missing_step(
+    hass: HomeAssistant,
+) -> None:
+    """Safety then supplier reach the summary; the missing step never shows."""
+    from custom_components.alpha_ems_manager.setup_profile import (
+        InstallationProfile as WizardProfile,
+    )
+    from custom_components.alpha_ems_manager.setup_profile import (
+        set_profile_provider,
+    )
+
+    set_profile_provider(
+        lambda _hass: WizardProfile(sources=(("grid_power_entity", "sensor.det_grid"),))
+    )
+    try:
+        flow = hass.config_entries.flow
+        result = await flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+        result = await flow.async_configure(result["flow_id"], {})
+        assert result["step_id"] == "safety"
+        result = await flow.async_configure(result["flow_id"], SAFETY_INPUT)
+        assert result["step_id"] == "supplier"
+        result = await flow.async_configure(result["flow_id"], {})
+        assert result["step_id"] == "summary"
+    finally:
+        set_profile_provider(None)
+
+
+async def test_the_wizard_confirms_supplier_terms_once(hass: HomeAssistant) -> None:
+    """The terms step lists the four terms; confirming stores the options keys."""
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import UserTerms
+    from custom_components.alpha_ems_manager.setup_profile import (
+        InstallationProfile as WizardProfile,
+    )
+    from custom_components.alpha_ems_manager.setup_profile import (
+        set_profile_provider,
+    )
+    from custom_components.alpha_ems_manager.supplier_catalogue import (
+        SupplierChoice,
+        set_supplier_provider,
+    )
+
+    registry = load_bundled()
+    today = dt_util.now().date()
+    pick = next(
+        (
+            p
+            for p in registry.profiles
+            if p.valid_from <= today and (p.valid_to is None or today < p.valid_to)
+        ),
+        None,
+    )
+    assert pick is not None
+    choice = SupplierChoice(pick.supplier_id, pick.contract_id)
+
+    async def provider(_hass, _today):
+        return (choice,)
+
+    set_supplier_provider(provider)
+    set_profile_provider(
+        lambda _hass: WizardProfile(sources=(("grid_power_entity", "sensor.det_grid"),))
+    )
+    try:
+        flow = hass.config_entries.flow
+        result = await flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+        result = await flow.async_configure(result["flow_id"], {})
+        result = await flow.async_configure(result["flow_id"], SAFETY_INPUT)
+        result = await flow.async_configure(
+            result["flow_id"], {"supplier_choice": choice.value}
+        )
+        assert result["step_id"] == "supplier_terms"
+        text = result["description_placeholders"]["terms"]
+        for name in ("Mark-up", "Feed-in compensation", "VAT", "Energy tax"):
+            assert name in text
+        assert "from " in text
+        assert "unconfirmed" in text
+        result = await flow.async_configure(
+            result["flow_id"], {"confirm_profile": True}
+        )
+        assert result["step_id"] == "summary"
+        result = await flow.async_configure(result["flow_id"], {})
+    finally:
+        set_supplier_provider(None)
+        set_profile_provider(None)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    terms = UserTerms.from_dict(
+        result["data"]["user_terms"],
+        registry=registry,
+        supplier_id=pick.supplier_id,
+        contract_id=pick.contract_id,
+        today=today,
+    )
+    assert terms.is_confirmed(pick)
+
+
+async def test_an_unconfirmed_wizard_terms_step_stores_nothing(
+    hass: HomeAssistant,
+) -> None:
+    """Submitting the terms step unticked stores no confirmation."""
+    from custom_components.alpha_ems_manager.setup_profile import (
+        InstallationProfile as WizardProfile,
+    )
+    from custom_components.alpha_ems_manager.setup_profile import (
+        set_profile_provider,
+    )
+    from custom_components.alpha_ems_manager.supplier_catalogue import (
+        async_supplier_choices,
+    )
+
+    set_profile_provider(
+        lambda _hass: WizardProfile(sources=(("grid_power_entity", "sensor.det_grid"),))
+    )
+    try:
+        choice = (await async_supplier_choices(hass, dt_util.now().date()))[0]
+        flow = hass.config_entries.flow
+        result = await flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+        result = await flow.async_configure(result["flow_id"], {})
+        result = await flow.async_configure(result["flow_id"], SAFETY_INPUT)
+        result = await flow.async_configure(
+            result["flow_id"], {"supplier_choice": choice.value}
+        )
+        result = await flow.async_configure(
+            result["flow_id"], {"confirm_profile": False}
+        )
+        result = await flow.async_configure(result["flow_id"], {})
+    finally:
+        set_profile_provider(None)
+    assert "user_terms" not in result["data"]
+    assert result["data"]["supplier_id"] == choice.supplier_id
+
+
+async def test_an_undetected_grid_meter_still_asks_the_missing_step(
+    hass: HomeAssistant,
+) -> None:
+    """No grid meter and no safe default: the missing step asks for it."""
+    from custom_components.alpha_ems_manager.setup_profile import (
+        InstallationProfile as WizardProfile,
+    )
+    from custom_components.alpha_ems_manager.setup_profile import (
+        set_profile_provider,
+    )
+
+    set_profile_provider(lambda _hass: WizardProfile())
+    try:
+        flow = hass.config_entries.flow
+        result = await flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+        result = await flow.async_configure(result["flow_id"], {})
+        assert result["step_id"] == "safety"
+        result = await flow.async_configure(result["flow_id"], SAFETY_INPUT)
+        assert result["step_id"] == "missing"
+        assert {str(k) for k in result["data_schema"].schema} == {"grid_power_entity"}
+    finally:
+        set_profile_provider(None)
 
 
 async def test_a_second_instance_can_be_added(hass: HomeAssistant) -> None:
@@ -596,6 +807,56 @@ async def test_options_with_frank_offer_an_optional_field(
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert setup_integration.options[CONF_FRANK_ENTRY_ID] is None
+
+
+def _sources_suggestion(result: dict[str, Any], key: str) -> Any:
+    markers = {str(marker): marker for marker in result["data_schema"].schema}
+    if key not in markers:
+        return None
+    return markers[key].description["suggested_value"]
+
+
+@pytest.mark.parametrize(
+    ("key", "domain"),
+    [(CONF_FRANK_ENTRY_ID, DOMAIN_FRANK), (CONF_SOLCAST_ENTRY_ID, DOMAIN_SOLCAST)],
+)
+@pytest.mark.parametrize("stored", ["absent", "none", "value"])
+@pytest.mark.parametrize("extra", [0, 1, 2])
+async def test_sole_entry_is_suggested_only_for_a_never_stored_key(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    key: str,
+    domain: str,
+    stored: str,
+    extra: int,
+) -> None:
+    """One entry and a never-stored key is suggested; stored values always win."""
+    for entry in hass.config_entries.async_entries(domain):
+        await hass.config_entries.async_remove(entry.entry_id)
+    entries = [
+        MockConfigEntry(domain=domain, title=f"Entry {i}", unique_id=f"u{i}")
+        for i in range(extra)
+    ]
+    for entry in entries:
+        entry.add_to_hass(hass)
+    data = {k: v for k, v in setup_integration.data.items() if k != key}
+    options = {k: v for k, v in setup_integration.options.items() if k != key}
+    if stored == "none":
+        options[key] = None
+    elif stored == "value":
+        options[key] = entries[0].entry_id if entries else "gone"
+    hass.config_entries.async_update_entry(
+        setup_integration, data=data, options=options
+    )
+
+    page = "grid" if key == CONF_FRANK_ENTRY_ID else "solar"
+    result = await open_options(hass, setup_integration.entry_id, page)
+    suggested = _sources_suggestion(result, key)
+
+    if (stored == "absent" and extra == 1) or (stored == "value" and extra):
+        assert suggested == entries[0].entry_id
+    else:
+        assert suggested in (None, vol.UNDEFINED)
 
 
 # --- Emergency reserve options step ---------------------------------------
