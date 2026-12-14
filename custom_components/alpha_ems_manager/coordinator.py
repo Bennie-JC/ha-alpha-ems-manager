@@ -2463,6 +2463,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: One is a lost quarter, two is a double count, and beta.35 published
         #: ``quarters_admitted: 2`` against three completed rows, which is the first.
         self._campaign_accrued_row: datetime | None = None
+        #: A finished row whose stop could not be verified: ``(row, measured,
+        #: clamps, sampled_at)``. It is recorded only once the stop lands.
+        self._unrecorded_end: (
+            tuple[CarriedQuarter, tuple[Any, ...], set[str], datetime] | None
+        ) = None
         # ---------------------------------------------------------------- campaign
         #
         # **One economic campaign, one lifecycle, and the state lives here.**
@@ -3484,6 +3489,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # timeout being used as one.
         if not snapshot.dispatch_active:
             self._foreign_stop_logged_key = None
+            # The dispatch is off by other means (its dead-man): the unverified
+            # stop is moot and the row can be filed.
+            self._flush_unrecorded_end()
             self._note_tick(now, TICK_SKIPPED_DISPATCH_INACTIVE)
             return
         owned_now = self._ownership_now(snapshot, now) == OWNERSHIP_OWNED
@@ -3534,12 +3542,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # for the same situation after a restart, so the two cadences
                 # cannot disagree about a terminal. An abort reason, so it is
                 # never suppressed by the opened-row authority.
-                await self._async_stop_dispatch(
+                if await self._async_stop_dispatch(
                     now,
                     snapshot,
                     EXECUTION_STOP_QUARTER_PROGRESS_UNKNOWN,
                     scope=STOP_SCOPE_ABORT,
-                )
+                ):
+                    self._flush_unrecorded_end()
                 self._note_tick(now, TICK_STOPPED_ORPHAN_DISPATCH, wrote=True)
                 return
             self._note_tick(now, TICK_SKIPPED_NO_QUARTER)
@@ -3558,8 +3567,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # outlived its row by minutes. The schedule is the authority: an owned
             # dispatch with no row to aim it is ended here, at the scope a finished
             # row has, and an unverified stop keeps its evidence for the next tick.
-            scope = self._completion_scope(now)
-            await self._async_stop_dispatch(
+            pending = self._unrecorded_end
+            if pending is not None:
+                self._accrue_unrecorded_end(now)
+            scope = self._completion_scope(
+                now, ending=None if pending is None else pending[0]
+            )
+            landed = await self._async_stop_dispatch(
                 now,
                 snapshot,
                 (
@@ -3569,6 +3583,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 ),
                 scope=scope or STOP_SCOPE_ROW,
             )
+            if landed:
+                self._flush_unrecorded_end()
             self._note_tick(now, TICK_STOPPED_QUARTER_EXPIRED, wrote=True)
             return
 
@@ -3717,6 +3733,55 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._applied_setpoint_kw = decision.applied_kw
         self._note_tick(now, TICK_APPLIED, wrote=True)
 
+    @callback
+    def _measured_charging(self) -> bool:
+        """Return whether the battery is measurably charging right now.
+
+        A hold commands zero, so a sequence named ``hold`` while the plant still
+        charges describes the command and not the physical state. The report asks
+        this before it says ``hold``.
+        """
+        charge_w = self.read_flows().battery_charge_w
+        return charge_w is not None and charge_w / 1000.0 >= CONTROL_MIN_POWER_KW
+
+    @callback
+    def _flush_unrecorded_end(self) -> None:
+        """Record the row whose stop was unverified, now that nothing runs."""
+        pending = self._unrecorded_end
+        if pending is None:
+            return
+        self._unrecorded_end = None
+        self._restore_quarter_progress(pending[1])
+        self._quarter_clamps = set(pending[2])
+        self._record_completed_quarter(pending[0], QUARTER_END_EXPIRED, accrue=False)
+        self._reset_quarter_progress(self._quarter)
+
+    @callback
+    def _accrue_unrecorded_end(self, now: datetime) -> None:
+        """Count what the plant delivers between a failed stop and the next try.
+
+        The row is closed, so nothing else measures this energy, and it is real
+        grid energy the campaign must not lose. Only the battery figure and the
+        campaign total move; the row's own totals keep their meaning.
+        """
+        pending = self._unrecorded_end
+        if pending is None:
+            return
+        row, measured, clamps, sampled_at = pending
+        self._unrecorded_end = (row, measured, clamps, now)
+        seconds = (now - sampled_at).total_seconds()
+        if seconds <= 0.0 or seconds > MAX_SAMPLE_GAP_SECONDS:
+            return
+        flows = self.read_flows()
+        if row.intent == EXECUTION_INTENT_NET_EXPORT:
+            watts = flows.battery_discharge_w
+        else:
+            watts = flows.battery_charge_w
+        kwh = max(0.0, (watts or 0.0) / 1000.0) * seconds / 3600.0
+        self._quarter_battery_kwh += kwh
+        if row.campaign_id is not None and row.campaign_id == self._campaign_id:
+            self._campaign_realized_kwh += kwh
+
     async def _async_finish_satisfied_row(self, now: datetime, snapshot: Any) -> None:
         """Hold or end a row whose own objective is met. **Unchanged beta.39.**
 
@@ -3810,7 +3875,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # row after such a gap because it tore the schedule down. Only genuine
             # finality clears the plan.
             scope = self._completion_scope(now, ending=row)
-            await self._async_stop_dispatch(
+            landed = await self._async_stop_dispatch(
                 now,
                 snapshot,
                 (
@@ -3820,6 +3885,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 ),
                 scope=scope or STOP_SCOPE_ROW,
             )
+            if not landed:
+                # **Not filed as completed while the battery may still be moving.**
+                # The totals stay as they are and the stop is retried by the next
+                # tick, which records the row once it lands.
+                self._restore_quarter_progress(measured)
+                self._quarter_clamps = clamps
+                self._unrecorded_end = (row, measured, clamps, now)
+                return
         self._restore_quarter_progress(measured)
         self._quarter_clamps = clamps
         self._record_completed_quarter(row, QUARTER_END_EXPIRED, accrue=False)
@@ -8345,8 +8418,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _async_stop_dispatch(
         self, now: datetime, snapshot: Any, reason: str | None, *, scope: str
-    ) -> None:
+    ) -> bool:
         """Stop a dispatch we own, at the named scope, with the lock held.
+
+        Returns ``True`` when the stop was verified (or nothing of ours ran) and
+        ``False`` when it could not be verified and the evidence was kept.
 
         Enable **off first**, then verified inactive, and only then the resting
         values and the marker. The cleanup is withheld on an unverified stop for a
@@ -8409,7 +8485,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "has been kept so the next refresh can retry",
                 reason,
             )
-            return
+            return False
         # **Two transitions, because they are two verified events. beta.39.**
         # The stop is verified inactive by the send above; the cleanup is what
         # returns the resting values and releases the marker. This method already
@@ -8490,6 +8566,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._emergency_attempts = 0
         if reason is not None:
             self._last_tick_reason = reason
+        return True
 
     async def _async_emergency_self_stop(self, now: datetime, snapshot: Any) -> None:
         """Send the one write the emergency authority grants, and nothing else.
@@ -16477,9 +16554,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 else "marker_release"
                 if releasing
                 else "hold"
-                if holding
+                if holding and not self._measured_charging()
                 else "sustain"
-                if sustaining
+                if sustaining or holding
                 else "arm"
             ),
             # Published only on a refresh that is actually holding, so the field can
