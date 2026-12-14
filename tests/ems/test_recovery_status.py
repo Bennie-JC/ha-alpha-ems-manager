@@ -49,15 +49,21 @@ async def test_blocked_quarter_with_budget_is_active_and_charge_only():
     assert status["blocked_steps"] == problem.steps
 
 
-@pytest.mark.parametrize(
-    "kw", [{"block": False}, {"grid": False}, {"path": False}, {"soc": 2.0}]
-)
-async def test_no_block_or_no_budget_is_inactive(kw):
+@pytest.mark.parametrize("kw", [{"grid": False}, {"path": False}, {"soc": 2.0}])
+async def test_no_permission_or_no_shortfall_is_inactive(kw):
     problem, status = await _status(**kw)
     assert status["active"] is False
     assert status["charge_only"] is False
     assert status["budget_kwh"] == 0.0
     assert status["active"] == _recovery_open(problem)
+
+
+async def test_unblocked_shortfall_is_active_without_a_block():
+    _, status = await _status(block=False)
+    assert set(status) == KEYS
+    assert status["active"] is True
+    assert status["blocked_steps"] == 0
+    assert status["budget_kwh"] == pytest.approx(1.0)
 
 
 async def test_active_agrees_with_recovery_open_on_every_variant():

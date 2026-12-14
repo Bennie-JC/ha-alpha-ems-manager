@@ -188,6 +188,9 @@ class RawSolution:
     physical_floor_kwh: float = 0.0
     emergency_floor_kwh: tuple[float, ...] | None = None
     emergency_floor_capped: bool = False
+    # Shortfall (kWh) left at the end of the recovery window; 0.0 when the
+    # floor is reached or no window applies.
+    recovery_slack_kwh: float = 0.0
 
 
 def _index(problem: Problem) -> dict[str, np.ndarray]:
@@ -210,6 +213,7 @@ def _index(problem: Problem) -> dict[str, np.ndarray]:
         k = len(load.variables(n))
         idx[_load_key(load)] = start + np.arange(k)
         start += k
+    idx["recovery_slack"] = np.array([start])  # soft-floor slack, fixed 0 if unused
     return idx
 
 
@@ -237,10 +241,13 @@ def _total(index: dict[str, np.ndarray]) -> int:
 
 
 def _recovery_open(problem: Problem) -> bool:
-    """True when the unconfirmed-tariff block admits capped recovery charging."""
+    """True when a reserve shortfall may be recovered by grid charging.
+
+    Independent of the unconfirmed-tariff block: the block only caps the grid
+    energy of its blocked steps (see ``recovery_grid_charge_kwh``).
+    """
     return (
-        _any_blocked(problem)
-        and problem.recovery_grid_charge_kwh > 0
+        problem.recovery_grid_charge_kwh > 0
         and problem.allow_grid_charging
         and problem.grid_charge_write_path
     )
@@ -267,9 +274,10 @@ def _grid_charging(problem: Problem, t: int) -> bool:
 def recovery_shortfall_kwh(problem: Problem) -> float:
     """Reserve shortfall (kWh) at step 0 that grid charging may recover.
 
-    Only under the unconfirmed-tariff block with grid charging allowed and a
-    proven write path, else 0.0. Derived from the floor and the start SoC,
-    never from a price.
+    Only with grid charging allowed and a proven write path, else 0.0; no
+    tariff block is needed. Derived from the floor and the start SoC (the
+    lower of ``soc0_kwh`` and a finite ``recovery_soc0_kwh``), never from a
+    price.
     """
     frac = (
         problem.recovery_floor_frac
@@ -278,7 +286,6 @@ def recovery_shortfall_kwh(problem: Problem) -> float:
     )
     if (
         not frac
-        or not _any_blocked(problem)
         or not problem.allow_grid_charging
         or not problem.grid_charge_write_path
     ):
@@ -286,10 +293,63 @@ def recovery_shortfall_kwh(problem: Problem) -> float:
     b = problem.battery
     cap = b.capacity_kwh
     want = min(max(float(frac[0]), 0.0) * cap, cap * b.max_soc_frac)
-    soc = problem.recovery_soc0_kwh
-    if soc is None or not math.isfinite(soc):
-        soc = problem.soc0_kwh
-    return max(0.0, want - float(soc))
+    soc = float(problem.soc0_kwh)
+    measured = problem.recovery_soc0_kwh
+    if measured is not None and math.isfinite(measured):
+        soc = min(soc, float(measured))
+    return max(0.0, want - soc)
+
+
+def _recovery_window_end(
+    problem: Problem,
+    ub: np.ndarray,
+    idx: dict,
+    csegs: list,
+    zeroed: frozenset | set,
+    floors: tuple[float, ...] | None,
+    step_grid_ok: list[bool],
+    flagged: list[bool],
+) -> int:
+    """First step whose max-charge reach from ``soc0_kwh`` meets its floor.
+
+    Conservative (net of load and standby) so later hard floors stay reachable.
+    Returns the last step when no step reaches its floor.
+    """
+    b = problem.battery
+    soc_lo, hi = b.capacity_kwh * b.min_soc_frac, b.capacity_kwh * b.max_soc_frac
+    import_cap = (
+        float("inf")
+        if problem.max_import_kw is None
+        else problem.max_import_kw * problem.step_h
+    )
+    budget = (
+        float(problem.recovery_grid_charge_kwh)
+        if _any_blocked(problem)
+        else float("inf")
+    )
+    reach = float(problem.soc0_kwh)
+    for t in range(problem.steps):
+        grid = 0.0
+        if step_grid_ok[t] and not flagged[t]:
+            grid = import_cap
+            if _blocked(problem, t):
+                grid = min(grid, budget)
+        pv_t = max(float(problem.pv_kwh[t]), 0.0)
+        ac_left = max(0.0, pv_t + grid - float(problem.load_kwh[t]))
+        used = ac_left
+        gain = 0.0
+        if ("charge_ac", t) not in zeroed:
+            for k, seg in enumerate(csegs):
+                take = min(float(ub[idx["charge_ac"][k, t]]), ac_left)
+                gain += take * seg.eta_charge
+                ac_left -= take
+        if _blocked(problem, t):
+            budget = max(0.0, budget - max(0.0, used - ac_left - pv_t))
+        reach = min(hi, reach + gain - b.standby_kw * problem.step_h)
+        floor_t = floors[t] if floors is not None else soc_lo
+        if reach >= floor_t - 1e-9:
+            return t
+    return problem.steps - 1
 
 
 def _applied_floors(
@@ -374,9 +434,10 @@ def _validate(problem: Problem) -> None:
     if problem.max_battery_ac_kw is not None and not problem.max_battery_ac_kw >= 0:
         raise ValueError("max_battery_ac_kw must be >= 0 or None")
     b = problem.battery
-    lo, hi = b.capacity_kwh * b.min_soc_frac, b.capacity_kwh * b.max_soc_frac
-    if not lo - 1e-9 <= problem.soc0_kwh <= hi + 1e-9:
-        raise ValueError(f"soc0_kwh must lie within [{lo}, {hi}]")
+    hi = b.capacity_kwh * b.max_soc_frac
+    # A start below the minimum SoC is allowed: the LP recovers to the floor.
+    if not 0.0 <= problem.soc0_kwh <= hi + 1e-9:
+        raise ValueError(f"soc0_kwh must lie within [0, {hi}]")
     if not problem.hurdle_eur_kwh >= 0:
         raise ValueError("hurdle_eur_kwh must be >= 0")
     if problem.emergency_floor_frac is not None and (
@@ -515,6 +576,24 @@ def build_and_solve(
     else:
         lb[idx["soc"]] = np.asarray(floors)
     ub[idx["soc"]] = soc_hi
+    # Recovery window: a start below the minimum SoC may only charge up to the
+    # floor. Steps before T_end have a physical lower bound (no penalty, so the
+    # cheapest quarters are used); T_end carries a penalised slack.
+    t_end: int | None = None
+    slack_price = 0.0
+    ub[idx["recovery_slack"]] = 0.0
+    if problem.soc0_kwh < soc_lo - 1e-9:
+        t_end = _recovery_window_end(
+            problem, ub, idx, csegs, _zeroed, floors, step_grid_ok, flagged
+        )
+        lb[idx["soc"][: t_end + 1]] = 0.0
+        ub[idx["discharge_ac"][:, : t_end + 1]] = 0.0
+        ub[idx["export"][: t_end + 1]] = 0.0
+        ub[idx["recovery_slack"]] = inf
+        top = max(float(p) for p in problem.import_price) + problem.hurdle_eur_kwh
+        if problem.terminal is not None:
+            top += max([0.0, *map(float, problem.terminal.slopes_eur_kwh)])
+        slack_price = max(top, 0.0) / min(s.eta_charge for s in csegs) + 1e-3
     # v is only free when a terminal value is present; otherwise fixed at 0.
     lb[idx["terminal"]] = -inf if problem.terminal is not None else 0.0
     ub[idx["terminal"]] = inf if problem.terminal is not None else 0.0
@@ -533,6 +612,8 @@ def build_and_solve(
         price = getattr(load, "costs", None)
         if price is not None:
             cost[idx[_load_key(load)]] += np.asarray(price(n), dtype=float)
+
+    cost[idx["recovery_slack"]] = slack_price
 
     h = highspy.Highs()
     h.setOptionValue("output_flag", False)
@@ -617,8 +698,19 @@ def build_and_solve(
             [1.0] * len(gcols),
         )
 
+    if t_end is not None:
+        floor_end = floors[t_end] if floors is not None else soc_lo
+        h.addRow(
+            float(floor_end),
+            inf,
+            2,
+            [int(idx["soc"][t_end]), int(idx["recovery_slack"][0])],
+            [1.0, 1.0],
+        )
+
     measured = problem.recovery_soc0_kwh
-    if recovery and measured is not None and math.isfinite(measured):
+    # With a start below the minimum the window above already charges the gap.
+    if recovery and t_end is None and measured is not None and math.isfinite(measured):
         # The pack is physically below the minimum SoC (``soc0_kwh`` was clamped
         # up to it): the LP would see no need to charge. Require the gap to be
         # charged from the first step on, within the recovery cap and the power
@@ -668,7 +760,9 @@ def build_and_solve(
     charge = x[idx["charge_ac"]].sum(axis=0)
     discharge = x[idx["discharge_ac"]].sum(axis=0)
     both = (charge > 1e-6) & (discharge > 1e-6)
-    objective = float(h.getInfo().objective_function_value)
+    slack_kwh = float(x[idx["recovery_slack"]][0])
+    # The slack penalty is a modelling device, not a plan cost.
+    objective = float(h.getInfo().objective_function_value) - slack_price * slack_kwh
     if both.any() and len(_zeroed) < _MAX_EXCLUSION_PASSES * n:
         fixed = _zeroed | {
             ("discharge_ac" if discharge[t] < charge[t] else "charge_ac", int(t))
@@ -710,4 +804,5 @@ def build_and_solve(
         physical_floor_kwh=float(soc_lo),
         emergency_floor_kwh=floors,
         emergency_floor_capped=floor_capped,
+        recovery_slack_kwh=slack_kwh,
     )
