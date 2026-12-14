@@ -2918,6 +2918,7 @@ NG_FALLBACK_REASON_OPTIONS: Final = (
     "steering_own",
     "no_solver",
     "runner_error",
+    "blocked_unconfirmed_tariffs",
     "unknown_fallback",
 )
 
