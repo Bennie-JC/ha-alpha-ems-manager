@@ -113,15 +113,17 @@ def test_one_issue_over_five_cycles_deleted_after_three_lp_cycles(issues):
     # notice needs 3 LP cycles of its own.
     coord.ems_shadow.async_run = AsyncMock(return_value=CHARGING)
     sources = []
-    for _ in range(8):
+    for _ in range(12):
         _run(coord)
         sources.append(coord.ems_live.source)
-        if delete.called:
+        if sources[-1] == "lp" and delete.call_count >= 2:
             break
-    assert sources[-1] == "lp" and delete.called
-    # Both notices clear together: the failure and the recovery streak after it.
-    cleared = {c.args[2] for c in delete.call_args_list}
-    assert cleared == {"ems_fallback_no_solver", "ems_fallback_lp_recovering"}
+    assert sources[-1] == "lp"
+    # One state shows one notice: the recovery reason replaced the failure
+    # notice, and the LP streak then cleared the recovery notice.
+    cleared = [c.args[2] for c in delete.call_args_list]
+    assert cleared == ["ems_fallback_no_solver", "ems_fallback_lp_recovering"]
+    assert create.call_count == 2
 
 
 @pytest.mark.parametrize("mode", [CONTROL_MODE_OFF, CONTROL_MODE_SHADOW])
@@ -778,3 +780,57 @@ def test_every_own_mode_reason_is_published_not_unknown_fallback():
         assert published in NG_FALLBACK_REASON_OPTIONS, reason
         assert published != "unknown_fallback", reason
     assert _published("blocked_unconfirmed_tariffs") == "blocked_unconfirmed_tariffs"
+
+
+def test_a_changed_reason_replaces_the_old_notice_after_one_held_cycle():
+    notices = ems_runner.FallbackNotices()
+    assert notices.update(True, "solver_failed", False) == (("solver_failed",), ())
+    # First cycle of the new reason: held, nothing changes yet.
+    assert notices.update(True, "inputs_missing", False) == ((), ())
+    # Second consecutive cycle: the old notice is deleted, the new one raised.
+    assert notices.update(True, "inputs_missing", False) == (
+        ("inputs_missing",),
+        ("solver_failed",),
+    )
+    assert notices.raised == {"inputs_missing"}
+
+
+def test_the_same_reason_repeated_neither_creates_nor_deletes():
+    notices = ems_runner.FallbackNotices()
+    notices.update(True, "solver_failed", False)
+    for _ in range(4):
+        assert notices.update(True, "solver_failed", False) == ((), ())
+
+
+def test_alternating_reasons_show_exactly_one_notice_without_churn():
+    notices = ems_runner.FallbackNotices()
+    created: list[str] = []
+    deleted: list[str] = []
+    for cycle in range(10):
+        reason = "solver_failed" if cycle % 2 == 0 else "inputs_missing"
+        create, delete = notices.update(True, reason, False)
+        created.extend(create)
+        deleted.extend(delete)
+    assert created == ["solver_failed"]
+    assert deleted == []
+    assert notices.raised == {"solver_failed"}
+
+
+def test_a_held_reason_is_forgotten_by_an_lp_cycle():
+    notices = ems_runner.FallbackNotices()
+    notices.update(True, "solver_failed", False)
+    notices.update(True, "inputs_missing", False)
+    notices.update(False, None, True)
+    # The earlier sighting no longer counts: held again, not replaced.
+    assert notices.update(True, "inputs_missing", False) == ((), ())
+
+
+def test_three_lp_cycles_still_clear_the_raised_notice_after_a_swap():
+    notices = ems_runner.FallbackNotices()
+    notices.update(True, "solver_failed", False)
+    notices.update(True, "inputs_missing", False)
+    notices.update(True, "inputs_missing", False)
+    assert notices.update(False, None, True) == ((), ())
+    assert notices.update(False, None, True) == ((), ())
+    assert notices.update(False, None, True) == ((), ("inputs_missing",))
+    assert notices.raised == set()
