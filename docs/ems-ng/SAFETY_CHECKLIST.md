@@ -29,6 +29,7 @@ __init__.py::_migrate_2_4_to_2_5::async_update_entry config one-off minor-versio
 __init__.py::_migrate_2_5_to_2_6::async_update_entry config one-off options schema migration at setup; writes the backup marker, applies the key mapping, sets the default battery throughput cost when absent, bumps the minor version; touches options only
 __init__.py::_migrate_2_6_to_2_7::async_update_entry config one-off options migration at setup; moves two retired option keys into _retired_options, touches options only
 __init__.py::_migrate_2_7_to_2_8::async_update_entry config one-off options migration at setup; adds discovered source sensors for keys never stored and records them in the backup marker, touches options only
+__init__.py::_migrate_2_8_to_2_9::async_update_entry config one-off options migration at setup; adds the add-only value_origin mapping, touches options only
 config_flow.py::AlphaEmsOptionsFlow.async_step_outage::async_save storage saves the user's outage target policy in our own outage store; no actuator effect
 config_flow.py::AlphaEmsOptionsFlow.async_step_outage_priorities::async_save storage saves the user's outage priorities in our own outage store; no actuator effect
 __init__.py::async_remove_entry::async_remove storage runs only when the user removes the config entry; deletes our own stores
@@ -52,7 +53,8 @@ ems_ledger_store.py::LedgerStore.async_remove::async_remove storage method shari
 ems_ledger_store.py::LedgerStore.schedule_save::async_delay_save storage delayed write of our own weekly-ledger store
 ems_store.py::EmsLearnedStore.async_flush::async_save storage writes our own learned-state store; no actuator effect
 ems_store.py::EmsLearnedStore.async_remove::async_remove storage method sharing the name; deletes our own store on entry removal
-ems_restart_marker_store.py::RestartMarkerStore.async_save_marker::async_save storage writes the last-good-plan marker (timestamp, release, options hash, profile version; no plan data) after an LP cycle; no actuator effect
+ems_restart_marker_store.py::RestartMarkerStore.async_save_marker::async_save storage writes the last-good-plan marker (timestamp, release, options hash, profile version; marker only) after an LP cycle; no actuator effect
+ems_restart_marker_store.py::RestartMarkerStore.async_save_plan::async_save storage writes the last-valid-plan snapshot (compact per-quarter kWh, no owner data) next to the marker; no actuator effect
 ems_runner.py::ShadowRunner._persist_ev_write::async_save storage hands the last written EV limit to our own EV write-state store; no actuator effect, the charger is not called
 ems_store.py::EvWriteStore.async_remove::async_remove storage method sharing the name; deletes our own EV write-state store on entry removal
 ems_store.py::EvWriteStore.async_save::async_save storage writes our own last-written EV limit store; restoring it never writes to the charger

@@ -241,6 +241,9 @@ LEDGER_STORE_SAVE_DELAY: Final = 30
 
 #: Planner cadence in minutes; a restart marker older than one plan cycle is invalid.
 PLAN_CYCLE_MINUTES: Final = 15
+#: Maximum age of a stored plan snapshot. Equals ems_runner.LP_STALE_MINUTES
+#: (a test guards that); not imported from there to avoid an import cycle.
+PLAN_SNAPSHOT_MAX_AGE_MINUTES: Final = 30
 #: Last-good-plan marker (no plan data, no owner data) of one config entry.
 RESTART_MARKER_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.restart_marker"
 RESTART_MARKER_STORAGE_VERSION: Final = 1
