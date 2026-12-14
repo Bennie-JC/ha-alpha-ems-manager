@@ -8,6 +8,7 @@ Opt-in: without a selected supplier nothing here does anything.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -556,13 +557,11 @@ def sync_registry_issue(coord: Any) -> None:
     reasons = "; ".join(resolution.reasons) if resolution else ""
     groups = {"compensation": "-", "costs": "-", "conditional_bonus": "-"}
     if resolution is not None:
-        try:
+        with contextlib.suppress(ValueError):
             groups = term_group_texts(
                 resolution.pending or resolution.profile,
                 _load_terms(cfg, _BUNDLED, dt_util.now().date()),
             )
-        except ValueError:
-            pass
     # Without any confirmed version to fall back on the prices stay unknown, so
     # that state gets its own text; one issue id either way.
     key = None
