@@ -138,3 +138,16 @@ def test_daily_energy_entity_is_redacted():
     field = out["sections"]["house_load"][0]["daily_energy_entity"]
     assert field["has_value"] is True
     assert field["value"].startswith("entity_")
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_export_does_not_carry_registry_facts(name):
+    """unique_id, config entry, area and user names never reach the export."""
+    snap = ALL_SCENARIOS[name]().snapshot
+    text = json.dumps(redacted_profile(_profile(snap)))
+    for key in ("unique_id", "config_entry_id", "area_id", "name_by_user"):
+        assert key not in text
+    for ent in snap.entities:
+        for value in (ent.unique_id, ent.config_entry_id, ent.area_id):
+            if value:
+                assert value not in text

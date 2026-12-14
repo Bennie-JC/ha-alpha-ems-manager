@@ -21,6 +21,11 @@ class DeviceSnap:
     config_entry_ids: tuple[str, ...] = ()
     sw_version: str | None = None
     via_device_id: str | None = None
+    area_id: str | None = None
+    hw_version: str | None = None
+    entry_type: str | None = None
+    # The name the user gave the device (`name` prefers it when set).
+    name_by_user: str | None = None
 
 
 @dataclass(frozen=True)
@@ -40,6 +45,12 @@ class EntitySnap:
     hidden: bool = False
     # Registry capabilities as sorted (key, value) pairs (hashable).
     capabilities: tuple[tuple[str, object], ...] = ()
+    area_id: str | None = None
+    unique_id: str | None = None
+    config_entry_id: str | None = None
+    has_entity_name: bool | None = None
+    # The name the user gave the entity (registry `name`).
+    name_by_user: str | None = None
 
 
 @dataclass(frozen=True)

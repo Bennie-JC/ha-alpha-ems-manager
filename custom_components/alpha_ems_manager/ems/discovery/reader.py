@@ -51,6 +51,10 @@ def _pairs(mapping: Any) -> tuple[tuple[str, object], ...]:
     )
 
 
+def _opt_str(value: Any) -> str | None:
+    return None if value is None else str(value)
+
+
 def _config_entries(hass: HomeAssistant) -> tuple[ConfigEntrySnap, ...]:
     return tuple(
         ConfigEntrySnap(
@@ -76,6 +80,10 @@ def _devices(hass: HomeAssistant) -> tuple[DeviceSnap, ...]:
                 config_entry_ids=tuple(sorted(getattr(dev, "config_entries", ()))),
                 sw_version=getattr(dev, "sw_version", None),
                 via_device_id=getattr(dev, "via_device_id", None),
+                area_id=_opt_str(getattr(dev, "area_id", None)),
+                hw_version=getattr(dev, "hw_version", None),
+                entry_type=_enum_value(getattr(dev, "entry_type", None)),
+                name_by_user=getattr(dev, "name_by_user", None),
             )
         )
     return tuple(sorted(out, key=lambda d: d.device_id))
@@ -110,6 +118,11 @@ def _entities(hass: HomeAssistant) -> tuple[EntitySnap, ...]:
                 translation_key=getattr(ent, "translation_key", None),
                 hidden=getattr(ent, "hidden_by", None) is not None,
                 capabilities=_pairs(getattr(ent, "capabilities", None)),
+                area_id=_opt_str(getattr(ent, "area_id", None)),
+                unique_id=_opt_str(getattr(ent, "unique_id", None)),
+                config_entry_id=_opt_str(getattr(ent, "config_entry_id", None)),
+                has_entity_name=getattr(ent, "has_entity_name", None),
+                name_by_user=getattr(ent, "name", None),
             )
         )
     return tuple(sorted(out, key=lambda e: e.entity_id))
