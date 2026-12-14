@@ -200,7 +200,7 @@ from .const import (
 )
 from .coordinator import AlphaEmsCoordinator, grid_purchase_blocks
 from .data_provider.measured import measured_load_today
-from .ems.ev.expectation import expected_ev_kwh
+from .ems.ev.expectation import REASON_PATTERN_UNRELIABLE, expected_ev_kwh
 from .ems.ev.plan_view import DECISION_REASONS as EV_DECISION_REASONS
 from .ems.ev.plan_view import REASON_DISABLED
 from .ems.execution.decision import QuarterDecision, signed_power_kw
@@ -577,27 +577,21 @@ def _ng_net_return_attributes(
     return attributes
 
 
-def _ng_start_advice_available(coordinator: AlphaEmsCoordinator) -> bool:
-    snapshot = _insight(coordinator)
-    return (
-        snapshot is not None
-        and snapshot.start_advice is not None
-        and snapshot.start_advice_at is not None
-    )
-
-
 def _ng_start_advice_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     snapshot = _insight(coordinator)
     advice = None if snapshot is None else snapshot.start_advice
     start = None if snapshot is None else snapshot.start_advice_at
-    if advice is None or start is None:
-        return {}
-    length = advice.end_step - advice.start_step
-    return {
-        "end": start + length * timedelta(minutes=15),
-        "cost_eur": advice.cost_eur,
-        "saving_eur": advice.saving_eur,
-    }
+    attrs: dict[str, Any] = {}
+    if advice is not None and start is not None:
+        length = advice.end_step - advice.start_step
+        attrs = {
+            "end": start + length * timedelta(minutes=15),
+            "cost_eur": advice.cost_eur,
+            "saving_eur": advice.saving_eur,
+        }
+    return _with_value_reason(
+        coordinator, SENSOR_NG_START_ADVICE_TIME, attrs, _ng_field("start_advice_at")
+    )
 
 
 def _ng_tariffs_updated(coordinator: AlphaEmsCoordinator) -> datetime | None:
@@ -2975,7 +2969,6 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=_ng_field("start_advice_at"),
         attributes_fn=_ng_start_advice_attributes,
-        available_fn=_ng_start_advice_available,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_NG_TARIFFS_UPDATED,
@@ -3495,23 +3488,32 @@ def _ev_expectation(coordinator: AlphaEmsCoordinator, day_offset: int) -> Any:
     )
 
 
-def _ev_expected_value(day_offset: int) -> Callable[[AlphaEmsCoordinator], float]:
-    def value(coordinator: AlphaEmsCoordinator) -> float:
-        return _round(_ev_expectation(coordinator, day_offset).kwh) or 0.0
+def _ev_expected_value(
+    day_offset: int,
+) -> Callable[[AlphaEmsCoordinator], float | None]:
+    def value(coordinator: AlphaEmsCoordinator) -> float | None:
+        result = _ev_expectation(coordinator, day_offset)
+        if result.reason == REASON_PATTERN_UNRELIABLE:
+            return None
+        return _round(result.kwh) or 0.0
 
     return value
 
 
 def _ev_expected_attributes(
     day_offset: int,
+    key: str,
 ) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
+    value_fn = _ev_expected_value(day_offset)
+
     def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         result = _ev_expectation(coordinator, day_offset)
-        return {
+        attrs = {
             "source": result.source,
             "reliability_percent": result.reliability_percent,
             "reason": result.reason,
         }
+        return _with_value_reason(coordinator, key, attrs, value_fn)
 
     return attributes
 
@@ -3526,7 +3528,7 @@ def _ev_expected_sensor(
         device_class=SensorDeviceClass.ENERGY,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         value_fn=_ev_expected_value(day_offset),
-        attributes_fn=_ev_expected_attributes(day_offset),
+        attributes_fn=_ev_expected_attributes(day_offset, key),
         unrecorded=True,
     )
 

@@ -651,19 +651,21 @@ def test_planned_charge_gives_tomorrow_the_planned_kwh() -> None:
     assert attrs["source"] == "plan"
     assert attrs["reason"] == "planned"
     assert attrs["reliability_percent"] is None
-    assert EV_DAY["expected_ev_today"].value_fn(coordinator) == pytest.approx(0.0)
+    # Nothing planned today and no reliable pattern: unknown, not a zero.
+    assert EV_DAY["expected_ev_today"].value_fn(coordinator) is None
 
 
 @pytest.mark.usefixtures("_pin_now")
-def test_a_session_today_without_a_plan_gives_tomorrow_zero() -> None:
+def test_a_session_today_without_a_plan_gives_tomorrow_no_value() -> None:
     today = NOW.date()
     days = {today: SimpleNamespace(ev_total_kwh=12.0)}
     coordinator = _ev_coordinator(None, days)
-    assert EV_DAY["expected_ev_tomorrow"].value_fn(coordinator) == 0.0
+    assert EV_DAY["expected_ev_tomorrow"].value_fn(coordinator) is None
     attrs = EV_DAY["expected_ev_tomorrow"].attributes_fn(coordinator)
     assert attrs["source"] == "none"
     assert attrs["reliability_percent"] is None
-    assert EV_DAY["expected_ev_today"].value_fn(coordinator) == 0.0
+    assert attrs["unavailable_reason"] == "pattern_unreliable"
+    assert EV_DAY["expected_ev_today"].value_fn(coordinator) is None
 
 
 @pytest.mark.usefixtures("_pin_now")
