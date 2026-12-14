@@ -17,12 +17,17 @@ from custom_components.alpha_ems_manager import alphaess_adapter as adapter
 from custom_components.alpha_ems_manager import const
 from custom_components.alpha_ems_manager import coordinator as coord_mod
 from custom_components.alpha_ems_manager.alphaess_device import (
+    DISPATCH_CUTOFF_SOC,
+    DISPATCH_DURATION,
     DISPATCH_ENABLE,
+    DISPATCH_MODE_SELECT,
+    DISPATCH_POWER,
     DISPATCH_PV_SWITCH,
     device_charge_cutoff_percent,
     device_cutoff_percent,
     device_power_kw,
     plan_dispatch_cleanup,
+    plan_dispatch_floor_hold,
     plan_dispatch_stop,
 )
 from custom_components.alpha_ems_manager.ems.execution.executability import (
@@ -324,8 +329,195 @@ def test_a_failed_stop_keeps_the_pv_switch_untouched_until_it_lands() -> None:
 def test_the_restore_plans_are_pure_and_write_no_flash_backed_register() -> None:
     assert plan_dispatch_stop() == plan_dispatch_stop()
     assert plan_dispatch_cleanup() == plan_dispatch_cleanup()
-    for step in plan_dispatch_stop() + plan_dispatch_cleanup():
+    assert plan_dispatch_floor_hold(20, 20) == plan_dispatch_floor_hold(20, 20)
+    for step in (
+        plan_dispatch_stop()
+        + plan_dispatch_cleanup()
+        + plan_dispatch_floor_hold(20, 20)
+    ):
         assert not step.entity_id.endswith("max_feed_to_grid")
+
+
+def _reserve(configured: float, discharge_floor: float | None):
+    from custom_components.alpha_ems_manager.battery import BatteryReserve
+
+    return BatteryReserve(
+        configured_min_soc_percent=configured,
+        effective_min_soc_percent=configured,
+        source=const.RESERVE_CONFIGURED,
+        discharge_floor_percent=discharge_floor,
+    )
+
+
+# emergency reserve: off (no floor beyond the resting cutoff), on-not-raised
+# (the configured floor), on-raised (a higher emergency floor).
+_RESERVES = [
+    pytest.param(None, None, id="no-plan-reserve-off"),
+    pytest.param(_reserve(0, None), None, id="off"),
+    pytest.param(_reserve(10, None), 11, id="on-not-raised"),
+    pytest.param(_reserve(10, 30), 31, id="on-raised"),
+]
+
+
+@pytest.mark.parametrize("scope", [const.STOP_SCOPE_ROW, const.STOP_SCOPE_CAMPAIGN])
+@pytest.mark.parametrize(("reserve", "expected_floor"), _RESERVES)
+def test_end_of_row_keeps_a_floor_hold_when_a_floor_applies(
+    reserve, expected_floor, scope
+) -> None:
+    sent: list = []
+    coord = _coordinator(sent, const.EXECUTION_INTENT_GRID_CHARGE)
+    coord.data = (
+        {} if reserve is None else {"battery_plan": SimpleNamespace(reserve=reserve)}
+    )
+    written: list = []
+    base_send = coord._async_send_locked
+
+    async def send(steps, *, now, verify):
+        written.append(steps)
+        return await base_send(steps, now=now, verify=verify)
+
+    coord._async_send_locked = send
+    asyncio.run(
+        coord._async_stop_dispatch(
+            NOW, MagicMock(dispatch_duration_minutes=20.0), "row", scope=scope
+        )
+    )
+    assert len(written) == 2
+    assert written[0] == plan_dispatch_stop()
+    second = written[1]
+    if expected_floor is None:
+        assert second == plan_dispatch_cleanup()
+        return
+    # A hold: mode 2, power 0, cutoff at the floor, enable last, volatile only.
+    assert second == plan_dispatch_floor_hold(expected_floor, 25)
+    by_entity = {s.entity_id: s for s in second}
+    assert by_entity[DISPATCH_POWER].value == 0.0
+    assert by_entity[DISPATCH_CUTOFF_SOC].value == float(expected_floor)
+    assert by_entity[DISPATCH_DURATION].value == 25.0
+    assert DISPATCH_MODE_SELECT in by_entity
+    assert second[-1].entity_id == DISPATCH_ENABLE
+    assert len(second) <= 6  # bounded writes per stop
+    assert all(not s.entity_id.endswith("max_feed_to_grid") for s in second)
+
+
+# -- the floor hold is renewed, so it never lapses ---------------------------
+
+
+def _holding_coordinator(sent: list, reserve):
+    coord = _coordinator(sent, const.EXECUTION_INTENT_GRID_CHARGE)
+    coord.store = SimpleNamespace(execution_record=None)
+    coord._carried = None
+    coord._floor_hold = None
+    coord.data = (
+        {} if reserve is None else {"battery_plan": SimpleNamespace(reserve=reserve)}
+    )
+    return coord
+
+
+def _hold_snapshot(*, active: bool, duration: float):
+    return SimpleNamespace(dispatch_active=active, dispatch_duration_minutes=duration)
+
+
+@pytest.mark.parametrize(("reserve", "expected_floor"), _RESERVES)
+def test_the_floor_hold_is_renewed_before_it_expires_and_never_lapses(
+    reserve, expected_floor
+) -> None:
+    from datetime import timedelta
+
+    sent: list = []
+    coord = _holding_coordinator(sent, reserve)
+    asyncio.run(
+        coord._async_stop_dispatch(
+            NOW,
+            _hold_snapshot(active=True, duration=20.0),
+            "row",
+            scope=const.STOP_SCOPE_ROW,
+        )
+    )
+    del sent[:]
+    if expected_floor is None:
+        # No floor applies: the cleanup ran, nothing is held and nothing renews.
+        assert coord._floor_hold is None
+        asyncio.run(
+            coord._async_renew_floor_hold(
+                NOW + timedelta(minutes=30), _hold_snapshot(active=False, duration=0)
+            )
+        )
+        assert sent == []
+        return
+    duration = 25.0
+    writes_per_quarter = 0
+    # Every minute for an hour: the written duration is never allowed to run out.
+    expires = NOW + timedelta(minutes=duration)
+    for minute in range(1, 61):
+        t = NOW + timedelta(minutes=minute)
+        before = len(sent)
+        asyncio.run(
+            coord._async_renew_floor_hold(
+                t, _hold_snapshot(active=True, duration=duration)
+            )
+        )
+        if len(sent) > before:
+            step_ids = [s[0] for s in sent[-1]]
+            assert DISPATCH_DURATION in step_ids
+            assert DISPATCH_CUTOFF_SOC in step_ids
+            assert DISPATCH_ENABLE not in step_ids  # volatile re-arm only
+            assert DISPATCH_POWER not in step_ids
+            duration = 20.0 if duration == 25.0 else 25.0
+            expires = t + timedelta(minutes=duration)
+            if minute <= 15:
+                writes_per_quarter += 1
+        assert t < expires, "the hold would have lapsed"
+    assert 1 <= writes_per_quarter <= 2
+
+
+def test_an_expired_hold_is_written_again_in_full_at_the_floor() -> None:
+    sent: list = []
+    coord = _coordinator(sent, const.EXECUTION_INTENT_GRID_CHARGE)
+    coord.store = SimpleNamespace(execution_record=None)
+    coord._carried = None
+    coord.data = {"battery_plan": SimpleNamespace(reserve=_reserve(10, 30))}
+    coord._floor_hold = (31, NOW)
+    asyncio.run(
+        coord._async_renew_floor_hold(NOW, _hold_snapshot(active=False, duration=0.0))
+    )
+    assert sent == [
+        tuple((s.entity_id, s.service) for s in plan_dispatch_floor_hold(31, 20))
+    ]
+
+
+def test_a_run_taking_over_ends_the_hold_without_writing() -> None:
+    sent: list = []
+    coord = _holding_coordinator(sent, _reserve(10, None))
+    coord._floor_hold = (11, NOW)
+    coord.store = SimpleNamespace(execution_record={"intent": "x"})
+    asyncio.run(
+        coord._async_renew_floor_hold(NOW, _hold_snapshot(active=True, duration=20.0))
+    )
+    assert coord._floor_hold is None
+    assert sent == []
+
+
+def test_the_hold_ends_with_the_resting_cleanup_once_no_floor_applies() -> None:
+    sent: list = []
+    coord = _holding_coordinator(sent, None)
+    coord._floor_hold = (31, NOW)
+    asyncio.run(
+        coord._async_renew_floor_hold(NOW, _hold_snapshot(active=True, duration=20.0))
+    )
+    assert sent == []  # not due yet: nothing is written
+    assert coord._floor_hold is not None
+    # due now: floor gone -> stop then cleanup
+    from datetime import timedelta
+
+    coord._floor_hold = (31, NOW - timedelta(minutes=11))
+    del sent[:]
+    asyncio.run(
+        coord._async_renew_floor_hold(NOW, _hold_snapshot(active=True, duration=20.0))
+    )
+    assert sent[0] == ((DISPATCH_ENABLE, "turn_off"),)
+    assert sent[1] == tuple((s.entity_id, s.service) for s in plan_dispatch_cleanup())
+    assert coord._floor_hold is None
 
 
 # -- the PV curtail actuator --------------------------------------------------

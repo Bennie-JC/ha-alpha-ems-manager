@@ -361,6 +361,7 @@ def test_coordinator_write_call_sites_are_unchanged():
     assert {c for n, c in found if n == "_async_send_locked"} == {
         "_async_correct_setpoint",
         "_async_emergency_self_stop",
+        "_async_renew_floor_hold",
         "_async_hold_at_zero",
         "_async_stop_dispatch",
     }
