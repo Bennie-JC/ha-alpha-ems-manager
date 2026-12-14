@@ -398,3 +398,123 @@ def test_end_of_row_keeps_a_floor_hold_when_a_floor_applies(
     assert second[-1].entity_id == DISPATCH_ENABLE
     assert len(second) <= 6  # bounded writes per stop
     assert all(not s.entity_id.endswith("max_feed_to_grid") for s in second)
+
+
+# -- the floor hold is renewed, so it never lapses ---------------------------
+
+
+def _holding_coordinator(sent: list, reserve):
+    coord = _coordinator(sent, const.EXECUTION_INTENT_GRID_CHARGE)
+    coord.store = SimpleNamespace(execution_record=None)
+    coord._carried = None
+    coord._floor_hold = None
+    coord.data = (
+        {} if reserve is None else {"battery_plan": SimpleNamespace(reserve=reserve)}
+    )
+    return coord
+
+
+def _hold_snapshot(*, active: bool, duration: float):
+    return SimpleNamespace(dispatch_active=active, dispatch_duration_minutes=duration)
+
+
+@pytest.mark.parametrize(("reserve", "expected_floor"), _RESERVES)
+def test_the_floor_hold_is_renewed_before_it_expires_and_never_lapses(
+    reserve, expected_floor
+) -> None:
+    from datetime import timedelta
+
+    sent: list = []
+    coord = _holding_coordinator(sent, reserve)
+    asyncio.run(
+        coord._async_stop_dispatch(
+            NOW,
+            _hold_snapshot(active=True, duration=20.0),
+            "row",
+            scope=const.STOP_SCOPE_ROW,
+        )
+    )
+    del sent[:]
+    if expected_floor is None:
+        # No floor applies: the cleanup ran, nothing is held and nothing renews.
+        assert coord._floor_hold is None
+        asyncio.run(
+            coord._async_renew_floor_hold(
+                NOW + timedelta(minutes=30), _hold_snapshot(active=False, duration=0)
+            )
+        )
+        assert sent == []
+        return
+    duration = 25.0
+    writes_per_quarter = 0
+    # Every minute for an hour: the written duration is never allowed to run out.
+    expires = NOW + timedelta(minutes=duration)
+    for minute in range(1, 61):
+        t = NOW + timedelta(minutes=minute)
+        before = len(sent)
+        asyncio.run(
+            coord._async_renew_floor_hold(
+                t, _hold_snapshot(active=True, duration=duration)
+            )
+        )
+        if len(sent) > before:
+            step_ids = [s[0] for s in sent[-1]]
+            assert DISPATCH_DURATION in step_ids
+            assert DISPATCH_CUTOFF_SOC in step_ids
+            assert DISPATCH_ENABLE not in step_ids  # volatile re-arm only
+            assert DISPATCH_POWER not in step_ids
+            duration = 20.0 if duration == 25.0 else 25.0
+            expires = t + timedelta(minutes=duration)
+            if minute <= 15:
+                writes_per_quarter += 1
+        assert t < expires, "the hold would have lapsed"
+    assert 1 <= writes_per_quarter <= 2
+
+
+def test_an_expired_hold_is_written_again_in_full_at_the_floor() -> None:
+    sent: list = []
+    coord = _coordinator(sent, const.EXECUTION_INTENT_GRID_CHARGE)
+    coord.store = SimpleNamespace(execution_record=None)
+    coord._carried = None
+    coord.data = {"battery_plan": SimpleNamespace(reserve=_reserve(10, 30))}
+    coord._floor_hold = (31, NOW)
+    asyncio.run(
+        coord._async_renew_floor_hold(NOW, _hold_snapshot(active=False, duration=0.0))
+    )
+    assert sent == [
+        tuple((s.entity_id, s.service) for s in plan_dispatch_floor_hold(31, 20))
+    ]
+
+
+def test_a_run_taking_over_ends_the_hold_without_writing() -> None:
+    sent: list = []
+    coord = _holding_coordinator(sent, _reserve(10, None))
+    coord._floor_hold = (11, NOW)
+    coord.store = SimpleNamespace(execution_record={"intent": "x"})
+    asyncio.run(
+        coord._async_renew_floor_hold(NOW, _hold_snapshot(active=True, duration=20.0))
+    )
+    assert coord._floor_hold is None
+    assert sent == []
+
+
+def test_the_hold_ends_with_the_resting_cleanup_once_no_floor_applies() -> None:
+    sent: list = []
+    coord = _holding_coordinator(sent, None)
+    coord._floor_hold = (31, NOW)
+    asyncio.run(
+        coord._async_renew_floor_hold(NOW, _hold_snapshot(active=True, duration=20.0))
+    )
+    assert sent == []  # not due yet: nothing is written
+    assert coord._floor_hold is not None
+    # due now: floor gone -> stop then cleanup
+    from datetime import timedelta
+
+    coord._floor_hold = (31, NOW - timedelta(minutes=11))
+    del sent[:]
+    asyncio.run(
+        coord._async_renew_floor_hold(NOW, _hold_snapshot(active=True, duration=20.0))
+    )
+    assert sent[0] == ((DISPATCH_ENABLE, "turn_off"),)
+    assert sent[1] == tuple((s.entity_id, s.service) for s in plan_dispatch_cleanup())
+    assert coord._floor_hold is None

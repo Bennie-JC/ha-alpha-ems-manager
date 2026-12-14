@@ -264,6 +264,7 @@ from .const import (
     EXECUTION_VERIFY_MARKER_ON,
     EXECUTION_VERIFY_NO_FAMILY_ACTIVE,
     EXECUTION_WITHDRAWAL_STOP_REASONS,
+    FLOOR_HOLD_RENEW_MINUTES,
     HOLD_REASON_QUARTER_SATISFIED,
     HOLD_REASON_RATE_BELOW_RESOLUTION,
     HOLD_WRITE_FAILURE_LIMIT,
@@ -2670,6 +2671,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: does not, the timer is not being refreshed and the run is stopped.
         self._sustained_deadline: datetime | None = None
         self._sustained_run_id: str | None = None
+        #: The floor hold left running after a row end or stop: the rounded floor
+        #: it was written at and when it was last written. It is renewed by the
+        #: physical tick until a run takes over or no floor applies any more.
+        self._floor_hold: tuple[int, datetime] | None = None
         #: What the pending write would do, held between building and sending.
         self._pending_deadline: datetime | None = None
         self._pending_run_id: str | None = None
@@ -3398,6 +3403,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         snapshot = read_snapshot(self.hass, options=self._schedule_options)
         self._record_dispatch_start_sample(snapshot, now, cadence=CADENCE_PHYSICAL_TICK)
         self._observe_arm(snapshot, now)
+
+        await self._async_renew_floor_hold(now, snapshot)
 
         if ended is not None:
             # The row that was being executed has finished. Close it whatever
@@ -8083,6 +8090,52 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         await self._async_stop_dispatch(now, snapshot, reason, scope=STOP_SCOPE_ABORT)
 
+    async def _async_renew_floor_hold(self, now: datetime, snapshot: Any) -> None:
+        """Renew the floor hold before its dead-man expires, with the lock held.
+
+        **A one-shot hold would lapse.** After a row end with no next row the
+        dispatch is left at mode 2, power 0 and the floor cutoff; when its duration
+        runs out AlphaESS returns to self-consumption and can drain below the
+        reserve. So the physical tick re-decides the floor and re-writes the volatile
+        cutoff and duration every :data:`FLOOR_HOLD_RENEW_MINUTES` -- well inside the
+        20/25-minute dead-man, and at most a handful of writes per quarter. If the
+        dispatch is found inactive the whole hold is written again.
+
+        The hold ends when a run takes over (a record or a carried run exists) or
+        when no floor applies any more, which is when the resting cleanup runs.
+        """
+        hold = getattr(self, "_floor_hold", None)
+        if hold is None:
+            return
+        if self.store.execution_record is not None or self._carried is not None:
+            self._floor_hold = None
+            return
+        _floor, written_at = hold
+        active = bool(snapshot is not None and snapshot.dispatch_active)
+        due = (now - written_at).total_seconds() >= FLOOR_HOLD_RENEW_MINUTES * 60
+        if active and not due:
+            return
+        wanted = self._floor_hold_percent()
+        if wanted is None:
+            # No floor applies any more: the stop and the resting values.
+            if active and not await self._async_send_locked(
+                plan_dispatch_stop(),
+                now=now,
+                verify=EXECUTION_VERIFY_DISPATCH_INACTIVE,
+            ):
+                return
+            await self._async_send_locked(plan_dispatch_cleanup(), now=now, verify=None)
+            self._floor_hold = None
+            return
+        previous = None if snapshot is None else snapshot.dispatch_duration_minutes
+        duration = deadman_minutes(previous)
+        if active:
+            steps = plan_dispatch_cutoff(wanted) + plan_dispatch_rearm(duration)
+        else:
+            steps = plan_dispatch_floor_hold(wanted, duration)
+        if await self._async_send_locked(steps, now=now, verify=None):
+            self._floor_hold = (wanted, now)
+
     @callback
     def _floor_hold_percent(self) -> int | None:
         """Return the rounded reserve floor a stop must hold, or ``None``.
@@ -8173,7 +8226,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if authority != DISPATCH_WRITE_NONE:
             self._note_lifecycle(LIFECYCLE_STOPPED, now)
         if authority == DISPATCH_WRITE_FULL:
-            floor = self._floor_hold_percent()
+            floor = None if scope == STOP_SCOPE_ABORT else self._floor_hold_percent()
             if floor is not None:
                 # **A floor hold, not the 4 % cleanup.** Resting values would let
                 # AlphaESS fall back to self-consumption and drain below the
@@ -8190,7 +8243,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     now=now,
                     verify=None,
                 )
+                self._floor_hold = (floor, now)
             else:
+                self._floor_hold = None
                 await self._async_send_locked(
                     plan_dispatch_cleanup(), now=now, verify=None
                 )

@@ -1424,6 +1424,10 @@ CONTROL_MAX_DURATION_MINUTES: Final = 480
 CONTROL_CUTOFF_MIN_PERCENT: Final = 4
 CONTROL_CUTOFF_MAX_PERCENT: Final = 100
 
+#: How often the floor hold left after a row end or stop is renewed. Well inside
+#: the 20/25-minute dead-man, so the hold never lapses between two renewals.
+FLOOR_HOLD_RENEW_MINUTES: Final = 10
+
 #: Percent represented by one bit of the device's cutoff register.
 #:
 #: The control surface converts percent to register bits by truncation, so a
