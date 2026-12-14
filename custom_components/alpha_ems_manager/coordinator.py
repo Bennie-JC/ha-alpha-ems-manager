@@ -5133,7 +5133,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         Reads the own price store and prices it with ``AllInPriceService`` and
         the runner's ``_tariff_options`` (supplier profile included), the pair the
-        LP uses. Empty, so the sensors are unknown, only when there is no store,
+        LP uses. A quarter whose local date has no resolved supplier profile
+        keeps its market price but no all-in price. Empty, so the sensors are
+        unknown, only when there is no store,
         no tariff options, pricing raised (the reason is kept in
         ``priced_quarters_error`` and logged once), or the store is empty; a
         market price is never shown as an all-in price. The sensors additionally
@@ -5147,9 +5149,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if store is None:
             return []
         stored_days = tuple((day, store.get_day(day)) for day in store.days())
+        tz = dt_util.get_default_time_zone()
         options = _runner_tariff_options(
             self.config,
-            dt_util.get_default_time_zone(),
+            tz,
             [
                 start
                 for _, stored in stored_days
@@ -5179,6 +5182,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             rows = []
         else:
             self.priced_quarters_error = None
+        if options.unresolved_profile_dates:
+            # A quarter whose date has no supplier profile is never shown with a
+            # plain-option price: its all-in prices stay unknown (#1402).
+            unresolved = frozenset(options.unresolved_profile_dates)
+            rows = [
+                (start, market, None, None)
+                if start.astimezone(tz).date() in unresolved
+                else (start, market, imp, exp)
+                for start, market, imp, exp in rows
+            ]
         self._priced_quarters_cache = (key, rows)
         return rows
 
