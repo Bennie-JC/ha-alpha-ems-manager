@@ -422,27 +422,67 @@ def test_netting_haircut_keeps_pv_self_consumption_via_the_battery() -> None:
     )
 
 
-# SHA-256 of ``json.dumps(plan.to_dict(), sort_keys=True)`` for the battery-only
-# problems below, taken from the beta.64 code before the phase and comfort rows.
-_BETA64_PLAN_HASHES = {
-    0: "59ae149d035762ab50f91228ad691c07a1e64ef374061e3cf76c526baaf25bd1",
-    3: "4fc0c42176c947b4ee467b24ae42d561011f591febe78c4657e058d293bd04b8",
+# Optimal objective (EUR) of the battery-only problems below, solved with the
+# beta.64 code (ba50624, before the phase and comfort rows). The LP has several
+# equal-cost optima, so HiGHS may return a different vertex (or different last
+# float bits) per CPU; a hash of the full plan was host-dependent. The objective
+# is unique, and the hard per-quarter invariants hold for every optimum.
+_BETA64_OBJECTIVE_EUR = {
+    0: -1.7364930931973783,
+    3: -1.7518010445654177,
 }
+# A thousandth of a cent: far above solver noise, far below any real plan change.
+_OBJECTIVE_TOL_EUR = 1e-5
+_KWH_TOL = 1e-6
 
 
-@pytest.mark.parametrize("seed", sorted(_BETA64_PLAN_HASHES))
+def _assert_battery_plan_invariants(problem: Problem, plan) -> None:
+    b = problem.battery
+    floor = b.capacity_kwh * b.min_soc_frac
+    ceiling = b.capacity_kwh * b.max_soc_frac
+    charge_cap = b.max_charge_kw * problem.step_h
+    discharge_cap = b.max_discharge_kw * problem.step_h
+    inverter_cap = problem.inverter.max_ac_kw * problem.step_h
+    prev_soc = problem.soc0_kwh
+    assert len(plan.steps) == problem.steps
+    for t, s in enumerate(plan.steps):
+        # SoC stays within its bounds; the minimum SoC is the reserve floor.
+        assert floor - _KWH_TOL <= s.soc_kwh <= ceiling + _KWH_TOL, t
+        # Battery power limits, no simultaneous charge and discharge.
+        assert -_KWH_TOL <= s.charge_ac_kwh <= charge_cap + _KWH_TOL, t
+        assert -_KWH_TOL <= s.discharge_ac_kwh <= discharge_cap + _KWH_TOL, t
+        assert min(s.charge_ac_kwh, s.discharge_ac_kwh) <= _KWH_TOL, t
+        # No discharge (and so no battery export) from a quarter starting at the floor.
+        if prev_soc <= floor + _KWH_TOL:
+            assert s.discharge_ac_kwh <= _KWH_TOL, t
+        # Inverter AC limit; PV use within the forecast; no grid-to-grid export.
+        assert (
+            s.pv_used_kwh + s.discharge_ac_kwh - s.spill_kwh <= inverter_cap + _KWH_TOL
+        ), t
+        assert s.pv_used_kwh <= problem.pv_kwh[t] + _KWH_TOL, t
+        assert s.export_kwh <= s.pv_used_kwh + s.discharge_ac_kwh + _KWH_TOL, t
+        # Energy balance of the quarter.
+        supply = s.import_kwh + s.pv_used_kwh + s.discharge_ac_kwh
+        demand = problem.load_kwh[t] + s.charge_ac_kwh + s.export_kwh + s.spill_kwh
+        assert supply == pytest.approx(demand, abs=_KWH_TOL), t
+        prev_soc = s.soc_kwh
+    assert plan.end_soc_kwh == pytest.approx(prev_soc, abs=_KWH_TOL)
+
+
+@pytest.mark.parametrize("seed", sorted(_BETA64_OBJECTIVE_EUR))
 def test_battery_only_plan_equals_beta64(seed: int) -> None:
-    import hashlib
-    import json
-
     from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
 
     base = _day_problem(seed, wear=0.02)
     plan = solve_plan(base)
-    digest = hashlib.sha256(
-        json.dumps(plan.to_dict(), sort_keys=True).encode()
-    ).hexdigest()
-    assert digest == _BETA64_PLAN_HASHES[seed]
+    assert plan.status == "Optimal"
+    assert plan.objective_eur == pytest.approx(
+        _BETA64_OBJECTIVE_EUR[seed], abs=_OBJECTIVE_TOL_EUR
+    )
+    assert plan.breakdown.total_eur == pytest.approx(
+        plan.objective_eur, abs=_OBJECTIVE_TOL_EUR
+    )
+    _assert_battery_plan_invariants(base, plan)
     assert "comfort_slack_kwh" not in plan.to_dict()
     # Explicitly empty new inputs change nothing either.
     explicit = Problem(**{**base.__dict__, "phase_limit_kw": None, "comfort": ()})
