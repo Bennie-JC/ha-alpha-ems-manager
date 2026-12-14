@@ -325,7 +325,13 @@ async def test_price_block_reports_tariff_rules(
     price = await download(hass, setup_integration)
 
     rules = price["tariff_rules"]
-    assert set(rules) == {"rules_from", "rules_from_source", "fields", "confirmed"}
+    assert set(rules) == {
+        "rules_from",
+        "rules_from_source",
+        "fields",
+        "fields_at_rules_from",
+        "confirmed",
+    }
     assert rules["rules_from_source"] == "auto"
     assert rules["rules_from"] == "2027-01-01"
     names = {f["name"]: f for f in rules["fields"]}
