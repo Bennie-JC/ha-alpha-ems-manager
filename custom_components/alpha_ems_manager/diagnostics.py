@@ -1771,6 +1771,12 @@ async def async_get_config_entry_diagnostics(
         floor_source=floor.source,
         floor_confirmed=floor.confirmed,
     )
+    enforcement = getattr(coordinator, "reserve_enforcement", None)
+    report["emergency_reserve"]["enforcement"] = {
+        "status": getattr(enforcement, "state", None),
+        "block_reason": getattr(enforcement, "block_reason", None),
+        "attempts": getattr(enforcement, "attempts", None),
+    }
     report["parameter_provenance"] = provenance_report(entry_options(coordinator))
     # Outage shadow validation evidence: counts, durations, modes, safety hits.
     outage_shadow = getattr(coordinator, "outage_shadow", None)

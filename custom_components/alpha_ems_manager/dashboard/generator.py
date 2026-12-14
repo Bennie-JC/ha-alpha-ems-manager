@@ -102,6 +102,16 @@ _FLOOR_TEMPLATE = """\
 **@LABEL_RULE@:** {{ state_attr('@E@', 'level_source') | default('-', true) }}
 {%- endif %}"""
 
+_RESERVE_STATUS_TEMPLATE = """\
+**@LABEL_LEVEL@:** {{ state_attr('@E@', 'level') | default('-', true) }}
+
+**@LABEL_REASON@:** {{ state_attr('@E@', 'reason_code') | default('-', true) }}
+
+**@LABEL_ENFORCEMENT@:** \
+{{ state_attr('@E@', 'enforcement_status') | default('-', true) }}\
+{% if state_attr('@E@', 'enforcement_block_reason') %} \
+({{ state_attr('@E@', 'enforcement_block_reason') }}){% endif %}"""
+
 _ROW = "- {{ as_timestamp(r['start']) | timestamp_custom('%H:%M') }} @TEXT@"
 _UPCOMING_TEMPLATE = (
     "{% set h = (state_attr('@E@', '@STEP@') | float(15)) / 60 %}\n"
@@ -590,6 +600,25 @@ def build_dashboard(
                 t("card_emergency_reserve"),
             )
         )
+        reason_entity = e(const.SENSOR_EMERGENCY_RESERVE_REASON)
+        if reason_entity is not None:
+            # Level, reason code and floor enforcement status come from the
+            # reason sensor's attributes (no extra entities).
+            safety.append(
+                {
+                    "type": "markdown",
+                    "title": t("card_reserve_status"),
+                    "content": _fill(
+                        _RESERVE_STATUS_TEMPLATE,
+                        {
+                            "E": reason_entity,
+                            "LABEL_LEVEL": t("reserve_row_level"),
+                            "LABEL_REASON": t("reserve_row_reason"),
+                            "LABEL_ENFORCEMENT": t("reserve_row_enforcement"),
+                        },
+                    ),
+                }
+            )
     if profile.has_outage_management:
         safety.append(_entities(keys(*_OUTAGE_KEYS), t("card_outage_management")))
     if safety:
