@@ -140,7 +140,7 @@
       },
       "grid": {
         "title": "Net en meter",
-        "description": "De netaansluiting en de huisverbruiksmeter. Het wijzigen van een bron herlaadt de integratie. De geleerde geschiedenis blijft bewaard.",
+        "description": "De netaansluiting en de huisverbruiksmeter. Het wijzigen van een bron herlaadt de integratie. De geleerde geschiedenis blijft bewaard.\n\n{sign_hint}",
         "data": {
           "house_load_entity": "Huisverbruik vermogen",
           "daily_house_load_entity": "Dagelijks huisverbruik (validatie, optioneel)",
@@ -180,7 +180,7 @@
       },
       "battery": {
         "title": "Thuisaccu",
-        "description": "De accubronnen en de grenzen van de accu zelf, gebruikt om te berekenen wat hij zou kunnen doen. Alpha EMS stuurt de accu nooit aan. Laat je de capaciteit of een vermogensgrens leeg, dan blijft de accuplanning onbeschikbaar in plaats van te gaan gokken; de geleerde geschiedenis en het prognosebewijs blijven onaangetast.",
+        "description": "De accubronnen en de grenzen van de accu zelf, gebruikt om te berekenen wat hij zou kunnen doen. Alpha EMS stuurt de accu nooit aan. Laat je de capaciteit of een vermogensgrens leeg, dan blijft de accuplanning onbeschikbaar in plaats van te gaan gokken; de geleerde geschiedenis en het prognosebewijs blijven onaangetast.\n\n{sign_hint}",
         "data": {
           "battery_soc_entity": "Laadtoestand accu",
           "battery_power_entity": "Accuvermogen",
@@ -853,6 +853,24 @@
     },
     "steering_status_step_not_available_in_release": {
       "message": "Deze stap is niet beschikbaar in deze versie."
+    },
+    "sign_basis_discovery": {
+      "message": "wat in je installatie is gevonden"
+    },
+    "sign_basis_history": {
+      "message": "de afgelopen dag aan opgeslagen geschiedenis"
+    },
+    "sign_hint_battery_positive_is_charge": {
+      "message": "Suggestie, op basis van {basis}: positief accuvermogen betekent laden."
+    },
+    "sign_hint_battery_negative_is_charge": {
+      "message": "Suggestie, op basis van {basis}: negatief accuvermogen betekent laden."
+    },
+    "sign_hint_grid_positive_is_import": {
+      "message": "Suggestie, op basis van {basis}: positief netvermogen betekent afname."
+    },
+    "sign_hint_grid_negative_is_import": {
+      "message": "Suggestie, op basis van {basis}: negatief netvermogen betekent afname."
     }
   },
   "entity": {

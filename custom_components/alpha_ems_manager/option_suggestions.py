@@ -1,21 +1,50 @@
 """Suggest option values from the discovery profile.
 
-Pure: no Home Assistant access and no writes. A suggestion is only a form
-prefill; the user still has to submit it.
+No writes; only ``async_read_history`` touches Home Assistant (the recorder).
+A suggestion is only a form prefill; the user still has to submit it.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import asyncio
+import math
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Any
+
+from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_BATTERY_CAPACITY_KWH,
     CONF_BATTERY_MAX_CHARGE_KW,
     CONF_BATTERY_MAX_DISCHARGE_KW,
+    CONF_BATTERY_POWER_ENTITY,
+    CONF_BATTERY_POWER_SIGN,
+    CONF_BATTERY_SOC_ENTITY,
+    CONF_GRID_POWER_ENTITY,
+    CONF_GRID_POWER_SIGN,
+    CONF_HOUSE_LOAD_ENTITY,
+    CONF_PV_POWER_ENTITY,
+    SIGN_BATTERY_NEGATIVE_IS_CHARGE,
+    SIGN_BATTERY_POSITIVE_IS_CHARGE,
+    SIGN_GRID_NEGATIVE_IS_IMPORT,
+    SIGN_GRID_POSITIVE_IS_IMPORT,
 )
-from .ems.discovery.confidence import is_auto_accepted
+from .ems.discovery.confidence import Confidence, is_auto_accepted
 from .ems.discovery.profile import InstallationProfile
+from .ems.discovery.signs import (
+    CHARGE_POSITIVE,
+    DISCHARGE_POSITIVE,
+    EXPORT_POSITIVE,
+    IMPORT_POSITIVE,
+    Sample,
+    SignResult,
+    convert_samples,
+    detect_battery_sign,
+    detect_grid_sign,
+)
 
 _BATTERY_FIELDS = (
     (CONF_BATTERY_CAPACITY_KWH, "capacity_kwh_net"),
@@ -56,3 +85,163 @@ def suggest_battery_options(
         if value is not None:
             suggestions[key] = value
     return suggestions
+
+
+# ---------------------------------------------------------------------------
+# Power sign suggestions
+# ---------------------------------------------------------------------------
+
+#: Window of recorder history read to judge a sign, and its time limit.
+SIGN_HISTORY_HOURS = 24
+SIGN_HISTORY_TIMEOUT_S = 20.0
+#: Below this peak power (W) the series is idle and proves nothing.
+MIN_PEAK_POWER_W = 100.0
+
+#: Sign result -> option value of the options form.
+_BATTERY_VALUE = {
+    CHARGE_POSITIVE: SIGN_BATTERY_POSITIVE_IS_CHARGE,
+    DISCHARGE_POSITIVE: SIGN_BATTERY_NEGATIVE_IS_CHARGE,
+}
+_GRID_VALUE = {
+    IMPORT_POSITIVE: SIGN_GRID_POSITIVE_IS_IMPORT,
+    EXPORT_POSITIVE: SIGN_GRID_NEGATIVE_IS_IMPORT,
+}
+
+#: ``entity_id -> (unit, samples)``.
+History = dict[str, tuple[str | None, list[Sample]]]
+HistoryReader = Callable[[HomeAssistant, Sequence[str]], Awaitable[History]]
+
+
+@dataclass(frozen=True)
+class SignSuggestion:
+    """A suggested option value and where it came from (``discovery``/``history``)."""
+
+    key: str
+    value: str
+    basis: str
+
+
+def _read_history_sync(
+    hass: HomeAssistant, entity_ids: Sequence[str], start: datetime, end: datetime
+) -> History:
+    """Blocking recorder read; runs in the recorder executor."""
+    from homeassistant.components.recorder import history
+
+    out: History = {}
+    for entity_id in entity_ids:
+        states = history.state_changes_during_period(
+            hass, start, end, entity_id, include_start_time_state=True
+        ).get(entity_id, [])
+        samples: list[Sample] = []
+        unit: str | None = None
+        for state in states:
+            try:
+                value = float(state.state)
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(value):
+                continue
+            unit = state.attributes.get("unit_of_measurement", unit)
+            samples.append((state.last_changed.timestamp(), value))
+        out[entity_id] = (unit, samples)
+    return out
+
+
+async def async_read_history(hass: HomeAssistant, entity_ids: Sequence[str]) -> History:
+    """Read recent numeric history; ``{}`` when the recorder is not loaded.
+
+    The single place that touches the recorder. The blocking query runs in the
+    recorder's executor, never on the event loop. Errors propagate to the caller,
+    which treats them as "no suggestion".
+    """
+    if "recorder" not in hass.config.components or not entity_ids:
+        return {}
+    from homeassistant.components.recorder import get_instance
+
+    end = dt_util.utcnow()
+    start = end - timedelta(hours=SIGN_HISTORY_HOURS)
+    async with asyncio.timeout(SIGN_HISTORY_TIMEOUT_S):
+        return await get_instance(hass).async_add_executor_job(
+            _read_history_sync, hass, tuple(entity_ids), start, end
+        )
+
+
+def _power_w(history: History, entity_id: str | None) -> list[Sample]:
+    if not entity_id or entity_id not in history:
+        return []
+    unit, samples = history[entity_id]
+    return convert_samples(samples, unit)
+
+
+def _soc(history: History, entity_id: str | None) -> list[Sample]:
+    if not entity_id or entity_id not in history:
+        return []
+    return list(history[entity_id][1])
+
+
+def _usable(result: SignResult, series: Sequence[Sample]) -> bool:
+    peak = max((abs(v) for _, v in series), default=0.0)
+    return (
+        result.convention is not None
+        and result.confidence is not Confidence.UNCERTAIN
+        and peak >= MIN_PEAK_POWER_W
+    )
+
+
+def _stored(key: str, options: Mapping[str, Any], data: Mapping[str, Any]) -> bool:
+    return key in options or key in data
+
+
+def _entity(key: str, options: Mapping[str, Any], data: Mapping[str, Any]) -> Any:
+    return options.get(key, data.get(key))
+
+
+def sign_history_entities(
+    options: Mapping[str, Any], data: Mapping[str, Any]
+) -> tuple[str, ...]:
+    """The entities whose history a sign suggestion could use, configured only."""
+    keys = (
+        CONF_BATTERY_POWER_ENTITY,
+        CONF_BATTERY_SOC_ENTITY,
+        CONF_GRID_POWER_ENTITY,
+        CONF_PV_POWER_ENTITY,
+        CONF_HOUSE_LOAD_ENTITY,
+    )
+    found = [_entity(k, options, data) for k in keys]
+    return tuple(dict.fromkeys(e for e in found if isinstance(e, str) and e))
+
+
+def suggest_signs(
+    profile: InstallationProfile | None,
+    options: Mapping[str, Any],
+    data: Mapping[str, Any],
+    history: History,
+) -> list[SignSuggestion]:
+    """Suggest the battery and grid sign; a stored sign is never suggested again."""
+    found: list[SignSuggestion] = []
+
+    if not _stored(CONF_GRID_POWER_SIGN, options, data):
+        meter = profile.grid_meter if profile is not None else None
+        item = meter.sign_convention if meter is not None else None
+        value = _GRID_VALUE.get(item.value) if item is not None else None
+        if value is not None and is_auto_accepted(item):
+            found.append(SignSuggestion(CONF_GRID_POWER_SIGN, value, "discovery"))
+        else:
+            grid = _power_w(history, _entity(CONF_GRID_POWER_ENTITY, options, data))
+            pv = _power_w(history, _entity(CONF_PV_POWER_ENTITY, options, data))
+            load = _power_w(history, _entity(CONF_HOUSE_LOAD_ENTITY, options, data))
+            if grid and pv and load:
+                result = detect_grid_sign(grid, pv, load)
+                value = _GRID_VALUE.get(result.convention or "")
+                if value is not None and _usable(result, grid):
+                    found.append(SignSuggestion(CONF_GRID_POWER_SIGN, value, "history"))
+
+    if not _stored(CONF_BATTERY_POWER_SIGN, options, data):
+        power = _power_w(history, _entity(CONF_BATTERY_POWER_ENTITY, options, data))
+        soc = _soc(history, _entity(CONF_BATTERY_SOC_ENTITY, options, data))
+        if power and soc:
+            result = detect_battery_sign(power, soc)
+            value = _BATTERY_VALUE.get(result.convention or "")
+            if value is not None and _usable(result, power):
+                found.append(SignSuggestion(CONF_BATTERY_POWER_SIGN, value, "history"))
+    return found

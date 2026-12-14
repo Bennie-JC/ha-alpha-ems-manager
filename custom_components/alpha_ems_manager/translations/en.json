@@ -140,7 +140,7 @@
       },
       "grid": {
         "title": "Grid and meter",
-        "description": "The grid connection and the house-load meter. Changing a source reloads the integration. Learned history is kept.",
+        "description": "The grid connection and the house-load meter. Changing a source reloads the integration. Learned history is kept.\n\n{sign_hint}",
         "data": {
           "house_load_entity": "House load power",
           "daily_house_load_entity": "Daily house load (validation, optional)",
@@ -180,7 +180,7 @@
       },
       "battery": {
         "title": "Home battery",
-        "description": "The battery sources and the battery's own limits, used to work out what it could do. Alpha EMS never sends a command to the battery. Leaving the capacity or a power limit empty keeps the battery planning unavailable rather than guessing; learned history and forecast evidence are untouched either way.",
+        "description": "The battery sources and the battery's own limits, used to work out what it could do. Alpha EMS never sends a command to the battery. Leaving the capacity or a power limit empty keeps the battery planning unavailable rather than guessing; learned history and forecast evidence are untouched either way.\n\n{sign_hint}",
         "data": {
           "battery_soc_entity": "Battery state of charge",
           "battery_power_entity": "Battery power",
@@ -853,6 +853,24 @@
     },
     "steering_status_step_not_available_in_release": {
       "message": "This step is not available in this release."
+    },
+    "sign_basis_discovery": {
+      "message": "what was found in your installation"
+    },
+    "sign_basis_history": {
+      "message": "the last day of recorded history"
+    },
+    "sign_hint_battery_positive_is_charge": {
+      "message": "Suggestion, based on {basis}: positive battery power means charging."
+    },
+    "sign_hint_battery_negative_is_charge": {
+      "message": "Suggestion, based on {basis}: negative battery power means charging."
+    },
+    "sign_hint_grid_positive_is_import": {
+      "message": "Suggestion, based on {basis}: positive grid power means import."
+    },
+    "sign_hint_grid_negative_is_import": {
+      "message": "Suggestion, based on {basis}: negative grid power means import."
     }
   },
   "entity": {

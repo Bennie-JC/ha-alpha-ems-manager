@@ -36,6 +36,7 @@ from homeassistant.config_entries import (
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import selector
+from homeassistant.helpers.translation import async_get_translations
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -3439,7 +3440,58 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             suggestions=await self._battery_suggestions(),
             extra_validate=_validate_battery,
             extra_cleared=BATTERY_HARDWARE_KEYS,
+            sign_hint=await self._sign_hint(CONF_BATTERY_POWER_SIGN, user_input),
         )
+
+    async def _sign_hint(self, key: str, user_input: dict[str, Any] | None) -> str:
+        """Return the translated sign suggestion for ``key``; "" when there is none.
+
+        Text only: nothing is written and the form default stays as it is. Every
+        failure (no recorder, no history, a recorder error, a timeout) is "no
+        suggestion", so the page renders unchanged.
+        """
+        if user_input is not None:
+            return ""
+        entry = self.config_entry
+        try:
+            from .ems.discovery.classify import run_classifiers
+            from .ems.discovery.reader import async_read_snapshot
+            from .option_suggestions import (
+                async_read_history,
+                sign_history_entities,
+                suggest_signs,
+            )
+
+            options, data = entry.options, entry.data
+            history = await async_read_history(
+                self.hass, sign_history_entities(options, data)
+            )
+            if not history:
+                return ""
+            profile = run_classifiers(await async_read_snapshot(self.hass))
+            picked = [
+                s
+                for s in suggest_signs(profile, options, data, history)
+                if s.key == key
+            ]
+            if not picked:
+                return ""
+            texts: dict[str, str] = {}
+            for language in ("en", self.hass.config.language):
+                loaded = await async_get_translations(
+                    self.hass, language, "exceptions", [DOMAIN]
+                )
+                head = f"component.{DOMAIN}.exceptions."
+                for name, value in loaded.items():
+                    if name.startswith(head + "sign_") and name.endswith(".message"):
+                        texts[name[len(head) : -len(".message")]] = value
+            suggestion = picked[0]
+            base = key.removesuffix("_power_sign")
+            basis = texts[f"sign_basis_{suggestion.basis}"]
+            return texts[f"sign_hint_{base}_{suggestion.value}"].format(basis=basis)
+        except Exception:  # a suggestion must never break the form
+            _LOGGER.debug("Sign suggestion failed; offering none", exc_info=True)
+            return ""
 
     async def _battery_suggestions(self) -> dict[str, Any]:
         """Return discovered battery figures for keys never stored; {} on failure."""
@@ -3459,7 +3511,12 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Show and validate the grid and meter selections."""
-        return await self._sources_page("grid", _GRID_SOURCE_KEYS, user_input)
+        return await self._sources_page(
+            "grid",
+            _GRID_SOURCE_KEYS,
+            user_input,
+            sign_hint=await self._sign_hint(CONF_GRID_POWER_SIGN, user_input),
+        )
 
     async def async_step_solar(
         self, user_input: dict[str, Any] | None = None
@@ -3477,6 +3534,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         suggestions: Mapping[str, Any] | None = None,
         extra_validate: Callable[[dict[str, Any]], dict[str, str]] | None = None,
         extra_cleared: tuple[str, ...] = (),
+        sign_hint: str = "",
     ) -> ConfigFlowResult:
         """Show one category page made of the source selections in ``keys``."""
         entry = self.config_entry
@@ -3699,6 +3757,9 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             step_id=step_id,
             data_schema=self.add_suggested_values_to_schema(schema, user_input),
             errors=errors,
+            description_placeholders=(
+                {"sign_hint": sign_hint} if step_id in ("grid", "battery") else None
+            ),
         )
 
     def _validate(

@@ -13,6 +13,13 @@ from custom_components.alpha_ems_manager.const import (
     CONF_BATTERY_CAPACITY_KWH,
     CONF_BATTERY_MAX_CHARGE_KW,
     CONF_BATTERY_MAX_DISCHARGE_KW,
+    CONF_BATTERY_POWER_ENTITY,
+    CONF_BATTERY_POWER_SIGN,
+    CONF_BATTERY_SOC_ENTITY,
+    CONF_GRID_POWER_ENTITY,
+    CONF_GRID_POWER_SIGN,
+    CONF_HOUSE_LOAD_ENTITY,
+    CONF_PV_POWER_ENTITY,
 )
 from custom_components.alpha_ems_manager.ems.discovery.confidence import (
     Confidence,
@@ -21,10 +28,14 @@ from custom_components.alpha_ems_manager.ems.discovery.confidence import (
 )
 from custom_components.alpha_ems_manager.ems.discovery.profile import (
     BatteryInfo,
+    GridMeterInfo,
     InstallationProfile,
 )
 from custom_components.alpha_ems_manager.option_suggestions import (
+    async_read_history,
+    sign_history_entities,
     suggest_battery_options,
+    suggest_signs,
 )
 
 from .test_config_flow import open_options
@@ -173,3 +184,207 @@ async def test_stored_value_in_entry_data_beats_the_suggestion(
     with patch(CLASSIFY, return_value=_profile(FULL)):
         result = await open_options(hass, setup_integration.entry_id, "battery")
     assert _fields(result)[CONF_BATTERY_MAX_CHARGE_KW] == 3.0
+
+
+# --- power sign suggestions -------------------------------------------------
+
+BAT_P, BAT_SOC = "sensor.bat_power", "sensor.bat_soc"
+GRID_P, PV_P, LOAD_P = "sensor.grid", "sensor.pv", "sensor.load"
+ENTITIES = {
+    CONF_BATTERY_POWER_ENTITY: BAT_P,
+    CONF_BATTERY_SOC_ENTITY: BAT_SOC,
+    CONF_GRID_POWER_ENTITY: GRID_P,
+    CONF_PV_POWER_ENTITY: PV_P,
+    CONF_HOUSE_LOAD_ENTITY: LOAD_P,
+}
+
+
+def _battery_history(sign: float, peak: float = 3000.0) -> dict:
+    """Alternating charge/discharge blocks; SoC follows the real direction."""
+    power, soc, level = [], [], 50.0
+    for i in range(60):
+        real = peak if (i // 10) % 2 == 0 else -peak  # real charge when positive
+        t = i * 60.0
+        power.append((t, real * sign))
+        soc.append((t, level))
+        level += 0.02 * (1 if real > 0 else -1) * (abs(real) / 3000.0 or 1)
+    return {BAT_P: ("W", power), BAT_SOC: (None, soc)}
+
+
+def _grid_history(import_sign: float) -> dict:
+    """PV surplus swings; real export is positive surplus."""
+    pv, load, grid = [], [], []
+    for i in range(60):
+        t = i * 60.0
+        surplus = 2000.0 * (1 if (i // 10) % 2 == 0 else -1)
+        pv.append((t, 2500.0 if surplus > 0 else 500.0))
+        load.append((t, 500.0 if surplus > 0 else 2500.0))
+        grid.append((t, -surplus * import_sign))
+    return {GRID_P: ("W", grid), PV_P: ("W", pv), LOAD_P: ("W", load)}
+
+
+def test_battery_charging_positive_is_suggested() -> None:
+    found = suggest_signs(None, ENTITIES, {}, _battery_history(1.0))
+    assert [(s.key, s.value, s.basis) for s in found] == [
+        (CONF_BATTERY_POWER_SIGN, "positive_is_charge", "history")
+    ]
+
+
+def test_battery_charging_negative_is_suggested() -> None:
+    found = suggest_signs(None, ENTITIES, {}, _battery_history(-1.0))
+    assert [s.value for s in found] == ["negative_is_charge"]
+
+
+def test_idle_battery_gives_no_suggestion() -> None:
+    assert suggest_signs(None, ENTITIES, {}, _battery_history(1.0, peak=20.0)) == []
+
+
+def test_missing_history_gives_no_suggestion() -> None:
+    assert suggest_signs(None, ENTITIES, {}, {}) == []
+    history = _battery_history(1.0)
+    del history[BAT_SOC]
+    assert suggest_signs(None, ENTITIES, {}, history) == []
+
+
+def test_grid_sign_comes_from_history() -> None:
+    found = suggest_signs(None, ENTITIES, {}, _grid_history(1.0))
+    assert [(s.key, s.value) for s in found] == [
+        (CONF_GRID_POWER_SIGN, "positive_is_import")
+    ]
+    found = suggest_signs(None, ENTITIES, {}, _grid_history(-1.0))
+    assert [s.value for s in found] == ["negative_is_import"]
+
+
+def test_accepted_discovered_grid_sign_is_suggested() -> None:
+    meter = GridMeterInfo(ref="g", sign_convention=_d("export_positive"))
+    found = suggest_signs(InstallationProfile(grid_meter=meter), ENTITIES, {}, {})
+    assert [(s.value, s.basis) for s in found] == [("negative_is_import", "discovery")]
+
+
+def test_uncertain_discovered_grid_sign_is_not_suggested() -> None:
+    meter = GridMeterInfo(
+        ref="g",
+        sign_convention=_d(
+            "export_positive",
+            Confidence.UNCERTAIN,
+            safety_critical=True,
+            needs_confirmation=True,
+        ),
+    )
+    assert suggest_signs(InstallationProfile(grid_meter=meter), ENTITIES, {}, {}) == []
+
+
+def test_a_stored_sign_is_never_suggested() -> None:
+    history = {**_battery_history(1.0), **_grid_history(1.0)}
+    stored = {CONF_BATTERY_POWER_SIGN: "negative_is_charge"}
+    found = suggest_signs(
+        None, {**ENTITIES, **stored}, {CONF_GRID_POWER_SIGN: "x"}, history
+    )
+    assert found == []
+
+
+def test_history_entities_are_the_configured_ones() -> None:
+    assert set(sign_history_entities(ENTITIES, {})) == set(ENTITIES.values())
+    assert sign_history_entities({}, {}) == ()
+
+
+async def test_history_without_recorder_is_empty(hass: HomeAssistant) -> None:
+    if "recorder" in hass.config.components:
+        hass.config.components.remove("recorder")
+    assert await async_read_history(hass, [BAT_P]) == {}
+
+
+async def test_history_read_runs_in_the_recorder_executor(
+    hass: HomeAssistant,
+) -> None:
+    hass.config.components.add("recorder")
+    calls: list[Any] = []
+
+    class _Instance:
+        async def async_add_executor_job(self, func, *args):
+            calls.append(func.__name__)
+            return {BAT_P: ("W", [(0.0, 1.0)])}
+
+    with patch(
+        "homeassistant.components.recorder.get_instance", return_value=_Instance()
+    ):
+        result = await async_read_history(hass, [BAT_P])
+    assert calls == ["_read_history_sync"]
+    assert result == {BAT_P: ("W", [(0.0, 1.0)])}
+
+
+def _sign_free_entry(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    data = {
+        k: v
+        for k, v in entry.data.items()
+        if k not in (CONF_BATTERY_POWER_SIGN, CONF_GRID_POWER_SIGN)
+    }
+    hass.config_entries.async_update_entry(entry, data=data)
+
+
+async def _hint(hass: HomeAssistant, entry: MockConfigEntry, page: str, reader) -> str:
+    with patch(
+        "custom_components.alpha_ems_manager.option_suggestions.async_read_history",
+        reader,
+    ):
+        result = await open_options(hass, entry.entry_id, page)
+    assert result["type"] is FlowResultType.FORM
+    return result["description_placeholders"]["sign_hint"]
+
+
+async def test_flow_shows_the_battery_hint_without_writing(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    entry = setup_integration
+    _sign_free_entry(hass, entry)
+    raw = _battery_history(1.0)
+    history = {
+        entry.data[CONF_BATTERY_POWER_ENTITY]: raw[BAT_P],
+        entry.data[CONF_BATTERY_SOC_ENTITY]: raw[BAT_SOC],
+    }
+
+    async def reader(hass_, ids):
+        return history
+
+    hint = await _hint(hass, entry, "battery", reader)
+    assert "positive battery power means charging" in hint
+    assert CONF_BATTERY_POWER_SIGN not in entry.options
+
+
+async def test_flow_hint_is_empty_when_the_recorder_fails(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    _sign_free_entry(hass, setup_integration)
+
+    async def reader(hass_, ids):
+        raise RuntimeError("recorder down")
+
+    assert await _hint(hass, setup_integration, "battery", reader) == ""
+    assert await _hint(hass, setup_integration, "grid", reader) == ""
+
+
+async def test_flow_hint_is_empty_without_history_or_with_stored_sign(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    async def empty(hass_, ids):
+        return {}
+
+    assert await _hint(hass, setup_integration, "battery", empty) == ""
+
+    async def full(hass_, ids):
+        return _battery_history(1.0)
+
+    # The fixture entry still stores its sign, which always wins.
+    assert await _hint(hass, setup_integration, "battery", full) == ""
+
+
+async def test_flow_loads_both_pages_without_the_recorder(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    if "recorder" in hass.config.components:
+        hass.config.components.remove("recorder")
+    _sign_free_entry(hass, setup_integration)
+    for page in ("battery", "grid"):
+        result = await open_options(hass, setup_integration.entry_id, page)
+        assert result["type"] is FlowResultType.FORM
+        assert result["description_placeholders"]["sign_hint"] == ""
