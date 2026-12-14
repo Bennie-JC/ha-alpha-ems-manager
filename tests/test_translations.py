@@ -9,6 +9,7 @@ matching translation fails here rather than showing a raw key to the user.
 from __future__ import annotations
 
 import json
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -27,7 +28,12 @@ from custom_components.alpha_ems_manager.const import (
     GRID_SIGN_OPTIONS,
     STEERING_OPTIONS,
 )
-from custom_components.alpha_ems_manager.ems.tariffs.registry import load_bundled
+from custom_components.alpha_ems_manager.ems.tariffs.registry import (
+    Component,
+    Profile,
+    Source,
+    load_bundled,
+)
 from custom_components.alpha_ems_manager.ems.tariffs.terms import UserTerms
 
 LANGUAGES = ("en", "nl")
@@ -691,6 +697,53 @@ def test_supplier_terms_has_a_name_and_description_for_every_schema_key(
             assert texts["data_description"].get(key), (lang, profile.supplier_id, key)
             if key.startswith(("confirm_", "override_")) and key != "confirm_profile":
                 assert "EUR" in texts["data"][key] or "%" in texts["data"][key]
+
+
+def _synthetic_terms_profile() -> Profile:
+    def comp(kind: str, unit: str) -> Component:
+        return Component(kind, 0.01, unit, True, None, True, None, "confirmed")
+
+    return Profile(
+        "synthetic",
+        "synthetic_contract",
+        date(2027, 1, 1),
+        None,
+        1,
+        Source("https://example.invalid", date(2027, 1, 1), None),
+        "hour",
+        "unknown",
+        (
+            comp("purchase_markup", "eur_per_kwh"),
+            comp("feed_in_markup", "eur_per_kwh"),
+            comp("feed_in_fee_per_kwh", "eur_per_kwh"),
+            comp("fixed_monthly", "eur"),
+            comp("feed_in_fee_fixed_month", "eur"),
+        ),
+    )
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_supplier_terms_override_unit_matches_the_component_and_label(
+    lang: str,
+) -> None:
+    profile = _synthetic_terms_profile()
+    schema = _supplier_terms_schema(profile, UserTerms()).schema
+    units = {
+        str(m): v.config["unit_of_measurement"]
+        for m, v in schema.items()
+        if str(m).startswith("override_")
+    }
+    assert units == {
+        "override_purchase_markup": "EUR/kWh",
+        "override_feed_in_markup": "EUR/kWh",
+        "override_feed_in_fee_per_kwh": "EUR/kWh",
+        "override_fixed_monthly": "EUR/month",
+        "override_feed_in_fee_fixed_month": "EUR/month",
+    }
+    month = {"en": "month", "nl": "maand"}[lang]
+    labels = _supplier_terms_texts(lang)["data"]
+    for key, unit in units.items():
+        assert unit.replace("month", month) in labels[key], (lang, key)
 
 
 def test_supplier_terms_en_and_nl_have_the_same_keys() -> None:
