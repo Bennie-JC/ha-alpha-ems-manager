@@ -73,6 +73,7 @@ from .ems.outage.report import export_summary
 from .ems.tariffs.from_options import config_rule_statuses, options_from_config
 from .ems.tariffs.rule_status import OVERRIDE
 from .ems.tariffs.rules import CONFIRMED
+from .ems.forecast.efficiency_resolve import rejected_learned
 from .ems_bridge import entry_options, resolve_coordinator_efficiency
 from .ems_price_service import RefreshStatus
 from .ems_runner import airco_planning_state, boiler_planning_state
@@ -928,6 +929,14 @@ def _battery_efficiency_report(coordinator: AlphaEmsCoordinator) -> dict[str, An
         if isinstance(raw, (int, float)) and math.isfinite(raw)
         else None
     )
+    learned_conf = getattr(
+        getattr(coordinator, "learned_battery", None), "confidence", None
+    )
+    rejected = rejected_learned(
+        raw, learned_conf.get("round_trip") if isinstance(learned_conf, dict) else None
+    )
+    report["learned_rejected"] = rejected[0] if rejected else None
+    report["rejected_reason"] = rejected[1] if rejected else None
     report["resolved"] = {
         "value": None if effective is None else round(effective, 2),
         "source": resolution.source,
