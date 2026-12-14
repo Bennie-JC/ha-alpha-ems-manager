@@ -182,6 +182,12 @@ class BridgeSnapshot:
     # Aligned with ``import_prices``: True for a quarter filled from the local
     # price forecast, False for a supplier quarter. Empty without prices.
     price_low_confidence: tuple[bool, ...] = ()
+    # Aligned with ``import_prices`` (supplier quarters only, may be shorter):
+    # True when the quarter is priced under net metering, and the feed-in price
+    # the same quarter would earn outside it (None when unknown). Both are empty
+    # when no quarter is netted; the weekly ledger caps netted exports with them.
+    netting_quarters: tuple[bool, ...] = ()
+    feed_in_prices: tuple[float | None, ...] = ()
     # Legacy settings the LP honours: grid-charge switch, per-run minimum gain
     # (EUR), grid-charge margin (EUR/kWh) and the wear option (EUR per AC kWh
     # charged plus discharged). Neutral defaults change no existing construction.

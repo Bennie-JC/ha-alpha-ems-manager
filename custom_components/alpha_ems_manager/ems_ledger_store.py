@@ -14,12 +14,15 @@ is discarded with a warning and the ledger starts empty.
 from __future__ import annotations
 
 import logging
+from collections import defaultdict
 from collections.abc import Iterable
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 
 from .const import (
     LEDGER_KEEP_WEEKS,
@@ -34,12 +37,33 @@ from .ems.insight.ledger import (
     add_totals,
     aggregate_weeks,
 )
+from .ems.tariffs.netting_cap import split_export, year_key
 
 _LOGGER = logging.getLogger(__name__)
 
 #: The plan sources the ledger knows; anything else in a payload is ignored.
 SOURCES = ("dp", "lp", "baseline")
 _FIELDS = ("net_eur", "import_kwh", "export_kwh", "charge_kwh", "discharge_kwh")
+#: The source whose slots feed the year-to-date counters. Every plan source is a
+#: separate hypothetical of the same slot, so counting all of them would triple
+#: the volumes; the baseline is the one source present in every slot.
+NETTING_COUNTER_SOURCE = "baseline"
+
+
+@dataclass(frozen=True)
+class NettingYtd:
+    """Calendar-year import and export volumes behind the net-metering cap.
+
+    ``year`` is the local calendar year the volumes belong to (``None`` before
+    the first slot). ``partial_year`` is True while the counters may miss part
+    of the year (an older document without counters, or a ledger started
+    mid-year): the cap is then optimistic only for the missing months.
+    """
+
+    year: int | None = None
+    import_kwh: float = 0.0
+    export_kwh: float = 0.0
+    partial_year: bool = True
 
 
 class LedgerStore:
@@ -51,11 +75,29 @@ class LedgerStore:
         )
         self._weeks: dict[str, dict[WeekKey, WeekTotals]] = {}
         self._last_slot: dict[str, datetime] = {}
+        self._ytd = NettingYtd()
 
     @property
     def weeks(self) -> dict[str, dict[WeekKey, WeekTotals]]:
         """A copy of the totals per source and week (the totals are frozen)."""
         return {source: dict(weeks) for source, weeks in self._weeks.items()}
+
+    @property
+    def netting_ytd(self) -> NettingYtd:
+        """The year-to-date import/export counters (frozen)."""
+        return self._ytd
+
+    def summary(self) -> dict[str, Any]:
+        """The ledger summary: the net-metering counters and their flag."""
+        ytd = self._ytd
+        return {
+            "netting_ytd": {
+                "year": ytd.year,
+                "import_kwh": round(ytd.import_kwh, 4),
+                "export_kwh": round(ytd.export_kwh, 4),
+                "partial_year": ytd.partial_year,
+            }
+        }
 
     @property
     def last_slot_start(self) -> dict[str, datetime]:
@@ -65,13 +107,16 @@ class LedgerStore:
     async def async_load(self) -> None:
         """Load the stored ledger; absent, corrupt or unknown data gives empty."""
         self._weeks, self._last_slot = {}, {}
+        self._ytd = NettingYtd()
         try:
             raw = await self._store.async_load()
             if raw is None:
                 return
             self._weeks, self._last_slot = _decode(raw)
+            self._ytd = _decode_ytd(raw.get("netting_ytd"))
         except Exception as err:
             self._weeks, self._last_slot = {}, {}
+            self._ytd = NettingYtd()
             _LOGGER.warning(
                 "Weekly ledger store could not be read (%s: %s); starting empty",
                 type(err).__name__,
@@ -93,6 +138,7 @@ class LedgerStore:
         ]
         if not fresh:
             return 0
+        fresh, ytd = self._cap_netting(fresh)
         added = aggregate_weeks(fresh, keep_weeks=10_000)
         weeks = {source: dict(known) for source, known in self._weeks.items()}
         last = dict(self._last_slot)
@@ -106,7 +152,62 @@ class LedgerStore:
             for key in sorted(target)[:-LEDGER_KEEP_WEEKS]:
                 del target[key]
         self._weeks, self._last_slot = weeks, last
+        self._ytd = ytd
         return len(fresh)
+
+    def _cap_netting(
+        self, fresh: list[LedgerSample]
+    ) -> tuple[list[LedgerSample], NettingYtd]:
+        """Cap the net-metered exports of the slots and advance the counters.
+
+        Slots run oldest first. A slot of a later local year first resets the
+        counters (and clears ``partial_year``); a slot of an earlier year than
+        the counters is left uncapped and uncounted. Within a slot every sample
+        is capped against the volumes *before* the slot, then the counter
+        source adds its own import and export. A netted sample without a
+        feed-in or export price stays as priced.
+        """
+        ytd = self._ytd
+        tz = dt_util.DEFAULT_TIME_ZONE
+        by_slot: dict[datetime, list[LedgerSample]] = defaultdict(list)
+        for sample in fresh:
+            by_slot[sample.slot_start].append(sample)
+        out: list[LedgerSample] = []
+        for slot in sorted(by_slot):
+            year = year_key(slot, tz)
+            if ytd.year is None:
+                ytd = replace(ytd, year=year)
+            elif year > ytd.year:
+                ytd = NettingYtd(year=year, partial_year=False)
+            current = year == ytd.year
+            for sample in by_slot[slot]:
+                if (
+                    current
+                    and sample.netting
+                    and sample.export_kwh > 0
+                    and sample.export_price_eur_kwh is not None
+                    and sample.feed_in_price_eur_kwh is not None
+                ):
+                    _, rest = split_export(
+                        ytd.import_kwh, ytd.export_kwh, sample.export_kwh
+                    )
+                    sample = replace(
+                        sample,
+                        net_eur=sample.net_eur
+                        + rest
+                        * (sample.feed_in_price_eur_kwh - sample.export_price_eur_kwh),
+                    )
+                out.append(sample)
+            if current:
+                counted = [
+                    s for s in by_slot[slot] if s.source == NETTING_COUNTER_SOURCE
+                ]
+                ytd = replace(
+                    ytd,
+                    import_kwh=ytd.import_kwh + sum(s.import_kwh for s in counted),
+                    export_kwh=ytd.export_kwh + sum(s.export_kwh for s in counted),
+                )
+        return out, ytd
 
     def schedule_save(self) -> None:
         """Schedule a delayed save of the current ledger."""
@@ -120,6 +221,7 @@ class LedgerStore:
     async def async_remove(self) -> None:
         """Delete the stored file and forget the held ledger."""
         self._weeks, self._last_slot = {}, {}
+        self._ytd = NettingYtd()
         await self._store.async_remove()
 
     def diagnostics(self) -> dict[str, list[dict[str, Any]]]:
@@ -141,6 +243,12 @@ class LedgerStore:
         return {
             "version": LEDGER_STORAGE_VERSION,
             "last_slot_start": {s: t.isoformat() for s, t in self._last_slot.items()},
+            "netting_ytd": {
+                "year": self._ytd.year,
+                "import_kwh": self._ytd.import_kwh,
+                "export_kwh": self._ytd.export_kwh,
+                "partial_year": self._ytd.partial_year,
+            },
             "weeks": {
                 source: [
                     [key[0], key[1], *(getattr(t, f) for f in _FIELDS), t.steps]
@@ -176,6 +284,22 @@ def _decode(
                 raise ValueError("ledger slot has no timezone")
             last[source] = stamp
     return weeks, last
+
+
+def _decode_ytd(raw: Any) -> NettingYtd:
+    """Decode the counters; a missing or unusable block is a partial year."""
+    if not isinstance(raw, dict):
+        return NettingYtd()
+    try:
+        year = raw.get("year")
+        return NettingYtd(
+            year=None if year is None else int(year),
+            import_kwh=max(0.0, float(raw["import_kwh"])),
+            export_kwh=max(0.0, float(raw["export_kwh"])),
+            partial_year=bool(raw.get("partial_year", True)),
+        )
+    except (KeyError, TypeError, ValueError):
+        return NettingYtd()
 
 
 def _version(raw: Any) -> Any:
