@@ -520,7 +520,8 @@ def test_apply_totals_sets_net_objects_and_tolerates_no_snapshot():
     coord = MagicMock()
     coord.insight = None
     ems_runner._apply_totals(coord, today, month, (0.0, 0.0), acc.snapshot_fields())
-    assert coord.insight is None
+    assert coord.insight is not None  # created before the first plan
+    assert coord.insight.net_today_eur == today
     coord.insight = build_snapshot(
         None,
         plan_start=None,

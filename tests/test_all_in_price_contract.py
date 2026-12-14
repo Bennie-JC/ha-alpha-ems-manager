@@ -239,7 +239,9 @@ def test_finance_summary_quarter_prices_equal_the_service(monkeypatch):
         return None, None
 
     monkeypatch.setattr(runner.net_return, "add", spy)
-    rows = [(r.start, r.market, r.import_price, r.export_price) for r in service_rows(state)]
+    rows = [
+        (r.start, r.market, r.import_price, r.export_price) for r in service_rows(state)
+    ]
     coordinator = SimpleNamespace(
         read_flows=lambda: None, priced_quarters=lambda: rows, config=None
     )

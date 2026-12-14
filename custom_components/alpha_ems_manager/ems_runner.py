@@ -136,10 +136,10 @@ from .ems.insight.recovery_label import (
     classify_recovery,
 )
 from .ems.insight.snapshot import build_snapshot
-from .ems.optimizer.margins import wear_dc_from_ac_option
 from .ems.insight.start_advice import StartAdvice, best_start_window
 from .ems.insight.trading_gain import trading_gain_vs_self_consumption_eur
 from .ems.optimizer.hold_rounding import round_to_hold
+from .ems.optimizer.margins import wear_dc_from_ac_option
 from .ems.optimizer.model import recovery_shortfall_kwh
 from .ems.optimizer.result import (
     ObjectiveBreakdown,
@@ -1635,7 +1635,9 @@ def _configured_wear_dc(coordinator: Any) -> float:
         rt = float(config.battery_round_trip_efficiency_percent)
         eta = math.sqrt(rt / 100.0)
         wear = wear_dc_from_ac_option(
-            max(0.0, float(getattr(config, "battery_throughput_cost_eur_per_kwh", 0.0))),
+            max(
+                0.0, float(getattr(config, "battery_throughput_cost_eur_per_kwh", 0.0))
+            ),
             eta,
             eta,
         )

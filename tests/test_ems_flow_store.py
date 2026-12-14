@@ -188,7 +188,10 @@ def test_runner_restores_once_and_schedules_one_save_per_refresh() -> None:
         read_flows=_flows,
         read_soc_percent=lambda: 49.0,
         config=SimpleNamespace(battery_capacity_kwh=10.0),
-        priced_quarters=lambda: [],
+        priced_quarters=lambda: [
+            (now + timedelta(minutes=15 * k) - timedelta(minutes=30), 0.0, *PRICE)
+            for k in range(4)
+        ],
     )
     runner = object.__new__(ShadowRunner)
     runner.net_return = NetReturnAccumulator()
